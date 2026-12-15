@@ -1,6 +1,6 @@
 # Panoram
 
-Hands-free, voice-driven control of your Windows PC. Say what you want done and Panoram does it: it
+Hands-free, voice-driven control of your computer, on Windows, macOS and Linux. Say what you want done and Panoram does it: it
 opens apps, clicks, types, scrolls and answers questions about what's on your screen.
 
 Panoram is built so an expensive vision model is never streaming your screen. It stays asleep and
@@ -8,7 +8,10 @@ only wakes up when you ask for something.
 
 ## How to use it
 
-1. Download `Panoram.exe` from the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest) and run it.
+1. Download Panoram from the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest):
+   - **Windows 10/11:** `Panoram.exe`. Run it.
+   - **macOS 11+** (Apple silicon or Intel): `Panoram-macOS.zip`. Unzip it and move Panoram to Applications. It isn't notarized yet, so the first time right-click it and choose **Open** (or allow it under System Settings > Privacy & Security). Then allow the microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy & Security; it needs those to see the screen and to click and type.
+   - **Linux** (x86_64, X11 session): `Panoram-Linux-x86_64.tar.gz`. Unpack it and run `./install.sh` (adds it to your app menu) or `./Panoram`. Voice replies use speech-dispatcher, which most desktops include. Wayland sessions may block screenshots or input; use an X11 session if clicks or screenshots fail.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. The **Settings** button beside the key field opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
 3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
@@ -63,17 +66,19 @@ Panoram controls your real mouse and keyboard, so:
 - Speech recognition can mishear. Keep a hand near the Disable button until you trust it with your
   workflows.
 
-Your API key is stored in plain text in `%LOCALAPPDATA%\Panoram\config.json`.
+Your API key is stored in plain text in `config.json` in Panoram's data folder: `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS, `~/.local/share/Panoram` on Linux.
+
+On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
 
 ## Build from source
 
-Requires Rust (stable) on Windows. No C/C++ toolchain beyond the standard MSVC build tools is needed.
+Requires Rust (stable). On Windows, nothing beyond the standard MSVC build tools. On macOS, the Xcode command line tools. On Linux, the development packages listed in `.github/workflows/release.yml` (ALSA, speech-dispatcher, X11/xcb, PipeWire, Wayland, clang).
 
 ```
 cargo build --release
 ```
 
-The binary is `target/release/Panoram.exe`.
+The binary is `target/release/Panoram.exe` (`target/release/Panoram` on macOS and Linux).
 
 ## License
 

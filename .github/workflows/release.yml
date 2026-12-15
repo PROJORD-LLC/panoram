@@ -69,8 +69,8 @@ jobs:
         with: { name: macos, path: Panoram-macOS.zip }
 
   linux:
-    # The oldest supported Ubuntu runner, so the binary runs on older glibc versions too.
-    runs-on: ubuntu-22.04
+    # Ubuntu 24.04: PipeWire 1.0 headers, which the screenshot library needs (22.04 is too old).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

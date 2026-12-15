@@ -273,8 +273,10 @@ fn parse_key(name: &str) -> Result<Key> {
         "down" | "downarrow" | "down_arrow" => Key::DownArrow,
         "left" | "leftarrow" | "left_arrow" => Key::LeftArrow,
         "right" | "rightarrow" | "right_arrow" => Key::RightArrow,
+        #[cfg(not(target_os = "macos"))]
         "insert" | "ins" => Key::Insert,
         "capslock" | "caps_lock" => Key::CapsLock,
+        #[cfg(not(target_os = "macos"))]
         "print" | "printscreen" | "print_screen" | "prtsc" => Key::PrintScr,
         "volumeup" | "volume_up" | "xf86audioraisevolume" => Key::VolumeUp,
         "volumedown" | "volume_down" | "xf86audiolowervolume" => Key::VolumeDown,
