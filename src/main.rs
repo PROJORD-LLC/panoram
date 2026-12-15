@@ -251,16 +251,20 @@ impl eframe::App for App {
                         };
                         ui.label(
                             egui::RichText::new(format!(
-                                "Tokens: {} in{cached} · {} out · {} request{}",
+                                "Tokens: {} in{cached} · {} out · {} request{} · {}",
                                 usage::group(t.input),
                                 usage::group(t.output),
                                 t.requests,
-                                if t.requests == 1 { "" } else { "s" }
+                                if t.requests == 1 { "" } else { "s" },
+                                match t.usd {
+                                    Some(usd) => format!("≈ {}", usage::dollars(usd)),
+                                    None => "cost n/a".into(),
+                                }
                             ))
                             .small()
                             .color(pal.muted),
                         )
-                        .on_hover_text("Since you pressed Enable. Includes the speech router and the action model.");
+                        .on_hover_text("Since you pressed Enable. Includes the speech router and the action model. The dollar figure is an estimate from Anthropic's standard API prices; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models.");
                     }
                 });
             content_right = card.response.rect.right();
