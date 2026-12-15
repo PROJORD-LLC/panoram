@@ -19,7 +19,7 @@ const TAIL_FRAMES: usize = 100;
 const MIN_FRAMES: usize = 300;
 /// "Previous text" shown to the decoder before each utterance. It biases recognition towards
 /// computer commands and app names without being transcribed itself.
-const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. Close this tab.";
+const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. A little more. Close this tab.";
 
 pub struct Stt {
     model: m::model::Whisper,

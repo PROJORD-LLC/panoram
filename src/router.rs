@@ -19,7 +19,7 @@ const SYSTEM: &str = r#"You are the intent router for a hands-free voice assista
 A microphone is always on, so you hear everything near the computer: the user talking to the assistant, but also phone calls, conversations with other people, videos, music and thinking out loud. You cannot see the screen.
 
 For the NEW utterance, decide:
-- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again").
+- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more".
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
@@ -126,6 +126,28 @@ pub fn obvious_command(text: &str) -> Option<String> {
     Some(first.to_uppercase().chain(c).collect())
 }
 
+/// "More", "a little more", "again", "keep going", "a bit further": a short follow-up that only
+/// makes sense as "repeat (or extend) what you just did". Checked locally right after a command.
+pub fn is_follow_up(text: &str) -> bool {
+    let norm: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    if words.is_empty() || words.len() > 8 {
+        return false;
+    }
+    const KEY: &[&str] = &["more", "again", "further", "farther", "going", "continue", "keep"];
+    const FILLER: &[&str] = &[
+        "a", "little", "bit", "lot", "more", "again", "further", "farther", "keep", "going",
+        "continue", "do", "it", "that", "once", "one", "time", "some", "just", "please", "bit",
+        "tiny", "few", "the", "same", "thing", "go", "yeah", "yes", "ok", "okay", "now",
+        "even", "and", "much",
+    ];
+    words.iter().all(|w| FILLER.contains(w)) && words.iter().any(|w| KEY.contains(w))
+}
+
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
     let norm: String = text
@@ -162,6 +184,12 @@ mod tests {
     #[test]
     fn obvious_commands_skip_the_router() {
         assert_eq!(obvious_command("Open Chrome.").as_deref(), Some("Open Chrome"));
+        for t in ["Little more. Little more.", "More.", "Again", "Keep going", "a bit further please", "Do it again"] {
+            assert!(super::is_follow_up(t), "{t}");
+        }
+        for t in ["No more.", "I want more coffee", "Little Mark."] {
+            assert!(!super::is_follow_up(t), "{t}");
+        }
         assert_eq!(obvious_command("Please, scroll down").as_deref(), Some("Scroll down"));
         assert_eq!(obvious_command("hey Panoram, go to YouTube").as_deref(), Some("Go to YouTube"));
         for t in ["Open", "Open Spotify and", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {

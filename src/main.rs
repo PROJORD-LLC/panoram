@@ -17,6 +17,7 @@ mod router;
 mod screen;
 mod selftest;
 mod theme;
+mod touch;
 mod ui_state;
 mod usage;
 mod voice;
@@ -36,6 +37,14 @@ fn main() -> eframe::Result {
         if let Err(e) = selftest::run(args.next()) {
             eprintln!("self-test failed: {e:#}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if std::env::args().nth(1).as_deref() == Some("--tap-test") {
+        let n = |i: usize| std::env::args().nth(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+        if let Err(e) = selftest::tap_test(n(2), n(3)) {
+            eprintln!("tap test failed: {e:#}");
         }
         return Ok(());
     }

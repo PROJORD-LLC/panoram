@@ -323,12 +323,38 @@ fn fkey(n: u8) -> Result<Key> {
 pub struct Hands {
     enigo: Enigo,
     pointer: Option<std::sync::Arc<crate::pointer::Pointer>>,
+    /// Panoram's own virtual touch device: plain clicks go through it and leave your mouse alone.
+    touch: Option<crate::touch::Touch>,
+    /// Where Panoram last acted (physical pixels): its own "cursor", separate from yours.
+    last_at: Option<(i32, i32)>,
 }
 
 impl Hands {
     pub fn new() -> Result<Hands> {
         let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?;
-        Ok(Hands { enigo, pointer: None })
+        let touch = if std::env::var_os("PANORAM_REAL_MOUSE").is_some() {
+            None
+        } else {
+            crate::touch::Touch::new()
+        };
+        Ok(Hands {
+            enigo,
+            pointer: None,
+            touch,
+            last_at: None,
+        })
+    }
+
+    /// Run `f` with the real mouse, then put your cursor back where it was.
+    fn borrow_mouse(&mut self, f: impl FnOnce(&mut Enigo) -> Result<()>) -> Result<()> {
+        let saved = crate::touch::cursor_pos();
+        let r = f(&mut self.enigo);
+        // Let the target window receive the input before the cursor leaves it.
+        sleep(Duration::from_millis(30));
+        if let Some(p) = saved {
+            crate::touch::set_cursor_pos(p);
+        }
+        r
     }
 
     /// Show clicks on screen with the animated pointer.
@@ -339,7 +365,10 @@ impl Hands {
 
     /// Current cursor position in model space.
     pub fn cursor(&self, scale: f64) -> Result<(i64, i64)> {
-        let (x, y) = self.enigo.location().map_err(|e| anyhow!("{e}"))?;
+        let (x, y) = match self.last_at {
+            Some(p) => p,
+            None => self.enigo.location().map_err(|e| anyhow!("{e}"))?,
+        };
         Ok(((x as f64 * scale).round() as i64, (y as f64 * scale).round() as i64))
     }
 
@@ -352,8 +381,12 @@ impl Hands {
                 ((y as f64) / scale).round() as i32,
             )
         };
-        let e = &mut self.enigo;
         let err = |x: enigo::InputError| anyhow!("input error: {x}");
+        // Panoram's own cursor position: where it last acted, else where your mouse is.
+        let here = self
+            .last_at
+            .or_else(crate::touch::cursor_pos)
+            .unwrap_or((0, 0));
         match action {
             Action::Click {
                 button,
@@ -361,91 +394,107 @@ impl Hands {
                 at,
                 mods,
             } => {
-                if let Some(p) = at {
-                    let (x, y) = to_phys(*p);
-                    // Let the on-screen pointer glide there first, then click when it arrives.
-                    if let Some(ptr) = &self.pointer {
-                        let from = e.location().unwrap_or((x, y));
-                        ptr.glide(from, (x, y));
-                    }
-                    e.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
-                    sleep(Duration::from_millis(40));
+                let target = at.map(to_phys).unwrap_or(here);
+                // Let the on-screen pointer glide there first, then click when it arrives.
+                if let Some(ptr) = &self.pointer {
+                    ptr.glide(here, target);
+                    ptr.click(target, *count);
                 }
-                if let (Some(ptr), Ok(here)) = (&self.pointer, e.location()) {
-                    ptr.click(here, *count);
+                self.last_at = Some(target);
+                // A plain left click is a tap on Panoram's own touch device: your mouse doesn't
+                // move, and moving it can't knock the click off target.
+                let tapped = *button == Button::Left
+                    && *count == 1
+                    && mods.is_empty()
+                    && self.touch.as_ref().is_some_and(|t| t.tap(target.0, target.1));
+                if !tapped {
+                    let (b, n, mods) = (*button, *count, mods.clone());
+                    self.borrow_mouse(|e| {
+                        e.move_mouse(target.0, target.1, Coordinate::Abs).map_err(err)?;
+                        sleep(Duration::from_millis(40));
+                        press_all(e, &mods, Direction::Press)?;
+                        for i in 0..n {
+                            if i > 0 {
+                                sleep(Duration::from_millis(60));
+                            }
+                            e.button(b, Direction::Click).map_err(err)?;
+                        }
+                        press_all(e, &mods, Direction::Release)
+                    })?;
                 }
-                press_all(e, mods, Direction::Press)?;
-                for i in 0..*count {
-                    if i > 0 {
-                        sleep(Duration::from_millis(60));
-                    }
-                    e.button(*button, Direction::Click).map_err(err)?;
-                }
-                press_all(e, mods, Direction::Release)?;
             }
             Action::Drag { from, to, mods } => {
                 let (fx, fy) = to_phys(*from);
                 let (tx, ty) = to_phys(*to);
-                e.move_mouse(fx, fy, Coordinate::Abs).map_err(err)?;
-                press_all(e, mods, Direction::Press)?;
-                e.button(Button::Left, Direction::Press).map_err(err)?;
-                for step in 1..=12 {
-                    let t = step as f64 / 12.0;
-                    let x = fx as f64 + (tx - fx) as f64 * t;
-                    let y = fy as f64 + (ty - fy) as f64 * t;
-                    e.move_mouse(x.round() as i32, y.round() as i32, Coordinate::Abs)
-                        .map_err(err)?;
-                    sleep(Duration::from_millis(25));
-                }
-                e.button(Button::Left, Direction::Release).map_err(err)?;
-                press_all(e, mods, Direction::Release)?;
+                self.last_at = Some((tx, ty));
+                let mods = mods.clone();
+                self.borrow_mouse(|e| {
+                    e.move_mouse(fx, fy, Coordinate::Abs).map_err(err)?;
+                    press_all(e, &mods, Direction::Press)?;
+                    e.button(Button::Left, Direction::Press).map_err(err)?;
+                    for step in 1..=12 {
+                        let t = step as f64 / 12.0;
+                        let x = fx as f64 + (tx - fx) as f64 * t;
+                        let y = fy as f64 + (ty - fy) as f64 * t;
+                        e.move_mouse(x.round() as i32, y.round() as i32, Coordinate::Abs)
+                            .map_err(err)?;
+                        sleep(Duration::from_millis(25));
+                    }
+                    e.button(Button::Left, Direction::Release).map_err(err)?;
+                    press_all(e, &mods, Direction::Release)
+                })?;
             }
+            // Hovering needs the real cursor to stay put, so this one does take your mouse.
             Action::MouseMove(p) => {
                 let (x, y) = to_phys(*p);
-                e.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
+                self.last_at = Some((x, y));
+                self.enigo.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
             }
-            Action::MouseDown => e.button(Button::Left, Direction::Press).map_err(err)?,
-            Action::MouseUp => e.button(Button::Left, Direction::Release).map_err(err)?,
+            Action::MouseDown => self.enigo.button(Button::Left, Direction::Press).map_err(err)?,
+            Action::MouseUp => self.enigo.button(Button::Left, Direction::Release).map_err(err)?,
             Action::Scroll {
                 direction,
                 amount,
                 at,
                 mods,
             } => {
-                if let Some(p) = at {
-                    let (x, y) = to_phys(*p);
-                    e.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
-                    sleep(Duration::from_millis(30));
-                }
+                let target = at.map(to_phys).unwrap_or(here);
+                self.last_at = Some(target);
                 let (len, axis) = match direction.as_str() {
                     "up" => (-amount, Axis::Vertical),
                     "left" => (-amount, Axis::Horizontal),
                     "right" => (*amount, Axis::Horizontal),
                     _ => (*amount, Axis::Vertical),
                 };
-                press_all(e, mods, Direction::Press)?;
-                e.scroll(len, axis).map_err(err)?;
-                press_all(e, mods, Direction::Release)?;
+                let mods = mods.clone();
+                // The wheel goes to the window under the cursor: borrow it for a moment.
+                self.borrow_mouse(|e| {
+                    e.move_mouse(target.0, target.1, Coordinate::Abs).map_err(err)?;
+                    sleep(Duration::from_millis(30));
+                    press_all(e, &mods, Direction::Press)?;
+                    e.scroll(len, axis).map_err(err)?;
+                    press_all(e, &mods, Direction::Release)
+                })?;
             }
             Action::Type(text) => {
                 // Send in modest chunks so long text doesn't overflow the input queue.
                 let chars: Vec<char> = text.chars().collect();
                 for chunk in chars.chunks(64) {
                     let s: String = chunk.iter().collect();
-                    e.text(&s).map_err(err)?;
+                    self.enigo.text(&s).map_err(err)?;
                     sleep(Duration::from_millis(15));
                 }
             }
             Action::Key { combo, repeat } => {
                 for _ in 0..*repeat {
-                    tap_combo(e, combo)?;
+                    tap_combo(&mut self.enigo, combo)?;
                     sleep(Duration::from_millis(30));
                 }
             }
             Action::HoldKey { combo, secs } => {
-                press_all(e, combo, Direction::Press)?;
+                press_all(&mut self.enigo, combo, Direction::Press)?;
                 sleep(Duration::from_secs_f64(*secs));
-                press_all(e, combo, Direction::Release)?;
+                press_all(&mut self.enigo, combo, Direction::Release)?;
             }
             Action::Screenshot
             | Action::Zoom(_)

@@ -175,3 +175,30 @@ fn overlay_window_visible() -> bool {
 fn overlay_window_visible() -> bool {
     false
 }
+
+/// `panoram --tap-test X Y`: click and scroll at physical pixel (X, Y) the way the agent does,
+/// and report whether your mouse cursor moved.
+pub fn tap_test(x: i64, y: i64) -> Result<()> {
+    let mut hands = crate::hands::Hands::new()?;
+    crate::touch::set_cursor_pos((1200, 900));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let before = crate::touch::cursor_pos();
+    println!("  touch device: {}", crate::touch::Touch::new().is_some());
+    let t = Instant::now();
+    hands.perform(
+        &crate::hands::Action::Click { button: enigo::Button::Left, count: 1, at: Some((x, y)), mods: vec![] },
+        1.0,
+    )?;
+    println!("  click took {:?}; cursor before {before:?}, after {:?}", t.elapsed(), crate::touch::cursor_pos());
+    for i in 0..8 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        println!("  +{}ms cursor {:?}", 50 * (i + 1), crate::touch::cursor_pos());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    hands.perform(
+        &crate::hands::Action::Click { button: enigo::Button::Right, count: 1, at: Some((x, y)), mods: vec![] },
+        1.0,
+    )?;
+    println!("  right-click: cursor after {:?}", crate::touch::cursor_pos());
+    Ok(())
+}

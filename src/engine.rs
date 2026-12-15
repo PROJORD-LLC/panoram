@@ -22,6 +22,8 @@ const TRANSCRIPT_MAX: usize = 12;
 /// How long an ignored, possibly unfinished utterance can still be joined to what's said next.
 const FRAGMENT_WINDOW: Duration = Duration::from_secs(10);
 const MAX_FRAGMENTS: usize = 3;
+/// How long after a command a bare "more" / "again" still refers to it.
+const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct Engine {
     _overlay: Overlay,
@@ -104,6 +106,8 @@ fn controller(
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
     let mut current: Option<Task> = None;
+    // When the last command was given, for short follow-ups like "a little more".
+    let mut last_command_at: Option<Instant> = None;
 
     while running.load(Ordering::Relaxed) {
         let text = match utt_rx.recv_timeout(Duration::from_millis(200)) {
@@ -147,6 +151,20 @@ fn controller(
         } else {
             None
         };
+        // "A little more" / "again" right after a command means: do the last thing again.
+        let last_request = current
+            .as_ref()
+            .map(|t| t.request.clone())
+            .or_else(|| previous.as_ref().map(|(r, _)| r.clone()));
+        let fast = fast.or_else(|| {
+            let recent_cmd = last_command_at.is_some_and(|t| t.elapsed() < FOLLOW_UP_WINDOW);
+            match (recent_cmd && router::is_follow_up(&text), &last_request) {
+                (true, Some(last)) => Some(format!(
+                    "{text} (follow-up: repeat or continue the previous request, \"{last}\", a bit more)"
+                )),
+                _ => None,
+            }
+        });
         let intent = match fast {
             Some(cmd) => Ok(Intent::Command(cmd)),
             None => router::classify(
@@ -184,6 +202,7 @@ fn controller(
             }
             Intent::Command(mut request) => {
                 fragments.clear();
+                last_command_at = Some(Instant::now());
                 // You talked over Panoram with a new request: stop speaking and get to it.
                 echo.hush();
                 // A new command while busy is a correction or a change of plan: stop the old task.

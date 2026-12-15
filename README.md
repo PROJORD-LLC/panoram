@@ -19,6 +19,11 @@ away. Just below it, a small caption shows what Panoram is doing, one action at 
 ring, and fades out, so you can see where it clicked. All of these are click-through and left out of screen captures, so the AI never sees them and they
 never get in your way.
 
+Panoram clicks with its own virtual touch device, not your mouse, so you can keep using your mouse
+while it works and a moving mouse can't knock a click off target. Scrolling, right-clicks and drags
+borrow the cursor for a split second and put it back where you left it. (Set `PANORAM_REAL_MOUSE=1`
+to click with the real mouse instead.) The keyboard is shared: typing goes to the focused window.
+
 The window shows how many tokens this session has used (input, the cached part of it, and output),
 counting both the speech router and the action model, so you can keep an eye on cost.
 
