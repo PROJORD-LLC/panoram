@@ -1,0 +1,32 @@
+[package]
+name = "ascend"
+version = "0.1.0"
+edition = "2021"
+description = "Hands-free, voice-driven PC control"
+license = "MIT"
+authors = ["PROJORD LLC"]
+
+[dependencies]
+eframe = "0.38"
+xcap = "0.10"
+enigo = "0.6"
+cpal = "0.18"
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+ureq = { version = "3", features = ["json"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tts = "0.26"
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+anyhow = "1"
+dirs = "6"
+
+[profile.release]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,30 @@
+# Builds Ascend.exe from source on GitHub's Windows runners and attaches it to a release whenever
+# a release is published. The download button on projord.com points at
+# releases/latest/download/Ascend.exe, so publishing a release is all it takes to ship.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Attach to release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp target/release/ascend.exe Ascend.exe
+          gh release upload "${{ github.event.release.tag_name }}" Ascend.exe --clobber

@@ -1,0 +1,215 @@
+//! Orchestrator: starts the three tiers, routes each utterance, and makes sure only one task
+//! drives the mouse and keyboard at a time.
+
+use crate::agent::{self, AgentCtx, Handoff, TriggerSource};
+use crate::config::RunSettings;
+use crate::eyes::Eyes;
+use crate::router::{self, Intent};
+use crate::ui_state::UiHandle;
+use crate::{ears, voice};
+use crossbeam_channel::RecvTimeoutError;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const TRANSCRIPT_WINDOW: Duration = Duration::from_secs(120);
+const TRANSCRIPT_MAX: usize = 12;
+
+pub struct Engine {
+    running: Arc<AtomicBool>,
+    current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+struct Task {
+    handle: JoinHandle<()>,
+    cancel: Arc<AtomicBool>,
+    request: String,
+}
+
+impl Engine {
+    pub fn start(settings: RunSettings, ui: UiHandle) -> Engine {
+        let running = Arc::new(AtomicBool::new(true));
+        let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
+        let engine = Engine {
+            running: running.clone(),
+            current_cancel: current_cancel.clone(),
+        };
+
+        std::thread::Builder::new()
+            .name("controller".into())
+            .spawn(move || controller(settings, ui, running, current_cancel))
+            .expect("spawn controller");
+        engine
+    }
+
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::Relaxed);
+        if let Ok(c) = self.current_cancel.lock() {
+            if let Some(flag) = c.as_ref() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn controller(
+    settings: RunSettings,
+    ui: UiHandle,
+    running: Arc<AtomicBool>,
+    current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+) {
+    ui.log(format!(
+        "Started. Agent model: {} · Router model: {} ({})",
+        settings.agent_model,
+        settings.router_model,
+        settings.provider.label()
+    ));
+    let muted = Arc::new(AtomicBool::new(false));
+    let eyes = Eyes::spawn(running.clone(), ui.clone());
+    let speak = voice::spawn(running.clone(), muted.clone());
+    let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<String>();
+    ears::spawn(running.clone(), muted.clone(), utt_tx, ui.clone());
+
+    let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
+    let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+    let mut current: Option<Task> = None;
+
+    while running.load(Ordering::Relaxed) {
+        let text = match utt_rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(t) => t,
+            Err(RecvTimeoutError::Timeout) => {
+                if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
+                    current = None;
+                    ui.status("Listening");
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        ui.log(format!("Heard: \"{text}\""));
+
+        let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
+        if !busy {
+            current = None;
+        }
+
+        // Instant local interrupt: never wait on the network to stop the hands.
+        if router::is_stop_phrase(&text) {
+            if let Some(t) = &current {
+                t.cancel.store(true, Ordering::Relaxed);
+                ui.log("Stopping the current task.");
+                ui.status("Listening");
+            }
+            push_transcript(&mut transcript, text);
+            continue;
+        }
+
+        let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
+        let previous = last_task.lock().ok().and_then(|g| g.clone());
+        let intent = router::classify(
+            &settings,
+            &recent,
+            &text,
+            current.as_ref().map(|t| t.request.as_str()),
+            previous.as_ref(),
+        );
+        push_transcript(&mut transcript, text.clone());
+
+        let intent = match intent {
+            Ok(i) => i,
+            Err(e) => {
+                ui.log(format!("Router error: {e:#}"));
+                continue;
+            }
+        };
+
+        match intent {
+            Intent::Ignore => ui.log("Router: not for me, ignoring."),
+            Intent::Stop => {
+                if let Some(t) = &current {
+                    t.cancel.store(true, Ordering::Relaxed);
+                    ui.log("Router: stop requested, cancelling the task.");
+                }
+            }
+            Intent::Command(mut request) => {
+                // A new command while busy is a correction or a change of plan: stop the old task.
+                if let Some(old) = current.take() {
+                    if !old.handle.is_finished() {
+                        old.cancel.store(true, Ordering::Relaxed);
+                        request = format!(
+                            "{request}\n(This interrupts the task you were doing: \"{}\". Check the screen for where it was left.)",
+                            old.request
+                        );
+                        // Wait briefly for the old task to let go of the mouse and keyboard.
+                        let deadline = Instant::now() + Duration::from_secs(3);
+                        while !old.handle.is_finished() && Instant::now() < deadline {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                }
+                ui.log(format!("Router → task: {request}"));
+
+                let cancel = Arc::new(AtomicBool::new(false));
+                if let Ok(mut c) = current_cancel.lock() {
+                    *c = Some(cancel.clone());
+                }
+                let ctx = AgentCtx {
+                    settings: settings.clone(),
+                    eyes: eyes.clone(),
+                    cancel: cancel.clone(),
+                    ui: ui.clone(),
+                    speak: speak.clone(),
+                };
+                let handoff = Handoff {
+                    source: TriggerSource::AudioCommand,
+                    request: request.clone(),
+                    transcript: transcript.iter().map(|(_, s)| s.clone()).collect(),
+                    previous_task: previous,
+                };
+                let last = last_task.clone();
+                let ui2 = ui.clone();
+                let req2 = request.clone();
+                let handle = std::thread::Builder::new()
+                    .name("task".into())
+                    .spawn(move || {
+                        let summary = agent::run_task(&ctx, handoff);
+                        if let Ok(mut l) = last.lock() {
+                            *l = Some((req2, summary));
+                        }
+                        if !ctx.cancel.load(Ordering::Relaxed) {
+                            ui2.status("Listening");
+                        }
+                    })
+                    .expect("spawn task");
+                current = Some(Task {
+                    handle,
+                    cancel,
+                    request,
+                });
+            }
+        }
+    }
+
+    if let Some(t) = current {
+        t.cancel.store(true, Ordering::Relaxed);
+    }
+    ui.log("Stopped.");
+    ui.status("Idle");
+}
+
+fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
+    t.push_back((Instant::now(), text));
+    while t.len() > TRANSCRIPT_MAX
+        || t.front().is_some_and(|(at, _)| at.elapsed() > TRANSCRIPT_WINDOW)
+    {
+        t.pop_front();
+    }
+}

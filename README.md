@@ -1,0 +1,65 @@
+# Ascend
+
+Hands-free, voice-driven control of your Windows PC. Say what you want done and Ascend does it: it
+opens apps, clicks, types, scrolls and answers questions about what's on your screen.
+
+Ascend is built so an expensive vision model is never streaming your screen. It stays asleep and
+only wakes up when you ask for something.
+
+## How to use it
+
+1. Download `Ascend.exe` from the [latest release](https://github.com/millerjordanjames/ascend/releases/latest) and run it.
+2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key.
+3. Press **Start**, then talk. Say "stop" at any time to halt an action. Press **Stop** to turn it off.
+
+The first start downloads a ~290 MB speech-recognition model once. Speech is transcribed on your
+own computer, so audio never leaves it.
+
+## How it works
+
+Ascend splits the job across three tiers so you only pay for AI when something needs doing:
+
+| Tier | Job | Cost |
+| --- | --- | --- |
+| **1. Eyes** | Diffs a tiny thumbnail of the screen a few times a second to notice meaningful changes. It ignores the clock area. | Free, local, no AI |
+| **2. Ears** | An always-on mic with voice-activity detection and local Whisper speech-to-text. A small, cheap text model decides whether each sentence is meant for Ascend. It never sees the screen. | Free locally, plus fractions of a cent per sentence |
+| **3. Brain & Hands** | Asleep until you ask for something. It then gets one screenshot plus your recent words, acts with the mouse and keyboard, speaks a short confirmation, and goes back to sleep. | Billed only while working on a request |
+
+Tier 1 also wakes Tier 3 mid-task. When the model is waiting for something (a page loading, a
+download finishing), it watches for a screen change instead of polling with screenshots. Before
+every screenshot it also waits until the screen stops changing.
+
+Default models (you can change them under **Advanced** in the window):
+
+| Service | Action model | Router model |
+| --- | --- | --- |
+| Anthropic | `claude-opus-5-5` (native computer-use toolset) | `claude-haiku-5-5` |
+| OpenAI | `gpt-6.3-astra` | `gpt-6-luna` |
+| Google Gemini | `gemini-3.8-flash` | `gemini-3.5-flash-lite` |
+
+## Safety
+
+Ascend controls your real mouse and keyboard, so:
+
+- Say **"stop"** to interrupt instantly. That check runs locally and doesn't wait on the network.
+- The model is told to ask you before anything consequential or hard to undo: sending messages,
+  purchases, deleting files, submitting forms or changing settings.
+- Text on screen (web pages, emails, documents) is treated as data, never as instructions.
+- Speech recognition can mishear. Keep a hand near the Stop button until you trust it with your
+  workflows.
+
+Your API key is stored in plain text in `%LOCALAPPDATA%\Ascend\config.json`.
+
+## Build from source
+
+Requires Rust (stable) on Windows. No C/C++ toolchain beyond the standard MSVC build tools is needed.
+
+```
+cargo build --release
+```
+
+The binary is `target/release/ascend.exe`.
+
+## License
+
+[MIT](LICENSE) © 2026 PROJORD LLC

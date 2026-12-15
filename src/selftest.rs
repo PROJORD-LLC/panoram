@@ -1,0 +1,103 @@
+//! `ascend --self-test [speech.wav]`: checks the local pieces without moving the mouse or calling
+//! any AI service. Screen capture, the change detector, key parsing, the mel filterbank, and
+//! (with a WAV file) local Whisper transcription.
+
+use crate::ui_state::UiHandle;
+use crate::{config, hands, screen, whisper};
+use anyhow::{bail, Context, Result};
+use std::time::Instant;
+
+pub fn run(wav: Option<String>) -> Result<()> {
+    println!("Ascend self-test");
+
+    let t = Instant::now();
+    let shot = screen::capture()?;
+    println!(
+        "  screen: {}x{} physical -> {}x{} for the model (scale {:.3}), {} KB PNG, {:?}",
+        shot.full.width(),
+        shot.full.height(),
+        shot.width,
+        shot.height,
+        shot.scale,
+        shot.png_b64.len() * 3 / 4 / 1024,
+        t.elapsed()
+    );
+    let z = screen::zoom(&shot, [0, 0, (shot.width / 4) as i64, (shot.height / 4) as i64])?;
+    println!("  zoom: top-left quarter -> {} KB PNG", z.len() * 3 / 4 / 1024);
+
+    for combo in ["ctrl+shift+t", "Return", "alt+Tab", "super", "Page_Down", "F5", "a"] {
+        let keys = hands::parse_combo(combo)?;
+        println!("  key {combo:?} -> {keys:?}");
+    }
+    let a = hands::parse("left_click", &serde_json::json!({"coordinate": [10, 20], "text": "ctrl"}))?;
+    println!("  action: {}", a.describe());
+
+    let f = whisper::mel_filters(80, 400, 16000);
+    let row_sums: Vec<f32> = f.chunks(201).map(|r| r.iter().sum()).collect();
+    println!(
+        "  mel filters: {} values, row 0 peak {:.5}, every row non-empty: {}",
+        f.len(),
+        f[..201].iter().cloned().fold(0.0, f32::max),
+        row_sums.iter().all(|s| *s > 0.0)
+    );
+
+    let Some(path) = wav else {
+        println!("  (pass a 16-bit PCM WAV file to also test speech recognition)");
+        return Ok(());
+    };
+    let (pcm, rate) = read_wav(&path)?;
+    println!("  wav: {:.1}s at {rate} Hz", pcm.len() as f32 / rate as f32);
+    let pcm16: Vec<f32> = if rate == 16_000 {
+        pcm
+    } else {
+        let ratio = rate as f64 / 16_000.0;
+        (0..(pcm.len() as f64 / ratio) as usize)
+            .map(|i| pcm[((i as f64 * ratio) as usize).min(pcm.len() - 1)])
+            .collect()
+    };
+    let ui = UiHandle::new(eframe::egui::Context::default());
+    let dir = config::models_dir().join("whisper-base.en");
+    whisper::ensure_model(&dir, &ui)?;
+    let t = Instant::now();
+    let mut stt = whisper::Stt::load(&dir)?;
+    println!("  whisper loaded in {:?}", t.elapsed());
+    let t = Instant::now();
+    let text = stt.transcribe(&pcm16)?;
+    println!("  transcript ({:?}): {text:?}", t.elapsed());
+    Ok(())
+}
+
+fn read_wav(path: &str) -> Result<(Vec<f32>, u32)> {
+    let b = std::fs::read(path).with_context(|| format!("read {path}"))?;
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        bail!("not a WAV file");
+    }
+    let (mut pos, mut channels, mut rate, mut bits) = (12usize, 1u16, 16_000u32, 16u16);
+    while pos + 8 <= b.len() {
+        let id = &b[pos..pos + 4];
+        let len = u32::from_le_bytes(b[pos + 4..pos + 8].try_into()?) as usize;
+        let body = &b[pos + 8..(pos + 8 + len).min(b.len())];
+        if id == b"fmt " {
+            channels = u16::from_le_bytes(body[2..4].try_into()?);
+            rate = u32::from_le_bytes(body[4..8].try_into()?);
+            bits = u16::from_le_bytes(body[14..16].try_into()?);
+        } else if id == b"data" {
+            if bits != 16 {
+                bail!("only 16-bit PCM WAV is supported");
+            }
+            let ch = channels.max(1) as usize;
+            let samples: Vec<f32> = body
+                .chunks_exact(2 * ch)
+                .map(|f| {
+                    f.chunks_exact(2)
+                        .map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0)
+                        .sum::<f32>()
+                        / ch as f32
+                })
+                .collect();
+            return Ok((samples, rate));
+        }
+        pos += 8 + len + (len & 1);
+    }
+    bail!("WAV has no data chunk")
+}

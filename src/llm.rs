@@ -1,0 +1,169 @@
+//! Raw HTTP access to the three providers, plus a simple text-in/text-out call used by the router.
+
+use crate::config::{Provider, RunSettings};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
+pub const OPENAI_URL: &str = "https://api.openai.com/v1/responses";
+
+pub fn gemini_url(model: &str) -> String {
+    format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+}
+
+fn agent() -> ureq::Agent {
+    let cfg = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(240)))
+        .build();
+    ureq::Agent::new_with_config(cfg)
+}
+
+/// POST a JSON body and return the parsed JSON response. Retries rate limits, overloads and
+/// server errors a few times with backoff; any other non-2xx status becomes an error that
+/// includes the start of the response body.
+pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value> {
+    let agent = agent();
+    let mut delay = Duration::from_millis(800);
+    for attempt in 0..4 {
+        let mut req = agent.post(url);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let result = req.send_json(body);
+        let mut resp = match result {
+            Ok(r) => r,
+            Err(e) if attempt < 3 => {
+                std::thread::sleep(delay);
+                delay *= 2;
+                let _ = e;
+                continue;
+            }
+            Err(e) => return Err(anyhow!("network error: {e}")),
+        };
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_string()
+            .unwrap_or_default();
+        if (200..300).contains(&status) {
+            return serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"));
+        }
+        let retryable = status == 429 || status == 529 || status >= 500;
+        if retryable && attempt < 3 {
+            std::thread::sleep(delay);
+            delay *= 2;
+            continue;
+        }
+        let snippet: String = text.chars().take(700).collect();
+        bail!("HTTP {status}: {snippet}");
+    }
+    bail!("request failed after retries")
+}
+
+pub fn anthropic_headers<'a>(key: &'a str, beta: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+    let mut h = vec![
+        ("x-api-key", key),
+        ("anthropic-version", ANTHROPIC_VERSION),
+        ("content-type", "application/json"),
+    ];
+    if let Some(b) = beta {
+        h.push(("anthropic-beta", b));
+    }
+    h
+}
+
+/// One-shot text completion with the given model. Used by the Tier 2 intent router.
+pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<String> {
+    match s.provider {
+        Provider::Anthropic => {
+            let body = json!({
+                "model": model,
+                "max_tokens": 1024,
+                "system": system,
+                "output_config": { "effort": "low" },
+                "messages": [{ "role": "user", "content": user }],
+            });
+            let v = post_json(ANTHROPIC_URL, &anthropic_headers(&s.api_key, None), &body)?;
+            Ok(anthropic_text(&v))
+        }
+        Provider::OpenAI => {
+            let body = json!({ "model": model, "instructions": system, "input": user });
+            let auth = format!("Bearer {}", s.api_key);
+            let v = post_json(
+                OPENAI_URL,
+                &[("authorization", auth.as_str()), ("content-type", "application/json")],
+                &body,
+            )?;
+            Ok(openai_text(&v))
+        }
+        Provider::Gemini => {
+            let body = json!({
+                "systemInstruction": { "parts": [{ "text": system }] },
+                "contents": [{ "role": "user", "parts": [{ "text": user }] }],
+            });
+            let v = post_json(
+                &gemini_url(model),
+                &[("x-goog-api-key", s.api_key.as_str()), ("content-type", "application/json")],
+                &body,
+            )?;
+            Ok(gemini_text(&v))
+        }
+    }
+}
+
+pub fn anthropic_text(v: &Value) -> String {
+    v["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|b| b["type"] == "text")
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
+}
+
+pub fn openai_text(v: &Value) -> String {
+    let mut out = String::new();
+    for item in v["output"].as_array().into_iter().flatten() {
+        if item["type"] == "message" {
+            for c in item["content"].as_array().into_iter().flatten() {
+                if c["type"] == "output_text" {
+                    out.push_str(c["text"].as_str().unwrap_or(""));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn gemini_text(v: &Value) -> String {
+    v["candidates"][0]["content"]["parts"]
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| p["thought"] != true)
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
+}
+
+/// Pull the first {...} object out of a model reply (tolerates code fences and chatter).
+pub fn extract_json_object(s: &str) -> Option<Value> {
+    let start = s.find('{')?;
+    let end = s.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    serde_json::from_str(&s[start..=end]).ok()
+}
