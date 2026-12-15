@@ -1,6 +1,6 @@
-# Builds Ascend.exe from source on GitHub's Windows runners and attaches it to a release whenever
+# Builds Panoram.exe from source on GitHub's Windows runners and attaches it to a release whenever
 # a release is published. The download button on projord.com points at
-# releases/latest/download/Ascend.exe, so publishing a release is all it takes to ship.
+# releases/latest/download/Panoram.exe, so publishing a release is all it takes to ship.
 name: release
 
 on:
@@ -26,5 +26,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp target/release/ascend.exe Ascend.exe
-          gh release upload "${{ github.event.release.tag_name }}" Ascend.exe --clobber
+          cp target/release/panoram.exe Panoram.exe
+          gh release upload "${{ github.event.release.tag_name }}" Panoram.exe --clobber

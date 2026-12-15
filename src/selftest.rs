@@ -1,4 +1,4 @@
-//! `ascend --self-test [speech.wav]`: checks the local pieces without moving the mouse or calling
+//! `panoram --self-test [speech.wav]`: checks the local pieces without moving the mouse or calling
 //! any AI service. Screen capture, the change detector, key parsing, the mel filterbank, and
 //! (with a WAV file) local Whisper transcription.
 
@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use std::time::Instant;
 
 pub fn run(wav: Option<String>) -> Result<()> {
-    println!("Ascend self-test");
+    println!("Panoram self-test");
 
     let t = Instant::now();
     let shot = screen::capture()?;

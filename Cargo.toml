@@ -1,5 +1,5 @@
 [package]
-name = "ascend"
+name = "panoram"
 version = "0.1.0"
 edition = "2021"
 description = "Hands-free, voice-driven PC control"
@@ -30,3 +30,6 @@ opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[build-dependencies]
+winresource = "0.1"

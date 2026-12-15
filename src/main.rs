@@ -1,4 +1,4 @@
-// Ascend: hands-free, voice-driven PC control.
+// Panoram: hands-free, voice-driven PC control.
 // Copyright (c) 2026 PROJORD LLC. Licensed under the MIT License (see LICENSE).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -22,6 +22,9 @@ use eframe::egui;
 use engine::Engine;
 use ui_state::UiHandle;
 
+/// The Panoram mark (256 px, transparent), used for the window/taskbar icon and the header.
+const LOGO_PNG: &[u8] = include_bytes!("../assets/panoram-256.png");
+
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
@@ -32,14 +35,17 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    let mut viewport = egui::ViewportBuilder::default().with_title("Panoram");
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(LOGO_PNG) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Ascend")
+        viewport: viewport
             .with_inner_size([460.0, 600.0])
             .with_min_inner_size([380.0, 420.0]),
         ..Default::default()
     };
-    eframe::run_native("Ascend", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Panoram", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
 struct App {
@@ -47,6 +53,7 @@ struct App {
     ui: UiHandle,
     engine: Option<Engine>,
     error: Option<String>,
+    logo: Option<egui::TextureHandle>,
 }
 
 impl App {
@@ -56,6 +63,7 @@ impl App {
             ui: UiHandle::new(cc.egui_ctx.clone()),
             engine: None,
             error: None,
+            logo: load_logo(&cc.egui_ctx),
         }
     }
 
@@ -86,7 +94,12 @@ impl eframe::App for App {
         let snap = self.ui.snapshot();
 
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Ascend");
+            ui.horizontal(|ui| {
+                if let Some(logo) = &self.logo {
+                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(40.0, 40.0)));
+                }
+                ui.heading(egui::RichText::new("Panoram").strong());
+            });
             ui.label("Hands-free PC control. Talk to your computer.");
             ui.add_space(10.0);
 
@@ -186,4 +199,11 @@ impl eframe::App for App {
         self.cfg.save();
         self.stop();
     }
+}
+
+fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(LOGO_PNG).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture("panoram-logo", color, egui::TextureOptions::LINEAR))
 }

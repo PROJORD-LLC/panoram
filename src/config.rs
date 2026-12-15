@@ -101,7 +101,7 @@ impl Config {
 pub fn app_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Ascend")
+        .join("Panoram")
 }
 
 pub fn config_path() -> PathBuf {
