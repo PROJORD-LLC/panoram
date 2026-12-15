@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 const TRANSCRIPT_WINDOW: Duration = Duration::from_secs(120);
 const TRANSCRIPT_MAX: usize = 12;
+/// How long an ignored, possibly unfinished utterance can still be joined to what's said next.
+const FRAGMENT_WINDOW: Duration = Duration::from_secs(10);
+const MAX_FRAGMENTS: usize = 3;
 
 pub struct Engine {
     _overlay: Overlay,
@@ -86,6 +89,8 @@ fn controller(
     ears::spawn(running.clone(), muted.clone(), utt_tx, ui.clone(), voice_meter);
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
+    // Recent utterances the router ignored: possibly the start of a request said in pieces.
+    let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
     let mut current: Option<Task> = None;
 
@@ -120,10 +125,13 @@ fn controller(
         }
 
         let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
+        fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
+        let unfinished: Vec<String> = fragments.iter().map(|(_, s)| s.clone()).collect();
         let previous = last_task.lock().ok().and_then(|g| g.clone());
         let intent = router::classify(
             &settings,
             &recent,
+            &unfinished,
             &text,
             current.as_ref().map(|t| t.request.as_str()),
             previous.as_ref(),
@@ -139,7 +147,13 @@ fn controller(
         };
 
         match intent {
-            Intent::Ignore => ui.log("Not for me, ignoring."),
+            Intent::Ignore => {
+                ui.log(format!("Not for me (yet): \"{text}\""));
+                fragments.push_back((Instant::now(), text.clone()));
+                while fragments.len() > MAX_FRAGMENTS {
+                    fragments.pop_front();
+                }
+            }
             Intent::Stop => {
                 if let Some(t) = &current {
                     t.cancel.store(true, Ordering::Relaxed);
@@ -147,6 +161,7 @@ fn controller(
                 }
             }
             Intent::Command(mut request) => {
+                fragments.clear();
                 // A new command while busy is a correction or a change of plan: stop the old task.
                 if let Some(old) = current.take() {
                     if !old.handle.is_finished() {

@@ -19,7 +19,10 @@ const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
 const END_SILENCE_FRAMES: usize = 25; // ~750 ms of silence closes it
 const PREROLL_MS: usize = 300;
 const MIN_UTTERANCE_MS: usize = 400;
-const MAX_UTTERANCE_S: usize = 15;
+const MAX_UTTERANCE_S: usize = 20;
+/// After a sentence that sounds unfinished ("open Spotify and"), how long to wait for the rest
+/// (~1.5 s) before acting on what was said.
+const CONTINUE_FRAMES: usize = 50;
 
 pub fn spawn(
     running: Arc<AtomicBool>,
@@ -96,20 +99,62 @@ fn run(
     ui.log("Listening. Speech is transcribed on this computer.");
     ui.status("Listening");
 
-    vad_loop(&rx, rate, running, muted, voice, |utterance| {
-        let pcm16 = resample_to_16k(&utterance, rate);
+    // Returns false to ask the detector to keep listening: the sentence sounds unfinished, so the
+    // next stretch of speech is joined onto it. `last_chance` means no more is coming.
+    vad_loop(&rx, rate, running, muted, voice, |utterance, last_chance| {
+        let pcm16 = resample_to_16k(utterance, rate);
         ui.status("Transcribing…");
-        match stt.transcribe(&pcm16) {
+        let done = match stt.transcribe(&pcm16) {
             Ok(text) if !whisper::is_hallucination(&text) => {
-                let _ = out.send(text);
+                if !last_chance && sounds_unfinished(&text) {
+                    ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
+                    false
+                } else {
+                    let _ = out.send(text);
+                    true
+                }
             }
-            Ok(_) => {}
-            Err(e) => ui.error(format!("Transcription error: {e:#}")),
-        }
+            Ok(text) => {
+                if !text.trim().is_empty() {
+                    ui.log(format!("Ignored as noise: \"{}\"", text.trim()));
+                }
+                true
+            }
+            Err(e) => {
+                ui.error(format!("Transcription error: {e:#}"));
+                true
+            }
+        };
         ui.status("Listening");
+        done
     });
     drop(stream);
     Ok(())
+}
+
+/// Whether a transcript sounds like the speaker paused mid-sentence: it trails off with a comma
+/// or ellipsis, or ends on a word that needs something after it ("and", "the", "open").
+fn sounds_unfinished(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || t.ends_with('-') {
+        return true;
+    }
+    let last = t
+        .trim_end_matches(|c: char| !c.is_alphanumeric())
+        .rsplit(|c: char| c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    const DANGLING: &[&str] = &[
+        "and", "or", "but", "then", "so", "because", "the", "a", "an", "to", "of", "in", "on", "at",
+        "for", "with", "into", "onto", "from", "my", "your", "this", "that", "um", "uh", "open",
+        "click", "type", "search", "find", "play", "press", "select", "go", "show", "write", "send",
+        "like",
+    ];
+    DANGLING.contains(&last.as_str())
 }
 
 fn to_mono(samples: impl Iterator<Item = f32>, channels: usize) -> Vec<f32> {
@@ -129,7 +174,7 @@ fn vad_loop(
     running: &AtomicBool,
     muted: &AtomicBool,
     voice: &VoiceMeter,
-    mut on_utterance: impl FnMut(Vec<f32>),
+    mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
     let frame_len = rate * FRAME_MS / 1000;
     let preroll_len = rate * PREROLL_MS / 1000;
@@ -140,6 +185,9 @@ fn vad_loop(
     let mut voiced_run = 0usize;
     let mut silent_run = 0usize;
     let mut noise = 0.004f32;
+    // Speech kept after an unfinished-sounding sentence, and how long we've waited for more.
+    let mut held = false;
+    let mut held_frames = 0usize;
     let mut pitch = 0.4f32;
 
     while running.load(Ordering::Relaxed) {
@@ -155,6 +203,7 @@ fn vad_loop(
             preroll.clear();
             speech.clear();
             in_speech = false;
+            held = false;
             voiced_run = 0;
             continue;
         }
@@ -162,7 +211,13 @@ fn vad_loop(
         while pending.len() >= frame_len {
             let frame: Vec<f32> = pending.drain(..frame_len).collect();
             let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame_len as f32).sqrt();
-            let threshold = (noise * 3.0).max(0.008);
+            // Hysteresis: it takes clearly raised sound to start an utterance, but quieter sound
+            // (trailing consonants, soft word endings) is enough to keep one going.
+            let threshold = if in_speech {
+                (noise * 1.8).max(0.005)
+            } else {
+                (noise * 3.0).max(0.008)
+            };
             let voiced = rms > threshold;
             if voiced {
                 if let Some(hz) = meter::estimate_pitch(&frame, rate) {
@@ -183,8 +238,20 @@ fn vad_loop(
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
                     silent_run = 0;
-                    speech.clear();
+                    if !held {
+                        speech.clear();
+                    }
+                    // When continuing a held sentence, the new speech is appended to it.
+                    held = false;
                     speech.extend(preroll.drain(..));
+                } else if held {
+                    held_frames += 1;
+                    if held_frames >= CONTINUE_FRAMES {
+                        // Nothing more came: act on what was said.
+                        held = false;
+                        on_utterance(&speech, true);
+                        speech.clear();
+                    }
                 }
             } else {
                 speech.extend_from_slice(&frame);
@@ -192,9 +259,17 @@ fn vad_loop(
                 if silent_run >= END_SILENCE_FRAMES || speech.len() >= rate * MAX_UTTERANCE_S {
                     in_speech = false;
                     voiced_run = 0;
-                    let utterance = std::mem::take(&mut speech);
-                    if utterance.len() >= rate * MIN_UTTERANCE_MS / 1000 {
-                        on_utterance(utterance);
+                    if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
+                        let last_chance = speech.len() >= rate * MAX_UTTERANCE_S;
+                        if on_utterance(&speech, last_chance) {
+                            speech.clear();
+                        } else {
+                            held = true;
+                            held_frames = 0;
+                            preroll.clear();
+                        }
+                    } else {
+                        speech.clear();
                     }
                 }
             }
@@ -227,4 +302,19 @@ fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sounds_unfinished;
+
+    #[test]
+    fn spots_unfinished_sentences() {
+        for t in ["Open Spotify and", "Open Spotify and.", "Go to the", "Search for,", "Type um...", "Open my"] {
+            assert!(sounds_unfinished(t), "{t}");
+        }
+        for t in ["Open Spotify.", "Play my liked songs", "Scroll down", "Stop.", "What does this say?"] {
+            assert!(!sounds_unfinished(t), "{t}");
+        }
+    }
 }

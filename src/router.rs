@@ -23,7 +23,9 @@ For the NEW utterance, decide:
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
-When unsure, lean towards "ignore" unless the utterance is clearly an instruction to a computer.
+Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
+
+When unsure, lean towards "ignore" unless the utterance (joined with any pieces it continues) is clearly an instruction to a computer.
 The transcript comes from speech recognition and may contain mistakes. Infer the intended words.
 
 Reply with only a JSON object, no other text:
@@ -32,6 +34,7 @@ Reply with only a JSON object, no other text:
 pub fn classify(
     s: &RunSettings,
     recent: &[String],
+    unfinished: &[String],
     utterance: &str,
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
@@ -47,6 +50,15 @@ pub fn classify(
         user.push('\n');
     }
     user.push_str("</recent_transcript>\n");
+    if !unfinished.is_empty() {
+        user.push_str("<unfinished_earlier>\n");
+        for u in unfinished {
+            user.push_str("- ");
+            user.push_str(u);
+            user.push('\n');
+        }
+        user.push_str("</unfinished_earlier>\n");
+    }
     match running_task {
         Some(t) => user.push_str(&format!("<assistant_state>busy with: {t}</assistant_state>\n")),
         None => user.push_str("<assistant_state>idle</assistant_state>\n"),
