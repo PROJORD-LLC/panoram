@@ -108,13 +108,20 @@ impl Anthropic {
         let body = json!({
             "model": self.s.agent_model,
             "max_tokens": 16000,
-            "system": self.system,
+            // Instructions and tools are the same for every voice command. A 1-hour cache marker at
+            // the end of them (tools render first, so this covers both) lets each new command read
+            // them from cache instead of paying for them again; commands are often minutes apart.
+            "system": [{
+                "type": "text",
+                "text": self.system,
+                "cache_control": { "type": "ephemeral", "ttl": "1h" }
+            }],
             "tools": [
                 { "type": "computer_toolset_20260801" },
                 { "name": "wait_for_screen_change", "description": WAIT_DESC, "input_schema": wait_schema() }
             ],
             "output_config": { "effort": "medium" },
-            // Automatic prompt caching: each step re-sends the whole task history.
+            // Automatic prompt caching for the growing task history (each step re-sends it).
             "cache_control": { "type": "ephemeral" },
             // If a safety classifier declines, let the API retry on a suitable fallback model.
             "fallbacks": "default",
