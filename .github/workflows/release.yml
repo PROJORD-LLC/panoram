@@ -23,20 +23,20 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - shell: bash
         run: cp target/release/Panoram.exe Panoram.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: windows, path: Panoram.exe }
 
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
       - uses: Swatinem/rust-cache@v2
@@ -65,14 +65,14 @@ jobs:
           # needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
           codesign --force --deep --sign - $APP
           ditto -c -k --keepParent $APP Panoram-macOS.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: macos, path: Panoram-macOS.zip }
 
   linux:
     # Ubuntu 24.04: PipeWire 1.0 headers, which the screenshot library needs (22.04 is too old).
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: System libraries
@@ -92,7 +92,7 @@ jobs:
           cp packaging/linux/panoram.desktop packaging/linux/install.sh Panoram/
           cp LICENSE Panoram/ 2>/dev/null || true
           tar -czf Panoram-Linux-x86_64.tar.gz Panoram
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: linux, path: Panoram-Linux-x86_64.tar.gz }
 
   publish:
@@ -100,7 +100,7 @@ jobs:
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with: { merge-multiple: true }
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
