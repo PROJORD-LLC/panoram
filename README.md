@@ -8,7 +8,7 @@ only wakes up when you ask for something.
 
 ## How to use it
 
-1. Download `Panoram.exe` from the [latest release](https://github.com/millerjordanjames/ascend/releases/latest) and run it.
+1. Download `Panoram.exe` from the [latest release](https://github.com/millerjordanjames/panoram/releases/latest) and run it.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key.
 3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
