@@ -169,6 +169,16 @@ impl eframe::App for App {
                                     .desired_width(FIELD_W),
                             );
                             ui.end_row();
+
+                            // Where to get a key, for whichever service is selected.
+                            ui.label("");
+                            let p = self.cfg.provider;
+                            ui.add(egui::Hyperlink::from_label_and_url(
+                                    egui::RichText::new("Get a key ↗").size(13.0).color(pal.title),
+                                    p.key_url(),
+                                ))
+                            .on_hover_text(p.key_steps());
+                            ui.end_row();
                         });
 
                         egui::CollapsingHeader::new(egui::RichText::new("Advanced: models").color(pal.muted))

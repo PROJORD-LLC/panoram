@@ -9,7 +9,7 @@ only wakes up when you ask for something.
 ## How to use it
 
 1. Download `Panoram.exe` from the [latest release](https://github.com/millerjordanjames/panoram/releases/latest) and run it.
-2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key.
+2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. The **Get a key** link under the key field opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
 3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
 While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk. Its

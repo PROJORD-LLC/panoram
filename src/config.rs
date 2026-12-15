@@ -23,6 +23,24 @@ impl Provider {
         }
     }
 
+    /// The page where the user creates an API key for this service.
+    pub fn key_url(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "https://platform.claude.com/settings/keys",
+            Provider::OpenAI => "https://platform.openai.com/api-keys",
+            Provider::Gemini => "https://aistudio.google.com/apikey",
+        }
+    }
+
+    /// Short steps for getting a key, shown when hovering the "Get a key" link.
+    pub fn key_steps(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "1. Sign in to the Claude Console (or create an account).\n2. Click \"Create Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits under Billing first: usage is pay-as-you-go.\n\nA Claude Pro or Max subscription doesn't include API access.",
+            Provider::OpenAI => "1. Sign in to the OpenAI Platform (or create an account).\n2. Click \"Create new secret key\", name it Panoram, and copy it.\n3. Paste it here. Add a payment method under Billing first.\n\nA ChatGPT Plus subscription doesn't include API access.",
+            Provider::Gemini => "1. Sign in to Google AI Studio with your Google account.\n2. Click \"Create API key\" and copy it.\n3. Paste it here. There's a free tier with lower limits.",
+        }
+    }
+
     /// Tier 3: the vision-action model that sees the screen and drives the mouse/keyboard.
     pub fn default_agent_model(self) -> &'static str {
         match self {
