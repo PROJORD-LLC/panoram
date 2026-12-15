@@ -10,6 +10,7 @@ mod engine;
 mod eyes;
 mod hands;
 mod llm;
+mod overlay;
 mod router;
 mod screen;
 mod selftest;
@@ -28,7 +29,7 @@ const LOGO_PNG: &[u8] = include_bytes!("../assets/panoram-256.png");
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
-        if let Err(e) = selftest::run(args.next()) {
+        if let Err(e) = selftest::run(args.next(), LOGO_PNG) {
             eprintln!("self-test failed: {e:#}");
             std::process::exit(1);
         }
@@ -77,7 +78,7 @@ impl App {
         self.cfg.save();
         self.ui.clear();
         self.ui.status("Starting…");
-        self.engine = Some(Engine::start(s, self.ui.clone()));
+        self.engine = Some(Engine::start(s, self.ui.clone(), LOGO_PNG));
     }
 
     fn stop(&mut self) {

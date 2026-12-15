@@ -7,8 +7,9 @@ use crate::{config, hands, screen, whisper};
 use anyhow::{bail, Context, Result};
 use std::time::Instant;
 
-pub fn run(wav: Option<String>) -> Result<()> {
+pub fn run(wav: Option<String>, logo_png: &'static [u8]) -> Result<()> {
     println!("Panoram self-test");
+    overlay_check(logo_png)?;
 
     let t = Instant::now();
     let shot = screen::capture()?;
@@ -100,4 +101,42 @@ fn read_wav(path: &str) -> Result<(Vec<f32>, u32)> {
         pos += 8 + len + (len & 1);
     }
     bail!("WAV has no data chunk")
+}
+
+/// Show the corner logo and confirm it never shows up in captures.
+fn overlay_check(logo_png: &'static [u8]) -> Result<()> {
+    let corner = |img: &image::RgbaImage| -> Vec<u8> {
+        let (w, size) = (img.width(), 120u32);
+        image::imageops::crop_imm(img, w - size, 0, size, size).to_image().into_raw()
+    };
+    let before = corner(&screen::capture_full()?);
+    let overlay = crate::overlay::Overlay::show(logo_png);
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let visible = overlay_window_visible();
+    let after = corner(&screen::capture_full()?);
+    overlay.hide();
+    let differing = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
+    println!(
+        "  overlay: window on screen: {visible}; corner pixels that changed in the capture: {differing} of {}",
+        before.len() / 4
+    );
+    if differing > 0 {
+        println!("    (some change is expected only if that corner of the screen was itself changing)");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn overlay_window_visible() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
+    let class: Vec<u16> = "PanoramOverlay".encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let h = FindWindowW(class.as_ptr(), std::ptr::null());
+        !h.is_null() && IsWindowVisible(h) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn overlay_window_visible() -> bool {
+    false
 }

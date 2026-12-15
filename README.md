@@ -12,6 +12,9 @@ only wakes up when you ask for something.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key.
 3. Press **Start**, then talk. Say "stop" at any time to halt an action. Press **Stop** to turn it off.
 
+While Panoram is running, its logo sits faintly in the top-right corner of your screen. The logo
+is click-through and left out of screen captures, so the AI never sees it and it never gets in your way.
+
 The first start downloads a ~290 MB speech-recognition model once. Speech is transcribed on your
 own computer, so audio never leaves it.
 

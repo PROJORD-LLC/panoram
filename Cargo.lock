@@ -3708,6 +3708,7 @@ dependencies = [
  "tokenizers 0.22.2",
  "tts",
  "ureq",
+ "windows-sys 0.61.2",
  "winresource",
  "xcap",
 ]

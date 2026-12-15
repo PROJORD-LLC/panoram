@@ -4,6 +4,7 @@
 use crate::agent::{self, AgentCtx, Handoff, TriggerSource};
 use crate::config::RunSettings;
 use crate::eyes::Eyes;
+use crate::overlay::Overlay;
 use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
 use crate::{ears, voice};
@@ -18,6 +19,7 @@ const TRANSCRIPT_WINDOW: Duration = Duration::from_secs(120);
 const TRANSCRIPT_MAX: usize = 12;
 
 pub struct Engine {
+    _overlay: Overlay,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
@@ -29,10 +31,11 @@ struct Task {
 }
 
 impl Engine {
-    pub fn start(settings: RunSettings, ui: UiHandle) -> Engine {
+    pub fn start(settings: RunSettings, ui: UiHandle, logo_png: &'static [u8]) -> Engine {
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let engine = Engine {
+            _overlay: Overlay::show(logo_png),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
         };
@@ -45,6 +48,7 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        self._overlay.hide();
         self.running.store(false, Ordering::Relaxed);
         if let Ok(c) = self.current_cancel.lock() {
             if let Some(flag) = c.as_ref() {
