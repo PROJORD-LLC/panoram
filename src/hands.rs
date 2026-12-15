@@ -322,12 +322,19 @@ fn fkey(n: u8) -> Result<Key> {
 
 pub struct Hands {
     enigo: Enigo,
+    pointer: Option<std::sync::Arc<crate::pointer::Pointer>>,
 }
 
 impl Hands {
     pub fn new() -> Result<Hands> {
         let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?;
-        Ok(Hands { enigo })
+        Ok(Hands { enigo, pointer: None })
+    }
+
+    /// Show clicks on screen with the animated pointer.
+    pub fn with_pointer(mut self, p: std::sync::Arc<crate::pointer::Pointer>) -> Hands {
+        self.pointer = Some(p);
+        self
     }
 
     /// Current cursor position in model space.
@@ -356,8 +363,16 @@ impl Hands {
             } => {
                 if let Some(p) = at {
                     let (x, y) = to_phys(*p);
+                    // Let the on-screen pointer glide there first, then click when it arrives.
+                    if let Some(ptr) = &self.pointer {
+                        let from = e.location().unwrap_or((x, y));
+                        ptr.glide(from, (x, y));
+                    }
                     e.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
                     sleep(Duration::from_millis(40));
+                }
+                if let (Some(ptr), Ok(here)) = (&self.pointer, e.location()) {
+                    ptr.click(here, *count);
                 }
                 press_all(e, mods, Direction::Press)?;
                 for i in 0..*count {

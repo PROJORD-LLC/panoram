@@ -12,6 +12,7 @@ mod hands;
 mod llm;
 mod meter;
 mod overlay;
+mod pointer;
 mod router;
 mod screen;
 mod selftest;

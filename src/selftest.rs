@@ -10,6 +10,7 @@ use std::time::Instant;
 pub fn run(wav: Option<String>) -> Result<()> {
     println!("Panoram self-test");
     overlay_check()?;
+    pointer_check();
 
     let t = Instant::now();
     let shot = screen::capture()?;
@@ -129,6 +130,35 @@ fn overlay_check() -> Result<()> {
         println!("    (some change is expected only if that part of the screen was itself changing)");
     }
     Ok(())
+}
+
+/// Plays one glide and double click with the on-screen pointer.
+fn pointer_check() {
+    let p = crate::pointer::Pointer::show();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let t = Instant::now();
+    p.glide((200, 200), (600, 400));
+    p.click((600, 400), 2);
+    let glide = t.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    println!("  pointer: glide took {glide:?}; window on screen: {}", window_visible("PanoramPointer"));
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    p.hide();
+}
+
+#[cfg(windows)]
+fn window_visible(class: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
+    let class: Vec<u16> = class.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let h = FindWindowW(class.as_ptr(), std::ptr::null());
+        !h.is_null() && IsWindowVisible(h) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn window_visible(_class: &str) -> bool {
+    false
 }
 
 #[cfg(windows)]

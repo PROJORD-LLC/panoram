@@ -6,6 +6,7 @@ use crate::config::RunSettings;
 use crate::eyes::Eyes;
 use crate::meter::VoiceMeter;
 use crate::overlay::Overlay;
+use crate::pointer::Pointer;
 use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
 use crate::{ears, voice};
@@ -24,6 +25,7 @@ const MAX_FRAGMENTS: usize = 3;
 
 pub struct Engine {
     _overlay: Overlay,
+    pointer: Arc<Pointer>,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
@@ -37,23 +39,26 @@ struct Task {
 impl Engine {
     pub fn start(settings: RunSettings, ui: UiHandle) -> Engine {
         let voice_meter = VoiceMeter::new();
+        let pointer = Pointer::show();
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let engine = Engine {
             _overlay: Overlay::show(voice_meter.clone(), ui.captions()),
+            pointer: pointer.clone(),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
         };
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer))
             .expect("spawn controller");
         engine
     }
 
     pub fn stop(&self) {
         self._overlay.hide();
+        self.pointer.hide();
         self.running.store(false, Ordering::Relaxed);
         if let Ok(c) = self.current_cancel.lock() {
             if let Some(flag) = c.as_ref() {
@@ -75,6 +80,7 @@ fn controller(
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     voice_meter: Arc<VoiceMeter>,
+    pointer: Arc<Pointer>,
 ) {
     ui.log(format!(
         "Started · {} · router {} ({})",
@@ -189,6 +195,7 @@ fn controller(
                     cancel: cancel.clone(),
                     ui: ui.clone(),
                     speak: speak.clone(),
+                    pointer: pointer.clone(),
                 };
                 let handoff = Handoff {
                     source: TriggerSource::AudioCommand,

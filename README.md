@@ -15,7 +15,8 @@ only wakes up when you ask for something.
 While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk. Its
 edge ripples with your pitch and waves spread out with your volume; when you stop talking it shrinks
 away. Just below it, a small caption shows what Panoram is doing, one action at a time ("Clicking",
-"Typing “hello”", "Pressing Ctrl+L"). Both are click-through and left out of screen captures, so the AI never sees them and they
+"Typing “hello”", "Pressing Ctrl+L"). Before each click, a blue pointer glides to the spot, presses with a
+ring, and fades out, so you can see where it clicked. All of these are click-through and left out of screen captures, so the AI never sees them and they
 never get in your way.
 
 The window shows how many tokens this session has used (input, the cached part of it, and output),

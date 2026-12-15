@@ -34,6 +34,8 @@ pub struct AgentCtx {
     pub cancel: Arc<AtomicBool>,
     pub ui: UiHandle,
     pub speak: Sender<String>,
+    /// Shows each click on screen (a gliding pointer and a press ring).
+    pub pointer: Arc<crate::pointer::Pointer>,
 }
 
 fn system_prompt(w: u32, h: u32) -> String {
@@ -74,7 +76,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff) -> Result<String> {
     let ui = &ctx.ui;
     ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_millis(1500));
     let mut shot = screen::capture()?;
-    let mut hands = Hands::new()?;
+    let mut hands = Hands::new()?.with_pointer(ctx.pointer.clone());
 
     let mut text = String::new();
     text.push_str(&format!(
