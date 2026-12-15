@@ -91,14 +91,38 @@ pub fn is_stop_phrase(text: &str) -> bool {
         .map(|c| if c.is_alphanumeric() || c == ' ' { c } else { ' ' })
         .collect();
     let words: Vec<&str> = norm.split_whitespace().collect();
-    if words.is_empty() || words.len() > 4 {
+    if words.is_empty() {
+        return false;
+    }
+    // Any burst made only of emergency words: "stop stop stop", "no no wait", "cancel cancel".
+    const URGENT: &[&str] = &["stop", "wait", "cancel", "abort", "halt", "freeze", "no", "please", "now"];
+    if words.iter().all(|w| URGENT.contains(w)) && words.iter().any(|w| *w != "no" && *w != "please" && *w != "now") {
+        return true;
+    }
+    if words.len() > 4 {
         return false;
     }
     let joined = words.join(" ");
     const PHRASES: &[&str] = &[
         "stop", "stop it", "stop that", "stop stop", "stop now", "please stop", "cancel",
         "cancel that", "cancel it", "abort", "never mind", "nevermind", "hold on", "wait stop",
-        "no stop", "halt", "pause",
+        "no stop", "halt", "pause", "freeze", "no no", "no no no", "wait wait", "hold it",
+        "stop right there", "that's enough", "thats enough", "quit it",
     ];
     PHRASES.contains(&joined.as_str()) || (words[0] == "stop" && words.len() <= 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_stop_phrase;
+
+    #[test]
+    fn emergency_words() {
+        for t in ["Stop!", "stop stop stop", "Wait.", "No, no, no!", "Cancel that.", "Freeze", "Never mind.", "Stop, please."] {
+            assert!(is_stop_phrase(t), "{t}");
+        }
+        for t in ["No.", "Stop the music in Spotify and open my email", "Wait for the page to load", "Please open Chrome"] {
+            assert!(!is_stop_phrase(t), "{t}");
+        }
+    }
 }

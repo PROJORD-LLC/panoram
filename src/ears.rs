@@ -18,6 +18,9 @@ use std::time::Duration;
 const FRAME_MS: usize = 30;
 const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
 const END_SILENCE_FRAMES: usize = 25; // ~750 ms of silence closes it
+/// A short burst ("stop!", "wait") closes after ~300 ms instead, so emergency words act fast.
+const SHORT_END_FRAMES: usize = 10;
+const SHORT_UTTERANCE_MS: usize = 1200;
 const PREROLL_MS: usize = 300;
 const MIN_UTTERANCE_MS: usize = 400;
 const MAX_UTTERANCE_S: usize = 20;
@@ -259,7 +262,12 @@ fn vad_loop(
             } else {
                 speech.extend_from_slice(&frame);
                 silent_run = if voiced { 0 } else { silent_run + 1 };
-                if silent_run >= END_SILENCE_FRAMES || speech.len() >= rate * MAX_UTTERANCE_S {
+                let end_after = if speech.len() < rate * SHORT_UTTERANCE_MS / 1000 {
+                    SHORT_END_FRAMES
+                } else {
+                    END_SILENCE_FRAMES
+                };
+                if silent_run >= end_after || speech.len() >= rate * MAX_UTTERANCE_S {
                     in_speech = false;
                     voiced_run = 0;
                     if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
