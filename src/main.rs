@@ -57,7 +57,8 @@ struct App {
     ui: UiHandle,
     engine: Option<Engine>,
     error: Option<String>,
-    logo: Option<egui::TextureHandle>,
+    /// The header logo and the display scale it was rendered for.
+    logo: Option<(egui::TextureHandle, f32)>,
     /// Frames left in which to fit the window to its content (layout settles over a frame or two).
     fit_frames: u8,
 }
@@ -68,6 +69,8 @@ const LOG_MIN_HEIGHT: f32 = 90.0;
 const PAGE_MARGIN: f32 = 18.0;
 const FIELD_W: f32 = 230.0;
 const BUTTON_H: f32 = 46.0;
+/// Header logo size, in points.
+const LOGO_SIZE: f32 = 34.0;
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -111,6 +114,10 @@ impl eframe::App for App {
         let running = self.engine.is_some();
         let snap = self.ui.snapshot();
         let pal = theme::palette(ui.visuals().dark_mode);
+        // Re-render the logo if the window moved to a display with different scaling.
+        if self.logo.as_ref().is_some_and(|l| l.1 != ui.ctx().pixels_per_point()) {
+            self.logo = load_logo(ui.ctx());
+        }
 
         // Right edge of the card, and where the log starts: used to fit the window to its content.
         let mut content_right = 0.0f32;
@@ -122,7 +129,7 @@ impl eframe::App for App {
             // Header: the mark, the name in brand blue, and a soft one-line description.
             ui.horizontal(|ui| {
                 if let Some(logo) = &self.logo {
-                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(34.0, 34.0)));
+                    ui.add(egui::Image::new(&logo.0).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
                 }
                 ui.label(egui::RichText::new("Panoram").size(24.0).strong().color(pal.title));
             });
@@ -291,9 +298,20 @@ fn pill_button(ui: &mut egui::Ui, label: &str, fill: egui::Color32, text: egui::
     resp
 }
 
-fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(LOGO_PNG).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    Some(ctx.load_texture("panoram-logo", color, egui::TextureOptions::LINEAR))
+/// The header logo, pre-scaled to the exact number of screen pixels it's drawn at. Shrinking the
+/// 256 px mark on the GPU skips most of its pixels and leaves jagged edges; a Lanczos resize on
+/// premultiplied colors keeps the curves smooth without dark fringes.
+fn load_logo(ctx: &egui::Context) -> Option<(egui::TextureHandle, f32)> {
+    let ppp = ctx.pixels_per_point();
+    let px = (LOGO_SIZE * ppp).round().max(1.0) as u32;
+    let mut img = image::load_from_memory(LOGO_PNG).ok()?.to_rgba8();
+    for p in img.pixels_mut() {
+        let a = p[3] as u32;
+        for c in 0..3 {
+            p[c] = ((p[c] as u32 * a + 127) / 255) as u8;
+        }
+    }
+    let img = image::imageops::resize(&img, px, px, image::imageops::FilterType::Lanczos3);
+    let color = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], img.as_raw());
+    Some((ctx.load_texture("panoram-logo", color, egui::TextureOptions::LINEAR), ppp))
 }
