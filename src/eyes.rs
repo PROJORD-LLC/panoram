@@ -17,8 +17,14 @@ const PIXEL_DELTA: i16 = 22;
 const CHANGE_THRESHOLD: f32 = 0.02;
 
 /// Regions ignored by the diff, as fractions of the screen (x0, y0, x1, y1).
-/// Default: the bottom-right corner of the taskbar, where the clock and tray icons tick.
+/// The clock and status icons tick constantly: the taskbar corner on Windows, the menu bar on a
+/// Mac, the top panel (clock in the middle on GNOME, at the right elsewhere) on Linux.
+#[cfg(windows)]
 const MASKS: &[(f32, f32, f32, f32)] = &[(0.80, 0.94, 1.0, 1.0)];
+#[cfg(target_os = "macos")]
+const MASKS: &[(f32, f32, f32, f32)] = &[(0.60, 0.0, 1.0, 0.04)];
+#[cfg(not(any(windows, target_os = "macos")))]
+const MASKS: &[(f32, f32, f32, f32)] = &[(0.35, 0.0, 0.65, 0.05), (0.75, 0.0, 1.0, 0.05), (0.80, 0.94, 1.0, 1.0)];
 
 struct State {
     seq: u64,

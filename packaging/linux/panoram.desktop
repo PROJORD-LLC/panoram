@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Panoram
+Comment=Hands-free, voice-driven computer control
+Exec=Panoram
+Icon=panoram
+Terminal=false
+Categories=Utility;Accessibility;

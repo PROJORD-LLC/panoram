@@ -51,6 +51,8 @@ impl UiHandle {
     /// Shows a one-line caption on screen under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
+        // macOS/Linux show it in the main window, which must redraw to pick it up.
+        self.ctx.request_repaint();
     }
 
     /// The caption slot the on-screen bubble reads.

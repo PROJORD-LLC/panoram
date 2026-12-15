@@ -244,6 +244,14 @@ impl eframe::App for App {
                         ui.colored_label(c, dot);
                         ui.label(egui::RichText::new(&snap.status).color(pal.text));
                     });
+                    // No on-screen overlay on macOS/Linux yet: show the current action here.
+                    #[cfg(not(windows))]
+                    if running {
+                        let (_, caption) = self.ui.captions().get();
+                        if !caption.is_empty() {
+                            ui.label(egui::RichText::new(caption).color(pal.title));
+                        }
+                    }
                     if running {
                         ui.label(
                             egui::RichText::new("Say what you want done. Say \"stop\" to halt an action.")

@@ -94,3 +94,17 @@ pub fn zoom(shot: &Shot, region: [i64; 4]) -> Result<String> {
     };
     encode_png(&out)
 }
+
+/// Mouse/keyboard coordinates per screenshot pixel. On a Mac the input system works in points
+/// while captures come in Retina pixels (2 per point); elsewhere they are the same pixels.
+pub fn input_per_pixel() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(s) = primary_monitor().and_then(|m| m.scale_factor().map_err(|e| anyhow!("{e}"))) {
+            if s > 0.0 {
+                return 1.0 / s as f64;
+            }
+        }
+    }
+    1.0
+}

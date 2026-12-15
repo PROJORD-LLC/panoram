@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Panoram</string>
+  <key>CFBundleDisplayName</key><string>Panoram</string>
+  <key>CFBundleIdentifier</key><string>com.projord.panoram</string>
+  <key>CFBundleExecutable</key><string>Panoram</string>
+  <key>CFBundleIconFile</key><string>panoram</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 PROJORD LLC. MIT License.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Panoram listens for your voice commands. Speech is transcribed on this Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Panoram controls apps on your behalf when you ask it to.</string>
+</dict>
+</plist>

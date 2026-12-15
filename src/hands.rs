@@ -327,6 +327,8 @@ pub struct Hands {
     touch: Option<crate::touch::Touch>,
     /// Where Panoram last acted (physical pixels): its own "cursor", separate from yours.
     last_at: Option<(i32, i32)>,
+    /// Input coordinates per screen pixel (0.5 on a Retina Mac, else 1).
+    ipp: f64,
 }
 
 impl Hands {
@@ -342,17 +344,18 @@ impl Hands {
             pointer: None,
             touch,
             last_at: None,
+            ipp: crate::screen::input_per_pixel(),
         })
     }
 
     /// Run `f` with the real mouse, then put your cursor back where it was.
     fn borrow_mouse(&mut self, f: impl FnOnce(&mut Enigo) -> Result<()>) -> Result<()> {
-        let saved = crate::touch::cursor_pos();
+        let saved = self.enigo.location().ok();
         let r = f(&mut self.enigo);
         // Let the target window receive the input before the cursor leaves it.
         sleep(Duration::from_millis(30));
         if let Some(p) = saved {
-            crate::touch::set_cursor_pos(p);
+            let _ = self.enigo.move_mouse(p.0, p.1, Coordinate::Abs);
         }
         r
     }
@@ -369,23 +372,26 @@ impl Hands {
             Some(p) => p,
             None => self.enigo.location().map_err(|e| anyhow!("{e}"))?,
         };
-        Ok(((x as f64 * scale).round() as i64, (y as f64 * scale).round() as i64))
+        let k = scale / self.ipp;
+        Ok(((x as f64 * k).round() as i64, (y as f64 * k).round() as i64))
     }
 
     /// Execute a mouse/keyboard action. `scale` maps model-space to physical pixels
     /// (physical = model / scale). Screenshot/zoom/wait actions are handled by the agent.
     pub fn perform(&mut self, action: &Action, scale: f64) -> Result<()> {
+        // Model pixels -> screen pixels -> input coordinates (points on a Retina Mac).
+        let k = self.ipp / scale;
         let to_phys = |(x, y): (i64, i64)| {
             (
-                ((x as f64) / scale).round() as i32,
-                ((y as f64) / scale).round() as i32,
+                ((x as f64) * k).round() as i32,
+                ((y as f64) * k).round() as i32,
             )
         };
         let err = |x: enigo::InputError| anyhow!("input error: {x}");
         // Panoram's own cursor position: where it last acted, else where your mouse is.
         let here = self
             .last_at
-            .or_else(crate::touch::cursor_pos)
+            .or_else(|| self.enigo.location().ok())
             .unwrap_or((0, 0));
         match action {
             Action::Click {

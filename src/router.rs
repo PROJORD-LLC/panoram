@@ -15,7 +15,7 @@ pub enum Intent {
     Ignore,
 }
 
-const SYSTEM: &str = r#"You are the intent router for a hands-free voice assistant that operates the user's Windows PC.
+const SYSTEM: &str = r#"You are the intent router for a hands-free voice assistant that operates the user's computer.
 A microphone is always on, so you hear everything near the computer: the user talking to the assistant, but also phone calls, conversations with other people, videos, music and thinking out loud. You cannot see the screen.
 
 For the NEW utterance, decide:

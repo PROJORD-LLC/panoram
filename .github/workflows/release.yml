@@ -1,30 +1,108 @@
-# Builds Panoram.exe from source on GitHub's Windows runners and attaches it to a release whenever
-# a release is published. The download button on projord.com points at
-# releases/latest/download/Panoram.exe, so publishing a release is all it takes to ship.
+# Builds Panoram for Windows, macOS and Linux on GitHub's runners. A manual run (workflow_dispatch)
+# or a push to main just builds and keeps the files as workflow artifacts; publishing a release
+# also attaches them to it. The download buttons on projord.com point at
+# releases/latest/download/<file>, so publishing a release is all it takes to ship.
+#
+#   Panoram.exe                    Windows 10/11 (x64)
+#   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+
+#   Panoram-Linux-x86_64.tar.gz    x86_64 Linux (X11 session recommended)
 name: release
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "Cargo.*", "build.rs", "assets/**", ".github/workflows/release.yml"]
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build
-        run: cargo build --release --locked
-      - name: Attach to release
-        if: github.event_name == 'release'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - shell: bash
+        run: cp target/release/Panoram.exe Panoram.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: Panoram.exe }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (Apple silicon and Intel)
+        env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
         run: |
-          cp target/release/Panoram.exe Panoram.exe
-          gh release upload "${{ github.event.release.tag_name }}" Panoram.exe --clobber
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - run: cargo test --release --locked --target aarch64-apple-darwin
+      - name: Make Panoram.app
+        run: |
+          APP=Panoram.app
+          mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+          lipo -create -output $APP/Contents/MacOS/Panoram \
+            target/aarch64-apple-darwin/release/Panoram target/x86_64-apple-darwin/release/Panoram
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > $APP/Contents/Info.plist
+          mkdir panoram.iconset
+          for s in 16 32 64 128 256; do
+            sips -z $s $s assets/panoram-256.png --out panoram.iconset/icon_${s}x${s}.png >/dev/null
+          done
+          for s in 16 32 64 128; do cp panoram.iconset/icon_$((s*2))x$((s*2)).png panoram.iconset/icon_${s}x${s}@2x.png; done
+          rm panoram.iconset/icon_64x64.png
+          iconutil -c icns panoram.iconset -o $APP/Contents/Resources/panoram.icns
+          # Ad-hoc signature: required to run on Apple silicon. Not notarized, so the first launch
+          # needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
+          codesign --force --deep --sign - $APP
+          ditto -c -k --keepParent $APP Panoram-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: Panoram-macOS.zip }
+
+  linux:
+    # The oldest supported Ubuntu runner, so the binary runs on older glibc versions too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev \
+            libasound2-dev libspeechd-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libxrandr-dev libxkbcommon-dev libxi-dev libxtst-dev libx11-dev libdbus-1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - name: Package
+        run: |
+          mkdir Panoram
+          cp target/release/Panoram Panoram/
+          cp assets/panoram-256.png Panoram/panoram.png
+          cp packaging/linux/panoram.desktop packaging/linux/install.sh Panoram/
+          cp LICENSE Panoram/ 2>/dev/null || true
+          tar -czf Panoram-Linux-x86_64.tar.gz Panoram
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: Panoram-Linux-x86_64.tar.gz }
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --clobber \
+            Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz
