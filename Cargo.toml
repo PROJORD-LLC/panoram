@@ -11,6 +11,7 @@ name = "Panoram"
 path = "src/main.rs"
 
 [dependencies]
+ab_glyph = "0.2"
 eframe = "0.38"
 xcap = "0.10"
 enigo = "0.6"

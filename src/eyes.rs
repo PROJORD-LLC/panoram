@@ -53,14 +53,13 @@ impl Eyes {
         let monitor = match screen::primary_monitor() {
             Ok(m) => m,
             Err(e) => {
-                ui.log(format!("Eyes: {e}. Screen-change detection is off."));
+                ui.error(format!("Screen-change detection is off: {e}"));
                 return;
             }
         };
         let mut prev: Option<Vec<u8>> = None;
         let mut mask: Option<Vec<bool>> = None;
-        let mut last_logged = Instant::now() - Duration::from_secs(60);
-        ui.log("Eyes: watching the screen for changes (local pixel diff, no AI).");
+        ui.log("Watching the screen for changes (on this computer, no AI).");
 
         while running.load(Ordering::Relaxed) {
             let t0 = Instant::now();
@@ -82,10 +81,6 @@ impl Eyes {
                                 s.last_change = Instant::now();
                             }
                             cv.notify_all();
-                            if last_logged.elapsed() > Duration::from_secs(5) {
-                                ui.log(format!("Eyes: screen changed ({:.0}% of pixels)", frac * 100.0));
-                                last_logged = Instant::now();
-                            }
                         }
                     }
                 }

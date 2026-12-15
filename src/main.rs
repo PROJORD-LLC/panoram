@@ -66,8 +66,6 @@ struct App {
     content_w: f32,
 }
 
-/// The activity log scrolls past this height (about eight lines).
-const LOG_HEIGHT: f32 = 120.0;
 /// Space around the page, the width of the settings fields, and the main button's height.
 const PAGE_MARGIN: f32 = 18.0;
 const FIELD_W: f32 = 270.0;
@@ -225,8 +223,9 @@ impl eframe::App for App {
                         }
                     }
 
-                    if let Some(err) = &self.error {
-                        ui.colored_label(pal.danger, err);
+                    // A problem from starting, or the newest one from a running session.
+                    if let Some(err) = self.error.clone().or_else(|| self.ui.last_error()) {
+                        ui.label(egui::RichText::new(err).small().color(pal.danger));
                     }
 
                     ui.add_space(2.0);
@@ -265,19 +264,6 @@ impl eframe::App for App {
                 });
             content_right = card.response.rect.right();
 
-            // Activity log below the card, in quiet small type. Hidden until there's something in it.
-            if !snap.log.is_empty() {
-                ui.add_space(10.0);
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .auto_shrink([false, true])
-                    .max_height(LOG_HEIGHT)
-                    .show(ui, |ui| {
-                        for line in &snap.log {
-                            ui.label(egui::RichText::new(line).monospace().size(11.0).color(pal.muted));
-                        }
-                    });
-            }
             content_bottom = ui.min_rect().bottom();
         });
 

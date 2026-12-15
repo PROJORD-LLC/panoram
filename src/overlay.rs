@@ -3,6 +3,9 @@
 //! edge ripples with your pitch and waves roll outward with your volume. When you stop talking it
 //! shrinks back to nothing.
 //!
+//! Just below it, a dark pill captions what Panoram is doing ("Clicking", "Typing “hello”"), one
+//! action at a time; it fades away a few seconds after the last one.
+//!
 //! The bubble is a click-through, always-on-top layered window marked `WDA_EXCLUDEFROMCAPTURE`:
 //! Windows draws it for you but leaves it out of every screen capture. So the AI never sees it in
 //! screenshots, and the screen-change detector never reacts to it.
@@ -14,7 +17,10 @@ pub use imp::Overlay;
 pub struct Overlay;
 #[cfg(not(windows))]
 impl Overlay {
-    pub fn show(_voice: std::sync::Arc<crate::meter::VoiceMeter>) -> Overlay {
+    pub fn show(
+        _voice: std::sync::Arc<crate::meter::VoiceMeter>,
+        _captions: std::sync::Arc<crate::ui_state::Captions>,
+    ) -> Overlay {
         Overlay
     }
     pub fn hide(&self) {}
@@ -27,7 +33,9 @@ const LAVENDER: [f32; 3] = [196.0, 178.0, 255.0];
 
 /// Sizes at 100% display scaling, in pixels.
 const BUBBLE_R: f32 = 26.0;
+/// The bubble's square drawing area, and the overlay window's width (wide enough for captions).
 const WINDOW: f32 = 220.0;
+const WINDOW_W: f32 = 520.0;
 const TOP_GAP: f32 = 14.0;
 
 struct Ripple {
@@ -102,10 +110,9 @@ impl Bubble {
         self.scale > 0.0 || !self.ripples.is_empty()
     }
 
-    /// Draws one frame into a premultiplied BGRA buffer of `size` x `size` pixels, with the
+    /// Draws one frame into a cleared, premultiplied BGRA buffer of `w` x `h` pixels, with the
     /// bubble centered horizontally at height `cy`.
-    fn render(&self, buf: &mut [u8], size: usize, cy: f32) {
-        buf.fill(0);
+    fn render(&self, buf: &mut [u8], w: usize, h: usize, cy: f32) {
         if !self.visible() {
             return;
         }
@@ -130,7 +137,7 @@ impl Bubble {
             *h = 0.5 + 0.5 * (th + t * 0.8).sin();
         }
 
-        let cx = size as f32 / 2.0;
+        let cx = w as f32 / 2.0;
         let glow_w = (5.0 + 12.0 * self.level) * self.dpi;
         // Far enough out that the glow has faded to nothing (e^-5 < 1%).
         let glow_reach = if s > 0.0 { r0 * (1.0 + amp) + 5.0 * glow_w } else { 0.0 };
@@ -139,11 +146,11 @@ impl Bubble {
             .iter()
             .map(|r| r0.max(6.0 * self.dpi) + (t - r.born) * r.speed + 6.0 * self.dpi)
             .fold(glow_reach, f32::max)
-            .min(size as f32 / 2.0);
+            .min(h as f32 / 2.0);
         let y0 = (cy - max_r).floor().max(0.0) as usize;
-        let y1 = ((cy + max_r).ceil() as usize).min(size);
+        let y1 = ((cy + max_r).ceil() as usize).min(h);
         let x0 = (cx - max_r).floor().max(0.0) as usize;
-        let x1 = ((cx + max_r).ceil() as usize).min(size);
+        let x1 = ((cx + max_r).ceil() as usize).min(w);
         let hl = (cx - 0.35 * r0, cy - 0.4 * r0);
         let glow_w = (5.0 + 12.0 * self.level) * self.dpi;
 
@@ -208,12 +215,171 @@ impl Bubble {
 
                 if a > 0.002 {
                     let a = a.min(1.0);
-                    let i = (y * size + x) * 4;
+                    let i = (y * w + x) * 4;
                     buf[i] = (c[2] * a) as u8;
                     buf[i + 1] = (c[1] * a) as u8;
                     buf[i + 2] = (c[0] * a) as u8;
                     buf[i + 3] = (a * 255.0) as u8;
                 }
+            }
+        }
+    }
+}
+
+/// Caption timing, in seconds: how long one stays up after it last changed, and fade speeds.
+const CAPTION_HOLD: f32 = 3.0;
+const CAPTION_IN: f32 = 14.0;
+const CAPTION_OUT: f32 = 5.0;
+/// Caption sizes at 100% display scaling.
+const CAPTION_TEXT_PX: f32 = 14.0;
+const CAPTION_H: f32 = 34.0;
+const CAPTION_PAD: f32 = 16.0;
+const CAPTION_GAP: f32 = 16.0;
+
+/// A line of text rasterized to an alpha mask.
+struct TextMask {
+    w: usize,
+    h: usize,
+    alpha: Vec<u8>,
+}
+
+/// Rasterizes one line in Inter SemiBold at `px` pixels, shortened with an ellipsis to fit `max_w`.
+fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
+    use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+    let Ok(font) = FontRef::try_from_slice(crate::theme::INTER_SEMIBOLD) else {
+        return TextMask { w: 0, h: 0, alpha: Vec::new() };
+    };
+    let sf = font.as_scaled(PxScale::from(px));
+    let width = |chars: &[char]| -> f32 {
+        let mut x = 0.0;
+        let mut prev = None;
+        for &c in chars {
+            let id = font.glyph_id(c);
+            if let Some(p) = prev {
+                x += sf.kern(p, id);
+            }
+            x += sf.h_advance(id);
+            prev = Some(id);
+        }
+        x
+    };
+    let mut chars: Vec<char> = text.chars().collect();
+    if width(&chars) > max_w {
+        while !chars.is_empty() && width(&chars) + width(&['…']) > max_w {
+            chars.pop();
+        }
+        while chars.last() == Some(&' ') {
+            chars.pop();
+        }
+        chars.push('…');
+    }
+    let w = width(&chars).ceil() as usize + 2;
+    let h = (sf.ascent() - sf.descent()).ceil() as usize + 2;
+    let mut alpha = vec![0u8; w * h];
+    let mut x = 1.0;
+    let mut prev = None;
+    for &c in &chars {
+        let id = font.glyph_id(c);
+        if let Some(p) = prev {
+            x += sf.kern(p, id);
+        }
+        let glyph = id.with_scale_and_position(PxScale::from(px), point(x, 1.0 + sf.ascent()));
+        x += sf.h_advance(id);
+        prev = Some(id);
+        if let Some(o) = font.outline_glyph(glyph) {
+            let b = o.px_bounds();
+            o.draw(|gx, gy, cov| {
+                let (px_x, px_y) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
+                if px_x >= 0 && px_y >= 0 && (px_x as usize) < w && (px_y as usize) < h {
+                    let i = px_y as usize * w + px_x as usize;
+                    alpha[i] = alpha[i].max((cov.clamp(0.0, 1.0) * 255.0) as u8);
+                }
+            });
+        }
+    }
+    TextMask { w, h, alpha }
+}
+
+/// The action caption under the bubble: one line at a time, fading in and out.
+struct Caption {
+    seen: u64,
+    mask: Option<TextMask>,
+    alpha: f32,
+    since: f32,
+    dpi: f32,
+    max_w: f32,
+}
+
+impl Caption {
+    fn new(dpi: f32, max_w: f32) -> Caption {
+        Caption { seen: 0, mask: None, alpha: 0.0, since: -100.0, dpi, max_w }
+    }
+
+    fn step(&mut self, dt: f32, t: f32, latest: (u64, String)) {
+        if latest.0 != self.seen {
+            self.seen = latest.0;
+            let text_max = self.max_w - 2.0 * CAPTION_PAD * self.dpi;
+            self.mask = Some(rasterize(&latest.1, CAPTION_TEXT_PX * self.dpi, text_max));
+            self.since = t;
+        }
+        let showing = self.mask.is_some() && t - self.since < CAPTION_HOLD;
+        let (target, k) = if showing { (1.0, CAPTION_IN) } else { (0.0, CAPTION_OUT) };
+        self.alpha += (target - self.alpha) * (1.0 - (-k * dt).exp());
+        if !showing && self.alpha < 0.004 {
+            self.alpha = 0.0;
+        }
+    }
+
+    fn visible(&self) -> bool {
+        self.alpha > 0.0
+    }
+
+    /// Draws the pill centered at `cx`, its top edge at `top`, over what's already in `buf`.
+    fn render(&self, buf: &mut [u8], w: usize, h: usize, cx: f32, top: f32) {
+        let Some(m) = &self.mask else { return };
+        if self.alpha <= 0.0 {
+            return;
+        }
+        let ph = CAPTION_H * self.dpi;
+        let pw = (m.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
+        let x0 = cx - pw / 2.0;
+        let r = ph / 2.0;
+        // Rises 6 px into place as it fades in.
+        let top = top + (1.0 - self.alpha) * 6.0 * self.dpi;
+        let tx = (cx - m.w as f32 / 2.0).round() as i32;
+        let ty = (top + (ph - m.h as f32) / 2.0).round() as i32;
+        const PILL: [f32; 3] = [11.0, 13.0, 18.0];
+        let ys = top.floor().max(0.0) as usize;
+        let ye = ((top + ph).ceil() as usize).min(h);
+        let xs = x0.floor().max(0.0) as usize;
+        let xe = ((x0 + pw).ceil() as usize).min(w);
+        for y in ys..ye {
+            for x in xs..xe {
+                // Signed distance to the pill (a rounded rectangle with fully round ends).
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let qx = (px - cx).abs() - (pw / 2.0 - r);
+                let qy = (py - (top + r)).abs();
+                let d = (qx.max(0.0).powi(2) + qy.powi(2)).sqrt() - r;
+                let cover = (0.5 - d).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let pa = cover * 0.92 * self.alpha;
+                let (mx, my) = (x as i32 - tx, y as i32 - ty);
+                let ta = if mx >= 0 && my >= 0 && (mx as usize) < m.w && (my as usize) < m.h {
+                    m.alpha[my as usize * m.w + mx as usize] as f32 / 255.0 * cover * self.alpha
+                } else {
+                    0.0
+                };
+                // White text over the dark pill, then that over whatever is underneath.
+                let sa = ta + pa * (1.0 - ta);
+                let col = |k: usize| 255.0 * ta + PILL[k] * pa * (1.0 - ta); // premultiplied
+                let i = (y * w + x) * 4;
+                let keep = 1.0 - sa;
+                buf[i] = (col(2) + buf[i] as f32 * keep).min(255.0) as u8;
+                buf[i + 1] = (col(1) + buf[i + 1] as f32 * keep).min(255.0) as u8;
+                buf[i + 2] = (col(0) + buf[i + 2] as f32 * keep).min(255.0) as u8;
+                buf[i + 3] = (sa * 255.0 + buf[i + 3] as f32 * keep).min(255.0) as u8;
             }
         }
     }
@@ -231,8 +397,9 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 #[cfg(windows)]
 mod imp {
-    use super::{Bubble, TOP_GAP, BUBBLE_R, WINDOW};
+    use super::{Bubble, Caption, BUBBLE_R, CAPTION_GAP, TOP_GAP, WINDOW, WINDOW_W};
     use crate::meter::VoiceMeter;
+    use crate::ui_state::Captions;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -264,12 +431,12 @@ mod imp {
     impl Overlay {
         /// Show the voice bubble, driven by `voice`. Returns immediately; the window lives on its
         /// own thread until [`Overlay::hide`] is called.
-        pub fn show(voice: Arc<VoiceMeter>) -> Overlay {
+        pub fn show(voice: Arc<VoiceMeter>, captions: Arc<Captions>) -> Overlay {
             let shared = Arc::new(Shared::default());
             let s = shared.clone();
             let _ = std::thread::Builder::new()
                 .name("overlay".into())
-                .spawn(move || unsafe { run(&voice, &s) });
+                .spawn(move || unsafe { run(&voice, &captions, &s) });
             Overlay { shared }
         }
 
@@ -310,14 +477,15 @@ mod imp {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    unsafe fn run(voice: &VoiceMeter, shared: &Shared) {
+    unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         let screen_dc = GetDC(std::ptr::null_mut());
         let dpi = (GetDeviceCaps(screen_dc, LOGPIXELSX as _) as f32 / 96.0).max(1.0);
         let size = (WINDOW * dpi).round() as i32;
+        let width = (WINDOW_W * dpi).round() as i32;
         // Bubble center: near the top edge. The window starts above the screen so the upper half
         // of the waves runs off the top, as if the bubble were hanging from it.
         let center_y = ((BUBBLE_R + TOP_GAP) * dpi).round() as i32;
-        let x = (GetSystemMetrics(SM_CXSCREEN) - size) / 2;
+        let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
         let y = center_y - size / 2;
 
         let hinst = GetModuleHandleW(std::ptr::null());
@@ -339,7 +507,7 @@ mod imp {
             WS_POPUP,
             x,
             y,
-            size,
+            width,
             size,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -358,7 +526,7 @@ mod imp {
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader = BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size,
+            biWidth: width,
             biHeight: -size,
             biPlanes: 1,
             biBitCount: 32,
@@ -374,9 +542,9 @@ mod imp {
             return;
         }
         let old = SelectObject(mem_dc, dib);
-        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, (size * size * 4) as usize);
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, (width * size * 4) as usize);
         let pos = POINT { x, y };
-        let sz = SIZE { cx: size, cy: size };
+        let sz = SIZE { cx: width, cy: size };
         let src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -384,13 +552,18 @@ mod imp {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let present = |buf: &mut [u8], bubble: &Bubble| {
-            bubble.render(buf, size as usize, (size / 2) as f32);
+        let (w, h, cy) = (width as usize, size as usize, (size / 2) as f32);
+        let caption_top = cy + (BUBBLE_R + CAPTION_GAP) * dpi;
+        let present = |buf: &mut [u8], bubble: &Bubble, caption: &Caption| {
+            buf.fill(0);
+            bubble.render(buf, w, h, cy);
+            caption.render(buf, w, h, w as f32 / 2.0, caption_top);
             UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
         };
 
         let mut bubble = Bubble::new(dpi);
-        present(buf, &bubble);
+        let mut caption = Caption::new(dpi, (WINDOW_W - 40.0) * dpi);
+        present(buf, &bubble, &caption);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         shared.hwnd.store(hwnd as isize, Ordering::SeqCst);
 
@@ -413,13 +586,14 @@ mod imp {
             let dt = now.duration_since(last).as_secs_f32().min(0.1);
             last = now;
             bubble.step(dt, voice.read());
-            if bubble.visible() {
-                present(buf, &bubble);
+            caption.step(dt, bubble.t, captions.get());
+            if bubble.visible() || caption.visible() {
+                present(buf, &bubble, &caption);
                 drawn_empty = false;
                 std::thread::sleep(Duration::from_millis(15));
             } else {
                 if !drawn_empty {
-                    present(buf, &bubble);
+                    present(buf, &bubble, &caption);
                     drawn_empty = true;
                 }
                 std::thread::sleep(Duration::from_millis(30));
@@ -446,19 +620,32 @@ mod tests {
     #[test]
     fn render_frames() {
         let mut b = Bubble::new(1.5);
+        let mut cap = Caption::new(1.5, (WINDOW_W - 40.0) * 1.5);
         let size = (WINDOW * 1.5) as usize;
-        let mut buf = vec![0u8; size * size * 4];
+        let width = (WINDOW_W * 1.5) as usize;
+        let mut buf = vec![0u8; width * size * 4];
         let dir = std::env::var("PANORAM_BUBBLE_DIR").ok();
         let mut frame = 0;
         for step in 0..200 {
             let talking = step < 110;
             let level = if talking { 0.45 + 0.4 * ((step as f32) * 0.3).sin().abs() } else { 0.0 };
             b.step(1.0 / 60.0, Reading { level, pitch: (step as f32 / 110.0).min(1.0), active: talking });
-            b.render(&mut buf, size, size as f32 / 2.0);
+            if step == 20 {
+                cap.step(0.0, b.t, (1, "Typing \u{201c}play my liked songs\u{201d}".into()));
+            }
+            if step == 60 {
+                cap.step(0.0, b.t, (2, "Pressing Ctrl+L".into()));
+            }
+            let id = if step < 20 { 0 } else if step < 60 { 1 } else { 2 };
+            let text = if step < 60 { "Typing \u{201c}play my liked songs\u{201d}" } else { "Pressing Ctrl+L" };
+            cap.step(1.0 / 60.0, b.t, (id, text.into()));
+            buf.fill(0);
+            b.render(&mut buf, width, size, size as f32 / 2.0);
+            cap.render(&mut buf, width, size, width as f32 / 2.0, size as f32 / 2.0 + (BUBBLE_R + CAPTION_GAP) * 1.5);
             if let Some(dir) = &dir {
                 if [5, 15, 40, 80, 120, 199].contains(&step) {
                     // Composite onto a light page background to view it.
-                    let mut img = image::RgbImage::new(size as u32, size as u32);
+                    let mut img = image::RgbImage::new(width as u32, size as u32);
                     for (i, px) in img.pixels_mut().enumerate() {
                         let a = buf[i * 4 + 3] as f32 / 255.0;
                         let bg = 240.0 * (1.0 - a);

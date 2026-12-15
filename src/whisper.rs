@@ -33,7 +33,7 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
         if path.exists() {
             continue;
         }
-        ui.log(format!("Ears: downloading speech model file {f} (one-time)…"));
+        ui.log(format!("Downloading the speech model ({f}, one time only)…"));
         let url = format!("{REPO}/{f}");
         let resp = ureq::get(&url)
             .call()

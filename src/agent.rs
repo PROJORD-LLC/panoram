@@ -59,7 +59,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> String {
             if ctx.cancel.load(Ordering::Relaxed) {
                 return "Stopped.".into();
             }
-            ctx.ui.log(format!("Brain error: {e:#}"));
+            ctx.ui.error(format!("AI error: {e:#}"));
             let _ = ctx.speak.send("Sorry, something went wrong talking to the AI service.".into());
             format!("error: {e}")
         }
@@ -111,12 +111,12 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff) -> Result<String> {
                 (None, true) => "Done.".to_string(),
                 (None, false) => say,
             };
-            ui.log(format!("Brain: {summary}"));
+            ui.assistant(summary.clone());
             let _ = ctx.speak.send(spoken(&summary));
             return Ok(summary);
         }
         if !say.is_empty() {
-            ui.log(format!("Brain: {say}"));
+            ui.assistant(say.clone());
         }
 
         let outs = execute_batch(ctx, &mut hands, &mut shot, &turn.calls);
@@ -147,7 +147,10 @@ fn execute_batch(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, cal
         }
         let out = match hands::parse(&call.action, &call.input) {
             Ok(action) => {
-                ctx.ui.log(format!("Hands: {}", action.describe()));
+                ctx.ui.log(action.describe());
+                if let Some(c) = action.caption() {
+                    ctx.ui.caption(c);
+                }
                 ctx.ui.status(format!("Acting: {}", action.describe()));
                 run_action(ctx, hands, shot, &action)
             }
@@ -157,7 +160,7 @@ fn execute_batch(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, cal
             Ok(o) => outs.push(o),
             Err(e) => {
                 failed = true;
-                ctx.ui.log(format!("Hands: failed: {e:#}"));
+                ctx.ui.error(format!("Action failed: {e:#}"));
                 outs.push(ToolOut {
                     text: format!("Error: {e:#}"),
                     image_b64: None,

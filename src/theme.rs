@@ -55,8 +55,8 @@ pub fn palette(dark: bool) -> Palette {
 
 /// Inter (SIL Open Font License, see assets/fonts/Inter-LICENSE.txt), embedded so the app looks
 /// the same on every computer.
-const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 
 /// The family for headings and button labels.
 pub fn semibold() -> egui::FontFamily {

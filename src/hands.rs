@@ -48,6 +48,50 @@ pub enum Action {
 
 impl Action {
     /// Short human-readable description for the log.
+    /// A short, plain caption for actions the user would recognize as Panoram doing something,
+    /// shown on screen under the voice bubble. `None` for behind-the-scenes steps (screenshots,
+    /// zooms, waits, cursor moves).
+    pub fn caption(&self) -> Option<String> {
+        let with_mods = |mods: &[Key], verb: &str| {
+            if mods.is_empty() {
+                verb.to_string()
+            } else {
+                format!("{}+{verb}", mods.iter().map(key_label).collect::<Vec<_>>().join("+"))
+            }
+        };
+        Some(match self {
+            Action::Click { button, count, mods, .. } => {
+                let verb = match (button, count) {
+                    (Button::Right, _) => "Right-clicking",
+                    (Button::Middle, _) => "Middle-clicking",
+                    (_, 2) => "Double-clicking",
+                    (_, 3) => "Triple-clicking",
+                    _ => "Clicking",
+                };
+                with_mods(mods, verb)
+            }
+            Action::Drag { .. } => "Dragging".into(),
+            Action::Scroll { direction, .. } => format!("Scrolling {direction}"),
+            Action::Type(t) => {
+                let short: String = t.chars().take(48).collect();
+                let more = if t.chars().count() > 48 { "…" } else { "" };
+                format!("Typing \u{201c}{}{more}\u{201d}", short.trim_end())
+            }
+            Action::Key { combo, repeat } => {
+                let keys = combo.iter().map(key_label).collect::<Vec<_>>().join("+");
+                if *repeat > 1 {
+                    format!("Pressing {keys} ×{repeat}")
+                } else {
+                    format!("Pressing {keys}")
+                }
+            }
+            Action::HoldKey { combo, .. } => {
+                format!("Holding {}", combo.iter().map(key_label).collect::<Vec<_>>().join("+"))
+            }
+            _ => return None,
+        })
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Action::Screenshot => "screenshot".into(),
@@ -173,6 +217,30 @@ pub fn parse(name: &str, input: &Value) -> Result<Action> {
 }
 
 /// Parse "ctrl+shift+t", "Return", "alt+Tab", "super", "Page_Down", "a" … into enigo keys.
+/// How a key is written for people: "Ctrl", "Enter", "L".
+pub fn key_label(k: &Key) -> String {
+    match k {
+        Key::Control | Key::LControl | Key::RControl => "Ctrl".into(),
+        Key::Shift | Key::LShift | Key::RShift => "Shift".into(),
+        Key::Alt => "Alt".into(),
+        Key::Meta => "Win".into(),
+        Key::Return => "Enter".into(),
+        Key::Escape => "Esc".into(),
+        Key::Backspace => "Backspace".into(),
+        Key::Tab => "Tab".into(),
+        Key::Space => "Space".into(),
+        Key::Delete => "Delete".into(),
+        Key::PageUp => "Page Up".into(),
+        Key::PageDown => "Page Down".into(),
+        Key::UpArrow => "Up".into(),
+        Key::DownArrow => "Down".into(),
+        Key::LeftArrow => "Left".into(),
+        Key::RightArrow => "Right".into(),
+        Key::Unicode(c) => c.to_uppercase().collect(),
+        other => format!("{other:?}"),
+    }
+}
+
 pub fn parse_combo(s: &str) -> Result<Vec<Key>> {
     let s = s.trim();
     if s == "+" {

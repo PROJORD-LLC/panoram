@@ -7,13 +7,33 @@ const MAX_LOG_LINES: usize = 400;
 #[derive(Clone)]
 pub struct UiHandle {
     inner: Arc<Mutex<UiData>>,
+    captions: Arc<Captions>,
     ctx: eframe::egui::Context,
+}
+
+/// Who a log entry is from, which decides how the window draws it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// What the user said (a chat bubble on the right).
+    User,
+    /// What Panoram said back (a chat bubble on the left).
+    Assistant,
+    /// Something happening behind the scenes (a small centered line).
+    Event,
+    /// Something that went wrong (a small centered line in red).
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub kind: Kind,
+    pub text: String,
 }
 
 #[derive(Default, Clone)]
 pub struct UiData {
     pub status: String,
-    pub log: Vec<String>,
+    pub log: Vec<Entry>,
 }
 
 impl UiHandle {
@@ -23,15 +43,50 @@ impl UiHandle {
                 status: "Idle".into(),
                 log: Vec::new(),
             })),
+            captions: Arc::new(Captions::default()),
             ctx,
         }
     }
 
+    /// Shows a one-line caption on screen under the voice bubble (the newest replaces the last).
+    pub fn caption(&self, text: impl Into<String>) {
+        self.captions.set(text.into());
+    }
+
+    /// The caption slot the on-screen bubble reads.
+    pub fn captions(&self) -> Arc<Captions> {
+        self.captions.clone()
+    }
+
+    /// The newest error since the last clear, if any.
+    pub fn last_error(&self) -> Option<String> {
+        let d = self.inner.lock().ok()?;
+        d.log.iter().rev().find(|e| e.kind == Kind::Error).map(|e| e.text.clone())
+    }
+
+    /// A behind-the-scenes event.
     pub fn log(&self, line: impl Into<String>) {
-        let line = line.into();
-        let stamp = now_hms();
+        self.push(Kind::Event, line.into());
+    }
+
+    /// Something that went wrong.
+    pub fn error(&self, line: impl Into<String>) {
+        self.push(Kind::Error, line.into());
+    }
+
+    /// What the user said.
+    pub fn user(&self, text: impl Into<String>) {
+        self.push(Kind::User, text.into());
+    }
+
+    /// What Panoram said back.
+    pub fn assistant(&self, text: impl Into<String>) {
+        self.push(Kind::Assistant, text.into());
+    }
+
+    fn push(&self, kind: Kind, text: String) {
         if let Ok(mut d) = self.inner.lock() {
-            d.log.push(format!("{stamp}  {line}"));
+            d.log.push(Entry { kind, text });
             let n = d.log.len();
             if n > MAX_LOG_LINES {
                 d.log.drain(0..n - MAX_LOG_LINES);
@@ -58,11 +113,21 @@ impl UiHandle {
     }
 }
 
-/// Time since the app launched, as HH:MM:SS.
-fn now_hms() -> String {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    let s = START.get_or_init(Instant::now).elapsed().as_secs();
-    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+/// The latest on-screen caption, numbered so the reader can tell a new one from a repeat.
+#[derive(Default)]
+pub struct Captions {
+    latest: Mutex<(u64, String)>,
+}
+
+impl Captions {
+    pub fn set(&self, text: String) {
+        if let Ok(mut l) = self.latest.lock() {
+            l.0 += 1;
+            l.1 = text;
+        }
+    }
+
+    pub fn get(&self) -> (u64, String) {
+        self.latest.lock().map(|l| l.clone()).unwrap_or_default()
+    }
 }

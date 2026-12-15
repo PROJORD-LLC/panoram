@@ -32,7 +32,7 @@ pub fn spawn(
         .name("ears".into())
         .spawn(move || {
             if let Err(e) = run(&running, &muted, &out, &ui, &voice) {
-                ui.log(format!("Ears stopped: {e:#}"));
+                ui.error(format!("Microphone stopped: {e:#}"));
                 ui.status("Microphone/speech error — see log");
             }
         })
@@ -93,7 +93,7 @@ fn run(
         other => bail!("unsupported microphone sample format {other:?}"),
     };
     stream.play()?;
-    ui.log(format!("Ears: listening on the default microphone ({rate} Hz). Speech is transcribed locally."));
+    ui.log("Listening. Speech is transcribed on this computer.");
     ui.status("Listening");
 
     vad_loop(&rx, rate, running, muted, voice, |utterance| {
@@ -104,7 +104,7 @@ fn run(
                 let _ = out.send(text);
             }
             Ok(_) => {}
-            Err(e) => ui.log(format!("Ears: transcription error: {e:#}")),
+            Err(e) => ui.error(format!("Transcription error: {e:#}")),
         }
         ui.status("Listening");
     });

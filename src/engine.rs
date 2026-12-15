@@ -37,7 +37,7 @@ impl Engine {
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let engine = Engine {
-            _overlay: Overlay::show(voice_meter.clone()),
+            _overlay: Overlay::show(voice_meter.clone(), ui.captions()),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
         };
@@ -74,7 +74,7 @@ fn controller(
     voice_meter: Arc<VoiceMeter>,
 ) {
     ui.log(format!(
-        "Started. Agent model: {} · Router model: {} ({})",
+        "Started · {} · router {} ({})",
         settings.agent_model,
         settings.router_model,
         settings.provider.label()
@@ -101,7 +101,7 @@ fn controller(
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        ui.log(format!("Heard: \"{text}\""));
+        ui.user(text.clone());
 
         let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
         if !busy {
@@ -133,17 +133,17 @@ fn controller(
         let intent = match intent {
             Ok(i) => i,
             Err(e) => {
-                ui.log(format!("Router error: {e:#}"));
+                ui.error(format!("Router error: {e:#}"));
                 continue;
             }
         };
 
         match intent {
-            Intent::Ignore => ui.log("Router: not for me, ignoring."),
+            Intent::Ignore => ui.log("Not for me, ignoring."),
             Intent::Stop => {
                 if let Some(t) = &current {
                     t.cancel.store(true, Ordering::Relaxed);
-                    ui.log("Router: stop requested, cancelling the task.");
+                    ui.log("Stopping the task.");
                 }
             }
             Intent::Command(mut request) => {
@@ -162,7 +162,7 @@ fn controller(
                         }
                     }
                 }
-                ui.log(format!("Router → task: {request}"));
+                ui.log(format!("On it: {request}"));
 
                 let cancel = Arc::new(AtomicBool::new(false));
                 if let Ok(mut c) = current_cancel.lock() {
