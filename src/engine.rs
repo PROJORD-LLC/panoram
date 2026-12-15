@@ -4,6 +4,7 @@
 use crate::agent::{self, AgentCtx, Handoff, TriggerSource};
 use crate::config::RunSettings;
 use crate::eyes::Eyes;
+use crate::meter::VoiceMeter;
 use crate::overlay::Overlay;
 use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
@@ -31,18 +32,19 @@ struct Task {
 }
 
 impl Engine {
-    pub fn start(settings: RunSettings, ui: UiHandle, logo_png: &'static [u8]) -> Engine {
+    pub fn start(settings: RunSettings, ui: UiHandle) -> Engine {
+        let voice_meter = VoiceMeter::new();
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let engine = Engine {
-            _overlay: Overlay::show(logo_png),
+            _overlay: Overlay::show(voice_meter.clone()),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
         };
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter))
             .expect("spawn controller");
         engine
     }
@@ -69,6 +71,7 @@ fn controller(
     ui: UiHandle,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    voice_meter: Arc<VoiceMeter>,
 ) {
     ui.log(format!(
         "Started. Agent model: {} · Router model: {} ({})",
@@ -80,7 +83,7 @@ fn controller(
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), muted.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<String>();
-    ears::spawn(running.clone(), muted.clone(), utt_tx, ui.clone());
+    ears::spawn(running.clone(), muted.clone(), utt_tx, ui.clone(), voice_meter);
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));

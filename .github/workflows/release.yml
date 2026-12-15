@@ -26,5 +26,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp target/release/panoram.exe Panoram.exe
+          cp target/release/Panoram.exe Panoram.exe
           gh release upload "${{ github.event.release.tag_name }}" Panoram.exe --clobber

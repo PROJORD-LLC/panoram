@@ -6,6 +6,10 @@ description = "Hands-free, voice-driven PC control"
 license = "MIT"
 authors = ["PROJORD LLC"]
 
+[[bin]]
+name = "Panoram"
+path = "src/main.rs"
+
 [dependencies]
 eframe = "0.38"
 xcap = "0.10"

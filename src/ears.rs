@@ -3,6 +3,7 @@
 //! costs nothing; only finished utterances move on to the router.
 
 use crate::config::models_dir;
+use crate::meter::{self, VoiceMeter};
 use crate::ui_state::UiHandle;
 use crate::whisper::{self, Stt};
 use anyhow::{anyhow, bail, Result};
@@ -20,11 +21,17 @@ const PREROLL_MS: usize = 300;
 const MIN_UTTERANCE_MS: usize = 400;
 const MAX_UTTERANCE_S: usize = 15;
 
-pub fn spawn(running: Arc<AtomicBool>, muted: Arc<AtomicBool>, out: Sender<String>, ui: UiHandle) {
+pub fn spawn(
+    running: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    out: Sender<String>,
+    ui: UiHandle,
+    voice: Arc<VoiceMeter>,
+) {
     std::thread::Builder::new()
         .name("ears".into())
         .spawn(move || {
-            if let Err(e) = run(&running, &muted, &out, &ui) {
+            if let Err(e) = run(&running, &muted, &out, &ui, &voice) {
                 ui.log(format!("Ears stopped: {e:#}"));
                 ui.status("Microphone/speech error — see log");
             }
@@ -32,7 +39,13 @@ pub fn spawn(running: Arc<AtomicBool>, muted: Arc<AtomicBool>, out: Sender<Strin
         .expect("spawn ears thread");
 }
 
-fn run(running: &AtomicBool, muted: &AtomicBool, out: &Sender<String>, ui: &UiHandle) -> Result<()> {
+fn run(
+    running: &AtomicBool,
+    muted: &AtomicBool,
+    out: &Sender<String>,
+    ui: &UiHandle,
+    voice: &VoiceMeter,
+) -> Result<()> {
     let dir = models_dir().join("whisper-base.en");
     whisper::ensure_model(&dir, ui)?;
     if !running.load(Ordering::Relaxed) {
@@ -83,7 +96,7 @@ fn run(running: &AtomicBool, muted: &AtomicBool, out: &Sender<String>, ui: &UiHa
     ui.log(format!("Ears: listening on the default microphone ({rate} Hz). Speech is transcribed locally."));
     ui.status("Listening");
 
-    vad_loop(&rx, rate, running, muted, |utterance| {
+    vad_loop(&rx, rate, running, muted, voice, |utterance| {
         let pcm16 = resample_to_16k(&utterance, rate);
         ui.status("Transcribing…");
         match stt.transcribe(&pcm16) {
@@ -115,6 +128,7 @@ fn vad_loop(
     rate: usize,
     running: &AtomicBool,
     muted: &AtomicBool,
+    voice: &VoiceMeter,
     mut on_utterance: impl FnMut(Vec<f32>),
 ) {
     let frame_len = rate * FRAME_MS / 1000;
@@ -126,6 +140,7 @@ fn vad_loop(
     let mut voiced_run = 0usize;
     let mut silent_run = 0usize;
     let mut noise = 0.004f32;
+    let mut pitch = 0.4f32;
 
     while running.load(Ordering::Relaxed) {
         let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
@@ -135,6 +150,7 @@ fn vad_loop(
         };
         if muted.load(Ordering::Relaxed) {
             // The assistant is talking: don't transcribe our own voice.
+            voice.set(0.0, pitch, false);
             pending.clear();
             preroll.clear();
             speech.clear();
@@ -148,6 +164,12 @@ fn vad_loop(
             let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame_len as f32).sqrt();
             let threshold = (noise * 3.0).max(0.008);
             let voiced = rms > threshold;
+            if voiced {
+                if let Some(hz) = meter::estimate_pitch(&frame, rate) {
+                    pitch = pitch * 0.6 + meter::pitch_norm(hz) * 0.4;
+                }
+            }
+            voice.set(meter::level_from_rms(rms, noise), pitch, voiced || in_speech);
 
             if !in_speech {
                 if !voiced {

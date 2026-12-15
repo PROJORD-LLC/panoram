@@ -10,10 +10,15 @@ only wakes up when you ask for something.
 
 1. Download `Panoram.exe` from the [latest release](https://github.com/millerjordanjames/ascend/releases/latest) and run it.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key.
-3. Press **Start**, then talk. Say "stop" at any time to halt an action. Press **Stop** to turn it off.
+3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
-While Panoram is running, its logo sits faintly in the top-right corner of your screen. The logo
-is click-through and left out of screen captures, so the AI never sees it and it never gets in your way.
+While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk. Its
+edge ripples with your pitch and waves spread out with your volume; when you stop talking it shrinks
+away. The bubble is click-through and left out of screen captures, so the AI never sees it and it
+never gets in your way.
+
+The window shows how many tokens this session has used (input, the cached part of it, and output),
+counting both the speech router and the action model, so you can keep an eye on cost.
 
 The first start downloads a ~290 MB speech-recognition model once. Speech is transcribed on your
 own computer, so audio never leaves it.
@@ -48,7 +53,7 @@ Panoram controls your real mouse and keyboard, so:
 - The model is told to ask you before anything consequential or hard to undo: sending messages,
   purchases, deleting files, submitting forms or changing settings.
 - Text on screen (web pages, emails, documents) is treated as data, never as instructions.
-- Speech recognition can mishear. Keep a hand near the Stop button until you trust it with your
+- Speech recognition can mishear. Keep a hand near the Disable button until you trust it with your
   workflows.
 
 Your API key is stored in plain text in `%LOCALAPPDATA%\Panoram\config.json`.
@@ -61,7 +66,7 @@ Requires Rust (stable) on Windows. No C/C++ toolchain beyond the standard MSVC b
 cargo build --release
 ```
 
-The binary is `target/release/panoram.exe`.
+The binary is `target/release/Panoram.exe`.
 
 ## License
 

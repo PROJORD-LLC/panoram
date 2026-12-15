@@ -10,11 +10,14 @@ mod engine;
 mod eyes;
 mod hands;
 mod llm;
+mod meter;
 mod overlay;
 mod router;
 mod screen;
 mod selftest;
+mod theme;
 mod ui_state;
+mod usage;
 mod voice;
 mod whisper;
 
@@ -29,7 +32,7 @@ const LOGO_PNG: &[u8] = include_bytes!("../assets/panoram-256.png");
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
-        if let Err(e) = selftest::run(args.next(), LOGO_PNG) {
+        if let Err(e) = selftest::run(args.next()) {
             eprintln!("self-test failed: {e:#}");
             std::process::exit(1);
         }
@@ -42,8 +45,8 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: viewport
-            .with_inner_size([460.0, 600.0])
-            .with_min_inner_size([380.0, 420.0]),
+            // A first guess; the app shrinks or grows the window to its content on the first frames.
+            .with_inner_size([380.0, 420.0]),
         ..Default::default()
     };
     eframe::run_native("Panoram", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -55,7 +58,16 @@ struct App {
     engine: Option<Engine>,
     error: Option<String>,
     logo: Option<egui::TextureHandle>,
+    /// Frames left in which to fit the window to its content (layout settles over a frame or two).
+    fit_frames: u8,
 }
+
+/// Height kept for the log when the window is at its minimum size (about six lines).
+const LOG_MIN_HEIGHT: f32 = 90.0;
+/// Space around the page, the width of the settings fields, and the main button's height.
+const PAGE_MARGIN: f32 = 18.0;
+const FIELD_W: f32 = 230.0;
+const BUTTON_H: f32 = 46.0;
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -64,7 +76,11 @@ impl App {
             ui: UiHandle::new(cc.egui_ctx.clone()),
             engine: None,
             error: None,
-            logo: load_logo(&cc.egui_ctx),
+            logo: {
+                theme::install(&cc.egui_ctx);
+                load_logo(&cc.egui_ctx)
+            },
+            fit_frames: 3,
         }
     }
 
@@ -77,8 +93,9 @@ impl App {
         self.error = None;
         self.cfg.save();
         self.ui.clear();
+        usage::reset();
         self.ui.status("Starting…");
-        self.engine = Some(Engine::start(s, self.ui.clone(), LOGO_PNG));
+        self.engine = Some(Engine::start(s, self.ui.clone()));
     }
 
     fn stop(&mut self) {
@@ -93,113 +110,185 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let running = self.engine.is_some();
         let snap = self.ui.snapshot();
+        let pal = theme::palette(ui.visuals().dark_mode);
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        // Right edge of the card, and where the log starts: used to fit the window to its content.
+        let mut content_right = 0.0f32;
+        let mut log_top = 0.0f32;
+        let page = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::same(PAGE_MARGIN as i8));
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            // Header: the mark, the name in brand blue, and a soft one-line description.
             ui.horizontal(|ui| {
                 if let Some(logo) = &self.logo {
-                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(40.0, 40.0)));
+                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(34.0, 34.0)));
                 }
-                ui.heading(egui::RichText::new("Panoram").strong());
+                ui.label(egui::RichText::new("Panoram").size(24.0).strong().color(pal.title));
             });
-            ui.label("Hands-free PC control. Talk to your computer.");
+            ui.label(egui::RichText::new("Hands-free PC control. Talk to your computer.").color(pal.muted));
             ui.add_space(10.0);
 
-            ui.add_enabled_ui(!running, |ui| {
-                egui::Grid::new("settings").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                    ui.label("AI service");
-                    let before = self.cfg.provider;
-                    egui::ComboBox::from_id_salt("provider")
-                        .selected_text(self.cfg.provider.label())
-                        .width(240.0)
-                        .show_ui(ui, |ui| {
-                            for p in Provider::ALL {
-                                ui.selectable_value(&mut self.cfg.provider, p, p.label());
+            // The card: settings, the main button, and the status line.
+            let card = egui::Frame::new()
+                .fill(pal.card)
+                .corner_radius(egui::CornerRadius::same(22))
+                .inner_margin(egui::Margin::same(18))
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!running, |ui| {
+                        egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                            ui.label(egui::RichText::new("AI service").color(pal.muted));
+                            let before = self.cfg.provider;
+                            egui::ComboBox::from_id_salt("provider")
+                                .selected_text(self.cfg.provider.label())
+                                .width(FIELD_W)
+                                .show_ui(ui, |ui| {
+                                    for p in Provider::ALL {
+                                        ui.selectable_value(&mut self.cfg.provider, p, p.label());
+                                    }
+                                });
+                            if before != self.cfg.provider {
+                                self.cfg.save();
                             }
+                            ui.end_row();
+
+                            ui.label(egui::RichText::new("API key").color(pal.muted));
+                            let key = self.cfg.keys.entry(self.cfg.provider).or_default();
+                            ui.add(
+                                egui::TextEdit::singleline(key)
+                                    .password(true)
+                                    .hint_text("paste your key")
+                                    .margin(egui::Margin::symmetric(10, 6))
+                                    .desired_width(FIELD_W),
+                            );
+                            ui.end_row();
                         });
-                    if before != self.cfg.provider {
-                        self.cfg.save();
-                    }
-                    ui.end_row();
 
-                    ui.label("API key");
-                    let key = self.cfg.keys.entry(self.cfg.provider).or_default();
-                    ui.add(
-                        egui::TextEdit::singleline(key)
-                            .password(true)
-                            .hint_text("paste your key")
-                            .desired_width(240.0),
-                    );
-                    ui.end_row();
-                });
-
-                egui::CollapsingHeader::new("Advanced: models").show(ui, |ui| {
-                    let p = self.cfg.provider;
-                    egui::Grid::new("models").num_columns(2).show(ui, |ui| {
-                        ui.label("Action model");
-                        let m = self.cfg.agent_models.entry(p).or_default();
-                        ui.add(egui::TextEdit::singleline(m).hint_text(p.default_agent_model()));
-                        ui.end_row();
-                        ui.label("Router model");
-                        let m = self.cfg.router_models.entry(p).or_default();
-                        ui.add(egui::TextEdit::singleline(m).hint_text(p.default_router_model()));
-                        ui.end_row();
+                        egui::CollapsingHeader::new(egui::RichText::new("Advanced: models").color(pal.muted))
+                            .show(ui, |ui| {
+                                let p = self.cfg.provider;
+                                egui::Grid::new("models").num_columns(2).show(ui, |ui| {
+                                    ui.label("Action model");
+                                    let m = self.cfg.agent_models.entry(p).or_default();
+                                    ui.add(egui::TextEdit::singleline(m).hint_text(p.default_agent_model()));
+                                    ui.end_row();
+                                    ui.label("Router model");
+                                    let m = self.cfg.router_models.entry(p).or_default();
+                                    ui.add(egui::TextEdit::singleline(m).hint_text(p.default_router_model()));
+                                    ui.end_row();
+                                });
+                                ui.label(egui::RichText::new("Leave blank for the defaults shown.").small().color(pal.muted));
+                            });
                     });
-                    ui.small("Leave blank for the defaults shown.");
+
+                    ui.add_space(6.0);
+                    // Pill button: brand blue to enable, a soft neutral pill to disable.
+                    let (label, fill, text) = if running {
+                        ("Disable", pal.secondary, pal.on_secondary)
+                    } else {
+                        ("Enable", pal.primary, pal.on_primary)
+                    };
+                    if pill_button(ui, label, fill, text).clicked() {
+                        if running {
+                            self.stop();
+                        } else {
+                            self.start();
+                        }
+                    }
+
+                    if let Some(err) = &self.error {
+                        ui.colored_label(pal.danger, err);
+                    }
+
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        let (dot, c) = if running { ("●", pal.title) } else { ("○", pal.muted) };
+                        ui.colored_label(c, dot);
+                        ui.label(egui::RichText::new(&snap.status).color(pal.text));
+                    });
+                    if running {
+                        ui.label(
+                            egui::RichText::new("Say what you want done. Say \"stop\" to halt an action.")
+                                .small()
+                                .color(pal.muted),
+                        );
+                    }
+                    let t = usage::totals();
+                    if running || t.requests > 0 {
+                        let cached = if t.cached > 0 {
+                            format!(" ({} cached)", usage::group(t.cached))
+                        } else {
+                            String::new()
+                        };
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Tokens: {} in{cached} · {} out · {} request{}",
+                                usage::group(t.input),
+                                usage::group(t.output),
+                                t.requests,
+                                if t.requests == 1 { "" } else { "s" }
+                            ))
+                            .small()
+                            .color(pal.muted),
+                        )
+                        .on_hover_text("Since you pressed Enable. Includes the speech router and the action model.");
+                    }
                 });
-            });
+            content_right = card.response.rect.right();
 
-            ui.add_space(12.0);
-            let (label, color) = if running {
-                ("Stop", egui::Color32::from_rgb(190, 55, 55))
-            } else {
-                ("Start", egui::Color32::from_rgb(40, 140, 80))
-            };
-            let button = egui::Button::new(egui::RichText::new(label).size(22.0).strong().color(egui::Color32::WHITE))
-                .fill(color)
-                .min_size(egui::vec2(ui.available_width(), 52.0));
-            if ui.add(button).clicked() {
-                if running {
-                    self.stop();
-                } else {
-                    self.start();
-                }
-            }
-
-            if let Some(err) = &self.error {
-                ui.colored_label(egui::Color32::from_rgb(220, 80, 80), err);
-            }
-
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let dot = if running { "●" } else { "○" };
-                let c = if running {
-                    egui::Color32::from_rgb(60, 180, 100)
-                } else {
-                    egui::Color32::GRAY
-                };
-                ui.colored_label(c, dot);
-                ui.label(egui::RichText::new(&snap.status).strong());
-            });
-            if running {
-                ui.small("Say what you want done. Say \"stop\" to halt an action.");
-            }
-
-            ui.separator();
+            // Activity log below the card, in quiet small type.
+            ui.add_space(10.0);
+            log_top = ui.cursor().min.y;
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
+                .max_height(ui.available_height().max(LOG_MIN_HEIGHT))
                 .show(ui, |ui| {
                     for line in &snap.log {
-                        ui.label(egui::RichText::new(line).monospace().size(11.5));
+                        ui.label(egui::RichText::new(line).monospace().size(11.0).color(pal.muted));
                     }
                 });
         });
+
+        // Start at the smallest size that fits everything, and don't allow shrinking below it.
+        if self.fit_frames > 0 && content_right > 0.0 && log_top > 0.0 {
+            self.fit_frames -= 1;
+            let size = egui::vec2(
+                (content_right + PAGE_MARGIN).ceil(),
+                (log_top + LOG_MIN_HEIGHT + PAGE_MARGIN).ceil(),
+            );
+            let ctx = ui.ctx();
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            ctx.request_repaint();
+        }
     }
 
     fn on_exit(&mut self) {
         self.cfg.save();
         self.stop();
     }
+}
+
+/// A full-width pill button with its label centered.
+fn pill_button(ui: &mut egui::Ui, label: &str, fill: egui::Color32, text: egui::Color32) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), BUTTON_H);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.is_pointer_button_down_on() {
+            fill.gamma_multiply(0.85)
+        } else if resp.hovered() {
+            fill.gamma_multiply(0.93)
+        } else {
+            fill
+        };
+        let fill = egui::Color32::from_rgb(fill.r(), fill.g(), fill.b());
+        let p = ui.painter();
+        p.rect_filled(rect, egui::CornerRadius::same((BUTTON_H / 2.0) as u8), fill);
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(17.0), text);
+    }
+    resp
 }
 
 fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {

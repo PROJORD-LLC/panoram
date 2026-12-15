@@ -51,7 +51,9 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             .read_to_string()
             .unwrap_or_default();
         if (200..300).contains(&status) {
-            return serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"));
+            let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"))?;
+            crate::usage::record(&v);
+            return Ok(v);
         }
         let retryable = status == 429 || status == 529 || status >= 500;
         if retryable && attempt < 3 {

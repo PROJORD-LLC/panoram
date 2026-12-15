@@ -7,9 +7,9 @@ use crate::{config, hands, screen, whisper};
 use anyhow::{bail, Context, Result};
 use std::time::Instant;
 
-pub fn run(wav: Option<String>, logo_png: &'static [u8]) -> Result<()> {
+pub fn run(wav: Option<String>) -> Result<()> {
     println!("Panoram self-test");
-    overlay_check(logo_png)?;
+    overlay_check()?;
 
     let t = Instant::now();
     let shot = screen::capture()?;
@@ -103,25 +103,28 @@ fn read_wav(path: &str) -> Result<(Vec<f32>, u32)> {
     bail!("WAV has no data chunk")
 }
 
-/// Show the corner logo and confirm it never shows up in captures.
-fn overlay_check(logo_png: &'static [u8]) -> Result<()> {
+/// Show the voice bubble (driven by a fake "talking" reading) and confirm it never shows up in
+/// captures.
+fn overlay_check() -> Result<()> {
     let corner = |img: &image::RgbaImage| -> Vec<u8> {
-        let (w, size) = (img.width(), 120u32);
-        image::imageops::crop_imm(img, w - size, 0, size, size).to_image().into_raw()
+        let (w, size) = (img.width(), 240u32);
+        image::imageops::crop_imm(img, (w - size) / 2, 0, size, size).to_image().into_raw()
     };
     let before = corner(&screen::capture_full()?);
-    let overlay = crate::overlay::Overlay::show(logo_png);
+    let voice = crate::meter::VoiceMeter::new();
+    voice.set(0.7, 0.5, true);
+    let overlay = crate::overlay::Overlay::show(voice);
     std::thread::sleep(std::time::Duration::from_millis(800));
     let visible = overlay_window_visible();
     let after = corner(&screen::capture_full()?);
     overlay.hide();
     let differing = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
     println!(
-        "  overlay: window on screen: {visible}; corner pixels that changed in the capture: {differing} of {}",
+        "  overlay: window on screen: {visible}; top-center pixels that changed in the capture: {differing} of {}",
         before.len() / 4
     );
     if differing > 0 {
-        println!("    (some change is expected only if that corner of the screen was itself changing)");
+        println!("    (some change is expected only if that part of the screen was itself changing)");
     }
     Ok(())
 }

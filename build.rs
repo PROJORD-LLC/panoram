@@ -5,7 +5,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/panoram.ico")
             .set("ProductName", "Panoram")
-            .set("FileDescription", "Panoram: hands-free voice control for your PC")
+            .set("FileDescription", "Panoram")
             .set("CompanyName", "PROJORD LLC")
             .set("LegalCopyright", "Copyright (c) 2026 PROJORD LLC. MIT License.");
         if let Err(e) = res.compile() {
