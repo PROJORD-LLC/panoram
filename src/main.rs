@@ -45,8 +45,10 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: viewport
-            // A first guess; the app shrinks or grows the window to its content on the first frames.
-            .with_inner_size([380.0, 420.0]),
+            // A first guess: from the first frame on, the window sizes itself to its content.
+            .with_inner_size([440.0, 400.0])
+            .with_resizable(false)
+            .with_maximize_button(false),
         ..Default::default()
     };
     eframe::run_native("Panoram", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -59,15 +61,18 @@ struct App {
     error: Option<String>,
     /// The header logo and the display scale it was rendered for.
     logo: Option<(egui::TextureHandle, f32)>,
-    /// Frames left in which to fit the window to its content (layout settles over a frame or two).
-    fit_frames: u8,
+    /// Inner width of the card, measured from the settings grid on the previous frame (0 until then).
+    /// Keeps the card, and so the window, exactly as wide as its content.
+    content_w: f32,
 }
 
-/// Height kept for the log when the window is at its minimum size (about six lines).
-const LOG_MIN_HEIGHT: f32 = 90.0;
+/// The activity log scrolls past this height (about eight lines).
+const LOG_HEIGHT: f32 = 120.0;
 /// Space around the page, the width of the settings fields, and the main button's height.
 const PAGE_MARGIN: f32 = 18.0;
-const FIELD_W: f32 = 230.0;
+const FIELD_W: f32 = 270.0;
+/// Width of the "Settings" button beside the key field.
+const KEY_BUTTON_W: f32 = 100.0;
 const BUTTON_H: f32 = 46.0;
 /// Header logo size, in points.
 const LOGO_SIZE: f32 = 34.0;
@@ -83,7 +88,7 @@ impl App {
                 theme::install(&cc.egui_ctx);
                 load_logo(&cc.egui_ctx)
             },
-            fit_frames: 3,
+            content_w: 0.0,
         }
     }
 
@@ -119,9 +124,9 @@ impl eframe::App for App {
             self.logo = load_logo(ui.ctx());
         }
 
-        // Right edge of the card, and where the log starts: used to fit the window to its content.
+        // Right edge of the card and bottom of the content: the window is sized to these.
         let mut content_right = 0.0f32;
-        let mut log_top = 0.0f32;
+        let mut content_bottom = 0.0f32;
         let page = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::same(PAGE_MARGIN as i8));
@@ -142,8 +147,11 @@ impl eframe::App for App {
                 .corner_radius(egui::CornerRadius::same(22))
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
+                    if self.content_w > 0.0 {
+                        ui.set_max_width(self.content_w);
+                    }
                     ui.add_enabled_ui(!running, |ui| {
-                        egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                        let grid = egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
                             ui.label(egui::RichText::new("AI service").color(pal.muted));
                             let before = self.cfg.provider;
                             egui::ComboBox::from_id_salt("provider")
@@ -160,26 +168,30 @@ impl eframe::App for App {
                             ui.end_row();
 
                             ui.label(egui::RichText::new("API key").color(pal.muted));
-                            let key = self.cfg.keys.entry(self.cfg.provider).or_default();
-                            ui.add(
-                                egui::TextEdit::singleline(key)
-                                    .password(true)
-                                    .hint_text("paste your key")
-                                    .margin(egui::Margin::symmetric(10, 6))
-                                    .desired_width(FIELD_W),
-                            );
-                            ui.end_row();
-
-                            // Where to get a key, for whichever service is selected.
-                            ui.label("");
+                            // The key field, with a button beside it that opens the selected
+                            // service's API key page in the browser.
                             let p = self.cfg.provider;
-                            ui.add(egui::Hyperlink::from_label_and_url(
-                                    egui::RichText::new("Get a key ↗").size(13.0).color(pal.title),
-                                    p.key_url(),
-                                ))
-                            .on_hover_text(p.key_steps());
+                            let key = self.cfg.keys.entry(p).or_default();
+                            ui.horizontal(|ui| {
+                                let gap = ui.spacing().item_spacing.x;
+                                ui.add(
+                                    egui::TextEdit::singleline(key)
+                                        .password(true)
+                                        .hint_text("paste your key")
+                                        .margin(egui::Margin::symmetric(10, 6))
+                                        .desired_width(FIELD_W - KEY_BUTTON_W - gap),
+                                );
+                                if settings_button(ui, &pal)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(p.key_steps())
+                                    .clicked()
+                                {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(p.key_url()));
+                                }
+                            });
                             ui.end_row();
                         });
+                        self.content_w = grid.response.rect.width();
 
                         egui::CollapsingHeader::new(egui::RichText::new("Advanced: models").color(pal.muted))
                             .show(ui, |ui| {
@@ -253,31 +265,35 @@ impl eframe::App for App {
                 });
             content_right = card.response.rect.right();
 
-            // Activity log below the card, in quiet small type.
-            ui.add_space(10.0);
-            log_top = ui.cursor().min.y;
-            egui::ScrollArea::vertical()
-                .stick_to_bottom(true)
-                .auto_shrink([false, false])
-                .max_height(ui.available_height().max(LOG_MIN_HEIGHT))
-                .show(ui, |ui| {
-                    for line in &snap.log {
-                        ui.label(egui::RichText::new(line).monospace().size(11.0).color(pal.muted));
-                    }
-                });
+            // Activity log below the card, in quiet small type. Hidden until there's something in it.
+            if !snap.log.is_empty() {
+                ui.add_space(10.0);
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, true])
+                    .max_height(LOG_HEIGHT)
+                    .show(ui, |ui| {
+                        for line in &snap.log {
+                            ui.label(egui::RichText::new(line).monospace().size(11.0).color(pal.muted));
+                        }
+                    });
+            }
+            content_bottom = ui.min_rect().bottom();
         });
 
-        // Start at the smallest size that fits everything, and don't allow shrinking below it.
-        if self.fit_frames > 0 && content_right > 0.0 && log_top > 0.0 {
-            self.fit_frames -= 1;
-            let size = egui::vec2(
+        // The window can't be resized by hand: it always matches its content exactly, growing and
+        // shrinking as sections open and close.
+        if content_right > 0.0 && content_bottom > 0.0 {
+            let want = egui::vec2(
                 (content_right + PAGE_MARGIN).ceil(),
-                (log_top + LOG_MIN_HEIGHT + PAGE_MARGIN).ceil(),
+                (content_bottom + PAGE_MARGIN).ceil(),
             );
             let ctx = ui.ctx();
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            ctx.request_repaint();
+            let have = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+            if have.is_none_or(|h| (h - want).abs().max_elem() > 0.5) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -285,6 +301,45 @@ impl eframe::App for App {
         self.cfg.save();
         self.stop();
     }
+}
+
+/// The small pill beside the key field: "Settings" followed by a gear.
+fn settings_button(ui: &mut egui::Ui, pal: &theme::Palette) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(KEY_BUTTON_W, 30.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.is_pointer_button_down_on() {
+            pal.secondary.gamma_multiply(0.88)
+        } else if resp.hovered() {
+            pal.secondary.gamma_multiply(0.94)
+        } else {
+            pal.secondary
+        };
+        let fill = egui::Color32::from_rgb(fill.r(), fill.g(), fill.b());
+        let ink = pal.on_secondary;
+        let p = ui.painter();
+        p.rect_filled(rect, egui::CornerRadius::same(15), fill);
+
+        let galley = p.layout_no_wrap("Settings".into(), egui::FontId::proportional(13.5), ink);
+        let gear = 12.0;
+        let gap = 6.0;
+        let total = galley.size().x + gap + gear;
+        let left = rect.center().x - total / 2.0;
+        p.galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley.clone(), ink);
+        paint_gear(p, egui::pos2(left + galley.size().x + gap + gear / 2.0, rect.center().y), ink, fill);
+    }
+    resp
+}
+
+/// A simple gear: a ring with eight teeth around a hole.
+fn paint_gear(p: &egui::Painter, c: egui::Pos2, ink: egui::Color32, hole: egui::Color32) {
+    let tooth = egui::Stroke::new(2.0, ink);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = egui::vec2(a.cos(), a.sin());
+        p.line_segment([c + d * 3.5, c + d * 6.0], tooth);
+    }
+    p.circle_filled(c, 4.4, ink);
+    p.circle_filled(c, 1.9, hole);
 }
 
 /// A full-width pill button with its label centered.
