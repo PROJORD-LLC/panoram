@@ -83,6 +83,49 @@ pub fn classify(
     })
 }
 
+/// Local, zero-latency check for a plain spoken command ("open Chrome", "scroll down", "please
+/// click the first result"). Those skip the router's network call entirely; anything less
+/// obvious still goes to the router. Returns the command without any polite lead-in.
+pub fn obvious_command(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches(['.', '!']).trim();
+    if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || crate::ears::sounds_unfinished(t) {
+        return None;
+    }
+    let lower = t.to_lowercase();
+    let mut rest = lower.as_str();
+    for lead in ["hey panoram", "panoram", "okay", "ok", "please", "can you", "could you", "now"] {
+        if let Some(r) = rest.strip_prefix(lead) {
+            if r.is_empty() || r.starts_with([' ', ',']) {
+                rest = r.trim_start_matches([' ', ',']);
+            }
+        }
+    }
+    let words: Vec<&str> = rest
+        .split(|c: char| c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.len() < 2 || words.len() > 25 {
+        return None;
+    }
+    let verb = words[0].trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+    const VERBS: &[&str] = &[
+        "open", "close", "click", "double-click", "right-click", "scroll", "type", "search",
+        "go", "switch", "play", "pause", "press", "select", "copy", "paste", "minimize",
+        "maximize", "launch", "start", "find", "navigate", "refresh", "reload", "mute",
+        "unmute", "save", "undo", "redo", "zoom", "send", "reply", "skip", "highlight", "drag",
+        "exit", "quit", "visit", "google",
+    ];
+    if !VERBS.contains(&verb) {
+        return None;
+    }
+    // Keep the user's own wording (and capitalization) after any lead-in.
+    let skip = t.len() - rest.len();
+    let cmd = t.get(skip..).unwrap_or(t).trim();
+    let mut c = cmd.chars();
+    let first = c.next()?;
+    Some(first.to_uppercase().chain(c).collect())
+}
+
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
     let norm: String = text
@@ -114,7 +157,17 @@ pub fn is_stop_phrase(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_stop_phrase;
+    use super::{is_stop_phrase, obvious_command};
+
+    #[test]
+    fn obvious_commands_skip_the_router() {
+        assert_eq!(obvious_command("Open Chrome.").as_deref(), Some("Open Chrome"));
+        assert_eq!(obvious_command("Please, scroll down").as_deref(), Some("Scroll down"));
+        assert_eq!(obvious_command("hey Panoram, go to YouTube").as_deref(), Some("Go to YouTube"));
+        for t in ["Open", "Open Spotify and", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
+            assert_eq!(obvious_command(t), None, "{t}");
+        }
+    }
 
     #[test]
     fn emergency_words() {

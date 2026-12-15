@@ -120,7 +120,9 @@ impl Anthropic {
                 { "type": "computer_toolset_20260801" },
                 { "name": "wait_for_screen_change", "description": WAIT_DESC, "input_schema": wait_schema() }
             ],
-            "output_config": { "effort": "medium" },
+            // Low effort: most voice commands are short, concrete steps. It thinks less before each
+            // action, which makes every step faster and spends fewer (output-priced) tokens.
+            "output_config": { "effort": "low" },
             // Automatic prompt caching for the growing task history (each step re-sends it).
             "cache_control": { "type": "ephemeral" },
             // If a safety classifier declines, let the API retry on a suitable fallback model.

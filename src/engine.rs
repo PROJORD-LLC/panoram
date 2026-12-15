@@ -88,6 +88,11 @@ fn controller(
         settings.router_model,
         settings.provider.label()
     ));
+    crate::llm::set_endpoint(&match settings.provider {
+        crate::config::Provider::Anthropic => crate::llm::ANTHROPIC_URL.to_string(),
+        crate::config::Provider::OpenAI => crate::llm::OPENAI_URL.to_string(),
+        crate::config::Provider::Gemini => crate::llm::gemini_url(&settings.agent_model),
+    });
     let echo = Arc::new(voice::Echo::default());
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
@@ -135,14 +140,24 @@ fn controller(
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
         let unfinished: Vec<String> = fragments.iter().map(|(_, s)| s.clone()).collect();
         let previous = last_task.lock().ok().and_then(|g| g.clone());
-        let intent = router::classify(
-            &settings,
-            &recent,
-            &unfinished,
-            &text,
-            current.as_ref().map(|t| t.request.as_str()),
-            previous.as_ref(),
-        );
+        // A plain command ("open Chrome") goes straight to the agent; only ambiguous speech, or
+        // speech that may continue earlier pieces, waits for the router's network call.
+        let fast = if unfinished.is_empty() {
+            router::obvious_command(&text)
+        } else {
+            None
+        };
+        let intent = match fast {
+            Some(cmd) => Ok(Intent::Command(cmd)),
+            None => router::classify(
+                &settings,
+                &recent,
+                &unfinished,
+                &text,
+                current.as_ref().map(|t| t.request.as_str()),
+                previous.as_ref(),
+            ),
+        };
         push_transcript(&mut transcript, text.clone());
 
         let intent = match intent {

@@ -75,7 +75,8 @@ fn cancelled(ctx: &AgentCtx) -> bool {
 
 fn run_inner(ctx: &AgentCtx, h: &Handoff) -> Result<String> {
     let ui = &ctx.ui;
-    ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_millis(1500));
+    // Nothing was just clicked, so only wait briefly in case the screen is mid-animation.
+    ctx.eyes.wait_quiet(Duration::from_millis(250), Duration::from_millis(400));
     let mut shot = screen::capture()?;
     let mut hands = Hands::new()?.with_pointer(ctx.pointer.clone());
 

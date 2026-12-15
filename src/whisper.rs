@@ -13,6 +13,13 @@ use tokenizers::Tokenizer;
 const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
 const FILES: &[&str] = &["config.json", "tokenizer.json", "model.safetensors"];
 const MAX_TOKENS: usize = 128;
+/// Silence kept after the speech (100 frames = 1 s) so the model hears the sentence end.
+const TAIL_FRAMES: usize = 100;
+/// Shortest encoder input (3 s); very short windows make the model unreliable.
+const MIN_FRAMES: usize = 300;
+/// "Previous text" shown to the decoder before each utterance. It biases recognition towards
+/// computer commands and app names without being transcribed itself.
+const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. Close this tab.";
 
 pub struct Stt {
     model: m::model::Whisper,
@@ -23,6 +30,8 @@ pub struct Stt {
     sot: u32,
     eot: u32,
     no_timestamps: u32,
+    /// `<|startofprev|>` plus the prompt tokens (empty with PANORAM_NO_PROMPT set).
+    prompt: Vec<u32>,
 }
 
 /// Download any missing model files into `dir`.
@@ -86,6 +95,16 @@ impl Stt {
         let sot = tok(m::SOT_TOKEN)?;
         let eot = tok(m::EOT_TOKEN)?;
         let no_timestamps = tok(m::NO_TIMESTAMPS_TOKEN)?;
+        let prompt = if std::env::var_os("PANORAM_NO_PROMPT").is_some() {
+            Vec::new()
+        } else {
+            let enc = tokenizer
+                .encode(PROMPT, false)
+                .map_err(|e| anyhow!("tokenizer: {e}"))?;
+            std::iter::once(tok("<|startofprev|>")?)
+                .chain(enc.get_ids().iter().copied())
+                .collect()
+        };
 
         // Only allow ordinary text tokens and end-of-text: suppress special/timestamp tokens and
         // whatever the model config lists.
@@ -110,6 +129,7 @@ impl Stt {
             sot,
             eot,
             no_timestamps,
+            prompt,
         })
     }
 
@@ -120,16 +140,20 @@ impl Stt {
         let mel = audio::pcm_to_mel(cfg, pcm, &self.filters);
         let frames = mel.len() / n_mels;
         let mel = Tensor::from_vec(mel, (1, n_mels, frames), &self.device)?;
-        // The encoder expects exactly one 30 s window (3000 frames); pcm_to_mel pads with silence.
-        let mel = if frames >= m::N_FRAMES {
-            mel.narrow(2, 0, m::N_FRAMES)?
-        } else {
-            let pad = Tensor::zeros((1, n_mels, m::N_FRAMES - frames), candle_core::DType::F32, &self.device)?;
-            Tensor::cat(&[&mel, &pad], 2)?
-        };
+        // Encode only the spoken audio plus a short silent tail instead of a full 30 s window
+        // (pcm_to_mel pads with at least 30 s of silence). The encoder's cost grows with its
+        // input, so a 2 s command encodes many times faster.
+        let speech = pcm.len() / m::HOP_LENGTH;
+        let keep = ((speech + TAIL_FRAMES).div_ceil(2) * 2)
+            .clamp(MIN_FRAMES, m::N_FRAMES)
+            .min(frames);
+        let mel = mel.narrow(2, 0, keep)?;
 
         let features = self.model.encoder.forward(&mel, true)?;
-        let mut tokens: Vec<u32> = vec![self.sot, self.no_timestamps];
+        // A short "previous text" of typical commands nudges the decoder towards command words.
+        let mut tokens: Vec<u32> = self.prompt.clone();
+        let start = tokens.len() + 2;
+        tokens.extend([self.sot, self.no_timestamps]);
         let limit = MAX_TOKENS.min(cfg.max_target_positions.saturating_sub(4));
         for i in 0..limit {
             let input = Tensor::new(tokens.as_slice(), &self.device)?.unsqueeze(0)?;
@@ -153,13 +177,13 @@ impl Stt {
                 break;
             }
             tokens.push(next);
-            if repeating(&tokens[2..]) {
+            if repeating(&tokens[start..]) {
                 break;
             }
         }
         let text = self
             .tokenizer
-            .decode(&tokens[2..], true)
+            .decode(&tokens[start..], true)
             .map_err(|e| anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }

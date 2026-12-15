@@ -13,12 +13,54 @@ pub fn gemini_url(model: &str) -> String {
     format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 }
 
-fn agent() -> ureq::Agent {
-    let cfg = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(240)))
-        .build();
-    ureq::Agent::new_with_config(cfg)
+/// One shared HTTP client for the whole app. It keeps finished connections open, so later
+/// requests skip the DNS lookup and TLS handshake (~100-300 ms each).
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let cfg = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(240)))
+            .max_idle_age(Duration::from_secs(120))
+            .build();
+        ureq::Agent::new_with_config(cfg)
+    })
+}
+
+/// Open (or refresh) a connection to the provider in the background, so the next real request
+/// doesn't pay for the handshake. `set_endpoint` is called when Panoram starts; `warm_up` runs
+/// then and whenever you start talking (at most every 20 s).
+pub fn set_endpoint(url: &str) {
+    if let Ok(mut e) = ENDPOINT.lock() {
+        *e = url.to_string();
+    }
+    LAST_WARM.store(0, std::sync::atomic::Ordering::Relaxed);
+    warm_up();
+}
+
+static ENDPOINT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static LAST_WARM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn warm_up() {
+    use std::sync::atomic::Ordering;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if now.saturating_sub(LAST_WARM.load(Ordering::Relaxed)) < 20 {
+        return;
+    }
+    LAST_WARM.store(now, Ordering::Relaxed);
+    let url = ENDPOINT.lock().map(|e| e.clone()).unwrap_or_default();
+    if url.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        // An unauthenticated GET is free: it just returns an error status over a fresh connection.
+        if let Ok(mut r) = agent().get(&url).call() {
+            let _ = r.body_mut().read_to_string();
+        }
+    });
 }
 
 /// POST a JSON body and return the parsed JSON response. Retries rate limits, overloads and

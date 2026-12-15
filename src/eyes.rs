@@ -100,9 +100,14 @@ impl Eyes {
     /// Wait until the screen has been still for `quiet` (animations finished, page loaded),
     /// giving up after `max`. Used before every screenshot sent to the model.
     pub fn wait_settled(&self, quiet: Duration, max: Duration) {
-        let deadline = Instant::now() + max;
         // Give the UI a moment to start reacting to whatever was just done.
         std::thread::sleep(Duration::from_millis(120));
+        self.wait_quiet(quiet, max);
+    }
+
+    /// Like `wait_settled`, without the initial pause: for when nothing was just done.
+    pub fn wait_quiet(&self, quiet: Duration, max: Duration) {
+        let deadline = Instant::now() + max;
         loop {
             let since = self
                 .inner

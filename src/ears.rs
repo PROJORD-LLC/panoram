@@ -17,9 +17,11 @@ use std::time::Duration;
 
 const FRAME_MS: usize = 30;
 const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
-const END_SILENCE_FRAMES: usize = 25; // ~750 ms of silence closes it
-/// A short burst ("stop!", "wait") closes after ~300 ms instead, so emergency words act fast.
-const SHORT_END_FRAMES: usize = 10;
+/// ~360 ms of silence closes an utterance. Pauses mid-request are fine: a piece that sounds
+/// unfinished is held and joined with what follows, and the router joins leftover fragments.
+const END_SILENCE_FRAMES: usize = 12;
+/// A short burst ("stop!", "wait") closes after ~240 ms instead, so emergency words act fast.
+const SHORT_END_FRAMES: usize = 8;
 const SHORT_UTTERANCE_MS: usize = 1200;
 const PREROLL_MS: usize = 300;
 const MIN_UTTERANCE_MS: usize = 400;
@@ -152,7 +154,7 @@ fn run(
 
 /// Whether a transcript sounds like the speaker paused mid-sentence: it trails off with a comma
 /// or ellipsis, or ends on a word that needs something after it ("and", "the", "open").
-fn sounds_unfinished(text: &str) -> bool {
+pub fn sounds_unfinished(text: &str) -> bool {
     let t = text.trim();
     if t.is_empty() {
         return false;
@@ -243,6 +245,7 @@ fn vad_loop(
                 voiced_run = if voiced { voiced_run + 1 } else { 0 };
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
+                    crate::llm::warm_up();
                     silent_run = 0;
                     if !held {
                         speech.clear();
