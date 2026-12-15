@@ -53,8 +53,35 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+/// Inter (SIL Open Font License, see assets/fonts/Inter-LICENSE.txt), embedded so the app looks
+/// the same on every computer.
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+
+/// The family for headings and button labels.
+pub fn semibold() -> egui::FontFamily {
+    egui::FontFamily::Name("inter-semibold".into())
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    use std::sync::Arc;
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(INTER_REGULAR)));
+    fonts
+        .font_data
+        .insert("inter-semibold".into(), Arc::new(egui::FontData::from_static(INTER_SEMIBOLD)));
+    // Inter first; egui's built-in fonts stay behind it for symbols Inter doesn't have.
+    let fallbacks = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+    let mut bold = vec!["inter-semibold".to_string()];
+    bold.extend(fallbacks);
+    fonts.families.insert(semibold(), bold);
+    ctx.set_fonts(fonts);
+}
+
 /// Installs light and dark visuals and lets the system setting choose between them.
 pub fn install(ctx: &egui::Context) {
+    install_fonts(ctx);
     ctx.set_visuals_of(egui::Theme::Light, visuals(false));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(true));
     // PANORAM_THEME=light or dark overrides the Windows setting.

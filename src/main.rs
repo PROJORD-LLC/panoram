@@ -131,7 +131,7 @@ impl eframe::App for App {
                 if let Some(logo) = &self.logo {
                     ui.add(egui::Image::new(&logo.0).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
                 }
-                ui.label(egui::RichText::new("Panoram").size(24.0).strong().color(pal.title));
+                ui.label(egui::RichText::new("Panoram").size(24.0).family(theme::semibold()).color(pal.title));
             });
             ui.label(egui::RichText::new("Hands-free PC control. Talk to your computer.").color(pal.muted));
             ui.add_space(10.0);
@@ -293,7 +293,13 @@ fn pill_button(ui: &mut egui::Ui, label: &str, fill: egui::Color32, text: egui::
         let fill = egui::Color32::from_rgb(fill.r(), fill.g(), fill.b());
         let p = ui.painter();
         p.rect_filled(rect, egui::CornerRadius::same((BUTTON_H / 2.0) as u8), fill);
-        p.text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(17.0), text);
+        p.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::new(16.0, theme::semibold()),
+            text,
+        );
     }
     resp
 }

@@ -71,3 +71,6 @@ The binary is `target/release/Panoram.exe`.
 ## License
 
 [MIT](LICENSE) © 2026 PROJORD LLC
+
+The app embeds the [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors,
+used under the SIL Open Font License 1.1 (see [assets/fonts/Inter-LICENSE.txt](assets/fonts/Inter-LICENSE.txt)).
