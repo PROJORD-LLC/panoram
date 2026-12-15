@@ -88,11 +88,11 @@ fn controller(
         settings.router_model,
         settings.provider.label()
     ));
-    let muted = Arc::new(AtomicBool::new(false));
+    let echo = Arc::new(voice::Echo::default());
     let eyes = Eyes::spawn(running.clone(), ui.clone());
-    let speak = voice::spawn(running.clone(), muted.clone());
+    let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<String>();
-    ears::spawn(running.clone(), muted.clone(), utt_tx, ui.clone(), voice_meter);
+    ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
@@ -121,6 +121,7 @@ fn controller(
 
         // Instant local interrupt: never wait on the network to stop the hands.
         if router::is_stop_phrase(&text) {
+            echo.hush();
             if let Some(t) = &current {
                 t.cancel.store(true, Ordering::Relaxed);
                 ui.log("Stopping the current task.");
@@ -168,6 +169,8 @@ fn controller(
             }
             Intent::Command(mut request) => {
                 fragments.clear();
+                // You talked over Panoram with a new request: stop speaking and get to it.
+                echo.hush();
                 // A new command while busy is a correction or a change of plan: stop the old task.
                 if let Some(old) = current.take() {
                     if !old.handle.is_finished() {

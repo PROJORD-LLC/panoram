@@ -4,6 +4,7 @@
 
 use crate::config::models_dir;
 use crate::meter::{self, VoiceMeter};
+use crate::voice::Echo;
 use crate::ui_state::UiHandle;
 use crate::whisper::{self, Stt};
 use anyhow::{anyhow, bail, Result};
@@ -26,7 +27,7 @@ const CONTINUE_FRAMES: usize = 50;
 
 pub fn spawn(
     running: Arc<AtomicBool>,
-    muted: Arc<AtomicBool>,
+    echo: Arc<Echo>,
     out: Sender<String>,
     ui: UiHandle,
     voice: Arc<VoiceMeter>,
@@ -34,7 +35,7 @@ pub fn spawn(
     std::thread::Builder::new()
         .name("ears".into())
         .spawn(move || {
-            if let Err(e) = run(&running, &muted, &out, &ui, &voice) {
+            if let Err(e) = run(&running, &echo, &out, &ui, &voice) {
                 ui.error(format!("Microphone stopped: {e:#}"));
                 ui.status("Microphone/speech error — see log");
             }
@@ -44,7 +45,7 @@ pub fn spawn(
 
 fn run(
     running: &AtomicBool,
-    muted: &AtomicBool,
+    echo: &Echo,
     out: &Sender<String>,
     ui: &UiHandle,
     voice: &VoiceMeter,
@@ -101,11 +102,25 @@ fn run(
 
     // Returns false to ask the detector to keep listening: the sentence sounds unfinished, so the
     // next stretch of speech is joined onto it. `last_chance` means no more is coming.
-    vad_loop(&rx, rate, running, muted, voice, |utterance, last_chance| {
+    vad_loop(&rx, rate, running, voice, |utterance, last_chance| {
+        // When this audio began (it ended just now), to tell whether Panoram was talking over it.
+        let started = std::time::Instant::now()
+            - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
         let pcm16 = resample_to_16k(utterance, rate);
         ui.status("Transcribing…");
         let done = match stt.transcribe(&pcm16) {
-            Ok(text) if !whisper::is_hallucination(&text) => {
+            Ok(raw) if !whisper::is_hallucination(&raw) => {
+                // Take out anything Panoram itself said that the mic picked up.
+                let text = echo.strip(&raw, started);
+                if text.trim().is_empty() {
+                    ui.log(format!("Ignored my own voice: \"{}\"", raw.trim()));
+                    ui.status("Listening");
+                    return true;
+                }
+                if text.trim() != raw.trim() {
+                    ui.log(format!("Heard (without my own voice): \"{}\"", text.trim()));
+                }
+                let text = text.trim().to_string();
                 if !last_chance && sounds_unfinished(&text) {
                     ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
                     false
@@ -172,7 +187,6 @@ fn vad_loop(
     rx: &Receiver<Vec<f32>>,
     rate: usize,
     running: &AtomicBool,
-    muted: &AtomicBool,
     voice: &VoiceMeter,
     mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
@@ -196,17 +210,6 @@ fn vad_loop(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        if muted.load(Ordering::Relaxed) {
-            // The assistant is talking: don't transcribe our own voice.
-            voice.set(0.0, pitch, false);
-            pending.clear();
-            preroll.clear();
-            speech.clear();
-            in_speech = false;
-            held = false;
-            voiced_run = 0;
-            continue;
-        }
         pending.extend_from_slice(&chunk);
         while pending.len() >= frame_len {
             let frame: Vec<f32> = pending.drain(..frame_len).collect();

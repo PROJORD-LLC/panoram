@@ -1,12 +1,120 @@
-//! Spoken confirmations through the OS text-to-speech engine. While speaking, the microphone is
-//! muted so the assistant never transcribes (and obeys) its own voice.
+//! Spoken replies through the OS text-to-speech engine.
+//!
+//! The microphone stays on while Panoram speaks, so you can answer or interrupt without waiting.
+//! The mic still hears Panoram's own voice, so [`Echo`] remembers what was said and removes it from
+//! what gets transcribed.
 
 use crossbeam_channel::{RecvTimeoutError, Sender};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub fn spawn(running: Arc<AtomicBool>, muted: Arc<AtomicBool>) -> Sender<String> {
+/// What Panoram has said recently, to recognize its own voice coming back through the mic.
+#[derive(Default)]
+pub struct Echo {
+    speaking: AtomicBool,
+    hush: AtomicBool,
+    said: Mutex<VecDeque<(Instant, String)>>,
+    /// When Panoram last stopped speaking.
+    quiet_since: Mutex<Option<Instant>>,
+}
+
+/// How long after speaking its words can still turn up in a transcript.
+const ECHO_WINDOW: Duration = Duration::from_secs(30);
+
+impl Echo {
+    /// Stops what Panoram is saying right now (the user started a new command over it).
+    pub fn hush(&self) {
+        if self.speaking.load(Ordering::Relaxed) {
+            self.hush.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn record(&self, text: &str) {
+        if let Ok(mut s) = self.said.lock() {
+            s.push_back((Instant::now(), text.to_string()));
+            while s.len() > 6 {
+                s.pop_front();
+            }
+        }
+    }
+
+    /// Removes Panoram's own words from a transcript of audio that started at `started`. Only
+    /// audio that overlapped Panoram speaking can contain its voice; anything said after it
+    /// finished is returned unchanged. Otherwise every run of two or more words that also appears,
+    /// in order, in something it said recently is removed, and the user's own words are kept.
+    pub fn strip(&self, heard: &str, started: Instant) -> String {
+        let overlapped = self.speaking.load(Ordering::Relaxed)
+            || self
+                .quiet_since
+                .lock()
+                .ok()
+                .and_then(|q| *q)
+                // Allow for room echo and audio latency just after it stopped.
+                .is_some_and(|q| q + Duration::from_millis(400) > started);
+        if !overlapped {
+            return heard.to_string();
+        }
+        let said: Vec<String> = match self.said.lock() {
+            Ok(s) => s
+                .iter()
+                .filter(|(at, _)| at.elapsed() < ECHO_WINDOW)
+                .map(|(_, t)| t.clone())
+                .collect(),
+            Err(_) => return heard.to_string(),
+        };
+        strip_echo(heard, &said)
+    }
+}
+
+fn norm(w: &str) -> String {
+    w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+pub fn strip_echo(heard: &str, said: &[String]) -> String {
+    let tokens: Vec<&str> = heard.split_whitespace().collect();
+    let words: Vec<String> = tokens.iter().map(|t| norm(t)).collect();
+    let said_words: Vec<Vec<String>> = said
+        .iter()
+        .map(|s| s.split_whitespace().map(norm).filter(|w| !w.is_empty()).collect())
+        .collect();
+    if said_words.iter().all(|s| s.is_empty()) {
+        return heard.to_string();
+    }
+    let mut echo = vec![false; tokens.len()];
+    for i in 0..words.len() {
+        for s in &said_words {
+            for j in 0..s.len() {
+                let mut k = 0;
+                while i + k < words.len() && j + k < s.len() && !words[i + k].is_empty() && words[i + k] == s[j + k] {
+                    k += 1;
+                }
+                if k >= 2 {
+                    echo[i..i + k].iter_mut().for_each(|e| *e = true);
+                }
+            }
+        }
+    }
+    // A whole sentence (3+ words) made only of its words is its own voice.
+    let all_said = words.iter().filter(|w| !w.is_empty()).count() >= 3
+        && words
+        .iter()
+        .filter(|w| !w.is_empty())
+        .all(|w| said_words.iter().any(|s| s.contains(w)));
+    if all_said {
+        return String::new();
+    }
+    tokens
+        .iter()
+        .zip(&echo)
+        .filter(|(_, e)| !**e)
+        .map(|(t, _)| *t)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
     let (tx, rx) = crossbeam_channel::unbounded::<String>();
     std::thread::Builder::new()
         .name("voice".into())
@@ -19,7 +127,9 @@ pub fn spawn(running: Arc<AtomicBool>, muted: Arc<AtomicBool>) -> Sender<String>
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 let Some(engine) = tts.as_mut() else { continue };
-                muted.store(true, Ordering::Relaxed);
+                echo.record(&text);
+                echo.hush.store(false, Ordering::Relaxed);
+                echo.speaking.store(true, Ordering::Relaxed);
                 if engine.speak(text, true).is_ok() {
                     std::thread::sleep(Duration::from_millis(250));
                     let start = Instant::now();
@@ -27,18 +137,52 @@ pub fn spawn(running: Arc<AtomicBool>, muted: Arc<AtomicBool>) -> Sender<String>
                         && start.elapsed() < Duration::from_secs(30)
                         && running.load(Ordering::Relaxed)
                     {
+                        if echo.hush.swap(false, Ordering::Relaxed) {
+                            let _ = engine.stop();
+                            break;
+                        }
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
-                // Let the room echo die down before listening again.
-                std::thread::sleep(Duration::from_millis(350));
-                muted.store(false, Ordering::Relaxed);
+                if let Ok(mut q) = echo.quiet_since.lock() {
+                    *q = Some(Instant::now());
+                }
+                echo.speaking.store(false, Ordering::Relaxed);
             }
             if let Some(engine) = tts.as_mut() {
                 let _ = engine.stop();
             }
-            muted.store(false, Ordering::Relaxed);
         })
         .expect("spawn voice thread");
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_echo;
+
+    #[test]
+    fn removes_own_voice_keeps_users() {
+        let said = vec!["Chrome is open and showing its profile picker. Which profile should I use: doob, Jordan Miller, or another one?".to_string()];
+        assert_eq!(
+            strip_echo("Which profile should I use? Doob, Jordan Miller. No, my existing Chrome.", &said),
+            "No, my existing Chrome."
+        );
+        assert_eq!(strip_echo("Chrome is open and showing its profile picker.", &said), "");
+        assert_eq!(strip_echo("Open Chrome.", &said), "Open Chrome.");
+    }
+
+    #[test]
+    fn answers_after_speaking_are_never_filtered() {
+        use super::Echo;
+        use std::time::{Duration, Instant};
+        let echo = Echo::default();
+        echo.record("Which profile should I use: doob or Jordan Miller?");
+        *echo.quiet_since.lock().unwrap() = Some(Instant::now() - Duration::from_secs(2));
+        // Started after Panoram finished talking: kept exactly, even though it repeats its words.
+        assert_eq!(echo.strip("Use Jordan Miller.", Instant::now()), "Use Jordan Miller.");
+        // Started while it was still talking: its own words are taken out.
+        let early = Instant::now() - Duration::from_secs(4);
+        assert_eq!(echo.strip("Which profile should I use? Doob or Jordan Miller. The second one.", early), "The second one.");
+    }
 }
