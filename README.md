@@ -72,6 +72,8 @@ Your API key is stored in plain text in `config.json` in Panoram's data folder: 
 
 Panoram updates itself. Each time it starts, it checks the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest); if that's newer, it downloads it, checks it against the SHA-256 GitHub publishes for the file, swaps it in and restarts, without asking. If you're in the middle of a session it waits until you press Disable. Set `PANORAM_NO_UPDATE=1` to turn this off. What happened is written to `update.log` in the data folder.
 
+After an update installs, Panoram sends PROJORD one count: the version it updated from, the version it updated to, and the OS. Nothing else is sent with it, no install id and nothing about you. This lets us tell new downloads apart from updates in GitHub's download numbers.
+
 To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release tagged `v<that version>`. Installed copies pick it up once the release workflow has attached the files.
 
 ## Usage data (opt-in)

@@ -59,6 +59,7 @@ impl Updater {
             match update(&set) {
                 Ok(Some(v)) => {
                     log(&format!("installed {v}"));
+                    crate::telemetry::count_update(env!("CARGO_PKG_VERSION"), &v);
                     set(State::Ready(v))
                 }
                 Ok(None) => set(State::Idle),

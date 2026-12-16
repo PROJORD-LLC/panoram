@@ -16,8 +16,21 @@ use std::time::Duration;
 const ENDPOINT: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions";
 /// Publishable (client-side) key: it can only insert usage rows, never read anything.
 const PUBLISHABLE_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
+const UPDATES: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_updates";
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Counts one finished self-update, so new downloads can be told apart from updates in GitHub's
+/// download counts. Sent whether or not usage sharing is on: it carries only the two version
+/// numbers and the OS, nothing that identifies the person or install. Best effort.
+pub fn count_update(from: &str, to: &str) {
+    let row = json!({ "from_version": from, "to_version": to, "os": std::env::consts::OS });
+    let _ = ureq::post(UPDATES)
+        .header("apikey", PUBLISHABLE_KEY)
+        .header("Prefer", "return=minimal")
+        .send_json(row);
+}
+
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 #[derive(Clone)]
