@@ -113,6 +113,12 @@ pub fn exists(_id: u32) -> bool {
     false
 }
 
+/// Raising a window by handle before typing is Windows only; elsewhere keys go where they go.
+#[cfg(not(windows))]
+pub fn raise(_id: u32) -> Result<()> {
+    bail!("not supported here")
+}
+
 /// Brings window `id` (a window handle) to the front, restoring it if minimized.
 #[cfg(windows)]
 pub fn raise(id: u32) -> Result<()> {
