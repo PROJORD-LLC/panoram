@@ -33,6 +33,26 @@ counting both the speech router and the action model, so you can keep an eye on 
 The first start downloads a ~290 MB speech-recognition model once. Speech is transcribed on your
 own computer, so audio never leaves it.
 
+Panoram also listens to what your computer itself plays (videos, ads, games). When the microphone
+picks up a voice from your speakers, those words are taken out, so a video saying "open Chrome"
+isn't taken for a command, while anything you say over it still counts. This works on Windows, on
+macOS 14.6 and later, and on Linux with PulseAudio or PipeWire. It stays on your computer too.
+
+### Automations
+
+Some requests keep going until you say "stop" or ask for something else:
+
+- **Repeats**, like "keep scrolling YouTube Shorts". Panoram sets things up, then repeats the same
+  steps on a timer by itself (for example, the next short every 15 seconds). No AI calls while it
+  repeats, so it costs nothing.
+- **Ongoing tasks**, like "open 2048" then "play for me". The AI keeps looking and acting with no
+  step limit. Every 12 steps it starts a fresh session with just the goal and the current screen,
+  so each step costs about the same however long it plays. This one does use tokens: watch the
+  counter.
+
+While something is running, a stray phrase that's part of the same job, or sound from a video,
+doesn't replace it.
+
 ## How it works
 
 Panoram splits the job across three tiers so you only pay for AI when something needs doing:
@@ -78,7 +98,7 @@ To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release
 
 ## Usage data (opt-in)
 
-If you tick **Share usage data to help improve Panoram**, Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. It's off unless you turn it on, and you can turn it off at any time.
+If you turn on **Share usage data** in settings (the gear at the top right), Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. It's off unless you turn it on, and you can turn it off at any time.
 
 On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
 

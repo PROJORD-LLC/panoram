@@ -20,10 +20,21 @@ const UPDATES: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the user accepted the Terms and Privacy Policy, which disclose the update count.
+static ACCEPTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_accepted(on: bool) {
+    ACCEPTED.store(on, Ordering::Relaxed);
+}
+
 /// Counts one finished self-update, so new downloads can be told apart from updates in GitHub's
-/// download counts. Sent whether or not usage sharing is on: it carries only the two version
-/// numbers and the OS, nothing that identifies the person or install. Best effort.
+/// download counts. Sent whether or not usage sharing is on, once the user has accepted the
+/// Privacy Policy that describes it: it carries only the two version numbers and the OS, nothing
+/// that identifies the person or install. Best effort.
 pub fn count_update(from: &str, to: &str) {
+    if !ACCEPTED.load(Ordering::Relaxed) {
+        return;
+    }
     let row = json!({ "from_version": from, "to_version": to, "os": std::env::consts::OS });
     let _ = ureq::post(UPDATES)
         .header("apikey", PUBLISHABLE_KEY)

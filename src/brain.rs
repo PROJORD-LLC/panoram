@@ -100,12 +100,48 @@ fn focus_schema() -> Value {
     })
 }
 
+const REPEAT_DESC: &str = "Start an automation that repeats simple actions on a timer, run by Panoram itself without you (no screenshots, no cost), until the user says stop or asks for something else. Use it for ongoing activities where the same steps just repeat, such as going to the next short or video, scrolling a feed, or refreshing a page. Set the screen up first (open the page, focus it), then call this once and finish with a short reply saying what will repeat and that \"stop\" ends it. Each step is a computer action: key, scroll, left_click, type, wait.";
+
+fn repeat_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "steps": { "type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["key", "scroll", "left_click", "type", "wait"] },
+                    "text": { "type": "string", "description": "key: the key or combination; type: the text" },
+                    "coordinate": { "type": "array", "items": { "type": "number" }, "description": "[x, y] in screenshot pixels" },
+                    "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
+                    "scroll_amount": { "type": "integer" },
+                    "duration": { "type": "number", "description": "wait: seconds" }
+                },
+                "required": ["action"]
+            }},
+            "every_seconds": { "type": "number", "description": "Seconds between repeats (1-3600)." }
+        },
+        "required": ["steps", "every_seconds"]
+    })
+}
+
+const KEEP_GOING_DESC: &str = "Turn this task into an ongoing one that needs you to keep looking and deciding, such as playing a game for the user: after calling it, keep acting turn after turn without finishing, and you won't be cut off after a number of steps. It runs until the user says stop or asks for something else. Don't use it when the same steps just repeat; use repeat for that.";
+
+fn keep_going_schema() -> Value {
+    // One optional field: Gemini rejects an object schema with no properties.
+    json!({
+        "type": "object",
+        "properties": { "activity": { "type": "string", "description": "What you will keep doing, in a few words." } }
+    })
+}
+
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
-fn extra_tools() -> [(&'static str, &'static str, Value); 3] {
+fn extra_tools() -> [(&'static str, &'static str, Value); 5] {
     [
         ("wait_for_screen_change", WAIT_DESC, wait_schema()),
         ("draw", DRAW_DESC, draw_schema()),
         ("focus_window", FOCUS_DESC, focus_schema()),
+        ("repeat", REPEAT_DESC, repeat_schema()),
+        ("keep_going", KEEP_GOING_DESC, keep_going_schema()),
     ]
 }
 

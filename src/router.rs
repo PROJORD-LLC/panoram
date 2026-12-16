@@ -25,6 +25,8 @@ For the NEW utterance, decide:
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
+When the assistant is busy, a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes (busy with "scroll YouTube Shorts" and the utterance is "open Chrome"), and for anything that sounds like it comes from the computer's own speakers (a video, an ad, a game) rather than from the user. Use "command" when the user clearly asks for something different, or corrects the task.
+
 When unsure, lean towards "ignore" unless the utterance (joined with any pieces it continues) is clearly an instruction to a computer.
 The transcript comes from speech recognition and may contain mistakes. Infer the intended words.
 

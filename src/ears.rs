@@ -102,6 +102,13 @@ fn run(
         other => bail!("unsupported microphone sample format {other:?}"),
     };
     stream.play()?;
+    // Also record what the speakers play, to tell a voice in a video from the user's.
+    let playback = crate::playback::Playback::start();
+    if playback.is_some() {
+        ui.log("Also listening to this computer's own sound, so voices in videos aren't taken for commands.");
+    } else {
+        ui.log("Can't hear this computer's own sound here, so a voice in a video could be taken for a command.");
+    }
     ui.log("Listening. Speech is transcribed on this computer.");
     ui.status("Listening");
 
@@ -120,8 +127,13 @@ fn run(
             Ok(raw) if !whisper::is_hallucination(&raw) => {
                 // Take out anything Panoram itself said that the mic picked up.
                 let text = echo.strip(&raw, started);
+                // And anything the computer played meanwhile (a video, an ad, a game).
+                let text = match &playback {
+                    Some(pb) => without_playback(&mut stt, pb, &text, started, ui),
+                    None => text,
+                };
                 if text.trim().is_empty() {
-                    ui.log(format!("Ignored my own voice: \"{}\"", raw.trim()));
+                    ui.log(format!("Ignored: \"{}\" came from this computer, not you", raw.trim()));
                     ui.clear_caption();
                     ui.status("Listening");
                     return true;
@@ -184,7 +196,33 @@ pub fn sounds_unfinished(text: &str) -> bool {
     DANGLING.contains(&last.as_str())
 }
 
-fn to_mono(samples: impl Iterator<Item = f32>, channels: usize) -> Vec<f32> {
+/// Removes from `heard` the words the computer itself played while it was being said. Transcribes
+/// the speakers' audio from the same moment (only if something audible played) and takes out
+/// every run of two or more words that also appears there; the user's own words stay.
+fn without_playback(
+    stt: &mut Stt,
+    pb: &crate::playback::Playback,
+    heard: &str,
+    started: std::time::Instant,
+    ui: &UiHandle,
+) -> String {
+    // A little earlier too: the mic hears the speakers a moment after they play.
+    let played = pb.between(started - Duration::from_millis(500), std::time::Instant::now());
+    if !crate::playback::audible(&played) {
+        return heard.to_string();
+    }
+    let played_text = match stt.transcribe(&resample_to_16k(&played, pb.rate)) {
+        Ok(t) if !t.trim().is_empty() && !whisper::is_hallucination(&t) => t,
+        _ => return heard.to_string(),
+    };
+    let kept = crate::voice::strip_echo(heard, &[played_text.clone()]);
+    if kept.trim() != heard.trim() {
+        ui.log(format!("Took out sound from this computer: \"{}\"", played_text.trim()));
+    }
+    kept
+}
+
+pub(crate) fn to_mono(samples: impl Iterator<Item = f32>, channels: usize) -> Vec<f32> {
     if channels <= 1 {
         return samples.collect();
     }
@@ -298,7 +336,7 @@ fn vad_loop(
     }
 }
 
-fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
+pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
     if rate == 16_000 || input.is_empty() {
         return input.to_vec();
     }

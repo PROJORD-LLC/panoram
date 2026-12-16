@@ -77,6 +77,24 @@ pub struct Config {
     /// tied to the user's identity. Created the first time usage sharing is turned on.
     #[serde(default)]
     pub install_id: String,
+    /// The [`TERMS_VERSION`] the user accepted; 0 = not yet.
+    #[serde(default)]
+    pub accepted_terms: u32,
+    /// Whether the one-time "share usage data?" question was answered (either way).
+    #[serde(default)]
+    pub usage_asked: bool,
+}
+
+/// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
+/// asks to accept again before it can be enabled.
+pub const TERMS_VERSION: u32 = 1;
+pub const TERMS_URL: &str = "https://www.projord.com/terms";
+pub const PRIVACY_URL: &str = "https://www.projord.com/privacy";
+
+impl Config {
+    pub fn terms_accepted(&self) -> bool {
+        self.accepted_terms >= TERMS_VERSION
+    }
 }
 
 /// Everything a running session needs, resolved from [`Config`].

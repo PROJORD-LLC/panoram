@@ -202,3 +202,24 @@ pub fn tap_test(x: i64, y: i64) -> Result<()> {
     println!("  right-click: cursor after {:?}", crate::touch::cursor_pos());
     Ok(())
 }
+
+/// `panoram --loopback-test [seconds]`: records what this computer plays for a few seconds (play
+/// something with speech meanwhile), then transcribes it. Shows whether Panoram can hear the
+/// computer's own sound, which it uses to ignore voices in videos.
+pub fn loopback_test(secs: u64) -> Result<()> {
+    let Some(pb) = crate::playback::Playback::start() else {
+        bail!("can't record this computer's sound here");
+    };
+    println!("Recording what this computer plays for {secs} s (rate {} Hz)…", pb.rate);
+    let from = Instant::now();
+    std::thread::sleep(std::time::Duration::from_secs(secs));
+    let played = pb.between(from, Instant::now());
+    println!("  {} samples, audible: {}", played.len(), crate::playback::audible(&played));
+    let mut stt = whisper::Stt::load(&config::models_dir().join("whisper-base.en"))?;
+    let t = Instant::now();
+    let text = stt.transcribe(&crate::ears::resample_to_16k(&played, pb.rate))?;
+    println!("  heard: {text:?} ({:?})", t.elapsed());
+    let mic = "Open Chrome. Panoram, scroll down.";
+    println!("  if the mic heard {mic:?}, Panoram keeps: {:?}", crate::voice::strip_echo(mic, &[text]));
+    Ok(())
+}

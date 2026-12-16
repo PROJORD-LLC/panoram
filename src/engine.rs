@@ -161,7 +161,10 @@ fn controller(
         let previous = last_task.lock().ok().and_then(|g| g.clone());
         // A plain command ("open Chrome") goes straight to the agent; only ambiguous speech, or
         // speech that may continue earlier pieces, waits for the router's network call.
-        let fast = if unfinished.is_empty() {
+        // While a task or automation runs, even a plain command goes to the router: it may be a
+        // step the task already covers, or a video's audio, and shouldn't replace the task.
+        let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
+        let fast = if unfinished.is_empty() && !busy {
             router::obvious_command(&text)
         } else {
             None
