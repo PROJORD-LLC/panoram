@@ -42,6 +42,37 @@ pub fn count_update(from: &str, to: &str) {
         .send_json(row);
 }
 
+const LOGS: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_logs";
+
+/// Uploads (part of) a log file to `public.panoram_logs`, also insert-only for this key. `reason`
+/// is `sent` (the user pressed "Send log") or `dev` (a developer's copy uploading its own logs).
+pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, body: &str) -> anyhow::Result<()> {
+    let row = json!({
+        "install_id": clip(install_id, 64),
+        "log_file": clip(log_file, 64),
+        "part": part.max(0),
+        "reason": reason,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "body": body,
+    });
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let res = agent
+        .post(LOGS)
+        .header("apikey", PUBLISHABLE_KEY)
+        .header("Prefer", "return=minimal")
+        .send_json(row)?;
+    let status = res.status().as_u16();
+    if !(200..300).contains(&status) {
+        anyhow::bail!("the server answered {status}");
+    }
+    Ok(())
+}
+
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 #[derive(Clone)]

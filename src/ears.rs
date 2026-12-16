@@ -17,6 +17,12 @@ use std::time::Duration;
 
 const FRAME_MS: usize = 30;
 const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
+/// Frames with a voice's steady pitch (about 120 ms) before the bubble shows: a tap on the mic, a
+/// door or a cough is loud but has no pitch, so it doesn't raise the bubble.
+const TALKING_FRAMES: usize = 4;
+/// Above this "no speech" likelihood from Whisper, a transcript is a sound, not words. Real
+/// speech rates about 0.00 to 0.01; taps on the mic rated 0.70 to 0.93 in testing.
+const NO_SPEECH_MAX: f32 = 0.5;
 /// ~360 ms of silence closes an utterance. Pauses mid-request are fine: a piece that sounds
 /// unfinished is held and joined with what follows, and the router joins leftover fragments.
 const END_SILENCE_FRAMES: usize = 12;
@@ -119,11 +125,27 @@ fn run(
         let started = std::time::Instant::now()
             - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
         let pcm16 = resample_to_16k(utterance, rate);
-        // Show right away that something was heard: transcribing can take a moment, and the
-        // bubble would otherwise shrink as soon as you stop talking.
+        let began = std::time::Instant::now();
+        let heard = stt.transcribe(&pcm16);
+        let no_speech = stt.no_speech_prob();
+        ui.trace(format!(
+            "transcribed {:.1}s of sound in {:.2}s (no speech {:.2})",
+            pcm16.len() as f32 / 16_000.0,
+            began.elapsed().as_secs_f32(),
+            no_speech
+        ));
+        // A tap on the mic or a thud comes out as words too, often the start of Whisper's
+        // prompt ("Open Chrome."), but Whisper itself rates it as most likely not speech.
+        if let Ok(raw) = &heard {
+            if no_speech >= NO_SPEECH_MAX && !raw.trim().is_empty() {
+                ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\")", raw.trim()));
+                return true;
+            }
+        }
+        // It was speech: Panoram is working on it until this utterance is handled.
         let _busy = ui.busy();
         ui.thinking();
-        let done = match stt.transcribe(&pcm16) {
+        let done = match heard {
             Ok(raw) if !whisper::is_hallucination(&raw) => {
                 // Take out anything Panoram itself said that the mic picked up.
                 let text = echo.strip(&raw, started);
@@ -253,6 +275,8 @@ fn vad_loop(
     let mut held = false;
     let mut held_frames = 0usize;
     let mut pitch = 0.4f32;
+    // Pitched frames in the sound so far: enough of them means someone is talking.
+    let mut pitched = 0usize;
 
     while running.load(Ordering::Relaxed) {
         let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
@@ -275,9 +299,13 @@ fn vad_loop(
             if voiced {
                 if let Some(hz) = meter::estimate_pitch(&frame, rate) {
                     pitch = pitch * 0.6 + meter::pitch_norm(hz) * 0.4;
+                    pitched += 1;
                 }
+            } else if !in_speech && !held {
+                pitched = 0;
             }
-            voice.set(meter::level_from_rms(rms, noise), pitch, voiced || in_speech);
+            let talking = pitched >= TALKING_FRAMES;
+            voice.set(meter::level_from_rms(rms, noise), pitch, talking && (voiced || in_speech));
 
             if !in_speech {
                 if !voiced {
@@ -318,6 +346,7 @@ fn vad_loop(
                 if silent_run >= end_after || speech.len() >= rate * MAX_UTTERANCE_S {
                     in_speech = false;
                     voiced_run = 0;
+                    pitched = 0;
                     if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
                         let last_chance = speech.len() >= rate * MAX_UTTERANCE_S;
                         if on_utterance(&speech, last_chance) {

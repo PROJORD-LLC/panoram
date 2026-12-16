@@ -83,6 +83,10 @@ pub struct Config {
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
+    /// For a developer's own copy only, set by hand in config.json (no setting in the window):
+    /// upload this copy's logs as they're written (see logs.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dev_upload_logs: bool,
 }
 
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then

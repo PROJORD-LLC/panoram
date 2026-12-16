@@ -57,6 +57,15 @@ pub fn run(wav: Option<String>) -> Result<()> {
             .map(|i| pcm[((i as f64 * ratio) as usize).min(pcm.len() - 1)])
             .collect()
     };
+    // Stretches of 30 ms with a voice's pitch: the on-screen bubble shows from 4 (ears.rs TALKING_FRAMES).
+    let pitched = pcm16
+        .chunks(480)
+        .filter(|f| {
+            let rms = (f.iter().map(|s| s * s).sum::<f32>() / f.len() as f32).sqrt();
+            rms > 0.008 && crate::meter::estimate_pitch(f, 16_000).is_some()
+        })
+        .count();
+    println!("  pitched 30 ms frames: {pitched} (the bubble shows from 4)");
     let ui = UiHandle::new(eframe::egui::Context::default());
     let dir = config::models_dir().join("whisper-base.en");
     whisper::ensure_model(&dir, &ui)?;
@@ -65,7 +74,7 @@ pub fn run(wav: Option<String>) -> Result<()> {
     println!("  whisper loaded in {:?}", t.elapsed());
     let t = Instant::now();
     let text = stt.transcribe(&pcm16)?;
-    println!("  transcript ({:?}): {text:?}", t.elapsed());
+    println!("  transcript ({:?}): {text:?}, no speech {:.2}", t.elapsed(), stt.no_speech_prob());
     Ok(())
 }
 
@@ -221,5 +230,49 @@ pub fn loopback_test(secs: u64) -> Result<()> {
     println!("  heard: {text:?} ({:?})", t.elapsed());
     let mic = "Open Chrome. Panoram, scroll down.";
     println!("  if the mic heard {mic:?}, Panoram keeps: {:?}", crate::voice::strip_echo(mic, &[text]));
+    Ok(())
+}
+
+/// Runs one action the way the AI would ask for it (`left_click`, `{"coordinate":[x,y]}`, in
+/// physical pixels), and reports whether your cursor moved: `Panoram --act-test <action> <json>`.
+pub fn act_test(action: &str, input: &str) -> Result<()> {
+    let input: serde_json::Value = serde_json::from_str(input)?;
+    let a = crate::hands::parse(action, &input)?;
+    let mut hands = crate::hands::Hands::new()?;
+    let before = crate::touch::cursor_pos();
+    let t = Instant::now();
+    hands.perform(&a, 1.0)?;
+    let took = t.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let after = crate::touch::cursor_pos();
+    println!(
+        "  {}: took {took:?}; cursor {before:?} -> {after:?} ({})",
+        a.describe(),
+        if before == after { "yours, untouched" } else { "MOVED" }
+    );
+    Ok(())
+}
+
+/// `Panoram --focus-test [secs]`: notes the window in front as Panoram's, waits `secs` (default
+/// 5) for you to click another window, then types a line. Panoram should bring its window back,
+/// type there, and hand focus back to yours. Also shows that Panoram's own keystrokes aren't
+/// counted as yours.
+pub fn focus_test(secs: u64) -> Result<()> {
+    let mut hands = crate::hands::Hands::new()?;
+    let start = crate::desktop::foreground();
+    println!("  Panoram's window: {start:?} ({})", crate::desktop::front_window());
+    println!("  click another window within {secs} s (or don't, to test plain typing)…");
+    std::thread::sleep(std::time::Duration::from_secs(secs));
+    let before = crate::desktop::foreground();
+    println!("  in front now: {before:?} ({}); you clicked or typed: {}", crate::desktop::front_window(), crate::userinput::last_any().is_some());
+    let a = crate::hands::Action::Type("Typed by the Panoram focus test. ".into());
+    let typed = Instant::now();
+    hands.perform(&a, 1.0)?;
+    println!(
+        "  typed; in front after: {:?} ({}); your last input after typing began: {}",
+        crate::desktop::foreground(),
+        crate::desktop::front_window(),
+        crate::userinput::last_any().is_some_and(|t| t > typed)
+    );
     Ok(())
 }

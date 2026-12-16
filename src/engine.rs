@@ -190,6 +190,7 @@ fn controller(
             (false, true) => "follow_up",
             (false, false) => "command",
         };
+        let routed = Instant::now();
         let intent = match fast {
             Some(cmd) => Ok(Intent::Command(cmd)),
             None => router::classify(
@@ -201,6 +202,9 @@ fn controller(
                 previous.as_ref(),
             ),
         };
+        if !obvious && route != "follow_up" {
+            ui.trace(format!("router decided in {:.2}s", routed.elapsed().as_secs_f32()));
+        }
         push_transcript(&mut transcript, text.clone());
 
         // Back to what was showing before this utterance, when it didn't start anything new.

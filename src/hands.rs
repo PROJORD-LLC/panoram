@@ -438,23 +438,89 @@ pub struct Hands {
     last_at: Option<(i32, i32)>,
     /// Input coordinates per screen pixel (0.5 on a Retina Mac, else 1).
     ipp: f64,
+    /// The window Panoram is working in (handle, process id) and when it last confirmed that.
+    work: Option<(u32, u32, std::time::Instant)>,
+    /// Your window, when you had switched away and Panoram handed focus back to you after typing.
+    away: Option<(u32, u32)>,
 }
 
 impl Hands {
     pub fn new() -> Result<Hands> {
+        crate::userinput::start();
         let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?;
         let touch = if std::env::var_os("PANORAM_REAL_MOUSE").is_some() {
             None
         } else {
             crate::touch::Touch::new()
         };
-        Ok(Hands {
+        let mut hands = Hands {
             enigo,
             pointer: None,
             touch,
             last_at: None,
             ipp: crate::screen::input_per_pixel(),
-        })
+            work: None,
+            away: None,
+        };
+        // The window in front when the task starts is the one the AI is about to see.
+        hands.note_focus();
+        Ok(hands)
+    }
+
+    /// Notes the window in front as the one Panoram is working in. Called when the AI gets a new
+    /// screenshot (that's the window it sees) and after each of Panoram's own actions. Your window,
+    /// after Panoram handed focus back to you, never counts.
+    pub fn note_focus(&mut self) {
+        if let Some((h, pid)) = crate::desktop::foreground() {
+            if pid != std::process::id() && self.away.is_none_or(|a| a.1 != pid) {
+                self.work = Some((h, pid, std::time::Instant::now()));
+            }
+        }
+    }
+
+    /// Keyboard input goes to the window in front. Before Panoram types, makes sure that's the
+    /// window it's working in: if you switched to another app yourself (you clicked or typed
+    /// since Panoram last acted), brings Panoram's window back and returns yours, to hand focus
+    /// back afterwards. A change Panoram or the app made (a new window, a dialog) is followed.
+    fn focus_for_keys(&mut self) -> Option<(u32, u32)> {
+        let (fg, fg_pid) = crate::desktop::foreground()?;
+        let Some((h, pid, at)) = self.work else {
+            self.note_focus();
+            return None;
+        };
+        if fg_pid == pid {
+            // Same app (perhaps a dialog it opened): that's where the keys go.
+            self.work = Some((fg, fg_pid, std::time::Instant::now()));
+            return None;
+        }
+        let you_switched = crate::userinput::since(at) || self.away.is_some_and(|a| a.1 == fg_pid);
+        if !you_switched || !crate::desktop::exists(h) {
+            self.note_focus();
+            return None;
+        }
+        if crate::desktop::raise(h).is_err() {
+            return None;
+        }
+        sleep(Duration::from_millis(60));
+        Some((fg, fg_pid))
+    }
+
+    /// Hands focus back to your window after typing, if Panoram took it from you.
+    fn give_back(&mut self, yours: Option<(u32, u32)>) {
+        if let Some((h, pid)) = yours {
+            if crate::desktop::exists(h) && crate::desktop::raise(h).is_ok() {
+                self.away = Some((h, pid));
+            }
+        }
+    }
+
+    /// Holds Panoram's keystrokes while you're typing yourself (up to 5 s), so they don't mix.
+    fn wait_for_your_typing(&self) {
+        let quiet = Duration::from_millis(600);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < until && crate::userinput::last_key().is_some_and(|t| t.elapsed() < quiet) {
+            sleep(Duration::from_millis(100));
+        }
     }
 
     /// Run `f` with the real mouse, then put your cursor back where it was.
@@ -488,6 +554,13 @@ impl Hands {
     /// Execute a mouse/keyboard action. `scale` maps model-space to physical pixels
     /// (physical = model / scale). Screenshot/zoom/wait actions are handled by the agent.
     pub fn perform(&mut self, action: &Action, scale: f64) -> Result<()> {
+        let r = self.perform_inner(action, scale);
+        // Whatever is in front after Panoram's own action is where it's working now.
+        self.note_focus();
+        r
+    }
+
+    fn perform_inner(&mut self, action: &Action, scale: f64) -> Result<()> {
         // Model pixels -> screen pixels -> input coordinates (points on a Retina Mac).
         let k = self.ipp / scale;
         let to_phys = |(x, y): (i64, i64)| {
@@ -518,10 +591,18 @@ impl Hands {
                 self.last_at = Some(target);
                 // A plain left click is a tap on Panoram's own touch device: your mouse doesn't
                 // move, and moving it can't knock the click off target.
-                let tapped = *button == Button::Left
-                    && *count == 1
-                    && mods.is_empty()
-                    && self.touch.as_ref().is_some_and(|t| t.tap(target.0, target.1));
+                // Right-clicks, double/triple clicks and modifier clicks are pen taps (the pen's
+                // barrel button makes a right-click). Only a middle click needs the real mouse.
+                let tapped = match (self.touch.as_ref(), *button) {
+                    (Some(t), Button::Left) if *count == 1 && mods.is_empty() => t.tap(target.0, target.1),
+                    (Some(t), Button::Left | Button::Right) if t.has_pen() => {
+                        press_all(&mut self.enigo, mods, Direction::Press)?;
+                        let ok = t.pen_taps(target.0, target.1, *count as u32, *button == Button::Right);
+                        press_all(&mut self.enigo, mods, Direction::Release)?;
+                        ok
+                    }
+                    _ => false,
+                };
                 if !tapped {
                     let (b, n, mods) = (*button, *count, mods.clone());
                     self.borrow_mouse(|e| {
@@ -542,6 +623,24 @@ impl Hands {
                 let (fx, fy) = to_phys(*from);
                 let (tx, ty) = to_phys(*to);
                 self.last_at = Some((tx, ty));
+                // A pen stroke drags like a mouse (selects text, moves things) without your cursor.
+                let path: Vec<(i32, i32)> = (0..=12)
+                    .map(|s| {
+                        let t = s as f64 / 12.0;
+                        (
+                            (fx as f64 + (tx - fx) as f64 * t).round() as i32,
+                            (fy as f64 + (ty - fy) as f64 * t).round() as i32,
+                        )
+                    })
+                    .collect();
+                if let Some(t) = self.touch.as_ref().filter(|t| t.has_pen()) {
+                    press_all(&mut self.enigo, mods, Direction::Press)?;
+                    let ok = t.pen_stroke(&path, 25);
+                    press_all(&mut self.enigo, mods, Direction::Release)?;
+                    if ok {
+                        return Ok(());
+                    }
+                }
                 let mods = mods.clone();
                 self.borrow_mouse(|e| {
                     e.move_mouse(fx, fy, Coordinate::Abs).map_err(err)?;
@@ -581,8 +680,23 @@ impl Hands {
                     "right" => (*amount, Axis::Horizontal),
                     _ => (*amount, Axis::Vertical),
                 };
+                // First, wheel messages straight to the window under the point: no cursor at all.
+                // Some windows ignore those, so check that something there moved.
+                if mods.is_empty() && self.touch.is_some() {
+                    if let Some(before) = crate::screen::patch_around(target.0, target.1, 120) {
+                        if crate::touch::post_scroll(target.0, target.1, len, axis == Axis::Horizontal) {
+                            for _ in 0..6 {
+                                sleep(Duration::from_millis(70));
+                                if crate::screen::patch_around(target.0, target.1, 120).is_some_and(|p| p != before) {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
                 let mods = mods.clone();
-                // The wheel goes to the window under the cursor: borrow it for a moment.
+                // That didn't move anything: the real wheel goes to the window under the real
+                // cursor, so borrow it for a moment.
                 self.borrow_mouse(|e| {
                     e.move_mouse(target.0, target.1, Coordinate::Abs).map_err(err)?;
                     sleep(Duration::from_millis(30));
@@ -592,24 +706,50 @@ impl Hands {
                 })?;
             }
             Action::Type(text) => {
-                // Send in modest chunks so long text doesn't overflow the input queue.
+                // Small chunks: between them Panoram waits out your own typing and makes sure
+                // its window is still the one in front.
                 let chars: Vec<char> = text.chars().collect();
-                for chunk in chars.chunks(64) {
+                let mut yours = None;
+                for chunk in chars.chunks(16) {
+                    self.wait_for_your_typing();
+                    if let Some(y) = self.focus_for_keys() {
+                        yours = Some(y);
+                    }
                     let s: String = chunk.iter().collect();
-                    self.enigo.text(&s).map_err(err)?;
+                    let r = self.enigo.text(&s).map_err(err);
+                    if r.is_err() {
+                        self.give_back(yours);
+                    }
+                    r?;
                     sleep(Duration::from_millis(15));
                 }
+                self.give_back(yours);
             }
             Action::Key { combo, repeat } => {
+                self.wait_for_your_typing();
+                let yours = self.focus_for_keys();
+                let mut r = Ok(());
                 for _ in 0..*repeat {
-                    tap_combo(&mut self.enigo, combo)?;
+                    r = tap_combo(&mut self.enigo, combo);
+                    if r.is_err() {
+                        break;
+                    }
                     sleep(Duration::from_millis(30));
                 }
+                self.give_back(yours);
+                r?;
             }
             Action::HoldKey { combo, secs } => {
-                press_all(&mut self.enigo, combo, Direction::Press)?;
-                sleep(Duration::from_secs_f64(*secs));
-                press_all(&mut self.enigo, combo, Direction::Release)?;
+                self.wait_for_your_typing();
+                let yours = self.focus_for_keys();
+                let r = press_all(&mut self.enigo, combo, Direction::Press);
+                if r.is_ok() {
+                    sleep(Duration::from_secs_f64(*secs));
+                }
+                let r2 = press_all(&mut self.enigo, combo, Direction::Release);
+                self.give_back(yours);
+                r?;
+                r2?;
             }
             Action::Draw { strokes, button } => {
                 let b = *button;
@@ -628,6 +768,14 @@ impl Hands {
                     .collect();
                 if let Some(end) = paths.last().and_then(|p| p.last()) {
                     self.last_at = Some(*end);
+                }
+                // A left-button drawing is pen strokes, which leave your cursor alone.
+                if b == Button::Left {
+                    if let Some(t) = self.touch.as_ref().filter(|t| t.has_pen()) {
+                        if t.pen_strokes(&paths) {
+                            return Ok(());
+                        }
+                    }
                 }
                 self.borrow_mouse(|e| {
                     for path in &paths {

@@ -96,6 +96,12 @@ impl UiHandle {
         self.push(Kind::Error, line.into());
     }
 
+    /// Detail for the log file only (timings, which window is in front, full typed text), kept out
+    /// of the window so it stays readable.
+    pub fn trace(&self, line: impl AsRef<str>) {
+        crate::logs::append("trace", line.as_ref());
+    }
+
     /// What the user said.
     pub fn user(&self, text: impl Into<String>) {
         self.push(Kind::User, text.into());
@@ -133,8 +139,8 @@ impl UiHandle {
         if let Ok(mut d) = self.inner.lock() {
             d.log.clear();
         }
-        // Each session starts a fresh log file.
-        let _ = std::fs::write(log_path(), "");
+        // Each session starts a new log file (older ones are kept: see logs.rs).
+        crate::logs::new_session();
     }
 }
 
@@ -173,26 +179,12 @@ impl Captions {
     }
 }
 
-/// `%LOCALAPPDATA%\Panoram\panoram.log`: what was heard and done this session, to see why a
-/// command didn't happen.
-pub fn log_path() -> std::path::PathBuf {
-    crate::config::config_path().with_file_name("panoram.log")
-}
-
 fn append_log_file(kind: Kind, text: &str) {
-    use std::io::Write;
     let tag = match kind {
         Kind::User => "heard",
         Kind::Assistant => "said",
         Kind::Event => "event",
         Kind::Error => "ERROR",
     };
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path()) {
-        let _ = writeln!(f, "{h:02}:{m:02}:{s:02} UTC  {tag:5}  {text}");
-    }
+    crate::logs::append(tag, text);
 }

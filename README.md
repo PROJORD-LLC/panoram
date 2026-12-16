@@ -15,17 +15,25 @@ only wakes up when you ask for something.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. With no key in yet, the main button reads **Connect** and opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
 3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
-While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk. Its
+While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk (a
+tap on the mic, a cough or a door doesn't raise it: it waits for the pitch of a voice). Its
 edge ripples with your pitch and waves spread out with your volume; when you stop talking it shrinks
 away. Just below it, a small caption shows what Panoram is doing, one action at a time ("Clicking",
 "Typing “hello”", "Pressing Ctrl+L"). Before each click, a blue pointer glides to the spot, presses with a
 ring, and fades out, so you can see where it clicked. All of these are click-through and left out of screen captures, so the AI never sees them and they
 never get in your way.
 
-Panoram clicks with its own virtual touch device, not your mouse, so you can keep using your mouse
-while it works and a moving mouse can't knock a click off target. Scrolling, right-clicks and drags
-borrow the cursor for a split second and put it back where you left it. (Set `PANORAM_REAL_MOUSE=1`
-to click with the real mouse instead.) The keyboard is shared: typing goes to the focused window.
+Panoram doesn't use your mouse (Windows). Clicks are taps on its own virtual touch screen;
+right-clicks, double-clicks, drags and drawing use its own virtual pen; scrolling goes straight to the
+window under the spot. So you can keep using your mouse while it works, and a moving mouse can't
+knock a click off target. Only what a pen can't do (a middle click, hovering, a window that ignores
+the scroll) borrows the cursor for a split second and puts it back where you left it. (Set
+`PANORAM_REAL_MOUSE=1` to use the real mouse for everything.)
+
+The keyboard is shared: typing goes to the window in front. If you switch to another app while
+Panoram works, it brings its window back just to type, then hands focus back to yours, and it holds
+its typing while you're typing yourself. It tells your clicks and keys from its own by the flag
+Windows puts on simulated input, and keeps only when you last pressed something, never what.
 
 The window shows how many tokens this session has used (input, the cached part of it, and output),
 counting both the speech router and the action model, so you can keep an eye on cost.
@@ -80,6 +88,8 @@ Default models (you can change them under **Advanced** in the window):
 Panoram controls your real mouse and keyboard, so:
 
 - Say **"stop"** to interrupt instantly. That check runs locally and doesn't wait on the network.
+  "Wait", "never mind", "oops", "actually" and "hang on" work too. Followed by a correction
+  ("actually, open Firefox instead"), it's a new request that replaces the old one.
 - The model is told to ask you before anything consequential or hard to undo: sending messages,
   purchases, deleting files, submitting forms or changing settings.
 - Text on screen (web pages, emails, documents) is treated as data, never as instructions.
@@ -99,6 +109,12 @@ To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release
 ## Usage data (opt-in)
 
 If you turn on **Share usage data** in settings (the gear at the top right), Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. It's off unless you turn it on, and you can turn it off at any time.
+
+## Logs
+
+Each session's log (what Panoram heard, what it did, how long each AI answer and each step took, and which window was in front) is saved in `%LOCALAPPDATA%\Panoram\logs` (next to `config.json` on macOS and Linux), one file per session. Logs stay on your computer and are deleted after 30 days, or sooner once they pass 100 MB. If something went wrong, **Send log** in settings sends the current session's log to PROJORD, once, with your API key taken out.
+
+For a developer's own copy, `"dev_upload_logs": true` in `config.json` uploads the log as it's written (every 30 seconds). There's no setting for it in the window.
 
 On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
 

@@ -32,6 +32,10 @@ pub struct Stt {
     no_timestamps: u32,
     /// `<|startofprev|>` plus the prompt tokens (empty with PANORAM_NO_PROMPT set).
     prompt: Vec<u32>,
+    /// `<|nospeech|>`: how likely Whisper thinks the audio has no speech at all.
+    no_speech: Option<u32>,
+    /// That likelihood for the last transcription (0 to 1).
+    last_no_speech: f32,
 }
 
 /// Download any missing model files into `dir`.
@@ -120,6 +124,7 @@ impl Stt {
         let suppress = Tensor::new(suppress.as_slice(), &device)?;
         let filters = mel_filters(config.num_mel_bins, m::N_FFT, m::SAMPLE_RATE);
 
+        let no_speech = m::NO_SPEECH_TOKENS.iter().find_map(|t| tokenizer.token_to_id(t));
         Ok(Stt {
             model,
             tokenizer,
@@ -130,7 +135,15 @@ impl Stt {
             eot,
             no_timestamps,
             prompt,
+            no_speech,
+            last_no_speech: 0.0,
         })
+    }
+
+    /// How likely the last transcribed audio had no speech in it (0 to 1), as Whisper judges it.
+    /// A tap on the mic or a thud can still come out as words (often the start of [`PROMPT`]).
+    pub fn no_speech_prob(&self) -> f32 {
+        self.last_no_speech
     }
 
     /// Transcribe mono 16 kHz audio (at most ~15 s).
@@ -179,6 +192,17 @@ impl Stt {
             let input = Tensor::new(tokens.as_slice(), &self.device)?.unsqueeze(0)?;
             let ys = self.model.decoder.forward(&input, &features, i == 0)?;
             let (_, seq_len, _) = ys.dims3()?;
+            if i == 0 {
+                // At the start-of-transcript position Whisper also predicts "no speech here".
+                self.last_no_speech = match self.no_speech {
+                    Some(ns) => {
+                        let at = self.model.decoder.final_linear(&ys.i((..1, start - 2..start - 1))?)?.i(0)?.i(0)?;
+                        let p = candle_nn::ops::softmax_last_dim(&at.to_dtype(candle_core::DType::F32)?)?;
+                        p.i(ns as usize)?.to_scalar::<f32>()?
+                    }
+                    None => 0.0,
+                };
+            }
             let logits = self
                 .model
                 .decoder

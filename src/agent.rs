@@ -172,6 +172,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
 
     let mut session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
     ui.thinking();
+    let mut window = String::new();
+    note_window(ui, &mut window);
+    let mut asked = std::time::Instant::now();
     let mut turn = session.start(&text, &shot.png_b64)?;
     let mut plan = Plan::default();
     let (mut steps, mut since_start) = (0usize, 0usize);
@@ -180,6 +183,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         if cancelled(ctx) {
             return Ok(("Stopped.".into(), "stopped"));
         }
+        ui.trace(match turn.calls.len() {
+            0 => format!("AI answered in {:.1}s: finished", asked.elapsed().as_secs_f32()),
+            n => format!("AI answered in {:.1}s: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
+        });
         let say = turn.text.trim().to_string();
         if turn.calls.is_empty() {
             let summary = match (&turn.stop_note, say.is_empty()) {
@@ -211,22 +218,35 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             let _ = ctx.speak.send(msg.clone());
             return Ok((msg, "too_many_steps"));
         }
+        note_window(ui, &mut window);
+        asked = std::time::Instant::now();
         ui.thinking();
         if plan.ongoing && since_start >= ROLL_AFTER {
             // Fresh session: the goal and the screen as it is now, nothing older.
             since_start = 0;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             shot = screen::capture()?;
+            hands.note_focus();
             session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
             let resume = format!(
                 "<ongoing_task>{}</ongoing_task>\nYou have been doing this for a while and keep_going is already on. \
                  Continue from the screen as it is now; don't finish until the user says stop. The current screenshot is attached.",
                 h.request
             );
+            asked = std::time::Instant::now();
             turn = session.start(&resume, &shot.png_b64)?;
         } else {
             turn = session.reply(&turn.calls, &outs)?;
         }
+    }
+}
+
+/// Logs the window in front when it differs from the last one noted.
+fn note_window(ui: &UiHandle, last: &mut String) {
+    let now = crate::desktop::front_window();
+    if !now.is_empty() && now != *last {
+        ui.trace(format!("in front: {now}"));
+        *last = now;
     }
 }
 
@@ -316,12 +336,23 @@ fn execute_batch(
             _ => match hands::parse(&call.action, &call.input) {
             Ok(action) => {
                 ctx.ui.log(action.describe());
+                if let Action::Type(t) = &action {
+                    if t.chars().count() > 40 {
+                        ctx.ui.trace(format!("typed in full: \"{t}\""));
+                    }
+                }
                 if let Some(c) = action.caption() {
                     ctx.ui.caption(c);
                 }
                 ctx.ui.status(format!("Acting: {}", action.describe()));
                 stats.actions += 1;
-                run_action(ctx, hands, shot, &action)
+                let began = std::time::Instant::now();
+                let r = run_action(ctx, hands, shot, &action);
+                let took = began.elapsed().as_secs_f32();
+                if took >= 1.0 && !matches!(action, Action::Wait(_) | Action::WaitForScreenChange(_)) {
+                    ctx.ui.trace(format!("that took {took:.1}s"));
+                }
+                r
             }
             Err(e) => Err(e),
             },
@@ -353,6 +384,7 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, action
         Action::Screenshot => {
             ctx.eyes.wait_settled(Duration::from_millis(400), Duration::from_secs(3));
             *shot = screen::capture()?;
+            hands.note_focus();
             Ok(ToolOut {
                 text: String::new(),
                 image_b64: Some(shot.png_b64.clone()),
@@ -377,6 +409,7 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, action
             crate::desktop::focus(*id)?;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             *shot = screen::capture()?;
+            hands.note_focus();
             Ok(ToolOut {
                 text: "Window focused; here is the screen now.".into(),
                 image_b64: Some(shot.png_b64.clone()),
@@ -396,6 +429,7 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, action
                 .wait_for_change(seq, Duration::from_secs_f64(*timeout), &ctx.cancel);
             ctx.eyes.wait_settled(Duration::from_millis(600), Duration::from_secs(5));
             *shot = screen::capture()?;
+            hands.note_focus();
             let note = if changed {
                 "trigger_source: visual_change. The screen changed; here it is now."
             } else {

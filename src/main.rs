@@ -12,6 +12,7 @@ mod eyes;
 mod hands;
 mod knowledge;
 mod llm;
+mod logs;
 mod meter;
 mod models;
 mod overlay;
@@ -26,6 +27,7 @@ mod touch;
 mod ui_state;
 mod updater;
 mod usage;
+mod userinput;
 mod voice;
 mod whisper;
 
@@ -47,6 +49,20 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    if std::env::args().nth(1).as_deref() == Some("--focus-test") {
+        let secs = std::env::args().nth(2).and_then(|v| v.parse().ok()).unwrap_or(5);
+        if let Err(e) = selftest::focus_test(secs) {
+            eprintln!("focus test failed: {e:#}");
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--act-test") {
+        let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
+        if let Err(e) = selftest::act_test(&arg(2), &arg(3)) {
+            eprintln!("act test failed: {e:#}");
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--tap-test") {
         let n = |i: usize| std::env::args().nth(i).and_then(|v| v.parse().ok()).unwrap_or(0);
         if let Err(e) = selftest::tap_test(n(2), n(3)) {
@@ -109,6 +125,8 @@ struct App {
     updater: updater::Updater,
     /// The models each service offers, for the Advanced dropdowns.
     models: models::Catalog,
+    /// What happened to the last "Send log" (shown in the settings menu), if it was pressed.
+    log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// Space around the page, the width of the settings fields, and the main button's height.
@@ -125,6 +143,13 @@ impl App {
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
         telemetry::set_accepted(cfg.terms_accepted());
+        if cfg.dev_upload_logs {
+            if cfg.install_id.is_empty() {
+                cfg.install_id = uuid::Uuid::new_v4().to_string();
+                cfg.save();
+            }
+            logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
+        }
         Self {
             updater: updater::Updater::spawn(cc.egui_ctx.clone()),
             cfg,
@@ -137,6 +162,7 @@ impl App {
             },
             content_w: 0.0,
             models: models::Catalog::default(),
+            log_sent: Default::default(),
         }
     }
 
@@ -182,6 +208,41 @@ impl App {
             self.set_share_usage(share);
         }
         ui.label(egui::RichText::new("Helps us find where commands fail.").small().color(pal.muted));
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(4.0);
+        // Something went wrong: send this session's log, once, on purpose.
+        let sent = self.log_sent.lock().ok().and_then(|s| s.clone());
+        ui.horizontal(|ui| {
+            let sending = sent.as_deref() == Some("Sending…");
+            if ui
+                .add_enabled(!sending, egui::Button::new("Send log"))
+                .on_hover_text("Sends this session's log to Projord: what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.")
+                .clicked()
+            {
+                let state = self.log_sent.clone();
+                let ctx = ui.ctx().clone();
+                let id = self.cfg.install_id.clone();
+                let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
+                if let Ok(mut s) = state.lock() {
+                    *s = Some("Sending…".into());
+                }
+                std::thread::spawn(move || {
+                    let msg = match logs::send_current(&id, &keys) {
+                        Ok(()) => "Sent. Thank you!".to_string(),
+                        Err(e) => format!("Couldn't send: {e}"),
+                    };
+                    if let Ok(mut s) = state.lock() {
+                        *s = Some(msg);
+                    }
+                    ctx.request_repaint();
+                });
+            }
+            if let Some(s) = &sent {
+                ui.label(egui::RichText::new(s).small().color(pal.muted));
+            }
+        });
+        ui.label(egui::RichText::new("If something went wrong, send us what happened.").small().color(pal.muted));
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(4.0);

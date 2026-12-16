@@ -161,9 +161,14 @@ pub fn is_stop_phrase(text: &str) -> bool {
     if words.is_empty() {
         return false;
     }
-    // Any burst made only of emergency words: "stop stop stop", "no no wait", "cancel cancel".
-    const URGENT: &[&str] = &["stop", "wait", "cancel", "abort", "halt", "freeze", "no", "please", "now"];
-    if words.iter().all(|w| URGENT.contains(w)) && words.iter().any(|w| *w != "no" && *w != "please" && *w != "now") {
+    // Any burst made only of emergency words: "stop stop stop", "no no wait", "cancel cancel",
+    // "oops", "wait, actually", "oh wait". (Followed by more, as in "actually, open Firefox", it's a
+    // correction: a new command, which the router handles.)
+    const URGENT: &[&str] = &[
+        "stop", "wait", "cancel", "abort", "halt", "freeze", "oops", "whoops", "actually", "no", "oh", "please", "now",
+    ];
+    const SOFT: &[&str] = &["no", "oh", "please", "now"];
+    if words.iter().all(|w| URGENT.contains(w)) && words.iter().any(|w| !SOFT.contains(w)) {
         return true;
     }
     if words.len() > 4 {
@@ -174,7 +179,8 @@ pub fn is_stop_phrase(text: &str) -> bool {
         "stop", "stop it", "stop that", "stop stop", "stop now", "please stop", "cancel",
         "cancel that", "cancel it", "abort", "never mind", "nevermind", "hold on", "wait stop",
         "no stop", "halt", "pause", "freeze", "no no", "no no no", "wait wait", "hold it",
-        "stop right there", "that's enough", "thats enough", "quit it",
+        "stop right there", "that's enough", "thats enough", "quit it", "hang on", "oh no", "one second",
+        "not that", "that's wrong", "thats wrong", "my bad",
     ];
     PHRASES.contains(&joined.as_str()) || (words[0] == "stop" && words.len() <= 2)
 }
@@ -274,10 +280,16 @@ mod tests {
 
     #[test]
     fn emergency_words() {
-        for t in ["Stop!", "stop stop stop", "Wait.", "No, no, no!", "Cancel that.", "Freeze", "Never mind.", "Stop, please."] {
+        for t in [
+            "Stop!", "stop stop stop", "Wait.", "No, no, no!", "Cancel that.", "Freeze", "Never mind.", "Stop, please.",
+            "Oops.", "Whoops!", "Actually.", "Wait, actually.", "No, actually.", "Oh wait.", "Oh no.", "Hang on.", "Not that.",
+        ] {
             assert!(is_stop_phrase(t), "{t}");
         }
-        for t in ["No.", "Stop the music in Spotify and open my email", "Wait for the page to load", "Please open Chrome"] {
+        for t in [
+            "No.", "Oh.", "Stop the music in Spotify and open my email", "Wait for the page to load", "Please open Chrome",
+            "Actually, open Firefox instead.", "Oops, I meant the second tab.",
+        ] {
             assert!(!is_stop_phrase(t), "{t}");
         }
     }

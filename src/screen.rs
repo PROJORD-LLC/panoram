@@ -40,6 +40,19 @@ pub fn capture_full() -> Result<RgbaImage> {
         .map_err(|e| anyhow!("screen capture failed: {e}"))
 }
 
+/// The pixels of a small square around physical point (x, y) on the primary monitor, to tell
+/// whether something there moved (a scroll took effect). None if it can't be captured.
+pub fn patch_around(x: i32, y: i32, half: u32) -> Option<Vec<u8>> {
+    let m = primary_monitor().ok()?;
+    let (w, h) = (m.width().ok()?, m.height().ok()?);
+    let (mx, my) = (m.x().ok()?, m.y().ok()?);
+    let (px, py) = ((x - mx).max(0) as u32, (y - my).max(0) as u32);
+    let left = px.saturating_sub(half).min(w.saturating_sub(1));
+    let top = py.saturating_sub(half).min(h.saturating_sub(1));
+    let (cw, ch) = ((half * 2).min(w - left), (half * 2).min(h - top));
+    m.capture_region(left, top, cw, ch).ok().map(|img| img.into_raw())
+}
+
 pub fn scale_for(w: u32, h: u32) -> f64 {
     let (w, h) = (w as f64, h as f64);
     (MAX_EDGE / w.max(h)).min((MAX_PIXELS / (w * h)).sqrt()).min(1.0)

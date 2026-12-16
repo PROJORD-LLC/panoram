@@ -48,6 +48,24 @@ pub fn open_windows() -> String {
     }
 }
 
+/// The window in front as `app — title`, for the log. Empty if it can't be told.
+pub fn front_window() -> String {
+    let Ok(all) = xcap::Window::all() else { return String::new() };
+    // Panoram's own windows (the bubble, the pointer) aren't what the user is working in.
+    let me = std::process::id();
+    let Some(w) = all
+        .into_iter()
+        .find(|w| w.is_focused().unwrap_or(false) && !w.pid().is_ok_and(|p| p == me))
+    else {
+        return String::new();
+    };
+    let title: String = w.title().unwrap_or_default().trim().chars().take(MAX_TITLE).collect();
+    // On Windows the app name is the program's full path: keep just its name.
+    let app = w.app_name().unwrap_or_default();
+    let app = std::path::Path::new(app.trim()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("{app} — {title}")
+}
+
 /// Brings window `id` (from [`open_windows`]) to the front, restoring it if minimized.
 pub fn focus(id: u32) -> Result<()> {
     let w = xcap::Window::all()?
@@ -61,6 +79,43 @@ pub fn focus(id: u32) -> Result<()> {
 
 #[cfg(windows)]
 fn focus_window(id: u32, _w: &xcap::Window) -> Result<()> {
+    raise(id)
+}
+
+/// The window in front and its process id. Windows only (None elsewhere).
+#[cfg(windows)]
+pub fn foreground() -> Option<(u32, u32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, &mut pid);
+        Some((h as usize as u32, pid))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn foreground() -> Option<(u32, u32)> {
+    None
+}
+
+/// Whether window `id` still exists.
+#[cfg(windows)]
+pub fn exists(id: u32) -> bool {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(id as usize as windows_sys::Win32::Foundation::HWND) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn exists(_id: u32) -> bool {
+    false
+}
+
+/// Brings window `id` (a window handle) to the front, restoring it if minimized.
+#[cfg(windows)]
+pub fn raise(id: u32) -> Result<()> {
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
