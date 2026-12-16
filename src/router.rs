@@ -177,9 +177,82 @@ pub fn is_stop_phrase(text: &str) -> bool {
     PHRASES.contains(&joined.as_str()) || (words[0] == "stop" && words.len() <= 2)
 }
 
+/// Collapses a phrase repeated back to back into one copy: "Open Chrome. Open Chrome. Open
+/// Chrome." → "Open Chrome.", "given the given the given the" → "given the". Speech recognition
+/// sometimes loops like this, and people repeat themselves when they think they weren't heard;
+/// either way it's one request. A cut-off last copy ("… Make him prett") is dropped too. A word
+/// or two must repeat 3 times (so "very very good" stays) unless each copy is its own sentence.
+/// Run the stop check first: "no no no" collapses to "no".
+pub fn collapse_repeats(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let norm = |w: &str| -> String { w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let n_words: Vec<String> = words.iter().map(|w| norm(w)).collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let mut chosen = None;
+        // The shortest unit that repeats: "Open Chrome." rather than "Open Chrome. Open Chrome."
+        for n in 1..=12 {
+            if i + 2 * n > words.len() {
+                continue;
+            }
+            let block = &n_words[i..i + n];
+            if block.iter().all(|w| w.is_empty()) {
+                continue;
+            }
+            let mut k = 1;
+            while i + (k + 1) * n <= words.len() && &n_words[i + k * n..i + (k + 1) * n] == block {
+                k += 1;
+            }
+            let sentence = words[i + n - 1].ends_with(['.', '!', '?']);
+            let need = if n <= 2 && !sentence { 3 } else { 2 };
+            if k >= need {
+                chosen = Some((n, k));
+                break;
+            }
+        }
+        match chosen {
+            Some((n, k)) => {
+                out.extend_from_slice(&words[i..i + n]);
+                i += k * n;
+                // A partial copy at the very end: the speaker (or the recognizer) was cut off.
+                let rest = &n_words[i..];
+                if !rest.is_empty() && rest.len() <= n {
+                    let last = rest.len() - 1;
+                    let matches = rest[..last] == n_words[i - n..i - n + last]
+                        && n_words[i - n + last].starts_with(rest[last].as_str());
+                    if matches {
+                        i = words.len();
+                    }
+                }
+            }
+            None => {
+                out.push(words[i]);
+                i += 1;
+            }
+        }
+    }
+    out.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_stop_phrase, obvious_command};
+    use super::{collapse_repeats, is_stop_phrase, obvious_command};
+
+    #[test]
+    fn collapses_repeated_phrases() {
+        assert_eq!(collapse_repeats("Open Chrome. Open Chrome. Open Chrome. Open Chrome."), "Open Chrome.");
+        assert_eq!(
+            collapse_repeats("Make him prettier. Make him prettier. Make him prettier. Make him prett"),
+            "Make him prettier."
+        );
+        assert_eq!(collapse_repeats("given the given the given the given the"), "given the");
+        assert_eq!(collapse_repeats("Open Chrome, open Chrome"), "Open Chrome, open Chrome");
+        assert_eq!(collapse_repeats("that is very very good"), "that is very very good");
+        assert_eq!(collapse_repeats("Scroll down. Scroll down."), "Scroll down.");
+        assert_eq!(collapse_repeats("Open Spotify and play my liked songs"), "Open Spotify and play my liked songs");
+        assert_eq!(collapse_repeats("Type hello hello hello world"), "Type hello world");
+    }
 
     #[test]
     fn obvious_commands_skip_the_router() {

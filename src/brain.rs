@@ -70,6 +70,45 @@ fn wait_schema() -> Value {
     })
 }
 
+const DRAW_DESC: &str = "Draw freehand on a canvas with the mouse: each stroke is drawn with the button held through its points (screenshot pixels). smooth: true curves through the points. Many strokes per call.";
+
+fn draw_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "strokes": { "type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "[[x, y], ...]" },
+                    "smooth": { "type": "boolean" }
+                },
+                "required": ["points"]
+            }},
+            "button": { "type": "string", "enum": ["left", "right"], "description": "Default left" }
+        },
+        "required": ["strokes"]
+    })
+}
+
+const FOCUS_DESC: &str = "Bring an open window to the front (restoring it if minimized), by its id from <open_windows>. Returns a screenshot.";
+
+fn focus_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "id": { "type": "integer" } },
+        "required": ["id"]
+    })
+}
+
+/// Panoram's own tools besides the computer: (name, description, JSON schema).
+fn extra_tools() -> [(&'static str, &'static str, Value); 3] {
+    [
+        ("wait_for_screen_change", WAIT_DESC, wait_schema()),
+        ("draw", DRAW_DESC, draw_schema()),
+        ("focus_window", FOCUS_DESC, focus_schema()),
+    ]
+}
+
 const COMPUTER_DESC: &str = "Operate the computer's mouse and keyboard, or look at the screen. Coordinates are [x, y] pixels in the most recent screenshot, origin top-left. Actions: screenshot; zoom (region [x0,y0,x1,y1] to see a detail at higher resolution); left_click, right_click, middle_click, double_click, triple_click (optional coordinate; optional text = modifier keys to hold, e.g. 'ctrl'); left_click_drag (start_coordinate, coordinate); mouse_move (coordinate); left_mouse_down; left_mouse_up; cursor_position; scroll (scroll_direction, scroll_amount in wheel clicks, optional coordinate); type (text); key (text = key or combination such as 'Return', 'ctrl+l', 'alt+Tab', 'super'; optional repeat); hold_key (text, duration seconds); wait (duration seconds).";
 
 fn computer_schema() -> Value {
@@ -116,10 +155,9 @@ impl Anthropic {
                 "text": self.system,
                 "cache_control": { "type": "ephemeral", "ttl": "1h" }
             }],
-            "tools": [
-                { "type": "computer_toolset_20260801" },
-                { "name": "wait_for_screen_change", "description": WAIT_DESC, "input_schema": wait_schema() }
-            ],
+            "tools": std::iter::once(json!({ "type": "computer_toolset_20260801" }))
+                .chain(extra_tools().into_iter().map(|(n, d, s)| json!({ "name": n, "description": d, "input_schema": s })))
+                .collect::<Vec<_>>(),
             // Low effort: most voice commands are short, concrete steps. It thinks less before each
             // action, which makes every step faster and spends fewer (output-priced) tokens.
             "output_config": { "effort": "low" },
@@ -229,10 +267,10 @@ impl OpenAi {
             "model": self.s.agent_model,
             "instructions": self.system,
             "input": input,
-            "tools": [
-                { "type": "function", "name": "computer", "description": COMPUTER_DESC, "parameters": computer_schema() },
-                { "type": "function", "name": "wait_for_screen_change", "description": WAIT_DESC, "parameters": wait_schema() }
-            ],
+            "tools": std::iter::once(("computer", COMPUTER_DESC, computer_schema()))
+                .chain(extra_tools())
+                .map(|(n, d, s)| json!({ "type": "function", "name": n, "description": d, "parameters": s }))
+                .collect::<Vec<_>>(),
         });
         if let Some(p) = &self.previous {
             body["previous_response_id"] = json!(p);
@@ -325,10 +363,10 @@ impl Gemini {
         let body = json!({
             "systemInstruction": { "parts": [{ "text": self.system }] },
             "contents": self.contents,
-            "tools": [{ "functionDeclarations": [
-                { "name": "computer", "description": COMPUTER_DESC, "parameters": computer_schema() },
-                { "name": "wait_for_screen_change", "description": WAIT_DESC, "parameters": wait_schema() }
-            ]}],
+            "tools": [{ "functionDeclarations": std::iter::once(("computer", COMPUTER_DESC, computer_schema()))
+                .chain(extra_tools())
+                .map(|(n, d, s)| json!({ "name": n, "description": d, "parameters": s }))
+                .collect::<Vec<_>>() }],
         });
         let v = post_json(
             &llm::gemini_url(&self.s.agent_model),

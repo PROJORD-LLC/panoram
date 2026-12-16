@@ -9,7 +9,7 @@ use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
-use crate::{ears, voice};
+use crate::{ears, telemetry, voice};
 use crossbeam_channel::RecvTimeoutError;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +35,8 @@ pub struct Engine {
 struct Task {
     handle: JoinHandle<()>,
     cancel: Arc<AtomicBool>,
+    /// Set when a newer command replaced this task (rather than the user saying "stop").
+    interrupted: Arc<AtomicBool>,
     request: String,
 }
 
@@ -110,7 +112,7 @@ fn controller(
     let mut last_command_at: Option<Instant> = None;
 
     while running.load(Ordering::Relaxed) {
-        let text = match utt_rx.recv_timeout(Duration::from_millis(200)) {
+        let raw = match utt_rx.recv_timeout(Duration::from_millis(200)) {
             Ok(t) => t,
             Err(RecvTimeoutError::Timeout) => {
                 if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
@@ -121,7 +123,8 @@ fn controller(
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        ui.user(text.clone());
+        // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
+        let routing = ui.busy();
 
         let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
         if !busy {
@@ -129,16 +132,28 @@ fn controller(
         }
 
         // Instant local interrupt: never wait on the network to stop the hands.
-        if router::is_stop_phrase(&text) {
+        if router::is_stop_phrase(&raw) {
+            ui.user(raw.clone());
             echo.hush();
+            ui.clear_caption();
             if let Some(t) = &current {
                 t.cancel.store(true, Ordering::Relaxed);
                 ui.log("Stopping the current task.");
                 ui.status("Listening");
             }
-            push_transcript(&mut transcript, text);
+            telemetry::utterance(&raw, "stop", None);
+            push_transcript(&mut transcript, raw);
             continue;
         }
+
+        // "Open Chrome. Open Chrome. Open Chrome." is one request (said again because it seemed
+        // unheard, or a speech-recognition loop). Usage data keeps the raw text to spot these.
+        let text = router::collapse_repeats(&raw);
+        ui.user(text.clone());
+        if text != raw {
+            ui.log(format!("Heard the same words repeated; treating them as one: \"{text}\""));
+        }
+        ui.status("Thinking…");
 
         let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
@@ -151,6 +166,7 @@ fn controller(
         } else {
             None
         };
+        let obvious = fast.is_some();
         // "A little more" / "again" right after a command means: do the last thing again.
         let last_request = current
             .as_ref()
@@ -165,6 +181,12 @@ fn controller(
                 _ => None,
             }
         });
+        // How the utterance was understood, for (opt-in) usage data.
+        let route = match (obvious, fast.is_some()) {
+            (true, _) => "fast",
+            (false, true) => "follow_up",
+            (false, false) => "command",
+        };
         let intent = match fast {
             Some(cmd) => Ok(Intent::Command(cmd)),
             None => router::classify(
@@ -178,29 +200,46 @@ fn controller(
         };
         push_transcript(&mut transcript, text.clone());
 
+        // Back to what was showing before this utterance, when it didn't start anything new.
+        let settle = |ui: &UiHandle, current: &Option<Task>| {
+            ui.clear_caption();
+            if current.as_ref().is_none_or(|t| t.handle.is_finished()) {
+                ui.status("Listening");
+            }
+        };
         let intent = match intent {
             Ok(i) => i,
             Err(e) => {
                 ui.error(format!("Router error: {e:#}"));
+                telemetry::utterance(&raw, "router_error", Some(&format!("{e:#}")));
+                settle(&ui, &current);
                 continue;
             }
         };
+        drop(routing);
 
         match intent {
             Intent::Ignore => {
                 ui.log(format!("Not for me (yet): \"{text}\""));
+                telemetry::utterance(&raw, "ignore", None);
+                settle(&ui, &current);
                 fragments.push_back((Instant::now(), text.clone()));
                 while fragments.len() > MAX_FRAGMENTS {
                     fragments.pop_front();
                 }
             }
             Intent::Stop => {
+                telemetry::utterance(&raw, "stop", None);
+                settle(&ui, &current);
                 if let Some(t) = &current {
                     t.cancel.store(true, Ordering::Relaxed);
                     ui.log("Stopping the task.");
                 }
             }
             Intent::Command(mut request) => {
+                // Busy until this task finishes (the guard moves into its thread).
+                let task_busy = ui.busy();
+                telemetry::utterance(&raw, route, Some(&request));
                 fragments.clear();
                 last_command_at = Some(Instant::now());
                 // You talked over Panoram with a new request: stop speaking and get to it.
@@ -208,6 +247,7 @@ fn controller(
                 // A new command while busy is a correction or a change of plan: stop the old task.
                 if let Some(old) = current.take() {
                     if !old.handle.is_finished() {
+                        old.interrupted.store(true, Ordering::Relaxed);
                         old.cancel.store(true, Ordering::Relaxed);
                         request = format!(
                             "{request}\n(This interrupts the task you were doing: \"{}\". Check the screen for where it was left.)",
@@ -243,12 +283,29 @@ fn controller(
                 let last = last_task.clone();
                 let ui2 = ui.clone();
                 let req2 = request.clone();
+                let interrupted = Arc::new(AtomicBool::new(false));
+                let interrupted2 = interrupted.clone();
                 let handle = std::thread::Builder::new()
                     .name("task".into())
                     .spawn(move || {
-                        let summary = agent::run_task(&ctx, handoff);
+                        let _busy = task_busy;
+                        let started = Instant::now();
+                        let report = agent::run_task(&ctx, handoff);
+                        let outcome = if interrupted2.load(Ordering::Relaxed) {
+                            "interrupted"
+                        } else {
+                            report.outcome
+                        };
+                        telemetry::task(
+                            &req2,
+                            outcome,
+                            &report.summary,
+                            started.elapsed(),
+                            report.actions,
+                            report.failed_actions,
+                        );
                         if let Ok(mut l) = last.lock() {
-                            *l = Some((req2, summary));
+                            *l = Some((req2, report.summary));
                         }
                         if !ctx.cancel.load(Ordering::Relaxed) {
                             ui2.status("Listening");
@@ -258,6 +315,7 @@ fn controller(
                 current = Some(Task {
                     handle,
                     cancel,
+                    interrupted,
                     request,
                 });
             }

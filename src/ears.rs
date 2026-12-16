@@ -112,13 +112,17 @@ fn run(
         let started = std::time::Instant::now()
             - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
         let pcm16 = resample_to_16k(utterance, rate);
-        ui.status("Transcribing…");
+        // Show right away that something was heard: transcribing can take a moment, and the
+        // bubble would otherwise shrink as soon as you stop talking.
+        let _busy = ui.busy();
+        ui.thinking();
         let done = match stt.transcribe(&pcm16) {
             Ok(raw) if !whisper::is_hallucination(&raw) => {
                 // Take out anything Panoram itself said that the mic picked up.
                 let text = echo.strip(&raw, started);
                 if text.trim().is_empty() {
                     ui.log(format!("Ignored my own voice: \"{}\"", raw.trim()));
+                    ui.clear_caption();
                     ui.status("Listening");
                     return true;
                 }
@@ -128,6 +132,7 @@ fn run(
                 let text = text.trim().to_string();
                 if !last_chance && sounds_unfinished(&text) {
                     ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
+                    ui.clear_caption();
                     false
                 } else {
                     let _ = out.send(text);
@@ -138,10 +143,12 @@ fn run(
                 if !text.trim().is_empty() {
                     ui.log(format!("Ignored as noise: \"{}\"", text.trim()));
                 }
+                ui.clear_caption();
                 true
             }
             Err(e) => {
                 ui.error(format!("Transcription error: {e:#}"));
+                ui.clear_caption();
                 true
             }
         };

@@ -60,6 +60,26 @@ impl UiHandle {
         self.captions.clone()
     }
 
+    /// Panoram heard something and is working out what to do (transcribing, routing, or waiting
+    /// on the AI): says so under the bubble and in the window.
+    pub fn thinking(&self) {
+        self.caption("Thinking…");
+        self.status("Thinking…");
+    }
+
+    /// Hides the caption under the bubble (e.g. when what was heard wasn't meant for Panoram).
+    pub fn clear_caption(&self) {
+        self.caption(String::new());
+    }
+
+    /// Marks Panoram as busy until the returned guard is dropped. While anything is busy, the
+    /// bubble stays up and the caption doesn't fade.
+    pub fn busy(&self) -> Busy {
+        self.captions.busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.ctx.request_repaint();
+        Busy(self.captions.clone())
+    }
+
     /// The newest error since the last clear, if any.
     pub fn last_error(&self) -> Option<String> {
         let d = self.inner.lock().ok()?;
@@ -122,9 +142,25 @@ impl UiHandle {
 #[derive(Default)]
 pub struct Captions {
     latest: Mutex<(u64, String)>,
+    /// How many things are in progress (see [`UiHandle::busy`]).
+    busy: std::sync::atomic::AtomicUsize,
+}
+
+/// Holds Panoram "busy" while alive.
+pub struct Busy(Arc<Captions>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Captions {
+    /// Whether Panoram is transcribing, deciding, or carrying out a request right now.
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
     pub fn set(&self, text: String) {
         if let Ok(mut l) = self.latest.lock() {
             l.0 += 1;

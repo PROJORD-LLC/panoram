@@ -134,22 +134,42 @@ impl Stt {
     }
 
     /// Transcribe mono 16 kHz audio (at most ~15 s).
+    ///
+    /// Fast path: encode only the spoken audio plus a short silent tail instead of Whisper's full
+    /// 30 s window (pcm_to_mel pads with at least 30 s of silence); a 2 s command encodes several
+    /// times faster. But Whisper was trained on full windows, and on a trimmed one it sometimes
+    /// repeats what was said ("Make him prettier. Make him prettier. …" for one "make him
+    /// prettier"). So the moment the text starts repeating itself, the trimmed attempt is dropped
+    /// and the audio is transcribed again on the full window, which is trusted: if it still hears
+    /// the phrase twice, it was said twice.
     pub fn transcribe(&mut self, pcm: &[f32]) -> Result<String> {
         let cfg = &self.model.config;
         let n_mels = cfg.num_mel_bins;
         let mel = audio::pcm_to_mel(cfg, pcm, &self.filters);
         let frames = mel.len() / n_mels;
         let mel = Tensor::from_vec(mel, (1, n_mels, frames), &self.device)?;
-        // Encode only the spoken audio plus a short silent tail instead of a full 30 s window
-        // (pcm_to_mel pads with at least 30 s of silence). The encoder's cost grows with its
-        // input, so a 2 s command encodes many times faster.
+        let full = m::N_FRAMES.min(frames);
         let speech = pcm.len() / m::HOP_LENGTH;
-        let keep = ((speech + TAIL_FRAMES).div_ceil(2) * 2)
-            .clamp(MIN_FRAMES, m::N_FRAMES)
-            .min(frames);
-        let mel = mel.narrow(2, 0, keep)?;
+        let trimmed = ((speech + TAIL_FRAMES).div_ceil(2) * 2).clamp(MIN_FRAMES, m::N_FRAMES).min(frames);
+        let force_full = std::env::var_os("PANORAM_FULL_WINDOW").is_some();
 
-        let features = self.model.encoder.forward(&mel, true)?;
+        let tokens = match (trimmed < full && !force_full).then(|| self.decode(&mel.narrow(2, 0, trimmed)?, false)) {
+            Some(Ok(Some(t))) => t,
+            Some(Err(e)) => return Err(e),
+            // Repeating itself on the trimmed window (or no trimmed attempt): full window.
+            _ => self.decode(&mel.narrow(2, 0, full)?, true)?.unwrap_or_default(),
+        };
+        let text = self.tokenizer.decode(&tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
+        Ok(text.trim().to_string())
+    }
+
+    /// Greedy decoding of one encoder window. Returns the text tokens, or None when `trusted` is
+    /// false and the text started repeating itself (the caller retries on the full window). On
+    /// a trusted window a runaway loop is cut back to its first copy, so it can never run on to
+    /// the token limit.
+    fn decode(&mut self, mel: &Tensor, trusted: bool) -> Result<Option<Vec<u32>>> {
+        let cfg = &self.model.config;
+        let features = self.model.encoder.forward(mel, true)?;
         // A short "previous text" of typical commands nudges the decoder towards command words.
         let mut tokens: Vec<u32> = self.prompt.clone();
         let start = tokens.len() + 2;
@@ -177,29 +197,52 @@ impl Stt {
                 break;
             }
             tokens.push(next);
-            if repeating(&tokens[start..]) {
+            let text = &tokens[start..];
+            if !trusted && repeats(text, 2).is_some() {
+                return Ok(None);
+            }
+            if let Some(n) = repeats(text, 3) {
+                // A loop even on the full window: keep the first copy only.
+                let copies = if n <= 2 { 4 } else { 3 };
+                tokens.truncate(tokens.len() - (copies - 1) * n);
                 break;
             }
         }
-        let text = self
-            .tokenizer
-            .decode(&tokens[start..], true)
-            .map_err(|e| anyhow!("decode: {e}"))?;
-        Ok(text.trim().to_string())
+        Ok(Some(tokens[start..].to_vec()))
     }
 }
 
-/// Stop runaway decoding loops ("the the the the …").
-fn repeating(t: &[u32]) -> bool {
-    for n in 1..=4 {
-        if t.len() >= n * 4 {
+/// If the text ends with a block of tokens repeated back to back `reps` times, the block's
+/// length. Blocks of one or two tokens ("the the") need at least 4 repeats, since short words
+/// legitimately double up ("very very", "no no").
+fn repeats(t: &[u32], reps: usize) -> Option<usize> {
+    (1..=24).find(|&n| {
+        let reps = if n <= 2 { reps.max(4) } else { reps };
+        t.len() >= n * reps && {
             let tail = &t[t.len() - n..];
-            if (2..=4).all(|k| &t[t.len() - k * n..t.len() - (k - 1) * n] == tail) {
-                return true;
-            }
+            (2..=reps).all(|k| &t[t.len() - k * n..t.len() - (k - 1) * n] == tail)
         }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeats;
+
+    #[test]
+    fn spots_repetition() {
+        // "Make him prettier." as 5 tokens, twice, then three times.
+        let once = [1, 2, 3, 4, 5];
+        let twice: Vec<u32> = once.iter().chain(once.iter()).copied().collect();
+        assert_eq!(repeats(&once, 2), None);
+        assert_eq!(repeats(&twice, 2), Some(5));
+        assert_eq!(repeats(&twice, 3), None);
+        let thrice: Vec<u32> = twice.iter().chain(once.iter()).copied().collect();
+        assert_eq!(repeats(&thrice, 3), Some(5));
+        // "very very" is fine; "the the the the" is a loop.
+        assert_eq!(repeats(&[7, 9, 9], 2), None);
+        assert_eq!(repeats(&[9, 9, 9, 9], 2), Some(1));
     }
-    false
 }
 
 /// Slaney-style mel filterbank, identical to `librosa.filters.mel(sr, n_fft, n_mels)` which

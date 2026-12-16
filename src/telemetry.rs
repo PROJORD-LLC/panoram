@@ -1,0 +1,174 @@
+//! Opt-in usage data: what was said, how it was routed, and how each command turned out, sent to
+//! PROJORD's Supabase so we can see where commands fail or frustrate people. Off unless the user
+//! ticks "Share usage data" in the window. Never sends screenshots, audio or API keys.
+//!
+//! Rows go to `public.panoram_events` through Supabase's REST API with the project's publishable
+//! key. The table is insert-only for that key: nothing sent can be read back through it.
+
+use crate::config::RunSettings;
+use crossbeam_channel::{Receiver, Sender};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+/// Rows in one batch carry different fields, so name every column: missing ones are left empty.
+const ENDPOINT: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions";
+/// Publishable (client-side) key: it can only insert usage rows, never read anything.
+const PUBLISHABLE_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct Session {
+    install_id: String,
+    session_id: String,
+    provider: String,
+    agent_model: String,
+    router_model: String,
+    /// Removed from anything sent, in case an error message ever echoes it.
+    api_key: String,
+}
+
+/// Turns sending on or off (the window's checkbox). Takes effect immediately.
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// Called when the user presses Enable: a new session id, and which models are in use.
+pub fn start_session(s: &RunSettings, install_id: &str) {
+    let session = Session {
+        install_id: install_id.to_string(),
+        session_id: uuid::Uuid::new_v4().to_string(),
+        provider: format!("{:?}", s.provider),
+        agent_model: s.agent_model.clone(),
+        router_model: s.router_model.clone(),
+        api_key: s.api_key.clone(),
+    };
+    if let Ok(mut g) = SESSION.lock() {
+        *g = Some(session);
+    }
+    send("session_start", json!({}));
+}
+
+/// One transcribed utterance and what Panoram decided to do with it. `route` is one of `stop`,
+/// `fast` (a plain command, no router call), `follow_up`, `command`, `ignore`, `router_error`.
+pub fn utterance(text: &str, route: &str, detail: Option<&str>) {
+    send("utterance", json!({ "text": text, "route": route, "detail": detail }));
+}
+
+/// How one command turned out. `outcome` is `done`, `error`, `stopped`, `interrupted` or
+/// `too_many_steps`; `detail` is Panoram's reply or the error.
+pub fn task(request: &str, outcome: &str, detail: &str, duration: Duration, actions: u32, failed_actions: u32) {
+    send(
+        "task",
+        json!({
+            "text": request,
+            "outcome": outcome,
+            "detail": detail,
+            "duration_ms": duration.as_millis().min(86_400_000) as u64,
+            "actions": actions.min(10_000),
+            "failed_actions": failed_actions.min(10_000),
+        }),
+    );
+}
+
+fn send(kind: &str, fields: Value) {
+    if !enabled() {
+        return;
+    }
+    let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let mut row = json!({
+        "install_id": s.install_id,
+        "session_id": s.session_id,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "provider": s.provider,
+        "agent_model": clip(&s.agent_model, 100),
+        "router_model": clip(&s.router_model, 100),
+        "kind": kind,
+    });
+    if let (Some(row), Value::Object(f)) = (row.as_object_mut(), fields) {
+        for (k, v) in f {
+            let v = match (k.as_str(), v) {
+                ("text", Value::String(t)) => Value::String(clip(&redact(&t, &s.api_key), 2000)),
+                ("detail", Value::String(t)) => Value::String(clip(&redact(&t, &s.api_key), 4000)),
+                ("route" | "outcome", Value::String(t)) => Value::String(clip(&t, 32)),
+                (_, v) => v,
+            };
+            row.insert(k, v);
+        }
+    }
+    let _ = sender().send(row);
+}
+
+fn redact(text: &str, key: &str) -> String {
+    if key.len() >= 8 {
+        text.replace(key, "[api key]")
+    } else {
+        text.to_string()
+    }
+}
+
+/// At most `max` characters, cut on a character boundary.
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// The queue to the background uploader, started on first use.
+fn sender() -> &'static Sender<Value> {
+    static TX: OnceLock<Sender<Value>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let _ = std::thread::Builder::new()
+            .name("telemetry".into())
+            .spawn(move || uploader(rx));
+        tx
+    })
+}
+
+/// Sends rows in small batches, off the hot path. Failures are dropped: usage data is never worth
+/// slowing Panoram down or retrying forever.
+fn uploader(rx: Receiver<Value>) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .into();
+    while let Ok(first) = rx.recv() {
+        let mut batch = vec![first];
+        // Gather whatever arrives in the next moment, so a burst becomes one request.
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while batch.len() < 50 {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(v) => batch.push(v),
+                Err(_) => break,
+            }
+        }
+        if !enabled() {
+            continue;
+        }
+        let _ = agent
+            .post(ENDPOINT)
+            .header("apikey", PUBLISHABLE_KEY)
+            .header("Prefer", "return=minimal, missing=default")
+            .send_json(Value::Array(batch));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn redacts_and_clips() {
+        assert_eq!(super::redact("bad key sk-ant-12345678 here", "sk-ant-12345678"), "bad key [api key] here");
+        assert_eq!(super::clip("héllo", 2), "hé");
+    }
+}

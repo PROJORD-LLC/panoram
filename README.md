@@ -12,7 +12,7 @@ only wakes up when you ask for something.
    - **Windows 10/11:** `Panoram.exe`. Run it.
    - **macOS 11+** (Apple silicon or Intel): `Panoram-macOS.zip`. Unzip it and move Panoram to Applications. It isn't notarized yet, so the first time right-click it and choose **Open** (or allow it under System Settings > Privacy & Security). Then allow the microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy & Security; it needs those to see the screen and to click and type.
    - **Linux** (x86_64, X11 session): `Panoram-Linux-x86_64.tar.gz`. Unpack it and run `./install.sh` (adds it to your app menu) or `./Panoram`. Voice replies use speech-dispatcher, which most desktops include. Wayland sessions may block screenshots or input; use an X11 session if clicks or screenshots fail.
-2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. The **Settings** button beside the key field opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
+2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. With no key in yet, the main button reads **Connect** and opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
 3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
 
 While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk. Its
@@ -67,6 +67,16 @@ Panoram controls your real mouse and keyboard, so:
   workflows.
 
 Your API key is stored in plain text in `config.json` in Panoram's data folder: `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS, `~/.local/share/Panoram` on Linux.
+
+## Updates
+
+Panoram updates itself. Each time it starts, it checks the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest); if that's newer, it downloads it, checks it against the SHA-256 GitHub publishes for the file, swaps it in and restarts, without asking. If you're in the middle of a session it waits until you press Disable. Set `PANORAM_NO_UPDATE=1` to turn this off. What happened is written to `update.log` in the data folder.
+
+To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release tagged `v<that version>`. Installed copies pick it up once the release workflow has attached the files.
+
+## Usage data (opt-in)
+
+If you tick **Share usage data to help improve Panoram**, Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. It's off unless you turn it on, and you can turn it off at any time.
 
 On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
 

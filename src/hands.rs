@@ -44,7 +44,26 @@ pub enum Action {
     },
     Wait(f64),
     WaitForScreenChange(f64),
+    /// Freehand strokes, each drawn with the button held: for drawing on a canvas.
+    Draw {
+        strokes: Vec<Stroke>,
+        button: Button,
+    },
+    /// Bring an open window (an id from the open-windows list) to the front.
+    FocusWindow(u32),
 }
+
+#[derive(Debug, Clone)]
+pub struct Stroke {
+    /// Points in screenshot pixels.
+    pub points: Vec<(f64, f64)>,
+    /// Curve smoothly through the points instead of straight lines between them.
+    pub smooth: bool,
+}
+
+/// Limits for one draw call, so a runaway call can't hold the mouse for long.
+const MAX_DRAW_POINTS: usize = 4000;
+const MAX_STROKES: usize = 400;
 
 impl Action {
     /// Short human-readable description for the log.
@@ -71,6 +90,8 @@ impl Action {
                 with_mods(mods, verb)
             }
             Action::Drag { .. } => "Dragging".into(),
+            Action::Draw { .. } => "Drawing".into(),
+            Action::FocusWindow(_) => "Switching windows".into(),
             Action::Scroll { direction, .. } => format!("Scrolling {direction}"),
             Action::Type(t) => {
                 let short: String = t.chars().take(48).collect();
@@ -123,8 +144,80 @@ impl Action {
             Action::HoldKey { secs, .. } => format!("hold key {secs:.1}s"),
             Action::Wait(s) => format!("wait {s:.1}s"),
             Action::WaitForScreenChange(s) => format!("watch screen (up to {s:.0}s)"),
+            Action::Draw { strokes, .. } => {
+                let n = strokes.len();
+                format!("draw {n} stroke{}", if n == 1 { "" } else { "s" })
+            }
+            Action::FocusWindow(id) => format!("focus window {id}"),
         }
     }
+}
+
+/// Parses `draw`'s `strokes`: each `{ "points": [[x, y], …], "smooth": bool }`, or a bare list
+/// of points.
+fn parse_strokes(v: &Value) -> Result<Vec<Stroke>> {
+    let list = v.as_array().ok_or_else(|| anyhow!("draw: `strokes` must be a list"))?;
+    let mut strokes = Vec::new();
+    let mut total = 0;
+    for s in list.iter().take(MAX_STROKES) {
+        let (pts, smooth) = match s {
+            Value::Array(p) => (p, false),
+            _ => (
+                s["points"].as_array().ok_or_else(|| anyhow!("draw: each stroke needs `points`"))?,
+                s["smooth"].as_bool().unwrap_or(false),
+            ),
+        };
+        let points: Vec<(f64, f64)> = pts
+            .iter()
+            .filter_map(|p| {
+                let a = p.as_array()?;
+                Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
+            })
+            .collect();
+        if points.is_empty() {
+            continue;
+        }
+        total += points.len();
+        if total > MAX_DRAW_POINTS {
+            bail!("draw: too many points in one call (max {MAX_DRAW_POINTS}); split it into several calls");
+        }
+        strokes.push(Stroke { points, smooth });
+    }
+    if strokes.is_empty() {
+        bail!("draw: no strokes with points");
+    }
+    Ok(strokes)
+}
+
+/// The path the pointer follows for a stroke: every few pixels along straight segments, or along
+/// a Catmull-Rom curve through the points when smooth.
+pub fn trace(stroke: &Stroke, step: f64) -> Vec<(f64, f64)> {
+    let p = &stroke.points;
+    let mut out = vec![p[0]];
+    for i in 0..p.len().saturating_sub(1) {
+        let (a, b) = (p[i], p[i + 1]);
+        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let n = ((len / step).ceil() as usize).clamp(1, 400);
+        for k in 1..=n {
+            let t = k as f64 / n as f64;
+            out.push(if stroke.smooth {
+                let p0 = if i == 0 { a } else { p[i - 1] };
+                let p3 = if i + 2 < p.len() { p[i + 2] } else { b };
+                catmull_rom(p0, a, b, p3, t)
+            } else {
+                (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+            });
+        }
+    }
+    out
+}
+
+fn catmull_rom(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
+    let (t2, t3) = (t * t, t * t * t);
+    let f = |a: f64, b: f64, c: f64, d: f64| {
+        0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (3.0 * b - a - 3.0 * c + d) * t3)
+    };
+    (f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1))
 }
 
 fn coord(v: &Value) -> Option<(i64, i64)> {
@@ -211,6 +304,20 @@ pub fn parse(name: &str, input: &Value) -> Result<Action> {
         "wait" => Action::Wait(input["duration"].as_f64().unwrap_or(1.0).clamp(0.0, 60.0)),
         "wait_for_screen_change" => Action::WaitForScreenChange(
             input["timeout_seconds"].as_f64().unwrap_or(30.0).clamp(1.0, 300.0),
+        ),
+        "draw" => Action::Draw {
+            strokes: parse_strokes(&input["strokes"])?,
+            button: if input["button"].as_str() == Some("right") {
+                Button::Right
+            } else {
+                Button::Left
+            },
+        },
+        "focus_window" => Action::FocusWindow(
+            input["id"]
+                .as_u64()
+                .or_else(|| input["id"].as_str().and_then(|s| s.trim().parse().ok()))
+                .ok_or_else(|| anyhow!("focus_window: missing `id`"))? as u32,
         ),
         other => bail!("unknown action `{other}`"),
     })
@@ -504,11 +611,52 @@ impl Hands {
                 sleep(Duration::from_secs_f64(*secs));
                 press_all(&mut self.enigo, combo, Direction::Release)?;
             }
+            Action::Draw { strokes, button } => {
+                let b = *button;
+                // Follow each stroke in small steps (about 3 screenshot pixels), pausing a moment
+                // between moves so the app registers every one as part of the stroke.
+                let paths: Vec<Vec<(i32, i32)>> = strokes
+                    .iter()
+                    .map(|s| {
+                        let mut path: Vec<(i32, i32)> = trace(s, 3.0)
+                            .into_iter()
+                            .map(|(x, y)| ((x * k).round() as i32, (y * k).round() as i32))
+                            .collect();
+                        path.dedup();
+                        path
+                    })
+                    .collect();
+                if let Some(end) = paths.last().and_then(|p| p.last()) {
+                    self.last_at = Some(*end);
+                }
+                self.borrow_mouse(|e| {
+                    for path in &paths {
+                        let Some(&(x0, y0)) = path.first() else { continue };
+                        e.move_mouse(x0, y0, Coordinate::Abs).map_err(err)?;
+                        sleep(Duration::from_millis(20));
+                        e.button(b, Direction::Press).map_err(err)?;
+                        sleep(Duration::from_millis(10));
+                        for &(x, y) in &path[1..] {
+                            e.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
+                            sleep(Duration::from_millis(3));
+                        }
+                        // A single-point stroke is a dot: nudge so the app sees a stroke.
+                        if path.len() == 1 {
+                            e.move_mouse(x0 + 1, y0, Coordinate::Abs).map_err(err)?;
+                        }
+                        sleep(Duration::from_millis(10));
+                        e.button(b, Direction::Release).map_err(err)?;
+                        sleep(Duration::from_millis(15));
+                    }
+                    Ok(())
+                })?;
+            }
             Action::Screenshot
             | Action::Zoom(_)
             | Action::CursorPosition
             | Action::Wait(_)
-            | Action::WaitForScreenChange(_) => {}
+            | Action::WaitForScreenChange(_)
+            | Action::FocusWindow(_) => {}
         }
         Ok(())
     }
@@ -533,4 +681,41 @@ fn tap_combo(e: &mut Enigo, combo: &[Key]) -> Result<()> {
     let r = e.key(*last, Direction::Click).map_err(|x| anyhow!("input error: {x}"));
     press_all(e, mods, Direction::Release)?;
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, trace, Action, Stroke};
+
+    #[test]
+    fn smooth_strokes_pass_through_their_points() {
+        let s = Stroke { points: vec![(0.0, 0.0), (30.0, 30.0), (60.0, 0.0)], smooth: true };
+        let path = trace(&s, 3.0);
+        for p in &s.points {
+            assert!(path.iter().any(|q| (q.0 - p.0).abs() < 0.01 && (q.1 - p.1).abs() < 0.01), "{p:?}");
+        }
+        // A curve, not two straight lines: halfway along the first span it bulges past the chord.
+        let mid = path[path.len() / 4];
+        assert!((mid.1 - mid.0).abs() > 0.5, "{mid:?}");
+        // Steps stay small enough for the app to draw a continuous line.
+        assert!(path.windows(2).all(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt() < 4.0));
+    }
+
+    #[test]
+    fn parses_draw_calls() {
+        let v = serde_json::json!({ "strokes": [
+            { "points": [[10, 10], [20, 25], [30, 10]], "smooth": true },
+            [[0, 0], [5, 5]]
+        ], "button": "right" });
+        match parse("draw", &v).unwrap() {
+            Action::Draw { strokes, button } => {
+                assert_eq!(strokes.len(), 2);
+                assert!(strokes[0].smooth && !strokes[1].smooth);
+                assert_eq!(button, enigo::Button::Right);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(parse("draw", &serde_json::json!({ "strokes": [] })).is_err());
+        assert!(matches!(parse("focus_window", &serde_json::json!({ "id": 42 })), Ok(Action::FocusWindow(42))));
+    }
 }

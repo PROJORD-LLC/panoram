@@ -70,6 +70,13 @@ pub struct Config {
     pub agent_models: HashMap<Provider, String>,
     #[serde(default)]
     pub router_models: HashMap<Provider, String>,
+    /// Opt-in: send what was said and how commands turned out, to help improve Panoram.
+    #[serde(default)]
+    pub share_usage: bool,
+    /// A random id for this installation, so usage data from one install can be grouped. Not
+    /// tied to the user's identity. Created the first time usage sharing is turned on.
+    #[serde(default)]
+    pub install_id: String,
 }
 
 /// Everything a running session needs, resolved from [`Config`].

@@ -74,10 +74,12 @@ impl Bubble {
         }
     }
 
-    fn step(&mut self, dt: f32, voice: crate::meter::Reading) {
+    /// `busy`: Panoram is transcribing, deciding or acting. The bubble stays up until it's done
+    /// and nobody is talking.
+    fn step(&mut self, dt: f32, voice: crate::meter::Reading, busy: bool) {
         self.t += dt;
         let t = self.t;
-        if voice.active {
+        if voice.active || busy {
             self.hold_until = t + 0.35;
         }
         let target = if t < self.hold_until { 1.0 } else { 0.0 };
@@ -87,7 +89,14 @@ impl Bubble {
             self.scale = 0.0;
         }
 
-        let lvl_target = if voice.active { voice.level } else { 0.0 };
+        // Working quietly: a slow, gentle breath (too small to send out waves).
+        let lvl_target = if voice.active {
+            voice.level
+        } else if busy {
+            0.035 + 0.03 * (t * 2.6).sin()
+        } else {
+            0.0
+        };
         let k = if lvl_target > self.level { 22.0 } else { 7.0 };
         self.level += (lvl_target - self.level) * (1.0 - (-k * dt).exp());
         self.pitch += (voice.pitch - self.pitch) * (1.0 - (-5.0 * dt).exp());
@@ -315,14 +324,21 @@ impl Caption {
         Caption { seen: 0, mask: None, alpha: 0.0, since: -100.0, dpi, max_w }
     }
 
-    fn step(&mut self, dt: f32, t: f32, latest: (u64, String)) {
+    /// `busy`: keep the caption up (no fading) while Panoram is still working.
+    fn step(&mut self, dt: f32, t: f32, latest: (u64, String), busy: bool) {
         if latest.0 != self.seen {
             self.seen = latest.0;
-            let text_max = self.max_w - 2.0 * CAPTION_PAD * self.dpi;
-            self.mask = Some(rasterize(&latest.1, CAPTION_TEXT_PX * self.dpi, text_max));
-            self.since = t;
+            if latest.1.trim().is_empty() {
+                // Cleared: fade out what's showing.
+                self.since = -100.0;
+            } else {
+                let text_max = self.max_w - 2.0 * CAPTION_PAD * self.dpi;
+                self.mask = Some(rasterize(&latest.1, CAPTION_TEXT_PX * self.dpi, text_max));
+                self.since = t;
+            }
         }
-        let showing = self.mask.is_some() && t - self.since < CAPTION_HOLD;
+        let fresh = t - self.since < CAPTION_HOLD;
+        let showing = self.mask.is_some() && self.since > -100.0 && (fresh || busy);
         let (target, k) = if showing { (1.0, CAPTION_IN) } else { (0.0, CAPTION_OUT) };
         self.alpha += (target - self.alpha) * (1.0 - (-k * dt).exp());
         if !showing && self.alpha < 0.004 {
@@ -585,8 +601,9 @@ mod imp {
             let now = Instant::now();
             let dt = now.duration_since(last).as_secs_f32().min(0.1);
             last = now;
-            bubble.step(dt, voice.read());
-            caption.step(dt, bubble.t, captions.get());
+            let busy = captions.is_busy();
+            bubble.step(dt, voice.read(), busy);
+            caption.step(dt, bubble.t, captions.get(), busy);
             if bubble.visible() || caption.visible() {
                 present(buf, &bubble, &caption);
                 drawn_empty = false;
@@ -629,16 +646,16 @@ mod tests {
         for step in 0..200 {
             let talking = step < 110;
             let level = if talking { 0.45 + 0.4 * ((step as f32) * 0.3).sin().abs() } else { 0.0 };
-            b.step(1.0 / 60.0, Reading { level, pitch: (step as f32 / 110.0).min(1.0), active: talking });
+            b.step(1.0 / 60.0, Reading { level, pitch: (step as f32 / 110.0).min(1.0), active: talking }, false);
             if step == 20 {
-                cap.step(0.0, b.t, (1, "Typing \u{201c}play my liked songs\u{201d}".into()));
+                cap.step(0.0, b.t, (1, "Typing \u{201c}play my liked songs\u{201d}".into()), false);
             }
             if step == 60 {
-                cap.step(0.0, b.t, (2, "Pressing Ctrl+L".into()));
+                cap.step(0.0, b.t, (2, "Pressing Ctrl+L".into()), false);
             }
             let id = if step < 20 { 0 } else if step < 60 { 1 } else { 2 };
             let text = if step < 60 { "Typing \u{201c}play my liked songs\u{201d}" } else { "Pressing Ctrl+L" };
-            cap.step(1.0 / 60.0, b.t, (id, text.into()));
+            cap.step(1.0 / 60.0, b.t, (id, text.into()), false);
             buf.fill(0);
             b.render(&mut buf, width, size, size as f32 / 2.0);
             cap.render(&mut buf, width, size, width as f32 / 2.0, size as f32 / 2.0 + (BUBBLE_R + CAPTION_GAP) * 1.5);
@@ -661,5 +678,36 @@ mod tests {
             }
         }
         assert!(!b.visible() || b.scale < 0.2, "bubble should be shrinking after talking stops");
+    }
+
+    #[test]
+    fn stays_up_while_busy() {
+        let mut b = Bubble::new(1.0);
+        let quiet = Reading { level: 0.0, pitch: 0.4, active: false };
+        // You speak for a second, then Panoram works for 10 s without anyone talking.
+        for _ in 0..60 {
+            b.step(1.0 / 60.0, Reading { level: 0.5, pitch: 0.4, active: true }, false);
+        }
+        for i in 0..600 {
+            b.step(1.0 / 60.0, quiet, true);
+            assert!(b.scale > 0.95, "bubble shrank while Panoram was busy");
+            // Waves from the speech fade within a couple of seconds; the breath adds none.
+            if i > 150 {
+                assert!(b.ripples.is_empty(), "the quiet breath shouldn't send out waves");
+            }
+        }
+        for _ in 0..120 {
+            b.step(1.0 / 60.0, quiet, false);
+        }
+        assert!(b.scale < 0.05, "bubble should shrink once Panoram is idle");
+
+        let mut c = Caption::new(1.0, 400.0);
+        c.step(0.1, 1.0, (1, "Thinking…".into()), true);
+        c.step(0.1, 30.0, (1, "Thinking…".into()), true);
+        assert!(c.visible(), "caption faded while Panoram was busy");
+        for i in 0..120 {
+            c.step(1.0 / 60.0, 30.0 + i as f32 / 60.0, (2, String::new()), false);
+        }
+        assert!(!c.visible(), "a cleared caption should fade out");
     }
 }
