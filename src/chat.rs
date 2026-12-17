@@ -148,13 +148,6 @@ pub fn panel(ui: &mut egui::Ui, ui_handle: &UiHandle, pal: &Palette) {
                 .color(pal.text),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(egui::Button::new(egui::RichText::new("✕").color(pal.muted)).frame(false))
-                .on_hover_text("Close the chat")
-                .clicked()
-            {
-                OPEN.store(false, Ordering::Relaxed);
-            }
             let mut steps = SHOW_STEPS.load(Ordering::Relaxed);
             if ui
                 .checkbox(
