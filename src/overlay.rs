@@ -250,9 +250,11 @@ const CAPTION_H: f32 = 34.0;
 const CAPTION_PAD: f32 = 16.0;
 /// Space above and below a caption of more than one line.
 const CAPTION_VPAD: f32 = 8.0;
-/// Longest caption, in lines: status lines are short; messages show in full.
+/// Longest status line, in lines. Messages have no line limit: they show in full, and when the
+/// stack runs out of room the oldest leave early (see `Caption::step`).
 const STATUS_LINES: usize = 2;
-const MESSAGE_LINES: usize = 8;
+/// Line height as a multiple of the text size (Inter's ascent, descent and gap).
+const LINE_H: f32 = 1.25;
 const CAPTION_GAP: f32 = 16.0;
 /// Captions shown at once, stacked under the bubble (oldest on top), and the space between them.
 const STACK_MAX: usize = 4;
@@ -382,11 +384,35 @@ struct Caption {
     items: Vec<CaptionItem>,
     dpi: f32,
     max_w: f32,
+    /// Height the stack may use.
+    max_h: f32,
+    /// The pointer is over a caption: nothing fades while you read it.
+    hovered: bool,
 }
 
 impl Caption {
-    fn new(dpi: f32, max_w: f32) -> Caption {
-        Caption { seen: 0, items: Vec::new(), dpi, max_w }
+    fn new(dpi: f32, max_w: f32, max_h: f32) -> Caption {
+        Caption { seen: 0, items: Vec::new(), dpi, max_w, max_h, hovered: false }
+    }
+
+    /// The pointer moved onto or off the captions. Moving off gives what's showing 2 more seconds.
+    fn set_hover(&mut self, on: bool, t: f32) {
+        if self.hovered && !on {
+            for it in self.items.iter_mut().filter(|i| !i.leaving) {
+                it.since = it.since.max(t - it.hold + 2.0);
+            }
+        }
+        self.hovered = on;
+    }
+
+    /// Whether (x, y), in window pixels, is on a showing caption. `cx`, `top` and `w` as for
+    /// `render`.
+    fn hit(&self, x: f32, y: f32, cx: f32, top: f32, w: usize) -> bool {
+        self.items.iter().filter(|i| !i.leaving && i.alpha > 0.5).any(|i| {
+            let pw = (i.mask.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
+            let (t0, ph) = (top + i.y, self.pill_h(&i.mask));
+            (x - cx).abs() <= pw / 2.0 && y >= t0 && y <= t0 + ph
+        })
     }
 
     fn pill_h(&self, m: &TextMask) -> f32 {
@@ -405,7 +431,12 @@ impl Caption {
                     self.items[s].leaving = true;
                 }
             } else {
-                let lines = if message { MESSAGE_LINES } else { STATUS_LINES };
+                // A message gets as many lines as the whole stack area holds.
+                let fit = ((self.max_h - 2.0 * CAPTION_VPAD * self.dpi)
+                    / (CAPTION_TEXT_PX * self.dpi * LINE_H))
+                    .floor()
+                    .max(1.0) as usize;
+                let lines = if message { fit } else { STATUS_LINES };
                 let mask = rasterize(&text, CAPTION_TEXT_PX * self.dpi, self.max_w - 2.0 * CAPTION_PAD * self.dpi, lines);
                 let words = text.split_whitespace().count() as f32;
                 let hold = if message { MESSAGE_HOLD + words * MESSAGE_PER_WORD } else { STATUS_HOLD };
@@ -434,11 +465,26 @@ impl Caption {
                         old.leaving = true;
                     }
                 }
+                // Out of room: the oldest go early, so the newest always shows in full.
+                loop {
+                    let live: Vec<usize> = (0..self.items.len())
+                        .filter(|&i| !self.items[i].leaving)
+                        .collect();
+                    let used: f32 = live
+                        .iter()
+                        .map(|&i| self.pill_h(&self.items[i].mask) + STACK_GAP * self.dpi)
+                        .sum();
+                    if live.len() <= 1 || used <= self.max_h {
+                        break;
+                    }
+                    self.items[live[0]].leaving = true;
+                }
             }
         }
         let newest_status = self.items.iter().rposition(|i| !i.message && !i.leaving);
+        let hovered = self.hovered;
         for (n, it) in self.items.iter_mut().enumerate() {
-            let fresh = t - it.since < it.hold;
+            let fresh = t - it.since < it.hold || hovered;
             let kept_busy = !it.message && busy && Some(n) == newest_status;
             if !it.leaving && !fresh && !kept_busy {
                 it.leaving = true;
@@ -550,12 +596,20 @@ mod imp {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics, IsWindow,
-        PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SetWindowDisplayAffinity,
-        ShowWindow, UpdateLayeredWindow, HTTRANSPARENT, MSG, PM_REMOVE, SM_CXSCREEN, SW_SHOWNOACTIVATE,
-        ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+        GetSystemMetrics, GetWindowLongPtrW, IsWindow, LoadCursorW, PeekMessageW, PostMessageW,
+        PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW,
+        ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, IDC_HAND,
+        MA_NOACTIVATE, MSG, PM_REMOVE, SM_CXSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA,
+        WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCHITTEST,
+        WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
+
+    /// The pointer is over a caption and Panoram isn't acting: the window takes clicks there.
+    static HOT: AtomicBool = AtomicBool::new(false);
+    /// A caption was clicked (handled on the next frame).
+    static CLICKED: AtomicBool = AtomicBool::new(false);
 
     #[derive(Default)]
     struct Shared {
@@ -598,8 +652,25 @@ mod imp {
 
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
-            // Never take a click: let it fall through to whatever is underneath.
-            WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+            // Clicks fall through to whatever is underneath, except on a caption while Panoram
+            // isn't acting (see HOT).
+            WM_NCHITTEST => {
+                if HOT.load(Ordering::Relaxed) {
+                    HTCLIENT as LRESULT
+                } else {
+                    HTTRANSPARENT as LRESULT
+                }
+            }
+            WM_SETCURSOR if HOT.load(Ordering::Relaxed) => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
+                1
+            }
+            // Clicking a caption doesn't take the focus from the app you're in.
+            WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+            WM_LBUTTONUP => {
+                CLICKED.store(true, Ordering::Relaxed);
+                0
+            }
             WM_CLOSE => {
                 DestroyWindow(hwnd);
                 0
@@ -704,7 +775,11 @@ mod imp {
         };
 
         let mut bubble = Bubble::new(dpi);
-        let mut caption = Caption::new(dpi, (WINDOW_W - 40.0) * dpi);
+        let mut caption = Caption::new(
+            dpi,
+            (WINDOW_W - 40.0) * dpi,
+            h as f32 - caption_top - 8.0 * dpi,
+        );
         present(buf, &bubble, &caption);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         shared.hwnd.store(hwnd as isize, Ordering::SeqCst);
@@ -730,6 +805,30 @@ mod imp {
             let busy = captions.is_busy();
             bubble.step(dt, voice.read(), busy);
             caption.step(dt, bubble.t, captions.get_full(), busy);
+            // Over a caption and Panoram isn't acting: take clicks there and hold the captions.
+            let mut p = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut p);
+            let hot = !busy
+                && caption.hit(
+                    (p.x - x) as f32,
+                    (p.y - y) as f32,
+                    w as f32 / 2.0,
+                    caption_top,
+                    w,
+                );
+            caption.set_hover(hot, bubble.t);
+            if hot != HOT.swap(hot, Ordering::Relaxed) {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let ex = if hot {
+                    ex & !(WS_EX_TRANSPARENT as isize)
+                } else {
+                    ex | WS_EX_TRANSPARENT as isize
+                };
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            }
+            if CLICKED.swap(false, Ordering::Relaxed) {
+                captions.open_chat();
+            }
             if bubble.visible() || caption.visible() {
                 present(buf, &bubble, &caption);
                 drawn_empty = false;
@@ -763,7 +862,7 @@ mod tests {
     #[test]
     fn render_frames() {
         let mut b = Bubble::new(1.5);
-        let mut cap = Caption::new(1.5, (WINDOW_W - 40.0) * 1.5);
+        let mut cap = Caption::new(1.5, (WINDOW_W - 40.0) * 1.5, CAPTION_AREA * 1.5);
         let square = (WINDOW * 1.5) as usize;
         let size = ((WINDOW + CAPTION_AREA) * 1.5) as usize;
         let width = (WINDOW_W * 1.5) as usize;
@@ -837,7 +936,7 @@ mod tests {
         }
         assert!(b.scale < 0.05, "bubble should shrink once Panoram is idle");
 
-        let mut c = Caption::new(1.0, 400.0);
+        let mut c = Caption::new(1.0, 400.0, 440.0);
         c.step(0.1, 1.0, (1, "Thinking…".into(), false), true);
         c.step(0.1, 30.0, (1, "Thinking…".into(), false), true);
         assert!(c.visible(), "caption faded while Panoram was busy");
@@ -850,7 +949,7 @@ mod tests {
     #[test]
     fn messages_stack_show_in_full_and_stay_by_length() {
         let long = "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. Nine unpaid or refunded orders and one duplicate were left out, and nothing is written yet, so should I add them?";
-        let mut c = Caption::new(1.0, 480.0);
+        let mut c = Caption::new(1.0, 480.0, 440.0);
         c.step(0.0, 0.0, (1, long.into(), true), false);
         // Wraps to more than two lines instead of being cut off.
         let line = rasterize("Hello", CAPTION_TEXT_PX, 1000.0, 1).h;
@@ -868,5 +967,66 @@ mod tests {
             c.step(1.0 / 60.0, 22.0 + i as f32 / 60.0, (3, "Clicking".into(), false), false);
         }
         assert!(!c.visible(), "the long reply should be gone after its reading time");
+    }
+
+    #[test]
+    fn stack_makes_room_and_hover_holds() {
+        let para = "This reply is far longer than any reply should be, with sentence after sentence about the spreadsheet, the rows it found, the columns it matched and the ones it left blank. ".repeat(4);
+        let mut c = Caption::new(1.0, 480.0, 300.0);
+        for (i, t) in [para.as_str(), para.as_str(), "Added 16 rows"]
+            .iter()
+            .enumerate()
+        {
+            c.step(0.0, i as f32, (i as u64 + 1, t.to_string(), true), false);
+        }
+        let live: Vec<&CaptionItem> = c.items.iter().filter(|i| !i.leaving).collect();
+        let used: f32 = live.iter().map(|i| c.pill_h(&i.mask) + STACK_GAP).sum();
+        assert!(used <= 300.0, "the stack overflows its area: {used}");
+        assert!(
+            live.last().is_some_and(|i| i.message),
+            "the newest message must stay"
+        );
+        assert_eq!(c.items.len(), 2, "the oldest long reply should make room");
+        // No line limit: the long reply shows in more than 8 lines.
+        let line = rasterize("Hello", CAPTION_TEXT_PX, 1000.0, 1).h;
+        let mut tall = Caption::new(1.0, 480.0, 1000.0);
+        tall.step(0.0, 0.0, (1, para.repeat(3), true), false);
+        assert!(
+            tall.items[0].mask.h > line * 12,
+            "a long message was cut short: {} px",
+            tall.items[0].mask.h
+        );
+
+        // Hovering holds everything; moving off gives 2 more seconds.
+        for _ in 0..60 {
+            c.step(1.0 / 60.0, 3.0, (3, "Added 16 rows".into(), true), false);
+        }
+        c.set_hover(true, 100.0);
+        c.step(1.0 / 60.0, 100.0, (3, "Added 16 rows".into(), true), false);
+        assert!(
+            c.items.iter().any(|i| !i.leaving),
+            "hovering should keep the captions up"
+        );
+        let top = c
+            .items
+            .iter()
+            .find(|i| !i.leaving && i.mask.w < 200)
+            .unwrap();
+        assert!(c.hit(240.0, top.y + 5.0, 240.0, 0.0, 480));
+        assert!(
+            !c.hit(5.0, top.y + 5.0, 240.0, 0.0, 480),
+            "outside the pill is not a hit"
+        );
+        c.set_hover(false, 100.0);
+        c.step(1.0 / 60.0, 101.0, (3, "Added 16 rows".into(), true), false);
+        assert!(
+            c.items.iter().any(|i| !i.leaving),
+            "still up a second after moving off"
+        );
+        c.step(1.0 / 60.0, 102.5, (3, "Added 16 rows".into(), true), false);
+        assert!(
+            c.items.iter().all(|i| i.leaving),
+            "gone 2 s after moving off"
+        );
     }
 }

@@ -2,7 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-const MAX_LOG_LINES: usize = 400;
+/// Kept for the chat window; most entries are steps, so this is a long session's worth of messages.
+const MAX_LOG_LINES: usize = 2000;
 
 #[derive(Clone)]
 pub struct UiHandle {
@@ -28,6 +29,7 @@ pub enum Kind {
 pub struct Entry {
     pub kind: Kind,
     pub text: String,
+    pub at: chrono::DateTime<chrono::Local>,
 }
 
 #[derive(Default, Clone)]
@@ -43,7 +45,10 @@ impl UiHandle {
                 status: "Idle".into(),
                 log: Vec::new(),
             })),
-            captions: Arc::new(Captions::default()),
+            captions: Arc::new(Captions {
+                ctx: Mutex::new(Some(ctx.clone())),
+                ..Default::default()
+            }),
             ctx,
         }
     }
@@ -122,7 +127,11 @@ impl UiHandle {
     fn push(&self, kind: Kind, text: String) {
         append_log_file(kind, &text);
         if let Ok(mut d) = self.inner.lock() {
-            d.log.push(Entry { kind, text });
+            d.log.push(Entry {
+                kind,
+                text,
+                at: chrono::Local::now(),
+            });
             let n = d.log.len();
             if n > MAX_LOG_LINES {
                 d.log.drain(0..n - MAX_LOG_LINES);
@@ -158,6 +167,8 @@ pub struct Captions {
     latest: Mutex<(u64, String, bool)>,
     /// How many things are in progress (see [`UiHandle::busy`]).
     busy: std::sync::atomic::AtomicUsize,
+    /// To wake the main window when a caption is clicked.
+    ctx: Mutex<Option<eframe::egui::Context>>,
 }
 
 /// Holds Panoram "busy" while alive.
@@ -202,6 +213,14 @@ impl Captions {
 
     pub fn get_full(&self) -> (u64, String, bool) {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// A caption was clicked: open the chat in the main window.
+    pub fn open_chat(&self) {
+        crate::chat::open();
+        if let Some(ctx) = self.ctx.lock().ok().and_then(|c| c.clone()) {
+            ctx.request_repaint();
+        }
     }
 }
 

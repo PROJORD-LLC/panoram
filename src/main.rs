@@ -4,6 +4,7 @@
 
 mod agent;
 mod brain;
+mod chat;
 mod config;
 mod data;
 mod desktop;
@@ -342,6 +343,35 @@ impl eframe::App for App {
         let page = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::same(PAGE_MARGIN as i8));
+        // The chat, on the right; the window widens to make room for it.
+        let chat_open = chat::is_open();
+        if chat_open {
+            egui::Panel::right("chat")
+                .exact_size(chat::WIDTH)
+                .resizable(false)
+                .show_separator_line(false)
+                // Page background around a rounded card, like the settings card on the left.
+                .frame(
+                    egui::Frame::new()
+                        .fill(ui.visuals().panel_fill)
+                        .inner_margin(egui::Margin {
+                            left: 0,
+                            right: PAGE_MARGIN as i8,
+                            top: PAGE_MARGIN as i8,
+                            bottom: PAGE_MARGIN as i8,
+                        }),
+                )
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(pal.card)
+                        .corner_radius(egui::CornerRadius::same(22))
+                        .inner_margin(egui::Margin::same(16))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            chat::panel(ui, &self.ui, &pal);
+                        });
+                });
+        }
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
             // Header: the mark, the name in brand blue, and a soft one-line description.
             ui.horizontal(|ui| {
@@ -363,6 +393,13 @@ impl eframe::App for App {
                                 .corner_radius(egui::CornerRadius::same(16)),
                         )
                         .show(|ui| self.settings_menu(ui, &pal));
+                    // Chat, left of the gear: opens the chat on the right of the window.
+                    if chat::button(ui, pal.muted, pal.card)
+                        .on_hover_text("Chat: what you said and what Panoram said back. Clicking a caption opens it too.")
+                        .clicked()
+                    {
+                        chat::toggle();
+                    }
                 });
             });
             ui.label(egui::RichText::new("Hands-free PC control. Talk to your computer.").color(pal.muted));
@@ -580,9 +617,14 @@ impl eframe::App for App {
         // The window can't be resized by hand: it always matches its content exactly, growing and
         // shrinking as sections open and close.
         if content_right > 0.0 && content_bottom > 0.0 {
+            let (chat_w, min_h) = if chat_open {
+                (chat::WIDTH, chat::MIN_HEIGHT)
+            } else {
+                (0.0, 0.0)
+            };
             let want = egui::vec2(
-                (content_right + PAGE_MARGIN).ceil(),
-                (content_bottom + PAGE_MARGIN).ceil(),
+                (content_right + PAGE_MARGIN + chat_w).ceil(),
+                (content_bottom + PAGE_MARGIN).max(min_h).ceil(),
             );
             let ctx = ui.ctx();
             let have = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
@@ -590,6 +632,12 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
                 ctx.request_repaint();
             }
+        }
+        // A caption was clicked: bring the window (and its chat) to the front.
+        if chat::take_focus() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
 
