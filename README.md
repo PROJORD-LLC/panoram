@@ -3,6 +3,8 @@
 Hands-free, voice-driven control of your computer, on Windows, macOS and Linux. Say what you want done and Panoram does it: it
 opens apps, clicks, types, scrolls and answers questions about what's on your screen.
 
+![Panoram's blue bubble and its "Thinking…" caption at the top of a Windows desktop with File Explorer and Excel open](assets/screenshot-thinking.webp)
+
 Panoram is built so an expensive vision model is never streaming your screen. It stays asleep and
 only wakes up when you ask for something.
 
