@@ -337,6 +337,9 @@ fn execute_batch(
             Ok(action) => {
                 ctx.ui.log(action.describe());
                 if let Action::Type(t) = &action {
+                    if let Some(class) = crate::desktop::focused_class() {
+                        ctx.ui.trace(format!("typing into a {class} text box"));
+                    }
                     if t.chars().count() > 40 {
                         ctx.ui.trace(format!("typed in full: \"{t}\""));
                     }

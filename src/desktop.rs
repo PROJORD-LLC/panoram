@@ -102,6 +102,29 @@ pub fn foreground() -> Option<(u32, u32)> {
     None
 }
 
+/// The window class of the control that has the keyboard focus (the text box keys go to), such as
+/// `RichEditD2DPT` for Windows 11 Notepad's editor. Windows only.
+#[cfg(windows)]
+pub fn focused_class() -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetGUIThreadInfo, GUITHREADINFO};
+    unsafe {
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        // Thread 0: whichever thread owns the window in front.
+        if GetGUIThreadInfo(0, &mut info) == 0 || info.hwndFocus.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(info.hwndFocus, buf.as_mut_ptr(), buf.len() as i32);
+        (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn focused_class() -> Option<String> {
+    None
+}
+
 /// Whether window `id` still exists.
 #[cfg(windows)]
 pub fn exists(id: u32) -> bool {

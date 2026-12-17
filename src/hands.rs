@@ -429,8 +429,14 @@ fn fkey(n: u8) -> Result<Key> {
     })
 }
 
-/// Pause between typed characters (see `Action::Type`).
-const TYPE_GAP_MS: u64 = 15;
+/// Text boxes that handle typed input late, reading the key (and Shift) only when they get round to
+/// it: sent as a burst, their text comes out garbled. Found so far: Windows 11 Notepad's editor,
+/// which turned "Get eggs, bread…" into "Get ……" (and a burst of real keys into "Hi sam … 9real
+/// keys0"). Panoram types into these one character at a time. The log names the text box each
+/// time Panoram types, to add others.
+const SLOW_TEXT_BOXES: &[&str] = &["RichEditD2DPT"];
+/// Pause between characters in those: 15 ms was exact in testing; 5 ms still dropped a letter.
+const SLOW_TYPE_GAP_MS: u64 = 15;
 
 pub struct Hands {
     enigo: Enigo,
@@ -718,16 +724,21 @@ impl Hands {
                     if let Some(y) = self.focus_for_keys() {
                         yours = Some(y);
                     }
-                    // One character at a time, 15 ms apart (about 65 a second). Sent in a burst,
-                    // some apps fall behind and garble it: Windows 11 Notepad turned "Get eggs,
-                    // bread…" into "Get ......" at 2 ms apart and dropped a letter at 5 ms.
-                    for c in chunk {
-                        let r = self.enigo.text(&c.to_string()).map_err(err);
+                    // Most text boxes take a whole chunk at once. A few handle typing late and
+                    // garble a burst (see SLOW_TEXT_BOXES): those get one character at a time.
+                    let paced = crate::desktop::focused_class().is_some_and(|c| SLOW_TEXT_BOXES.contains(&c.as_str()));
+                    let pieces: Vec<String> = if paced {
+                        chunk.iter().map(|c| c.to_string()).collect()
+                    } else {
+                        vec![chunk.iter().collect()]
+                    };
+                    for s in pieces {
+                        let r = self.enigo.text(&s).map_err(err);
                         if r.is_err() {
                             self.give_back(yours);
                         }
                         r?;
-                        sleep(Duration::from_millis(TYPE_GAP_MS));
+                        sleep(Duration::from_millis(if paced { SLOW_TYPE_GAP_MS } else { 5 }));
                     }
                 }
                 self.give_back(yours);
