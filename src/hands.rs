@@ -429,6 +429,9 @@ fn fkey(n: u8) -> Result<Key> {
     })
 }
 
+/// Pause between typed characters (see `Action::Type`).
+const TYPE_GAP_MS: u64 = 15;
+
 pub struct Hands {
     enigo: Enigo,
     pointer: Option<std::sync::Arc<crate::pointer::Pointer>>,
@@ -715,13 +718,17 @@ impl Hands {
                     if let Some(y) = self.focus_for_keys() {
                         yours = Some(y);
                     }
-                    let s: String = chunk.iter().collect();
-                    let r = self.enigo.text(&s).map_err(err);
-                    if r.is_err() {
-                        self.give_back(yours);
+                    // One character at a time, 15 ms apart (about 65 a second). Sent in a burst,
+                    // some apps fall behind and garble it: Windows 11 Notepad turned "Get eggs,
+                    // bread…" into "Get ......" at 2 ms apart and dropped a letter at 5 ms.
+                    for c in chunk {
+                        let r = self.enigo.text(&c.to_string()).map_err(err);
+                        if r.is_err() {
+                            self.give_back(yours);
+                        }
+                        r?;
+                        sleep(Duration::from_millis(TYPE_GAP_MS));
                     }
-                    r?;
-                    sleep(Duration::from_millis(15));
                 }
                 self.give_back(yours);
             }
