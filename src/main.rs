@@ -270,15 +270,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let running = self.engine.is_some();
-        // A new version was installed in the background: switch to it as soon as Panoram isn't
-        // in the middle of a session (right away on a normal start).
+        // A new version installed in the background is already in place of this copy: it's used
+        // the next time Panoram opens. Panoram never closes itself to switch.
         let update = self.updater.state();
-        if let updater::State::Ready(_) = update {
-            if !running {
-                self.cfg.save();
-                updater::restart();
-            }
-        }
         let snap = self.ui.snapshot();
         let pal = theme::palette(ui.visuals().dark_mode);
         // Re-render the logo if the window moved to a display with different scaling.
@@ -322,7 +316,7 @@ impl eframe::App for App {
                 }
                 updater::State::Ready(v) => {
                     ui.label(
-                        egui::RichText::new(format!("Version {v} is installed. It starts when you press Disable."))
+                        egui::RichText::new(format!("Version {v} is installed. It starts the next time you open Panoram."))
                             .small()
                             .color(pal.muted),
                     );

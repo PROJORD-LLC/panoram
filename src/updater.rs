@@ -1,6 +1,7 @@
 //! Silent auto-update, like Discord's: every start asks GitHub for the latest release. If it's
-//! newer, Panoram downloads it, checks its SHA-256 against the digest GitHub publishes, swaps it in
-//! place of the running copy and restarts into it. No prompts. If anything fails, the current
+//! newer, Panoram downloads it, checks its SHA-256 against the digest GitHub publishes, and swaps it
+//! in place of the running copy, which keeps running: the new version starts the next time
+//! Panoram opens. No prompts, and Panoram never closes itself to update. If anything fails, the current
 //! version just keeps running and the next start tries again.
 //!
 //! Skipped in debug builds and when `PANORAM_NO_UPDATE=1` is set.
@@ -219,23 +220,6 @@ fn run(cmd: &str, args: &[&str]) -> Result<()> {
         bail!("{cmd} failed ({status})");
     }
     Ok(())
-}
-
-/// Starts the freshly installed version and exits this one.
-pub fn restart() -> ! {
-    #[cfg(target_os = "macos")]
-    if let Some(bundle) = app_bundle() {
-        let _ = std::process::Command::new("open").arg("-n").arg(&bundle).spawn();
-        std::process::exit(0);
-    }
-    match std::env::current_exe() {
-        Ok(exe) => match std::process::Command::new(&exe).spawn() {
-            Ok(_) => log(&format!("restarting into {}", exe.display())),
-            Err(e) => log(&format!("restart failed ({}): {e}", exe.display())),
-        },
-        Err(e) => log(&format!("restart failed: {e}")),
-    }
-    std::process::exit(0);
 }
 
 /// `update.log` in Panoram's data folder: one line per install or failure, to see why an update
