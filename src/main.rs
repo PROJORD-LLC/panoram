@@ -373,7 +373,7 @@ impl eframe::App for App {
                 });
         }
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
-            // Header: the mark, the name in brand blue, and a soft one-line description.
+            // Header: the mark, and the name in brand blue.
             ui.horizontal(|ui| {
                 if let Some(logo) = &self.logo {
                     ui.add(egui::Image::new(&logo.0).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
@@ -402,7 +402,6 @@ impl eframe::App for App {
                     }
                 });
             });
-            ui.label(egui::RichText::new("Hands-free PC control. Talk to your computer.").color(pal.muted));
             match &update {
                 updater::State::Installing(v) => {
                     ui.label(egui::RichText::new(format!("Updating to {v}…")).small().color(pal.muted));
