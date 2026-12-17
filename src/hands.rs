@@ -140,7 +140,14 @@ impl Action {
                 let short: String = t.chars().take(40).collect();
                 format!("type \"{short}{}\"", if t.chars().count() > 40 { "…" } else { "" })
             }
-            Action::Key { .. } => "key press".into(),
+            Action::Key { combo, repeat } => {
+                let keys = combo.iter().map(key_label).collect::<Vec<_>>().join("+");
+                if *repeat > 1 {
+                    format!("press {keys} ×{repeat}")
+                } else {
+                    format!("press {keys}")
+                }
+            }
             Action::HoldKey { secs, .. } => format!("hold key {secs:.1}s"),
             Action::Wait(s) => format!("wait {s:.1}s"),
             Action::WaitForScreenChange(s) => format!("watch screen (up to {s:.0}s)"),
