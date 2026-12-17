@@ -48,7 +48,14 @@ impl UiHandle {
         }
     }
 
-    /// Shows a one-line caption on screen under the voice bubble (the newest replaces the last).
+    /// Shows a message under the bubble (a reply, a question, a preview). Messages stack and each
+    /// stays up long enough to read, instead of being replaced by the next status line.
+    pub fn message(&self, text: impl Into<String>) {
+        self.captions.set_message(text.into());
+        self.ctx.request_repaint();
+    }
+
+    /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
         // macOS/Linux show it in the main window, which must redraw to pick it up.
@@ -147,7 +154,8 @@ impl UiHandle {
 /// The latest on-screen caption, numbered so the reader can tell a new one from a repeat.
 #[derive(Default)]
 pub struct Captions {
-    latest: Mutex<(u64, String)>,
+    /// (id, text, is a message rather than a status line).
+    latest: Mutex<(u64, String, bool)>,
     /// How many things are in progress (see [`UiHandle::busy`]).
     busy: std::sync::atomic::AtomicUsize,
 }
@@ -167,14 +175,32 @@ impl Captions {
         self.busy.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
+    /// A status line: what Panoram is doing now. The next one replaces it.
     pub fn set(&self, text: String) {
+        self.put(text, false);
+    }
+
+    /// A message to read (a reply, a question, a preview): stacks under the bubble and stays
+    /// up for its reading time.
+    pub fn set_message(&self, text: String) {
+        self.put(text, true);
+    }
+
+    fn put(&self, text: String, message: bool) {
         if let Ok(mut l) = self.latest.lock() {
             l.0 += 1;
             l.1 = text;
+            l.2 = message;
         }
     }
 
+    /// The latest caption's id and text (the main window shows it on macOS and Linux).
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn get(&self) -> (u64, String) {
+        self.latest.lock().map(|l| (l.0, l.1.clone())).unwrap_or_default()
+    }
+
+    pub fn get_full(&self) -> (u64, String, bool) {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
     }
 }

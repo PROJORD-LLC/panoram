@@ -25,6 +25,8 @@ For the NEW utterance, decide:
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
 
+The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job") and don't turn them into steps in an app, such as Ctrl+Z or Save As.
+
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
 When the assistant is busy, a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes (busy with "scroll YouTube Shorts" and the utterance is "open Chrome"), and for anything that sounds like it comes from the computer's own speakers (a video, an ad, a game) rather than from the user. Use "command" when the user clearly asks for something different, or corrects the task.
@@ -190,6 +192,32 @@ pub fn voice_toggle(text: &str) -> Option<bool> {
     }
 }
 
+/// "Disable the program", "turn yourself off", "stop listening": the user wants Panoram itself
+/// off, as if they pressed Disable. Matched exactly (after filler words) so "turn off dark mode"
+/// is still a command.
+pub fn is_turn_off(text: &str) -> bool {
+    let norm: String = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
+        .collect();
+    const FILLER: &[&str] = &[
+        "hey", "panoram", "panorama", "please", "can", "could", "would", "you", "the", "now", "ok", "okay", "so", "and", "just", "alright", "all", "right", "thanks", "thank",
+    ];
+    let words: Vec<&str> = norm.split_whitespace().filter(|w| !FILLER.contains(w)).collect();
+    let phrase = words.join(" ");
+    const OFF: &[&str] = &[
+        "disable", "disable program", "disable yourself", "disable app", "disable assistant",
+        "turn off", "turn yourself off", "turn off program", "turn program off", "turn off app",
+        "turn off assistant", "turn it off", "shut down", "shut yourself down", "shut yourself off",
+        "shut off", "switch off", "switch yourself off", "power off", "stop listening",
+        "go to sleep", "sleep", "deactivate", "deactivate yourself", "turn off listening",
+        "stop program", "close program", "exit program", "quit program",
+    ];
+    OFF.contains(&phrase.as_str())
+}
+
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
     let norm: String = text
@@ -352,5 +380,20 @@ mod voice_toggle_tests {
         }
         // "Stop" alone still stops a task; "stop talking" only silences Panoram (checked first).
         assert!(is_stop_phrase("Stop"));
+    }
+}
+
+#[cfg(test)]
+mod turn_off_tests {
+    use super::is_turn_off;
+
+    #[test]
+    fn turn_off_by_voice() {
+        for t in ["Okay, disable the program.", "Disable Panoram", "Panorama, turn yourself off.", "Stop listening", "Go to sleep.", "Turn off."] {
+            assert!(is_turn_off(t), "{t}");
+        }
+        for t in ["Turn off dark mode", "Disable the VPN", "Shut down the computer", "Turn off the lights in the game", "Stop"] {
+            assert!(!is_turn_off(t), "{t}");
+        }
     }
 }

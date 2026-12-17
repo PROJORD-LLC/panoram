@@ -316,10 +316,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let running = self.engine.is_some();
         // A new version installed in the background is already in place of this copy: it's used
-        // Escape (pressed anywhere) already stopped the engine: catch the window up.
-        if self.engine.as_ref().is_some_and(|e| !e.is_running()) {
+        // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch
+        // the window up.
+        if let Some(reason) = self.engine.as_ref().filter(|e| !e.is_running()).map(|e| e.off_reason()) {
             self.stop();
-            self.ui.status("Off (Escape pressed)");
+            self.ui.status(format!("Off ({reason})"));
         }
         // Voice replies switched by voice: keep the checkbox and the saved setting in step.
         if voice::enabled() != self.cfg.speak_replies {

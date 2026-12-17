@@ -77,6 +77,7 @@ struct Done {
     headers_written: bool,
     backup: Option<PathBuf>,
     job: JobSpec,
+    at: chrono::DateTime<chrono::Local>,
 }
 
 /// What a saved job repeats.
@@ -525,7 +526,7 @@ fn confirm() -> Result<Outcome> {
     };
     let label = p.dest.label.clone();
     let saved_note = if matches!(p.dest.kind, Kind::Excel { .. }) { " The workbook isn't saved; the user can review and save it." } else { "" };
-    *LAST.lock().unwrap() = Some(Done { dest: p.dest, row, first_col, rows: n, cols, headers_written: p.new_headers.is_some(), backup, job: p.job });
+    *LAST.lock().unwrap() = Some(Done { dest: p.dest, row, first_col, rows: n, cols, headers_written: p.new_headers.is_some(), backup, job: p.job, at: chrono::Local::now() });
     Ok(Outcome {
         text: format!("Added {n} rows to {label}{}.{saved_note} undo_fill reverses it; save_job saves it to repeat later.", if row > 0 { format!(" (rows {row} to {})", row + n - 1) } else { String::new() }),
         log: Some(format!("Added {n} rows to {label}")),
@@ -735,6 +736,26 @@ fn save_job(name: &str) -> Result<Outcome> {
 fn load_jobs() -> Vec<Job> {
     let Ok(rd) = std::fs::read_dir(jobs_dir()) else { return Vec::new() };
     rd.flatten().filter_map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()).collect()
+}
+
+/// What the spreadsheet tools have done this session, for the AI's request text: a fill waiting
+/// for a yes, and the last fill written. Without it, a task that was interrupted right after a
+/// write leaves the next one believing nothing was written.
+pub fn state_note() -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(p) = PENDING.lock().ok().and_then(|g| g.as_ref().map(|p| (p.rows.len(), p.dest.label.clone()))) {
+        parts.push(format!("A previewed fill is waiting for the user's yes: {} rows into {}. fill_confirm writes it.", p.0, p.1));
+    }
+    if let Some(d) = LAST.lock().ok().and_then(|g| g.as_ref().map(|d| (d.rows, d.dest.label.clone(), d.row, d.at))) {
+        let rows = if d.2 > 0 { format!(" (rows {} to {})", d.2, d.2 + d.0 - 1) } else { String::new() };
+        parts.push(format!(
+            "The last fill was written at {}: {} rows added to {}{rows}. undo_fill removes them; save_job saves it as a job.",
+            d.3.format("%H:%M"),
+            d.0,
+            d.1
+        ));
+    }
+    if parts.is_empty() { None } else { Some(parts.join(" ")) }
 }
 
 /// Saved job names, for the AI's request text.

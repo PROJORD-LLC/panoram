@@ -30,6 +30,8 @@ pub struct Engine {
     pointer: Arc<Pointer>,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    /// Why it turned itself off: "Escape pressed", or the words that turned it off.
+    off_reason: Arc<Mutex<String>>,
 }
 
 struct Task {
@@ -52,7 +54,9 @@ impl Engine {
             pointer: pointer.clone(),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
+            off_reason: Arc::new(Mutex::new("Escape pressed".into())),
         };
+        let off_reason = engine.off_reason.clone();
 
         // Escape, pressed anywhere, turns Panoram off at once: the task stops mid-action and the
         // window catches up on its next frame (see `is_running`).
@@ -75,14 +79,19 @@ impl Engine {
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason))
             .expect("spawn controller");
         engine
     }
 
-    /// False once stopped, including by the Escape key.
+    /// False once stopped, including by the Escape key or by voice.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
+    }
+
+    /// Why it turned itself off, once `is_running` is false.
+    pub fn off_reason(&self) -> String {
+        self.off_reason.lock().map(|r| r.clone()).unwrap_or_default()
     }
 
     pub fn stop(&self) {
@@ -110,6 +119,7 @@ fn controller(
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     voice_meter: Arc<VoiceMeter>,
     pointer: Arc<Pointer>,
+    off_reason: Arc<Mutex<String>>,
 ) {
     ui.log(format!(
         "Started · {} · router {} ({})",
@@ -156,17 +166,36 @@ fn controller(
             current = None;
         }
 
+        // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before
+        // the router, so it works even while a task is running and never waits on the network.
+        if router::is_turn_off(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            if let Some(t) = &current {
+                t.cancel.store(true, Ordering::Relaxed);
+            }
+            if let Ok(mut r) = off_reason.lock() {
+                *r = format!("you said \u{201c}{}\u{201d}", raw.trim().trim_end_matches(['.', '!']));
+            }
+            ui.log("Turned off by voice.");
+            ui.clear_caption();
+            telemetry::utterance(&raw, "turn_off", None);
+            running.store(false, Ordering::Relaxed);
+            ui.status("Off");
+            break;
+        }
+
         // "Turn on voice replies" / "be quiet": a setting, handled here (before "stop talking"
         // could be taken as a stop). The settings checkbox follows it.
         if let Some(on) = router::voice_toggle(&raw) {
             ui.user(raw.clone());
             voice::set_enabled(on);
             if on {
-                ui.caption("Voice replies on");
+                ui.message("Voice replies on");
                 let _ = speak.send("Voice replies are on.".into());
             } else {
                 echo.hush();
-                ui.caption("Voice replies off");
+                ui.message("Voice replies off");
             }
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);

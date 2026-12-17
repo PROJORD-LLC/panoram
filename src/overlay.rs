@@ -235,21 +235,30 @@ impl Bubble {
     }
 }
 
-/// Caption timing, in seconds: how long one stays up after it last changed, and fade speeds.
-const CAPTION_HOLD: f32 = 3.0;
-/// Extra time per word, so longer replies stay up long enough to read.
-const CAPTION_PER_WORD: f32 = 0.3;
+/// Caption timing, in seconds. A status line ("Clicking", "Thinking…") stays up this long after
+/// it last changed, or for as long as Panoram is busy.
+const STATUS_HOLD: f32 = 3.0;
+/// A message (a reply, a question, a preview) stays up for a base time plus time per word, so
+/// there's time to read it: about 150 words a minute.
+const MESSAGE_HOLD: f32 = 3.0;
+const MESSAGE_PER_WORD: f32 = 0.4;
 const CAPTION_IN: f32 = 14.0;
 const CAPTION_OUT: f32 = 5.0;
 /// Caption sizes at 100% display scaling.
 const CAPTION_TEXT_PX: f32 = 14.0;
 const CAPTION_H: f32 = 34.0;
 const CAPTION_PAD: f32 = 16.0;
-/// Space above and below a two-line caption.
+/// Space above and below a caption of more than one line.
 const CAPTION_VPAD: f32 = 8.0;
-/// Longest caption, in lines (replies and questions can need two).
-const CAPTION_LINES: usize = 2;
+/// Longest caption, in lines: status lines are short; messages show in full.
+const STATUS_LINES: usize = 2;
+const MESSAGE_LINES: usize = 8;
 const CAPTION_GAP: f32 = 16.0;
+/// Captions shown at once, stacked under the bubble (oldest on top), and the space between them.
+const STACK_MAX: usize = 4;
+const STACK_GAP: f32 = 6.0;
+/// Room below the bubble's square for the stack.
+const CAPTION_AREA: f32 = 440.0;
 
 /// A line of text rasterized to an alpha mask.
 struct TextMask {
@@ -259,7 +268,7 @@ struct TextMask {
 }
 
 /// Rasterizes one line in Inter SemiBold at `px` pixels, shortened with an ellipsis to fit `max_w`.
-fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
+fn rasterize(text: &str, px: f32, max_w: f32, max_lines: usize) -> TextMask {
     use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
     let Ok(font) = FontRef::try_from_slice(crate::theme::INTER_SEMIBOLD) else {
         return TextMask { w: 0, h: 0, alpha: Vec::new() };
@@ -278,7 +287,7 @@ fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
         }
         x
     };
-    // Word-wrap into at most CAPTION_LINES lines; the last one ends in an ellipsis if text is left.
+    // Word-wrap into at most max_lines lines; the last one ends in an ellipsis if text is left.
     let mut lines: Vec<Vec<char>> = vec![Vec::new()];
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut cut = false;
@@ -291,7 +300,7 @@ fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
         next.extend(word.chars());
         if width(&next) <= max_w || line.is_empty() {
             *line = next;
-        } else if lines.len() < CAPTION_LINES {
+        } else if lines.len() < max_lines {
             lines.push(word.chars().collect());
         } else {
             cut = i < words.len();
@@ -352,63 +361,130 @@ fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
     TextMask { w, h, alpha }
 }
 
-/// The action caption under the bubble: one line at a time, fading in and out.
+/// One caption in the stack.
+struct CaptionItem {
+    mask: TextMask,
+    /// A message (stays its own reading time) rather than a status line (replaced by the next).
+    message: bool,
+    since: f32,
+    hold: f32,
+    alpha: f32,
+    /// Offset from the top of the stack, eased toward its place.
+    y: f32,
+    leaving: bool,
+}
+
+/// The captions under the bubble. Status lines replace each other in one slot; messages stack
+/// below the bubble, oldest on top, each fading after its own reading time, so a reply isn't
+/// lost when something else shows up right after it.
 struct Caption {
     seen: u64,
-    mask: Option<TextMask>,
-    alpha: f32,
-    since: f32,
-    /// How long the current caption stays up, from its length.
-    hold: f32,
+    items: Vec<CaptionItem>,
     dpi: f32,
     max_w: f32,
 }
 
 impl Caption {
     fn new(dpi: f32, max_w: f32) -> Caption {
-        Caption { seen: 0, mask: None, alpha: 0.0, since: -100.0, hold: CAPTION_HOLD, dpi, max_w }
+        Caption { seen: 0, items: Vec::new(), dpi, max_w }
     }
 
-    /// `busy`: keep the caption up (no fading) while Panoram is still working.
-    fn step(&mut self, dt: f32, t: f32, latest: (u64, String), busy: bool) {
+    fn pill_h(&self, m: &TextMask) -> f32 {
+        (CAPTION_H * self.dpi).max(m.h as f32 + 2.0 * CAPTION_VPAD * self.dpi)
+    }
+
+    /// `latest`: (id, text, is a message). `busy`: keep the status line up while Panoram works.
+    fn step(&mut self, dt: f32, t: f32, latest: (u64, String, bool), busy: bool) {
         if latest.0 != self.seen {
             self.seen = latest.0;
-            if latest.1.trim().is_empty() {
-                // Cleared: fade out what's showing.
-                self.since = -100.0;
+            let (text, message) = (latest.1, latest.2);
+            let status = self.items.iter().rposition(|i| !i.message && !i.leaving);
+            if text.trim().is_empty() {
+                // Cleared: the status line goes; messages keep their reading time.
+                if let Some(s) = status {
+                    self.items[s].leaving = true;
+                }
             } else {
-                let text_max = self.max_w - 2.0 * CAPTION_PAD * self.dpi;
-                self.mask = Some(rasterize(&latest.1, CAPTION_TEXT_PX * self.dpi, text_max));
-                self.hold = CAPTION_HOLD.max(latest.1.split_whitespace().count() as f32 * CAPTION_PER_WORD);
-                self.since = t;
+                let lines = if message { MESSAGE_LINES } else { STATUS_LINES };
+                let mask = rasterize(&text, CAPTION_TEXT_PX * self.dpi, self.max_w - 2.0 * CAPTION_PAD * self.dpi, lines);
+                let words = text.split_whitespace().count() as f32;
+                let hold = if message { MESSAGE_HOLD + words * MESSAGE_PER_WORD } else { STATUS_HOLD };
+                let last = self.items.len().checked_sub(1);
+                match status {
+                    // The status line is the newest caption: change it in place (a reply takes
+                    // the place of "Thinking…").
+                    Some(s) if Some(s) == last => {
+                        let it = &mut self.items[s];
+                        it.mask = mask;
+                        it.message = message;
+                        it.since = t;
+                        it.hold = hold;
+                    }
+                    other => {
+                        if let Some(s) = other {
+                            self.items[s].leaving = true;
+                        }
+                        let y = self.stack_bottom() + 6.0 * self.dpi;
+                        self.items.push(CaptionItem { mask, message, since: t, hold, alpha: 0.0, y, leaving: false });
+                    }
+                }
+                // Too many: the oldest goes.
+                while self.items.iter().filter(|i| !i.leaving).count() > STACK_MAX {
+                    if let Some(old) = self.items.iter_mut().find(|i| !i.leaving) {
+                        old.leaving = true;
+                    }
+                }
             }
         }
-        let fresh = t - self.since < self.hold;
-        let showing = self.mask.is_some() && self.since > -100.0 && (fresh || busy);
-        let (target, k) = if showing { (1.0, CAPTION_IN) } else { (0.0, CAPTION_OUT) };
-        self.alpha += (target - self.alpha) * (1.0 - (-k * dt).exp());
-        if !showing && self.alpha < 0.004 {
-            self.alpha = 0.0;
+        let newest_status = self.items.iter().rposition(|i| !i.message && !i.leaving);
+        for (n, it) in self.items.iter_mut().enumerate() {
+            let fresh = t - it.since < it.hold;
+            let kept_busy = !it.message && busy && Some(n) == newest_status;
+            if !it.leaving && !fresh && !kept_busy {
+                it.leaving = true;
+            }
+            let (target, k) = if it.leaving { (0.0, CAPTION_OUT) } else { (1.0, CAPTION_IN) };
+            it.alpha += (target - it.alpha) * (1.0 - (-k * dt).exp());
         }
+        self.items.retain(|i| !(i.leaving && i.alpha < 0.004));
+        // Ease each pill to its place; a leaving one gives up its room as it fades.
+        let mut acc = 0.0;
+        let gap = STACK_GAP * self.dpi;
+        let ease = 1.0 - (-12.0 * dt).exp();
+        let heights: Vec<f32> = self.items.iter().map(|i| self.pill_h(&i.mask)).collect();
+        for (it, h) in self.items.iter_mut().zip(heights) {
+            it.y += (acc - it.y) * ease;
+            let room = if it.leaving { it.alpha.min(1.0) } else { 1.0 };
+            acc += (h + gap) * room;
+        }
+    }
+
+    fn stack_bottom(&self) -> f32 {
+        self.items.iter().map(|i| i.y + self.pill_h(&i.mask) + STACK_GAP * self.dpi).fold(0.0, f32::max)
     }
 
     fn visible(&self) -> bool {
-        self.alpha > 0.0
+        self.items.iter().any(|i| i.alpha > 0.0)
     }
 
-    /// Draws the pill centered at `cx`, its top edge at `top`, over what's already in `buf`.
+    /// Draws the stack centered at `cx`, its top edge at `top`, over what's already in `buf`.
     fn render(&self, buf: &mut [u8], w: usize, h: usize, cx: f32, top: f32) {
-        let Some(m) = &self.mask else { return };
-        if self.alpha <= 0.0 {
-            return;
+        for it in &self.items {
+            if it.alpha > 0.0 {
+                self.render_pill(buf, w, h, cx, top + it.y, &it.mask, it.alpha);
+            }
         }
-        // One line: a full pill. Two lines: taller, with the same rounded corners.
-        let ph = (CAPTION_H * self.dpi).max(m.h as f32 + 2.0 * CAPTION_VPAD * self.dpi);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pill(&self, buf: &mut [u8], w: usize, h: usize, cx: f32, top: f32, m: &TextMask, alpha: f32) {
+        // One line: a full pill. More lines: taller, with the same rounded corners.
+        let ph = self.pill_h(m);
         let pw = (m.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
         let x0 = cx - pw / 2.0;
         let r = (CAPTION_H * self.dpi / 2.0).min(ph / 2.0);
         // Rises 6 px into place as it fades in.
-        let top = top + (1.0 - self.alpha) * 6.0 * self.dpi;
+        let top = top + (1.0 - alpha) * 6.0 * self.dpi;
         let tx = (cx - m.w as f32 / 2.0).round() as i32;
         let ty = (top + (ph - m.h as f32) / 2.0).round() as i32;
         const PILL: [f32; 3] = [11.0, 13.0, 18.0];
@@ -427,10 +503,10 @@ impl Caption {
                 if cover <= 0.0 {
                     continue;
                 }
-                let pa = cover * 0.92 * self.alpha;
+                let pa = cover * 0.92 * alpha;
                 let (mx, my) = (x as i32 - tx, y as i32 - ty);
                 let ta = if mx >= 0 && my >= 0 && (mx as usize) < m.w && (my as usize) < m.h {
-                    m.alpha[my as usize * m.w + mx as usize] as f32 / 255.0 * cover * self.alpha
+                    m.alpha[my as usize * m.w + mx as usize] as f32 / 255.0 * cover * alpha
                 } else {
                     0.0
                 };
@@ -460,7 +536,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 #[cfg(windows)]
 mod imp {
-    use super::{Bubble, Caption, BUBBLE_R, CAPTION_GAP, TOP_GAP, WINDOW, WINDOW_W};
+    use super::{Bubble, Caption, BUBBLE_R, CAPTION_AREA, CAPTION_GAP, TOP_GAP, WINDOW, WINDOW_W};
     use crate::meter::VoiceMeter;
     use crate::ui_state::Captions;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -543,13 +619,15 @@ mod imp {
     unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         let screen_dc = GetDC(std::ptr::null_mut());
         let dpi = (GetDeviceCaps(screen_dc, LOGPIXELSX as _) as f32 / 96.0).max(1.0);
-        let size = (WINDOW * dpi).round() as i32;
+        // The bubble's square, and the window: that square plus room below for stacked captions.
+        let square = (WINDOW * dpi).round() as i32;
+        let size = ((WINDOW + CAPTION_AREA) * dpi).round() as i32;
         let width = (WINDOW_W * dpi).round() as i32;
         // Bubble center: near the top edge. The window starts above the screen so the upper half
         // of the waves runs off the top, as if the bubble were hanging from it.
         let center_y = ((BUBBLE_R + TOP_GAP) * dpi).round() as i32;
         let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        let y = center_y - size / 2;
+        let y = center_y - square / 2;
 
         let hinst = GetModuleHandleW(std::ptr::null());
         let class = wide("PanoramOverlay");
@@ -615,11 +693,12 @@ mod imp {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let (w, h, cy) = (width as usize, size as usize, (size / 2) as f32);
+        let (w, h, cy) = (width as usize, size as usize, (square / 2) as f32);
+        let bubble_rows = (square as usize).min(h);
         let caption_top = cy + (BUBBLE_R + CAPTION_GAP) * dpi;
         let present = |buf: &mut [u8], bubble: &Bubble, caption: &Caption| {
             buf.fill(0);
-            bubble.render(buf, w, h, cy);
+            bubble.render(&mut buf[..w * bubble_rows * 4], w, bubble_rows, cy);
             caption.render(buf, w, h, w as f32 / 2.0, caption_top);
             UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
         };
@@ -650,7 +729,7 @@ mod imp {
             last = now;
             let busy = captions.is_busy();
             bubble.step(dt, voice.read(), busy);
-            caption.step(dt, bubble.t, captions.get(), busy);
+            caption.step(dt, bubble.t, captions.get_full(), busy);
             if bubble.visible() || caption.visible() {
                 present(buf, &bubble, &caption);
                 drawn_empty = false;
@@ -685,27 +764,37 @@ mod tests {
     fn render_frames() {
         let mut b = Bubble::new(1.5);
         let mut cap = Caption::new(1.5, (WINDOW_W - 40.0) * 1.5);
-        let size = (WINDOW * 1.5) as usize;
+        let square = (WINDOW * 1.5) as usize;
+        let size = ((WINDOW + CAPTION_AREA) * 1.5) as usize;
         let width = (WINDOW_W * 1.5) as usize;
         let mut buf = vec![0u8; width * size * 4];
         let dir = std::env::var("PANORAM_BUBBLE_DIR").ok();
         let mut frame = 0;
+        // A status line, a long reply, a new status line, then a question: the reply and the
+        // question stack, the status lines come and go.
+        let script: [(usize, &str, bool); 4] = [
+            (20, "Typing \u{201c}play my liked songs\u{201d}", false),
+            (50, "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. Nine unpaid or refunded orders and one duplicate were left out, and nothing is written yet, so should I add them?", true),
+            (70, "Clicking", false),
+            (90, "Chrome is open on the profile picker. Which profile should I use, Personal or Work?", true),
+        ];
+        let mut latest = (0u64, String::new(), false);
         for step in 0..200 {
             let talking = step < 110;
             let level = if talking { 0.45 + 0.4 * ((step as f32) * 0.3).sin().abs() } else { 0.0 };
             b.step(1.0 / 60.0, Reading { level, pitch: (step as f32 / 110.0).min(1.0), active: talking }, false);
-            if step == 20 {
-                cap.step(0.0, b.t, (1, "Typing \u{201c}play my liked songs\u{201d}".into()), false);
+            if let Some((_, text, message)) = script.iter().find(|s| s.0 == step) {
+                latest = (latest.0 + 1, text.to_string(), *message);
             }
-            if step == 60 {
-                cap.step(0.0, b.t, (2, "Chrome is open on the profile picker. Which profile should I use, Personal or Work, and should I remember it?".into()), false);
-            }
-            let id = if step < 20 { 0 } else if step < 60 { 1 } else { 2 };
-            let text = if step < 60 { "Typing \u{201c}play my liked songs\u{201d}" } else { "Chrome is open on the profile picker. Which profile should I use, Personal or Work, and should I remember it?" };
-            cap.step(1.0 / 60.0, b.t, (id, text.into()), false);
+            cap.step(1.0 / 60.0, step as f32 / 60.0, latest.clone(), step < 110);
             buf.fill(0);
-            b.render(&mut buf, width, size, size as f32 / 2.0);
-            cap.render(&mut buf, width, size, width as f32 / 2.0, size as f32 / 2.0 + (BUBBLE_R + CAPTION_GAP) * 1.5);
+            b.render(&mut buf[..width * square * 4], width, square, square as f32 / 2.0);
+            cap.render(&mut buf, width, size, width as f32 / 2.0, square as f32 / 2.0 + (BUBBLE_R + CAPTION_GAP) * 1.5);
+            if step == 130 {
+                let shown = cap.items.iter().filter(|i| i.alpha > 0.5).count();
+                assert_eq!(shown, 2, "the reply and the question should both still be up");
+                assert!(cap.items.iter().all(|i| i.message), "the status line should be gone once idle");
+            }
             if let Some(dir) = &dir {
                 if [5, 15, 40, 80, 120, 199].contains(&step) {
                     // Composite onto a light page background to view it.
@@ -749,12 +838,35 @@ mod tests {
         assert!(b.scale < 0.05, "bubble should shrink once Panoram is idle");
 
         let mut c = Caption::new(1.0, 400.0);
-        c.step(0.1, 1.0, (1, "Thinking…".into()), true);
-        c.step(0.1, 30.0, (1, "Thinking…".into()), true);
+        c.step(0.1, 1.0, (1, "Thinking…".into(), false), true);
+        c.step(0.1, 30.0, (1, "Thinking…".into(), false), true);
         assert!(c.visible(), "caption faded while Panoram was busy");
         for i in 0..120 {
-            c.step(1.0 / 60.0, 30.0 + i as f32 / 60.0, (2, String::new()), false);
+            c.step(1.0 / 60.0, 30.0 + i as f32 / 60.0, (2, String::new(), false), false);
         }
         assert!(!c.visible(), "a cleared caption should fade out");
+    }
+
+    #[test]
+    fn messages_stack_show_in_full_and_stay_by_length() {
+        let long = "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. Nine unpaid or refunded orders and one duplicate were left out, and nothing is written yet, so should I add them?";
+        let mut c = Caption::new(1.0, 480.0);
+        c.step(0.0, 0.0, (1, long.into(), true), false);
+        // Wraps to more than two lines instead of being cut off.
+        let line = rasterize("Hello", CAPTION_TEXT_PX, 1000.0, 1).h;
+        assert!(c.items[0].mask.h > line * 3, "the reply was cut short");
+        c.step(0.0, 1.0, (2, "Added 16 rows to Sales tracker".into(), true), false);
+        c.step(0.0, 2.0, (3, "Clicking".into(), false), true);
+        assert_eq!(c.items.len(), 3, "messages and the status line stack");
+        // Short messages go after a few seconds; long ones stay longer.
+        for i in 0..(20 * 60) {
+            c.step(1.0 / 60.0, 2.0 + i as f32 / 60.0, (3, "Clicking".into(), false), false);
+        }
+        assert_eq!(c.items.len(), 1, "only the long reply should still be up after 22 s");
+        assert!(c.items[0].message && c.items[0].mask.h > line * 3);
+        for i in 0..(10 * 60) {
+            c.step(1.0 / 60.0, 22.0 + i as f32 / 60.0, (3, "Clicking".into(), false), false);
+        }
+        assert!(!c.visible(), "the long reply should be gone after its reading time");
     }
 }

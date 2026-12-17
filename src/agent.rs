@@ -131,7 +131,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
                 ("Stopped.".into(), "stopped")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
-                ctx.ui.caption("Something went wrong talking to the AI service.");
+                ctx.ui.message("Something went wrong talking to the AI service.");
                 let _ = ctx.speak.send("Sorry, something went wrong talking to the AI service.".into());
                 (format!("error: {e}"), "error")
             }
@@ -199,6 +199,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if !jobs.is_empty() {
         text.push_str(&format!("<saved_jobs>{}</saved_jobs>\n", jobs.join("; ")));
     }
+    if let Some(state) = crate::sheets::state_note() {
+        text.push_str(&format!("<spreadsheet_state>{state}</spreadsheet_state>\n"));
+    }
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
     let mut session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
@@ -228,7 +231,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             };
             ui.assistant(summary.clone());
             // Shown under the bubble, and spoken too if voice replies are on.
-            ui.caption(spoken(&summary));
+            ui.message(spoken(&summary));
             let _ = ctx.speak.send(spoken(&summary));
             if let Some((actions, every)) = plan.repeat.take() {
                 run_repeat(ctx, &mut hands, shot.scale, &actions, every, stats);
@@ -236,8 +239,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             }
             return Ok((summary, "done"));
         }
+        // Text alongside actions is the AI working things out, not a reply: keep it in the
+        // detailed log only.
         if !say.is_empty() {
-            ui.assistant(say.clone());
+            ui.trace(format!("AI note: {say}"));
         }
 
         let outs = execute_batch(ctx, &mut hands, &mut shot, &turn.calls, stats, &mut plan);
@@ -248,7 +253,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         since_start += 1;
         if !plan.ongoing && steps >= MAX_TURNS {
             let msg = "I stopped because the task was taking too many steps.".to_string();
-            ctx.ui.caption(msg.clone());
+            ctx.ui.message(msg.clone());
             let _ = ctx.speak.send(msg.clone());
             return Ok((msg, "too_many_steps"));
         }
