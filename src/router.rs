@@ -23,6 +23,8 @@ For the NEW utterance, decide:
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
+When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
+
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
 When the assistant is busy, a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes (busy with "scroll YouTube Shorts" and the utterance is "open Chrome"), and for anything that sounds like it comes from the computer's own speakers (a video, an ad, a game) rather than from the user. Use "command" when the user clearly asks for something different, or corrects the task.

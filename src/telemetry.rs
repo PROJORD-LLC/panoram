@@ -227,3 +227,45 @@ mod tests {
         assert_eq!(super::clip("héllo", 2), "hé");
     }
 }
+
+const LESSONS: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_lessons";
+
+/// A developer's own copy: sends its lessons even with usage sharing off (like its logs).
+static DEV: AtomicBool = AtomicBool::new(false);
+
+pub fn set_dev(on: bool) {
+    DEV.store(on, Ordering::Relaxed);
+}
+
+/// Sends a lesson Panoram just learned to `public.panoram_lessons` (insert-only for this key,
+/// and capped per install per day by the database), so the ones many installs learn on their own
+/// can be reviewed and made built-in notes for everyone. Only with usage sharing on, or from a
+/// developer's copy. Best effort, off the hot path.
+pub fn lesson(app: &str, text: &str, source: &str) {
+    if !(enabled() || DEV.load(Ordering::Relaxed)) {
+        return;
+    }
+    let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let row = json!({
+        "install_id": clip(&s.install_id, 64),
+        "app": clip(app.trim(), 64),
+        "lesson": clip(&redact(text, &s.api_key), crate::lessons::MAX_LEN),
+        "source": source,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+    });
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into();
+        let _ = agent
+            .post(LESSONS)
+            .header("apikey", PUBLISHABLE_KEY)
+            .header("Prefer", "return=minimal")
+            .send_json(row);
+    });
+}

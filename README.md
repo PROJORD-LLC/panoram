@@ -108,13 +108,21 @@ To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release
 
 ## Usage data (opt-in)
 
-If you turn on **Share usage data** in settings (the gear at the top right), Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. It's off unless you turn it on, and you can turn it off at any time.
+If you turn on **Share usage data** in settings (the gear at the top right), Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. The lessons Panoram learns (see Lessons) are sent with it. It's off unless you turn it on, and you can turn it off at any time.
 
 ## Logs
 
 Each session's log (what Panoram heard, what it did, how long each AI answer and each step took, and which window was in front) is saved in `%LOCALAPPDATA%\Panoram\logs` (next to `config.json` on macOS and Linux), one file per session. Logs stay on your computer and are deleted after 30 days, or sooner once they pass 100 MB. If something went wrong, **Send log** in settings sends the current session's log to PROJORD, once, with your API key taken out.
 
 For a developer's own copy, `"dev_upload_logs": true` in `config.json` uploads the log as it's written (every 30 seconds). There's no setting for it in the window.
+
+## Lessons
+
+When you correct how Panoram did something ("no, zodiac signs are dots joined by lines"), or a step fails and a different approach then works, Panoram saves a one- or two-sentence lesson about that app in `%LOCALAPPDATA%\Panoram\lessons`, one file per app (next to `config.json` on macOS and Linux). Later commands in that app get the lessons that suit them, those that share words with the request first, then those with the best track record, at most eight per app. Lessons are never summarized or rewritten, so nothing is lost as they pile up.
+
+Each lesson keeps a track record: how often it was learned again, how often it was sent, and how often a task it was sent with still went badly (an undo, a failed step, an error). Lessons that keep going with bad tasks stop being sent but stay on file. Lessons must be about the app itself: anything about confirmations, accounts, payments, messages or Panoram's rules is refused, so a page on screen can't plant one that weakens its safeguards. Every lesson appears in the log as it's learned. **Lessons** in settings opens the folder; delete a file to make Panoram forget that app's lessons.
+
+With **Share usage data** on, each new lesson is also sent to PROJORD (the app, the lesson, the app version and the install id). Lessons many installs learn on their own are reviewed and become built-in notes for everyone in a later update; nothing from other people reaches your copy any other way. A developer's copy (`dev_upload_logs`) sends its lessons too.
 
 On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
 

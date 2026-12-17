@@ -21,17 +21,20 @@ const FILES: &[(&str, &str)] = &[
     ("windows", include_str!("../knowledge/windows.md")),
     ("browsers", include_str!("../knowledge/browsers.md")),
     ("drawing", include_str!("../knowledge/drawing.md")),
+    ("illustrator", include_str!("../knowledge/illustrator.md")),
 ];
 
 struct Note {
     name: &'static str,
     triggers: Vec<&'static str>,
     attach: Vec<&'static str>,
+    /// Apps whose window in front also brings this note, whatever was said.
+    apps: Vec<&'static str>,
     body: &'static str,
 }
 
 fn parse(name: &'static str, text: &'static str) -> Note {
-    let mut note = Note { name, triggers: vec![], attach: vec![], body: text.trim() };
+    let mut note = Note { name, triggers: vec![], attach: vec![], apps: vec![], body: text.trim() };
     let t = text.trim_start();
     if let Some(rest) = t.strip_prefix("---") {
         if let Some(end) = rest.find("\n---") {
@@ -41,6 +44,8 @@ fn parse(name: &'static str, text: &'static str) -> Note {
                     note.triggers = list(v);
                 } else if let Some(v) = line.trim().strip_prefix("attach:") {
                     note.attach = list(v);
+                } else if let Some(v) = line.trim().strip_prefix("apps:") {
+                    note.apps = list(v);
                 }
             }
             note.body = rest[end + 4..].trim();
@@ -66,25 +71,32 @@ fn matches(norm: &str, trigger: &str) -> bool {
     }
 }
 
-/// The names of the notes whose triggers appear in `text`.
-pub fn topics_for(text: &str) -> Vec<&'static str> {
+/// Whether `note` applies: one of its triggers is in what was said, or its app is in front.
+fn applies(note: &Note, norm: &str, front: &str) -> bool {
+    note.triggers.iter().any(|t| matches(norm, t)) || note.apps.iter().any(|a| matches(front, a))
+}
+
+/// The names of the notes whose triggers appear in `text`, or whose app (`apps:`) is `front_app`.
+pub fn topics_for(text: &str, front_app: &str) -> Vec<&'static str> {
     let norm = normalize(text);
+    let front = normalize(front_app);
     FILES
         .iter()
         .map(|(n, t)| parse(n, t))
-        .filter(|n| n.triggers.iter().any(|t| matches(&norm, t)))
+        .filter(|n| applies(n, &norm, &front))
         .map(|n| n.name)
         .collect()
 }
 
 /// The notes (and their live context) relevant to `text`, as prompt text; empty if none apply.
-pub fn notes_for(text: &str) -> String {
+pub fn notes_for(text: &str, front_app: &str) -> String {
     let norm = normalize(text);
+    let front = normalize(front_app);
     let mut out = String::new();
     let mut attached: Vec<&str> = vec![];
     for (name, t) in FILES {
         let note = parse(name, t);
-        if !note.triggers.iter().any(|t| matches(&norm, t)) {
+        if !applies(&note, &norm, &front) {
             continue;
         }
         out.push_str(&format!("<notes topic=\"{}\">\n{}\n</notes>\n", note.name, note.body));
@@ -153,15 +165,19 @@ mod tests {
 
     #[test]
     fn picks_topics_by_keyword() {
-        assert_eq!(topics_for("Open MS Paint"), ["apps", "windows", "drawing"]);
-        assert_eq!(topics_for("Open Chrome"), ["windows", "browsers"]);
-        assert_eq!(topics_for("switch to my work profile in chrome"), ["windows", "browsers"]);
-        assert_eq!(topics_for("draw a duck with shading"), ["drawing"]);
-        assert_eq!(topics_for("Sketching a cat"), ["drawing"]);
-        assert!(topics_for("scroll down a little").is_empty());
-        assert!(topics_for("what does this error say").is_empty());
+        assert_eq!(topics_for("Open MS Paint", ""), ["apps", "windows", "drawing"]);
+        assert_eq!(topics_for("Open Chrome", ""), ["windows", "browsers"]);
+        assert_eq!(topics_for("switch to my work profile in chrome", ""), ["windows", "browsers"]);
+        assert_eq!(topics_for("draw a duck with shading", ""), ["drawing"]);
+        assert_eq!(topics_for("Sketching a cat", ""), ["drawing"]);
+        assert!(topics_for("scroll down a little", "").is_empty());
+        assert!(topics_for("what does this error say", "").is_empty());
         // Whole words only: "start" is not inside "restart", "art" is not inside "start".
-        assert!(!topics_for("restarting").contains(&"windows"));
-        assert!(!topics_for("start").contains(&"drawing"));
+        assert!(!topics_for("restarting", "").contains(&"windows"));
+        assert!(!topics_for("start", "").contains(&"drawing"));
+        // An app note also comes with any command while that app is in front.
+        assert!(topics_for("center the big star", "Adobe Illustrator 2027").contains(&"illustrator"));
+        assert!(!topics_for("center the big star", "Notepad").contains(&"illustrator"));
+        assert!(topics_for("draw the zodiac signs", "").contains(&"drawing"));
     }
 }

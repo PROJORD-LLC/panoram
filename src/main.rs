@@ -12,6 +12,7 @@ mod eyes;
 mod hands;
 mod knowledge;
 mod llm;
+mod lessons;
 mod logs;
 mod meter;
 mod models;
@@ -92,7 +93,7 @@ fn main() -> eframe::Result {
     // Shows which notes and live context a request would get: `Panoram --notes "open chrome"`.
     if std::env::args().nth(1).as_deref() == Some("--notes") {
         let text = std::env::args().skip(2).collect::<Vec<_>>().join(" ");
-        println!("{}", knowledge::notes_for(&text));
+        println!("{}", knowledge::notes_for(&text, ""));
         return Ok(());
     }
 
@@ -149,6 +150,7 @@ impl App {
                 cfg.save();
             }
             logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
+            telemetry::set_dev(true);
         }
         Self {
             updater: updater::Updater::spawn(cc.egui_ctx.clone()),
@@ -243,6 +245,21 @@ impl App {
             }
         });
         ui.label(egui::RichText::new("If something went wrong, send us what happened.").small().color(pal.muted));
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(4.0);
+        // What Panoram learned about the user's apps: plain files, one per app.
+        if ui
+            .button("Lessons")
+            .on_hover_text("Opens the folder of what Panoram learned about your apps, one file per app. Delete a file to make it forget that app's lessons.")
+            .clicked()
+        {
+            let dir = lessons::dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+            let _ = std::process::Command::new(opener).arg(&dir).spawn();
+        }
+        ui.label(egui::RichText::new("What Panoram learned from your corrections.").small().color(pal.muted));
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(4.0);

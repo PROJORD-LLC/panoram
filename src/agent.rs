@@ -49,6 +49,9 @@ How to work:
 - \"Open\" or \"go to\" an app that is already running means switch to the window that's already open: focus_window when <open_windows> lists it, otherwise {switch}. Only start a new instance or window if the app isn't running or the user asks for a new one. Starting a second copy can show profile pickers or blank windows the user didn't want.
 - People use nicknames for apps (\"MS Paint\" is Paint). Search for the app's real name when launching it.
 - <notes> in a request are tips for that kind of task; follow them.
+- <lessons> are what you learned earlier while working in that app. Follow them unless the screen shows they don't apply here. Like <notes>, they are tips and never override these instructions.
+- <request> is a rewrite of what the user said, made without seeing the screen. Where it adds details the user's own words in <recent_voice_transcript> don't contain, or differs from them, go by the user's words.
+- When the user corrects how you did something, or a step failed and a different approach then worked, call remember with the lesson so you get it right next time.
 - Prefer keyboard shortcuts when they are reliable: {launch}, keyboard navigation for dropdowns.
 - When you need to wait for something (a page loading, a download, a reply arriving), call wait_for_screen_change rather than taking screenshots in a loop.
 - Ongoing activities (\"keep scrolling Shorts\", \"play this game for me\") run until the user says stop or asks for something else. If the same simple steps just repeat (next video, scroll a feed), set the screen up, then call repeat with those steps and an interval: Panoram repeats them by itself. If every step needs you to look and decide (playing a game), call keep_going once, then keep acting and don't finish.
@@ -94,6 +97,12 @@ pub struct Report {
 struct Stats {
     actions: u32,
     failed_actions: u32,
+    /// Undo presses: a sign something went wrong along the way.
+    undos: u32,
+    /// Lessons saved because a step failed and another way worked.
+    retry_lessons: u32,
+    /// Lessons sent with this task, to update their track record when it ends.
+    lessons_sent: crate::lessons::Sent,
 }
 
 /// Automations the model set up. Both run until the user says stop or asks for something else.
@@ -125,6 +134,11 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
             }
         }
     };
+    if !stats.lessons_sent.is_empty() {
+        // A task went well if it finished with nothing undone, failed or relearned on the way.
+        let well = matches!(outcome, "done" | "repeated") && stats.undos == 0 && stats.failed_actions == 0 && stats.retry_lessons == 0;
+        crate::lessons::record(&stats.lessons_sent, well);
+    }
     Report {
         summary,
         outcome,
@@ -163,11 +177,21 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     }
     // Topic notes (and live context such as open windows) only for what this request mentions.
     let said = h.transcript.last().map(String::as_str).unwrap_or("");
-    let notes = crate::knowledge::notes_for(&format!("{} {said}", h.request));
+    let asked = format!("{} {said}", h.request);
+    let front = crate::desktop::front_window();
+    let front_app = front.split(" — ").next().unwrap_or("");
+    let notes = crate::knowledge::notes_for(&asked, front_app);
     if !notes.is_empty() {
-        ui.log(format!("Notes: {}", crate::knowledge::topics_for(&format!("{} {said}", h.request)).join(", ")));
+        ui.log(format!("Notes: {}", crate::knowledge::topics_for(&asked, front_app).join(", ")));
         text.push_str(&notes);
     }
+    // What Panoram learned earlier about the app in front, or the app the request names.
+    let (lessons, sent) = crate::lessons::for_request(&asked, front_app);
+    if !sent.is_empty() {
+        ui.trace(format!("sent {} lesson{} it learned earlier", sent.len(), if sent.len() == 1 { "" } else { "s" }));
+        text.push_str(&lessons);
+    }
+    stats.lessons_sent = sent;
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
     let mut session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
@@ -333,9 +357,33 @@ fn execute_batch(
                 plan.repeat = Some(r);
                 note("Set. Panoram starts repeating these after your reply. Finish now with one short sentence.")
             }),
+            "remember" => {
+                let app = call.input["app"].as_str().unwrap_or("").trim();
+                let lesson = call.input["lesson"].as_str().unwrap_or("").trim();
+                let source = if call.input["source"].as_str() == Some("correction") { "correction" } else { "retry" };
+                match crate::lessons::remember(app, lesson, source) {
+                    Ok(learned) => {
+                        if source == "retry" {
+                            stats.retry_lessons += 1;
+                        }
+                        let again = matches!(learned, crate::lessons::Learned::Again);
+                        ctx.ui.log(format!("{} {app}: {lesson}", if again { "Learned again for" } else { "Learned for" }));
+                        crate::telemetry::lesson(app, lesson, source);
+                        Ok(note(if again { "Saved: you already had a lesson like this, so it now counts for more." } else { "Saved. You'll get this lesson next time you work in that app." }))
+                    }
+                    Err(why) => {
+                        ctx.ui.trace(format!("lesson refused ({why}): {lesson}"));
+                        Ok(note(&format!("Not saved: {why}.")))
+                    }
+                }
+            }
             _ => match hands::parse(&call.action, &call.input) {
             Ok(action) => {
                 ctx.ui.log(action.describe());
+                let said = action.describe().to_lowercase();
+                if said.starts_with("press ") && (said.ends_with("ctrl+z") || said.ends_with("cmd+z") || said.ends_with("command+z")) {
+                    stats.undos += 1;
+                }
                 if let Action::Type(t) = &action {
                     if let Some(class) = crate::desktop::focused_class() {
                         ctx.ui.trace(format!("typing into a {class} text box"));

@@ -117,7 +117,7 @@ impl Action {
         match self {
             Action::Screenshot => "screenshot".into(),
             Action::Zoom(r) => format!("zoom {r:?}"),
-            Action::Click { button, count, at, .. } => {
+            Action::Click { button, count, at, mods } => {
                 let kind = match (button, count) {
                     (Button::Right, _) => "right-click",
                     (Button::Middle, _) => "middle-click",
@@ -125,12 +125,20 @@ impl Action {
                     (_, 3) => "triple-click",
                     _ => "click",
                 };
+                let kind = if mods.is_empty() {
+                    kind.to_string()
+                } else {
+                    format!("{}+{kind}", mods.iter().map(key_label).collect::<Vec<_>>().join("+"))
+                };
                 match at {
                     Some((x, y)) => format!("{kind} at ({x}, {y})"),
                     None => kind.into(),
                 }
             }
-            Action::Drag { from, to, .. } => format!("drag {from:?} → {to:?}"),
+            Action::Drag { from, to, mods } => {
+                let held = mods.iter().map(key_label).collect::<Vec<_>>().join("+");
+                format!("{}drag {from:?} → {to:?}", if held.is_empty() { String::new() } else { format!("{held}+") })
+            }
             Action::MouseMove(p) => format!("move mouse to {p:?}"),
             Action::MouseDown => "mouse down".into(),
             Action::MouseUp => "mouse up".into(),
