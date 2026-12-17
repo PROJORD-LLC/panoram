@@ -149,15 +149,18 @@ fn remember_schema() -> Value {
 }
 
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
-fn extra_tools() -> [(&'static str, &'static str, Value); 6] {
-    [
-        ("remember", REMEMBER_DESC, remember_schema()),
-        ("wait_for_screen_change", WAIT_DESC, wait_schema()),
-        ("draw", DRAW_DESC, draw_schema()),
-        ("focus_window", FOCUS_DESC, focus_schema()),
-        ("repeat", REPEAT_DESC, repeat_schema()),
-        ("keep_going", KEEP_GOING_DESC, keep_going_schema()),
-    ]
+fn extra_tools() -> Vec<(&'static str, String, Value)> {
+    let mut tools: Vec<(&'static str, String, Value)> = vec![
+        ("remember", REMEMBER_DESC.into(), remember_schema()),
+        ("wait_for_screen_change", WAIT_DESC.into(), wait_schema()),
+        ("draw", DRAW_DESC.into(), draw_schema()),
+        ("focus_window", FOCUS_DESC.into(), focus_schema()),
+        ("repeat", REPEAT_DESC.into(), repeat_schema()),
+        ("keep_going", KEEP_GOING_DESC.into(), keep_going_schema()),
+    ];
+    // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
+    tools.extend(crate::sheets::tools());
+    tools
 }
 
 const COMPUTER_DESC: &str = "Operate the computer's mouse and keyboard, or look at the screen. Coordinates are [x, y] pixels in the most recent screenshot, origin top-left. Actions: screenshot; zoom (region [x0,y0,x1,y1] to see a detail at higher resolution); left_click, right_click, middle_click, double_click, triple_click (optional coordinate; optional text = modifier keys to hold, e.g. 'ctrl'); left_click_drag (start_coordinate, coordinate); mouse_move (coordinate); left_mouse_down; left_mouse_up; cursor_position; scroll (scroll_direction, scroll_amount in wheel clicks, optional coordinate); type (text); key (text = key or combination such as 'Return', 'ctrl+l', 'alt+Tab', 'super'; optional repeat); hold_key (text, duration seconds); wait (duration seconds).";
@@ -318,7 +321,7 @@ impl OpenAi {
             "model": self.s.agent_model,
             "instructions": self.system,
             "input": input,
-            "tools": std::iter::once(("computer", COMPUTER_DESC, computer_schema()))
+            "tools": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
                 .chain(extra_tools())
                 .map(|(n, d, s)| json!({ "type": "function", "name": n, "description": d, "parameters": s }))
                 .collect::<Vec<_>>(),
@@ -414,7 +417,7 @@ impl Gemini {
         let body = json!({
             "systemInstruction": { "parts": [{ "text": self.system }] },
             "contents": self.contents,
-            "tools": [{ "functionDeclarations": std::iter::once(("computer", COMPUTER_DESC, computer_schema()))
+            "tools": [{ "functionDeclarations": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
                 .chain(extra_tools())
                 .map(|(n, d, s)| json!({ "name": n, "description": d, "parameters": s }))
                 .collect::<Vec<_>>() }],

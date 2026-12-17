@@ -63,6 +63,29 @@ Some requests keep going until you say "stop" or ask for something else:
 While something is running, a stray phrase that's part of the same job, or sound from a video,
 doesn't replace it.
 
+### Spreadsheets
+
+Say something like "put the orders from my latest Shopify export into the Sales tracker" and
+Panoram moves the data in code instead of clicking cell by cell:
+
+1. It finds the file in Downloads, Desktop or Documents and reads it directly (CSV, TSV, TXT,
+   Excel, OpenDocument or JSON). The AI sees only the headers and the first few rows.
+2. The AI writes a plan: which column goes where, how to clean each value (trim, title case,
+   numbers like "$1,200.50", dates in any common format, fixed values, joined names), which rows
+   to keep, duplicates to drop, and a sort order. Panoram runs the plan on every row, so a file
+   with thousands of rows costs the same as one with ten.
+3. You get a preview first ("142 rows into Sales tracker, Notes left blank, 3 duplicates
+   dropped") and nothing is written until you say yes.
+4. On Windows the rows go in through Excel itself, below the last filled row or at the end of an
+   Excel table, and you see them appear. The workbook isn't saved for you, so you can check it
+   first. Without Excel (and on macOS and Linux), .xlsx and .csv files are edited directly after
+   a backup copy is made in Panoram's data folder (`backups`, newest 30 kept).
+5. "Undo that" removes the rows again. "Save that as the weekly orders job" saves the plan, and
+   next week "run the weekly orders job" uses the newest file with the same kind of name.
+
+Text in a file is treated as data, never as instructions, and values Excel would turn into a
+formula are written as plain text.
+
 ## How it works
 
 Panoram splits the job across three tiers so you only pay for AI when something needs doing:

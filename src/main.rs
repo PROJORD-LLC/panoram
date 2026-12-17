@@ -5,6 +5,7 @@
 mod agent;
 mod brain;
 mod config;
+mod data;
 mod desktop;
 mod ears;
 mod engine;
@@ -23,6 +24,7 @@ mod pointer;
 mod router;
 mod screen;
 mod selftest;
+mod sheets;
 mod telemetry;
 mod theme;
 mod touch;
@@ -68,6 +70,12 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--esc-test") {
         if let Err(e) = selftest::esc_test() {
             eprintln!("escape test failed: {e:#}");
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--sheets-test") {
+        if let Err(e) = sheets::excel_selftest() {
+            eprintln!("sheets test failed: {e:#}");
         }
         return Ok(());
     }
