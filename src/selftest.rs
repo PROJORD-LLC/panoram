@@ -276,3 +276,34 @@ pub fn focus_test(secs: u64) -> Result<()> {
     );
     Ok(())
 }
+
+/// `panoram --esc-test`: Panoram's own Escape must be ignored, a "user" Escape must stop it.
+pub fn esc_test() -> Result<()> {
+    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    let running = Arc::new(AtomicBool::new(true));
+    let fired = Arc::new(AtomicBool::new(false));
+    let f = fired.clone();
+    crate::hotkey::watch_escape(running.clone(), move || f.store(true, Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(200));
+    let mut e = Enigo::new(&Settings::default()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    crate::hotkey::note_self_escape();
+    e.key(Key::Escape, Direction::Click).map_err(|e| anyhow::anyhow!("{e}"))?;
+    crate::hotkey::note_self_escape();
+    std::thread::sleep(Duration::from_millis(300));
+    println!("  Panoram's own Escape ignored: {}", !fired.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(700));
+    // Held like a real keypress (~60 ms); the watcher checks every 15 ms.
+    let t = Instant::now();
+    e.key(Key::Escape, Direction::Press).map_err(|e| anyhow::anyhow!("{e}"))?;
+    std::thread::sleep(Duration::from_millis(60));
+    e.key(Key::Escape, Direction::Release).map_err(|e| anyhow::anyhow!("{e}"))?;
+    while !fired.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    println!("  your Escape turned it off: {} (after {:?})", fired.load(Ordering::SeqCst), t.elapsed());
+    running.store(false, Ordering::SeqCst);
+    Ok(())
+}

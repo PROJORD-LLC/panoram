@@ -20,6 +20,17 @@ pub struct Echo {
     quiet_since: Mutex<Option<Instant>>,
 }
 
+/// Whether replies are spoken aloud. Off by default; set from the settings checkbox or by voice.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 /// How long after speaking its words can still turn up in a transcript.
 const ECHO_WINDOW: Duration = Duration::from_secs(30);
 
@@ -126,6 +137,10 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
+                // Spoken replies are off: the caption under the bubble still shows them.
+                if !enabled() {
+                    continue;
+                }
                 let Some(engine) = tts.as_mut() else { continue };
                 echo.record(&text);
                 echo.hush.store(false, Ordering::Relaxed);

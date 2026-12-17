@@ -13,7 +13,9 @@ only wakes up when you ask for something.
    - **macOS 11+** (Apple silicon or Intel): `Panoram-macOS.zip`. Unzip it and move Panoram to Applications. It isn't notarized yet, so the first time right-click it and choose **Open** (or allow it under System Settings > Privacy & Security). Then allow the microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy & Security; it needs those to see the screen and to click and type.
    - **Linux** (x86_64, X11 session): `Panoram-Linux-x86_64.tar.gz`. Unpack it and run `./install.sh` (adds it to your app menu) or `./Panoram`. Voice replies use speech-dispatcher, which most desktops include. Wayland sessions may block screenshots or input; use an X11 session if clicks or screenshots fail.
 2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. With no key in yet, the main button reads **Connect** and opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
-3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Disable** to turn it off.
+3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Escape** (in any app) or **Disable** to turn Panoram off.
+
+Replies show as captions under the bubble. To also hear them, tick **Speak replies** in settings (the gear), or say "turn on voice replies"; say "be quiet" to turn them off again.
 
 While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk (a
 tap on the mic, a cough or a door doesn't raise it: it waits for the pitch of a voice). Its

@@ -26,7 +26,7 @@ const MAX_FRAGMENTS: usize = 3;
 const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct Engine {
-    _overlay: Overlay,
+    _overlay: Arc<Overlay>,
     pointer: Arc<Pointer>,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
@@ -46,18 +46,43 @@ impl Engine {
         let pointer = Pointer::show();
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
+        let overlay = Arc::new(Overlay::show(voice_meter.clone(), ui.captions()));
         let engine = Engine {
-            _overlay: Overlay::show(voice_meter.clone(), ui.captions()),
+            _overlay: overlay.clone(),
             pointer: pointer.clone(),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
         };
+
+        // Escape, pressed anywhere, turns Panoram off at once: the task stops mid-action and the
+        // window catches up on its next frame (see `is_running`).
+        {
+            let (running, cancel, pointer, ui) =
+                (running.clone(), current_cancel.clone(), pointer.clone(), ui.clone());
+            crate::hotkey::watch_escape(running.clone(), move || {
+                running.store(false, Ordering::Relaxed);
+                if let Ok(c) = cancel.lock() {
+                    if let Some(flag) = c.as_ref() {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+                overlay.hide();
+                pointer.hide();
+                ui.log("Escape pressed: turned off.");
+                ui.status("Off (Escape pressed)");
+            });
+        }
 
         std::thread::Builder::new()
             .name("controller".into())
             .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer))
             .expect("spawn controller");
         engine
+    }
+
+    /// False once stopped, including by the Escape key.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
     }
 
     pub fn stop(&self) {
@@ -129,6 +154,24 @@ fn controller(
         let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
         if !busy {
             current = None;
+        }
+
+        // "Turn on voice replies" / "be quiet": a setting, handled here (before "stop talking"
+        // could be taken as a stop). The settings checkbox follows it.
+        if let Some(on) = router::voice_toggle(&raw) {
+            ui.user(raw.clone());
+            voice::set_enabled(on);
+            if on {
+                ui.caption("Voice replies on");
+                let _ = speak.send("Voice replies are on.".into());
+            } else {
+                echo.hush();
+                ui.caption("Voice replies off");
+            }
+            ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
+            telemetry::utterance(&raw, "voice_toggle", None);
+            push_transcript(&mut transcript, raw);
+            continue;
         }
 
         // Instant local interrupt: never wait on the network to stop the hands.

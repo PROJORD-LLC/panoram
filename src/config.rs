@@ -70,6 +70,9 @@ pub struct Config {
     pub agent_models: HashMap<Provider, String>,
     #[serde(default)]
     pub router_models: HashMap<Provider, String>,
+    /// Speak replies aloud (off by default: replies show as captions). Also toggled by voice.
+    #[serde(default)]
+    pub speak_replies: bool,
     /// Opt-in: send what was said and how commands turned out, to help improve Panoram.
     #[serde(default)]
     pub share_usage: bool,

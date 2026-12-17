@@ -237,12 +237,18 @@ impl Bubble {
 
 /// Caption timing, in seconds: how long one stays up after it last changed, and fade speeds.
 const CAPTION_HOLD: f32 = 3.0;
+/// Extra time per word, so longer replies stay up long enough to read.
+const CAPTION_PER_WORD: f32 = 0.3;
 const CAPTION_IN: f32 = 14.0;
 const CAPTION_OUT: f32 = 5.0;
 /// Caption sizes at 100% display scaling.
 const CAPTION_TEXT_PX: f32 = 14.0;
 const CAPTION_H: f32 = 34.0;
 const CAPTION_PAD: f32 = 16.0;
+/// Space above and below a two-line caption.
+const CAPTION_VPAD: f32 = 8.0;
+/// Longest caption, in lines (replies and questions can need two).
+const CAPTION_LINES: usize = 2;
 const CAPTION_GAP: f32 = 16.0;
 
 /// A line of text rasterized to an alpha mask.
@@ -272,29 +278,66 @@ fn rasterize(text: &str, px: f32, max_w: f32) -> TextMask {
         }
         x
     };
-    let mut chars: Vec<char> = text.chars().collect();
-    if width(&chars) > max_w {
-        while !chars.is_empty() && width(&chars) + width(&['…']) > max_w {
-            chars.pop();
+    // Word-wrap into at most CAPTION_LINES lines; the last one ends in an ellipsis if text is left.
+    let mut lines: Vec<Vec<char>> = vec![Vec::new()];
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut cut = false;
+    for (i, word) in words.iter().enumerate() {
+        let line = lines.last_mut().expect("one line");
+        let mut next = line.clone();
+        if !next.is_empty() {
+            next.push(' ');
         }
-        while chars.last() == Some(&' ') {
-            chars.pop();
+        next.extend(word.chars());
+        if width(&next) <= max_w || line.is_empty() {
+            *line = next;
+        } else if lines.len() < CAPTION_LINES {
+            lines.push(word.chars().collect());
+        } else {
+            cut = i < words.len();
+            break;
         }
-        chars.push('…');
     }
-    let w = width(&chars).ceil() as usize + 2;
-    let h = (sf.ascent() - sf.descent()).ceil() as usize + 2;
-    let mut alpha = vec![0u8; w * h];
-    let mut x = 1.0;
-    let mut prev = None;
-    for &c in &chars {
-        let id = font.glyph_id(c);
-        if let Some(p) = prev {
-            x += sf.kern(p, id);
+    for line in lines.iter_mut() {
+        if width(line) > max_w {
+            cut = true;
         }
-        let glyph = id.with_scale_and_position(PxScale::from(px), point(x, 1.0 + sf.ascent()));
-        x += sf.h_advance(id);
-        prev = Some(id);
+    }
+    if cut {
+        let last = lines.last_mut().expect("one line");
+        while !last.is_empty() && width(last) + width(&['…']) > max_w {
+            last.pop();
+        }
+        while last.last() == Some(&' ') {
+            last.pop();
+        }
+        last.push('…');
+    }
+    let line_h = (sf.ascent() - sf.descent() + sf.line_gap()).ceil();
+    let w = lines.iter().map(|l| width(l)).fold(0.0, f32::max).ceil() as usize + 2;
+    let h = (line_h * (lines.len() - 1) as f32 + sf.ascent() - sf.descent()).ceil() as usize + 2;
+    let mut alpha = vec![0u8; w * h];
+    let glyphs = lines.iter().enumerate().flat_map(|(row, line)| {
+        // Each line centered in the block.
+        let indent = ((w as f32 - 2.0 - width(line)) / 2.0).max(0.0);
+        let mut x = 1.0 + indent;
+        let mut prev = None;
+        let baseline = 1.0 + sf.ascent() + row as f32 * line_h;
+        line.iter()
+            .map(|&c| {
+                let id = font.glyph_id(c);
+                if let Some(p) = prev {
+                    x += sf.kern(p, id);
+                }
+                let at = point(x, baseline);
+                x += sf.h_advance(id);
+                prev = Some(id);
+                (id, at)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (id, at) in glyphs {
+        let glyph = id.with_scale_and_position(PxScale::from(px), at);
         if let Some(o) = font.outline_glyph(glyph) {
             let b = o.px_bounds();
             o.draw(|gx, gy, cov| {
@@ -315,13 +358,15 @@ struct Caption {
     mask: Option<TextMask>,
     alpha: f32,
     since: f32,
+    /// How long the current caption stays up, from its length.
+    hold: f32,
     dpi: f32,
     max_w: f32,
 }
 
 impl Caption {
     fn new(dpi: f32, max_w: f32) -> Caption {
-        Caption { seen: 0, mask: None, alpha: 0.0, since: -100.0, dpi, max_w }
+        Caption { seen: 0, mask: None, alpha: 0.0, since: -100.0, hold: CAPTION_HOLD, dpi, max_w }
     }
 
     /// `busy`: keep the caption up (no fading) while Panoram is still working.
@@ -334,10 +379,11 @@ impl Caption {
             } else {
                 let text_max = self.max_w - 2.0 * CAPTION_PAD * self.dpi;
                 self.mask = Some(rasterize(&latest.1, CAPTION_TEXT_PX * self.dpi, text_max));
+                self.hold = CAPTION_HOLD.max(latest.1.split_whitespace().count() as f32 * CAPTION_PER_WORD);
                 self.since = t;
             }
         }
-        let fresh = t - self.since < CAPTION_HOLD;
+        let fresh = t - self.since < self.hold;
         let showing = self.mask.is_some() && self.since > -100.0 && (fresh || busy);
         let (target, k) = if showing { (1.0, CAPTION_IN) } else { (0.0, CAPTION_OUT) };
         self.alpha += (target - self.alpha) * (1.0 - (-k * dt).exp());
@@ -356,10 +402,11 @@ impl Caption {
         if self.alpha <= 0.0 {
             return;
         }
-        let ph = CAPTION_H * self.dpi;
+        // One line: a full pill. Two lines: taller, with the same rounded corners.
+        let ph = (CAPTION_H * self.dpi).max(m.h as f32 + 2.0 * CAPTION_VPAD * self.dpi);
         let pw = (m.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
         let x0 = cx - pw / 2.0;
-        let r = ph / 2.0;
+        let r = (CAPTION_H * self.dpi / 2.0).min(ph / 2.0);
         // Rises 6 px into place as it fades in.
         let top = top + (1.0 - self.alpha) * 6.0 * self.dpi;
         let tx = (cx - m.w as f32 / 2.0).round() as i32;
@@ -371,11 +418,11 @@ impl Caption {
         let xe = ((x0 + pw).ceil() as usize).min(w);
         for y in ys..ye {
             for x in xs..xe {
-                // Signed distance to the pill (a rounded rectangle with fully round ends).
+                // Signed distance to the rounded rectangle.
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let qx = (px - cx).abs() - (pw / 2.0 - r);
-                let qy = (py - (top + r)).abs();
-                let d = (qx.max(0.0).powi(2) + qy.powi(2)).sqrt() - r;
+                let qy = (py - (top + ph / 2.0)).abs() - (ph / 2.0 - r);
+                let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
                 let cover = (0.5 - d).clamp(0.0, 1.0);
                 if cover <= 0.0 {
                     continue;
@@ -651,10 +698,10 @@ mod tests {
                 cap.step(0.0, b.t, (1, "Typing \u{201c}play my liked songs\u{201d}".into()), false);
             }
             if step == 60 {
-                cap.step(0.0, b.t, (2, "Pressing Ctrl+L".into()), false);
+                cap.step(0.0, b.t, (2, "Chrome is open on the profile picker. Which profile should I use, Personal or Work, and should I remember it?".into()), false);
             }
             let id = if step < 20 { 0 } else if step < 60 { 1 } else { 2 };
-            let text = if step < 60 { "Typing \u{201c}play my liked songs\u{201d}" } else { "Pressing Ctrl+L" };
+            let text = if step < 60 { "Typing \u{201c}play my liked songs\u{201d}" } else { "Chrome is open on the profile picker. Which profile should I use, Personal or Work, and should I remember it?" };
             cap.step(1.0 / 60.0, b.t, (id, text.into()), false);
             buf.fill(0);
             b.render(&mut buf, width, size, size as f32 / 2.0);

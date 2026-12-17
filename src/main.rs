@@ -10,6 +10,7 @@ mod ears;
 mod engine;
 mod eyes;
 mod hands;
+mod hotkey;
 mod knowledge;
 mod llm;
 mod lessons;
@@ -61,6 +62,12 @@ fn main() -> eframe::Result {
         let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
         if let Err(e) = selftest::act_test(&arg(2), &arg(3)) {
             eprintln!("act test failed: {e:#}");
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--esc-test") {
+        if let Err(e) = selftest::esc_test() {
+            eprintln!("escape test failed: {e:#}");
         }
         return Ok(());
     }
@@ -143,6 +150,7 @@ impl App {
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
+        voice::set_enabled(cfg.speak_replies);
         telemetry::set_accepted(cfg.terms_accepted());
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
@@ -201,6 +209,18 @@ impl App {
     /// The settings popup. Usage sharing can be changed at any time, also while running.
     fn settings_menu(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
         ui.spacing_mut().item_spacing.y = 6.0;
+        // Spoken replies: off by default. Saying "turn on voice replies" or "be quiet" flips it too.
+        let mut speak = self.cfg.speak_replies;
+        if ui
+            .checkbox(&mut speak, "Speak replies")
+            .on_hover_text("Read Panoram's replies and questions aloud. They always show as captions under the bubble. You can also say \"turn on voice replies\" or \"be quiet\".")
+            .changed()
+        {
+            voice::set_enabled(speak);
+            self.cfg.speak_replies = speak;
+            self.cfg.save();
+        }
+        ui.add_space(4.0);
         let mut share = self.cfg.share_usage;
         if ui
             .checkbox(&mut share, "Share usage data")
@@ -288,6 +308,16 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let running = self.engine.is_some();
         // A new version installed in the background is already in place of this copy: it's used
+        // Escape (pressed anywhere) already stopped the engine: catch the window up.
+        if self.engine.as_ref().is_some_and(|e| !e.is_running()) {
+            self.stop();
+            self.ui.status("Off (Escape pressed)");
+        }
+        // Voice replies switched by voice: keep the checkbox and the saved setting in step.
+        if voice::enabled() != self.cfg.speak_replies {
+            self.cfg.speak_replies = voice::enabled();
+            self.cfg.save();
+        }
         // the next time Panoram opens. Panoram never closes itself to switch.
         let update = self.updater.state();
         let snap = self.ui.snapshot();

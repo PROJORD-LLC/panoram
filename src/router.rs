@@ -152,6 +152,44 @@ pub fn is_follow_up(text: &str) -> bool {
     words.iter().all(|w| FILLER.contains(w)) && words.iter().any(|w| KEY.contains(w))
 }
 
+/// "Turn on voice replies" / "be quiet": switches spoken replies on (`Some(true)`) or off
+/// (`Some(false)`). Only short, whole phrases count, so a command such as "turn off voice chat in
+/// Discord" still goes to the AI.
+pub fn voice_toggle(text: &str) -> Option<bool> {
+    let norm: String = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
+        .collect();
+    const FILLER: &[&str] = &["hey", "panoram", "please", "can", "could", "you", "your", "the", "now", "ok", "okay"];
+    let words: Vec<&str> = norm
+        .split_whitespace()
+        .filter(|w| !FILLER.contains(w))
+        .collect();
+    let phrase = words.join(" ");
+    const ON: &[&str] = &[
+        "turn on voice", "turn voice on", "turn on voice replies", "turn voice replies on",
+        "voice on", "voice replies on", "enable voice", "enable voice replies", "talk to me",
+        "talk back", "speak replies", "speak to me", "read replies out loud", "read replies aloud",
+        "unmute yourself", "unmute voice", "start talking", "turn on speech", "turn on narrator",
+    ];
+    const OFF: &[&str] = &[
+        "turn off voice", "turn voice off", "turn off voice replies", "turn voice replies off",
+        "voice off", "voice replies off", "disable voice", "disable voice replies", "be quiet",
+        "quiet", "quiet mode", "stop talking", "don't talk", "dont talk", "mute yourself",
+        "mute voice", "shut up", "stop speaking", "no more talking", "turn off speech",
+        "turn off narrator",
+    ];
+    if ON.contains(&phrase.as_str()) {
+        Some(true)
+    } else if OFF.contains(&phrase.as_str()) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
     let norm: String = text
@@ -294,5 +332,25 @@ mod tests {
         ] {
             assert!(!is_stop_phrase(t), "{t}");
         }
+    }
+}
+
+#[cfg(test)]
+mod voice_toggle_tests {
+    use super::{is_stop_phrase, voice_toggle};
+
+    #[test]
+    fn voice_replies_by_voice() {
+        for t in ["Turn on voice replies.", "Panoram, talk to me", "Voice on!", "Please enable voice."] {
+            assert_eq!(voice_toggle(t), Some(true), "{t}");
+        }
+        for t in ["Be quiet.", "Stop talking!", "Turn off voice replies", "Don’t talk.", "Mute yourself"] {
+            assert_eq!(voice_toggle(t), Some(false), "{t}");
+        }
+        for t in ["Turn off voice chat in Discord", "Open Spotify", "Stop", "Talk to me about this email"] {
+            assert_eq!(voice_toggle(t), None, "{t}");
+        }
+        // "Stop" alone still stops a task; "stop talking" only silences Panoram (checked first).
+        assert!(is_stop_phrase("Stop"));
     }
 }
