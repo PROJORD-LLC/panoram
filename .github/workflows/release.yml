@@ -74,8 +74,8 @@ jobs:
           iconutil -c icns panoram.iconset -o $APP/Contents/Resources/panoram.icns
       # Developer ID signature (hardened runtime), then notarization and stapling, so Gatekeeper
       # opens the app with no warning. Secrets: see "Mac signing secrets" at the top of this file.
-      # A release refuses to build without them. Other runs without them fall back to an ad-hoc
-      # signature (enough to run on Apple silicon, but the first launch needs right-click > Open).
+      # Without them every run, releases included, falls back to an ad-hoc signature (enough to run
+      # on Apple silicon, but the first launch needs right-click > Open).
       # Pushes to main are signed but not notarized, to keep them quick; a manual run notarizes.
       - name: Sign and notarize Panoram.app
         env:
@@ -91,11 +91,8 @@ jobs:
           APP=Panoram.app
 
           if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
-            if [ "$SHIP" = true ]; then
-              echo "::error::MACOS_CERTIFICATE_P12_BASE64 is not set: a release must be signed and notarized."
-              exit 1
-            fi
-            echo "::warning::No Developer ID certificate in the repository secrets: ad-hoc signature, not notarized."
+            # Until the secrets are set, releases ship ad-hoc signed, as every release so far has.
+            echo "::warning::No Developer ID certificate in the repository secrets: ad-hoc signature, not notarized (first launch needs right-click > Open)."
             codesign --force --sign - $APP
             ditto -c -k --keepParent $APP Panoram-macOS.zip
             exit 0
