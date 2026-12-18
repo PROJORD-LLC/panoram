@@ -1,5 +1,6 @@
-// Embeds the Panoram icon and version info into the Windows executable, and builds the overlay
-// Panoram loads into full-screen games (overlay-hook/), which Panoram.exe carries inside it.
+// Embeds the Panoram icon and version info into the Windows executable, builds the overlay
+// Panoram loads into full-screen games (overlay-hook/), and fetches ONNX Runtime with DirectML,
+// which runs learned models (src/skill.rs). Panoram.exe carries both inside it.
 fn main() {
     println!("cargo:rerun-if-changed=assets/panoram.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -13,6 +14,48 @@ fn main() {
             println!("cargo:warning=could not embed the app icon: {e}");
         }
         build_overlay();
+        fetch_onnxruntime();
+    }
+}
+
+/// ONNX Runtime with DirectML, from Microsoft's NuGet packages, pinned and checked by hash. The
+/// DLLs are kept in target/onnxruntime-<version> so later builds don't download them again, and
+/// copied to OUT_DIR for src/skill.rs to include.
+const ORT_VERSION: &str = "1.24.4";
+const ORT_SHA256: &str = "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681";
+const DML_VERSION: &str = "1.15.4";
+const DML_SHA256: &str = "4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9";
+
+fn fetch_onnxruntime() {
+    use sha2::{Digest, Sha256};
+    use std::path::PathBuf;
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let cache = manifest.join("target").join(format!("onnxruntime-{ORT_VERSION}-directml-{DML_VERSION}"));
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let files = [
+        ("microsoft.ml.onnxruntime.directml", ORT_VERSION, ORT_SHA256, "runtimes/win-x64/native/onnxruntime.dll"),
+        ("microsoft.ml.onnxruntime.directml", ORT_VERSION, ORT_SHA256, "runtimes/win-x64/native/onnxruntime_providers_shared.dll"),
+        ("microsoft.ai.directml", DML_VERSION, DML_SHA256, "bin/x64-win/DirectML.dll"),
+    ];
+    std::fs::create_dir_all(&cache).expect("making the ONNX Runtime cache folder");
+    for (package, version, sha, entry) in files {
+        let name = entry.rsplit('/').next().unwrap();
+        let dll = cache.join(name);
+        if !dll.exists() {
+            let pkg = cache.join(format!("{package}.{version}.nupkg"));
+            let ok = |p: &PathBuf| std::fs::read(p).map(|b| format!("{:x}", Sha256::digest(&b)) == sha).unwrap_or(false);
+            if !ok(&pkg) {
+                let url = format!("https://api.nuget.org/v3-flatcontainer/{package}/{version}/{package}.{version}.nupkg");
+                let status = std::process::Command::new("curl.exe").args(["-sSfL", "-o"]).arg(&pkg).arg(&url).status();
+                assert!(matches!(status, Ok(s) if s.success()), "downloading {url} failed: {status:?}");
+                assert!(ok(&pkg), "{package} {version} doesn't match its pinned hash");
+            }
+            // A .nupkg is a zip; Windows' tar reads zips.
+            let status = std::process::Command::new("tar.exe").arg("-xf").arg(&pkg).arg("-C").arg(&cache).arg(entry).status();
+            assert!(matches!(status, Ok(s) if s.success()), "unpacking {entry} failed: {status:?}");
+            std::fs::rename(cache.join(entry), &dll).expect("moving the DLL into the cache");
+        }
+        std::fs::copy(&dll, out.join(name)).expect("copying the DLL to OUT_DIR");
     }
 }
 

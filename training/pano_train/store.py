@@ -48,6 +48,6 @@ class Store:
 
     def delete_recording(self, rec_key: str):
         """Deletes a recording ("<member>/<session>") and its inbox entry."""
-        for f in ("video.h264", "frames.jsonl", "meta.json"):
+        for f in ("video.h264", "detail.h264", "frames.jsonl", "meta.json"):
             self.delete(f"recordings/{rec_key}/{f}")
         self.delete(f"inbox/{rec_key}.json")

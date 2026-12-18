@@ -1,4 +1,4 @@
-# Panoram Training Program Terms (version 1)
+# Panoram Training Program Terms (version 2)
 
 *Published at projord.com/panoram/tester-terms (public/pages/panoram/tester-terms.html in the
 projord repo; keep the two the same). Not yet reviewed by a lawyer. Panoram's
@@ -22,7 +22,12 @@ apply.
 
 While you are a member and Panoram is open, Panoram records:
 
-- the window in front, shrunk to 256x144 pixels, about 20 times a second;
+- the window in front, shrunk to 256x144 pixels, each time it shows something new, as often as
+  your monitor refreshes (for example, up to 120 times a second on a 120 Hz monitor), and at least
+  20 times a second;
+- with each of those pictures, a small square of the same window at full sharpness, around the
+  mouse pointer (or the middle of the window when there's no pointer), about a seventh of the
+  window's height;
 - the keys you press, mouse buttons, mouse movement and the scroll wheel;
 - the name of the program in front and its window title;
 - the version of Panoram and your operating system.
@@ -53,6 +58,10 @@ Program to record anything you have no right to share.
 
 - Each recording is sent to Projord's storage as soon as it's finished. A recording is at most ten
   minutes long, and a new one starts when you switch programs.
+- Before a recording is sent, Panoram removes pictures it doesn't need: it keeps every picture
+  (and its square) around moments when you press keys or move the mouse quickly, and about 20 a
+  second otherwise.
+  The keys, buttons and mouse movement are all kept.
 - Recordings that can't teach anything, for example because almost nothing happens in them, are
   deleted as soon as they arrive.
 - Your recent recordings stay listed in Panoram (Settings, then Training Program) for a week after

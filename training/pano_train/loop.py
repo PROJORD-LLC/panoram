@@ -13,7 +13,13 @@ For each program:
   on them) join the reminder set and the rest are deleted. If they didn't, they're all deleted.
 
 When the network itself changes (model.ARCH), each program's model is rebuilt from scratch on the
-recordings kept for it, and replaces the old one if it gets the keys right more often.
+recordings kept for it. Panoram only runs models of its own network, so the old model isn't the
+bar: the rebuild replaces it if it beats always pressing the most common keys, as a first model
+must. A rebuild that fails is tried again once there's half as much data again.
+
+How often each program's model acts and how many frames it remembers are tuned by trying
+(tuning.py): when there's time to spare, a pass also trains one other setting from scratch on the
+recordings kept for a program, and keeps it if it does better on the test recordings.
 
 Models are separate from recordings: deleting recordings, or a member leaving, never changes a
 model that exists. Each cycle also drops from the test and reminder sets (and from the local cache)
@@ -32,7 +38,7 @@ from datetime import datetime, timezone
 import numpy as np
 import torch
 
-from . import data, model
+from . import data, model, tuning
 from .store import ROOT, Store
 
 CACHE = ROOT / "cache"
@@ -94,7 +100,9 @@ def save_state(state: dict, store: Store | None):
 
 
 def program_state(state: dict, program: str) -> dict:
-    return state["programs"].setdefault(program, {"version": 0, "arch": model.ARCH, "vocab": [], "eval": [], "replay": [], "history": []})
+    return state["programs"].setdefault(
+        program, {"version": 0, "arch": model.ARCH, "vocab": [], "eval": [], "replay": [], "history": [], "settings": tuning.stored(tuning.DEFAULT)}
+    )
 
 
 def fetch(store: Store, key: str) -> bool:
@@ -103,6 +111,10 @@ def fetch(store: Store, key: str) -> bool:
     if (folder / "meta.json").exists():
         return True
     folder.mkdir(parents=True, exist_ok=True)
+    # The detail square's video: only in recordings made since it was added.
+    detail = store.get(f"recordings/{key}/detail.h264")
+    if detail is not None:
+        (folder / "detail.h264").write_bytes(detail)
     for f in ("video.h264", "frames.jsonl", "meta.json"):  # meta last: its presence means complete
         body = store.get(f"recordings/{key}/{f}")
         if body is None:
@@ -110,6 +122,20 @@ def fetch(store: Store, key: str) -> bool:
             return False
         (folder / f).write_bytes(body)
     return True
+
+
+def move(prog: dict) -> dict:
+    """The program's mouse movement sizes (data.move_scale), or the standard ones."""
+    return prog.get("move") or data.move_scale([])
+
+
+def samples_for(prog: dict, recs: list, st: dict | None = None) -> model.Samples:
+    """Model inputs for a program's recordings, with its setting (`st`, else its own)."""
+    return model.Samples(recs, prog["vocab"], **(st or tuning.settings(prog)), edges=move(prog)["edges"])
+
+
+def new_policy(prog: dict, st: dict, pretrained: bool = True) -> model.Policy:
+    return model.Policy(len(prog["vocab"]), pretrained=pretrained, frames=st["frames"], move_bins=len(move(prog)["edges"]) + 1)
 
 
 def forget(store: Store, key: str, why: str):
@@ -156,21 +182,14 @@ def steps_for(frames: int, first: bool = False) -> int:
     return int(min(8000, max(3000 if first else 1000, frames * 4 / 32)))
 
 
-def frame_ms(recs: list) -> float:
-    """The usual time between frames in these recordings: Panoram plays at the same pace."""
-    gaps = []
-    for r in recs:
-        gaps.extend(np.diff(r.t)[~r.starts[1:]].tolist())
-    return float(np.clip(np.median(gaps), 33, 250)) if gaps else 100.0
-
-
-def publish(store: Store, program: str, prog: dict, net: model.Policy, metrics: dict, members: set, step_ms: float):
+def publish(store: Store, program: str, prog: dict, net: model.Policy, metrics: dict, members: set):
     prog["version"] += 1
     prog["arch"] = model.ARCH
     v = prog["version"]
+    st = tuning.settings(prog)
     folder = MODELS / program
     folder.mkdir(parents=True, exist_ok=True)
-    torch.save({"arch": model.ARCH, "vocab": prog["vocab"], "state": net.state_dict()}, folder / "current.pt")
+    torch.save({"arch": model.ARCH, "vocab": prog["vocab"], "settings": st, "move": move(prog), "state": net.state_dict()}, folder / "current.pt")
     store.put(f"trainer/models/{program}/current.pt", (folder / "current.pt").read_bytes())
     manifest = {
         "arch": model.ARCH,
@@ -179,19 +198,21 @@ def publish(store: Store, program: str, prog: dict, net: model.Policy, metrics: 
         "made": datetime.now(timezone.utc).isoformat(),
         "keys": prog["vocab"],
         "buttons": data.BUTTONS,
-        "move_edges": data.MOVE_EDGES.tolist(),
+        "move_edges": move(prog)["edges"],
+        "move_values": move(prog)["values"],
+        "detail": {"size": data.DETAIL, "share": data.DETAIL_SHARE},
         "move_per_ms": 50,
-        "frames": model.FRAMES,
+        "frames": st["frames"],
         "width": data.W,
         "height": data.H,
-        "step_ms": round(step_ms),
+        "step_ms": tuning.step_ms(st),
         "metrics": metrics,
     }
-    path = folder / f"v{v}.safetensors"
+    path = folder / f"v{v}.bin"
     model.export(net, path, manifest)
     body = path.read_bytes()
     lineage = dict(manifest, members=sorted(members))
-    store.put(f"models/{program}/v{v}/model.safetensors", body)
+    store.put(f"models/{program}/v{v}/model.bin", body)
     store.put(f"models/{program}/v{v}/manifest.json", json.dumps(lineage, indent=1).encode())
     store.put(f"skills/{program}/model.bin", body)
     store.put(f"skills/{program}/manifest.json", json.dumps(manifest, indent=1).encode())
@@ -210,14 +231,20 @@ def current_model(store: Store, program: str, prog: dict) -> model.Policy | None
     saved = torch.load(path, map_location="cpu")
     if saved.get("arch", 1) != model.ARCH:
         return None  # made by an older network: it's rebuilt instead
-    net = model.Policy(len(saved["vocab"]), pretrained=False)
+    frames = (saved.get("settings") or tuning.DEFAULT)["frames"]
+    bins = len((saved.get("move") or data.move_scale([]))["edges"]) + 1
+    net = model.Policy(len(saved["vocab"]), pretrained=False, frames=frames, move_bins=bins)
     net.load_state_dict(saved["state"])
     return net
 
 
 def outdated(prog: dict) -> bool:
-    """Its model was made by an older network and a rebuild hasn't been tried on this one yet."""
-    return prog["version"] > 0 and prog.get("arch", 1) != model.ARCH and prog.get("tried_arch") != model.ARCH
+    """Its model was made by an older network (which Panoram no longer runs), and a rebuild on this
+    one hasn't been tried, or was tried on much less data."""
+    if prog["version"] == 0 or prog.get("arch", 1) == model.ARCH:
+        return False
+    tried_s = prog.get("rebuild_s") if prog.get("tried_arch") == model.ARCH else None
+    return tried_s is None or kept_s(prog) >= tried_s * tuning.RETRY_GROWTH
 
 
 def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuild: bool = False):
@@ -234,36 +261,43 @@ def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuil
     if rebuild:
         # From scratch on everything kept for it: the reminders are the training data.
         prog["tried_arch"] = model.ARCH
+        prog["rebuild_s"] = round(sum(r.seconds for r in reminders), 1)
         new, reminders = new + reminders, []
         if not new:
             return
+    measured(program, prog, new + reminders + tests)
+    st = tuning.settings(prog)
+
+    def samples(recs):
+        return samples_for(prog, recs, st)
+
     old = None if rebuild else current_model(store, program, prog)
     first = old is None
     if first:
+        # A first model (or a rebuild) also sets the program's mouse movement sizes.
         prog["vocab"] = data.key_vocab(new + reminders)
-        old_net = model.Policy(len(prog["vocab"]))
+        prog["move"] = data.move_scale(new + reminders)
+        old_net = new_policy(prog, st)
     else:
         old_net = old
     vocab = prog["vocab"]
-    test_set = model.Samples(tests, vocab)
+    test_set = samples(tests)
     # How surprising each new recording is to the current model (worse = more to learn from it).
-    surprise = {r.key: (model.evaluate(old_net, model.Samples([r], vocab)) if not first else 0.0) for r in new}
+    surprise = {r.key: (model.evaluate(old_net, samples([r])) if not first else 0.0) for r in new}
     before = model.evaluate(old_net, test_set) if not first else float("inf")
     net = copy.deepcopy(old_net)
     # The last tenth of each new recording is held out: training keeps the weights that do best on it.
     parts = [data.split_tail(r, 0.1) for r in new]
-    new_samples = model.Samples([a for a, _ in parts], vocab)
-    check = model.Samples([b for _, b in parts], vocab)
-    model.train(net, new_samples, model.Samples(reminders, vocab) if reminders else None, steps_for(len(new_samples), first), check=check)
+    new_samples = samples([a for a, _ in parts])
+    check = samples([b for _, b in parts])
+    model.train(net, new_samples, samples(reminders) if reminders else None, steps_for(len(new_samples), first), check=check)
     after = model.evaluate(net, test_set)
     acc = model.key_accuracy(net, test_set)
     helped = after < before * (1 - BETTER_BY)
     if first:
-        # A first model only has to beat always pressing the most common keys; a rebuild also has
-        # to get them right at least as often as the model it replaces.
+        # A first model, or a rebuild on a new network, only has to beat always pressing the most
+        # common keys: Panoram can't run the model a rebuild replaces.
         helped = acc["exact"] > acc["exact_if_always_most_common"]
-        if rebuild and prog["history"]:
-            helped = helped and acc["exact"] >= max(h["keys_exact"] for h in prog["history"] if h.get("kept"))
     metrics = {
         "test_loss": round(after, 4),
         "previous_test_loss": None if first else round(before, 4),
@@ -275,7 +309,7 @@ def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuil
         "reminder_s": round(sum(r.seconds for r in reminders), 1),
         "test_s": round(sum(r.seconds for r in tests), 1),
     }
-    prog["history"].append(dict(metrics, at=datetime.now(timezone.utc).isoformat(), kept=helped, recordings=len(new), arch=model.ARCH))
+    prog["history"].append(dict(metrics, at=datetime.now(timezone.utc).isoformat(), kept=helped, recordings=len(new), arch=model.ARCH, settings=tuning.stored(st)))
     if not helped:
         log(f"{program}: {'the rebuilt model' if rebuild else f'{len(new)} new recording(s)'} didn't make the model better {metrics}")
         for r in new:
@@ -283,12 +317,12 @@ def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuil
                 forget(store, r.key, "didn't make the model better")
         return
     members = {k.split("/")[0] for k in new_keys + prog["eval"] + [r["key"] for r in prog["replay"]]}
-    publish(store, program, prog, net, metrics, members, frame_ms(new + reminders))
+    publish(store, program, prog, net, metrics, members)
     # The reminder set: the most surprising recordings, up to the budget. Old reminders are
     # scored again with the new model, so ones it now knows well make room.
     candidates = [{"key": r.key, "seconds": r.seconds, "surprise": surprise[r.key]} for r in new]
     for r in reminders:
-        candidates.append({"key": r.key, "seconds": r.seconds, "surprise": model.evaluate(net, model.Samples([r], vocab))})
+        candidates.append({"key": r.key, "seconds": r.seconds, "surprise": model.evaluate(net, samples([r]))})
     candidates.sort(key=lambda c: -c["surprise"])
     keep, used = [], 0.0
     for c in candidates:
@@ -303,8 +337,82 @@ def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuil
             store.delete(f"inbox/{r.key}.json")
 
 
-def cycle(store: Store, state: dict, force: bool = False) -> bool:
-    """One pass. Returns True if it trained."""
+def measured(program: str, prog: dict, recs: list):
+    """Measures how fast the program's players act, and says so when capturing faster may help."""
+    if not recs:
+        return
+    prog["timing"] = tuning.measure(recs)
+    prog.pop("faster_recording_may_help", None)
+    was = prog.get("faster_capture_may_help", False)
+    prog["faster_capture_may_help"] = tuning.faster_capture_may_help(prog)
+    if prog["faster_capture_may_help"] and not was:
+        log(f"{program}: players act faster than the model can, even at its fastest pace; faster capture or a faster model may help {prog['timing']}")
+
+
+def kept_s(prog: dict) -> float:
+    """Seconds of recordings kept to train on (the reminder set): what a trial trains on."""
+    return sum(r["seconds"] for r in prog["replay"])
+
+
+def trial_due(prog: dict) -> dict | None:
+    if not prog["eval"] or not prog["replay"] or prog.get("arch", 1) != model.ARCH:
+        return None
+    return tuning.next_trial(prog, kept_s(prog))
+
+
+def try_setting(store: Store, program: str, prog: dict, trial: dict):
+    """Trains a model with another setting from scratch on the recordings kept for the program, and
+    keeps it (publishing it) if it does better on the test recordings than the current model."""
+    for k in prog["eval"] + [r["key"] for r in prog["replay"]]:
+        fetch(store, k)
+    tests = loaded(prog["eval"])
+    reminders = loaded([r["key"] for r in prog["replay"]])
+    old = current_model(store, program, prog)
+    if old is None or not tests or not reminders:
+        return
+    measured(program, prog, reminders + tests)
+    vocab, current = prog["vocab"], tuning.settings(prog)
+    log(f"{program}: trying {tuning.key(trial)} against {tuning.key(current)} on {kept_s(prog) / 60:.1f} min")
+    before = model.evaluate(old, samples_for(prog, tests, current))
+    net = new_policy(prog, trial)
+    parts = [data.split_tail(r, 0.1) for r in reminders]
+    train_set = samples_for(prog, [a for a, _ in parts], trial)
+    check = samples_for(prog, [b for _, b in parts], trial)
+    model.train(net, train_set, None, steps_for(len(train_set), first=True), check=check)
+    test_set = samples_for(prog, tests, trial)
+    after = model.evaluate(net, test_set)
+    acc = model.key_accuracy(net, test_set)
+    helped = after < before * (1 - BETTER_BY)
+    now = datetime.now(timezone.utc).isoformat()
+    prog.setdefault("trials", {})[tuning.key(trial)] = {
+        "data_s": round(kept_s(prog), 1), "at": now, "test_loss": round(after, 4), "against": round(before, 4), "kept": helped,
+    }
+    metrics = {
+        "test_loss": round(after, 4),
+        "previous_test_loss": round(before, 4),
+        "keys_exact": round(acc["exact"], 3),
+        "keys_exact_if_always_most_common": round(acc["exact_if_always_most_common"], 3),
+        "key_precision": round(acc["precision"], 3),
+        "key_recall": round(acc["recall"], 3),
+        "trained_on_s": round(kept_s(prog), 1),
+        "reminder_s": 0,
+        "test_s": round(sum(r.seconds for r in tests), 1),
+    }
+    prog["history"].append(dict(metrics, at=now, kept=helped, recordings=0, arch=model.ARCH, settings=tuning.stored(trial), trial=True))
+    if not helped:
+        log(f"{program}: {tuning.key(trial)} didn't do better ({after:.4f} against {before:.4f}); keeping {tuning.key(current)}")
+        return
+    prog["settings"] = tuning.stored(trial)
+    log(f"{program}: {tuning.key(trial)} does better ({after:.4f} against {before:.4f}); switching to it")
+    members = {k.split("/")[0] for k in prog["eval"] + [r["key"] for r in prog["replay"]]}
+    publish(store, program, prog, net, metrics, members)
+    prog["faster_capture_may_help"] = tuning.faster_capture_may_help(prog)
+
+
+def cycle(store: Store, state: dict, force: bool = False, tune_s: float = 0) -> bool:
+    """One pass. Returns True if it trained. With `tune_s`, it may also spend up to about that many
+    seconds trying other settings (a trial that starts finishes)."""
+    started = time.time()
     present = reconcile(store, state)
     inbox = []
     for o in store.list("inbox/"):
@@ -359,13 +467,22 @@ def cycle(store: Store, state: dict, force: bool = False) -> bool:
             train_program(store, program, prog, [], rebuild=True)
             trained = True
             save_state(state, store)
+    for program, prog in state["programs"].items():
+        if time.time() - started >= tune_s:
+            break
+        trial = trial_due(prog)
+        if trial:
+            try_setting(store, program, prog, trial)
+            trained = True
+            save_state(state, store)
     save_state(state, store)
     return trained
 
 
-def ready(store: Store) -> list:
+def ready(store: Store, tune: bool = False) -> list:
     """A cheap check, without a graphics card: drops deleted recordings from the state, then says
-    which programs have enough new recordings waiting to be worth a training run."""
+    which programs have enough new recordings waiting to be worth a training run (and, with
+    `tune`, which have another setting due to be tried)."""
     state = load_state(store)
     before = json.dumps(state, sort_keys=True)
     present = reconcile(store, state)
@@ -386,6 +503,8 @@ def ready(store: Store) -> list:
         # A first model also sets a recording aside for testing, so it needs a little more.
         if seconds >= needed_s(prog) * (1.25 if first else 1) and program not in out:
             out.append(program)
+    if tune:
+        out += [p for p, prog in state["programs"].items() if p not in out and trial_due(prog)]
     return out
 
 
@@ -403,13 +522,13 @@ def data_seconds(key: str) -> float:
         return 0.0
 
 
-def run(force: bool = False, once: bool = False):
+def run(force: bool = False, once: bool = False, tune_s: float = 0):
     store = Store()
     state = load_state(store)
     log("trainer started" + (" (training now, without waiting for idle)" if force else ""))
     while True:
         try:
-            cycle(store, state, force)
+            cycle(store, state, force, tune_s)
         except Exception as e:  # keeps going: storage or the network can fail for a while
             log(f"cycle failed: {e!r}")
         if once:

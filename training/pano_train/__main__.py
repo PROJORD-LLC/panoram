@@ -34,8 +34,10 @@ def local(dirs: list):
         tests, train = rs[:1], rs[1:]
         vocab = data.key_vocab(train)
         print(f"  keys it learns: {', '.join(vocab[:16])}{' ...' if len(vocab) > 16 else ''}")
-        net = model.Policy(len(vocab))
-        test_set, train_set = model.Samples(tests, vocab), model.Samples(train, vocab)
+        scale = data.move_scale(train)
+        net = model.Policy(len(vocab), move_bins=len(scale["edges"]) + 1)
+        test_set = model.Samples(tests, vocab, edges=scale["edges"])
+        train_set = model.Samples(train, vocab, edges=scale["edges"])
         untrained = model.evaluate(net, test_set)
         steps = max(3000, loop.steps_for(len(train_set)))
         model.train(net, train_set, None, steps)

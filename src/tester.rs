@@ -25,13 +25,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod thin;
+
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 /// Bump when the tester terms change: testers who joined earlier are asked again.
-pub const TERMS_VERSION: u32 = 1;
+pub const TERMS_VERSION: u32 = 2;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/tester-terms";
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
+/// Video bitrate of a clip as sent, at about 20 frames a second (more when more frames are kept).
 const BITRATE: u32 = 160_000;
+/// The Training Program takes every new picture the screen shows, as often as the monitor
+/// refreshes, up to this many a second; when nothing changes, a frame at least every FLOOR, so
+/// what's pressed keeps being written down. Before a clip is sent, calm stretches are thinned to
+/// about 20 a second and busy ones keep every frame (thin.rs).
+pub const MAX_CAPTURE_FPS: u32 = 240;
+const FLOOR: Duration = Duration::from_millis(50);
+/// The detail square recorded with each frame: this many pixels a side, covering this share of
+/// the window's height (about full sharpness at 1080p), around the pointer, or the middle of the
+/// window when there's none. The trainer's data.DETAIL and DETAIL_SHARE.
+pub const DETAIL_SIZE: u32 = 128;
+pub const DETAIL_SHARE: f64 = 0.15;
+/// The squares' video bitrate, as sent at about 20 a second: they're under half the pixels.
+const DETAIL_BITRATE: u32 = 80_000;
 /// A clip ends after this long, so uploads come in small pieces.
 const CLIP_MAX: Duration = Duration::from_secs(10 * 60);
 /// Clips shorter than this (a quick glance at a window) are dropped.
@@ -353,7 +369,7 @@ fn scan() -> Vec<Pending> {
         let sent: Option<serde_json::Value> = std::fs::read_to_string(path.join("sent.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
         let bytes = match &sent {
             Some(s) => s["bytes"].as_u64().unwrap_or(0),
-            None => ["video.h264", "frames.jsonl", "meta.json"]
+            None => ["video.h264", "detail.h264", "frames.jsonl", "meta.json"]
                 .iter()
                 .filter_map(|f| std::fs::metadata(path.join(f)).ok())
                 .map(|m| m.len())
@@ -536,7 +552,11 @@ fn ascii_slug(s: &str) -> String {
 /// Returns why the service didn't keep it, if it didn't (it can't teach anything).
 fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16, String)> {
     let dir = folder().join(&p.id);
-    for file in ["video.h264", "frames.jsonl", "meta.json"] {
+    for file in ["video.h264", "detail.h264", "frames.jsonl", "meta.json"] {
+        // Clips recorded before detail squares have none.
+        if file == "detail.h264" && !dir.join(file).exists() {
+            continue;
+        }
         let data = std::fs::read(dir.join(file)).map_err(|e| (0, format!("{e}")))?;
         let res = agent(600)
             .put(format!("{SERVICE}/v1/upload/{}/{file}", p.id))
@@ -578,6 +598,17 @@ fn upload_loop() {
         for p in due {
             set_upload(Some(format!("sending {}", p.program)));
             let dir = folder().join(&p.id);
+            // Calm stretches are thinned to about 20 frames a second first.
+            match thin::thin(&dir, BITRATE, DETAIL_BITRATE) {
+                Ok(Some((before, after))) => {
+                    forget_pending();
+                    crate::logs::append("train", &format!("thinned {}: {before} frames to {after}", p.id));
+                }
+                Ok(None) => {}
+                // Sent as it is: more frames than needed, but nothing lost.
+                Err(e) => crate::logs::append("train", &format!("couldn't thin {}: {e:#}", p.id)),
+            }
+            let p = pending().into_iter().find(|q| q.id == p.id).unwrap_or(p);
             // Its picture is made before the video goes.
             let _ = thumbnail(&p.id);
             match upload(&p, &token) {
@@ -598,6 +629,7 @@ fn upload_loop() {
                         }
                         None => {
                             let _ = std::fs::remove_file(dir.join("video.h264"));
+                            let _ = std::fs::remove_file(dir.join("detail.h264"));
                             let _ = std::fs::remove_file(dir.join("frames.jsonl"));
                             let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
                             let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
@@ -671,14 +703,13 @@ fn private_title(title: &str) -> bool {
 mod imp {
     use super::*;
     use crate::recorder::{
-        app_name, change, client_rect, cursor_in, exe_path, take_inputs, title, touched, Clip, Grabber, RawInput, INPUTS_NOTE,
+        app_name, change, client_rect, cursor_in, exe_path, refresh_hz, take_inputs, title, touched, Clip, Grabber, RawInput, INPUTS_NOTE,
         INPUT_OWNER, MANUAL_WANTS,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-    const FPS: f64 = crate::recorder::FPS;
     /// No input for this long and nothing moving: frames are left out.
     const IDLE_AFTER: Duration = Duration::from_secs(5);
 
@@ -709,6 +740,68 @@ mod imp {
         /// Frames with keys or mouse in use, and frames whose picture changed.
         input_frames: u64,
         changing_frames: u64,
+        timing: Timing,
+        /// Most frames a second it's captured at: the monitor's refresh rate.
+        hz: u32,
+    }
+
+    /// Where a clip's time goes, per frame: checking the window, grabbing it and encoding it.
+    #[derive(Default)]
+    struct Timing {
+        frames: u64,
+        streamed: u64,
+        /// Frames that were a new picture (the rest repeat the last one: nothing new was shown).
+        new: u64,
+        check_ms: f64,
+        grab_ms: f64,
+        encode_ms: f64,
+        worst_ms: f64,
+        /// The same since the last line in the log.
+        since: Option<Instant>,
+        since_frames: u64,
+    }
+
+    impl Timing {
+        fn add(&mut self, check: f64, grab: f64, encode: f64, streamed: bool, new: bool) {
+            self.frames += 1;
+            self.new += new as u64;
+            self.since_frames += 1;
+            self.streamed += streamed as u64;
+            self.check_ms += check;
+            self.grab_ms += grab;
+            self.encode_ms += encode;
+            self.worst_ms = self.worst_ms.max(check + grab + encode);
+        }
+
+        fn avg(&self, total: f64) -> f64 {
+            (total / self.frames.max(1) as f64 * 10.0).round() / 10.0
+        }
+
+        fn json(&self) -> serde_json::Value {
+            serde_json::json!({
+                "check_ms": self.avg(self.check_ms),
+                "grab_ms": self.avg(self.grab_ms),
+                "encode_ms": self.avg(self.encode_ms),
+                "worst_ms": self.worst_ms.round(),
+                "streamed_share": share(self.streamed, self.frames),
+                "new_picture_share": share(self.new, self.frames),
+            })
+        }
+
+        /// Every ten seconds, a line in the log saying how fast frames come and where time goes.
+        fn report(&mut self, program: &str) {
+            let since = *self.since.get_or_insert_with(Instant::now);
+            let s = since.elapsed().as_secs_f64();
+            if s < 10.0 {
+                return;
+            }
+            crate::logs::append(
+                "train",
+                &format!("recording {program}: {:.1} frames a second; per frame {}", self.since_frames as f64 / s, self.json()),
+            );
+            self.since = Some(Instant::now());
+            self.since_frames = 0;
+        }
     }
 
     fn share(n: u64, of: u64) -> f64 {
@@ -794,8 +887,10 @@ mod imp {
                 "changing_share": share(o.changing_frames, frames),
             },
             "frames": frames,
-            "fps": FPS,
+            "fps": o.hz,
+            "timing": o.timing.json(),
             "video": { "file": "video.h264", "codec": "h264", "width": WIDTH, "height": HEIGHT },
+            "detail": { "file": "detail.h264", "codec": "h264", "size": DETAIL_SIZE, "share": DETAIL_SHARE },
             "captured_size": [o.capture_size.0, o.capture_size.1],
             "inputs": INPUTS_NOTE,
             "os": std::env::consts::OS,
@@ -910,12 +1005,15 @@ mod imp {
         }
         remove_unfinished();
         let mut watch = Watch::new();
-        let step = Duration::from_secs_f64(1.0 / FPS);
+        // While nothing is being recorded, the window in front is checked this often.
+        let looking = Duration::from_millis(25);
         let mut input: Option<(RawInput, std::sync::MutexGuard<'static, ()>)> = None;
         let mut open: Option<Open> = None;
-        let mut grab = Grabber::new();
+        let mut hz = 60;
+        let mut grab = Grabber::at(hz);
         let mut hotkey_was = false;
-        let mut next = Instant::now();
+        // When the last turn of the loop started, and how long ago that was (the time it stands for).
+        let mut last = Instant::now();
         let mut last_input = Instant::now();
         let mut last_kept: Vec<u8> = vec![];
 
@@ -939,7 +1037,7 @@ mod imp {
                 input = None;
                 set_live(None, Some(if active() { "your own recording is running" } else { "not a tester" }.to_string()));
                 std::thread::sleep(Duration::from_millis(300));
-                next = Instant::now();
+                last = Instant::now();
                 continue;
             }
             if input.is_none() {
@@ -957,14 +1055,18 @@ mod imp {
                 }
             }
 
-            let now = Instant::now();
-            if now < next {
-                std::thread::sleep(next - now);
+            // Recording: the next new picture, but no sooner than the monitor shows one and no
+            // later than FLOOR. Otherwise: a look at what's in front every `looking`.
+            let soonest = if open.is_some() { Duration::from_secs_f64(1.0 / hz as f64) } else { looking };
+            if last.elapsed() < soonest {
+                std::thread::sleep(soonest - last.elapsed());
             }
-            next += step;
-            if Instant::now() > next + step * 5 {
-                next = Instant::now() + step;
+            if open.is_some() {
+                // Without a stream (copied pictures) this returns at once: a copy every turn.
+                grab.wait(FLOOR.saturating_sub(last.elapsed()));
             }
+            let step = last.elapsed().min(FLOOR * 10);
+            last = Instant::now();
 
             // Ctrl+Alt+P pauses and resumes.
             let hotkey = down(VK_CONTROL) && down(VK_MENU) && down(b'P' as u16);
@@ -981,6 +1083,7 @@ mod imp {
                 // Pausing finishes the clip, so it shows up right away to look at or delete.
                 close(open.take());
             }
+            let t_check = Instant::now();
             let s = match if paused_now { Err("paused (Ctrl+Alt+P or say \"resume recording\")".to_string()) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
@@ -995,8 +1098,20 @@ mod imp {
             if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
                 close(open.take());
             }
+            let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
             let Some(rect) = client_rect(fg) else { continue };
-            let Some((rgb, size)) = grab.grab(rect, WIDTH, HEIGHT) else { continue };
+            if open.is_none() {
+                // As often as this window's monitor shows a new picture.
+                hz = refresh_hz(rect).min(MAX_CAPTURE_FPS);
+                grab.set_fps(hz);
+            }
+            let t_grab = Instant::now();
+            let pointer = cursor_in(rect);
+            let Some((rgb, (square, square_at), size)) = grab.grab_detail(rect, WIDTH, HEIGHT, pointer.unwrap_or([0.5, 0.5]), DETAIL_SHARE, DETAIL_SIZE)
+            else {
+                continue;
+            };
+            let grab_ms = t_grab.elapsed().as_secs_f64() * 1000.0;
             let active = touched(&inputs);
             if active {
                 last_input = Instant::now();
@@ -1013,7 +1128,12 @@ mod imp {
             if open.is_none() {
                 let started = chrono::Local::now();
                 let id = format!("{}-{}", started.format("%Y%m%d-%H%M%S"), ascii_slug(&s.program));
-                match Clip::create(&folder().join(&id), WIDTH, HEIGHT, BITRATE) {
+                // The bitrate grows with the frame rate (it's sent at about 20 a second), so
+                // thinning starts from pictures as good as it sends.
+                let dir = folder().join(&id);
+                let k = hz as f64 / 20.0;
+                let (video_bps, detail_bps) = ((BITRATE as f64 * k) as u32, (DETAIL_BITRATE as f64 * k) as u32);
+                match Clip::create_at(&dir, WIDTH, HEIGHT, video_bps, hz as f64).and_then(|c| c.with_detail(&dir, DETAIL_SIZE, detail_bps)) {
                     Ok(clip) => {
                         open = Some(Open {
                             id,
@@ -1029,6 +1149,8 @@ mod imp {
                             excluded_s: 0.0,
                             input_frames: 0,
                             changing_frames: 0,
+                            timing: Timing::default(),
+                            hz,
                         });
                     }
                     Err(e) => {
@@ -1040,12 +1162,15 @@ mod imp {
             }
             let Some(o) = open.as_mut() else { continue };
             o.capture_size = size;
-            if let Err(e) = o.clip.add(&rgb, &inputs, cursor_in(rect)) {
+            let t_encode = Instant::now();
+            if let Err(e) = o.clip.add_with(&rgb, Some((&square, square_at)), &inputs, pointer) {
                 crate::logs::append("train", &format!("recording failed: {e:#}"));
                 let _ = std::fs::remove_dir_all(folder().join(&o.id));
                 open = None;
                 continue;
             }
+            o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
+            o.timing.report(&o.program);
             o.input_frames += active as u64;
             o.changing_frames += moved as u64;
             last_kept = rgb;
@@ -1063,6 +1188,68 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records the primary monitor for a few seconds the way the Training Program does (a new
+    /// picture when the screen shows one, at most its refresh rate, at least every FLOOR) and
+    /// prints the frame rate it got, then what a frame costs when taken as fast as possible.
+    /// `cargo test --release capture_follows_the_screen -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn capture_follows_the_screen() {
+        use crate::recorder::{refresh_hz, Clip, Grabber};
+        let m = xcap::Monitor::from_point(0, 0).unwrap();
+        let rect = (m.x().unwrap(), m.y().unwrap(), m.width().unwrap(), m.height().unwrap());
+        let hz = refresh_hz(rect).min(MAX_CAPTURE_FPS);
+        let dir = std::env::temp_dir().join(format!("panoram-capture-test-{}", std::process::id()));
+        let mut clip = Clip::create_at(&dir, WIDTH, HEIGHT, BITRATE * hz / 20, hz as f64).unwrap().with_detail(&dir, DETAIL_SIZE, DETAIL_BITRATE * hz / 20).unwrap();
+        let mut g = Grabber::at(hz);
+        let inputs = Default::default();
+        let mut run = |seconds: f64, paced: bool| {
+            let (started, mut last) = (Instant::now(), Instant::now());
+            let (mut frames, mut new, mut work) = (0u32, 0u32, 0.0f64);
+            while started.elapsed().as_secs_f64() < seconds {
+                if paced {
+                    let soonest = Duration::from_secs_f64(1.0 / hz as f64);
+                    if last.elapsed() < soonest {
+                        std::thread::sleep(soonest - last.elapsed());
+                    }
+                    g.wait(FLOOR.saturating_sub(last.elapsed()));
+                }
+                last = Instant::now();
+                let Some((rgb, (sq, at), _)) = g.grab_detail(rect, WIDTH, HEIGHT, [0.5, 0.5], DETAIL_SHARE, DETAIL_SIZE) else { continue };
+                clip.add_with(&rgb, Some((&sq, at)), &inputs, None).unwrap();
+                work += last.elapsed().as_secs_f64() * 1000.0;
+                frames += 1;
+                new += g.fresh() as u32;
+            }
+            (frames as f64 / seconds, new as f64 / frames.max(1) as f64, work / frames.max(1) as f64)
+        };
+        let _ = run(1.0, true); // the stream starts
+        let (fps, new, ms) = run(4.0, true);
+        drop(run);
+        // What a frame costs when every one is a new picture (a moving game): shrinking it,
+        // cutting its square and encoding both, on full-screen pictures that all differ.
+        let pictures: Vec<image::RgbaImage> = (0..8u32)
+            .map(|k| image::RgbaImage::from_fn(rect.2, rect.3, |x, y| image::Rgba([((x + k * 37) % 256) as u8, ((y * 3 + k * 11) % 256) as u8, ((x ^ y) % 256) as u8, 255])))
+            .collect();
+        let t = Instant::now();
+        let n = 240;
+        for i in 0..n {
+            let img = &pictures[i % pictures.len()];
+            let rgb = crate::recorder::shrink(img, WIDTH, HEIGHT);
+            let (sq, at) = crate::recorder::square(img, [0.3 + (i % 7) as f64 * 0.05, 0.5], DETAIL_SHARE, DETAIL_SIZE);
+            clip.add_with(&rgb, Some((&sq, at)), &inputs, None).unwrap();
+        }
+        let fast_ms = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        let fast = 1000.0 / fast_ms;
+        println!("monitor {}x{} at {hz} Hz, streamed: {}", rect.2, rect.3, g.streaming());
+        println!("as a recording: {fps:.1} frames a second, {:.0}% new pictures, {ms:.1} ms of work a frame", new * 100.0);
+        println!("as fast as possible: {fast:.1} frames a second, {fast_ms:.1} ms a frame");
+        drop(clip);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(fps > 0.0);
+    }
 
     #[test]
     fn names_are_safe() {

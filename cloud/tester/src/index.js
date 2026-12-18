@@ -4,7 +4,7 @@
 //
 //   POST   /v1/join                      join -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
-//   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, frames.jsonl, then meta.json)
+//   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, detail.h264 if any, frames.jsonl, then meta.json)
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates)
@@ -28,11 +28,11 @@ const BLOCKED = new Set([
   "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU",
   "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH", "T1", "XX",
 ]);
-const FILES = new Set(["video.h264", "frames.jsonl", "meta.json"]);
+const FILES = new Set(["video.h264", "detail.h264", "frames.jsonl", "meta.json"]);
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
-const TERMS_VERSION = 1;
+const TERMS_VERSION = 2;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
