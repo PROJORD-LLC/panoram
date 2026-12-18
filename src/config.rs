@@ -97,7 +97,7 @@ pub struct Config {
 
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
 /// asks to accept again before it can be enabled.
-pub const TERMS_VERSION: u32 = 1;
+pub const TERMS_VERSION: u32 = 2;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/terms";
 pub const PRIVACY_URL: &str = "https://www.projord.com/privacy";
 
