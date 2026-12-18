@@ -4036,6 +4036,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "overlay-hook"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4055,7 +4062,7 @@ dependencies = [
 
 [[package]]
 name = "panoram"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ab_glyph",
  "anyhow",

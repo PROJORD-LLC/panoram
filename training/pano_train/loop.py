@@ -348,7 +348,9 @@ def cycle(store: Store, state: dict, force: bool = False) -> bool:
             log(f"{program}: {new_s / 60:.0f} min ready to train; waiting until nobody's at the computer")
             continue
         log(f"{program}: training on {len(waiting)} recording(s), {new_s / 60:.1f} min")
-        train_program(store, program, prog, [e["key"] for e in waiting], rebuild=outdated(prog))
+        # A model from an older network is rebuilt on everything kept plus the new recordings.
+        rebuild = prog["version"] > 0 and prog.get("arch", 1) != model.ARCH
+        train_program(store, program, prog, [e["key"] for e in waiting], rebuild=rebuild)
         trained = True
         save_state(state, store)
     for program, prog in state["programs"].items():

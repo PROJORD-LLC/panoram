@@ -14,6 +14,7 @@ mod engine;
 mod eyes;
 mod hands;
 mod hotkey;
+mod ingame;
 mod knowledge;
 mod llm;
 mod lessons;
@@ -227,6 +228,14 @@ fn main() -> eframe::Result {
             }
             println!("ordinary copy: {}", stats(&recorder::shrink(&img, 256, 144)));
         }
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--ingame-check") {
+        let a: Vec<String> = std::env::args().collect();
+        let pid: u32 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let secs: f64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(6.0);
+        println!("{}", ingame::check(pid, secs));
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("--skill-check") {

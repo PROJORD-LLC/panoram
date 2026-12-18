@@ -61,7 +61,8 @@ pub fn scale_for(w: u32, h: u32) -> f64 {
 }
 
 pub fn capture() -> Result<Shot> {
-    let full = capture_full()?;
+    // The bubble drawn inside a full-screen game is hidden first: the AI never sees it.
+    let full = crate::ingame::hidden(capture_full)?;
     let scale = scale_for(full.width(), full.height());
     let width = ((full.width() as f64) * scale).round().max(1.0) as u32;
     let height = ((full.height() as f64) * scale).round().max(1.0) as u32;
