@@ -331,6 +331,8 @@ struct App {
     /// Bottom of the front popup on the last frame (0: none open), and the card's width: the
     /// window makes room for the popup, which is as wide as the card.
     popup_bottom: f32,
+    /// The window size the content needs, before easing toward it (set each frame).
+    window_target: egui::Vec2,
     card_w: f32,
 }
 
@@ -338,6 +340,8 @@ struct App {
 #[derive(Clone, PartialEq)]
 enum Pop {
     Settings,
+    /// Advanced settings, opened from settings: the models.
+    Advanced,
     /// The Training Program: joining it, and what it's recording and sending.
     Training,
     /// One recording waiting to upload, by its id.
@@ -398,6 +402,7 @@ impl App {
                 .split(',')
                 .filter_map(|p| match p.trim() {
                     "settings" => Some(Pop::Settings),
+                    "advanced" => Some(Pop::Advanced),
                     "training" => Some(Pop::Training),
                     "leave" => Some(Pop::Leave),
                     "delete" => Some(Pop::DeleteData),
@@ -406,6 +411,7 @@ impl App {
                 })
                 .collect(),
             popup_bottom: 0.0,
+            window_target: egui::Vec2::ZERO,
             card_w: 0.0,
             tester_msg: Default::default(),
         }
@@ -477,7 +483,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Joining means you agree to the").small().color(pal.muted));
-                ui.hyperlink_to(egui::RichText::new("program terms").small(), tester::TERMS_URL);
+                link_to(ui, egui::RichText::new("program terms").small(), tester::TERMS_URL);
             });
             if let Some((_, m)) = &msg {
                 note(ui, m, pal.muted);
@@ -489,7 +495,7 @@ impl App {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         if !tester::terms_current() {
             note(ui, "The program terms changed. Nothing is recorded until you accept them.", pal.danger);
-            ui.hyperlink_to(egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
+            link_to(ui, egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
             if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() {
                 tester::accept_terms();
             }
@@ -671,7 +677,7 @@ impl App {
             });
             close = true;
         }
-        if ui.link(egui::RichText::new(format!("Never record {} again", p.program)).small()).clicked() {
+        if link(ui, egui::RichText::new(format!("Never record {} again", p.program)).small()).clicked() {
             tester::block(&p.program);
             close = true;
         }
@@ -695,6 +701,7 @@ impl App {
     fn show_popups(&mut self, ctx: &egui::Context, pal: &theme::Palette) {
         let Some(front) = self.popups.last().cloned() else {
             self.popup_bottom = 0.0;
+            popup::reset(ctx);
             return;
         };
         let behind = self.popups.len() - 1;
@@ -703,6 +710,10 @@ impl App {
         let (close, rect) = match &front {
             Pop::Settings => {
                 let s = popup::show(ctx, "settings", "Settings", top, w, TITLE_H, behind, pal, |ui| self.settings_menu(ui, pal));
+                (s.close, s.rect)
+            }
+            Pop::Advanced => {
+                let s = popup::show(ctx, "advanced", "Advanced settings", top, w, TITLE_H, behind, pal, |ui| self.model_settings(ui, pal));
                 (s.close, s.rect)
             }
             Pop::Training => {
@@ -814,6 +825,11 @@ impl App {
         ui.label(egui::RichText::new("Helps us find where commands fail.").small().color(pal.muted));
         ui.add_space(4.0);
         ui.separator();
+        // Opens on top of settings. A plain row: only the Training Program gets a card.
+        if popup::plain_row(ui, "Advanced settings", pal).clicked() {
+            self.popups.push(Pop::Advanced);
+        }
+        ui.separator();
         ui.add_space(4.0);
         // Something went wrong: send this session's log, once, on purpose. And what Panoram learned
         // about the user's apps: plain files, one per app.
@@ -858,14 +874,57 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
-            ui.hyperlink_to(egui::RichText::new("Privacy").small(), config::PRIVACY_URL);
-            ui.hyperlink_to(egui::RichText::new("Terms").small(), config::TERMS_URL);
-            if ui.link(egui::RichText::new("Delete my data").small()).clicked() {
+            link_to(ui, egui::RichText::new("Privacy").small(), config::PRIVACY_URL);
+            link_to(ui, egui::RichText::new("Terms").small(), config::TERMS_URL);
+            if link(ui, egui::RichText::new("Delete my data").small()).clicked() {
                 self.popups.push(Pop::DeleteData);
             }
         });
         if let Some(m) = self.forget_msg.lock().ok().and_then(|m| m.clone()) {
             ui.label(egui::RichText::new(m).small().color(pal.muted));
+        }
+    }
+
+    /// The Advanced popup: which models the chosen AI service uses. Read when Panoram is
+    /// enabled, so they're locked while it runs.
+    fn model_settings(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
+        let p = self.cfg.provider;
+        let running = self.engine.is_some();
+        ui.label(egui::RichText::new(format!("Models for {}", p.label())).color(pal.text));
+        let key = self.cfg.keys.get(&p).cloned().unwrap_or_default();
+        let list = self.models.get(p, &key, ui.ctx());
+        let mut changed = false;
+        ui.add_enabled_ui(!running, |ui| {
+            let auto = "Auto (recommended)";
+            // A fixed label column, so both dropdowns line up and reach the right edge.
+            const LABEL_W: f32 = 56.0;
+            for (label, id, which) in [("Action", "action_model", 0), ("Router", "router_model", 1)] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.allocate_ui_with_layout(egui::vec2(LABEL_W, BUTTON_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_size(egui::vec2(LABEL_W, BUTTON_H));
+                        ui.label(egui::RichText::new(label).color(pal.muted));
+                    });
+                    let width = ui.available_width();
+                    let models = if which == 0 { &mut self.cfg.agent_models } else { &mut self.cfg.router_models };
+                    changed |= model_picker(ui, id, models.entry(p).or_default(), auto, &list, width);
+                });
+            }
+        });
+        if changed {
+            self.cfg.save();
+        }
+        let note = if running {
+            Some("Disable Panoram to change models.")
+        } else {
+            match list {
+                None => Some("Paste your API key to see every model it can use."),
+                Some(models::List::Failed) => Some("Couldn't load the model list. Check your key and connection."),
+                _ => None,
+            }
+        };
+        if let Some(note) = note {
+            ui.label(egui::RichText::new(note).small().color(pal.muted));
         }
     }
 
@@ -1006,38 +1065,13 @@ impl eframe::App for App {
         let page = egui::Frame::new()
             .fill(page_fill)
             .inner_margin(egui::Margin::same(PAGE_MARGIN as i8));
-        // The chat, on the right; the window widens to make room for it.
         let chat_open = chat::is_open();
-        if chat_open {
-            egui::Panel::right("chat")
-                .exact_size(chat::WIDTH)
-                .resizable(false)
-                .show_separator_line(false)
-                // Page background around a rounded card, like the settings card on the left.
-                .frame(
-                    egui::Frame::new()
-                        .fill(page_fill)
-                        .inner_margin(egui::Margin {
-                            left: 0,
-                            right: PAGE_MARGIN as i8,
-                            top: PAGE_MARGIN as i8,
-                            bottom: PAGE_MARGIN as i8,
-                        }),
-                )
-                .show(ui, |ui| {
-                    let chat_card = egui::Frame::new()
-                        .fill(card_fill)
-                        .stroke(card_edge)
-                        .corner_radius(egui::CornerRadius::same(backdrop::CARD_RADIUS))
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.set_min_size(ui.available_size());
-                            chat::panel(ui, &self.ui, &pal);
-                        });
-                    glass.push(chat_card.response.rect);
-                });
-        }
-        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+        let central = egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            // The panel spans the whole window, the chat's part too: keep everything to the card's
+            // width (its content plus the 18-point margins), clear of the chat.
+            if self.content_w > 0.0 {
+                ui.set_max_width(self.content_w + 36.0);
+            }
             match &update {
                 updater::State::Installing(v) => {
                     ui.label(egui::RichText::new(format!("Updating to {v}…")).small().color(pal.muted));
@@ -1068,14 +1102,11 @@ impl eframe::App for App {
                         let grid = egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
                             ui.label(egui::RichText::new("AI service").color(pal.muted));
                             let before = self.cfg.provider;
-                            egui::ComboBox::from_id_salt("provider")
-                                .selected_text(self.cfg.provider.label())
-                                .width(FIELD_W)
-                                .show_ui(ui, |ui| {
-                                    for p in Provider::ALL {
-                                        ui.selectable_value(&mut self.cfg.provider, p, p.label());
-                                    }
-                                });
+                            dropdown(ui, "provider", self.cfg.provider.label(), FIELD_W, |ui| {
+                                for p in Provider::ALL {
+                                    ui.selectable_value(&mut self.cfg.provider, p, p.label());
+                                }
+                            });
                             if before != self.cfg.provider {
                                 self.cfg.save();
                             }
@@ -1105,37 +1136,6 @@ impl eframe::App for App {
                                     .desired_width(ui.available_width() - 40.0),
                             );
                         });
-
-                        egui::CollapsingHeader::new(egui::RichText::new("Advanced: models").color(pal.muted))
-                            .show(ui, |ui| {
-                                let p = self.cfg.provider;
-                                let key = self.cfg.keys.get(&p).cloned().unwrap_or_default();
-                                let list = self.models.get(p, &key, ui.ctx());
-                                let mut changed = false;
-                                egui::Grid::new("models").num_columns(2).show(ui, |ui| {
-                                    ui.label("Action model");
-                                    let m = self.cfg.agent_models.entry(p).or_default();
-                                    let auto = "Auto (recommended)".to_string();
-                                    changed |= model_picker(ui, "action_model", m, &auto, &list);
-                                    ui.end_row();
-                                    ui.label("Router model");
-                                    let m = self.cfg.router_models.entry(p).or_default();
-                                    let auto = "Auto (recommended)".to_string();
-                                    changed |= model_picker(ui, "router_model", m, &auto, &list);
-                                    ui.end_row();
-                                });
-                                if changed {
-                                    self.cfg.save();
-                                }
-                                let note = match list {
-                                    None => Some("Paste your API key to see every model it can use."),
-                                    Some(models::List::Failed) => Some("Couldn't load the model list. Check your key and connection."),
-                                    _ => None,
-                                };
-                                if let Some(note) = note {
-                                    ui.label(egui::RichText::new(note).small().color(pal.muted));
-                                }
-                            });
                     });
 
                     ui.add_space(6.0);
@@ -1149,9 +1149,9 @@ impl eframe::App for App {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             let words = |s: &str| egui::RichText::new(s).color(pal.muted);
                             ui.label(words("To use Panoram, accept the "));
-                            ui.hyperlink_to("Terms of Use", config::TERMS_URL);
+                            link_to(ui, "Terms of Use", config::TERMS_URL);
                             ui.label(words(" and "));
-                            ui.hyperlink_to("Privacy Policy", config::PRIVACY_URL);
+                            link_to(ui, "Privacy Policy", config::PRIVACY_URL);
                             ui.label(words("."));
                         });
                         ui.add_space(6.0);
@@ -1257,6 +1257,31 @@ impl eframe::App for App {
             content_bottom = card.response.rect.bottom();
         });
 
+        // The chat, right of the card, at its full size even while the window is still widening
+        // to fit it: the window's edge uncovers it instead of it sliding in over the card. Once
+        // closed, it stays until the window has narrowed past it, so the edge covers it again.
+        let narrowing = popup::eased(ui.ctx(), egui::Id::unique("panoram-window-w")).is_some_and(|w| w > self.window_target.x + 1.0);
+        if (chat_open || narrowing) && content_right > 0.0 {
+            let top = central.response.rect.top() + PAGE_MARGIN;
+            // The window's height as shown, so the chat keeps its height while the window shrinks.
+            let shown_h = popup::eased(ui.ctx(), egui::Id::unique("panoram-window-h")).unwrap_or(0.0);
+            let bottom = self.window_target.y.max(shown_h).max(chat::MIN_HEIGHT) - PAGE_MARGIN;
+            let left = content_right + PAGE_MARGIN;
+            let rect = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + chat::WIDTH - PAGE_MARGIN, bottom));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                let chat_card = egui::Frame::new()
+                    .fill(card_fill)
+                    .stroke(card_edge)
+                    .corner_radius(egui::CornerRadius::same(backdrop::CARD_RADIUS))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        chat::panel(ui, &self.ui, &pal);
+                    });
+                glass.push(chat_card.response.rect);
+            });
+        }
+
         self.glass = glass;
         self.show_popups(ui.ctx(), &pal);
         // An open popup can need more room than the card.
@@ -1274,7 +1299,13 @@ impl eframe::App for App {
                 (content_right + PAGE_MARGIN + chat_w).ceil(),
                 (content_bottom + PAGE_MARGIN).max(min_h).ceil(),
             );
+            self.window_target = want;
+            // Eased, so opening or closing a popup or the chat resizes the window smoothly.
             let ctx = ui.ctx();
+            let want = egui::vec2(
+                popup::ease(ctx, egui::Id::unique("panoram-window-w"), want.x).ceil(),
+                popup::ease(ctx, egui::Id::unique("panoram-window-h"), want.y).ceil(),
+            );
             let have = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
             if have.is_none_or(|h| (h - want).abs().max_elem() > 0.5) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
@@ -1298,12 +1329,33 @@ impl eframe::App for App {
     }
 }
 
+/// A dropdown, the same size and shape as the API key field: a pill [`BUTTON_H`] tall, 15-point
+/// text, 20 points in from each side. Every dropdown in Panoram goes through this so they all
+/// match the inputs. The menu that opens keeps the normal style.
+fn dropdown<R>(ui: &mut egui::Ui, id: &str, selected: &str, width: f32, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>> {
+    ui.scope(|ui| {
+        let r = egui::CornerRadius::same((BUTTON_H / 2.0) as u8);
+        let w = &mut ui.visuals_mut().widgets;
+        for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open, &mut w.noninteractive] {
+            v.corner_radius = r;
+        }
+        let s = ui.spacing_mut();
+        s.interact_size.y = BUTTON_H;
+        s.button_padding.x = 20.0;
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(egui::RichText::new(selected).size(15.0))
+            .width(width)
+            .show_ui(ui, contents)
+    })
+    .inner
+}
+
 /// A dropdown of the service's models. An empty `model` means Auto, listed first as `auto`.
 /// A model saved earlier that the list no longer has stays selectable. Returns true if changed.
-fn model_picker(ui: &mut egui::Ui, id: &str, model: &mut String, auto: &str, list: &Option<models::List>) -> bool {
+fn model_picker(ui: &mut egui::Ui, id: &str, model: &mut String, auto: &str, list: &Option<models::List>, width: f32) -> bool {
     let before = model.clone();
     let shown = if model.is_empty() { auto.to_string() } else { model.clone() };
-    egui::ComboBox::from_id_salt(id).selected_text(shown).width(FIELD_W - 90.0).show_ui(ui, |ui| {
+    dropdown(ui, id, &shown, width, |ui| {
         ui.selectable_value(model, String::new(), auto);
         if !before.is_empty() && !matches!(list, Some(models::List::Ready(l)) if l.contains(&before)) {
             ui.selectable_value(model, before.clone(), before.clone());
@@ -1442,6 +1494,54 @@ fn gear_button(ui: &mut egui::Ui, ink: egui::Color32, hover: egui::Color32) -> e
         }
         p.circle_stroke(c, 6.2, egui::Stroke::new(2.6, ink));
         p.circle_filled(c, 2.0, ink);
+    }
+    resp
+}
+
+/// Clickable link text, like `ui.link`, underlined on hover or focus. egui puts its underline
+/// under the lowest painted letter, so a link with a descender ("Privacy Policy") gets a gap
+/// that one without ("Terms of Use") doesn't. This one sits a fixed distance below the
+/// baseline, snapped to whole pixels, whatever the letters.
+fn link(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let label = egui::Label::new(text).sense(egui::Sense::click()).selectable(false);
+    let (pos, galley, resp) = label.layout_in_ui(ui);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), galley.text()));
+    if ui.is_rect_visible(resp.rect) {
+        let color = ui.visuals().hyperlink_color;
+        let underline = resp.hovered() || resp.has_focus();
+        let painter = ui.painter();
+        // The text lands on whole pixels (see epaint's tessellate_text); the line follows it.
+        let ppp = ui.ctx().pixels_per_point();
+        let origin = (pos * ppp).round() / ppp;
+        painter.add(egui::epaint::TextShape::new(origin, galley.clone(), color));
+        if underline {
+            let px = ppp.round().max(1.0); // line width, in whole physical pixels
+            for row in &galley.rows {
+                let Some(g) = row.row.glyphs.first() else { continue };
+                let baseline = origin.y + row.pos.y + g.pos.y;
+                // ~1/10 of the font size under the baseline, where a browser would put it.
+                let mut y = ((baseline + g.font_height * 0.1) * ppp).round();
+                if px as i32 % 2 == 1 {
+                    y += 0.5; // an odd-width line is centred on a pixel's middle
+                }
+                let y = y / ppp;
+                // From the first letter to the end of the last, not the row's full width: in wrapped
+                // text a row starts with blank space that puts the link after the words before it.
+                let Some(last) = row.row.glyphs.last() else { continue };
+                let x0 = origin.x + row.pos.x + g.pos.x;
+                let x1 = origin.x + row.pos.x + last.pos.x + last.advance_width;
+                painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], egui::Stroke::new(px / ppp, color));
+            }
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A [`link`] that opens `url` in the browser.
+fn link_to(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, url: &str) -> egui::Response {
+    let resp = link(ui, text);
+    if resp.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     resp
 }

@@ -16,7 +16,8 @@ struct U {
     light: f32,
     // 1 when the frame is sRGB (expects linear color), 0 when it takes gamma-space color.
     linear_out: f32,
-    p1: f32,
+    // The light's scale: one unit of the field, in light texture pixels (see fs_light).
+    unit: f32,
     p2: f32,
     p3: f32,
     page: vec4<f32>,
@@ -155,10 +156,12 @@ fn field(p: vec2<f32>, d: f32, t: f32) -> f32 {
 
 @fragment
 fn fs_light(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    // Height-normalised, origin at the centre, y up (as gl_FragCoord).
-    let frag = vec2(pos.x, u.res.y - pos.y);
+    // A fixed scale pinned to the window's top-left corner, y up: resizing the window shows more
+    // or less of the same light instead of stretching and shifting all of it (which showed as
+    // seams while the window eased to a new size). Centred on a typical Panoram window.
+    let frag = vec2(pos.x, -pos.y);
     let t = u.time;
-    let p = glass((frag - 0.5 * u.res) / u.res.y, t);
+    let p = glass((frag - vec2(0.75, -0.5) * u.unit) / u.unit, t);
 
     var col = vec3(0.0);
     var norm = vec3(0.0);

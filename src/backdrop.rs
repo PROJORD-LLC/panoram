@@ -153,6 +153,8 @@ struct Paint {
     origin: [f32; 2],
     full: [f32; 2],
     light: bool,
+    /// The light's scale, in physical pixels: the same whatever the window's size.
+    unit: f32,
     page: egui::Color32,
     /// Frosted-glass cards (frame pixels) and their tint and corner radius.
     glass: Vec<[f32; 4]>,
@@ -212,7 +214,7 @@ impl CallbackTrait for Paint {
             time(),
             if self.light { 1.0 } else { 0.0 },
             if gpu.linear_out { 1.0 } else { 0.0 },
-            0.0,
+            self.unit * RES,
             0.0,
             0.0,
             page[0],
@@ -287,6 +289,8 @@ pub fn paint(ui: &egui::Ui, rect: egui::Rect, glass: &[egui::Rect], card: egui::
         origin: [rect.min.x * ppp, rect.min.y * ppp],
         full: [rect.width() * ppp, rect.height() * ppp],
         light: !dark,
+        // About the height of Panoram's window, as the light was tuned for.
+        unit: 520.0 * ppp,
         page: ui.visuals().panel_fill,
         glass: glass.iter().take(2).map(|r| [r.min.x * ppp, r.min.y * ppp, r.max.x * ppp, r.max.y * ppp]).collect(),
         tint: tint(card, dark),
