@@ -24,7 +24,7 @@ pub const MAX_BODY_H: f32 = 520.0;
 pub struct Shown<T> {
     /// The close button, a click on the backdrop, or Escape.
     pub close: bool,
-    /// Where the card was drawn, so the window can make room for it.
+    /// Where the card ends up once its height has eased, so the window can make room for it.
     pub rect: egui::Rect,
     pub inner: T,
 }
@@ -43,21 +43,33 @@ pub fn show<T>(
     pal: &Palette,
     body: impl FnOnce(&mut egui::Ui) -> T,
 ) -> Shown<T> {
-    let id = egui::Id::unique(("panoram-popup", id));
-    let modal = egui::Modal::new(id)
+    // One modal for every popup: stacking or closing one keeps the same backdrop, instead of
+    // egui fading a new popup's backdrop in from nothing. Each popup keeps its own scroll.
+    let modal_id = modal_id();
+    let scroll_id = egui::Id::unique(("panoram-popup-scroll", id));
+    let modal = egui::Modal::new(modal_id)
         .backdrop_color(egui::Color32::from_black_alpha(120))
         .frame(egui::Frame::NONE)
-        .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top)).constrain(false))
+        .area(egui::Modal::default_area(modal_id).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top)).constrain(false))
         .show(ctx, |ui| {
             ui.set_width(width);
             // Drawn under the content, once its size is known.
             let peeks: Vec<egui::layers::ShapeIdx> = (0..behind.min(MAX_PEEK)).map(|_| ui.painter().add(egui::Shape::Noop)).collect();
             let fill = ui.painter().add(egui::Shape::Noop);
+            // The card's height as shown: easing toward its content's height (see `ease`).
+            let shown_h = eased(ctx, modal_id);
             let mut close = false;
             let framed = egui::Frame::NONE
                 .inner_margin(egui::Margin { left: 18, right: 12, top: 12, bottom: 18 })
                 .show(ui, |ui| {
                     ui.set_width(width - 30.0);
+                    // Content below the card's current (animating) height stays hidden.
+                    if let Some(h) = shown_h {
+                        let top = ui.max_rect().top() - 12.0;
+                        let mut clip = ui.clip_rect();
+                        clip.max.y = clip.max.y.min(top + h - 18.0); // inside the bottom margin
+                        ui.set_clip_rect(clip);
+                    }
                     // The header: the title on the left, the close button on the right.
                     ui.horizontal(|ui| {
                         ui.set_min_height(36.0);
@@ -70,6 +82,7 @@ pub fn show<T>(
                     });
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical()
+                        .id_salt(scroll_id)
                         .max_height(MAX_BODY_H)
                         // Its own height, not what the window has left: the window grows to fit.
                         .min_scrolled_height(MAX_BODY_H)
@@ -81,7 +94,9 @@ pub fn show<T>(
                         })
                         .inner
                 });
-            let rect = framed.response.rect;
+            let full = framed.response.rect;
+            let h = ease(ctx, modal_id, full.height());
+            let rect = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), h));
             let p = ui.painter();
             p.set(fill, egui::epaint::RectShape::filled(rect, RADIUS, pal.card));
             // The farthest back first, so nearer cards cover it.
@@ -95,7 +110,8 @@ pub fn show<T>(
                 let shade = pal.field.gamma_multiply(1.0 - 0.35 * (depth - 1.0));
                 p.set(idx, egui::epaint::RectShape::filled(card, RADIUS, shade));
             }
-            (close, framed.inner, rect)
+            // The full size, not the eased one: the window eases toward it itself, in step.
+            (close, framed.inner, full)
         });
     // A click on the backdrop closes the popup, except on the title bar, which still drags the window.
     let back = &modal.backdrop_response;
@@ -133,6 +149,28 @@ pub fn close_button(ui: &mut egui::Ui, pal: &Palette) -> egui::Response {
 }
 
 /// A row that opens another popup: a title, a line under it, and a chevron on the right.
+/// A quiet full-width row that opens another popup: its title and a chevron, with no card behind
+/// it until hovered. For settings that shouldn't compete with a [`nav_row`] card.
+pub fn plain_row(ui: &mut egui::Ui, title: &str, pal: &Palette) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if resp.hovered() || resp.is_pointer_button_down_on() {
+            p.rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 10.0, pal.field);
+        }
+        let g = p.layout_no_wrap(title.into(), egui::FontId::proportional(14.5), pal.text);
+        let y = rect.center().y - g.size().y / 2.0;
+        p.galley(egui::pos2(rect.left(), y), g, pal.text);
+        let c = egui::pos2(rect.right() - 4.0, rect.center().y);
+        let s = egui::Stroke::new(1.8, pal.muted);
+        p.line_segment([c + egui::vec2(-3.0, -5.0), c + egui::vec2(2.0, 0.0)], s);
+        p.line_segment([c + egui::vec2(2.0, 0.0), c + egui::vec2(-3.0, 5.0)], s);
+    }
+    resp
+}
+
 pub fn nav_row(ui: &mut egui::Ui, title: &str, line: &str, accent: Option<egui::Color32>, pal: &Palette) -> egui::Response {
     let w = ui.available_width();
     let title_g = ui.painter().layout_no_wrap(title.into(), egui::FontId::new(14.5, crate::theme::semibold()), pal.text);
@@ -162,4 +200,62 @@ pub fn nav_row(ui: &mut egui::Ui, title: &str, line: &str, accent: Option<egui::
         p.line_segment([c + egui::vec2(2.0, 0.0), c + egui::vec2(-3.0, 5.0)], s);
     }
     resp
+}
+
+/// A size easing toward a target, so it grows or shrinks smoothly instead of jumping. Used for the
+/// popup card's height and for the window's size, which ease together. Kept in egui's memory
+/// under an id.
+#[derive(Clone, Copy)]
+struct Ease {
+    from: f32,
+    to: f32,
+    /// When the current ease started, in egui's time (seconds).
+    start: f64,
+}
+
+/// How long a change takes, in seconds.
+const EASE_SECS: f64 = 0.25;
+
+impl Ease {
+    fn at(&self, t: f64) -> f32 {
+        let x = ((t - self.start) / EASE_SECS).clamp(0.0, 1.0) as f32;
+        // Ease in and out, so the change is spread over the whole time rather than mostly at the start.
+        let k = if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 };
+        self.from + (self.to - self.from) * k
+    }
+}
+
+/// Eases the value kept under `id` toward `target` and returns what to show this frame. The first
+/// call for an `id` returns `target` as it is. Keeps repainting until it arrives.
+pub fn ease(ctx: &egui::Context, id: egui::Id, target: f32) -> f32 {
+    let t = ctx.input(|i| i.time);
+    let e = match ctx.data(|d| d.get_temp::<Ease>(id)) {
+        None => Ease { from: target, to: target, start: t },
+        // A new target: ease from wherever it is now.
+        Some(e) if (e.to - target).abs() > 0.5 => Ease { from: e.at(t), to: target, start: t },
+        Some(e) => e,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, e));
+    let shown = e.at(t);
+    if (shown - e.to).abs() > 0.1 {
+        ctx.request_repaint();
+    }
+    shown
+}
+
+/// The value eased under `id` as of now, or None if nothing has been eased under it yet.
+pub fn eased(ctx: &egui::Context, id: egui::Id) -> Option<f32> {
+    let t = ctx.input(|i| i.time);
+    ctx.data(|d| d.get_temp::<Ease>(id)).map(|e| e.at(t))
+}
+
+/// Forgets the popup card's height, so the next popup opens at its own height instead of easing
+/// from an old one. Call when no popup is open.
+pub fn reset(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Ease>(modal_id()));
+}
+
+/// The one modal every popup is shown in (see [`show`]).
+fn modal_id() -> egui::Id {
+    egui::Id::unique("panoram-popup")
 }
