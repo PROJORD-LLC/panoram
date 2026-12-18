@@ -1115,12 +1115,12 @@ impl eframe::App for App {
                                 egui::Grid::new("models").num_columns(2).show(ui, |ui| {
                                     ui.label("Action model");
                                     let m = self.cfg.agent_models.entry(p).or_default();
-                                    let auto = "Auto (best for each command)".to_string();
+                                    let auto = "Auto (recommended)".to_string();
                                     changed |= model_picker(ui, "action_model", m, &auto, &list);
                                     ui.end_row();
                                     ui.label("Router model");
                                     let m = self.cfg.router_models.entry(p).or_default();
-                                    let auto = format!("Auto ({})", p.default_router_model());
+                                    let auto = "Auto (recommended)".to_string();
                                     changed |= model_picker(ui, "router_model", m, &auto, &list);
                                     ui.end_row();
                                 });
