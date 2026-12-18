@@ -919,8 +919,23 @@ impl App {
     }
 }
 
+/// Shows the pointing hand over anything clickable: buttons, links, checkboxes, drop-downs,
+/// "Advanced" headers and Panoram's own round buttons alike. Things that are also dragged (the
+/// title bar, sliders, text fields) keep their own cursor, and so does any widget that sets one
+/// later in the frame.
+fn pointer_on_clickables(ctx: &egui::Context) {
+    let hovered = ctx.viewport(|v| v.interact_widgets.hovered.clone());
+    let clickable = hovered.into_iter().filter_map(|id| ctx.read_response(id)).any(|r| {
+        r.enabled() && r.sense.senses_click() && !r.sense.senses_drag()
+    });
+    if clickable {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        pointer_on_clickables(ui.ctx());
         if !self.rounded {
             self.rounded = true;
             round_corners(frame);
@@ -1100,11 +1115,13 @@ impl eframe::App for App {
                                 egui::Grid::new("models").num_columns(2).show(ui, |ui| {
                                     ui.label("Action model");
                                     let m = self.cfg.agent_models.entry(p).or_default();
-                                    changed |= model_picker(ui, "action_model", m, p.default_agent_model(), &list);
+                                    let auto = "Auto (best for each command)".to_string();
+                                    changed |= model_picker(ui, "action_model", m, &auto, &list);
                                     ui.end_row();
                                     ui.label("Router model");
                                     let m = self.cfg.router_models.entry(p).or_default();
-                                    changed |= model_picker(ui, "router_model", m, p.default_router_model(), &list);
+                                    let auto = format!("Auto ({})", p.default_router_model());
+                                    changed |= model_picker(ui, "router_model", m, &auto, &list);
                                     ui.end_row();
                                 });
                                 if changed {
@@ -1281,19 +1298,19 @@ impl eframe::App for App {
     }
 }
 
-/// A dropdown of the service's models. An empty `model` means the default, which is listed first.
+/// A dropdown of the service's models. An empty `model` means Auto, listed first as `auto`.
 /// A model saved earlier that the list no longer has stays selectable. Returns true if changed.
-fn model_picker(ui: &mut egui::Ui, id: &str, model: &mut String, default: &str, list: &Option<models::List>) -> bool {
+fn model_picker(ui: &mut egui::Ui, id: &str, model: &mut String, auto: &str, list: &Option<models::List>) -> bool {
     let before = model.clone();
-    let shown = if model.is_empty() { format!("{default} (default)") } else { model.clone() };
+    let shown = if model.is_empty() { auto.to_string() } else { model.clone() };
     egui::ComboBox::from_id_salt(id).selected_text(shown).width(FIELD_W - 90.0).show_ui(ui, |ui| {
-        ui.selectable_value(model, String::new(), format!("{default} (default)"));
+        ui.selectable_value(model, String::new(), auto);
         if !before.is_empty() && !matches!(list, Some(models::List::Ready(l)) if l.contains(&before)) {
             ui.selectable_value(model, before.clone(), before.clone());
         }
         match list {
             Some(models::List::Ready(l)) => {
-                for m in l.iter().filter(|m| *m != default) {
+                for m in l {
                     ui.selectable_value(model, m.clone(), m);
                 }
             }

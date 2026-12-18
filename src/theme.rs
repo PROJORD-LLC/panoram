@@ -40,13 +40,13 @@ pub fn palette(dark: bool) -> Palette {
     } else {
         Palette {
             card: Color32::WHITE,
-            text: Color32::from_rgb(0x14, 0x1a, 0x24),
-            muted: Color32::from_rgb(0x8a, 0x93, 0xa3),
+            text: Color32::from_rgb(0x0b, 0x0d, 0x12),
+            muted: Color32::from_rgb(0x3d, 0x44, 0x52),
             field: Color32::from_rgb(0xf1, 0xf3, 0xf7),
             primary: BRAND,
             on_primary: Color32::WHITE,
             secondary: Color32::from_rgb(0xee, 0xf0, 0xf4),
-            on_secondary: Color32::from_rgb(0x14, 0x1a, 0x24),
+            on_secondary: Color32::from_rgb(0x0b, 0x0d, 0x12),
             title: BRAND,
             danger: Color32::from_rgb(0xd6, 0x3b, 0x3b),
         }

@@ -121,9 +121,13 @@ fn controller(
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
 ) {
+    let action = match &settings.fast_model {
+        Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
+        None => settings.agent_model.clone(),
+    };
     ui.log(format!(
         "Started · {} · router {} ({})",
-        settings.agent_model,
+        action,
         settings.router_model,
         settings.provider.label()
     ));
@@ -306,7 +310,8 @@ fn controller(
         };
         let routed = Instant::now();
         let intent = match fast {
-            Some(cmd) => Ok(Intent::Command(cmd)),
+            // Plain commands and short follow-ups are quick by definition.
+            Some(cmd) => Ok(Intent::Command(cmd, true)),
             None => router::classify(
                 &settings,
                 &recent,
@@ -366,7 +371,7 @@ fn controller(
                     ui.log("Stopping the task.");
                 }
             }
-            Intent::Command(mut request) => {
+            Intent::Command(mut request, quick) => {
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
                 telemetry::utterance(&raw, route, Some(&request));
@@ -409,6 +414,7 @@ fn controller(
                 let handoff = Handoff {
                     source: TriggerSource::AudioCommand,
                     request: request.clone(),
+                    quick,
                     transcript: transcript.iter().map(|(_, s)| s.clone()).collect(),
                     previous_task: previous,
                 };

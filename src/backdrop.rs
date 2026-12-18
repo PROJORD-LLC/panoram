@@ -261,9 +261,10 @@ impl CallbackTrait for Paint {
 /// Corner radius of the glass cards, in points (the cards' frames use the same).
 pub const CARD_RADIUS: u8 = 22;
 
-/// The glass cards' tint: the card color, letting some of the light through.
+/// The glass cards' tint: the card color, letting some of the light through. On light, nearly
+/// white, so dark text stays easy to read whatever is behind the window.
 pub fn tint(card: egui::Color32, dark: bool) -> egui::Color32 {
-    let a = if dark { 0.6 } else { 0.62 };
+    let a = if dark { 0.6 } else { 0.86 };
     egui::Color32::from_rgba_unmultiplied(card.r(), card.g(), card.b(), (a * 255.0) as u8)
 }
 

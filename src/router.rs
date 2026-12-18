@@ -7,8 +7,9 @@ use anyhow::Result;
 
 #[derive(Debug, Clone)]
 pub enum Intent {
-    /// The user asked the assistant to do or answer something. Holds a cleaned-up request.
-    Command(String),
+    /// The user asked the assistant to do or answer something. Holds a cleaned-up request, and
+    /// whether it's quick (a step or two on what's on screen), so Auto can use the fast model.
+    Command(String, bool),
     /// The user wants the current action halted.
     Stop,
     /// The user is talking to the assistant itself, not asking for a task ("hi Pano", "I'm Sam",
@@ -39,8 +40,10 @@ When the assistant is busy, a new "command" replaces what it is doing. So while 
 When unsure, lean towards "ignore" unless the utterance (joined with any pieces it continues) is clearly an instruction to a computer.
 The transcript comes from speech recognition and may contain mistakes. Infer the intended words.
 
+For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding information, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
+
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "chat" | "ignore", "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. Use their name if they gave it.>"}"#;
+{"intent": "command" | "stop" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. Use their name if they gave it.>"}"#;
 
 pub fn classify(
     s: &RunSettings,
@@ -86,9 +89,10 @@ pub fn classify(
         return Ok(Intent::Ignore);
     };
     let request = v["request"].as_str().unwrap_or("").trim().to_string();
+    let quick = v["effort"].as_str() == Some("quick");
     Ok(match v["intent"].as_str().unwrap_or("ignore") {
-        "command" if !request.is_empty() => Intent::Command(request),
-        "command" => Intent::Command(utterance.to_string()),
+        "command" if !request.is_empty() => Intent::Command(request, quick),
+        "command" => Intent::Command(utterance.to_string(), quick),
         "stop" => Intent::Stop,
         "chat" => match v["reply"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
             Some(r) => Intent::Chat(r.to_string()),
