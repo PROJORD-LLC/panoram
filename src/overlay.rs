@@ -6,7 +6,9 @@
 //! Just below it, a dark pill captions what Panoram is doing ("Clicking", "Typing “hello”"), one
 //! action at a time; it fades away a few seconds after the last one.
 //!
-//! The bubble is a click-through, always-on-top layered window marked `WDA_EXCLUDEFROMCAPTURE`:
+//! The bubble is a click-through, always-on-top layered window. When a program comes to the front
+//! (or the bubble appears) it's put back on top, so full-screen games that make their own window
+//! topmost don't cover it. marked `WDA_EXCLUDEFROMCAPTURE`:
 //! Windows draws it for you but leaves it out of every screen capture. So the AI never sees it in
 //! screenshots, and the screen-change detector never reacts to it.
 
@@ -603,8 +605,21 @@ mod imp {
         MA_NOACTIVATE, MSG, PM_REMOVE, SM_CXSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA,
         WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCHITTEST,
         WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     };
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+
+    /// Another program came to the front (Windows tells us; nothing is polled).
+    static FRONT_CHANGED: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn on_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+        FRONT_CHANGED.store(true, Ordering::Relaxed);
+    }
+
+    /// When a program comes to the front, the bubble goes back on top then, and again shortly
+    /// after: a game often makes its window full screen and topmost a moment after it's in front.
+    const RAISE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_millis(300), Duration::from_millis(1500)];
 
     /// The pointer is over a caption and Panoram isn't acting: the window takes clicks there.
     static HOT: AtomicBool = AtomicBool::new(false);
@@ -789,6 +804,20 @@ mod imp {
         let mut msg: MSG = std::mem::zeroed();
         let mut last = Instant::now();
         let mut drawn_empty = true;
+        // Delivered to this thread while it handles its messages below.
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            std::ptr::null_mut(),
+            Some(on_front),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        let raise = || {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        };
+        let mut raise_at: Vec<Instant> = Vec::new();
         'outer: loop {
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
@@ -829,7 +858,17 @@ mod imp {
             if CLICKED.swap(false, Ordering::Relaxed) {
                 captions.open_chat();
             }
+            if FRONT_CHANGED.swap(false, Ordering::Relaxed) {
+                raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
+            }
             if bubble.visible() || caption.visible() {
+                if drawn_empty {
+                    raise(); // just appeared: make sure nothing covers it
+                }
+                if raise_at.first().is_some_and(|t| *t <= now) {
+                    raise_at.remove(0);
+                    raise();
+                }
                 present(buf, &bubble, &caption);
                 drawn_empty = false;
                 std::thread::sleep(Duration::from_millis(15));
@@ -842,6 +881,9 @@ mod imp {
             }
         }
 
+        if !hook.is_null() {
+            UnhookWinEvent(hook);
+        }
         SelectObject(mem_dc, old);
         DeleteObject(dib);
         DeleteDC(mem_dc);
