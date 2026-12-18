@@ -1,0 +1,36 @@
+# Warns when a push or pull request changes code that may make Panoram's legal pages wrong
+# (projord.com/panoram/terms, /privacy, /panoram/tester-terms). It never fails the build: it lists
+# the files and the pages to review. See "Legal check" in CLAUDE.md.
+name: legal check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  legal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Look for changes that touch what Panoram collects or does
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD~1; fi
+          changed=$(git diff --name-only "$BASE" HEAD | grep -E '^(src/(telemetry|tester|recorder|logs|lessons|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|overlay-hook/|cloud/|training/)' || true)
+          if [ -z "$changed" ]; then echo "Nothing that usually affects the legal pages changed."; exit 0; fi
+          {
+            echo "## Legal check"
+            echo "These files changed, and changes there can make Panoram's legal pages wrong:"
+            echo
+            echo "$changed" | sed 's/^/- `/; s/$/`/'
+            echo
+            echo "Review projord.com/panoram/terms, /privacy and /panoram/tester-terms (projord repo, public/pages/) against this change, and raise TERMS_VERSION if it's material. See \"Legal check\" in CLAUDE.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Legal check::Changes in $(echo "$changed" | wc -l) file(s) may affect the terms or privacy policy. Review them before releasing (see the run summary)."
