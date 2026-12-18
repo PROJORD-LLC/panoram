@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements for the Developer ID signature (hardened runtime, which notarization requires).
+     Without these the hardened runtime silently blocks the microphone and the AppleScript Panoram
+     runs through osascript. Screen Recording and Accessibility need no entitlement: the user
+     grants them in System Settings > Privacy & Security. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>

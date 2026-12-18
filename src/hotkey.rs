@@ -33,7 +33,8 @@ pub fn watch_escape(running: Arc<AtomicBool>, on_escape: impl FnOnce() + Send + 
             let mut was_down = key.down();
             while running.load(Ordering::Relaxed) {
                 let down = key.down();
-                if down && !was_down && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
+                // While a recorded game is in front, Escape is the game's (Minecraft's menu).
+                if down && !was_down && !crate::recorder::game_in_front() && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
                     on_escape();
                     return;
                 }

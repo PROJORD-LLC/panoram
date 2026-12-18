@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod backdrop;
 mod brain;
 mod chat;
 mod config;
@@ -21,12 +22,18 @@ mod meter;
 mod models;
 mod overlay;
 mod playback;
+mod player;
 mod pointer;
+mod popup;
+mod recorder;
 mod router;
 mod screen;
 mod selftest;
 mod sheets;
+mod skill;
+mod takeover;
 mod telemetry;
+mod tester;
 mod theme;
 mod touch;
 mod ui_state;
@@ -106,6 +113,154 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // Records a game for a few seconds and prints where it went: `Panoram --record minecraft 10`.
+    if std::env::args().nth(1).as_deref() == Some("--record") {
+        let game = std::env::args().nth(2).unwrap_or_default();
+        let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(10);
+        if let Err(e) = recorder::start(&game) {
+            eprintln!("can't record: {e:#}");
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        recorder::stop();
+        while recorder::is_active() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let s = recorder::status().unwrap_or_default();
+        println!(
+            "window: {:?}\nframes: {}\nbytes: {}\nfolder: {:?}\nerror: {:?}",
+            s.window, s.frames, s.bytes, s.folder, s.error
+        );
+        return Ok(());
+    }
+
+    // Tester recorder checks, neither joining nor uploading: which windows would be recorded, or
+    // a short recording of one window only (`Panoram --tester-dry <title> <secs>`).
+    if std::env::args().nth(1).as_deref() == Some("--tester-windows") {
+        for line in tester::windows_report() {
+            println!("{line}");
+        }
+        return Ok(());
+    }
+    // Decodes a recording and counts frames that differ from the one before:
+    // `Panoram --video-check <folder>`.
+    if std::env::args().nth(1).as_deref() == Some("--video-check") {
+        use openh264::formats::YUVSource;
+        let dir = std::path::PathBuf::from(std::env::args().nth(2).unwrap_or_default());
+        let stream = std::fs::read(dir.join("video.h264")).unwrap_or_default();
+        let mut dec = openh264::decoder::Decoder::new().expect("decoder");
+        let (mut pictures, mut changed, mut prev): (u32, u32, Vec<u8>) = (0, 0, vec![]);
+        for nal in openh264::nal_units(&stream) {
+            if let Ok(Some(pic)) = dec.decode(nal) {
+                pictures += 1;
+                let y = pic.y().to_vec();
+                if !prev.is_empty() && y.iter().zip(&prev).filter(|(a, b)| a.abs_diff(**b) > 8).count() > 20 {
+                    changed += 1;
+                }
+                prev = y;
+            }
+        }
+        println!("{pictures} pictures decoded, {changed} differ from the one before");
+        return Ok(());
+    }
+
+    // Times each step of one recorded frame at full-screen size: `Panoram --frame-bench`.
+    if std::env::args().nth(1).as_deref() == Some("--frame-bench") {
+        let m = xcap::Monitor::from_point(0, 0).expect("monitor");
+        let (w, h) = (m.width().unwrap_or(1920), m.height().unwrap_or(1080));
+        let t = std::time::Instant::now();
+        let mut img = None;
+        for _ in 0..20 {
+            img = m.capture_region(0, 0, w, h).ok();
+        }
+        let cap = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        let img = img.expect("capture");
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            let _ = image::imageops::resize(&img, 256, 144, image::imageops::FilterType::Triangle);
+        }
+        let tri = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            let _ = recorder::shrink(&img, 256, 144);
+        }
+        let fast = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        #[cfg(windows)]
+        let uia_ms = {
+            let u = uiautomation::UIAutomation::new().expect("uia");
+            let t = std::time::Instant::now();
+            for _ in 0..20 {
+                let _ = u.get_focused_element().and_then(|e| e.is_password());
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / 20.0
+        };
+        #[cfg(not(windows))]
+        let uia_ms = 0.0;
+        println!("screen {w}x{h}: capture {cap:.1} ms, old shrink {tri:.1} ms, new shrink {fast:.1} ms, password check {uia_ms:.1} ms (a frame has 50 ms)");
+        #[cfg(windows)]
+        {
+            // The recorder's own grabbing (GPU stream), paced like a recording.
+            let mut g = recorder::Grabber::new();
+            let _ = g.grab((0, 0, w, h), 256, 144);
+            let (mut worst, mut total, mut got) = (0.0f64, 0.0f64, 0);
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let t = std::time::Instant::now();
+                if g.grab((0, 0, w, h), 256, 144).is_some() {
+                    got += 1;
+                }
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                total += ms;
+                worst = worst.max(ms);
+            }
+            println!("recorder grab: {:.1} ms on average, {worst:.1} ms at worst, {got}/40 frames", total / 40.0);
+            // Whether the frames are real pictures: brightness and its spread, from the stream
+            // and from an ordinary copy of the same screen.
+            let stats = |rgb: &[u8]| {
+                let n = rgb.len() as f64;
+                let mean = rgb.iter().map(|&v| v as f64).sum::<f64>() / n;
+                let sd = (rgb.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / n).sqrt();
+                format!("mean {mean:.0}, spread {sd:.0}")
+            };
+            if let Some((rgb, _)) = g.grab((0, 0, w, h), 256, 144) {
+                println!("stream frame: {}", stats(&rgb));
+            }
+            println!("ordinary copy: {}", stats(&recorder::shrink(&img, 256, 144)));
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--skill-check") {
+        let a: Vec<String> = std::env::args().collect();
+        match skill::check(a.get(2).map(String::as_str).unwrap_or(""), a.get(3).map(String::as_str).unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("skill check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--takeover-check") {
+        let secs: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        println!("{}", takeover::check(secs));
+        return Ok(());
+    }
+    #[cfg(windows)]
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--tester-upload-check") {
+        match tester::upload_check() {
+            Ok(r) => println!("{r}"),
+            Err(e) => eprintln!("upload check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--tester-dry") {
+        let title = std::env::args().nth(2).unwrap_or_default();
+        let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(10);
+        for p in tester::dry_run(&title, secs) {
+            println!("{}  {}  {:.1}s  {} bytes  window: {}", p.id, p.program, p.seconds, p.bytes, p.window);
+        }
+        return Ok(());
+    }
+
     // Shows which notes and live context a request would get: `Panoram --notes "open chrome"`.
     if std::env::args().nth(1).as_deref() == Some("--notes") {
         let text = std::env::args().skip(2).collect::<Vec<_>>().join(" ");
@@ -122,7 +277,9 @@ fn main() -> eframe::Result {
             // A first guess: from the first frame on, the window sizes itself to its content.
             .with_inner_size([440.0, 400.0])
             .with_resizable(false)
-            .with_maximize_button(false),
+            .with_maximize_button(false)
+            // Panoram draws its own title bar (see `title_bar`).
+            .with_decorations(false),
         ..Default::default()
     };
     eframe::run_native("Panoram", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -138,20 +295,53 @@ struct App {
     /// Inner width of the card, measured from the settings grid on the previous frame (0 until then).
     /// Keeps the card, and so the window, exactly as wide as its content.
     content_w: f32,
+    /// The refracted-light background is running (it needs the GPU renderer).
+    backdrop: bool,
+    /// Where the cards were on the last frame: the backdrop frosts the light behind them.
+    glass: Vec<egui::Rect>,
+    /// Asked Windows for rounded corners on the borderless window.
+    rounded: bool,
     /// Checks for a newer release on start and installs it without asking.
     updater: updater::Updater,
     /// The models each service offers, for the Advanced dropdowns.
     models: models::Catalog,
     /// What happened to the last "Send log" (shown in the settings menu), if it was pressed.
     log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// What the last "Delete my data" said, if it was used.
+    forget_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// Training Program sign-up: the two boxes ticked, and what joining or leaving said (they run
+    /// off the UI thread).
+    tester_adult: bool,
+    tester_region: bool,
+    /// Pictures of the recordings waiting to upload (None: none could be made).
+    thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    tester_msg: std::sync::Arc<std::sync::Mutex<Option<(bool, String)>>>,
+    /// The open popups, the front one last; each was opened from the one before it.
+    popups: Vec<Pop>,
+    /// Bottom of the front popup on the last frame (0: none open), and the card's width: the
+    /// window makes room for the popup, which is as wide as the card.
+    popup_bottom: f32,
+    card_w: f32,
+}
+
+/// A popup (see popup.rs).
+#[derive(Clone, PartialEq)]
+enum Pop {
+    Settings,
+    /// The Training Program: joining it, and what it's recording and sending.
+    Training,
+    /// One recording waiting to upload, by its id.
+    Clip(String),
+    /// "Leave the Training Program?"
+    Leave,
+    /// "Delete your data?" (usage data)
+    DeleteData,
 }
 
 /// Space around the page, the width of the settings fields, and the main button's height.
 const PAGE_MARGIN: f32 = 18.0;
 const FIELD_W: f32 = 270.0;
 const BUTTON_H: f32 = 46.0;
-/// Header logo size, in points.
-const LOGO_SIZE: f32 = 34.0;
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -160,6 +350,7 @@ impl App {
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
         voice::set_enabled(cfg.speak_replies);
+        takeover::set_enabled(!cfg.no_takeover);
         telemetry::set_accepted(cfg.terms_accepted());
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
@@ -169,6 +360,8 @@ impl App {
             logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
             telemetry::set_dev(true);
         }
+        // Testers record while Panoram is open.
+        tester::start();
         Self {
             updater: updater::Updater::spawn(cc.egui_ctx.clone()),
             cfg,
@@ -180,8 +373,354 @@ impl App {
                 load_logo(&cc.egui_ctx)
             },
             content_w: 0.0,
+            backdrop: backdrop::install(cc),
+            rounded: false,
+            glass: vec![],
             models: models::Catalog::default(),
             log_sent: Default::default(),
+            forget_msg: Default::default(),
+            tester_adult: false,
+            tester_region: false,
+            thumbs: Default::default(),
+            // For checking the popups: PANORAM_POPUPS=settings,training opens them at start.
+            popups: std::env::var("PANORAM_POPUPS")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|p| match p.trim() {
+                    "settings" => Some(Pop::Settings),
+                    "training" => Some(Pop::Training),
+                    "leave" => Some(Pop::Leave),
+                    "delete" => Some(Pop::DeleteData),
+                    "clip" => tester::pending().last().map(|p| Pop::Clip(p.id.clone())),
+                    _ => None,
+                })
+                .collect(),
+            popup_bottom: 0.0,
+            card_w: 0.0,
+            tester_msg: Default::default(),
+        }
+    }
+
+    /// A game being recorded with "record me playing ..." (said aloud): what's being recorded, and
+    /// Stop. Shows nothing otherwise.
+    fn recording_line(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
+        let Some(r) = recorder::status() else { return };
+        if r.active {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            let secs = r.frames as f64 / recorder::FPS;
+            let size = format!("{}:{:02} \u{b7} {:.0} MB", (secs / 60.0) as u64, secs as u64 % 60, r.bytes as f64 / 1e6);
+            let what = if r.game.is_empty() { String::new() } else { format!(" {}", r.game) };
+            let (text, color) = match (&r.waiting, r.live) {
+                (_, true) => (format!("\u{25cf} Recording{what} \u{b7} {size}"), pal.danger),
+                (Some(w), _) => (format!("Recording: {w} \u{b7} {size}"), pal.muted),
+                _ => (format!("Recording \u{b7} {size}"), pal.muted),
+            };
+            ui.label(egui::RichText::new(text).small().color(color));
+            if button(ui, "Stop recording", Kind::Secondary, pal).clicked() {
+                recorder::stop();
+            }
+        } else if let Some(e) = &r.error {
+            ui.label(egui::RichText::new(format!("Recording stopped: {e}")).small().color(pal.danger));
+        }
+    }
+
+    /// The Training Program popup: members let Panoram record what they do (with exclusions) for
+    /// Projord to train Panoram on. Says plainly what's recorded, before and after joining.
+    fn training_program(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
+        let note = |ui: &mut egui::Ui, text: &str, color: egui::Color32| {
+            ui.label(egui::RichText::new(text).small().color(color));
+        };
+        let msg = self.tester_msg.lock().ok().and_then(|m| m.clone());
+        let busy = matches!(&msg, Some((true, _)));
+
+        if !tester::joined() {
+            ui.label(egui::RichText::new("Make Panoram better at the games and apps you use.").color(pal.text));
+            note(
+                ui,
+                "Members let Panoram record what they do on this computer while Panoram is open. Projord trains Panoram's models on it, so Panoram learns to play and work the way people really do.",
+                pal.muted,
+            );
+            note(
+                ui,
+                "Each recording is sent as soon as it's finished, and you can still delete it here for a week. Passwords, private windows and anything you block are never recorded.",
+                pal.muted,
+            );
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.tester_adult, "I'm 18 or older");
+            ui.checkbox(&mut self.tester_region, "I don't live in the EU, the UK or Switzerland");
+            ui.add_space(4.0);
+            let ready = self.tester_adult && self.tester_region && !busy;
+            let joined = ui.add_enabled_ui(ready, |ui| button(ui, "Join the Training Program", Kind::Primary, pal)).inner;
+            if ready && joined.clicked() {
+                let (adult, region, out) = (self.tester_adult, self.tester_region, self.tester_msg.clone());
+                let ctx = ui.ctx().clone();
+                if let Ok(mut m) = out.lock() {
+                    *m = Some((true, "Joining\u{2026}".into()));
+                }
+                std::thread::spawn(move || {
+                    let r = tester::join(adult, region);
+                    if let Ok(mut m) = out.lock() {
+                        *m = r.err().map(|e| (false, format!("{e:#}")));
+                    }
+                    ctx.request_repaint();
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Joining means you agree to the").small().color(pal.muted));
+                ui.hyperlink_to(egui::RichText::new("program terms").small(), tester::TERMS_URL);
+            });
+            if let Some((_, m)) = &msg {
+                note(ui, m, pal.muted);
+            }
+            return;
+        }
+
+        // A member. The title bar's recording dot and this popup stay current.
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        if !tester::terms_current() {
+            note(ui, "The program terms changed. Nothing is recorded until you accept them.", pal.danger);
+            ui.hyperlink_to(egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
+            if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() {
+                tester::accept_terms();
+            }
+        }
+        let live = tester::live();
+        let paused = tester::paused();
+        match (&live.recording, &live.why_not) {
+            (Some(p), _) => note(ui, &format!("\u{25cf} Recording {p}"), pal.danger),
+            (None, Some(w)) => note(ui, &format!("Not recording: {w}"), pal.muted),
+            (None, None) => note(ui, "Starting\u{2026}", pal.muted),
+        }
+        if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or say \"pause recording\"").clicked() {
+            tester::set_paused(!paused);
+        }
+        let (clips, bytes, refused) = tester::sent();
+        if let Some(r) = refused {
+            note(ui, &format!("Uploads stopped: {r}"), pal.danger);
+        } else {
+            let up = live.upload.map(|u| format!(" \u{b7} {u}")).unwrap_or_default();
+            note(ui, &format!("Sent so far: {clips} recordings, {:.0} MB{up}", bytes as f64 / 1e6), pal.muted);
+        }
+
+        // Recent recordings: a picture of each, newest first; click one for its details.
+        let waiting = tester::pending();
+        self.thumbs.retain(|id, _| waiting.iter().any(|p| &p.id == id));
+        if !waiting.is_empty() {
+            ui.add_space(6.0);
+            note(ui, "Recent recordings", pal.text);
+            ui.add_space(2.0);
+            const COLS: usize = 3;
+            const GAP: f32 = 8.0;
+            let w = ((ui.available_width() - GAP * (COLS as f32 - 1.0)) / COLS as f32).floor().max(60.0);
+            let h = (w * 9.0 / 16.0).round();
+            let shown: Vec<&tester::Pending> = waiting.iter().rev().take(12).collect();
+            for row in shown.chunks(COLS) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for p in row {
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let resp = match self.thumb(ui.ctx(), &p.id) {
+                                Some(t) => ui.add(
+                                    egui::Image::from_texture(&t)
+                                        .fit_to_exact_size(egui::vec2(w, h))
+                                        .corner_radius(8.0)
+                                        .sense(egui::Sense::click()),
+                                ),
+                                None => {
+                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+                                    ui.painter().rect_filled(rect, 8.0, pal.field);
+                                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &p.program, egui::FontId::proportional(11.0), pal.muted);
+                                    resp
+                                }
+                            };
+                            if resp.hovered() {
+                                ui.painter().rect_stroke(resp.rect, 8.0, egui::Stroke::new(1.5, pal.primary), egui::StrokeKind::Inside);
+                            }
+                            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.clicked() {
+                                self.popups.push(Pop::Clip(p.id.clone()));
+                            }
+                            let secs = p.seconds as u64;
+                            let when = if p.sent { "sent" } else { "sending" };
+                            ui.label(egui::RichText::new(format!("{}:{:02} \u{b7} {when}", secs / 60, secs % 60)).small().color(pal.muted));
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if waiting.len() > shown.len() {
+                note(ui, &format!("and {} older (Open folder to see them all)", waiting.len() - shown.len()), pal.muted);
+            }
+        }
+
+        // Programs never recorded (blocked from a recording's details).
+        let blocked = tester::blocked();
+        if !blocked.is_empty() {
+            ui.add_space(4.0);
+            note(ui, "Never recorded:", pal.text);
+            let labels: Vec<String> = blocked.iter().map(|b| format!("Record {b} again")).collect();
+            let items: Vec<(&str, Kind)> = labels.iter().map(|l| (l.as_str(), Kind::Secondary)).collect();
+            for (b, r) in blocked.iter().zip(buttons(ui, &items, pal)) {
+                if r.clicked() {
+                    tester::unblock(b);
+                }
+            }
+        }
+
+        ui.add_space(4.0);
+        if button(ui, "Open folder", Kind::Secondary, pal).clicked() {
+            let dir = tester::folder();
+            let _ = std::fs::create_dir_all(&dir);
+            #[cfg(windows)]
+            let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+        }
+        if let Some((_, m)) = &msg {
+            note(ui, m, pal.muted);
+        }
+        ui.add_space(6.0);
+        let leave = egui::Link::new(egui::RichText::new("Leave the Training Program").small().color(pal.muted));
+        if ui.add_enabled(!busy, leave).clicked() {
+            self.popups.push(Pop::Leave);
+        }
+    }
+
+    /// "Leave the Training Program?" Returns true when it should close.
+    fn leave_confirm(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) -> bool {
+        ui.label(
+            egui::RichText::new("Recording stops. Recordings waiting on this computer are deleted now, and the ones Projord still keeps within 30 days. Models already trained on them are kept.")
+                .color(pal.text),
+        );
+        ui.label(egui::RichText::new("You can join again anytime.").small().color(pal.muted));
+        ui.add_space(6.0);
+        let mut close = false;
+        let pressed = buttons(ui, &[("Stay", Kind::Secondary), ("Leave", Kind::Danger)], pal);
+        if pressed[0].clicked() {
+            close = true;
+        }
+        if pressed[1].clicked() {
+            {
+                let (out, ctx) = (self.tester_msg.clone(), ui.ctx().clone());
+                if let Ok(mut m) = out.lock() {
+                    *m = Some((true, "Leaving\u{2026}".into()));
+                }
+                std::thread::spawn(move || {
+                    let r = tester::leave();
+                    if let Ok(mut m) = out.lock() {
+                        *m = Some((false, match r {
+                            Ok(()) => "You've left the Training Program. Your recordings are being deleted.".into(),
+                            Err(e) => format!("Couldn't leave: {e:#}"),
+                        }));
+                    }
+                    ctx.request_repaint();
+                });
+            }
+            close = true;
+        }
+        close
+    }
+
+    /// One recent recording: a bigger picture, what it is, and deleting it. Returns
+    /// true when it should close.
+    fn clip_details(&mut self, ui: &mut egui::Ui, pal: &theme::Palette, p: &tester::Pending) -> bool {
+        let mut close = false;
+        let w = ui.available_width();
+        if let Some(t) = self.thumb(ui.ctx(), &p.id) {
+            ui.add(egui::Image::from_texture(&t).fit_to_exact_size(egui::vec2(w, (w * 9.0 / 16.0).round())).corner_radius(10.0));
+        }
+        if !p.window.is_empty() {
+            ui.label(egui::RichText::new(&p.window).small().color(pal.muted));
+        }
+        ui.add_space(2.0);
+        let secs = p.seconds as u64;
+        egui::Grid::new("clip-facts").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
+            let mut fact = |k: &str, v: String| {
+                ui.label(egui::RichText::new(k).small().color(pal.muted));
+                ui.label(egui::RichText::new(v).small());
+                ui.end_row();
+            };
+            fact("Recorded", p.started.get(..16).unwrap_or("").replace('T', " at "));
+            fact("Length", format!("{}:{:02}", secs / 60, secs % 60));
+            fact("Size", format!("{:.1} MB", p.bytes as f64 / 1e6));
+            fact("Sent", if p.sent { "yes" } else { "sending now" }.to_string());
+        });
+        ui.add_space(6.0);
+        let hover = "Deleted here and from Projord. If a model already learned from it, the model keeps what it learned.";
+        if button(ui, "Delete recording", Kind::Danger, pal).on_hover_text(hover).clicked() {
+            let (id, out, ctx) = (p.id.clone(), self.tester_msg.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let said = match tester::delete(&id) {
+                    Ok(()) => "Deleted the recording, here and from Projord.".to_string(),
+                    Err(e) => format!("Couldn't delete it: {e:#}"),
+                };
+                if let Ok(mut m) = out.lock() {
+                    *m = Some((false, said));
+                }
+                ctx.request_repaint();
+            });
+            close = true;
+        }
+        if ui.link(egui::RichText::new(format!("Never record {} again", p.program)).small()).clicked() {
+            tester::block(&p.program);
+            close = true;
+        }
+        close
+    }
+
+    /// A waiting recording's picture, made once (None: none could be made).
+    fn thumb(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
+        self.thumbs
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                tester::thumbnail(id).map(|img| {
+                    let size = [img.width() as usize, img.height() as usize];
+                    ctx.load_texture(format!("thumb-{id}"), egui::ColorImage::from_rgb(size, img.as_raw()), egui::TextureOptions::LINEAR)
+                })
+            })
+            .clone()
+    }
+
+    /// The open popups: the front one in full, the ones behind it peeking out above it.
+    fn show_popups(&mut self, ctx: &egui::Context, pal: &theme::Palette) {
+        let Some(front) = self.popups.last().cloned() else {
+            self.popup_bottom = 0.0;
+            return;
+        };
+        let behind = self.popups.len() - 1;
+        let top = TITLE_H + PAGE_MARGIN + popup::PEEK_ROOM;
+        let w = if self.card_w > 0.0 { self.card_w } else { 380.0 };
+        let (close, rect) = match &front {
+            Pop::Settings => {
+                let s = popup::show(ctx, "settings", "Settings", top, w, TITLE_H, behind, pal, |ui| self.settings_menu(ui, pal));
+                (s.close, s.rect)
+            }
+            Pop::Training => {
+                let s = popup::show(ctx, "training", "Training Program", top, w, TITLE_H, behind, pal, |ui| self.training_program(ui, pal));
+                (s.close, s.rect)
+            }
+            Pop::DeleteData => {
+                let s = popup::show(ctx, "delete-data", "Delete your data?", top, w, TITLE_H, behind, pal, |ui| self.delete_data_confirm(ui, pal));
+                (s.close || s.inner, s.rect)
+            }
+            Pop::Leave => {
+                let s = popup::show(ctx, "leave", "Leave the Training Program?", top, w, TITLE_H, behind, pal, |ui| self.leave_confirm(ui, pal));
+                (s.close || s.inner, s.rect)
+            }
+            Pop::Clip(id) => {
+                let Some(p) = tester::pending().into_iter().find(|p| &p.id == id) else {
+                    self.popups.pop();
+                    return;
+                };
+                let title = p.program.clone();
+                let s = popup::show(ctx, "clip", &title, top, w, TITLE_H, behind, pal, |ui| self.clip_details(ui, pal, &p));
+                (s.close || s.inner, s.rect)
+            }
+        };
+        self.popup_bottom = rect.bottom();
+        // Closes the front one only if nothing was opened on top of it this frame.
+        if close && self.popups.last() == Some(&front) {
+            self.popups.pop();
         }
     }
 
@@ -218,6 +757,20 @@ impl App {
     /// The settings popup. Usage sharing can be changed at any time, also while running.
     fn settings_menu(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
         ui.spacing_mut().item_spacing.y = 6.0;
+        // The Training Program opens on top of settings.
+        let (line, accent) = if !tester::joined() {
+            ("Help make Panoram better at your games and apps.".to_string(), None)
+        } else if tester::paused() {
+            ("You're a member \u{b7} paused".to_string(), None)
+        } else if let Some(p) = tester::live().recording {
+            (format!("\u{25cf} Recording {p}"), Some(pal.danger))
+        } else {
+            ("You're a member. Thank you for helping!".to_string(), None)
+        };
+        if popup::nav_row(ui, "Training Program", &line, accent, pal).clicked() {
+            self.popups.push(Pop::Training);
+        }
+        ui.add_space(4.0);
         // Spoken replies: off by default. Saying "turn on voice replies" or "be quiet" flips it too.
         let mut speak = self.cfg.speak_replies;
         if ui
@@ -229,11 +782,21 @@ impl App {
             self.cfg.speak_replies = speak;
             self.cfg.save();
         }
+        let mut takeover = !self.cfg.no_takeover;
+        if ui
+            .checkbox(&mut takeover, "Stop when I use the keyboard or mouse")
+            .on_hover_text("Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on: say \"keep going\" to let it continue. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.")
+            .changed()
+        {
+            takeover::set_enabled(takeover);
+            self.cfg.no_takeover = !takeover;
+            self.cfg.save();
+        }
         ui.add_space(4.0);
         let mut share = self.cfg.share_usage;
         if ui
             .checkbox(&mut share, "Share usage data")
-            .on_hover_text("What Panoram heard and whether each command worked. Never screenshots, audio or your API key.")
+            .tip("What Panoram heard and whether each command worked. Never screenshots, audio or your API key.")
             .changed()
         {
             self.set_share_usage(share);
@@ -242,45 +805,34 @@ impl App {
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(4.0);
-        // Something went wrong: send this session's log, once, on purpose.
+        // Something went wrong: send this session's log, once, on purpose. And what Panoram learned
+        // about the user's apps: plain files, one per app.
         let sent = self.log_sent.lock().ok().and_then(|s| s.clone());
-        ui.horizontal(|ui| {
-            let sending = sent.as_deref() == Some("Sending…");
-            if ui
-                .add_enabled(!sending, egui::Button::new("Send log"))
-                .on_hover_text("Sends this session's log to Projord: what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.")
-                .clicked()
-            {
-                let state = self.log_sent.clone();
-                let ctx = ui.ctx().clone();
-                let id = self.cfg.install_id.clone();
-                let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
+        let sending = sent.as_deref() == Some("Sending…");
+        let pressed = ui.add_enabled_ui(!sending, |ui| buttons(ui, &[("Send log", Kind::Secondary), ("Lessons", Kind::Secondary)], pal)).inner;
+        let log_button = pressed[0].clone().tip("If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.");
+        if log_button.clicked() && !sending {
+            let state = self.log_sent.clone();
+            let ctx = ui.ctx().clone();
+            let id = self.cfg.install_id.clone();
+            let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
+            if let Ok(mut s) = state.lock() {
+                *s = Some("Sending…".into());
+            }
+            std::thread::spawn(move || {
+                let msg = match logs::send_current(&id, &keys) {
+                    Ok(()) => "Sent. Thank you!".to_string(),
+                    Err(e) => format!("Couldn't send: {e}"),
+                };
                 if let Ok(mut s) = state.lock() {
-                    *s = Some("Sending…".into());
+                    *s = Some(msg);
                 }
-                std::thread::spawn(move || {
-                    let msg = match logs::send_current(&id, &keys) {
-                        Ok(()) => "Sent. Thank you!".to_string(),
-                        Err(e) => format!("Couldn't send: {e}"),
-                    };
-                    if let Ok(mut s) = state.lock() {
-                        *s = Some(msg);
-                    }
-                    ctx.request_repaint();
-                });
-            }
-            if let Some(s) = &sent {
-                ui.label(egui::RichText::new(s).small().color(pal.muted));
-            }
-        });
-        ui.label(egui::RichText::new("If something went wrong, send us what happened.").small().color(pal.muted));
-        ui.add_space(4.0);
-        ui.separator();
-        ui.add_space(4.0);
-        // What Panoram learned about the user's apps: plain files, one per app.
-        if ui
-            .button("Lessons")
-            .on_hover_text("Opens the folder of what Panoram learned about your apps, one file per app. Delete a file to make it forget that app's lessons.")
+                ctx.request_repaint();
+            });
+        }
+        if pressed[1]
+            .clone()
+            .tip("What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.")
             .clicked()
         {
             let dir = lessons::dir();
@@ -288,7 +840,9 @@ impl App {
             let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
             let _ = std::process::Command::new(opener).arg(&dir).spawn();
         }
-        ui.label(egui::RichText::new("What Panoram learned from your corrections.").small().color(pal.muted));
+        if let Some(s) = &sent {
+            ui.label(egui::RichText::new(s).small().color(pal.muted));
+        }
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(4.0);
@@ -296,13 +850,55 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             ui.hyperlink_to(egui::RichText::new("Privacy").small(), config::PRIVACY_URL);
             ui.hyperlink_to(egui::RichText::new("Terms").small(), config::TERMS_URL);
-            // Opens an email with this install's id filled in, so we can find its rows.
-            let id = if self.cfg.install_id.is_empty() { "none".to_string() } else { self.cfg.install_id.clone() };
-            let mail = format!(
-                "mailto:contact@projord.com?subject=Delete%20my%20Panoram%20data&body=Install%20ID%3A%20{id}"
-            );
-            ui.hyperlink_to(egui::RichText::new("Delete my data").small(), mail);
+            if ui.link(egui::RichText::new("Delete my data").small()).clicked() {
+                self.popups.push(Pop::DeleteData);
+            }
         });
+        if let Some(m) = self.forget_msg.lock().ok().and_then(|m| m.clone()) {
+            ui.label(egui::RichText::new(m).small().color(pal.muted));
+        }
+    }
+
+    /// "Delete your data?" Deletes everything this computer sent to Projord's usage database and
+    /// turns sharing off. Returns true when it should close.
+    fn delete_data_confirm(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) -> bool {
+        ui.label(
+            egui::RichText::new("Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.")
+                .color(pal.text),
+        );
+        ui.label(
+            egui::RichText::new("Training Program recordings are separate: leaving the Training Program deletes those.")
+                .small()
+                .color(pal.muted),
+        );
+        ui.add_space(6.0);
+        let pressed = buttons(ui, &[("Cancel", Kind::Secondary), ("Delete", Kind::Danger)], pal);
+        if pressed[1].clicked() {
+            // Nothing more is sent under the old id, and anything sent later can't be tied to it.
+            let old = std::mem::take(&mut self.cfg.install_id);
+            self.set_share_usage(false);
+            self.cfg.install_id = uuid::Uuid::new_v4().to_string();
+            self.cfg.save();
+            let (out, ctx) = (self.forget_msg.clone(), ui.ctx().clone());
+            if let Ok(mut m) = out.lock() {
+                *m = Some("Deleting your data\u{2026}".into());
+            }
+            std::thread::spawn(move || {
+                let said = if old.is_empty() {
+                    "Nothing was ever sent from this computer.".to_string()
+                } else {
+                    match telemetry::forget(&old) {
+                        Ok(_) => "Your data was deleted.".to_string(),
+                        Err(e) => format!("Couldn't delete your data: {e:#}"),
+                    }
+                };
+                if let Ok(mut m) = out.lock() {
+                    *m = Some(said);
+                }
+                ctx.request_repaint();
+            });
+        }
+        pressed[0].clicked() || pressed[1].clicked()
     }
 
     fn stop(&mut self) {
@@ -314,9 +910,11 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let running = self.engine.is_some();
-        // A new version installed in the background is already in place of this copy: it's used
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if !self.rounded {
+            self.rounded = true;
+            round_corners(frame);
+        }
         // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch
         // the window up.
         if let Some(reason) = self.engine.as_ref().filter(|e| !e.is_running()).map(|e| e.off_reason()) {
@@ -328,6 +926,8 @@ impl eframe::App for App {
             self.cfg.speak_replies = voice::enabled();
             self.cfg.save();
         }
+        let running = self.engine.is_some();
+        // A new version installed in the background is already in place of this copy: it's used
         // the next time Panoram opens. Panoram never closes itself to switch.
         let update = self.updater.state();
         let snap = self.ui.snapshot();
@@ -337,11 +937,49 @@ impl eframe::App for App {
             self.logo = load_logo(ui.ctx());
         }
 
+        // The light behind everything; the panels are see-through so it shows around the cards.
+        let page_fill = if self.backdrop {
+            backdrop::paint(ui, ui.max_rect(), &self.glass, pal.card);
+            egui::Color32::TRANSPARENT
+        } else {
+            ui.visuals().panel_fill
+        };
+        let logo = self.logo.as_ref().map(|l| l.0.clone());
+        // Cards are glass over the light (the backdrop draws their fill), or plain without it.
+        let (card_fill, card_edge) = if self.backdrop {
+            (egui::Color32::TRANSPARENT, backdrop::glass_edge(ui.visuals().dark_mode))
+        } else {
+            (pal.card, egui::Stroke::NONE)
+        };
+        let mut glass = vec![];
+        title_bar(ui, &pal, logo.as_ref(), |ui| {
+            // Settings: the usage-data switch and the legal links.
+            if gear_button(ui, pal.muted, pal.card).tip("Settings").clicked() && self.popups.is_empty() {
+                self.popups.push(Pop::Settings);
+            }
+            // Chat, left of the gear: opens the chat on the right of the window.
+            if chat::button(ui, pal.muted, pal.card)
+                .on_hover_text("Chat: what you said and what Panoram said back. Clicking a caption opens it too.")
+                .clicked()
+            {
+                chat::toggle();
+            }
+            // Testers always see when they're being recorded.
+            let recording = tester::live()
+                .recording
+                .map(|p| format!("Recording {p} for the Training Program. Ctrl+Alt+P pauses."))
+                .or_else(|| recorder::status().filter(|r| r.active && r.live).map(|r| format!("Recording {} (you asked to be recorded).", r.game)));
+            if let Some(what) = recording {
+                ui.label(egui::RichText::new("\u{25cf}").color(pal.danger).size(11.0)).on_hover_text(what);
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            }
+        });
+
         // Right edge of the card and bottom of the content: the window is sized to these.
         let mut content_right = 0.0f32;
         let mut content_bottom = 0.0f32;
         let page = egui::Frame::new()
-            .fill(ui.visuals().panel_fill)
+            .fill(page_fill)
             .inner_margin(egui::Margin::same(PAGE_MARGIN as i8));
         // The chat, on the right; the window widens to make room for it.
         let chat_open = chat::is_open();
@@ -353,7 +991,7 @@ impl eframe::App for App {
                 // Page background around a rounded card, like the settings card on the left.
                 .frame(
                     egui::Frame::new()
-                        .fill(ui.visuals().panel_fill)
+                        .fill(page_fill)
                         .inner_margin(egui::Margin {
                             left: 0,
                             right: PAGE_MARGIN as i8,
@@ -362,49 +1000,23 @@ impl eframe::App for App {
                         }),
                 )
                 .show(ui, |ui| {
-                    egui::Frame::new()
-                        .fill(pal.card)
-                        .corner_radius(egui::CornerRadius::same(22))
+                    let chat_card = egui::Frame::new()
+                        .fill(card_fill)
+                        .stroke(card_edge)
+                        .corner_radius(egui::CornerRadius::same(backdrop::CARD_RADIUS))
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
                             ui.set_min_size(ui.available_size());
                             chat::panel(ui, &self.ui, &pal);
                         });
+                    glass.push(chat_card.response.rect);
                 });
         }
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
-            // Header: the mark, and the name in brand blue.
-            ui.horizontal(|ui| {
-                if let Some(logo) = &self.logo {
-                    ui.add(egui::Image::new(&logo.0).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
-                }
-                ui.label(egui::RichText::new("Panoram").size(24.0).family(theme::semibold()).color(pal.title));
-                // Settings, top right: the usage-data switch and the legal links.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let gear = gear_button(ui, pal.muted, pal.card).on_hover_text("Settings");
-                    egui::Popup::menu(&gear)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .align(egui::RectAlign::BOTTOM_END)
-                        .layout(egui::Layout::top_down(egui::Align::Min))
-                        .gap(6.0)
-                        .frame(
-                            egui::Frame::popup(ui.style())
-                                .inner_margin(egui::Margin::symmetric(18, 16))
-                                .corner_radius(egui::CornerRadius::same(16)),
-                        )
-                        .show(|ui| self.settings_menu(ui, &pal));
-                    // Chat, left of the gear: opens the chat on the right of the window.
-                    if chat::button(ui, pal.muted, pal.card)
-                        .on_hover_text("Chat: what you said and what Panoram said back. Clicking a caption opens it too.")
-                        .clicked()
-                    {
-                        chat::toggle();
-                    }
-                });
-            });
             match &update {
                 updater::State::Installing(v) => {
                     ui.label(egui::RichText::new(format!("Updating to {v}…")).small().color(pal.muted));
+                    ui.add_space(6.0);
                 }
                 updater::State::Ready(v) => {
                     ui.label(
@@ -412,15 +1024,16 @@ impl eframe::App for App {
                             .small()
                             .color(pal.muted),
                     );
+                    ui.add_space(6.0);
                 }
                 updater::State::Idle => {}
             }
-            ui.add_space(10.0);
 
             // The card: settings, the main button, and the status line.
             let card = egui::Frame::new()
-                .fill(pal.card)
-                .corner_radius(egui::CornerRadius::same(22))
+                .fill(card_fill)
+                .stroke(card_edge)
+                .corner_radius(egui::CornerRadius::same(backdrop::CARD_RADIUS))
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
                     if self.content_w > 0.0 {
@@ -550,7 +1163,7 @@ impl eframe::App for App {
                             self.start();
                         }
                     } else if pill_button(ui, "Connect", true, pal.primary, pal.on_primary)
-                        .on_hover_text(p.key_steps())
+                        .tip(p.key_steps())
                         .clicked()
                     {
                         self.error = None;
@@ -605,13 +1218,22 @@ impl eframe::App for App {
                             .small()
                             .color(pal.muted),
                         )
-                        .on_hover_text("Since you pressed Enable. Includes the speech router and the action model. The dollar figure is an estimate from Anthropic's standard API prices; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models.");
+                        .tip("Since you pressed Enable. Includes the speech router and the action model. The dollar figure is an estimate from Anthropic's standard API prices; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models.");
                     }
+                    self.recording_line(ui, &pal);
                 });
             content_right = card.response.rect.right();
-
-            content_bottom = ui.min_rect().bottom();
+            self.card_w = card.response.rect.width();
+            glass.push(card.response.rect);
+            // The card's bottom, not the panel's: the panel always fills the window, so the
+            // window could grow but never shrink back.
+            content_bottom = card.response.rect.bottom();
         });
+
+        self.glass = glass;
+        self.show_popups(ui.ctx(), &pal);
+        // An open popup can need more room than the card.
+        content_bottom = content_bottom.max(self.popup_bottom);
 
         // The window can't be resized by hand: it always matches its content exactly, growing and
         // shrinking as sections open and close.
@@ -638,11 +1260,14 @@ impl eframe::App for App {
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        show_tip(ui.ctx(), &pal);
     }
 
     fn on_exit(&mut self) {
         self.cfg.save();
         self.stop();
+        // The tester clip being recorded is finished, so it isn't lost.
+        tester::shutdown();
     }
 }
 
@@ -672,6 +1297,107 @@ fn model_picker(ui: &mut egui::Ui, id: &str, model: &mut String, default: &str, 
 }
 
 /// A round, borderless gear button.
+/// The logo's size in the title bar, in points.
+const LOGO_SIZE: f32 = 18.0;
+/// Height of Panoram's own title bar.
+const TITLE_H: f32 = 40.0;
+
+/// Panoram's title bar, in place of the system one: the mark and name on the left, minimize and
+/// close on the right, as round buttons like the rest of the window. Drag it to move the window.
+/// `buttons` adds Panoram's own buttons (chat, settings), right to left, left of minimize.
+fn title_bar(ui: &mut egui::Ui, pal: &theme::Palette, logo: Option<&egui::TextureHandle>, buttons: impl FnOnce(&mut egui::Ui)) {
+    egui::Panel::top("title_bar")
+        .exact_size(TITLE_H)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().inner_margin(egui::Margin { left: (PAGE_MARGIN + 2.0) as i8, right: 10, top: 0, bottom: 0 }))
+        .show(ui, |ui| {
+            let bar = ui.max_rect();
+            // The bar itself drags the window; the buttons, added after, take their own clicks.
+            let drag = ui.interact(bar, ui.scope_id().with("drag"), egui::Sense::click_and_drag());
+            if drag.drag_started_by(egui::PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(logo) = logo {
+                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
+                }
+                ui.label(egui::RichText::new("Panoram").size(13.5).family(theme::semibold()).color(pal.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if title_button(ui, TitleIcon::Close, pal).on_hover_text("Close").clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    if title_button(ui, TitleIcon::Minimize, pal).on_hover_text("Minimize").clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                    ui.add_space(6.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    buttons(ui);
+                });
+            });
+        });
+}
+
+enum TitleIcon {
+    Minimize,
+    Close,
+}
+
+/// A round title-bar button. Close turns red on hover, as people expect.
+fn title_button(ui: &mut egui::Ui, icon: TitleIcon, pal: &theme::Palette) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let c = rect.center();
+        let close = matches!(icon, TitleIcon::Close);
+        let mut ink = pal.muted;
+        if resp.hovered() {
+            let fill = if close { egui::Color32::from_rgb(0xe5, 0x48, 0x4d) } else { pal.card };
+            let fill = if resp.is_pointer_button_down_on() { fill.gamma_multiply(0.85) } else { fill };
+            p.circle_filled(c, 15.0, fill);
+            ink = if close { egui::Color32::WHITE } else { pal.text };
+        }
+        let s = egui::Stroke::new(1.6, ink);
+        match icon {
+            TitleIcon::Minimize => {
+                p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0)], s);
+            }
+            TitleIcon::Close => {
+                p.line_segment([c + egui::vec2(-4.5, -4.5), c + egui::vec2(4.5, 4.5)], s);
+                p.line_segment([c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)], s);
+            }
+        }
+    }
+    resp
+}
+
+/// Windows 11 gives a borderless window square corners; ask for the usual rounded ones (and the
+/// thin border that comes with them). Does nothing on older Windows and other systems.
+fn round_corners(frame: &eframe::Frame) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        if let Ok(h) = frame.window_handle() {
+            if let RawWindowHandle::Win32(w) = h.as_raw() {
+                let pref = DWMWCP_ROUND;
+                unsafe {
+                    DwmSetWindowAttribute(
+                        w.hwnd.get() as _,
+                        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                        &pref as *const _ as *const core::ffi::c_void,
+                        std::mem::size_of_val(&pref) as u32,
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = frame;
+}
+
 fn gear_button(ui: &mut egui::Ui, ink: egui::Color32, hover: egui::Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -720,6 +1446,46 @@ fn pill_button(ui: &mut egui::Ui, label: &str, plug: bool, fill: egui::Color32, 
     resp
 }
 
+/// What a button does, which sets its colors: the main action, an ordinary one, or one that
+/// deletes or leaves.
+#[derive(Clone, Copy)]
+enum Kind {
+    Primary,
+    Secondary,
+    Danger,
+}
+
+/// Panoram's one button: a pill as tall as the main button, as wide as the room it's given.
+fn button(ui: &mut egui::Ui, label: &str, kind: Kind, pal: &theme::Palette) -> egui::Response {
+    let (fill, text) = match kind {
+        Kind::Primary => (pal.primary, pal.on_primary),
+        Kind::Secondary => (pal.secondary, pal.on_secondary),
+        Kind::Danger => (pal.secondary, pal.danger),
+    };
+    pill_button(ui, label, false, fill, text)
+}
+
+/// Buttons that go together, two to a row and evenly split; an odd one out takes a row alone.
+fn buttons(ui: &mut egui::Ui, items: &[(&str, Kind)], pal: &theme::Palette) -> Vec<egui::Response> {
+    const GAP: f32 = 8.0;
+    let w = ui.available_width();
+    let mut out = vec![];
+    for row in items.chunks(2) {
+        let each = if row.len() == 2 { (w - GAP) / 2.0 } else { w };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (label, kind) in row {
+                let r = ui.allocate_ui(egui::vec2(each, BUTTON_H), |ui| {
+                    ui.set_width(each);
+                    button(ui, label, *kind, pal)
+                });
+                out.push(r.inner);
+            }
+        });
+    }
+    out
+}
+
 /// A small upright plug: two prongs, a rounded body, and a short cord.
 fn paint_plug(p: &egui::Painter, c: egui::Pos2, ink: egui::Color32) {
     let prong = egui::Stroke::new(2.0, ink);
@@ -749,4 +1515,73 @@ fn load_logo(ctx: &egui::Context) -> Option<(egui::TextureHandle, f32)> {
     let img = image::imageops::resize(&img, px, px, image::imageops::FilterType::Lanczos3);
     let color = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], img.as_raw());
     Some((ctx.load_texture("panoram-logo", color, egui::TextureOptions::LINEAR), ppp))
+}
+
+const TIP_KEY: &str = "panoram_tip";
+/// Hover text wraps at this width.
+const TIP_WIDTH: f32 = 280.0;
+
+/// Hover text in a small window of its own, so it can reach past the edges of Panoram's small
+/// window instead of being cut off by them. Shown once the pointer rests on the widget.
+trait Tip {
+    fn tip(self, text: impl Into<String>) -> Self;
+}
+
+impl Tip for egui::Response {
+    fn tip(self, text: impl Into<String>) -> Self {
+        if self.hovered() {
+            let ctx = &self.ctx;
+            if ctx.input(|i| i.pointer.time_since_last_movement()) >= 0.35 {
+                let origin = ctx
+                    .input(|i| i.viewport().inner_rect)
+                    .map(|r| r.min)
+                    .unwrap_or_default();
+                let at = origin + self.rect.left_bottom().to_vec2() + egui::vec2(0.0, 6.0);
+                let text: String = text.into();
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TIP_KEY), (text, at)));
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(400));
+            }
+        }
+        self
+    }
+}
+
+/// Draws this frame's hover text, if any, in its own borderless, always-on-top window.
+fn show_tip(ctx: &egui::Context, pal: &theme::Palette) {
+    let Some((text, at)) =
+        ctx.data_mut(|d| d.remove_temp::<(String, egui::Pos2)>(egui::Id::unique(TIP_KEY)))
+    else {
+        return;
+    };
+    let pad = egui::vec2(12.0, 8.0);
+    let font = egui::TextStyle::Body.resolve(&ctx.global_style());
+    let galley = ctx.fonts_mut(|f| f.layout(text, font, pal.text, TIP_WIDTH));
+    let size = galley.size() + pad * 2.0;
+    let (card, muted) = (pal.card, pal.muted);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of(TIP_KEY),
+        egui::ViewportBuilder::default()
+            .with_title("Panoram tip")
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_active(false)
+            .with_resizable(false)
+            .with_position(at)
+            .with_inner_size(size),
+        move |ctx, _| {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(card)
+                        .stroke(egui::Stroke::new(1.0, muted.gamma_multiply(0.4))),
+                )
+                .show(ctx, |ui| {
+                    let rect = ui.max_rect();
+                    ui.painter()
+                        .galley(rect.min + pad, galley.clone(), egui::Color32::WHITE);
+                });
+        },
+    );
 }

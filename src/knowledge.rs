@@ -22,6 +22,7 @@ const FILES: &[(&str, &str)] = &[
     ("browsers", include_str!("../knowledge/browsers.md")),
     ("drawing", include_str!("../knowledge/drawing.md")),
     ("illustrator", include_str!("../knowledge/illustrator.md")),
+    ("games", include_str!("../knowledge/games.md")),
 ];
 
 struct Note {
