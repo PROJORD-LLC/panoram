@@ -602,7 +602,7 @@ mod imp {
         GetSystemMetrics, GetWindowLongPtrW, IsWindow, LoadCursorW, PeekMessageW, PostMessageW,
         PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW,
         ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, IDC_HAND,
-        MA_NOACTIVATE, MSG, PM_REMOVE, SM_CXSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA,
+        MA_NOACTIVATE, MSG, PM_REMOVE, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA,
         WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCHITTEST,
         WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -620,6 +620,9 @@ mod imp {
     /// When a program comes to the front, the bubble goes back on top then, and again shortly
     /// after: a game often makes its window full screen and topmost a moment after it's in front.
     const RAISE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_millis(300), Duration::from_millis(1500)];
+    /// A game takes exclusive full screen a moment to a few seconds after it comes to the front.
+    const CHECK_AFTER: [Duration; 4] =
+        [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(12)];
 
     /// The pointer is over a caption and Panoram isn't acting: the window takes clicks there.
     static HOT: AtomicBool = AtomicBool::new(false);
@@ -782,11 +785,17 @@ mod imp {
         let (w, h, cy) = (width as usize, size as usize, (square / 2) as f32);
         let bubble_rows = (square as usize).min(h);
         let caption_top = cy + (BUBBLE_R + CAPTION_GAP) * dpi;
-        let present = |buf: &mut [u8], bubble: &Bubble, caption: &Caption| {
+        // The same picture, shared with a full-screen game that has the overlay loaded (ingame.rs).
+        let ingame = crate::ingame::Writer::open();
+        let screen = (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32);
+        let present = |buf: &mut [u8], bubble: &Bubble, caption: &Caption, visible: bool| {
             buf.fill(0);
             bubble.render(&mut buf[..w * bubble_rows * 4], w, bubble_rows, cy);
             caption.render(buf, w, h, w as f32 / 2.0, caption_top);
             UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
+            if let Some(g) = &ingame {
+                g.write(buf, w as u32, h as u32, x, y, screen, visible);
+            }
         };
 
         let mut bubble = Bubble::new(dpi);
@@ -795,7 +804,7 @@ mod imp {
             (WINDOW_W - 40.0) * dpi,
             h as f32 - caption_top - 8.0 * dpi,
         );
-        present(buf, &bubble, &caption);
+        present(buf, &bubble, &caption, false);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         shared.hwnd.store(hwnd as isize, Ordering::SeqCst);
 
@@ -818,6 +827,9 @@ mod imp {
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         };
         let mut raise_at: Vec<Instant> = Vec::new();
+        // When to look whether the program in front took the screen to itself (exclusive full
+        // screen), where only the in-game overlay can show the bubble.
+        let mut check_at: Vec<Instant> = Vec::new();
         'outer: loop {
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
@@ -860,6 +872,15 @@ mod imp {
             }
             if FRONT_CHANGED.swap(false, Ordering::Relaxed) {
                 raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
+                check_at = CHECK_AFTER.iter().map(|d| now + *d).collect();
+            }
+            if check_at.first().is_some_and(|t| *t <= now) {
+                check_at.remove(0);
+                #[cfg(windows)]
+                crate::ingame::maybe_load(|m| crate::logs::append("overlay", &m));
+            }
+            if let Some(g) = &ingame {
+                g.alive();
             }
             if bubble.visible() || caption.visible() {
                 if drawn_empty {
@@ -869,12 +890,12 @@ mod imp {
                     raise_at.remove(0);
                     raise();
                 }
-                present(buf, &bubble, &caption);
+                present(buf, &bubble, &caption, true);
                 drawn_empty = false;
                 std::thread::sleep(Duration::from_millis(15));
             } else {
                 if !drawn_empty {
-                    present(buf, &bubble, &caption);
+                    present(buf, &bubble, &caption, false);
                     drawn_empty = true;
                 }
                 std::thread::sleep(Duration::from_millis(30));
