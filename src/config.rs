@@ -41,11 +41,25 @@ impl Provider {
         }
     }
 
-    /// Tier 3: the vision-action model that sees the screen and drives the mouse/keyboard.
+    /// Tier 3, strong: the vision-action model that sees the screen and drives the mouse and
+    /// keyboard. Auto gives it commands that take several steps or judgement, and anything the
+    /// fast model gets stuck on.
     pub fn default_agent_model(self) -> &'static str {
         match self {
             Provider::Anthropic => "claude-opus-5-5",
             Provider::OpenAI => "gpt-6.3-astra",
+            Provider::Gemini => "gemini-4-carbon",
+        }
+    }
+
+    /// Tier 3, fast: what Auto uses for quick commands ("open Chrome", "scroll down", "click
+    /// Reply"). Each is the service's quicker model that still sees the screen and calls tools
+    /// reliably: OpenAI describes GPT-6.1 Terra as "fast, efficient ... precise computer use", and
+    /// Google recommends Gemini 3.8 Flash for computer use.
+    pub fn fast_agent_model(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "claude-sonnet-5-5",
+            Provider::OpenAI => "gpt-6.1-terra",
             Provider::Gemini => "gemini-3.8-flash",
         }
     }
@@ -112,7 +126,11 @@ impl Config {
 pub struct RunSettings {
     pub provider: Provider,
     pub api_key: String,
+    /// The strong action model, or the one the user picked.
     pub agent_model: String,
+    /// Auto: the fast action model for quick commands (`agent_model` takes the rest). None when
+    /// the user picked an action model.
+    pub fast_model: Option<String>,
     pub router_model: String,
 }
 
@@ -146,6 +164,11 @@ impl Config {
             provider: p,
             api_key: self.keys.get(&p).cloned().unwrap_or_default().trim().to_string(),
             agent_model: pick(&self.agent_models, p.default_agent_model()),
+            fast_model: self
+                .agent_models
+                .get(&p)
+                .is_none_or(|m| m.trim().is_empty())
+                .then(|| p.fast_agent_model().to_string()),
             router_model: pick(&self.router_models, p.default_router_model()),
         }
     }

@@ -24,6 +24,8 @@ pub enum TriggerSource {
 pub struct Handoff {
     pub source: TriggerSource,
     pub request: String,
+    /// The router judged it quick: with Auto, the fast model takes it.
+    pub quick: bool,
     pub transcript: Vec<String>,
     pub previous_task: Option<(String, String)>,
 }
@@ -203,6 +205,45 @@ impl View {
 /// goal and a new screenshot. Keeps each step's cost flat however long it runs.
 const ROLL_AFTER: usize = 12;
 
+/// With Auto, a quick command moves to the strong model once the fast one has this many failed
+/// actions, or has taken this many steps without finishing. It moves once and never back:
+/// switching models drops the prompt cache, so it happens at most once a task.
+const STEP_UP_FAILURES: u32 = 2;
+const STEP_UP_STEPS: usize = 8;
+
+/// The settings for one model, everything else the same.
+fn with_model(s: &RunSettings, model: &str) -> RunSettings {
+    RunSettings { agent_model: model.to_string(), ..s.clone() }
+}
+
+/// Starts a session on `settings`. With Auto, if that model refuses (for example a key without
+/// access to it), tries the other one before giving up. Returns the settings actually used.
+fn start_session(
+    ctx: &AgentCtx,
+    settings: RunSettings,
+    system: String,
+    text: &str,
+    png_b64: &str,
+) -> Result<(RunSettings, Box<dyn brain::Session>, brain::Turn)> {
+    let mut session = brain::new_session(&settings, system.clone());
+    match session.start(text, png_b64) {
+        Ok(turn) => Ok((settings, session, turn)),
+        Err(e) if !cancelled(ctx) => {
+            let other = match &ctx.settings.fast_model {
+                Some(fast) if *fast != settings.agent_model => fast.clone(),
+                Some(_) => ctx.settings.agent_model.clone(),
+                None => return Err(e),
+            };
+            ctx.ui.trace(format!("{} didn't answer ({e:#}); trying {other}", settings.agent_model));
+            let settings = with_model(&settings, &other);
+            let mut session = brain::new_session(&settings, system);
+            let turn = session.start(text, png_b64)?;
+            Ok((settings, session, turn))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Run one task to completion (or until cancelled).
 pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     crate::sheets::new_task();
@@ -295,12 +336,22 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     }
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
-    let mut session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
+    // Auto: quick commands go to the fast model, the rest to the strong one.
+    let settings = match (&ctx.settings.fast_model, h.quick) {
+        (Some(fast), true) => with_model(&ctx.settings, fast),
+        _ => ctx.settings.clone(),
+    };
+    if ctx.settings.fast_model.is_some() {
+        ui.trace(format!("auto: {} for a {} command", settings.agent_model, if h.quick { "quick" } else { "complex" }));
+    }
     ui.thinking();
     let mut window = String::new();
     note_window(ui, &mut window);
     let mut asked = std::time::Instant::now();
-    let mut turn = session.start(&text, &shot.png_b64)?;
+    let (mut settings, mut session, mut turn) =
+        start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+    // Whether this task can still move up to the strong model.
+    let mut can_step_up = ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model;
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();
@@ -363,13 +414,35 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         note_window(ui, &mut window);
         asked = std::time::Instant::now();
         ui.thinking();
-        if plan.ongoing && since_start >= ROLL_AFTER {
+        let stuck = stats.failed_actions >= STEP_UP_FAILURES || (!plan.ongoing && steps >= STEP_UP_STEPS);
+        if can_step_up && stuck {
+            // The fast model is stuck: the strong one picks up from the screen as it is now.
+            can_step_up = false;
+            since_start = 0;
+            settings = with_model(&settings, &ctx.settings.agent_model);
+            ui.log(format!("Handing this to {}, the stronger model.", settings.agent_model));
+            ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+            shot = screen::capture()?;
+            hands.note_focus();
+            let resume = format!(
+                "{text}\n\nA quicker model started this task and got stuck ({} failed action{} in {steps} step{}). \
+                 The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
+                stats.failed_actions,
+                if stats.failed_actions == 1 { "" } else { "s" },
+                if steps == 1 { "" } else { "s" },
+            );
+            asked = std::time::Instant::now();
+            // If the key can't use the strong model, the fast one carries on.
+            (settings, session, turn) =
+                start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            view.saw_full(&shot);
+        } else if plan.ongoing && since_start >= ROLL_AFTER {
             // Fresh session: the goal and the screen as it is now, nothing older.
             since_start = 0;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             shot = screen::capture()?;
             hands.note_focus();
-            session = brain::new_session(&ctx.settings, system_prompt(shot.width, shot.height));
+            session = brain::new_session(&settings, system_prompt(shot.width, shot.height));
             let mut resume = format!(
                 "<ongoing_task>{}</ongoing_task>\nYou have been doing this for a while and keep_going is already on. \
                  Continue from the screen as it is now; don't finish until the user says stop. The current screenshot is attached.",
