@@ -1,7 +1,11 @@
 # Builds Panoram for Windows, macOS and Linux on GitHub's runners. A manual run (workflow_dispatch)
-# or a push to main just builds and keeps the files as workflow artifacts; publishing a release
-# also attaches them to it. The download buttons on projord.com point at
-# releases/latest/download/<file>, so publishing a release is all it takes to ship.
+# or a push to main just builds and keeps the files as workflow artifacts.
+#
+# To ship, push a version tag (git tag v1.2.3 && git push origin v1.2.3), optionally after making a
+# draft release for it with the notes. The tag builds everything (the Mac app notarized), then
+# attaches the files and only then publishes the release. The download buttons on projord.com
+# point at releases/latest/download/<file>, and a release only becomes the latest once its files
+# are on it, so they never 404. If any build fails, nothing is published.
 #
 #   Panoram.exe                    Windows 10/11 (x64)
 #   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+
@@ -17,11 +21,10 @@
 name: release
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]  # paths below don't apply to tags: a tag always builds and ships
     paths: ["src/**", "Cargo.*", "build.rs", "assets/**", ".github/workflows/release.yml"]
 
 permissions:
@@ -82,12 +85,13 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           EVENT: ${{ github.event_name }}
+          SHIP: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
           APP=Panoram.app
 
           if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
-            if [ "$EVENT" = release ]; then
+            if [ "$SHIP" = true ]; then
               echo "::error::MACOS_CERTIFICATE_P12_BASE64 is not set: a release must be signed and notarized."
               exit 1
             fi
@@ -124,7 +128,7 @@ jobs:
           codesign --verify --strict --verbose=2 $APP
           codesign --display --entitlements - $APP
 
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = push ] && [ "$SHIP" != true ]; then
             echo "::notice::Signed with Developer ID; not notarized (push to main)."
             ditto -c -k --keepParent $APP Panoram-macOS.zip
             exit 0
@@ -192,13 +196,31 @@ jobs:
         with: { name: linux, path: Panoram-Linux-x86_64.tar.gz }
 
   publish:
-    if: github.event_name == 'release'
+    # Only for a version tag, and only once all three builds passed.
+    if: github.ref_type == 'tag'
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
         with: { merge-multiple: true }
-      - env: { GH_TOKEN: "${{ github.token }}" }
+      - env:
+          GH_TOKEN: "${{ github.token }}"
+          TAG: "${{ github.ref_name }}"
+          REPO: "${{ github.repository }}"
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --clobber \
-            Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz
+          set -euo pipefail
+          FILES="Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz"
+          if gh release view "$TAG" --repo "$REPO" --json isDraft >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" = true ]; then
+              # A draft with notes was made for this tag: files first, then publish it.
+              gh release upload "$TAG" --repo "$REPO" --clobber $FILES
+              gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+            else
+              echo "::error::$TAG is already published; make a new version instead of replacing its files."
+              exit 1
+            fi
+          else
+            # No release yet: create it with the files already on it.
+            gh release create "$TAG" --repo "$REPO" --verify-tag --latest \
+              --title "Panoram ${TAG#v}" --generate-notes $FILES
+          fi
