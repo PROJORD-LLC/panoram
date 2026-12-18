@@ -1,6 +1,7 @@
-# Panoram Training Program Terms (draft, version 1)
+# Panoram Training Program Terms (version 1)
 
-*Draft for legal review before it is published at projord.com/panoram/tester-terms. Panoram's
+*Published at projord.com/panoram/tester-terms (public/pages/panoram/tester-terms.html in the
+projord repo; keep the two the same). Not yet reviewed by a lawyer. Panoram's
 `tester::TERMS_VERSION` and the tester service's `TERMS_VERSION` must be raised together whenever
 these terms change materially.*
 
@@ -110,4 +111,4 @@ anything else.
 
 ## Contact
 
-PROJORD LLC — [contact email to fill in]
+Questions: contact@projord.com
