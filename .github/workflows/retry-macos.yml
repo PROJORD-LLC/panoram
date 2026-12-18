@@ -1,0 +1,37 @@
+# When a release run fails only because GitHub had no macOS machine free ("The job was not acquired
+# by Runner ... even after multiple attempts"), run its failed jobs again, up to three attempts in
+# all. A stalled job never starts: it has no runner and no steps. Real build failures, and runs
+# someone cancelled, are left alone. Re-running the failed jobs also runs publish again, so a
+# version tag still ends with its release published.
+name: retry macOS
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run if the macOS job never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          stalled=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.name == "macos" and (.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0 and ((.runner_name // "") == ""))] | length')
+          built=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.name != "macos" and .name != "publish" and .conclusion == "failure")] | length')
+          if [ "$stalled" = "0" ] || [ "$built" != "0" ]; then
+            echo "Not a stalled macOS job; nothing to retry."
+            exit 0
+          fi
+          echo "::notice::The macOS job never got a machine (attempt $ATTEMPT). Running the failed jobs again."
+          gh run rerun "$RUN" --failed --repo "$REPO"
