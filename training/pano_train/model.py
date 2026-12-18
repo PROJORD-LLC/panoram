@@ -9,6 +9,7 @@ Panoram runs the same network (src/skill.rs): each frame goes through the ResNet
 features are kept, so a step costs one ResNet pass however many frames the model remembers.
 """
 
+import copy
 import json
 
 import numpy as np
@@ -41,6 +42,7 @@ class Policy(nn.Module):
         self.backbone = backbone(pretrained)
         self.register_buffer("mean", torch.tensor(MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(STD).view(1, 3, 1, 1), persistent=False)
+        self.drop = nn.Dropout(0.3)  # training only; Panoram runs without it
         self.trunk1 = nn.Linear(FRAMES * FEATURES + 2, HIDDEN)
         self.trunk2 = nn.Linear(HIDDEN, HIDDEN)
         self.key_head = nn.Linear(HIDDEN, max(keys, 1))
@@ -55,8 +57,8 @@ class Policy(nn.Module):
 
     def decide(self, feats, cursor):
         """feats: (b, FRAMES, FEATURES) oldest first; cursor: (b, 2) 0-1, or -1 when not shown."""
-        z = torch.cat([feats.flatten(1), cursor], 1)
-        z = F.relu(self.trunk2(F.relu(self.trunk1(z))))
+        z = torch.cat([self.drop(feats.flatten(1)), cursor], 1)
+        z = self.drop(F.relu(self.trunk2(self.drop(F.relu(self.trunk1(z))))))
         return self.key_head(z), self.button_head(z), self.dx_head(z), self.dy_head(z), self.wheel_head(z)
 
     def forward(self, frames, cursor):
@@ -125,29 +127,45 @@ def device():
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def _freeze_norms(model: Policy):
-    """The ResNet keeps the image statistics it learned on ImageNet: a few minutes of one game
-    would skew them."""
+def _freeze(model: Policy):
+    """The ResNet keeps the image statistics it learned on ImageNet (a few minutes of one game
+    would skew them), and its first layers (edges, colors, textures) as they are: with little
+    data, only the later ones adapt to the game."""
     for m in model.backbone.modules():
         if isinstance(m, nn.BatchNorm2d):
             m.eval()
             for p in m.parameters():
                 p.requires_grad_(False)
+    for part in (model.backbone.conv1, model.backbone.layer1):
+        for p in part.parameters():
+            p.requires_grad_(False)
 
 
-def train(model: Policy, new: Samples, replay: Samples | None, steps: int, batch: int = 32, lr: float = 3e-4):
+def _jitter(x):
+    """Small brightness and contrast changes per sample, so the model can't learn exact pixels."""
+    b = x.shape[0]
+    gain = 1 + (torch.rand(b, 1, 1, 1, 1, device=x.device) - 0.5) * 0.3
+    shift = (torch.rand(b, 1, 1, 1, 1, device=x.device) - 0.5) * 0.1
+    return (x * gain + shift).clamp(0, 1)
+
+
+def train(model: Policy, new: Samples, replay: Samples | None, steps: int, batch: int = 32, lr: float = 3e-4,
+          check: Samples | None = None, check_every: int = 250):
     """Trains on the new recordings, mixed half and half with the reminder set (if any), so the
-    model doesn't forget what it learned before. The ResNet learns more gently than the rest."""
+    model doesn't forget what it learned before. The ResNet learns more gently than the rest.
+    With `check` (frames held out of training), every `check_every` steps it's scored on them and
+    the best-scoring weights are the ones kept: it stops getting worse once it starts memorizing."""
     dev = device()
     model.to(dev).train()
-    _freeze_norms(model)
+    _freeze(model)
+    best, best_state = float("inf"), None
     seen = [p for p in model.backbone.parameters() if p.requires_grad]
     rest = [p for n, p in model.named_parameters() if not n.startswith("backbone.")]
     opt = torch.optim.AdamW([{"params": seen, "lr": lr / 3}, {"params": rest, "lr": lr}], weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[lr / 3, lr], total_steps=max(steps, 1), pct_start=0.1)
     cuda = dev.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=cuda)
-    for _ in range(steps):
+    for i in range(steps):
         if replay is not None and len(replay):
             half = batch // 2
             xs, cs, ts = new.batch(torch.randint(len(new), (half,)), dev)
@@ -156,6 +174,7 @@ def train(model: Policy, new: Samples, replay: Samples | None, steps: int, batch
             t = {k: torch.cat([ts[k], tr[k]]) for k in ts}
         else:
             x, c, t = new.batch(torch.randint(len(new), (batch,)), dev)
+        x = _jitter(x)
         opt.zero_grad(set_to_none=True)
         with torch.autocast(dev.type, dtype=torch.float16, enabled=cuda):
             l = loss(model(x, c), t)
@@ -165,6 +184,14 @@ def train(model: Policy, new: Samples, replay: Samples | None, steps: int, batch
         scaler.step(opt)
         scaler.update()
         sched.step()
+        if check is not None and len(check) and ((i + 1) % check_every == 0 or i + 1 == steps):
+            score = evaluate(model, check)
+            if score < best:
+                best, best_state = score, copy.deepcopy(model.state_dict())
+            model.train()
+            _freeze(model)
+    if best_state is not None:
+        model.load_state_dict(best_state)
     return model
 
 

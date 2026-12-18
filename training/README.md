@@ -28,8 +28,9 @@ A training pass:
 2. Takes in new recordings from the inbox. The service already deleted junk when it arrived.
 3. Sets about one in ten aside for testing (at most 30 minutes a program, and at most a fifth of
    what's held while data is scarce). Test recordings are never trained on.
-4. Once there's enough new data (5 minutes for a first model, then 2), trains the program's model
-   further on it, mixed with the reminder set.
+4. Once there's enough new data (5 minutes for a first model, then 2, or a fifth of the reminder
+   set once that's bigger, so mature models train in fewer, bigger rounds), trains the program's
+   model further on it, mixed with the reminder set.
 5. Keeps the new model only if it does better on the test recordings. It's then published:
    `skills/<program>/model.bin` (ONNX, which Panoram downloads, with its manifest inside) and
    `models/<program>/v<N>/`.
@@ -46,6 +47,10 @@ Models are kept apart from recordings: deleting recordings never changes a model
 .venv\Scripts\python -m modal deploy modal_app.py      # put it live
 .venv\Scripts\python -m modal run modal_app.py::train  # one training pass now
 ```
+
+Training uses at most 2 graphics-card hours a day (UTC; `DAILY_GPU_S` in modal_app.py), which caps
+the bill at about $1.20 a day on a T4. A pass that starts before the limit is reached finishes, so a
+day can go over by one pass. After that, recordings wait for the next day; nothing is lost.
 
 The storage key is the Modal secret `panoram-trainer` (`PANORAM_ADMIN_KEY`, the Worker's
 `ADMIN_SECRET`). Logs are in Modal's dashboard under the `panoram-trainer` app.

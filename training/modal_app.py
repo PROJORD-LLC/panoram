@@ -29,9 +29,22 @@ image = (
     .add_local_python_source("pano_train")
 )
 secret = modal.Secret.from_name("panoram-trainer")
-# Remembers that a training pass is under way, so the check doesn't start a second one.
+# Remembers that a training pass is under way, so the check doesn't start a second one, and how
+# much graphics-card time today's passes used.
 running = modal.Dict.from_name("panoram-trainer-running", create_if_missing=True)
 TRAIN_TIMEOUT_S = 3 * 3600
+# The most graphics-card time a day (UTC) spent training: the bill's ceiling. Recordings that
+# arrive after it's used wait for the next day; nothing is lost.
+DAILY_GPU_S = 2 * 3600
+
+
+def today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def used_today() -> float:
+    u = running.get("usage") or {}
+    return u.get("seconds", 0.0) if u.get("day") == today() else 0.0
 
 
 # Frames are held in memory while training: up to about 2.5 hours of recordings a program at 256x144.
@@ -39,9 +52,12 @@ TRAIN_TIMEOUT_S = 3 * 3600
 def train():
     from pano_train import loop
 
+    started = time.time()
+    running["since"] = started  # also when started by hand
     try:
         loop.run(force=True, once=True)
     finally:
+        running["usage"] = {"day": today(), "seconds": used_today() + time.time() - started}
         running.pop("since", None)
 
 
@@ -53,6 +69,10 @@ def check():
     since = running.get("since")
     if since and time.time() - since < TRAIN_TIMEOUT_S:
         print("a training pass is already under way")
+        return
+    if used_today() >= DAILY_GPU_S:
+        print(f"today's graphics-card time is used ({used_today() / 3600:.1f} h); training resumes tomorrow (UTC)")
+        loop.ready(Store())  # still drops deleted recordings from the state
         return
     programs = loop.ready(Store())
     if not programs:

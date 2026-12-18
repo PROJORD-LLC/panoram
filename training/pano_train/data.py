@@ -116,3 +116,21 @@ def key_vocab(recordings: list, size: int = 32) -> list:
             for k in held:
                 counts[k] = counts.get(k, 0) + 1
     return [k for k, _ in sorted(counts.items(), key=lambda kv: -kv[1])[:size]]
+
+
+def split_tail(r: Recording, share: float) -> tuple:
+    """The recording without its last `share`, and that last part (its own first frame starts a
+    new stack, so the two never share frames)."""
+    n = len(r.frames)
+    cut = max(1, min(n - 1, int(n * (1 - share))))
+
+    def part(sl, first_starts: bool):
+        starts = r.starts[sl].copy()
+        if first_starts and len(starts):
+            starts[0] = True
+        return Recording(
+            key=r.key, program=r.program, seconds=r.seconds * (len(starts) / n), frames=r.frames[sl], starts=starts,
+            t=r.t[sl], keys=r.keys[sl], buttons=r.buttons[sl], dx=r.dx[sl], dy=r.dy[sl], wheel=r.wheel[sl], cursor=r.cursor[sl],
+        )
+
+    return part(slice(0, cut), False), part(slice(cut, n), True)

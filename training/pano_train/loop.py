@@ -43,7 +43,8 @@ EVAL_EVERY = 10
 EVAL_BUDGET_S = 30 * 60
 REPLAY_BUDGET_S = 2 * 3600
 FIRST_MODEL_S = 5 * 60  # recordings needed (besides the test ones) before a first model
-MORE_S = 2 * 60  # new recordings needed before training further
+MORE_S = 2 * 60  # new recordings needed before training further...
+MORE_SHARE = 0.2  # ...or this share of the reminder set, if more: fewer, bigger rounds once a model has learned a lot
 IDLE_TO_TRAIN_S = 10 * 60  # training uses the graphics card: only when nobody's at the computer
 POLL_S = 60
 BETTER_BY = 0.002  # a new model must test at least this much (0.2%) better
@@ -249,8 +250,11 @@ def train_program(store: Store, program: str, prog: dict, new_keys: list, rebuil
     surprise = {r.key: (model.evaluate(old_net, model.Samples([r], vocab)) if not first else 0.0) for r in new}
     before = model.evaluate(old_net, test_set) if not first else float("inf")
     net = copy.deepcopy(old_net)
-    new_samples = model.Samples(new, vocab)
-    model.train(net, new_samples, model.Samples(reminders, vocab) if reminders else None, steps_for(len(new_samples), first))
+    # The last tenth of each new recording is held out: training keeps the weights that do best on it.
+    parts = [data.split_tail(r, 0.1) for r in new]
+    new_samples = model.Samples([a for a, _ in parts], vocab)
+    check = model.Samples([b for _, b in parts], vocab)
+    model.train(net, new_samples, model.Samples(reminders, vocab) if reminders else None, steps_for(len(new_samples), first), check=check)
     after = model.evaluate(net, test_set)
     acc = model.key_accuracy(net, test_set)
     helped = after < before * (1 - BETTER_BY)
@@ -337,7 +341,7 @@ def cycle(store: Store, state: dict, force: bool = False) -> bool:
             else:
                 waiting.append(e)
         new_s = sum(e["seconds"] for e in waiting)
-        need = FIRST_MODEL_S if prog["version"] == 0 else MORE_S
+        need = needed_s(prog)
         if new_s < need:
             continue
         if not force and idle_s() < IDLE_TO_TRAIN_S:
@@ -361,8 +365,10 @@ def ready(store: Store) -> list:
     """A cheap check, without a graphics card: drops deleted recordings from the state, then says
     which programs have enough new recordings waiting to be worth a training run."""
     state = load_state(store)
+    before = json.dumps(state, sort_keys=True)
     present = reconcile(store, state)
-    save_state(state, store)
+    if json.dumps(state, sort_keys=True) != before:  # only when something was deleted: never races a training pass
+        save_state(state, store)
     waiting = {}
     for o in store.list("inbox/"):
         body = store.get(o["key"])
@@ -376,9 +382,16 @@ def ready(store: Store) -> list:
         prog = state["programs"].get(program)
         first = not prog or prog["version"] == 0
         # A first model also sets a recording aside for testing, so it needs a little more.
-        if seconds >= (FIRST_MODEL_S * 1.25 if first else MORE_S) and program not in out:
+        if seconds >= needed_s(prog) * (1.25 if first else 1) and program not in out:
             out.append(program)
     return out
+
+
+def needed_s(prog: dict | None) -> float:
+    """New recordings a program needs before its next training round."""
+    if not prog or prog["version"] == 0:
+        return FIRST_MODEL_S
+    return max(MORE_S, MORE_SHARE * sum(r["seconds"] for r in prog["replay"]))
 
 
 def data_seconds(key: str) -> float:
