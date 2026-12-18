@@ -4,5 +4,6 @@ Name=Panoram
 Comment=Hands-free, voice-driven computer control
 Exec=Panoram
 Icon=panoram
+StartupWMClass=panoram
 Terminal=false
 Categories=Utility;Accessibility;

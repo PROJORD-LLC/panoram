@@ -277,7 +277,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let mut viewport = egui::ViewportBuilder::default().with_title("Panoram");
+    // The app ID matches panoram.desktop (packaging/linux), so Linux taskbars show its icon.
+    let mut viewport = egui::ViewportBuilder::default().with_title("Panoram").with_app_id("panoram");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(LOGO_PNG) {
         viewport = viewport.with_icon(icon);
     }
