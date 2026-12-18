@@ -326,6 +326,20 @@ fn key_name(vk: u16) -> String {
 /// Shrinks a captured picture to `w`x`h` RGB by averaging each block of pixels (up to 4x4 samples
 /// a block). Much faster than a general resize: a full-HD frame takes a few milliseconds, where
 /// the recorder has 50 for each frame.
+/// A square of `img` at `size`x`size` covering `share` of its height, around `center` (0-1 in the
+/// picture; kept inside it), and where its center ended up. Panoram records it with each frame
+/// and its learned models see it: the detail around the pointer that the shrunk frame loses.
+pub(crate) fn square(img: &image::RgbaImage, center: [f64; 2], share: f64, size: u32) -> (Vec<u8>, [f64; 2]) {
+    let (w, h) = img.dimensions();
+    let side = ((h as f64 * share).round() as u32).clamp(16, w.min(h));
+    let half = side as f64 / 2.0;
+    let cx = (center[0] * w as f64).clamp(half, w as f64 - half);
+    let cy = (center[1] * h as f64).clamp(half, h as f64 - half);
+    let (x, y) = ((cx - half).round() as u32, (cy - half).round() as u32);
+    let crop = image::imageops::crop_imm(img, x.min(w - side), y.min(h - side), side, side).to_image();
+    (shrink(&crop, size, size), [cx / w as f64, cy / h as f64])
+}
+
 pub(crate) fn shrink(img: &image::RgbaImage, w: u32, h: u32) -> Vec<u8> {
     let (sw, sh) = img.dimensions();
     let src = img.as_raw();
@@ -619,6 +633,17 @@ mod imp {
         ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then(|| [(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0])
     }
 
+    /// How many times a second the monitor showing the middle of `rect` refreshes (60 if unknown).
+    pub fn refresh_hz(rect: (i32, i32, u32, u32)) -> u32 {
+        let center = (rect.0 + rect.2 as i32 / 2, rect.1 + rect.3 as i32 / 2);
+        xcap::Monitor::from_point(center.0, center.1)
+            .and_then(|m| m.frequency())
+            .map(|f| f.round() as u32)
+            .ok()
+            .filter(|f| *f >= 24)
+            .unwrap_or(60)
+    }
+
     /// Average difference between two frames, sampled sparsely (0-255).
     pub fn change(a: &[u8], b: &[u8]) -> f64 {
         if a.len() != b.len() || a.is_empty() {
@@ -644,6 +669,13 @@ mod imp {
         stream: Option<Stream>,
         /// The stream failed for this area: copy instead until the area changes.
         no_stream: Option<(u32, u32, u32, u32)>,
+        /// Pictures a second the stream delivers.
+        fps: u32,
+        /// The last picture at full size, kept when asked for (grab_detail).
+        full: Option<image::RgbaImage>,
+        keep_full: bool,
+        /// The last grab got a picture the screen hadn't shown before (or copied one).
+        fresh: bool,
     }
 
     struct Stream {
@@ -652,6 +684,8 @@ mod imp {
         area: (u32, u32, u32, u32),
         /// The last frame, shrunk, at this output size.
         last: Option<(Vec<u8>, (u32, u32))>,
+        /// A frame `wait` received, not yet taken.
+        pending: Option<xcap::Frame>,
         started: Instant,
     }
 
@@ -663,7 +697,40 @@ mod imp {
 
     impl Grabber {
         pub fn new() -> Grabber {
-            Grabber { monitor: None, stream: None, no_stream: None }
+            Grabber::at(30)
+        }
+
+        /// A grabber whose stream delivers `fps` pictures a second (at least as many as are taken).
+        pub fn at(fps: u32) -> Grabber {
+            Grabber { monitor: None, stream: None, no_stream: None, fps, full: None, keep_full: false, fresh: false }
+        }
+
+        /// Asks the stream for up to `fps` pictures a second from now on.
+        pub fn set_fps(&mut self, fps: u32) {
+            if fps != self.fps {
+                self.fps = fps;
+                self.stream = None;
+            }
+        }
+
+        /// Waits up to `timeout` for the screen to show something new (the stream only delivers
+        /// a picture when one was drawn). False if nothing came, or there's no stream to wait on.
+        pub fn wait(&mut self, timeout: Duration) -> bool {
+            let Some(s) = self.stream.as_mut() else { return false };
+            if s.pending.is_none() {
+                s.pending = s.frames.recv_timeout(timeout).ok();
+            }
+            s.pending.is_some()
+        }
+
+        /// The last grab's picture was new: not the same one as before.
+        pub fn fresh(&self) -> bool {
+            self.fresh
+        }
+
+        /// Pictures come from the stream, not the slower ordinary copy.
+        pub fn streaming(&self) -> bool {
+            self.stream.is_some()
         }
 
         /// The picture inside `rect` (screen pixels) at `w`x`h`, and the size captured.
@@ -697,17 +764,17 @@ mod imp {
             }
             if self.stream.is_none() && self.no_stream != Some(area) {
                 let options = xcap::VideoRecorderOptions::default()
-                    .fps(30)
+                    .fps(self.fps)
                     .region(xcap::CaptureRegion { x, y, width: cw, height: ch });
                 match m.video_recorder_with_options(options) {
                     Ok((recorder, frames)) if recorder.start().is_ok() => {
-                        self.stream = Some(Stream { recorder, frames, area, last: None, started: Instant::now() });
+                        self.stream = Some(Stream { recorder, frames, area, last: None, pending: None, started: Instant::now() });
                     }
                     _ => self.no_stream = Some(area),
                 }
             }
             if let Some(s) = self.stream.as_mut() {
-                let mut newest = None;
+                let mut newest = s.pending.take();
                 while let Ok(f) = s.frames.try_recv() {
                     newest = Some(f);
                 }
@@ -715,9 +782,13 @@ mod imp {
                 if newest.is_none() && s.last.is_none() {
                     newest = s.frames.recv_timeout(Duration::from_millis(100)).ok();
                 }
+                self.fresh = newest.is_some();
                 if let Some(f) = newest {
                     if let Some(img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
                         s.last = Some((super::shrink(&img, w, h), (w, h)));
+                        if self.keep_full {
+                            self.full = Some(img);
+                        }
                     }
                 }
                 match &s.last {
@@ -732,7 +803,29 @@ mod imp {
                 }
             }
             let img = m.capture_region(x, y, cw, ch).ok()?;
-            Some((super::shrink(&img, w, h), (cw, ch)))
+            self.fresh = true;
+            let out = super::shrink(&img, w, h);
+            if self.keep_full {
+                self.full = Some(img);
+            }
+            Some((out, (cw, ch)))
+        }
+
+        /// As `grab`, plus the detail square (super::square) around `center` (0-1 in the area)
+        /// and where its center ended up.
+        pub fn grab_detail(
+            &mut self,
+            rect: (i32, i32, u32, u32),
+            w: u32,
+            h: u32,
+            center: [f64; 2],
+            share: f64,
+            size: u32,
+        ) -> Option<(Vec<u8>, (Vec<u8>, [f64; 2]), (u32, u32))> {
+            self.keep_full = true;
+            let (rgb, captured) = self.grab(rect, w, h)?;
+            let detail = super::square(self.full.as_ref()?, center, share, size);
+            Some((rgb, detail, captured))
         }
     }
     /// One recording being written: `video.h264` and `frames.jsonl`, one line per video frame.
@@ -742,6 +835,9 @@ mod imp {
         lines: std::io::BufWriter<std::fs::File>,
         yuv: YUVBuffer,
         size: (u32, u32),
+        /// The detail squares' video (`detail.h264`), one square per frame, when recorded.
+        detail: Option<Detail>,
+        fps: f64,
         t0: Instant,
         gap: bool,
         pub frames: u64,
@@ -749,6 +845,13 @@ mod imp {
         /// Time actually recorded, in ms: the time between kept frames, not counting gaps.
         pub active_ms: u64,
         last_t: Option<u64>,
+    }
+
+    struct Detail {
+        encoder: Encoder,
+        video: std::io::BufWriter<std::fs::File>,
+        yuv: YUVBuffer,
+        size: u32,
     }
 
     impl Clip {
@@ -769,10 +872,15 @@ mod imp {
 
     impl Clip {
         pub fn create(folder: &std::path::Path, w: u32, h: u32, bitrate: u32) -> Result<Clip> {
+            Clip::create_at(folder, w, h, bitrate, FPS)
+        }
+
+        /// A clip recorded at `fps` frames a second.
+        pub fn create_at(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64) -> Result<Clip> {
             std::fs::create_dir_all(folder)?;
             let config = EncoderConfig::new()
                 .bitrate(BitRate::from_bps(bitrate))
-                .max_frame_rate(FrameRate::from_hz(FPS as f32))
+                .max_frame_rate(FrameRate::from_hz(fps as f32))
                 // Never drop frames: every frame must stay paired with its inputs line.
                 .rate_control_mode(RateControlMode::Quality)
                 .skip_frames(false);
@@ -783,6 +891,8 @@ mod imp {
                 lines: std::io::BufWriter::new(std::fs::File::create(folder.join("frames.jsonl"))?),
                 yuv: YUVBuffer::new(w as usize, h as usize),
                 size: (w, h),
+                detail: None,
+                fps,
                 t0: Instant::now(),
                 gap: false,
                 frames: 0,
@@ -792,16 +902,52 @@ mod imp {
             })
         }
 
+        /// Also records a detail square (`size`x`size`) with every frame, in `detail.h264`.
+        pub fn with_detail(mut self, folder: &std::path::Path, size: u32, bitrate: u32) -> Result<Clip> {
+            let config = EncoderConfig::new()
+                .bitrate(BitRate::from_bps(bitrate))
+                .max_frame_rate(FrameRate::from_hz(self.fps as f32))
+                .rate_control_mode(RateControlMode::Quality)
+                .skip_frames(false);
+            let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
+            self.detail = Some(Detail {
+                encoder,
+                video: std::io::BufWriter::new(std::fs::File::create(folder.join("detail.h264"))?),
+                yuv: YUVBuffer::new(size as usize, size as usize),
+                size,
+            });
+            Ok(self)
+        }
+
         /// Something was left out here (paused, idle, excluded): the next frame starts a new clip.
         pub fn gap(&mut self) {
             self.gap = true;
         }
 
         pub fn add(&mut self, rgb: &[u8], inputs: &Inputs, cursor: Option<[f64; 2]>) -> Result<()> {
+            self.add_with(rgb, None, inputs, cursor)
+        }
+
+        /// A frame and, for a clip with detail squares, its square and where its center was (0-1
+        /// in the window).
+        pub fn add_with(&mut self, rgb: &[u8], square: Option<(&[u8], [f64; 2])>, inputs: &Inputs, cursor: Option<[f64; 2]>) -> Result<()> {
             if self.gap && self.frames > 0 {
                 let gap = format!("{{\"gap\":true,\"t\":{}}}", self.t0.elapsed().as_millis());
                 writeln!(self.lines, "{gap}")?;
                 self.encoder.force_intra_frame();
+                if let Some(d) = self.detail.as_mut() {
+                    d.encoder.force_intra_frame();
+                }
+            }
+            let mut detail_at = None;
+            if let Some(d) = self.detail.as_mut() {
+                let (sq, at) = square.ok_or_else(|| anyhow!("this clip needs a detail square with each frame"))?;
+                d.yuv.read_rgb8(RgbSliceU8::new(sq, (d.size as usize, d.size as usize)));
+                let encoded = d.encoder.encode(&d.yuv).map_err(|e| anyhow!("video encoder: {e}"))?;
+                let chunk = encoded.to_vec();
+                d.video.write_all(&chunk)?;
+                self.bytes += chunk.len() as u64;
+                detail_at = Some([(at[0] * 1000.0).round() / 1000.0, (at[1] * 1000.0).round() / 1000.0]);
             }
             let now = self.t0.elapsed().as_millis() as u64;
             if let (Some(prev), false) = (self.last_t, self.gap) {
@@ -833,6 +979,10 @@ mod imp {
                 "wheel": inputs.wheel,
                 "cursor": cursor,
             });
+            let mut line = line;
+            if let Some(at) = detail_at {
+                line["detail"] = serde_json::json!(at);
+            }
             let line = line.to_string();
             writeln!(self.lines, "{line}")?;
             self.bytes += 80;
@@ -840,6 +990,9 @@ mod imp {
             if self.frames % (FPS as u64 * 5) == 0 {
                 self.video.flush()?;
                 self.lines.flush()?;
+                if let Some(d) = self.detail.as_mut() {
+                    d.video.flush()?;
+                }
             }
             Ok(())
         }
@@ -847,6 +1000,9 @@ mod imp {
         pub fn finish(mut self) -> Result<()> {
             self.video.flush()?;
             self.lines.flush()?;
+            if let Some(d) = self.detail.as_mut() {
+                d.video.flush()?;
+            }
             Ok(())
         }
     }
@@ -996,7 +1152,7 @@ mod imp {
 
 pub use imp::titles;
 #[cfg(windows)]
-pub(crate) use imp::{app_name, change, client_rect, cursor_in, exe_path, take_inputs, title, touched, Clip, Grabber, RawInput};
+pub(crate) use imp::{app_name, change, client_rect, cursor_in, exe_path, refresh_hz, take_inputs, title, touched, Clip, Grabber, RawInput};
 
 #[cfg(test)]
 mod tests {

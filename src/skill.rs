@@ -3,21 +3,23 @@
 //! there is one, and when the AI hands the game over (the autoplay tool) the model plays on this
 //! computer, many times a second, with no AI calls, until the user says stop.
 //!
-//! A skill is one safetensors file: a ResNet-18 that turns each frame into features, and a small
-//! network that decides from the last few frames' features and where the cursor is. Its manifest
-//! (key names, frame size, pace) is in the file's metadata. Each frame goes through the ResNet
-//! once and its features are kept, so a step costs one ResNet pass.
+//! A skill is a manifest (key names, frame and square size, pace, mouse movement sizes) followed by
+//! an ONNX graph of one step (the trainer's model.export): a ResNet-18 turns the newest frame, and
+//! a sharp square of the window around the pointer (or its middle), into features, and a small
+//! network decides from those and the earlier frames' features, which Panoram keeps.
+//!
+//! ONNX Runtime runs it, through DirectML on the graphics card (any DirectX 12 card; about 2 ms a
+//! step) or on the processor when that's not possible. Panoram carries ONNX Runtime and DirectML
+//! inside it (build.rs) and writes them next to its data the first time a model runs.
 
 use anyhow::{anyhow, bail, Context, Result};
-use candle_core::{DType, Device, Module, Tensor, D};
-use candle_nn::{Func, Linear, VarBuilder};
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The kind of network this Panoram runs (the trainer's model.ARCH).
-const ARCH: u32 = 2;
+const ARCH: u32 = 3;
 /// Check for a newer model at most this often.
 const CHECK_EVERY: Duration = Duration::from_secs(600);
 
@@ -29,6 +31,11 @@ pub struct Manifest {
     pub keys: Vec<String>,
     pub buttons: Vec<String>,
     pub move_edges: Vec<f32>,
+    /// The movement each bin stands for (one more than the edges); the middle of its edges if absent.
+    #[serde(default)]
+    pub move_values: Vec<f32>,
+    /// The detail square each frame comes with.
+    pub detail: DetailSpec,
     /// Movement in the data is per this many milliseconds.
     pub move_per_ms: f32,
     pub frames: usize,
@@ -36,6 +43,14 @@ pub struct Manifest {
     pub height: u32,
     /// The usual time between frames in the recordings it learned from.
     pub step_ms: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DetailSpec {
+    /// Pixels a side.
+    pub size: u32,
+    /// Share of the window's height it covers.
+    pub share: f64,
 }
 
 /// The program name as the trainer files it: lowercase ASCII words joined by "-".
@@ -61,16 +76,22 @@ fn folder(slug: &str) -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("Panoram").join("skills").join(slug))
 }
 
-/// The manifest in a skill file's safetensors header, if it's a kind this Panoram runs.
-fn manifest(bytes: &[u8]) -> Result<Manifest> {
-    let n = u64::from_le_bytes(bytes.get(..8).ok_or_else(|| anyhow!("not a model file"))?.try_into()?) as usize;
-    let header: serde_json::Value = serde_json::from_slice(bytes.get(8..8 + n).ok_or_else(|| anyhow!("not a model file"))?)?;
-    let text = header["__metadata__"]["panoram"].as_str().ok_or_else(|| anyhow!("not a Panoram model"))?;
-    let m: Manifest = serde_json::from_str(text)?;
+/// How a skill file starts (the trainer's model.MAGIC).
+const MAGIC: &[u8] = b"PANORAM-ONNX1\n";
+
+/// A skill file's manifest and its ONNX graph, if it's a kind this Panoram runs.
+fn split(bytes: &[u8]) -> Result<(Manifest, &[u8])> {
+    let rest = bytes.strip_prefix(MAGIC).ok_or_else(|| anyhow!("made for another version of Panoram"))?;
+    let n = u32::from_le_bytes(rest.get(..4).ok_or_else(|| anyhow!("not a model file"))?.try_into()?) as usize;
+    let m: Manifest = serde_json::from_slice(rest.get(4..4 + n).ok_or_else(|| anyhow!("not a model file"))?)?;
     if m.arch != ARCH {
         bail!("made for another version of Panoram");
     }
-    Ok(m)
+    Ok((m, &rest[4 + n..]))
+}
+
+fn manifest(bytes: &[u8]) -> Result<Manifest> {
+    Ok(split(bytes)?.0)
 }
 
 /// Last check per program: when, and the file it found (None: there's no skill).
@@ -134,22 +155,6 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
     }
 }
 
-/// The network, on the CPU.
-pub struct Net {
-    pub manifest: Manifest,
-    backbone: Func<'static>,
-    trunk1: Linear,
-    trunk2: Linear,
-    key: Linear,
-    button: Linear,
-    dx: Linear,
-    dy: Linear,
-    wheel: Linear,
-    mean: Tensor,
-    std: Tensor,
-    history: Vec<Tensor>,
-}
-
 /// What the model does this step.
 #[derive(Debug, Default, PartialEq)]
 pub struct Step {
@@ -162,29 +167,87 @@ pub struct Step {
     pub wheel: i32,
 }
 
+/// Features the network keeps for each frame: the frame's, its square's, and where the square was.
+const PER_FRAME: usize = 2 * 512 + 2;
+
+/// ONNX Runtime, loaded once: from the DLLs Panoram carries, written next to its data.
+#[cfg(windows)]
+mod runtime {
+    use anyhow::{anyhow, Result};
+    use std::sync::OnceLock;
+
+    const VERSION: &str = "1.24.4-directml-1.15.4";
+    static FILES: [(&str, &[u8]); 3] = [
+        ("DirectML.dll", include_bytes!(concat!(env!("OUT_DIR"), "/DirectML.dll"))),
+        ("onnxruntime_providers_shared.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime_providers_shared.dll"))),
+        ("onnxruntime.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime.dll"))),
+    ];
+    static ENV: OnceLock<std::result::Result<ort::environment::Environment, String>> = OnceLock::new();
+
+    pub fn env() -> Result<&'static ort::environment::Environment> {
+        ENV.get_or_init(|| load().map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("ONNX Runtime: {e}"))
+    }
+
+    fn load() -> Result<ort::environment::Environment> {
+        let dir = dirs::data_local_dir().ok_or_else(|| anyhow!("no data folder"))?.join("Panoram").join("onnxruntime").join(VERSION);
+        std::fs::create_dir_all(&dir)?;
+        for (name, bytes) in FILES {
+            let path = dir.join(name);
+            if std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
+                let part = dir.join(format!("{name}.part"));
+                std::fs::write(&part, bytes)?;
+                std::fs::rename(&part, &path)?;
+            }
+            // Loaded by full path first, so onnxruntime.dll finds DirectML.dll already loaded
+            // rather than whichever one Windows would find on its own.
+            if name != "onnxruntime.dll" {
+                let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
+                if unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) }.is_null() {
+                    return Err(anyhow!("couldn't load {name}"));
+                }
+            }
+        }
+        let env = ort::init_from(dir.join("onnxruntime.dll"))?.with_name("panoram").build()?;
+        Ok(env)
+    }
+
+    trait WideNul {
+        fn encode_wide_nul(&self) -> Vec<u16>;
+    }
+
+    impl WideNul for std::ffi::OsStr {
+        fn encode_wide_nul(&self) -> Vec<u16> {
+            use std::os::windows::ffi::OsStrExt;
+            self.encode_wide().chain(Some(0)).collect()
+        }
+    }
+}
+
+/// The network, run by ONNX Runtime: on the graphics card through DirectML, else the processor.
+#[cfg(windows)]
+pub struct Net {
+    pub manifest: Manifest,
+    session: ort::session::Session,
+    /// The earlier frames' rows, oldest first.
+    history: Vec<Vec<f32>>,
+}
+
+#[cfg(windows)]
 impl Net {
     pub fn load(path: &std::path::Path) -> Result<Net> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let manifest = manifest(&bytes)?;
-        let dev = Device::Cpu;
-        let vb = VarBuilder::from_buffered_safetensors(bytes, DType::F32, &dev)?;
-        let feats = 512;
-        let hidden = vb.get_unchecked_dtype("trunk2.weight", DType::F32)?.dim(0)?;
-        let lin = |name: &str, i: usize, o: usize| candle_nn::linear(i, o, vb.pp(name));
-        Ok(Net {
-            backbone: candle_transformers::models::resnet::resnet18_no_final_layer(vb.pp("backbone"))?,
-            trunk1: lin("trunk1", manifest.frames * feats + 2, hidden)?,
-            trunk2: lin("trunk2", hidden, hidden)?,
-            key: lin("key", hidden, manifest.keys.len().max(1))?,
-            button: lin("button", hidden, manifest.buttons.len())?,
-            dx: lin("dx", hidden, manifest.move_edges.len() + 1)?,
-            dy: lin("dy", hidden, manifest.move_edges.len() + 1)?,
-            wheel: lin("wheel", hidden, 3)?,
-            mean: Tensor::new(&[0.485f32, 0.456, 0.406], &dev)?.reshape((1, 3, 1, 1))?,
-            std: Tensor::new(&[0.229f32, 0.224, 0.225], &dev)?.reshape((1, 3, 1, 1))?,
-            manifest,
-            history: Vec::new(),
-        })
+        let (manifest, graph) = split(&bytes)?;
+        let fail = |e: ort::Error<ort::session::builder::SessionBuilder>| anyhow!("{e}");
+        let session = ort::session::Session::builder(runtime::env()?)?
+            // DirectML needs these two off; the processor is used if DirectML can't start.
+            .with_memory_pattern(false)
+            .map_err(fail)?
+            .with_parallel_execution(false)
+            .map_err(fail)?
+            .with_execution_providers([ort::ep::DirectML::default().build()])
+            .map_err(fail)?
+            .commit_from_memory(graph)?;
+        Ok(Net { manifest, session, history: Vec::new() })
     }
 
     /// Forget earlier frames (after a pause): the next frame starts a new stack.
@@ -192,63 +255,114 @@ impl Net {
         self.history.clear();
     }
 
-    /// One step: `rgb` is the newest frame (width x height x 3), `cursor` where the cursor is in
-    /// the window (0-1), if it's showing.
-    pub fn step(&mut self, rgb: &[u8], cursor: Option<[f64; 2]>) -> Result<Step> {
+    /// A picture (h x w x 3 bytes) as the network takes it: (1, 3, h, w), 0-1.
+    fn tensor(rgb: &[u8], w: usize, h: usize) -> Result<ort::value::Tensor<f32>> {
+        let mut planes = vec![0f32; 3 * w * h];
+        for (i, px) in rgb.chunks_exact(3).enumerate() {
+            for c in 0..3 {
+                planes[c * w * h + i] = px[c] as f32 / 255.0;
+            }
+        }
+        Ok(ort::value::Tensor::from_array(([1usize, 3, h, w], planes))?)
+    }
+
+    /// Runs one step with `past` as the earlier frames' rows; the decisions and this frame's row.
+    fn run(&mut self, rgb: &[u8], square: &[u8], has: f32, at: [f32; 2], past: &[Vec<f32>], cursor: [f32; 2]) -> Result<(Vec<Vec<f32>>, Vec<f32>)> {
         let m = &self.manifest;
-        let (w, h) = (m.width as usize, m.height as usize);
+        let (w, h, s) = (m.width as usize, m.height as usize, m.detail.size as usize);
+        let flat: Vec<f32> = past.iter().flatten().copied().collect();
+        let outputs = self.session.run(ort::inputs![
+            "frame" => Self::tensor(rgb, w, h)?,
+            "square" => Self::tensor(square, s, s)?,
+            "has" => ort::value::Tensor::from_array(([1usize, 1], vec![has]))?,
+            "where" => ort::value::Tensor::from_array(([1usize, 2], at.to_vec()))?,
+            "past" => ort::value::Tensor::from_array(([1usize, past.len(), PER_FRAME], flat))?,
+            "cursor" => ort::value::Tensor::from_array(([1usize, 2], cursor.to_vec()))?,
+        ])?;
+        let mut heads = vec![];
+        for name in ["keys", "buttons", "dx", "dy", "wheel"] {
+            heads.push(outputs[name].try_extract_tensor::<f32>()?.1.to_vec());
+        }
+        let row = outputs["row"].try_extract_tensor::<f32>()?.1.to_vec();
+        Ok((heads, row))
+    }
+
+    /// One step: `rgb` is the newest frame (width x height x 3), `square` its detail square
+    /// (size x size x 3) and where its center was (0-1 in the window), `cursor` where the cursor
+    /// is in the window (0-1), if it's showing.
+    pub fn step(&mut self, rgb: &[u8], square: Option<(&[u8], [f64; 2])>, cursor: Option<[f64; 2]>) -> Result<Step> {
+        let m = self.manifest.clone();
+        let (w, h, s) = (m.width as usize, m.height as usize, m.detail.size as usize);
         if rgb.len() != w * h * 3 {
             bail!("frame is {} bytes, not {w}x{h}", rgb.len());
         }
-        let x = Tensor::from_slice(rgb, (h, w, 3), &Device::Cpu)?
-            .permute((2, 0, 1))?
-            .to_dtype(DType::F32)?
-            .affine(1.0 / 255.0, 0.0)?
-            .unsqueeze(0)?;
-        let x = x.broadcast_sub(&self.mean)?.broadcast_div(&self.std)?;
-        let f = self.backbone.forward(&x)?; // (1, 512)
-        // Before there are enough frames, the first one stands in for the older ones, as in training.
-        if self.history.is_empty() {
-            self.history = vec![f.clone(); m.frames];
-        } else {
-            self.history.remove(0);
-            self.history.push(f);
-        }
-        let c = cursor.map(|c| [c[0] as f32, c[1] as f32]).unwrap_or([-1.0, -1.0]);
-        let z = Tensor::cat(&[Tensor::cat(&self.history, 1)?, Tensor::new(&[c], &Device::Cpu)?], 1)?;
-        let z = self.trunk2.forward(&self.trunk1.forward(&z)?.relu()?)?.relu()?;
-        let on = |l: &Linear, names: &[String]| -> Result<Vec<String>> {
-            let v: Vec<f32> = l.forward(&z)?.squeeze(0)?.to_vec1()?;
-            Ok(v.iter().zip(names).filter(|(x, _)| **x > 0.0).map(|(_, n)| n.clone()).collect())
+        // Without a square, its features are zeros and its place -1, as for older recordings.
+        let blank = vec![0u8; s * s * 3];
+        let (sq, has, at) = match square {
+            Some((px, at)) if px.len() == s * s * 3 => (px, 1.0, [at[0] as f32, at[1] as f32]),
+            Some((px, _)) => bail!("square is {} bytes, not {s}x{s}", px.len()),
+            None => (&blank[..], 0.0, [-1.0, -1.0]),
         };
-        let pick = |l: &Linear| -> Result<usize> { Ok(l.forward(&z)?.argmax(D::Minus1)?.squeeze(0)?.to_scalar::<u32>()? as usize) };
-        let center = |bin: usize| move_value(&m.move_edges, bin);
+        let c = cursor.map(|c| [c[0] as f32, c[1] as f32]).unwrap_or([-1.0, -1.0]);
+        let keep = m.frames.saturating_sub(1);
+        // Before there are enough frames, the first one stands in for the older ones, as in
+        // training: its row is found first, then the step runs with it in every earlier place.
+        if self.history.is_empty() {
+            let (_, row) = self.run(rgb, sq, has, at, &vec![vec![0.0; PER_FRAME]; keep], c)?;
+            self.history = vec![row; keep];
+        }
+        let past = self.history.clone();
+        let (heads, row) = self.run(rgb, sq, has, at, &past, c)?;
+        if keep > 0 {
+            self.history.remove(0);
+            self.history.push(row);
+        }
+        let on = |v: &[f32], names: &[String]| v.iter().zip(names).filter(|(x, _)| **x > 0.0).map(|(_, n)| n.clone()).collect();
+        let pick = |v: &[f32]| v.iter().enumerate().fold((0, f32::MIN), |b, (i, x)| if *x > b.1 { (i, *x) } else { b }).0;
+        let center = |bin: usize| match m.move_values.get(bin) {
+            Some(v) if m.move_values.len() == m.move_edges.len() + 1 => *v,
+            _ => move_value(&m.move_edges, bin),
+        };
         Ok(Step {
-            keys: on(&self.key, &m.keys)?,
-            buttons: on(&self.button, &m.buttons)?,
-            dx: center(pick(&self.dx)?),
-            dy: center(pick(&self.dy)?),
-            wheel: pick(&self.wheel)? as i32 - 1,
+            keys: on(&heads[0], &m.keys),
+            buttons: on(&heads[1], &m.buttons),
+            dx: center(pick(&heads[2])),
+            dy: center(pick(&heads[3])),
+            wheel: pick(&heads[4]) as i32 - 1,
         })
     }
 }
 
 /// For checking a model against the trainer: runs it on raw frames (n x height x width x 3
 /// bytes, cursor at the center) and prints each step's decision as JSON, then the time per step.
+/// With `<frames>.detail` next to it (n x size x size x 3 bytes), each frame gets its square, at
+/// the center.
+#[cfg(windows)]
 pub fn check(model: &str, frames: &str) -> Result<String> {
     let mut net = Net::load(std::path::Path::new(model))?;
     let (w, h) = (net.manifest.width as usize, net.manifest.height as usize);
+    let s = net.manifest.detail.size as usize;
     let raw = std::fs::read(frames)?;
+    let squares = std::fs::read(format!("{frames}.detail")).ok();
     let mut out = String::new();
-    let started = Instant::now();
     let n = raw.len() / (w * h * 3);
-    for f in raw.chunks_exact(w * h * 3) {
-        let s = net.step(f, Some([0.5, 0.5]))?;
+    let mut started = Instant::now();
+    for (i, f) in raw.chunks_exact(w * h * 3).enumerate() {
+        let square = squares.as_ref().and_then(|q| q.get(i * s * s * 3..(i + 1) * s * s * 3)).map(|q| (q, [0.5, 0.5]));
+        let s = net.step(f, square, Some([0.5, 0.5]))?;
         out.push_str(&serde_json::json!({ "keys": s.keys, "buttons": s.buttons, "dx": s.dx, "dy": s.dy, "wheel": s.wheel }).to_string());
         out.push('\n');
+        if i == 0 {
+            started = Instant::now(); // the first step also sets things up
+        }
     }
-    out.push_str(&format!("{:.1} ms a step over {n} steps", started.elapsed().as_secs_f64() * 1000.0 / n.max(1) as f64));
+    out.push_str(&format!("{:.2} ms a step over {} steps", started.elapsed().as_secs_f64() * 1000.0 / n.saturating_sub(1).max(1) as f64, n.saturating_sub(1)));
     Ok(out)
+}
+
+#[cfg(not(windows))]
+pub fn check(_model: &str, _frames: &str) -> Result<String> {
+    bail!("learned models only run on Windows for now")
 }
 
 /// A typical movement for a bin: the middle of its edges (the outer bins go half as far again).
@@ -364,8 +478,10 @@ mod imp {
         let target = unsafe { GetForegroundWindow() };
         let mut enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
         let mut held = Held { keys: HashSet::new(), buttons: HashSet::new() };
-        let mut grabber = Grabber::new();
-        let step = Duration::from_millis(m.step_ms.clamp(33, 250));
+        // Pictures as fast as the screen gives them, so each step sees the newest.
+        let mut grabber = Grabber::at(240);
+        // As often as the model learned to act (the trainer picks this per program).
+        let step = Duration::from_millis(m.step_ms.clamp(5, 250));
         ui.log(format!("Learned model: {} v{}, a step every {} ms", m.program, m.version, step.as_millis()));
         let (mut steps, mut slow, mut last) = (0u64, 0u64, Instant::now());
         let mut paused = false;
@@ -388,11 +504,13 @@ mod imp {
                 paused = false;
                 ui.status("Playing with the learned model · say \"stop\" to end");
             }
-            let Some((rgb, _)) = grabber.grab(rect, m.width, m.height) else {
+            let pointer = cursor_in(rect);
+            let center = pointer.unwrap_or([0.5, 0.5]);
+            let Some((rgb, (square, at), _)) = grabber.grab_detail(rect, m.width, m.height, center, m.detail.share, m.detail.size) else {
                 std::thread::sleep(step);
                 continue;
             };
-            let s = net.step(&rgb, cursor_in(rect))?;
+            let s = net.step(&rgb, Some((&square, at)), pointer)?;
             held.apply(&mut enigo, &s.keys, &s.buttons);
             // Movement is learned per `move_per_ms`; scaled to the time this step really took.
             let k = last.elapsed().as_millis().clamp(10, 500) as f32 / m.move_per_ms;

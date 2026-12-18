@@ -6,8 +6,9 @@
 //! never sees it.
 //!
 //! Only into a game that Windows reports as running in exclusive full screen (borderless games
-//! show the normal bubble), only 64-bit ones, and never into a game with anti-cheat loaded: anti-
-//! cheat treats code loaded into a game as cheating, and Panoram isn't on any allow list.
+//! show the normal bubble), only 64-bit ones, and never into a game with anti-cheat loaded, or one
+//! whose anti-cheat is built in (Overwatch, Counter-Strike and others): anti-cheat treats code
+//! loaded into a game as cheating, and Panoram isn't on any allow list.
 
 #[cfg(windows)]
 #[path = "../overlay-hook/src/shared.rs"]
@@ -174,6 +175,15 @@ mod imp {
         "gameguard", "faceit", "esea", "pbcl", "punkbuster", "mhyprot", "javelin", "ricochet", "nprotect",
     ];
 
+    /// Games whose anti-cheat is built into the game itself, so no module gives it away: their
+    /// program names (lowercase, without .exe). Blizzard's (Overwatch, World of Warcraft, Diablo),
+    /// Valve's VAC (Counter-Strike, Dota 2, Deadlock, Team Fortress 2), and Riot's and Call of
+    /// Duty's, whose drivers run outside the game.
+    const BUILT_IN_ANTI_CHEAT: [&str; 15] = [
+        "overwatch", "wow", "diablo iv", "cs2", "csgo", "dota2", "project8", "tf_win64", "tf", "hl2",
+        "valorant-win64-shipping", "league of legends", "cod", "blackopscoldwar", "modernwarfare",
+    ];
+
     fn program_name(process: HANDLE) -> String {
         let mut buf = [0u16; 1024];
         let mut n = buf.len() as u32;
@@ -242,7 +252,7 @@ mod imp {
             IsWow64Process(peek, &mut wow);
             CloseHandle(peek);
             let lower = name.to_lowercase();
-            if ANTI_CHEAT.iter().any(|a| lower.contains(a)) {
+            if ANTI_CHEAT.iter().any(|a| lower.contains(a)) || BUILT_IN_ANTI_CHEAT.contains(&lower.as_str()) {
                 bail!("{name} has anti-cheat");
             }
             if wow != 0 {
