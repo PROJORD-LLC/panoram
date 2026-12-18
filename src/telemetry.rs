@@ -12,11 +12,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+/// Panoram's own Supabase project (schema: supabase/migrations). Every table the app sends to is
+/// under this one REST address; moving projects means changing it and PUBLISHABLE_KEY below.
+macro_rules! rest {
+    ($path:literal) => {
+        concat!("https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/", $path)
+    };
+}
+
 /// Rows in one batch carry different fields, so name every column: missing ones are left empty.
-const ENDPOINT: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions";
+const ENDPOINT: &str = rest!("panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions");
 /// Publishable (client-side) key: it can only insert usage rows, never read anything.
 const PUBLISHABLE_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
-const UPDATES: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_updates";
+const UPDATES: &str = rest!("panoram_updates");
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -42,7 +50,7 @@ pub fn count_update(from: &str, to: &str) {
         .send_json(row);
 }
 
-const LOGS: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_logs";
+const LOGS: &str = rest!("panoram_logs");
 
 /// Uploads (part of) a log file to `public.panoram_logs`, also insert-only for this key. `reason`
 /// is `sent` (the user pressed "Send log") or `dev` (a developer's copy uploading its own logs).
@@ -71,6 +79,29 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
         anyhow::bail!("the server answered {status}");
     }
     Ok(())
+}
+
+const FORGET: &str = rest!("rpc/panoram_forget");
+
+/// "Delete my data": deletes everything this install sent (usage events, logs it sent, lessons).
+/// Returns how many rows were deleted.
+pub fn forget(install_id: &str) -> anyhow::Result<u64> {
+    let id = uuid::Uuid::parse_str(install_id).map_err(|_| anyhow::anyhow!("this copy of Panoram never sent anything"))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut res = agent
+        .post(FORGET)
+        .header("apikey", PUBLISHABLE_KEY)
+        .send_json(json!({ "p_install_id": id.to_string() }))
+        .map_err(|e| anyhow::anyhow!("couldn't reach Projord: {e}"))?;
+    let status = res.status().as_u16();
+    if !(200..300).contains(&status) {
+        anyhow::bail!("the server answered {status}");
+    }
+    Ok(res.body_mut().read_json::<Value>().ok().and_then(|v| v.as_u64()).unwrap_or(0))
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -228,7 +259,7 @@ mod tests {
     }
 }
 
-const LESSONS: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/panoram_lessons";
+const LESSONS: &str = rest!("panoram_lessons");
 
 /// A developer's own copy: sends its lessons even with usage sharing off (like its logs).
 static DEV: AtomicBool = AtomicBool::new(false);

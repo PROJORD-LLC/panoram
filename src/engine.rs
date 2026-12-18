@@ -203,6 +203,48 @@ fn controller(
             continue;
         }
 
+        // "Record me playing Minecraft" / "stop recording": training data,
+        // handled here without the AI.
+        if let Some(cmd) = crate::recorder::voice(&raw, &crate::recorder::titles()) {
+            ui.user(raw.clone());
+            let said = match cmd {
+                crate::recorder::Voice::Start { game } => match crate::recorder::start(&game) {
+                    Ok(()) => {
+                        let game = if game.is_empty() { "the game".to_string() } else { game };
+                        ui.log(format!("Recording training data: {game}."));
+                        format!("Recording. Switch to {game} and play; say \"stop recording\" when you're done.")
+                    }
+                    Err(e) => format!("{e:#}"),
+                },
+                crate::recorder::Voice::Stop => {
+                    if crate::recorder::is_active() {
+                        crate::recorder::stop();
+                        ui.log("Recording stopped.");
+                        "Recording stopped and saved.".to_string()
+                    } else {
+                        "Nothing is being recorded.".to_string()
+                    }
+                }
+                crate::recorder::Voice::Pause | crate::recorder::Voice::Resume if !crate::tester::joined() => {
+                    "Only the Training Program's recording can be paused, and you haven't joined it.".to_string()
+                }
+                crate::recorder::Voice::Pause => {
+                    crate::tester::set_paused(true);
+                    ui.log("Tester recording paused.");
+                    "Recording paused. Say \"resume recording\" to go on.".to_string()
+                }
+                crate::recorder::Voice::Resume => {
+                    crate::tester::set_paused(false);
+                    ui.log("Tester recording resumed.");
+                    "Recording again.".to_string()
+                }
+            };
+            ui.message(said.clone());
+            let _ = speak.send(said);
+            telemetry::utterance(&raw, "record", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
         // Instant local interrupt: never wait on the network to stop the hands.
         if router::is_stop_phrase(&raw) {
             ui.user(raw.clone());
@@ -307,6 +349,15 @@ fn controller(
                     fragments.pop_front();
                 }
             }
+            Intent::Chat(reply) => {
+                // Said to Pano, not a task: answer, and leave whatever is running alone.
+                telemetry::utterance(&raw, "chat", None);
+                fragments.clear();
+                settle(&ui, &current);
+                ui.message(reply.clone());
+                push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
+                let _ = speak.send(reply);
+            }
             Intent::Stop => {
                 telemetry::utterance(&raw, "stop", None);
                 settle(&ui, &current);
@@ -345,6 +396,8 @@ fn controller(
                 if let Ok(mut c) = current_cancel.lock() {
                     *c = Some(cancel.clone());
                 }
+                // Your own key press or click stops it (you're taking over).
+                crate::takeover::task_started(&cancel);
                 let ctx = AgentCtx {
                     settings: settings.clone(),
                     eyes: eyes.clone(),
@@ -369,12 +422,25 @@ fn controller(
                     .spawn(move || {
                         let _busy = task_busy;
                         let started = Instant::now();
-                        let report = agent::run_task(&ctx, handoff);
-                        let outcome = if interrupted2.load(Ordering::Relaxed) {
+                        let mut report = agent::run_task(&ctx, handoff);
+                        let took_over = crate::takeover::task_ended(&ctx.cancel);
+                        let outcome = if took_over {
+                            "taken_over"
+                        } else if interrupted2.load(Ordering::Relaxed) {
                             "interrupted"
                         } else {
                             report.outcome
                         };
+                        if took_over {
+                            // Said so, and noted for a later "keep going".
+                            report.summary = format!(
+                                "{} (Stopped because the user pressed a key or clicked, taking over the keyboard and mouse; they may have changed things since.)",
+                                report.summary
+                            );
+                            ui2.log("You took over: the task stopped.");
+                            ui2.message("Stopped: you took over. Say \"keep going\" to let me continue.");
+                            ui2.status("Listening");
+                        }
                         telemetry::task(
                             &req2,
                             outcome,

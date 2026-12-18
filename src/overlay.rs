@@ -245,8 +245,8 @@ const MESSAGE_PER_WORD: f32 = 0.4;
 const CAPTION_IN: f32 = 14.0;
 const CAPTION_OUT: f32 = 5.0;
 /// Caption sizes at 100% display scaling.
-const CAPTION_TEXT_PX: f32 = 14.0;
-const CAPTION_H: f32 = 34.0;
+const CAPTION_TEXT_PX: f32 = 16.0;
+const CAPTION_H: f32 = 38.0;
 const CAPTION_PAD: f32 = 16.0;
 /// Space above and below a caption of more than one line.
 const CAPTION_VPAD: f32 = 8.0;
@@ -913,6 +913,37 @@ mod tests {
             }
         }
         assert!(!b.visible() || b.scale < 0.2, "bubble should be shrinking after talking stops");
+    }
+
+    /// A still of the bubble and its "Thinking…" caption, zoomed in, on a transparent 1920x1080
+    /// canvas, top center as on screen: for laying over a screenshot. Run with
+    /// `PANORAM_STILL=out.png [PANORAM_STILL_SCALE=2.5] cargo test still_thinking -- --ignored`.
+    #[test]
+    #[ignore]
+    fn still_thinking() {
+        let out = std::env::var("PANORAM_STILL").unwrap_or_else(|_| "thinking.png".into());
+        let dpi: f32 = std::env::var("PANORAM_STILL_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(2.5);
+        let (w, h) = (1920usize, 1080usize);
+        let mut b = Bubble::new(dpi);
+        let mut cap = Caption::new(dpi, (WINDOW_W - 40.0) * dpi, CAPTION_AREA * dpi);
+        let quiet = Reading { level: 0.0, pitch: 0.4, active: false };
+        // Settle into the busy breath, caption fully faded in.
+        for i in 0..150 {
+            b.step(1.0 / 60.0, quiet, true);
+            cap.step(1.0 / 60.0, i as f32 / 60.0, (1, "Thinking…".into(), false), true);
+        }
+        let mut buf = vec![0u8; w * h * 4];
+        let cy = (BUBBLE_R + TOP_GAP) * dpi;
+        b.render(&mut buf, w, h, cy);
+        cap.render(&mut buf, w, h, w as f32 / 2.0, cy + (BUBBLE_R + CAPTION_GAP) * dpi);
+        // Premultiplied BGRA to straight RGBA.
+        let mut img = image::RgbaImage::new(w as u32, h as u32);
+        for (i, px) in img.pixels_mut().enumerate() {
+            let a = buf[i * 4 + 3];
+            let un = |v: u8| if a == 0 { 0 } else { ((v as f32 * 255.0 / a as f32).round()).min(255.0) as u8 };
+            *px = image::Rgba([un(buf[i * 4 + 2]), un(buf[i * 4 + 1]), un(buf[i * 4]), a]);
+        }
+        img.save(&out).unwrap();
     }
 
     #[test]

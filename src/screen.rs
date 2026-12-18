@@ -13,6 +13,8 @@ const MAX_PIXELS: f64 = 1_150_000.0;
 pub struct Shot {
     /// Full-resolution capture (physical pixels).
     pub full: RgbaImage,
+    /// The capture at model size: what the model sees.
+    pub small: RgbaImage,
     /// model-space = physical * scale
     pub scale: f64,
     pub width: u32,
@@ -71,6 +73,7 @@ pub fn capture() -> Result<Shot> {
     let png_b64 = encode_png(&small)?;
     Ok(Shot {
         full,
+        small,
         scale,
         width,
         height,
@@ -84,6 +87,139 @@ pub fn encode_png(img: &RgbaImage) -> Result<String> {
         .to_rgb8()
         .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// JPEG at the given quality (1-100): a fraction of a PNG's size for game and video frames, and
+/// faster to encode. Every provider accepts it.
+pub fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<String> {
+    let mut bytes = Vec::new();
+    let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut Cursor::new(&mut bytes), quality).encode_image(&rgb)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// The media type of a base64 image from its first bytes.
+pub fn mime_of(b64: &str) -> &'static str {
+    if b64.starts_with("/9j/") {
+        "image/jpeg"
+    } else {
+        "image/png"
+    }
+}
+
+/// Side of the squares the screen is split into to find what changed, in model pixels.
+const TILE: u32 = 24;
+/// A pixel counts as changed when a color channel moves by more than this; a tile counts as
+/// changed when at least `TILE_MIN` of its pixels did (ignores dithering and noise).
+const PIX_DELTA: i16 = 24;
+const TILE_MIN: u32 = 4;
+/// Above this share of the screen changed, sending the whole screen is simpler and about as cheap.
+const MAX_CHANGED: f64 = 0.45;
+/// At most this many separate areas; more than that and the whole screen goes.
+const MAX_AREAS: usize = 4;
+
+/// What changed between two model-size frames: `None` when the whole screen should be sent
+/// (different size, or too much changed), otherwise the changed areas as [x0, y0, x1, y1] in
+/// model pixels (empty when nothing changed). Nearby changes are joined into one area, with a
+/// tile of margin around each so the model sees the context.
+pub fn changed_areas(prev: &RgbaImage, cur: &RgbaImage) -> Option<Vec<[u32; 4]>> {
+    if prev.dimensions() != cur.dimensions() {
+        return None;
+    }
+    let (w, h) = cur.dimensions();
+    let (tw, th) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut hot = vec![false; (tw * th) as usize];
+    let (a, b) = (prev.as_raw(), cur.as_raw());
+    for ty in 0..th {
+        for tx in 0..tw {
+            let mut n = 0;
+            'tile: for y in ty * TILE..((ty + 1) * TILE).min(h) {
+                let row = (y * w) as usize * 4;
+                for x in tx * TILE..((tx + 1) * TILE).min(w) {
+                    let i = row + x as usize * 4;
+                    let d = (0..3).map(|c| (a[i + c] as i16 - b[i + c] as i16).abs()).max().unwrap_or(0);
+                    if d > PIX_DELTA {
+                        n += 1;
+                        if n >= TILE_MIN {
+                            break 'tile;
+                        }
+                    }
+                }
+            }
+            hot[(ty * tw + tx) as usize] = n >= TILE_MIN;
+        }
+    }
+    // Grow each changed tile by one tile, then join touching tiles into boxes.
+    let mut grown = vec![false; hot.len()];
+    for ty in 0..th as i64 {
+        for tx in 0..tw as i64 {
+            if !hot[(ty * tw as i64 + tx) as usize] {
+                continue;
+            }
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y) = (tx + dx, ty + dy);
+                    if x >= 0 && y >= 0 && x < tw as i64 && y < th as i64 {
+                        grown[(y * tw as i64 + x) as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut boxes: Vec<[u32; 4]> = vec![];
+    let mut seen = vec![false; grown.len()];
+    for start in 0..grown.len() {
+        if !grown[start] || seen[start] {
+            continue;
+        }
+        let mut b = [u32::MAX, u32::MAX, 0, 0];
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i as u32 % tw, i as u32 / tw);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx >= 0 && ny >= 0 && nx < tw as i64 && ny < th as i64 {
+                    let j = (ny * tw as i64 + nx) as usize;
+                    if grown[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        boxes.push(b);
+    }
+    // Join boxes that overlap once they are boxes (an L-shaped change makes two).
+    let overlap = |p: &[u32; 4], q: &[u32; 4]| p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+    let mut joined = true;
+    while joined {
+        joined = false;
+        'outer: for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                if overlap(&boxes[i], &boxes[j]) {
+                    let q = boxes.remove(j);
+                    let p = &mut boxes[i];
+                    *p = [p[0].min(q[0]), p[1].min(q[1]), p[2].max(q[2]), p[3].max(q[3])];
+                    joined = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    if boxes.len() > MAX_AREAS {
+        return None;
+    }
+    let px: Vec<[u32; 4]> = boxes
+        .iter()
+        .map(|b| [b[0] * TILE, b[1] * TILE, (b[2] * TILE).min(w), (b[3] * TILE).min(h)])
+        .collect();
+    let area: u64 = px.iter().map(|b| ((b[2] - b[0]) * (b[3] - b[1])) as u64).sum();
+    if area as f64 > MAX_CHANGED * (w as f64 * h as f64) {
+        return None;
+    }
+    Some(px)
 }
 
 /// Crop a region given in model-space coordinates out of the full-res capture, and return it
@@ -120,4 +256,46 @@ pub fn input_per_pixel() -> f64 {
         }
     }
     1.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_areas;
+    use image::{Rgba, RgbaImage};
+
+    fn fill(img: &mut RgbaImage, b: [u32; 4], c: [u8; 3]) {
+        for y in b[1]..b[3] {
+            for x in b[0]..b[2] {
+                img.put_pixel(x, y, Rgba([c[0], c[1], c[2], 255]));
+            }
+        }
+    }
+
+    #[test]
+    fn finds_what_changed() {
+        let base = RgbaImage::from_pixel(1366, 768, Rgba([240, 240, 240, 255]));
+        // Nothing changed.
+        assert_eq!(changed_areas(&base, &base), Some(vec![]));
+        // A dialog appears: one area around it, with margin, at screenshot scale.
+        let mut cur = base.clone();
+        fill(&mut cur, [500, 300, 700, 400], [30, 30, 30]);
+        let a = changed_areas(&base, &cur).unwrap();
+        assert_eq!(a.len(), 1);
+        let b = a[0];
+        assert!(b[0] <= 500 && b[1] <= 300 && b[2] >= 700 && b[3] >= 400, "{b:?}");
+        assert!(b[2] - b[0] < 300 && b[3] - b[1] < 200, "too much margin: {b:?}");
+        // Two changes far apart stay two areas.
+        fill(&mut cur, [20, 700, 60, 740], [200, 0, 0]);
+        assert_eq!(changed_areas(&base, &cur).unwrap().len(), 2);
+        // Faint noise doesn't count.
+        let mut noisy = base.clone();
+        fill(&mut noisy, [0, 0, 1366, 768], [236, 240, 244]);
+        assert_eq!(changed_areas(&base, &noisy), Some(vec![]));
+        // Most of the screen changed (scrolling, a new page): send it all.
+        let mut page = base.clone();
+        fill(&mut page, [0, 0, 1366, 600], [10, 10, 10]);
+        assert_eq!(changed_areas(&base, &page), None);
+        // A different size: send it all.
+        assert_eq!(changed_areas(&base, &RgbaImage::new(800, 600)), None);
+    }
 }

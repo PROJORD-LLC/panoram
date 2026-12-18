@@ -11,16 +11,21 @@ pub enum Intent {
     Command(String),
     /// The user wants the current action halted.
     Stop,
+    /// The user is talking to the assistant itself, not asking for a task ("hi Pano", "I'm Sam",
+    /// "testing"). Holds a short reply.
+    Chat(String),
     /// Background speech, talking to someone else, filler, TV, etc.
     Ignore,
 }
 
 const SYSTEM: &str = r#"You are the intent router for a hands-free voice assistant that operates the user's computer.
 A microphone is always on, so you hear everything near the computer: the user talking to the assistant, but also phone calls, conversations with other people, videos, music and thinking out loud. You cannot see the screen.
+The assistant is called Pano (speech recognition may write it as "Piano", "Pono", "Panno" or "Panorama").
 
 For the NEW utterance, decide:
 - "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more".
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
+- "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking about it ("what can you do?"). Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -35,7 +40,7 @@ When unsure, lean towards "ignore" unless the utterance (joined with any pieces 
 The transcript comes from speech recognition and may contain mistakes. Infer the intended words.
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "ignore", "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>"}"#;
+{"intent": "command" | "stop" | "chat" | "ignore", "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. Use their name if they gave it.>"}"#;
 
 pub fn classify(
     s: &RunSettings,
@@ -85,6 +90,10 @@ pub fn classify(
         "command" if !request.is_empty() => Intent::Command(request),
         "command" => Intent::Command(utterance.to_string()),
         "stop" => Intent::Stop,
+        "chat" => match v["reply"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+            Some(r) => Intent::Chat(r.to_string()),
+            None => Intent::Ignore,
+        },
         _ => Intent::Ignore,
     })
 }
@@ -99,7 +108,7 @@ pub fn obvious_command(text: &str) -> Option<String> {
     }
     let lower = t.to_lowercase();
     let mut rest = lower.as_str();
-    for lead in ["hey panoram", "panoram", "okay", "ok", "please", "can you", "could you", "now"] {
+    for lead in ["hey panoram", "hey pano", "panoram", "pano", "okay", "ok", "please", "can you", "could you", "now"] {
         if let Some(r) = rest.strip_prefix(lead) {
             if r.is_empty() || r.starts_with([' ', ',']) {
                 rest = r.trim_start_matches([' ', ',']);
@@ -203,7 +212,7 @@ pub fn is_turn_off(text: &str) -> bool {
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
         .collect();
     const FILLER: &[&str] = &[
-        "hey", "panoram", "panorama", "please", "can", "could", "would", "you", "the", "now", "ok", "okay", "so", "and", "just", "alright", "all", "right", "thanks", "thank",
+        "hey", "panoram", "panorama", "pano", "please", "can", "could", "would", "you", "the", "now", "ok", "okay", "so", "and", "just", "alright", "all", "right", "thanks", "thank",
     ];
     let words: Vec<&str> = norm.split_whitespace().filter(|w| !FILLER.contains(w)).collect();
     let phrase = words.join(" ");

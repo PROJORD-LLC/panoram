@@ -1,0 +1,1081 @@
+//! Tester mode: people who opt in let Panoram record what they do on their computer, and the
+//! recordings go to Projord to train Panoram's models.
+//!
+//! While a tester has Panoram open, the window in front is recorded the same way as the training
+//! recorder does it (frames and the keys, mouse and wheel that go with them), only smaller:
+//! 256x144, about 60 MB an hour while something is happening. Each program gets its own clips of
+//! up to ten minutes.
+//!
+//! Never recorded: password fields (keys and picture), password managers, private and incognito
+//! windows, Windows sign-in and security prompts, Panoram itself, programs the tester blocks, and
+//! anything while paused (Ctrl+Alt+P, or saying "pause recording"). Each program is recorded for
+//! at most two hours a day: more of the same teaches little.
+//!
+//! Each clip uploads as soon as it's finished, with numbers measured while recording (how much of
+//! it had keys or mouse in use, how much of the picture changed) that the service uses to drop
+//! junk. Sent clips stay listed here for a week (their picture and description only), and deleting
+//! one deletes it from Projord's storage too. The service (cloud/tester) only accepts members
+//! outside the EU, UK and Switzerland; leaving deletes every recording the member sent.
+
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
+/// Bump when the tester terms change: testers who joined earlier are asked again.
+pub const TERMS_VERSION: u32 = 1;
+pub const TERMS_URL: &str = "https://www.projord.com/panoram/tester-terms";
+pub const WIDTH: u32 = 256;
+pub const HEIGHT: u32 = 144;
+const BITRATE: u32 = 160_000;
+/// A clip ends after this long, so uploads come in small pieces.
+const CLIP_MAX: Duration = Duration::from_secs(10 * 60);
+/// Clips shorter than this (a quick glance at a window) are dropped.
+const CLIP_MIN_S: f64 = 5.0;
+/// Sent clips stay listed (picture and description only) this long, so they can still be deleted.
+const SENT_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Seconds of any one program recorded a day.
+pub const PER_PROGRAM_DAY_S: f64 = 2.0 * 3600.0;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct State {
+    tester: String,
+    token: String,
+    joined: String,
+    #[serde(default)]
+    terms: u32,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    blocked: Vec<String>,
+    /// Seconds recorded today, per program (reset each day).
+    #[serde(default)]
+    day: String,
+    #[serde(default)]
+    seconds: HashMap<String, f64>,
+    #[serde(default)]
+    sent_bytes: u64,
+    #[serde(default)]
+    sent_clips: u64,
+    /// The service refused uploads (left, or not accepted from here): why.
+    #[serde(default)]
+    refused: Option<String>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static STARTED: AtomicBool = AtomicBool::new(false);
+/// Set when the tester leaves: the clip being recorded is deleted, not kept.
+static LEFT: AtomicBool = AtomicBool::new(false);
+/// Panoram is closing: finish the clip being recorded (SHUT_DONE once it has).
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+static SHUT_DONE: AtomicBool = AtomicBool::new(false);
+/// A clip was just finished: upload it now.
+static UPLOAD_NOW: AtomicBool = AtomicBool::new(false);
+
+/// Called as Panoram closes: waits (up to two seconds) for the clip being recorded to be finished.
+pub fn shutdown() {
+    if !STARTED.load(Ordering::Relaxed) {
+        return;
+    }
+    SHUTDOWN.store(true, Ordering::Relaxed);
+    let t = Instant::now();
+    while !SHUT_DONE.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Clips left unfinished (Panoram crashed or the computer turned off mid-clip) can't be trusted
+/// to have their video and inputs line up: they're removed.
+fn remove_unfinished() {
+    let Ok(dir) = std::fs::read_dir(folder()) else { return };
+    for e in dir.flatten() {
+        if e.path().is_dir() && !e.path().join("meta.json").exists() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+/// For checking the recorder without recording anything else: only windows whose title has this.
+static TEST_ONLY: Mutex<Option<String>> = Mutex::new(None);
+
+fn test_only() -> Option<String> {
+    TEST_ONLY.lock().ok()?.clone()
+}
+
+/// Recording goes on: a tester who accepted the current terms, or a test run.
+fn active() -> bool {
+    test_only().is_some() || (joined() && terms_current())
+}
+
+/// The tester accepted the current tester terms (asked again when they change).
+pub fn terms_current() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| s.terms >= TERMS_VERSION))
+}
+
+pub fn accept_terms() {
+    with(true, |s| {
+        if let Some(s) = s.as_mut() {
+            s.terms = TERMS_VERSION;
+        }
+    });
+}
+
+fn state_path() -> PathBuf {
+    crate::config::app_dir().join("tester.json")
+}
+
+/// Where clips wait to upload.
+pub fn folder() -> PathBuf {
+    crate::recorder::root().join("tester")
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Reads or changes the tester state; `save` writes it to disk afterwards.
+fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+    }
+    if let Some(s) = g.as_mut() {
+        if s.day != today() {
+            s.day = today();
+            s.seconds.clear();
+        }
+    }
+    let r = f(&mut g);
+    if save {
+        match g.as_ref() {
+            Some(s) => {
+                if let Ok(text) = serde_json::to_string_pretty(s) {
+                    let _ = std::fs::create_dir_all(crate::config::app_dir());
+                    let _ = std::fs::write(state_path(), text);
+                }
+            }
+            None => {
+                let _ = std::fs::remove_file(state_path());
+            }
+        }
+    }
+    r
+}
+
+pub fn joined() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| !s.token.is_empty()))
+}
+
+pub fn paused() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| s.paused))
+}
+
+pub fn set_paused(on: bool) {
+    with(true, |s| {
+        if let Some(s) = s.as_mut() {
+            s.paused = on;
+        }
+    });
+}
+
+pub fn blocked() -> Vec<String> {
+    with(false, |s| s.as_ref().map(|s| s.blocked.clone()).unwrap_or_default())
+}
+
+pub fn block(name: &str) {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    with(true, |s| {
+        if let Some(s) = s.as_mut() {
+            if !s.blocked.iter().any(|b| b.eq_ignore_ascii_case(&name)) {
+                s.blocked.push(name);
+            }
+        }
+    });
+}
+
+pub fn unblock(name: &str) {
+    with(true, |s| {
+        if let Some(s) = s.as_mut() {
+            s.blocked.retain(|b| !b.eq_ignore_ascii_case(name));
+        }
+    });
+}
+
+/// What has been sent so far, and why uploads stopped if they did.
+pub fn sent() -> (u64, u64, Option<String>) {
+    with(false, |s| s.as_ref().map(|s| (s.sent_clips, s.sent_bytes, s.refused.clone())).unwrap_or_default())
+}
+
+fn agent(timeout_s: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(timeout_s)))
+        .build()
+        .into()
+}
+
+/// The service's answer: the JSON body, or its error message.
+fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::Result<serde_json::Value, (u16, String)> {
+    let status = res.status().as_u16();
+    let body: serde_json::Value = res.body_mut().read_json().unwrap_or_default();
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        let msg = body.get("error").and_then(|e| e.as_str()).unwrap_or("the tester service refused").to_string();
+        Err((status, msg))
+    }
+}
+
+/// Joins as a tester. `adult` and `region_ok` are what the tester ticked; the service also checks
+/// where the connection comes from.
+pub fn join(adult: bool, region_ok: bool) -> Result<()> {
+    if !cfg!(windows) {
+        bail!("Tester recording works on Windows only for now.");
+    }
+    let res = agent(30)
+        .post(format!("{SERVICE}/v1/join"))
+        .send_json(serde_json::json!({
+            "adult": adult,
+            "region_ok": region_ok,
+            "terms": TERMS_VERSION,
+            "app_version": env!("CARGO_PKG_VERSION"),
+        }))
+        .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
+    let body = answer(res).map_err(|(_, m)| anyhow!(m))?;
+    let tester = body.get("tester").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let token = body.get("token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    if token.is_empty() {
+        bail!("the tester service gave no token");
+    }
+    with(true, |s| {
+        LEFT.store(false, Ordering::Relaxed);
+        *s = Some(State {
+            tester,
+            token,
+            joined: chrono::Local::now().to_rfc3339(),
+            terms: TERMS_VERSION,
+            day: today(),
+            ..Default::default()
+        })
+    });
+    start();
+    Ok(())
+}
+
+/// Leaves: everything already sent is deleted on Projord's side, and everything waiting here too.
+pub fn leave() -> Result<()> {
+    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    if !token.is_empty() {
+        let res = agent(120)
+            .delete(format!("{SERVICE}/v1/me"))
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
+        match answer(res) {
+            // 401: already gone.
+            Ok(_) | Err((401, _)) => {}
+            Err((_, m)) => bail!(m),
+        }
+    }
+    LEFT.store(true, Ordering::Relaxed);
+    with(true, |s| *s = None);
+    // The recorder lets go of the clip it was writing first.
+    std::thread::sleep(Duration::from_millis(800));
+    let _ = std::fs::remove_dir_all(folder());
+    forget_pending();
+    Ok(())
+}
+
+/// What the tester recorder is doing right now.
+#[derive(Clone, Default)]
+pub struct Live {
+    /// The program being recorded this moment.
+    pub recording: Option<String>,
+    /// Why nothing is being recorded, when it isn't.
+    pub why_not: Option<String>,
+    /// Upload progress or why uploads wait.
+    pub upload: Option<String>,
+}
+
+static LIVE: Mutex<Live> = Mutex::new(Live { recording: None, why_not: None, upload: None });
+
+pub fn live() -> Live {
+    LIVE.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+fn set_live(recording: Option<String>, why_not: Option<String>) {
+    if let Ok(mut l) = LIVE.lock() {
+        l.recording = recording;
+        l.why_not = why_not;
+    }
+}
+
+fn set_upload(s: Option<String>) {
+    if let Ok(mut l) = LIVE.lock() {
+        l.upload = s;
+    }
+}
+
+/// A finished clip: waiting to upload, or sent (listed for a week so it can still be deleted).
+#[derive(Clone)]
+pub struct Pending {
+    pub id: String,
+    pub program: String,
+    pub window: String,
+    pub started: String,
+    pub seconds: f64,
+    pub bytes: u64,
+    /// Uploaded: only its picture and description are still here.
+    pub sent: bool,
+}
+
+static PENDING: Mutex<Option<(Instant, Vec<Pending>)>> = Mutex::new(None);
+
+fn now_s() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn scan() -> Vec<Pending> {
+    let mut out = vec![];
+    let Ok(dir) = std::fs::read_dir(folder()) else { return out };
+    for e in dir.flatten() {
+        let path = e.path();
+        // No meta.json yet: still being recorded.
+        let Ok(text) = std::fs::read_to_string(path.join("meta.json")) else { continue };
+        let Ok(meta) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        // Sent: the marker says how big it was.
+        let sent: Option<serde_json::Value> = std::fs::read_to_string(path.join("sent.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let bytes = match &sent {
+            Some(s) => s["bytes"].as_u64().unwrap_or(0),
+            None => ["video.h264", "frames.jsonl", "meta.json"]
+                .iter()
+                .filter_map(|f| std::fs::metadata(path.join(f)).ok())
+                .map(|m| m.len())
+                .sum(),
+        };
+        out.push(Pending {
+            id: e.file_name().to_string_lossy().to_string(),
+            program: meta["program"].as_str().unwrap_or_default().to_string(),
+            window: meta["window_title"].as_str().unwrap_or_default().to_string(),
+            started: meta["started"].as_str().unwrap_or_default().to_string(),
+            seconds: meta["seconds_recorded"].as_f64().unwrap_or(0.0),
+            bytes,
+            sent: sent.is_some(),
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// Finished clips, waiting or sent, oldest first (looked up again at most every two seconds).
+pub fn pending() -> Vec<Pending> {
+    let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = g.as_ref() {
+        if at.elapsed() < Duration::from_secs(2) {
+            return list.clone();
+        }
+    }
+    let list = scan();
+    *g = Some((Instant::now(), list.clone()));
+    list
+}
+
+fn forget_pending() {
+    if let Ok(mut g) = PENDING.lock() {
+        *g = None;
+    }
+}
+
+/// A small picture from the clip (about five seconds in), made from its video the first time
+/// it's asked for and kept as `thumb.jpg` next to it (which is never uploaded).
+pub fn thumbnail(id: &str) -> Option<image::RgbImage> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        return None;
+    }
+    let dir = folder().join(id);
+    let path = dir.join("thumb.jpg");
+    if let Ok(img) = image::open(&path) {
+        return Some(img.to_rgb8());
+    }
+    let video = std::fs::read(dir.join("video.h264")).ok()?;
+    let mut dec = openh264::decoder::Decoder::new().ok()?;
+    let mut picked: Option<image::RgbImage> = None;
+    let mut n = 0;
+    for nal in openh264::nal_units(&video) {
+        if let Ok(Some(pic)) = dec.decode(nal) {
+            use openh264::formats::YUVSource;
+            let (w, h) = pic.dimensions();
+            let mut rgb = vec![0u8; w * h * 3];
+            pic.write_rgb8(&mut rgb);
+            picked = image::RgbImage::from_raw(w as u32, h as u32, rgb);
+            n += 1;
+            if n >= 100 {
+                break;
+            }
+        }
+    }
+    let img = picked?;
+    let _ = img.save(&path);
+    Some(img)
+}
+
+/// Deletes a clip: here, and from Projord's storage if it was sent. A clip that is uploading right
+/// now is deleted on the service once its upload finishes (see upload_loop).
+pub fn delete(id: &str) -> Result<()> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        bail!("no such recording");
+    }
+    let dir = folder().join(id);
+    if dir.join("sent.json").exists() {
+        unsend(id)?;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    forget_pending();
+    Ok(())
+}
+
+/// Deletes a sent clip from Projord's storage.
+fn unsend(id: &str) -> Result<()> {
+    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    let res = agent(60)
+        .delete(format!("{SERVICE}/v1/recording/{id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .call()
+        .map_err(|e| anyhow!("couldn't reach Projord to delete it: {e}"))?;
+    answer(res).map(|_| ()).map_err(|(_, m)| anyhow!(m))
+}
+
+/// Starts recording and uploading, if this copy is a tester. Safe to call more than once.
+pub fn start() {
+    if !cfg!(windows) || !joined() || STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("tester-record".into()).spawn(|| {
+        #[cfg(windows)]
+        imp::record_loop();
+    });
+    let _ = std::thread::Builder::new().name("tester-upload".into()).spawn(upload_loop);
+}
+
+/// Lists the visible windows and whether each would be recorded: Panoram --tester-windows.
+pub fn windows_report() -> Vec<String> {
+    #[cfg(windows)]
+    return imp::windows_report();
+    #[cfg(not(windows))]
+    vec![]
+}
+
+/// Records for secs seconds, only windows whose title contains 	itle, without joining or
+/// uploading, then lists the clips made: Panoram --tester-dry <title> <secs>.
+pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
+    if let Ok(mut t) = TEST_ONLY.lock() {
+        *t = Some(title.to_lowercase());
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new().name("tester-record".into()).spawn(imp::record_loop);
+    }
+    std::thread::sleep(Duration::from_secs(secs));
+    if let Ok(mut t) = TEST_ONLY.lock() {
+        *t = None;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    forget_pending();
+    pending()
+}
+
+/// Checks the whole upload path with a made-up clip (plain colored frames, nothing from the
+/// screen): joins without saving, uploads, then leaves, which deletes it again.
+/// `Panoram --tester-upload-check`.
+#[cfg(windows)]
+pub fn upload_check() -> Result<String> {
+    let res = agent(30)
+        .post(format!("{SERVICE}/v1/join"))
+        .send_json(serde_json::json!({ "adult": true, "region_ok": true, "terms": TERMS_VERSION, "app_version": "upload-check" }))?;
+    let body = answer(res).map_err(|(s, m)| anyhow!("join: {s} {m}"))?;
+    let token = body["token"].as_str().unwrap_or_default().to_string();
+    let id = "20000101-000000-upload-check".to_string();
+    let dir = folder().join(&id);
+    let mut clip = crate::recorder::Clip::create(&dir, WIDTH, HEIGHT, BITRATE)?;
+    for i in 0..120u32 {
+        let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|p| [(i * 2) as u8, (p % 256) as u8, 90]).collect();
+        clip.add(&rgb, &Default::default(), None)?;
+    }
+    clip.finish()?;
+    std::fs::write(dir.join("meta.json"), serde_json::json!({ "program": "upload check", "seconds_recorded": 6.0, "finished_unix": 0 }).to_string())?;
+    let p = scan().into_iter().find(|p| p.id == id).ok_or_else(|| anyhow!("clip not found"))?;
+    let up = upload(&p, &token);
+    let _ = std::fs::remove_dir_all(&dir);
+    let gone = agent(60).delete(format!("{SERVICE}/v1/me")).header("Authorization", format!("Bearer {token}")).call()?;
+    let left = answer(gone).map_err(|(s, m)| anyhow!("leave: {s} {m}"))?;
+    let kept = up.map_err(|(s, m)| anyhow!("upload: {s} {m}"))?;
+    Ok(format!("uploaded {} bytes in 3 files (not kept: {kept:?}), then left: {left}", p.bytes))
+}
+
+/// A folder- and URL-safe name: ASCII letters, digits and dashes.
+fn ascii_slug(s: &str) -> String {
+    let t: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let t = t.split('-').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
+    let t: String = t.chars().take(40).collect();
+    let t = t.trim_end_matches('-').to_string();
+    if t.is_empty() {
+        "app".into()
+    } else {
+        t
+    }
+}
+
+/// Uploads one clip: its video, its inputs, then its description (last, so a clip on the server
+/// with a meta.json is complete).
+/// Returns why the service didn't keep it, if it didn't (it can't teach anything).
+fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16, String)> {
+    let dir = folder().join(&p.id);
+    for file in ["video.h264", "frames.jsonl", "meta.json"] {
+        let data = std::fs::read(dir.join(file)).map_err(|e| (0, format!("{e}")))?;
+        let res = agent(600)
+            .put(format!("{SERVICE}/v1/upload/{}/{file}", p.id))
+            .header("Authorization", format!("Bearer {token}"))
+            .send(&data[..])
+            .map_err(|e| (0, format!("{e}")))?;
+        let body = answer(res)?;
+        if file == "meta.json" && body["kept"] == false {
+            return Ok(Some(body["reason"].as_str().unwrap_or("not useful").to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// Sends each finished clip as soon as it's ready (and retries failed ones every half minute).
+/// Afterwards only its picture and description stay here, for a week.
+fn upload_loop() {
+    let mut wait = Duration::ZERO;
+    loop {
+        let t = Instant::now();
+        while t.elapsed() < wait && !UPLOAD_NOW.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        UPLOAD_NOW.store(false, Ordering::Relaxed);
+        wait = Duration::from_secs(30);
+        prune_sent();
+        let Some((token, refused)) = with(false, |s| s.as_ref().map(|s| (s.token.clone(), s.refused.clone()))) else {
+            set_upload(None);
+            continue;
+        };
+        if refused.is_some() {
+            continue;
+        }
+        let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
+        if due.is_empty() {
+            set_upload(None);
+            continue;
+        }
+        for p in due {
+            set_upload(Some(format!("sending {}", p.program)));
+            let dir = folder().join(&p.id);
+            // Its picture is made before the video goes.
+            let _ = thumbnail(&p.id);
+            match upload(&p, &token) {
+                Ok(kept) => {
+                    forget_pending();
+                    if !dir.exists() {
+                        // Deleted while it was uploading: delete it from the service too.
+                        if let Err(e) = unsend(&p.id) {
+                            crate::logs::append("train", &format!("couldn't delete {} after its upload: {e:#}", p.id));
+                        }
+                        continue;
+                    }
+                    match kept {
+                        Some(reason) => {
+                            // Couldn't teach anything: the service didn't keep it.
+                            let _ = std::fs::remove_dir_all(&dir);
+                            crate::logs::append("train", &format!("{} wasn't kept: {reason}", p.id));
+                        }
+                        None => {
+                            let _ = std::fs::remove_file(dir.join("video.h264"));
+                            let _ = std::fs::remove_file(dir.join("frames.jsonl"));
+                            let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
+                            let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
+                            with(true, |s| {
+                                if let Some(s) = s.as_mut() {
+                                    s.sent_bytes += p.bytes;
+                                    s.sent_clips += 1;
+                                }
+                            });
+                            crate::logs::append("train", &format!("sent {} ({} bytes)", p.id, p.bytes));
+                        }
+                    }
+                    forget_pending();
+                }
+                Err((status, msg)) => {
+                    crate::logs::append("train", &format!("upload of {} failed: {status} {msg}", p.id));
+                    match status {
+                        // Not a member any more, or not accepted from where the computer is now.
+                        401 | 451 => {
+                            with(true, |s| {
+                                if let Some(s) = s.as_mut() {
+                                    s.refused = Some(msg.clone());
+                                }
+                            });
+                        }
+                        // Today's limit: try again later.
+                        429 => set_upload(Some(msg)),
+                        _ => set_upload(Some(format!("sending failed, trying again soon ({msg})"))),
+                    }
+                    break;
+                }
+            }
+        }
+        if live().upload.as_deref().is_some_and(|u| u.starts_with("sending ")) {
+            set_upload(None);
+        }
+    }
+}
+
+/// Sent clips older than a week leave the list.
+fn prune_sent() {
+    for p in pending().into_iter().filter(|p| p.sent) {
+        let dir = folder().join(&p.id);
+        let at = std::fs::read_to_string(dir.join("sent.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["sent_unix"].as_u64())
+            .unwrap_or(0);
+        if now_s().saturating_sub(at) > SENT_KEPT.as_secs() {
+            let _ = std::fs::remove_dir_all(dir);
+            forget_pending();
+        }
+    }
+}
+
+/// Password managers: never recorded (lowercase program file names, without .exe).
+const PASSWORD_MANAGERS: &[&str] = &[
+    "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "keeper", "keeperpasswordmanager",
+    "enpass", "nordpass", "roboform", "protonpass", "proton pass", "passwordsafe", "pwsafe", "sticky password",
+];
+/// Windows sign-in, lock and security prompts.
+const SECURITY: &[&str] = &["consent", "credentialuibroker", "logonui", "lockapp", "securityhealthhost", "userprofilemanager"];
+
+/// A private browsing window, told by its title (Edge, Firefox).
+fn private_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("inprivate") || t.contains("private browsing") || t.contains("incognito")
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use crate::recorder::{
+        app_name, change, client_rect, cursor_in, exe_path, take_inputs, title, touched, Clip, Grabber, RawInput, INPUTS_NOTE,
+        INPUT_OWNER, MANUAL_WANTS,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    const FPS: f64 = crate::recorder::FPS;
+    /// No input for this long and nothing moving: frames are left out.
+    const IDLE_AFTER: Duration = Duration::from_secs(5);
+
+    /// A window seen before: what it is, looked up once.
+    #[derive(Clone)]
+    pub struct Seen {
+        stem: String,
+        exe: Option<PathBuf>,
+        title: String,
+        program: String,
+        /// A private/incognito browser window.
+        private: bool,
+    }
+
+    /// The clip being recorded.
+    struct Open {
+        id: String,
+        clip: Clip,
+        hwnd: isize,
+        program: String,
+        exe: Option<PathBuf>,
+        window_title: String,
+        started: chrono::DateTime<chrono::Local>,
+        opened: Instant,
+        capture_size: (u32, u32),
+        idle_skipped: u64,
+        excluded_s: f64,
+        /// Frames with keys or mouse in use, and frames whose picture changed.
+        input_frames: u64,
+        changing_frames: u64,
+    }
+
+    fn share(n: u64, of: u64) -> f64 {
+        if of == 0 {
+            0.0
+        } else {
+            (n as f64 / of as f64 * 1000.0).round() / 1000.0
+        }
+    }
+
+    fn down(vk: u16) -> bool {
+        (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
+    }
+
+    /// Chromium browsers don't say "incognito" in the title; their toolbar does.
+    fn chromium_private(uia: &uiautomation::UIAutomation, hwnd: isize, stem: &str) -> bool {
+        let word = match stem {
+            "chrome" | "vivaldi" | "chromium" => "Incognito",
+            "brave" | "opera" | "opera_gx" => "Private",
+            _ => return false,
+        };
+        let Ok(window) = uia.element_from_handle(uiautomation::types::Handle::from(hwnd)) else { return true };
+        uia.create_matcher().from(window).depth(12).timeout(0).contains_name(word).find_first().is_ok()
+    }
+
+    /// The field with the keyboard is a password field, as UI Automation says (browsers, modern apps).
+    fn password_focused(uia: &uiautomation::UIAutomation) -> bool {
+        uia.get_focused_element().and_then(|e| e.is_password()).unwrap_or(false)
+    }
+
+    /// The same for classic Windows text boxes, which UI Automation doesn't always flag: the
+    /// focused box hides what's typed in it.
+    fn classic_password_focused(hwnd: HWND) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetGUIThreadInfo, GetWindowLongW, SendMessageTimeoutW, GUITHREADINFO, GWL_STYLE, SMTO_ABORTIFHUNG,
+        };
+        const ES_PASSWORD: u32 = 0x20;
+        const EM_GETPASSWORDCHAR: u32 = 0xD2;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+        let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 || info.hwndFocus.is_null() {
+            return false;
+        }
+        let focus = info.hwndFocus;
+        let mut class = [0u16; 128];
+        let n = unsafe { GetClassNameW(focus, class.as_mut_ptr(), class.len() as i32) };
+        if !String::from_utf16_lossy(&class[..n.max(0) as usize]).to_lowercase().contains("edit") {
+            return false;
+        }
+        if unsafe { GetWindowLongW(focus, GWL_STYLE) } as u32 & ES_PASSWORD != 0 {
+            return true;
+        }
+        let mut hidden: usize = 0;
+        let ok = unsafe { SendMessageTimeoutW(focus, EM_GETPASSWORDCHAR, 0, 0, SMTO_ABORTIFHUNG, 50, &mut hidden) };
+        ok != 0 && hidden != 0
+    }
+
+    fn close(open: Option<Open>) {
+        let Some(o) = open else { return };
+        let frames = o.clip.frames;
+        let (seconds, real_fps) = (o.clip.seconds(), o.clip.real_fps());
+        let dir = folder().join(&o.id);
+        if o.clip.finish().is_err() || seconds < CLIP_MIN_S {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let meta = serde_json::json!({
+            "tester": true,
+            "program": o.program,
+            "program_file": o.exe.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()),
+            "window_title": o.window_title,
+            "started": o.started.to_rfc3339(),
+            "started_unix_ms": o.started.timestamp_millis(),
+            "finished_unix": now_s(),
+            "seconds_recorded": seconds,
+            "fps_kept": real_fps,
+            "seconds_left_out": o.excluded_s.round(),
+            "idle_frames_left_out": o.idle_skipped,
+            // Shares of the frames kept: the service drops clips that can't teach anything.
+            "quality": {
+                "input_share": share(o.input_frames, frames),
+                "changing_share": share(o.changing_frames, frames),
+            },
+            "frames": frames,
+            "fps": FPS,
+            "video": { "file": "video.h264", "codec": "h264", "width": WIDTH, "height": HEIGHT },
+            "captured_size": [o.capture_size.0, o.capture_size.1],
+            "inputs": INPUTS_NOTE,
+            "os": std::env::consts::OS,
+            "panoram_version": env!("CARGO_PKG_VERSION"),
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&meta) {
+            let _ = std::fs::write(dir.join("meta.json"), text);
+        }
+        // Today's time for this program is kept on disk at the end of each clip.
+        with(true, |_| {});
+        forget_pending();
+        UPLOAD_NOW.store(true, Ordering::Relaxed);
+    }
+
+    /// Tells what a window is and whether it may be recorded.
+    pub struct Watch {
+        uia: Option<uiautomation::UIAutomation>,
+        own_pid: u32,
+        seen: HashMap<isize, Seen>,
+    }
+
+    impl Watch {
+        pub fn new() -> Watch {
+            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new() }
+        }
+
+        /// The window, if it may be recorded; else why not. `in_front`: also check the field
+        /// that has the keyboard (only the window in front has one).
+        pub fn check(&mut self, hwnd: HWND, in_front: bool) -> std::result::Result<Seen, String> {
+            if hwnd.is_null() {
+                return Err("nothing is in front".into());
+            }
+            let key = hwnd as isize;
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            if pid == self.own_pid {
+                return Err("Panoram is in front".into());
+            }
+            let t = title(hwnd);
+            if self.seen.get(&key).is_none_or(|s| s.title != t) {
+                let exe = exe_path(hwnd);
+                let stem = exe.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                // Whether a browser window is private doesn't change, so it's looked up once.
+                let private = match self.seen.get(&key) {
+                    Some(s) => s.private,
+                    None => self.uia.as_ref().is_some_and(|u| chromium_private(u, key, &stem)),
+                };
+                let program = app_name(exe.as_deref(), &t);
+                self.seen.insert(key, Seen { stem, exe, title: t, program, private });
+            }
+            let s = &self.seen[&key];
+            if let Some(f) = test_only() {
+                if !s.title.to_lowercase().contains(&f) {
+                    return Err("not the test window".into());
+                }
+            }
+            if PASSWORD_MANAGERS.contains(&s.stem.as_str()) || PASSWORD_MANAGERS.contains(&s.program.to_lowercase().as_str()) {
+                return Err("a password manager is in front".into());
+            }
+            if SECURITY.contains(&s.stem.as_str()) {
+                return Err("a Windows sign-in or security prompt is in front".into());
+            }
+            if s.private || private_title(&s.title) {
+                return Err("a private browsing window is in front".into());
+            }
+            if blocked().iter().any(|b| b.eq_ignore_ascii_case(&s.program) || b.eq_ignore_ascii_case(&s.stem)) {
+                return Err(format!("you blocked {}", s.program));
+            }
+            if in_front && (classic_password_focused(hwnd) || self.uia.as_ref().is_some_and(password_focused)) {
+                return Err("a password field is selected".into());
+            }
+            let done = with(false, |st| st.as_ref().and_then(|st| st.seconds.get(&s.program).copied()).unwrap_or(0.0));
+            if done >= PER_PROGRAM_DAY_S {
+                return Err(format!("today's {} hours of {} are recorded", PER_PROGRAM_DAY_S / 3600.0, s.program));
+            }
+            Ok(s.clone())
+        }
+    }
+
+    /// Every visible window, and whether it would be recorded (for checking the rules).
+    pub fn windows_report() -> Vec<String> {
+        use windows_sys::Win32::Foundation::LPARAM;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
+            let out = &mut *(l as *mut Vec<isize>);
+            if IsWindowVisible(h) != 0 && !title(h).is_empty() {
+                out.push(h as isize);
+            }
+            1
+        }
+        let mut hwnds: Vec<isize> = vec![];
+        unsafe { EnumWindows(Some(each), &mut hwnds as *mut _ as LPARAM) };
+        let fg = unsafe { GetForegroundWindow() };
+        let mut watch = Watch::new();
+        hwnds
+            .into_iter()
+            .map(|h| {
+                let hwnd = h as HWND;
+                let verdict = match watch.check(hwnd, hwnd == fg) {
+                    Ok(s) => format!("RECORD  {} [{}]", s.program, s.stem),
+                    Err(why) => format!("skip    ({why})"),
+                };
+                let t: String = title(hwnd).chars().take(60).collect();
+                format!("{verdict}  \u{2014} {t}")
+            })
+            .collect()
+    }
+
+    pub fn record_loop() {
+        unsafe {
+            windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        remove_unfinished();
+        let mut watch = Watch::new();
+        let step = Duration::from_secs_f64(1.0 / FPS);
+        let mut input: Option<(RawInput, std::sync::MutexGuard<'static, ()>)> = None;
+        let mut open: Option<Open> = None;
+        let mut grab = Grabber::new();
+        let mut hotkey_was = false;
+        let mut next = Instant::now();
+        let mut last_input = Instant::now();
+        let mut last_kept: Vec<u8> = vec![];
+
+        loop {
+            if SHUTDOWN.load(Ordering::Relaxed) {
+                close(open.take());
+                SHUT_DONE.store(true, Ordering::Relaxed);
+                return;
+            }
+            // Not a tester any more (left), or a recording you started needs the keyboard and mouse.
+            if !active() || MANUAL_WANTS.load(Ordering::Relaxed) {
+                match open.take() {
+                    // Left: what was being recorded is deleted, not kept.
+                    Some(o) if LEFT.load(Ordering::Relaxed) => {
+                        let id = o.id.clone();
+                        drop(o);
+                        let _ = std::fs::remove_dir_all(folder().join(id));
+                    }
+                    o => close(o),
+                }
+                input = None;
+                set_live(None, Some(if active() { "your own recording is running" } else { "not a tester" }.to_string()));
+                std::thread::sleep(Duration::from_millis(300));
+                next = Instant::now();
+                continue;
+            }
+            if input.is_none() {
+                let Ok(guard) = INPUT_OWNER.try_lock() else {
+                    std::thread::sleep(Duration::from_millis(300));
+                    continue;
+                };
+                match RawInput::start() {
+                    Ok(raw) => input = Some((raw, guard)),
+                    Err(e) => {
+                        set_live(None, Some(format!("can't watch the keyboard and mouse: {e}")));
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+            }
+
+            let now = Instant::now();
+            if now < next {
+                std::thread::sleep(next - now);
+            }
+            next += step;
+            if Instant::now() > next + step * 5 {
+                next = Instant::now() + step;
+            }
+
+            // Ctrl+Alt+P pauses and resumes.
+            let hotkey = down(VK_CONTROL) && down(VK_MENU) && down(b'P' as u16);
+            if hotkey && !hotkey_was {
+                set_paused(!paused());
+            }
+            hotkey_was = hotkey;
+            let inputs = take_inputs();
+
+            let fg = unsafe { GetForegroundWindow() };
+            let key = fg as isize;
+            let paused_now = paused() && test_only().is_none();
+            if paused_now && open.is_some() {
+                // Pausing finishes the clip, so it shows up right away to look at or delete.
+                close(open.take());
+            }
+            let s = match if paused_now { Err("paused (Ctrl+Alt+P or say \"resume recording\")".to_string()) } else { watch.check(fg, true) } {
+                Ok(s) => s,
+                Err(why) => {
+                    if let Some(o) = open.as_mut() {
+                        o.clip.gap();
+                        o.excluded_s += step.as_secs_f64();
+                    }
+                    set_live(None, Some(why));
+                    continue;
+                }
+            };            // A different window or program (a browser tab), or a long clip: start a new one.
+            if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
+                close(open.take());
+            }
+            let Some(rect) = client_rect(fg) else { continue };
+            let Some((rgb, size)) = grab.grab(rect, WIDTH, HEIGHT) else { continue };
+            let active = touched(&inputs);
+            if active {
+                last_input = Instant::now();
+            }
+            let moved = change(&rgb, &last_kept) >= 1.5;
+            if !active && last_input.elapsed() > IDLE_AFTER && !moved {
+                if let Some(o) = open.as_mut() {
+                    o.clip.gap();
+                    o.idle_skipped += 1;
+                }
+                set_live(None, Some("idle".into()));
+                continue;
+            }
+            if open.is_none() {
+                let started = chrono::Local::now();
+                let id = format!("{}-{}", started.format("%Y%m%d-%H%M%S"), ascii_slug(&s.program));
+                match Clip::create(&folder().join(&id), WIDTH, HEIGHT, BITRATE) {
+                    Ok(clip) => {
+                        open = Some(Open {
+                            id,
+                            clip,
+                            hwnd: key,
+                            program: s.program.clone(),
+                            exe: s.exe.clone(),
+                            window_title: s.title.clone(),
+                            started,
+                            opened: Instant::now(),
+                            capture_size: size,
+                            idle_skipped: 0,
+                            excluded_s: 0.0,
+                            input_frames: 0,
+                            changing_frames: 0,
+                        });
+                    }
+                    Err(e) => {
+                        set_live(None, Some(format!("can't record: {e}")));
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+            }
+            let Some(o) = open.as_mut() else { continue };
+            o.capture_size = size;
+            if let Err(e) = o.clip.add(&rgb, &inputs, cursor_in(rect)) {
+                crate::logs::append("train", &format!("recording failed: {e:#}"));
+                let _ = std::fs::remove_dir_all(folder().join(&o.id));
+                open = None;
+                continue;
+            }
+            o.input_frames += active as u64;
+            o.changing_frames += moved as u64;
+            last_kept = rgb;
+            let program = o.program.clone();
+            with(false, |st| {
+                if let Some(st) = st.as_mut() {
+                    *st.seconds.entry(program.clone()).or_insert(0.0) += step.as_secs_f64();
+                }
+            });
+            set_live(Some(program), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_safe() {
+        assert_eq!(ascii_slug("Microsoft Excel"), "microsoft-excel");
+        assert_eq!(ascii_slug("Café ☕ Game"), "caf-game");
+        assert_eq!(ascii_slug("—"), "app");
+        assert!(ascii_slug(&"a".repeat(100)).len() <= 40);
+    }
+
+    #[test]
+    fn private_windows() {
+        assert!(private_title("New InPrivate tab - [InPrivate] - Microsoft Edge"));
+        assert!(private_title("Mozilla Firefox Private Browsing"));
+        assert!(!private_title("Privacy settings - Google Chrome"));
+    }
+}

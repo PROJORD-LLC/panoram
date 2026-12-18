@@ -6,6 +6,14 @@
 #   Panoram.exe                    Windows 10/11 (x64)
 #   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+
 #   Panoram-Linux-x86_64.tar.gz    x86_64 Linux (X11 session recommended)
+#
+# Mac signing secrets (Settings > Secrets and variables > Actions > Repository secrets):
+#   MACOS_CERTIFICATE_P12_BASE64   the "Developer ID Application" certificate and its private key,
+#                                  as a .p12 file, base64-encoded
+#   MACOS_CERTIFICATE_PASSWORD     the password that .p12 was exported with
+#   APP_STORE_CONNECT_API_KEY      the full text of the App Store Connect API key (AuthKey_XXXX.p8)
+#   APP_STORE_CONNECT_KEY_ID       that key's Key ID (10 characters)
+#   APP_STORE_CONNECT_ISSUER_ID    the Issuer ID shown above the team keys list (a UUID)
 name: release
 
 on:
@@ -61,10 +69,98 @@ jobs:
           for s in 16 32 64 128; do cp panoram.iconset/icon_$((s*2))x$((s*2)).png panoram.iconset/icon_${s}x${s}@2x.png; done
           rm panoram.iconset/icon_64x64.png
           iconutil -c icns panoram.iconset -o $APP/Contents/Resources/panoram.icns
-          # Ad-hoc signature: required to run on Apple silicon. Not notarized, so the first launch
-          # needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
-          codesign --force --deep --sign - $APP
+      # Developer ID signature (hardened runtime), then notarization and stapling, so Gatekeeper
+      # opens the app with no warning. Secrets: see "Mac signing secrets" at the top of this file.
+      # A release refuses to build without them. Other runs without them fall back to an ad-hoc
+      # signature (enough to run on Apple silicon, but the first launch needs right-click > Open).
+      # Pushes to main are signed but not notarized, to keep them quick; a manual run notarizes.
+      - name: Sign and notarize Panoram.app
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          APP=Panoram.app
+
+          if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
+            if [ "$EVENT" = release ]; then
+              echo "::error::MACOS_CERTIFICATE_P12_BASE64 is not set: a release must be signed and notarized."
+              exit 1
+            fi
+            echo "::warning::No Developer ID certificate in the repository secrets: ad-hoc signature, not notarized."
+            codesign --force --sign - $APP
+            ditto -c -k --keepParent $APP Panoram-macOS.zip
+            exit 0
+          fi
+
+          # A throwaway keychain holding the certificate and its private key.
+          KEYCHAIN=$RUNNER_TEMP/signing.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Apple's Developer ID intermediate, so codesign can build the full chain.
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN" || true
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"' || true)
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The certificate in MACOS_CERTIFICATE_P12_BASE64 is not a valid Developer ID Application identity (with its private key)."
+            security find-identity -v -p codesigning "$KEYCHAIN"
+            exit 1
+          fi
+          echo "Signing as: $IDENTITY"
+
+          codesign --force --timestamp --options runtime \
+            --entitlements packaging/macos/Panoram.entitlements --sign "$IDENTITY" $APP
+          codesign --verify --strict --verbose=2 $APP
+          codesign --display --entitlements - $APP
+
+          if [ "$EVENT" = push ]; then
+            echo "::notice::Signed with Developer ID; not notarized (push to main)."
+            ditto -c -k --keepParent $APP Panoram-macOS.zip
+            exit 0
+          fi
+
+          for v in APP_STORE_CONNECT_API_KEY APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not set: notarization needs it."; exit 1; fi
+          done
+          KEY=$RUNNER_TEMP/AuthKey.p8
+          printf '%s\n' "$APP_STORE_CONNECT_API_KEY" > "$KEY"
+          ditto -c -k --keepParent $APP "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --key "$KEY" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
+            --wait --timeout 1h --output-format json > "$RUNNER_TEMP/notary.json" || true
+          cat "$RUNNER_TEMP/notary.json"; echo
+          STATUS=$(plutil -extract status raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null || echo unknown)
+          if [ "$STATUS" != Accepted ]; then
+            SUBMISSION=$(plutil -extract id raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null || true)
+            if [ -n "$SUBMISSION" ]; then
+              xcrun notarytool log "$SUBMISSION" \
+                --key "$KEY" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
+            fi
+            echo "::error::Notarization failed (status: $STATUS). Apple's log is above."
+            exit 1
+          fi
+
+          # Staple the ticket so Gatekeeper accepts the app offline too, then zip what ships.
+          xcrun stapler staple $APP
+          xcrun stapler validate $APP
+          spctl --assess --type execute --verbose=4 $APP
           ditto -c -k --keepParent $APP Panoram-macOS.zip
+      - name: Remove signing keychain and key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
       - uses: actions/upload-artifact@v5
         with: { name: macos, path: Panoram-macOS.zip }
 

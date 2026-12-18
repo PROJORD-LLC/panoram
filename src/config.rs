@@ -73,6 +73,9 @@ pub struct Config {
     /// Speak replies aloud (off by default: replies show as captions). Also toggled by voice.
     #[serde(default)]
     pub speak_replies: bool,
+    /// Off switch for taking over (on by default): pressing a key or clicking stops the task.
+    #[serde(default)]
+    pub no_takeover: bool,
     /// Opt-in: send what was said and how commands turned out, to help improve Panoram.
     #[serde(default)]
     pub share_usage: bool,
