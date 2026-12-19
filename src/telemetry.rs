@@ -12,18 +12,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Panoram's own Supabase project (schema: supabase/migrations). Every table the app sends to is
-/// under this one REST address; moving projects means changing it and PUBLISHABLE_KEY below.
+/// Panoram's own Supabase project, `panoram` in Projord's paid org (schema: supabase/migrations).
+/// Every table the app sends to is under this one REST address; moving projects means changing it
+/// and PUBLISHABLE_KEY below.
 macro_rules! rest {
     ($path:literal) => {
-        concat!("https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/", $path)
+        concat!("https://asjkxwosqbjttagtycwv.supabase.co/rest/v1/", $path)
     };
 }
 
 /// Rows in one batch carry different fields, so name every column: missing ones are left empty.
 const ENDPOINT: &str = rest!("panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions");
 /// Publishable (client-side) key: it can only insert usage rows, never read anything.
-const PUBLISHABLE_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
+const PUBLISHABLE_KEY: &str = "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz";
+
+/// The project Panoram sent to before 2026-12-19 (Projord's free org). Copies older than 0.4.3
+/// still send there, so "Delete my data" deletes there too. Remove once nobody runs those versions
+/// and its Panoram tables have been copied over and dropped.
+const OLD_FORGET: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/rpc/panoram_forget";
+const OLD_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
 const UPDATES: &str = rest!("panoram_updates");
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -48,6 +55,66 @@ pub fn count_update(from: &str, to: &str) {
         .header("apikey", PUBLISHABLE_KEY)
         .header("Prefer", "return=minimal")
         .send_json(row);
+}
+
+const STARTS: &str = rest!("panoram_starts");
+
+/// Counts real copies of Panoram, which GitHub's download counts can't (they include updates,
+/// bots and our own downloads): one `install` row the first time a copy runs, then one `day` row
+/// for each day (UTC) it's open. Each row carries only its kind, the app version and the OS: no
+/// ID, so rows can't be linked to each other or to a person. Sent only once the user has accepted
+/// the Privacy Policy that describes it, never from a developer's copy or a debug build. What was
+/// already counted is remembered in `counted.json` next to config.json. Best effort.
+pub fn start_counting(dev_copy: bool) {
+    if dev_copy || cfg!(debug_assertions) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("count".into()).spawn(|| {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into();
+        let path = crate::config::app_dir().join("counted.json");
+        loop {
+            if ACCEPTED.load(Ordering::Relaxed) {
+                count_once(&agent, &path);
+            }
+            // Panoram can stay open for days: look again now and then.
+            std::thread::sleep(Duration::from_secs(15 * 60));
+        }
+    });
+}
+
+fn count_once(agent: &ureq::Agent, path: &std::path::Path) {
+    let mut state: Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let today = chrono::Utc::now().date_naive().to_string();
+    let send = |kind: &str| {
+        let row = json!({ "kind": kind, "app_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS });
+        agent
+            .post(STARTS)
+            .header("apikey", PUBLISHABLE_KEY)
+            .header("Prefer", "return=minimal")
+            .send_json(row)
+            .is_ok_and(|r| r.status().is_success())
+    };
+    let mut changed = false;
+    if state["install"] != json!(true) && send("install") {
+        state["install"] = json!(true);
+        changed = true;
+    }
+    if state["day"] != json!(today) && send("day") {
+        state["day"] = json!(today);
+        changed = true;
+    }
+    if changed {
+        let _ = std::fs::create_dir_all(crate::config::app_dir());
+        let _ = std::fs::write(path, state.to_string());
+    }
 }
 
 const LOGS: &str = rest!("panoram_logs");
@@ -83,8 +150,8 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
 
 const FORGET: &str = rest!("rpc/panoram_forget");
 
-/// "Delete my data": deletes everything this install sent (usage events, logs it sent, lessons).
-/// Returns how many rows were deleted.
+/// "Delete my data": deletes everything this install sent (usage events, logs it sent, lessons),
+/// in Panoram's project and in the one it used before. Returns how many rows were deleted.
 pub fn forget(install_id: &str) -> anyhow::Result<u64> {
     let id = uuid::Uuid::parse_str(install_id).map_err(|_| anyhow::anyhow!("this copy of Panoram never sent anything"))?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -92,16 +159,22 @@ pub fn forget(install_id: &str) -> anyhow::Result<u64> {
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let mut res = agent
-        .post(FORGET)
-        .header("apikey", PUBLISHABLE_KEY)
-        .send_json(json!({ "p_install_id": id.to_string() }))
-        .map_err(|e| anyhow::anyhow!("couldn't reach Projord: {e}"))?;
-    let status = res.status().as_u16();
-    if !(200..300).contains(&status) {
-        anyhow::bail!("the server answered {status}");
-    }
-    Ok(res.body_mut().read_json::<Value>().ok().and_then(|v| v.as_u64()).unwrap_or(0))
+    let call = |url: &str, key: &str| -> anyhow::Result<u64> {
+        let mut res = agent
+            .post(url)
+            .header("apikey", key)
+            .send_json(json!({ "p_install_id": id.to_string() }))
+            .map_err(|e| anyhow::anyhow!("couldn't reach Projord: {e}"))?;
+        let status = res.status().as_u16();
+        if !(200..300).contains(&status) {
+            anyhow::bail!("the server answered {status}");
+        }
+        Ok(res.body_mut().read_json::<Value>().ok().and_then(|v| v.as_u64()).unwrap_or(0))
+    };
+    let mut total = call(FORGET, PUBLISHABLE_KEY)?;
+    // Best effort: the old project is going away, and its rows are copied to the new one first.
+    total += call(OLD_FORGET, OLD_KEY).unwrap_or(0);
+    Ok(total)
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);

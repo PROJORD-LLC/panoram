@@ -487,6 +487,15 @@ pub fn windows_report() -> Vec<String> {
     vec![]
 }
 
+/// Times each part of the per-picture window check, for every visible window and for the
+/// field with the keyboard: Panoram --check-bench.
+pub fn check_bench() -> Vec<String> {
+    #[cfg(windows)]
+    return imp::check_bench();
+    #[cfg(not(windows))]
+    vec![]
+}
+
 /// Records for secs seconds, only windows whose title contains 	itle, without joining or
 /// uploading, then lists the clips made: Panoram --tester-dry <title> <secs>.
 pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
@@ -832,6 +841,69 @@ mod imp {
         uia.get_focused_element().and_then(|e| e.is_password()).unwrap_or(false)
     }
 
+    // Asking UI Automation waits for the program in front to answer, which a game does about
+    // once per frame it draws: up to 200 ms a picture while it loads. So the recorder asks again
+    // only when Windows says the keyboard moved (FOCUS_MOVES counts that). A slower check on its
+    // own thread (POLLED_PASSWORD) backs it up: it can only add a password field, never remove one.
+    static FOCUS_MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static FOCUS_WATCHED: AtomicBool = AtomicBool::new(false);
+    static POLLED_PASSWORD: AtomicBool = AtomicBool::new(false);
+    /// How often the backup check looks at the field with the keyboard.
+    const POLL_EVERY: Duration = Duration::from_millis(250);
+
+    unsafe extern "system" fn on_focus(
+        _: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
+        _: u32,
+        _: HWND,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+    ) {
+        FOCUS_MOVES.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Starts counting focus moves and the backup check, once.
+    fn watch_focus() {
+        if FOCUS_WATCHED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let hooked = std::thread::Builder::new().name("tester-focus".into()).spawn(|| unsafe {
+            use windows_sys::Win32::UI::Accessibility::SetWinEventHook;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                DispatchMessageW, GetMessageW, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS,
+            };
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            let a = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, std::ptr::null_mut(), Some(on_focus), 0, 0, flags);
+            let b = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_focus), 0, 0, flags);
+            if a.is_null() || b.is_null() {
+                // Without the hooks the recorder asks UI Automation for every picture, as before.
+                FOCUS_WATCHED.store(false, Ordering::SeqCst);
+                return;
+            }
+            // The hooks are delivered while this thread handles its messages.
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        });
+        if hooked.is_err() {
+            FOCUS_WATCHED.store(false, Ordering::SeqCst);
+            return;
+        }
+        let _ = std::thread::Builder::new().name("tester-password-poll".into()).spawn(|| {
+            let Ok(uia) = uiautomation::UIAutomation::new() else { return };
+            loop {
+                if SHUTDOWN.load(Ordering::Relaxed) {
+                    return;
+                }
+                POLLED_PASSWORD.store(active() && password_focused(&uia), Ordering::SeqCst);
+                std::thread::sleep(POLL_EVERY);
+            }
+        });
+    }
+
     /// The same for classic Windows text boxes, which UI Automation doesn't always flag: the
     /// focused box hides what's typed in it.
     fn classic_password_focused(hwnd: HWND) -> bool {
@@ -910,11 +982,34 @@ mod imp {
         uia: Option<uiautomation::UIAutomation>,
         own_pid: u32,
         seen: HashMap<isize, Seen>,
+        /// What UI Automation last said about the field with the keyboard: (focus moves counted
+        /// before asking, the window then in front, password field).
+        asked: Option<(u64, isize, bool)>,
     }
 
     impl Watch {
         pub fn new() -> Watch {
-            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new() }
+            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new(), asked: None }
+        }
+
+        /// Whether the field with the keyboard is a password field, asking UI Automation only
+        /// when the keyboard moved since it last did (or for every picture without the hooks).
+        fn password_selected(&mut self, key: isize) -> bool {
+            let Some(uia) = self.uia.as_ref() else { return false };
+            if !FOCUS_WATCHED.load(Ordering::SeqCst) {
+                return password_focused(uia);
+            }
+            // Counted before asking, so a move while it asks is asked about next time.
+            let moves = FOCUS_MOVES.load(Ordering::SeqCst);
+            let pw = match self.asked {
+                Some((m, k, pw)) if m == moves && k == key => pw,
+                _ => {
+                    let pw = password_focused(uia);
+                    self.asked = Some((moves, key, pw));
+                    pw
+                }
+            };
+            pw || POLLED_PASSWORD.load(Ordering::SeqCst)
         }
 
         /// The window, if it may be recorded; else why not. `in_front`: also check the field
@@ -941,7 +1036,7 @@ mod imp {
                 let program = app_name(exe.as_deref(), &t);
                 self.seen.insert(key, Seen { stem, exe, title: t, program, private });
             }
-            let s = &self.seen[&key];
+            let s = self.seen[&key].clone();
             if let Some(f) = test_only() {
                 if !s.title.to_lowercase().contains(&f) {
                     return Err("not the test window".into());
@@ -959,14 +1054,14 @@ mod imp {
             if blocked().iter().any(|b| b.eq_ignore_ascii_case(&s.program) || b.eq_ignore_ascii_case(&s.stem)) {
                 return Err(format!("you blocked {}", s.program));
             }
-            if in_front && (classic_password_focused(hwnd) || self.uia.as_ref().is_some_and(password_focused)) {
+            if in_front && (classic_password_focused(hwnd) || self.password_selected(key)) {
                 return Err("a password field is selected".into());
             }
             let done = with(false, |st| st.as_ref().and_then(|st| st.seconds.get(&s.program).copied()).unwrap_or(0.0));
             if done >= PER_PROGRAM_DAY_S {
                 return Err(format!("today's {} hours of {} are recorded", PER_PROGRAM_DAY_S / 3600.0, s.program));
             }
-            Ok(s.clone())
+            Ok(s)
         }
     }
 
@@ -999,11 +1094,56 @@ mod imp {
             .collect()
     }
 
+    pub fn check_bench() -> Vec<String> {
+        use windows_sys::Win32::Foundation::LPARAM;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
+            let out = &mut *(l as *mut Vec<isize>);
+            if IsWindowVisible(h) != 0 && !title(h).is_empty() {
+                out.push(h as isize);
+            }
+            1
+        }
+        fn ms<R>(n: u32, mut f: impl FnMut() -> R) -> f64 {
+            let t = Instant::now();
+            for _ in 0..n {
+                std::hint::black_box(f());
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / n as f64
+        }
+        let mut hwnds: Vec<isize> = vec![];
+        unsafe { EnumWindows(Some(each), &mut hwnds as *mut _ as LPARAM) };
+        let uia = uiautomation::UIAutomation::new().ok();
+        let mut out = vec![];
+        if let Some(u) = uia.as_ref() {
+            out.push(format!("uia focused+is_password: {:.2} ms", ms(50, || password_focused(u))));
+        }
+        watch_focus();
+        std::thread::sleep(Duration::from_millis(200));
+        let mut watch = Watch::new();
+        for h in hwnds {
+            let hwnd = h as HWND;
+            let t: String = title(hwnd).chars().take(40).collect();
+            let stem = exe_path(hwnd).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase())).unwrap_or_default();
+            let private = uia.as_ref().map(|u| ms(3, || chromium_private(u, h, &stem))).unwrap_or(0.0);
+            out.push(format!(
+                "title {:.3}  exe {:.3}  classic_pw {:.3}  private {:.2}  check {:.3} ms  \u{2014} {t}",
+                ms(50, || title(hwnd)),
+                ms(20, || exe_path(hwnd)),
+                ms(50, || classic_password_focused(hwnd)),
+                private,
+                ms(50, || watch.check(hwnd, true).is_ok()),
+            ));
+        }
+        out
+    }
+
     pub fn record_loop() {
         unsafe {
             windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
         remove_unfinished();
+        watch_focus();
         let mut watch = Watch::new();
         // While nothing is being recorded, the window in front is checked this often.
         let looking = Duration::from_millis(25);
@@ -1035,7 +1175,14 @@ mod imp {
                     o => close(o),
                 }
                 input = None;
-                set_live(None, Some(if active() { "your own recording is running" } else { "not a tester" }.to_string()));
+                let why = if active() {
+                    "your own recording is running"
+                } else if joined() {
+                    "the new terms haven't been accepted"
+                } else {
+                    "not a tester"
+                };
+                set_live(None, Some(why.to_string()));
                 std::thread::sleep(Duration::from_millis(300));
                 last = Instant::now();
                 continue;

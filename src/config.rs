@@ -10,25 +10,49 @@ pub enum Provider {
     Anthropic,
     OpenAI,
     Gemini,
+    /// OpenRouter: one key for models from many companies, through its OpenAI-compatible API.
+    OpenRouter,
+    /// A model running on this computer behind an OpenAI-compatible server (Ollama, LM Studio,
+    /// llama.cpp). No key, no charges; nothing leaves the computer.
+    Local,
 }
 
+/// OpenRouter's OpenAI-compatible API.
+pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::Anthropic, Provider::OpenAI, Provider::Gemini];
+    pub const ALL: [Provider; 5] =
+        [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local];
 
     pub fn label(self) -> &'static str {
         match self {
             Provider::Anthropic => "Anthropic (Claude)",
             Provider::OpenAI => "OpenAI",
             Provider::Gemini => "Google Gemini",
+            Provider::OpenRouter => "OpenRouter",
+            Provider::Local => "On this computer (free)",
         }
     }
 
-    /// The page where the user creates an API key for this service.
+    /// Speaks the OpenAI Chat Completions format at an address (OpenRouter, local servers).
+    pub fn is_compatible(self) -> bool {
+        matches!(self, Provider::OpenRouter | Provider::Local)
+    }
+
+    /// Whether this service needs an API key. A local server doesn't.
+    pub fn needs_key(self) -> bool {
+        self != Provider::Local
+    }
+
+    /// The page where the user creates an API key for this service (for Local: where to get a
+    /// program that runs models).
     pub fn key_url(self) -> &'static str {
         match self {
             Provider::Anthropic => "https://platform.claude.com/settings/keys",
             Provider::OpenAI => "https://platform.openai.com/api-keys",
             Provider::Gemini => "https://aistudio.google.com/apikey",
+            Provider::OpenRouter => "https://openrouter.ai/settings/keys",
+            Provider::Local => "https://ollama.com/download",
         }
     }
 
@@ -38,6 +62,17 @@ impl Provider {
             Provider::Anthropic => "1. Sign in to the Claude Console (or create an account).\n2. Click \"Create Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits under Billing first: usage is pay-as-you-go.\n\nA Claude Pro or Max subscription doesn't include API access.",
             Provider::OpenAI => "1. Sign in to the OpenAI Platform (or create an account).\n2. Click \"Create new secret key\", name it Panoram, and copy it.\n3. Paste it here. Add a payment method under Billing first.\n\nA ChatGPT Plus subscription doesn't include API access.",
             Provider::Gemini => "1. Sign in to Google AI Studio with your Google account.\n2. Click \"Create API key\" and copy it.\n3. Paste it here. There's a free tier with lower limits.",
+            Provider::OpenRouter => "1. Sign in to OpenRouter (or create an account).\n2. Click \"Create API Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits for the best models; a few free models work without any, with a daily limit.",
+            Provider::Local => "Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.",
+        }
+    }
+
+    /// The address of a service that speaks the OpenAI format; empty for the others. Local's
+    /// address is the user's, from [`Config::local_url`].
+    pub fn fixed_url(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => OPENROUTER_URL,
+            _ => "",
         }
     }
 
@@ -49,6 +84,9 @@ impl Provider {
             Provider::Anthropic => "claude-opus-5-5",
             Provider::OpenAI => "gpt-6.3-astra",
             Provider::Gemini => "gemini-4-carbon",
+            Provider::OpenRouter => "anthropic/claude-opus-5.5",
+            // Whatever model the local server has loaded (picked when Panoram starts).
+            Provider::Local => "",
         }
     }
 
@@ -61,6 +99,8 @@ impl Provider {
             Provider::Anthropic => "claude-sonnet-5-5",
             Provider::OpenAI => "gpt-6.1-terra",
             Provider::Gemini => "gemini-3.8-flash",
+            Provider::OpenRouter => "anthropic/claude-sonnet-5.5",
+            Provider::Local => "",
         }
     }
 
@@ -70,6 +110,8 @@ impl Provider {
             Provider::Anthropic => "claude-haiku-5-5",
             Provider::OpenAI => "gpt-6-luna",
             Provider::Gemini => "gemini-3.5-flash-lite",
+            Provider::OpenRouter => "anthropic/claude-haiku-5.5",
+            Provider::Local => "",
         }
     }
 }
@@ -84,6 +126,10 @@ pub struct Config {
     pub agent_models: HashMap<Provider, String>,
     #[serde(default)]
     pub router_models: HashMap<Provider, String>,
+    /// The local server's OpenAI-compatible address, e.g. http://localhost:11434/v1. Filled in
+    /// when Panoram finds one running; empty until then.
+    #[serde(default)]
+    pub local_url: String,
     /// Speak replies aloud (off by default: replies show as captions). Also toggled by voice.
     #[serde(default)]
     pub speak_replies: bool,
@@ -103,6 +149,10 @@ pub struct Config {
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
+    /// Picked a way to start on the first screen (on this computer, or an API key): until then,
+    /// and while nothing is connected, the first screen shows instead of the AI service settings.
+    #[serde(default)]
+    pub chose_start: bool,
     /// For a developer's own copy only, set by hand in config.json (no setting in the window):
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -111,9 +161,9 @@ pub struct Config {
 
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
 /// asks to accept again before it can be enabled.
-pub const TERMS_VERSION: u32 = 2;
+pub const TERMS_VERSION: u32 = 3;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/terms";
-pub const PRIVACY_URL: &str = "https://www.projord.com/privacy";
+pub const PRIVACY_URL: &str = "https://www.projord.com/panoram/privacy";
 
 impl Config {
     pub fn terms_accepted(&self) -> bool {
@@ -126,6 +176,9 @@ impl Config {
 pub struct RunSettings {
     pub provider: Provider,
     pub api_key: String,
+    /// For services that speak the OpenAI format: the API's address, without a trailing slash
+    /// (`.../v1`). Empty for the others.
+    pub base_url: String,
     /// The strong action model, or the one the user picked.
     pub agent_model: String,
     /// Auto: the fast action model for quick commands (`agent_model` takes the rest). None when
@@ -160,16 +213,39 @@ impl Config {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| d.to_string())
         };
+        let agent_model = pick(&self.agent_models, p.default_agent_model());
         RunSettings {
             provider: p,
             api_key: self.keys.get(&p).cloned().unwrap_or_default().trim().to_string(),
-            agent_model: pick(&self.agent_models, p.default_agent_model()),
-            fast_model: self
-                .agent_models
-                .get(&p)
-                .is_none_or(|m| m.trim().is_empty())
-                .then(|| p.fast_agent_model().to_string()),
-            router_model: pick(&self.router_models, p.default_router_model()),
+            base_url: self.base_url(),
+            // A local server runs one model at a time: Auto has no fast model to switch to.
+            fast_model: (p != Provider::Local
+                && self.agent_models.get(&p).is_none_or(|m| m.trim().is_empty()))
+            .then(|| p.fast_agent_model().to_string()),
+            // Locally, the router uses the action model unless another is picked, so only one
+            // model has to be loaded.
+            router_model: match self.router_models.get(&p).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                Some(m) => m.to_string(),
+                None if p == Provider::Local => agent_model.clone(),
+                None => p.default_router_model().to_string(),
+            },
+            agent_model,
+        }
+    }
+
+    /// The chosen service's OpenAI-compatible address, if it has one.
+    pub fn base_url(&self) -> String {
+        match self.provider {
+            Provider::Local => self.local_url.trim().trim_end_matches('/').to_string(),
+            p => p.fixed_url().to_string(),
+        }
+    }
+
+    /// Whether there's enough to start: a key, or for Local an address.
+    pub fn connected(&self) -> bool {
+        match self.provider {
+            Provider::Local => !self.local_url.trim().is_empty(),
+            p => self.keys.get(&p).is_some_and(|k| !k.trim().is_empty()),
         }
     }
 }
