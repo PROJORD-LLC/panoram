@@ -556,7 +556,14 @@ fn follow(stdout: std::process::ChildStdout, folder: PathBuf, request: String, e
 
 /// What a tool call is doing, in a few words.
 fn doing(tool: &str, input: &Value) -> String {
-    let file = |k: &str| input[k].as_str().map(|p| project_name(Path::new(p))).unwrap_or_default();
+    // The last part of the path, with either separator: on Linux and macOS a Windows path's
+    // backslashes aren't separators to Path.
+    let file = |k: &str| {
+        input[k]
+            .as_str()
+            .map(|p| p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(p).to_string())
+            .unwrap_or_default()
+    };
     let cmd = || input["command"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(70).collect::<String>();
     match tool {
         "Read" => format!("reading {}", file("file_path")),
