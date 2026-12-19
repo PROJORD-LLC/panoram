@@ -1,167 +1,237 @@
 # Panoram
 
-Hands-free, voice-driven control of your computer, on Windows, macOS and Linux. Say what you want done and Panoram does it: it
-opens apps, clicks, types, scrolls and answers questions about what's on your screen.
+Panoram is a free app that lets you use your computer by talking to it. Say what you want done and
+Panoram does the clicking, typing and scrolling for you, and answers questions about what's on your
+screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
 
 ![Panoram's blue bubble and its "Thinking…" caption at the top of a Windows desktop with File Explorer and Excel open](assets/screenshot-thinking.webp)
 
-Panoram is built so an expensive vision model is never streaming your screen. It stays asleep and
-only wakes up when you ask for something.
+## Get started
+
+1. Download Panoram from the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest):
+   - **Windows 10 or 11:** `Panoram.exe`. Open it.
+   - **Mac** (macOS 11 or later, any Mac): `Panoram-macOS.zip`. Unzip it and move Panoram to
+     Applications. If your Mac says it can't check the app, right-click it and choose **Open** the
+     first time (or allow it under System Settings > Privacy & Security). Then allow the
+     microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy &
+     Security, so it can see the screen, click and type.
+   - **Linux** (64-bit PC): `Panoram-Linux-x86_64.tar.gz`. Unpack it, then run `./install.sh` to add
+     it to your app menu, or `./Panoram` to start it. Spoken replies use speech-dispatcher, which
+     most Linux desktops include. Panoram works best in an X11 session: if clicks or screenshots
+     fail, log in with X11 in place of Wayland.
+2. Open Panoram, accept the terms, and choose whether to share usage data. It starts switched off.
+3. Pick the AI Panoram talks to:
+   - **Claude, ChatGPT or Gemini.** Paste in a key from that company. A key (they call it an "API
+     key") is a long code that lets Panoram use your account, and it's how the company bills you for
+     what you use. Press **Connect** and Panoram opens the page where you make one:
+     [Claude Console](https://platform.claude.com/settings/keys),
+     [OpenAI Platform](https://platform.openai.com/api-keys) (for ChatGPT's maker) or
+     [Google AI Studio](https://aistudio.google.com/apikey). A Claude Pro or ChatGPT Plus
+     subscription is billed separately, so add credit or a payment method on that page. Gemini has a
+     free tier.
+   - **OpenRouter.** One key that reaches AI from many companies, from
+     [OpenRouter](https://openrouter.ai/settings/keys). A few of its free choices work without
+     credit, with a daily limit.
+   - **On this computer (free).** Run a free AI app such as [Ollama](https://ollama.com/download),
+     LM Studio or llama.cpp, load an AI that can see pictures (Qwen3.5 9B, for one), and Panoram
+     finds it by itself. It costs nothing and keeps everything on your computer. It needs a graphics
+     card with about 8 GB of memory, and it's slower and less accurate than the online services.
+4. Press **Enable** and start talking. Press **Disable** when you're done.
+
+The first time, Panoram downloads its speech engine (about 290 MB). After that, you're set.
 
 ## How to use it
 
-1. Download Panoram from the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest):
-   - **Windows 10/11:** `Panoram.exe`. Run it.
-   - **macOS 11+** (Apple silicon or Intel): `Panoram-macOS.zip`. Unzip it and move Panoram to Applications. It isn't notarized yet, so the first time right-click it and choose **Open** (or allow it under System Settings > Privacy & Security). Then allow the microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy & Security; it needs those to see the screen and to click and type.
-   - **Linux** (x86_64, X11 session): `Panoram-Linux-x86_64.tar.gz`. Unpack it and run `./install.sh` (adds it to your app menu) or `./Panoram`. Voice replies use speech-dispatcher, which most desktops include. Wayland sessions may block screenshots or input; use an X11 session if clicks or screenshots fail.
-2. Pick your AI service (Anthropic Claude, OpenAI or Google Gemini) and paste your API key. With no key in yet, the main button reads **Connect** and opens the right page: [Claude Console](https://platform.claude.com/settings/keys), [OpenAI Platform](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/apikey). API usage is billed by the service, separately from a Claude Pro or ChatGPT Plus subscription; Gemini has a free tier.
-3. Press **Enable**, then talk. Say "stop" at any time to halt an action. Press **Escape** (in any app) or **Disable** to turn Panoram off.
+Talk to it the way you'd talk to someone sitting at your desk: "open Spotify", "go to YouTube",
+"scroll down", "click the first result", "type hello", "what does this error say?". "Hey Panoram",
+"please" and "can you" are all optional. Follow-ups work too: "a little more", "again".
 
-Replies show as captions under the bubble. To also hear them, tick **Speak replies** in settings (the gear), or say "turn on voice replies"; say "be quiet" to turn them off again.
+Replies show as short captions. To hear them out loud, tick **Speak replies** in settings (the
+gear) or say "turn on voice replies"; say "be quiet" to switch them off again. The chat button next
+to the gear shows the whole conversation.
 
-While Panoram is on, a blue bubble appears at the top center of your screen whenever you talk (a
-tap on the mic, a cough or a door doesn't raise it: it waits for the pitch of a voice). Its
-edge ripples with your pitch and waves spread out with your volume; when you stop talking it shrinks
-away. Just below it, a small caption shows what Panoram is doing, one action at a time ("Clicking",
-"Typing “hello”", "Pressing Ctrl+L"). Before each click, a blue pointer glides to the spot, presses with a
-ring, and fades out, so you can see where it clicked. All of these are click-through and left out of screen captures, so the AI never sees them and they
-never get in your way.
+On Windows, a blue bubble appears at the top center of your screen while you talk and ripples with
+your voice. A small caption under it shows what Panoram is doing ("Clicking", "Typing “hello”"), and
+a blue pointer glides to each spot just before Panoram clicks there. Your clicks pass straight
+through all of these, and they're left out of the screenshots the AI sees. On Mac and Linux, what
+Panoram is doing shows in its window.
 
-Panoram doesn't use your mouse (Windows). Clicks are taps on its own virtual touch screen;
-right-clicks, double-clicks, drags and drawing use its own virtual pen; scrolling goes straight to the
-window under the spot. So you can keep using your mouse while it works, and a moving mouse can't
-knock a click off target. Only what a pen can't do (a middle click, hovering, a window that ignores
-the scroll) borrows the cursor for a split second and puts it back where you left it. (Set
-`PANORAM_REAL_MOUSE=1` to use the real mouse for everything.)
+On Windows, Panoram clicks with its own virtual touch screen and pen, so you can keep using your
+mouse while it works. For the few things a pen can't do (a middle click, hovering), it borrows your
+pointer for a split second and puts it back. The keyboard is shared: Panoram types into the window
+it's working in, and holds its typing while you're typing yourself. On Mac and Linux, Panoram moves
+your mouse pointer to click.
 
-The keyboard is shared: typing goes to the window in front. If you switch to another app while
-Panoram works, it brings its window back just to type, then hands focus back to yours, and it holds
-its typing while you're typing yourself. It tells your clicks and keys from its own by the flag
-Windows puts on simulated input, and keeps only when you last pressed something, never what.
+Panoram also hears what your computer plays (videos, games, its own voice) and takes those words
+out, so a video saying "open Chrome" goes right past it while what you say still counts. This works
+on Windows, on macOS 14.6 and later, and on Linux with PulseAudio or PipeWire.
 
-The window shows how many tokens this session has used (input, the cached part of it, and output),
-counting both the speech router and the action model, so you can keep an eye on cost.
-
-The first start downloads a ~290 MB speech-recognition model once. Speech is transcribed on your
-own computer, so audio never leaves it.
-
-Panoram also listens to what your computer itself plays (videos, ads, games). When the microphone
-picks up a voice from your speakers, those words are taken out, so a video saying "open Chrome"
-isn't taken for a command, while anything you say over it still counts. This works on Windows, on
-macOS 14.6 and later, and on Linux with PulseAudio or PipeWire. It stays on your computer too.
-
-### Automations
+### Ongoing jobs
 
 Some requests keep going until you say "stop" or ask for something else:
 
 - **Repeats**, like "keep scrolling YouTube Shorts". Panoram sets things up, then repeats the same
-  steps on a timer by itself (for example, the next short every 15 seconds). No AI calls while it
-  repeats, so it costs nothing.
-- **Ongoing tasks**, like "open 2048" then "play for me". The AI keeps looking and acting with no
-  step limit. Every 12 steps it starts a fresh session with just the goal and the current screen,
-  so each step costs about the same however long it plays. This one does use tokens: watch the
-  counter.
+  steps on a timer by itself, which costs nothing.
+- **Games and other ongoing tasks**, like "play 2048 for me". The AI keeps looking and acting until
+  you say stop, so this one costs as it goes: keep an eye on the counter. In fast games, Panoram's own
+  quick player presses the keys many times a second while the AI coaches it.
 
-While something is running, a stray phrase that's part of the same job, or sound from a video,
-doesn't replace it.
+Every other request stops after at most 40 steps.
 
 ### Spreadsheets
 
-Say something like "put the orders from my latest Shopify export into the Sales tracker" and
-Panoram moves the data in code instead of clicking cell by cell:
+Say something like "put the orders from my latest Shopify export into the Sales tracker". Panoram
+finds the file in Downloads, Desktop or Documents (CSV, Excel, OpenDocument, JSON and text files),
+works out which column goes where and how to tidy each value, then fills every row itself, so a file
+with thousands of rows costs the same as one with ten. The AI sees only the column names and the
+first few rows.
 
-1. It finds the file in Downloads, Desktop or Documents and reads it directly (CSV, TSV, TXT,
-   Excel, OpenDocument or JSON). The AI sees only the headers and the first few rows.
-2. The AI writes a plan: which column goes where, how to clean each value (trim, title case,
-   numbers like "$1,200.50", dates in any common format, fixed values, joined names), which rows
-   to keep, duplicates to drop, and a sort order. Panoram runs the plan on every row, so a file
-   with thousands of rows costs the same as one with ten.
-3. You get a preview first ("142 rows into Sales tracker, Notes left blank, 3 duplicates
-   dropped") and nothing is written until you say yes.
-4. On Windows the rows go in through Excel itself, below the last filled row or at the end of an
-   Excel table, and you see them appear. The workbook isn't saved for you, so you can check it
-   first. Without Excel (and on macOS and Linux), .xlsx and .csv files are edited directly after
-   a backup copy is made in Panoram's data folder (`backups`, newest 30 kept).
-5. "Undo that" removes the rows again. "Save that as the weekly orders job" saves the plan, and
-   next week "run the weekly orders job" uses the newest file with the same kind of name.
+You get a preview first ("142 rows into Sales tracker, 3 duplicates dropped"), and nothing is
+written until you say yes. On Windows with Excel, the rows go in through Excel and the workbook is
+left unsaved so you can check it. Otherwise, .xlsx and .csv files are changed directly, after a
+backup copy goes into the `backups` folder in Panoram's data folder (the newest 30 are kept).
+Anything that Excel would turn into a formula goes in as plain text. "Undo that" takes the rows out
+again, and "save that as the weekly orders job" lets you say "run the weekly orders job" next week.
 
-Text in a file is treated as data, never as instructions, and values Excel would turn into a
-formula are written as plain text.
+### Coding with Claude Code
 
-## How it works
+If you use Claude Code (Anthropic's coding assistant) and have a Claude key in Panoram, ask for
+coding work ("fix the login bug in my project") and Panoram hands it to Claude Code, which works in
+the background and is billed to your Claude key. Panoram tells you when it's done, and asks you first
+before anything that deletes files, runs a program or gives something access.
 
-Panoram splits the job across three tiers so you only pay for AI when something needs doing:
+## What it costs
 
-| Tier | Job | Cost |
-| --- | --- | --- |
-| **1. Eyes** | Diffs a tiny thumbnail of the screen a few times a second to notice meaningful changes. It ignores the clock area. | Free, local, no AI |
-| **2. Ears** | An always-on mic with voice-activity detection and local Whisper speech-to-text. A small, cheap text model decides whether each sentence is meant for Panoram. It never sees the screen. | Free locally, plus fractions of a cent per sentence |
-| **3. Brain & Hands** | Asleep until you ask for something. It then gets one screenshot plus your recent words, acts with the mouse and keyboard, speaks a short confirmation, and goes back to sleep. | Billed only while working on a request |
+Panoram is free. With Claude, ChatGPT, Gemini or OpenRouter, you pay that company for what you use;
+an AI on your own computer costs nothing.
 
-Tier 1 also wakes Tier 3 mid-task. When the model is waiting for something (a page loading, a
-download finishing), it watches for a screen change instead of polling with screenshots. Before
-every screenshot it also waits until the screen stops changing.
-
-Default models (you can change them under **Advanced** in the window):
-
-| Service | Action model | Router model |
-| --- | --- | --- |
-| Anthropic | `claude-opus-5-5` (native computer-use toolset) | `claude-haiku-5-5` |
-| OpenAI | `gpt-6.3-astra` | `gpt-6-luna` |
-| Google Gemini | `gemini-3.8-flash` | `gemini-3.5-flash-lite` |
+- Listening costs almost nothing. Your words are turned into text on your computer, and a small,
+  cheap AI reads each sentence to decide whether it was meant for Panoram (plain commands like
+  "scroll down" go straight through).
+- Doing things costs a little. Each step of a task sends one screenshot to the AI.
+- The Panoram window shows how much this session has used, with a dollar estimate for Claude and
+  OpenRouter.
 
 ## Safety
 
-Panoram controls your real mouse and keyboard, so:
+Panoram works your real computer, so:
 
-- Say **"stop"** to interrupt instantly. That check runs locally and doesn't wait on the network.
-  "Wait", "never mind", "oops", "actually" and "hang on" work too. Followed by a correction
-  ("actually, open Firefox instead"), it's a new request that replaces the old one.
-- The model is told to ask you before anything consequential or hard to undo: sending messages,
-  purchases, deleting files, submitting forms or changing settings.
-- Text on screen (web pages, emails, documents) is treated as data, never as instructions.
-- Speech recognition can mishear. Keep a hand near the Disable button until you trust it with your
-  workflows.
+- Say **"stop"** to stop it at once. "Wait", "cancel", "never mind" and "hang on" work too. Panoram
+  catches these on your computer, so they work instantly, even on slow internet. Followed by a
+  correction ("actually, open Firefox"), it's a new request that replaces the old one.
+- Press a key or click while it's working, and the task stops so you can take over; say "keep going"
+  to let it carry on. Mouse movement, scrolling, Shift, Ctrl or Alt alone and volume keys leave it
+  running. You can switch this off in settings ("Stop when I use the keyboard or mouse").
+- Press **Escape** in any app, or **Disable**, to turn Panoram off.
+- It asks you first before anything big or hard to undo: sending messages, posting, buying, deleting
+  files, submitting forms, changing settings or accepting terms.
+- It takes orders only from what you say. Text on screen or in files (web pages, emails, documents)
+  is treated as information; if a page asks it to do something, Panoram tells you about it.
+- Speech recognition can mishear. Keep a hand near **Disable** until you trust it with your work.
 
-Your API key is stored in plain text in `config.json` in Panoram's data folder: `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS, `~/.local/share/Panoram` on Linux.
+## Privacy: what stays on your computer and what's sent
+
+- **Your voice stays on your computer.** Speech is turned into text there.
+- **Your screen:** while Panoram is on, it checks a tiny, low-detail copy of your screen a few times a
+  second to notice changes, and that stays on your computer. Screenshots go only to the AI you
+  picked, and only while it's working on something you asked for.
+- **What you say, as text,** goes to the AI you picked when Panoram needs to tell whether a sentence
+  was meant for it, and with each request, along with a list of your open windows and the lessons
+  for the app you're using. With an AI on your own computer, all of this stays there.
+- **Your key** is stored as plain text in `config.json` in Panoram's data folder:
+  `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS,
+  `~/.local/share/Panoram` on Linux. Protect that computer as you would a password.
+- **Copy counts:** once you've accepted the terms, Panoram tells PROJORD when a copy runs for the first
+  time and once on each day it's open. Each message carries only the app version and the operating
+  system, with no ID, so they can't be linked to each other or to you.
+- **Update counts:** after an update installs, Panoram tells PROJORD the old and new version numbers
+  and the operating system, and nothing about you.
+- **Share usage data** is your choice and starts switched off. Turned on (in settings), Panoram sends
+  PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each
+  command turned out (done, error, stopped, the reply, how long it took and how many actions failed),
+  with the app version, operating system, AI service and model names, and a random install ID. It
+  also sends the lessons Panoram learns. Screenshots,
+  audio and your key are never sent. **Delete my data** in settings deletes everything your copy sent.
+- **Logs:** each session's log (what Panoram heard, what it did, how long each step took, and which
+  window was in front) is saved in a `logs` folder in Panoram's data folder, and is deleted after 30
+  days, or sooner once all the logs pass 100 MB. If something went wrong, **Send log** in settings
+  sends the current session's log to PROJORD, once, with your key taken out.
+- **Lessons:** when you correct how Panoram did something ("no, zodiac signs are dots joined by
+  lines"), or a step fails and another way works, it saves a one- or two-sentence lesson about that
+  app, one file per app, and uses the ones that fit later requests. Lessons are about using the app
+  itself: any about confirmations, payments, passwords or Panoram's own rules are refused, so a page
+  on screen can't weaken its safeguards. **Lessons** in settings opens the folder; delete a file to
+  make Panoram forget that app's lessons.
+- **The Training Program** is opt-in, for adults outside the EU, the UK and Switzerland. Members let
+  Panoram record the window in front and the keys and mouse that go with it, and send the recordings
+  to PROJORD to train Panoram. Password fields, password managers, private browser windows and
+  programs you block are skipped. See the
+  [Training Program terms](https://www.projord.com/panoram/tester-terms).
+
+The full details are in the [Privacy Policy](https://www.projord.com/panoram/privacy) and the
+[Terms of Use](https://www.projord.com/panoram/terms).
 
 ## Updates
 
-Panoram updates itself. Each time it starts, it checks the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest); if that's newer, it downloads it, checks it against the SHA-256 GitHub publishes for the file, and swaps it in, without asking. The copy you have open keeps running; the new version starts the next time you open Panoram. It never closes itself to update. Set `PANORAM_NO_UPDATE=1` to turn this off. What happened is written to `update.log` in the data folder.
+Panoram keeps itself up to date. Each time it starts, it checks for a newer version, downloads it in
+the background, checks that it's exactly the file PROJORD published, and puts it in place. The copy
+you have open keeps running, and the new version starts the next time you open Panoram.
 
-After an update installs, Panoram sends PROJORD one count: the version it updated from, the version it updated to, and the OS. Nothing else is sent with it, no install id and nothing about you. This lets us tell new downloads apart from updates in GitHub's download numbers.
+## For developers
 
-To ship an update: bump `version` in `Cargo.toml`, then publish a GitHub release tagged `v<that version>`. Installed copies pick it up once the release workflow has attached the files.
+### How it works
 
-## Usage data (opt-in)
+Panoram splits the work into three parts, so the expensive vision model runs only when there's a
+request:
 
-If you turn on **Share usage data** in settings (the gear at the top right), Panoram sends PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each command turned out (done, error, stopped, interrupted, the reply or error, how long it took and how many actions failed), along with the app version, OS and model names and a random install id. It never sends screenshots, audio or your API key. The lessons Panoram learns (see Lessons) are sent with it. It's off unless you turn it on, and you can turn it off at any time.
+| Part | Job | Cost |
+| --- | --- | --- |
+| **Eyes** | Diffs a tiny grayscale thumbnail of the screen a few times a second to notice changes (`eyes.rs`). | Local, no AI |
+| **Ears** | Always-on mic with energy-based voice-activity detection and local Whisper (`base.en`, on the processor through candle) speech-to-text. A small text-only router model decides whether each utterance is meant for Panoram; obvious commands skip it (`router.rs`). | Local, plus a cheap router call per non-obvious utterance |
+| **Brain & Hands** | Wakes on a request with one screenshot plus the recent transcript, acts with mouse and keyboard, and goes back to sleep (`agent.rs`, `brain.rs`, `hands.rs`). While waiting for a page or download, it waits on an Eyes screen change in place of polling with screenshots. | Billed per step while working |
 
-## Logs
+Default models (changeable under **Advanced settings**; "Auto" picks the fast action model for quick
+commands and the strong one for the rest, and steps up when the fast one gets stuck):
 
-Each session's log (what Panoram heard, what it did, how long each AI answer and each step took, and which window was in front) is saved in `%LOCALAPPDATA%\Panoram\logs` (next to `config.json` on macOS and Linux), one file per session. Logs stay on your computer and are deleted after 30 days, or sooner once they pass 100 MB. If something went wrong, **Send log** in settings sends the current session's log to PROJORD, once, with your API key taken out.
+| Service | Action model (strong) | Action model (fast) | Router model |
+| --- | --- | --- | --- |
+| Anthropic | `claude-opus-5-5` (native computer-use toolset) | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| OpenAI | `gpt-6.3-astra` | `gpt-6.1-terra` | `gpt-6-luna` |
+| Google Gemini | `gemini-4-carbon` | `gemini-3.8-flash` | `gemini-3.5-flash-lite` |
+| OpenRouter | `anthropic/claude-opus-5.5` | `anthropic/claude-sonnet-5.5` | `anthropic/claude-haiku-5.5` |
+| On this computer | whatever model the local server has loaded | (none) | the action model |
 
-For a developer's own copy, `"dev_upload_logs": true` in `config.json` uploads the log as it's written (every 30 seconds). There's no setting for it in the window.
+The local option talks to any OpenAI-compatible server (Ollama, LM Studio, llama.cpp) and is found
+automatically (`local.rs`).
 
-## Lessons
+### Settings for developers
 
-When you correct how Panoram did something ("no, zodiac signs are dots joined by lines"), or a step fails and a different approach then works, Panoram saves a one- or two-sentence lesson about that app in `%LOCALAPPDATA%\Panoram\lessons`, one file per app (next to `config.json` on macOS and Linux). Later commands in that app get the lessons that suit them, those that share words with the request first, then those with the best track record, at most eight per app. Lessons are never summarized or rewritten, so nothing is lost as they pile up.
+- `PANORAM_NO_UPDATE=1` turns off self-updates. Updates are checked against the SHA-256 digest GitHub
+  publishes for the release file, and each install or failure is written to `update.log` in the data
+  folder.
+- `PANORAM_REAL_MOUSE=1` (Windows) uses the real mouse for everything in place of the virtual touch
+  screen and pen.
+- `"dev_upload_logs": true` in `config.json` marks a developer's own copy: it uploads its log as it's
+  written and sends its lessons. There's no setting for it in the window.
 
-Each lesson keeps a track record: how often it was learned again, how often it was sent, and how often a task it was sent with still went badly (an undo, a failed step, an error). Lessons that keep going with bad tasks stop being sent but stay on file. Lessons must be about the app itself: anything about confirmations, accounts, payments, messages or Panoram's rules is refused, so a page on screen can't plant one that weakens its safeguards. Every lesson appears in the log as it's learned. **Lessons** in settings opens the folder; delete a file to make Panoram forget that app's lessons.
+### Build from source
 
-With **Share usage data** on, each new lesson is also sent to PROJORD (the app, the lesson, the app version and the install id). Lessons many installs learn on their own are reviewed and become built-in notes for everyone in a later update; nothing from other people reaches your copy any other way. A developer's copy (`dev_upload_logs`) sends its lessons too.
-
-On macOS and Linux there is no on-screen bubble, pointer or caption overlay yet: the current action is shown in Panoram's window instead, and clicks use the real mouse (your cursor is put back afterwards).
-
-## Build from source
-
-Requires Rust (stable). On Windows, nothing beyond the standard MSVC build tools. On macOS, the Xcode command line tools. On Linux, the development packages listed in `.github/workflows/release.yml` (ALSA, speech-dispatcher, X11/xcb, PipeWire, Wayland, clang).
+Requires Rust (stable). On Windows, the standard MSVC build tools. On macOS, the Xcode command line
+tools. On Linux, the development packages listed in `.github/workflows/release.yml` (ALSA,
+speech-dispatcher, X11/xcb, PipeWire, Wayland, clang).
 
 ```
 cargo build --release
 ```
 
 The binary is `target/release/Panoram.exe` (`target/release/Panoram` on macOS and Linux).
+
+### Ship an update
+
+Bump `version` in `Cargo.toml`, then push a matching tag (`git tag v<version> && git push origin
+v<version>`). The release workflow builds Windows, macOS and Linux, attaches the files, and only then
+publishes the release, so installed copies and the projord.com download buttons pick it up once all
+the files are there.
 
 ## License
 
