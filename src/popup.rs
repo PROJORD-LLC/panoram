@@ -171,11 +171,21 @@ pub fn plain_row(ui: &mut egui::Ui, title: &str, pal: &Palette) -> egui::Respons
     resp
 }
 
-pub fn nav_row(ui: &mut egui::Ui, title: &str, line: &str, accent: Option<egui::Color32>, pal: &Palette) -> egui::Response {
+pub fn nav_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    line: &str,
+    accent: Option<egui::Color32>,
+    icon: Option<fn(&egui::Painter, egui::Pos2, egui::Color32)>,
+    pal: &Palette,
+) -> egui::Response {
     let w = ui.available_width();
+    // With an icon, the text starts after its badge.
+    const BADGE: f32 = 36.0;
+    let indent = if icon.is_some() { BADGE + 12.0 } else { 0.0 };
     let title_g = ui.painter().layout_no_wrap(title.into(), egui::FontId::new(14.5, crate::theme::semibold()), pal.text);
-    let line_g = ui.painter().layout(line.into(), egui::FontId::proportional(12.0), accent.unwrap_or(pal.muted), w - 56.0);
-    let h = 14.0 + title_g.size().y + 2.0 + line_g.size().y + 14.0;
+    let line_g = ui.painter().layout(line.into(), egui::FontId::proportional(12.0), accent.unwrap_or(pal.muted), w - 56.0 - indent);
+    let h = (14.0 + title_g.size().y + 2.0 + line_g.size().y + 14.0).max(BADGE + 20.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
@@ -188,9 +198,15 @@ pub fn nav_row(ui: &mut egui::Ui, title: &str, line: &str, accent: Option<egui::
             pal.field
         };
         p.rect_filled(rect, 14.0, egui::Color32::from_rgb(fill.r(), fill.g(), fill.b()));
-        let x = rect.left() + 16.0;
-        let y = rect.top() + 14.0;
+        if let Some(draw) = icon {
+            // A soft circle of the brand color, the icon in it.
+            let c = egui::pos2(rect.left() + 16.0 + BADGE / 2.0, rect.center().y);
+            p.circle_filled(c, BADGE / 2.0, pal.primary.gamma_multiply(0.16));
+            draw(p, c, pal.primary);
+        }
+        let x = rect.left() + 16.0 + indent;
         let th = title_g.size().y;
+        let y = rect.center().y - (th + 2.0 + line_g.size().y) / 2.0;
         p.galley(egui::pos2(x, y), title_g, pal.text);
         p.galley(egui::pos2(x, y + th + 2.0), line_g, pal.muted);
         // The chevron.
@@ -200,6 +216,18 @@ pub fn nav_row(ui: &mut egui::Ui, title: &str, line: &str, accent: Option<egui::
         p.line_segment([c + egui::vec2(2.0, 0.0), c + egui::vec2(-3.0, 5.0)], s);
     }
     resp
+}
+
+/// A graduation cap, about 22 points wide, centered on `c`: the Training Program's icon.
+pub fn grad_cap(p: &egui::Painter, c: egui::Pos2, color: egui::Color32) {
+    let at = |x: f32, y: f32| c + egui::vec2(x, y);
+    // The cap under the board, a lighter shade so the board stands out from it.
+    p.add(egui::Shape::convex_polygon(vec![at(-6.5, -1.0), at(6.5, -1.0), at(6.5, 4.5), at(0.0, 7.0), at(-6.5, 4.5)], color.gamma_multiply(0.6), egui::Stroke::NONE));
+    // The board.
+    p.add(egui::Shape::convex_polygon(vec![at(-11.0, -3.5), at(0.0, -9.0), at(11.0, -3.5), at(0.0, 2.0)], color, egui::Stroke::NONE));
+    // The tassel, hanging from the board's right side.
+    p.line_segment([at(8.5, -3.0), at(8.5, 5.0)], egui::Stroke::new(1.3, color));
+    p.circle_filled(at(8.5, 6.0), 1.6, color);
 }
 
 /// A size easing toward a target, so it grows or shrinks smoothly instead of jumping. Used for the

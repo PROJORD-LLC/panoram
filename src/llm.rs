@@ -121,9 +121,69 @@ pub fn anthropic_headers<'a>(key: &'a str, beta: Option<&'a str>) -> Vec<(&'a st
     h
 }
 
+/// The Chat Completions address of a service that speaks the OpenAI format.
+pub fn chat_url(base_url: &str) -> String {
+    format!("{}/chat/completions", base_url.trim_end_matches('/'))
+}
+
+/// Whether an address is on this computer (a local model server).
+pub fn is_local(url: &str) -> bool {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|h| &h[1..]).unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host.starts_with("127.") || host == "::1"
+}
+
+/// Headers for a service that speaks the OpenAI format. A local server needs no key; OpenRouter
+/// is told which app is calling (its public app rankings: the name only, nothing about the user).
+pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
+    let mut h = vec![("content-type".to_string(), "application/json".to_string())];
+    if !s.api_key.is_empty() {
+        h.push(("authorization".into(), format!("Bearer {}", s.api_key)));
+    }
+    if s.provider == Provider::OpenRouter {
+        h.push(("http-referer".into(), "https://www.projord.com/panoram".into()));
+        h.push(("x-title".into(), "Panoram".into()));
+    }
+    h
+}
+
+/// POST to a service that speaks the OpenAI format (see [`compat_headers`]).
+pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
+    let h = compat_headers(s);
+    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    post_json(&chat_url(&s.base_url), &refs, body)
+}
+
+/// Settings a request to a local server adds: no thinking before answering (local models think
+/// slowly, and the router's answer is short).
+pub fn local_extras(s: &RunSettings, body: &mut Value) {
+    if s.provider == Provider::Local {
+        body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+    }
+}
+
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.
 pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<String> {
+    if s.provider.is_compatible() {
+        let mut body = json!({
+            "model": model,
+            "max_tokens": 1024,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ],
+        });
+        local_extras(s, &mut body);
+        let v = post_compat(s, &body)?;
+        return Ok(chat_text(&v));
+    }
     match s.provider {
+        Provider::OpenRouter | Provider::Local => unreachable!("handled above"),
         Provider::Anthropic => {
             let body = json!({
                 "model": model,
@@ -188,6 +248,21 @@ pub fn openai_text(v: &Value) -> String {
     out
 }
 
+/// The text of a Chat Completions reply. Content is a string, or (some servers) a list of parts.
+pub fn chat_text(v: &Value) -> String {
+    let c = &v["choices"][0]["message"]["content"];
+    match c {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p["type"] == "text")
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
+}
+
 pub fn gemini_text(v: &Value) -> String {
     v["candidates"][0]["content"]["parts"]
         .as_array()
@@ -210,4 +285,19 @@ pub fn extract_json_object(s: &str) -> Option<Value> {
         return None;
     }
     serde_json::from_str(&s[start..=end]).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_local_addresses() {
+        assert!(is_local("http://localhost:11434/v1"));
+        assert!(is_local("http://127.0.0.1:8080/v1"));
+        assert!(is_local("http://[::1]:1234/v1"));
+        assert!(!is_local("https://openrouter.ai/api/v1"));
+        assert!(!is_local("http://localhost.evil.com/v1"));
+        assert_eq!(chat_url("http://localhost:11434/v1/"), "http://localhost:11434/v1/chat/completions");
+    }
 }

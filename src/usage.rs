@@ -12,6 +12,13 @@ static REQUESTS: AtomicU64 = AtomicU64::new(0);
 static NANO_USD: AtomicU64 = AtomicU64::new(0);
 /// Set when a response came from a model with no known price, so the total is incomplete.
 static UNPRICED: AtomicBool = AtomicBool::new(false);
+/// Set while the model runs on this computer: every response costs nothing.
+static FREE: AtomicBool = AtomicBool::new(false);
+
+/// Whether responses cost nothing (a model on this computer).
+pub fn set_free(on: bool) {
+    FREE.store(on, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Totals {
@@ -50,6 +57,9 @@ pub fn record(response: &Value) {
     CACHED.fetch_add(t.cached, Ordering::Relaxed);
     OUTPUT.fetch_add(t.output, Ordering::Relaxed);
     REQUESTS.fetch_add(1, Ordering::Relaxed);
+    if FREE.load(Ordering::Relaxed) {
+        return;
+    }
     match cost_usd(response) {
         Some(usd) => {
             NANO_USD.fetch_add((usd * 1e9).round() as u64, Ordering::Relaxed);
@@ -87,8 +97,12 @@ fn price(model: &str) -> Option<(f64, f64, f64)> {
         .map(|(_, p)| *p)
 }
 
-/// The cost of one Claude response, from its model and usage block.
+/// The cost of one response: what OpenRouter says it charged, or for Claude, from its model and
+/// usage block.
 fn cost_usd(v: &Value) -> Option<f64> {
+    if let Some(c) = v.get("usage").and_then(|u| u.get("cost")).and_then(Value::as_f64) {
+        return Some(c);
+    }
     let model = v.get("model")?.as_str()?;
     let (inp, out, read) = price(model)?;
     let u = v.get("usage")?;
@@ -131,6 +145,16 @@ fn parse(v: &Value) -> Totals {
         };
     }
     let Some(u) = v.get("usage") else { return Totals::default() };
+    if u.get("prompt_tokens").is_some() {
+        // Chat Completions (OpenRouter, local servers): the prompt count includes cached tokens.
+        return Totals {
+            input: n(u, &["prompt_tokens"]),
+            cached: n(u, &["prompt_tokens_details", "cached_tokens"]),
+            output: n(u, &["completion_tokens"]),
+            requests: 1,
+            usd: None,
+        };
+    }
     if u.get("cache_read_input_tokens").is_some() || u.get("cache_creation_input_tokens").is_some() {
         // Anthropic: input_tokens excludes the tokens read from or written to the cache.
         let read = n(u, &["cache_read_input_tokens"]);
@@ -181,6 +205,11 @@ mod tests {
         let g = parse(&json!({"usageMetadata": {"promptTokenCount": 800, "candidatesTokenCount": 20,
             "thoughtsTokenCount": 30, "cachedContentTokenCount": 400}}));
         assert_eq!((g.input, g.cached, g.output), (800, 400, 50));
+        let r = json!({"model": "anthropic/claude-sonnet-5.5", "usage": {"prompt_tokens": 1200,
+            "completion_tokens": 40, "prompt_tokens_details": {"cached_tokens": 1000}, "cost": 0.0031}});
+        let t = parse(&r);
+        assert_eq!((t.input, t.cached, t.output), (1200, 1000, 40));
+        assert_eq!(cost_usd(&r), Some(0.0031));
         assert_eq!(group(1234567), "1,234,567");
         // Claude Opus 5.5: 1,000 new + 10,000 cached + 2,000 written (1h) input, 500 output.
         let c = cost_usd(&json!({"model": "claude-opus-5-5", "usage": {"input_tokens": 1000,

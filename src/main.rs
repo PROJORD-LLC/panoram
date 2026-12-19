@@ -2,22 +2,26 @@
 // Copyright (c) 2026 PROJORD LLC. Licensed under the MIT License (see LICENSE).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod agent;
 mod backdrop;
 mod brain;
 mod chat;
+mod claude_code;
 mod config;
 mod data;
 mod desktop;
 mod ears;
 mod engine;
 mod eyes;
+mod guard;
 mod hands;
 mod hotkey;
 mod ingame;
 mod knowledge;
 mod llm;
 mod lessons;
+mod local;
 mod logs;
 mod meter;
 mod models;
@@ -30,8 +34,10 @@ mod recorder;
 mod router;
 mod screen;
 mod selftest;
+mod shortcut;
 mod sheets;
 mod skill;
+mod start;
 mod takeover;
 mod telemetry;
 mod tester;
@@ -53,6 +59,12 @@ use ui_state::UiHandle;
 const LOGO_PNG: &[u8] = include_bytes!("../assets/panoram-256.png");
 
 fn main() -> eframe::Result {
+    // Claude Code's permission hook (claude_code.rs): decide one tool call and exit, before
+    // anything else starts.
+    if std::env::args().nth(1).as_deref() == Some("--claude-code-hook") {
+        claude_code::hook_main();
+        return Ok(());
+    }
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
         if let Err(e) = selftest::run(args.next()) {
@@ -139,6 +151,20 @@ fn main() -> eframe::Result {
     // a short recording of one window only (`Panoram --tester-dry <title> <secs>`).
     if std::env::args().nth(1).as_deref() == Some("--tester-windows") {
         for line in tester::windows_report() {
+            println!("{line}");
+        }
+        return Ok(());
+    }
+    // Projord sign-in, end to end against the live service (account.rs).
+    if std::env::args().nth(1).as_deref() == Some("--account-check") {
+        match account::check() {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => println!("account check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--check-bench") {
+        for line in tester::check_bench() {
             println!("{line}");
         }
         return Ok(());
@@ -277,6 +303,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    shortcut::ensure();
+
     // The app ID matches panoram.desktop (packaging/linux), so Linux taskbars show its icon.
     let mut viewport = egui::ViewportBuilder::default().with_title("Panoram").with_app_id("panoram");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(LOGO_PNG) {
@@ -315,6 +343,10 @@ struct App {
     updater: updater::Updater,
     /// The models each service offers, for the Advanced dropdowns.
     models: models::Catalog,
+    /// Looks for a model server on this computer, for "On this computer".
+    local: local::Finder,
+    /// The first screen: how to start, and the Projord sign-in form.
+    first: start::Start,
     /// What happened to the last "Send log" (shown in the settings menu), if it was pressed.
     log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// What the last "Delete my data" said, if it was used.
@@ -374,6 +406,7 @@ impl App {
             logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
             telemetry::set_dev(true);
         }
+        telemetry::start_counting(cfg.dev_upload_logs);
         // Testers record while Panoram is open.
         tester::start();
         Self {
@@ -391,6 +424,8 @@ impl App {
             rounded: false,
             glass: vec![],
             models: models::Catalog::default(),
+            local: local::Finder::default(),
+            first: start::Start::default(),
             log_sent: Default::default(),
             forget_msg: Default::default(),
             tester_adult: false,
@@ -502,13 +537,16 @@ impl App {
         }
         let live = tester::live();
         let paused = tester::paused();
-        match (&live.recording, &live.why_not) {
-            (Some(p), _) => note(ui, &format!("\u{25cf} Recording {p}"), pal.danger),
-            (None, Some(w)) => note(ui, &format!("Not recording: {w}"), pal.muted),
-            (None, None) => note(ui, "Starting\u{2026}", pal.muted),
-        }
-        if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or say \"pause recording\"").clicked() {
-            tester::set_paused(!paused);
+        // Until the new terms are accepted nothing records, so there's nothing to pause or resume.
+        if tester::terms_current() {
+            match (&live.recording, &live.why_not) {
+                (Some(p), _) => note(ui, &format!("\u{25cf} Recording {p}"), pal.danger),
+                (None, Some(w)) => note(ui, &format!("Not recording: {w}"), pal.muted),
+                (None, None) => note(ui, "Starting\u{2026}", pal.muted),
+            }
+            if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or say \"pause recording\"").clicked() {
+                tester::set_paused(!paused);
+            }
         }
         let (clips, bytes, refused) = tester::sent();
         if let Some(r) = refused {
@@ -746,10 +784,31 @@ impl App {
     }
 
     fn start(&mut self) {
-        let s = self.cfg.run_settings();
-        if s.api_key.is_empty() {
+        let mut s = self.cfg.run_settings();
+        if s.provider.needs_key() && s.api_key.is_empty() {
             self.error = Some("Enter an API key first.".into());
             return;
+        }
+        if s.provider == Provider::Local {
+            if s.base_url.is_empty() {
+                self.error = Some("Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.".into());
+                return;
+            }
+            // Auto: the model the server has (the first it lists).
+            if s.agent_model.is_empty() {
+                match models::first_local(&s.base_url) {
+                    Some(m) => {
+                        if s.router_model.is_empty() {
+                            s.router_model = m.clone();
+                        }
+                        s.agent_model = m;
+                    }
+                    None => {
+                        self.error = Some(format!("No model is loaded at {}. Load one in your model server, then try again.", s.base_url));
+                        return;
+                    }
+                }
+            }
         }
         self.error = None;
         if self.cfg.install_id.is_empty() {
@@ -778,9 +837,12 @@ impl App {
     /// The settings popup. Usage sharing can be changed at any time, also while running.
     fn settings_menu(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
         ui.spacing_mut().item_spacing.y = 6.0;
+        start::account_row(&mut self.first, ui, pal);
         // The Training Program opens on top of settings.
         let (line, accent) = if !tester::joined() {
             ("Help make Panoram better at your games and apps.".to_string(), None)
+        } else if !tester::terms_current() {
+            ("The terms changed: accept them to keep recording".to_string(), Some(pal.danger))
         } else if tester::paused() {
             ("You're a member \u{b7} paused".to_string(), None)
         } else if let Some(p) = tester::live().recording {
@@ -788,7 +850,7 @@ impl App {
         } else {
             ("You're a member. Thank you for helping!".to_string(), None)
         };
-        if popup::nav_row(ui, "Training Program", &line, accent, pal).clicked() {
+        if popup::nav_row(ui, "Training Program", &line, accent, Some(popup::grad_cap), pal).clicked() {
             self.popups.push(Pop::Training);
         }
         ui.add_space(4.0);
@@ -891,7 +953,10 @@ impl App {
         let p = self.cfg.provider;
         let running = self.engine.is_some();
         ui.label(egui::RichText::new(format!("Models for {}", p.label())).color(pal.text));
-        let key = self.cfg.keys.get(&p).cloned().unwrap_or_default();
+        let key = match p {
+            Provider::Local => self.cfg.base_url(),
+            _ => self.cfg.keys.get(&p).cloned().unwrap_or_default(),
+        };
         let list = self.models.get(p, &key, ui.ctx());
         let mut changed = false;
         ui.add_enabled_ui(!running, |ui| {
@@ -918,6 +983,7 @@ impl App {
             Some("Disable Panoram to change models.")
         } else {
             match list {
+                None if p == Provider::Local => Some("Start a model server on this computer to see its models."),
                 None => Some("Paste your API key to see every model it can use."),
                 Some(models::List::Failed) => Some("Couldn't load the model list. Check your key and connection."),
                 _ => None,
@@ -1098,116 +1164,142 @@ impl eframe::App for App {
                     if self.content_w > 0.0 {
                         ui.set_max_width(self.content_w);
                     }
-                    ui.add_enabled_ui(!running, |ui| {
-                        let grid = egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                            ui.label(egui::RichText::new("AI service").color(pal.muted));
-                            let before = self.cfg.provider;
-                            dropdown(ui, "provider", self.cfg.provider.label(), FIELD_W, |ui| {
-                                for p in Provider::ALL {
-                                    ui.selectable_value(&mut self.cfg.provider, p, p.label());
+                    if !running && start::choosing(&self.cfg) {
+                        // The settings grid isn't drawn: keep the card its usual width.
+                        if self.content_w <= 0.0 {
+                            self.content_w = 352.0;
+                        }
+                        start::show(&mut self.first, &mut self.cfg, ui, &pal);
+                        // An error from an earlier start still shows.
+                        if let Some(err) = self.error.clone() {
+                            ui.label(egui::RichText::new(err).small().color(pal.danger));
+                        }
+                    } else {
+                        ui.add_enabled_ui(!running, |ui| {
+                            let grid = egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                                ui.label(egui::RichText::new("AI service").color(pal.muted));
+                                let before = self.cfg.provider;
+                                dropdown(ui, "provider", self.cfg.provider.label(), FIELD_W, |ui| {
+                                    for p in Provider::ALL {
+                                        ui.selectable_value(&mut self.cfg.provider, p, p.label());
+                                    }
+                                });
+                                if before != self.cfg.provider {
+                                    self.cfg.save();
+                                }
+                                ui.end_row();
+                            });
+                            self.content_w = grid.response.rect.width();
+
+                            // The key field: a pill the same size as the main button. With no key,
+                            // that button is "Connect", which opens the service's key page.
+                            ui.add_space(4.0);
+                            ui.scope(|ui| {
+                                let r = egui::CornerRadius::same((BUTTON_H / 2.0) as u8);
+                                let w = &mut ui.visuals_mut().widgets;
+                                for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.noninteractive] {
+                                    v.corner_radius = r;
+                                }
+                                let local = self.cfg.provider == Provider::Local;
+                                if local && self.cfg.local_url.trim().is_empty() {
+                                    // Fill in a server found on this computer, so there's nothing to type.
+                                    if let local::Found::Server(_, url) = self.local.get(ui.ctx()) {
+                                        self.cfg.local_url = url.to_string();
+                                        self.cfg.save();
+                                    }
+                                }
+                                let (field, hint) = if local {
+                                    (&mut self.cfg.local_url, "Model server address, e.g. http://localhost:11434/v1")
+                                } else {
+                                    (self.cfg.keys.entry(self.cfg.provider).or_default(), "Paste your API key")
+                                };
+                                let edited = ui.add(
+                                    egui::TextEdit::singleline(field)
+                                        .password(!local)
+                                        .hint_text(hint)
+                                        .font(egui::FontId::proportional(15.0))
+                                        .align(egui::Align2::LEFT_CENTER)
+                                        .margin(egui::Margin::symmetric(20, 0))
+                                        .min_size(egui::vec2(ui.available_width(), BUTTON_H))
+                                        // Excludes the side margins.
+                                        .desired_width(ui.available_width() - 40.0),
+                                );
+                                if local && edited.lost_focus() {
+                                    self.cfg.save();
                                 }
                             });
-                            if before != self.cfg.provider {
-                                self.cfg.save();
-                            }
-                            ui.end_row();
                         });
-                        self.content_w = grid.response.rect.width();
 
-                        // The key field: a pill the same size as the main button. With no key,
-                        // that button is "Connect", which opens the service's key page.
-                        ui.add_space(4.0);
-                        ui.scope(|ui| {
-                            let r = egui::CornerRadius::same((BUTTON_H / 2.0) as u8);
-                            let w = &mut ui.visuals_mut().widgets;
-                            for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.noninteractive] {
-                                v.corner_radius = r;
-                            }
-                            let key = self.cfg.keys.entry(self.cfg.provider).or_default();
-                            ui.add(
-                                egui::TextEdit::singleline(key)
-                                    .password(true)
-                                    .hint_text("Paste your API key")
-                                    .font(egui::FontId::proportional(15.0))
-                                    .align(egui::Align2::LEFT_CENTER)
-                                    .margin(egui::Margin::symmetric(20, 0))
-                                    .min_size(egui::vec2(ui.available_width(), BUTTON_H))
-                                    // Excludes the side margins.
-                                    .desired_width(ui.available_width() - 40.0),
+                        ui.add_space(6.0);
+                        // Pill button: "Connect" (brand blue, with a plug) until there's a key, then
+                        // brand blue to enable and a soft neutral pill to disable.
+                        let p = self.cfg.provider;
+                        let has_key = self.cfg.connected();
+                        if !running && !self.cfg.terms_accepted() {
+                            // Asked once, and again whenever TERMS_VERSION is bumped.
+                            start::terms(ui, &mut self.cfg, &pal);
+                        } else if !running && !self.cfg.usage_asked {
+                            // Asked once, right after accepting. Off unless they say yes; changeable
+                            // later in settings.
+                            ui.label(egui::RichText::new("Share usage data to help improve Panoram?").color(pal.text));
+                            ui.label(
+                                egui::RichText::new(
+                                    "What Panoram heard and whether each command worked. Never screenshots, audio or your API key.",
+                                )
+                                .small()
+                                .color(pal.muted),
                             );
-                        });
-                    });
+                            ui.add_space(6.0);
+                            ui.columns(2, |cols| {
+                                if pill_button(&mut cols[0], "No", false, pal.secondary, pal.on_secondary).clicked() {
+                                    self.set_share_usage(false);
+                                }
+                                // Same style as No: refusing must be as easy as agreeing.
+                                if pill_button(&mut cols[1], "Yes", false, pal.secondary, pal.on_secondary).clicked() {
+                                    self.set_share_usage(true);
+                                }
+                            });
+                        } else if running {
+                            if pill_button(ui, "Disable", false, pal.secondary, pal.on_secondary).clicked() {
+                                self.stop();
+                            }
+                        } else if has_key {
+                            if pill_button(ui, "Enable", false, pal.primary, pal.on_primary).clicked() {
+                                self.start();
+                            }
+                        } else if pill_button(ui, "Connect", true, pal.primary, pal.on_primary)
+                            .tip(p.key_steps())
+                            .clicked()
+                        {
+                            self.error = None;
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(p.key_url()));
+                        }
 
-                    ui.add_space(6.0);
-                    // Pill button: "Connect" (brand blue, with a plug) until there's a key, then
-                    // brand blue to enable and a soft neutral pill to disable.
-                    let p = self.cfg.provider;
-                    let has_key = self.cfg.keys.get(&p).is_some_and(|k| !k.trim().is_empty());
-                    if !running && !self.cfg.terms_accepted() {
-                        // Asked once, and again whenever TERMS_VERSION is bumped.
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let words = |s: &str| egui::RichText::new(s).color(pal.muted);
-                            ui.label(words("To use Panoram, accept the "));
-                            link_to(ui, "Terms of Use", config::TERMS_URL);
-                            ui.label(words(" and "));
-                            link_to(ui, "Privacy Policy", config::PRIVACY_URL);
-                            ui.label(words("."));
-                        });
-                        ui.add_space(6.0);
-                        if pill_button(ui, "I accept", false, pal.primary, pal.on_primary).clicked() {
-                            self.cfg.accepted_terms = config::TERMS_VERSION;
-                            telemetry::set_accepted(true);
-                            self.cfg.save();
+                        // Back to the first screen, while nothing is connected yet.
+                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() {
+                            ui.vertical_centered(|ui| {
+                                if link(ui, egui::RichText::new("Other ways to start").small()).clicked() {
+                                    self.cfg.chose_start = false;
+                                    self.cfg.save();
+                                }
+                            });
                         }
-                    } else if !running && !self.cfg.usage_asked {
-                        // Asked once, right after accepting. Off unless they say yes; changeable
-                        // later in settings.
-                        ui.label(egui::RichText::new("Share usage data to help improve Panoram?").color(pal.text));
-                        ui.label(
-                            egui::RichText::new(
-                                "What Panoram heard and whether each command worked. Never screenshots, audio or your API key.",
-                            )
-                            .small()
-                            .color(pal.muted),
-                        );
-                        ui.add_space(6.0);
-                        ui.columns(2, |cols| {
-                            if pill_button(&mut cols[0], "No", false, pal.secondary, pal.on_secondary).clicked() {
-                                self.set_share_usage(false);
-                            }
-                            // Same style as No: refusing must be as easy as agreeing.
-                            if pill_button(&mut cols[1], "Yes", false, pal.secondary, pal.on_secondary).clicked() {
-                                self.set_share_usage(true);
-                            }
-                        });
-                    } else if running {
-                        if pill_button(ui, "Disable", false, pal.secondary, pal.on_secondary).clicked() {
-                            self.stop();
+
+                        // A problem from starting, or the newest one from a running session.
+                        if let Some(err) = self.error.clone().or_else(|| self.ui.last_error()) {
+                            ui.label(egui::RichText::new(err).small().color(pal.danger));
                         }
-                    } else if has_key {
-                        if pill_button(ui, "Enable", false, pal.primary, pal.on_primary).clicked() {
-                            self.start();
-                        }
-                    } else if pill_button(ui, "Connect", true, pal.primary, pal.on_primary)
-                        .tip(p.key_steps())
-                        .clicked()
-                    {
-                        self.error = None;
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(p.key_url()));
                     }
 
-                    // A problem from starting, or the newest one from a running session.
-                    if let Some(err) = self.error.clone().or_else(|| self.ui.last_error()) {
-                        ui.label(egui::RichText::new(err).small().color(pal.danger));
+                    // Not before Panoram can run: the terms, and the first screen, have no status.
+                    if running || (self.cfg.terms_accepted() && !start::choosing(&self.cfg)) {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            let (dot, c) = if running { ("●", pal.title) } else { ("○", pal.muted) };
+                            ui.colored_label(c, dot);
+                            ui.label(egui::RichText::new(&snap.status).color(pal.text));
+                        });
                     }
-
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        let (dot, c) = if running { ("●", pal.title) } else { ("○", pal.muted) };
-                        ui.colored_label(c, dot);
-                        ui.label(egui::RichText::new(&snap.status).color(pal.text));
-                    });
                     // No on-screen overlay on macOS/Linux yet: show the current action here.
                     #[cfg(not(windows))]
                     if running {
@@ -1245,7 +1337,7 @@ impl eframe::App for App {
                             .small()
                             .color(pal.muted),
                         )
-                        .tip("Since you pressed Enable. Includes the speech router and the action model. The dollar figure is an estimate from Anthropic's standard API prices; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models.");
+                        .tip("Since you pressed Enable. Includes the speech router and the action model. For Claude the dollar figure is an estimate from Anthropic's standard API prices, and through OpenRouter it's what OpenRouter reports; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models. A model on this computer costs nothing.");
                     }
                     self.recording_line(ui, &pal);
                 });
