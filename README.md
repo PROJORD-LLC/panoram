@@ -10,11 +10,10 @@ screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
 
 1. Download Panoram from the [latest release](https://github.com/PROJORD-LLC/panoram/releases/latest):
    - **Windows 10 or 11:** `Panoram.exe`. Open it.
-   - **Mac** (macOS 11 or later, any Mac): `Panoram-macOS.zip`. Unzip it and move Panoram to
-     Applications. If your Mac says it can't check the app, right-click it and choose **Open** the
-     first time (or allow it under System Settings > Privacy & Security). Then allow the
-     microphone, and turn Panoram on under **Screen Recording** and **Accessibility** in Privacy &
-     Security, so it can see the screen, click and type.
+   - **Mac** (macOS 11 or later, any Mac): `Panoram-macOS.zip`. Unzip it, move Panoram to
+     Applications and open it. Allow the microphone when asked, then turn Panoram on under
+     **Screen Recording** and **Accessibility** in System Settings > Privacy & Security, so it can
+     see the screen, click and type.
    - **Linux** (64-bit PC): `Panoram-Linux-x86_64.tar.gz`. Unpack it, then run `./install.sh` to add
      it to your app menu, or `./Panoram` to start it. Spoken replies use speech-dispatcher, which
      most Linux desktops include. Panoram works best in an X11 session: if clicks or screenshots
