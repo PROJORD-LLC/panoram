@@ -139,6 +139,10 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> bool {
 fn time() -> f32 {
     static START: OnceLock<(Instant, f32)> = OnceLock::new();
     let (t0, offset) = START.get_or_init(|| {
+        // For checking the light: PANORAM_LIGHT_TIME=590 starts it at that many seconds.
+        if let Some(t) = std::env::var("PANORAM_LIGHT_TIME").ok().and_then(|t| t.parse::<f32>().ok()) {
+            return (Instant::now(), t);
+        }
         let r = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())

@@ -51,19 +51,33 @@ fn hash(q: vec2<f32>) -> f32 {
     return fract(p.x * p.y);
 }
 
+// The noise's random values at whole-number grid points, from an integer hash (PCG). The float
+// hash above turns a rounding difference of a thousandth into a different value, and the GPU can
+// round the same grid point differently for pixels on either side of a grid line, so the light
+// jumped along those lines: the seams. Grid points are whole numbers, so this is exact.
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+fn grid_hash(q: vec2<f32>) -> f32 {
+    let i = bitcast<vec2<u32>>(vec2<i32>(q));
+    return f32(pcg(i.x + pcg(i.y))) / 4294967295.0;
+}
+
 fn noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let w = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), w.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), w.x), w.y);
+    return mix(mix(grid_hash(i), grid_hash(i + vec2(1.0, 0.0)), w.x),
+               mix(grid_hash(i + vec2(0.0, 1.0)), grid_hash(i + vec2(1.0, 1.0)), w.x), w.y);
 }
 
 // Value noise in x, y and time: the pattern changes shape where it is rather than drifting.
 fn hash3(q: vec3<f32>) -> f32 {
-    var p = fract(q * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.x + p.y) * p.z);
+    let i = bitcast<vec3<u32>>(vec3<i32>(q));
+    return f32(pcg(i.x + pcg(i.y + pcg(i.z)))) / 4294967295.0;
 }
 
 fn noise3(p: vec3<f32>) -> f32 {
@@ -179,13 +193,35 @@ fn fs_light(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let core = min(col.r, min(col.g, col.b));
     col -= core * mix(0.8, 0.0, u.light);
     let lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = max(mix(vec3(lum), col, mix(1.6, 1.7, u.light)), vec3(0.0));
-    col *= mix(0.55, 0.7, u.light);
+    col = soft_floor(mix(vec3(lum), col, mix(1.6, 1.7, u.light)));
+    col = soft_ceil(col * mix(0.55, 0.7, u.light));
 
     col += (hash(frag + fract(t)) - 0.5) / 255.0;
     col = clamp(col, vec3(0.0), vec3(1.0));
-    let a = max(col.r, max(col.g, col.b));
-    return vec4(col, a); // premultiplied
+    return vec4(col, soft_max(col)); // premultiplied
+}
+
+// min(x, 1), rounded off as x nears 1. Where beams overlap the light can pass full brightness;
+// cutting it off there put a crease along the line where a channel hit the top, which ran
+// straight along the beams and showed as a seam.
+fn soft_ceil(x: vec3<f32>) -> vec3<f32> {
+    let k = 0.7;
+    return select(x, k + (1.0 - k) * tanh((x - k) / (1.0 - k)), x > vec3(k));
+}
+
+// max(x, 0), rounded off where x crosses zero: a hard cutoff puts a crease in the color along
+// the line where a channel runs out, which shows as a seam across a beam.
+fn soft_floor(x: vec3<f32>) -> vec3<f32> {
+    let e = 0.02;
+    return 0.5 * (x + sqrt(x * x + e * e)) - 0.5 * e;
+}
+
+// Nearly the brightest channel, but smooth: with a plain max, the light's opacity changes
+// abruptly where one channel takes over from another, and along a beam's fringe that line is
+// straight, so it showed as a seam across the light.
+fn soft_max(c: vec3<f32>) -> f32 {
+    let c2 = c * c;
+    return clamp(sqrt(sqrt(dot(c2, c2))), 0.0, 1.0);
 }
 
 // Signed distance to a rounded rect (negative inside).

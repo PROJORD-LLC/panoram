@@ -22,9 +22,8 @@ apply.
 
 While you are a member and Panoram is open, Panoram records:
 
-- the window in front, shrunk to 256x144 pixels, each time it shows something new, as often as
-  your monitor refreshes (for example, up to 120 times a second on a 120 Hz monitor), and at least
-  20 times a second;
+- the window in front, shrunk to 256x144 pixels, each time it shows something new, at most as often as
+  your monitor refreshes (for example, up to 120 times a second on a 120 Hz monitor);
 - with each of those pictures, a small square of the same window at full sharpness, around the
   mouse pointer (or the middle of the window when there's no pointer), about a seventh of the
   window's height;

@@ -58,6 +58,21 @@ pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
             system,
             contents: vec![],
         }),
+        Provider::OpenRouter | Provider::Local => {
+            // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
+            // instructions from cache on later steps, as it does direct. Other models cache by
+            // themselves or not at all.
+            let system = if s.agent_model.starts_with("anthropic/") {
+                json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }])
+            } else {
+                json!(system)
+            };
+            Box::new(Compat {
+                s: s.clone(),
+                messages: vec![json!({ "role": "system", "content": system })],
+                grid: None,
+            })
+        }
     }
 }
 
@@ -243,6 +258,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     ];
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
+    // Coding work handed to the user's Claude Code, which runs in the background.
+    tools.extend(crate::claude_code::tools());
     tools
 }
 
@@ -490,6 +507,226 @@ impl Session for OpenAi {
     }
 }
 
+// ───────────────────── OpenAI-compatible (Chat Completions) ─────────────────────
+//
+// OpenRouter and local servers (Ollama, LM Studio, llama.cpp). Tool results are text only in
+// this format, so the images a step returns follow in a user message, as with OpenAI.
+
+struct Compat {
+    s: RunSettings,
+    messages: Vec<Value>,
+    /// For models that answer on a 0-1000 grid instead of in pixels: the screenshot's size, to
+    /// turn their numbers back into screenshot pixels. Set from the first screenshot.
+    grid: Option<(f64, f64)>,
+}
+
+/// Models that point on a 0-1000 grid whatever they're told: the Qwen3 family (Qwen3-VL,
+/// Qwen3.5 and later). Measured 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test
+/// screen read as 0-1000, and 1-2 of 25 read as pixels.
+fn uses_grid(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("qwen3")
+}
+
+/// Width and height of a base64 PNG or JPEG, from its header.
+fn image_size(b64: &str) -> Option<(f64, f64)> {
+    use base64::Engine as _;
+    // The header is near the start; decoding a few KB is enough for PNG and most JPEGs.
+    let head = &b64[..b64.len().min(64 * 1024) / 4 * 4];
+    let bytes = base64::engine::general_purpose::STANDARD.decode(head).ok()?;
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    Some((w as f64, h as f64))
+}
+
+/// Turns 0-1000 grid numbers in a call's arguments into screenshot pixels: the computer tool's
+/// points and zoom region, draw strokes and repeat steps.
+fn grid_to_pixels(name: &str, args: &mut Value, (w, h): (f64, f64)) {
+    let point = |v: &mut Value| {
+        if let Some(a) = v.as_array_mut() {
+            for (i, n) in a.iter_mut().enumerate() {
+                if let Some(x) = n.as_f64() {
+                    let size = if i % 2 == 0 { w } else { h };
+                    *n = json!((x * size / 1000.0).round() as i64);
+                }
+            }
+        }
+    };
+    match name {
+        "computer" => {
+            for k in ["coordinate", "start_coordinate", "region"] {
+                point(&mut args[k]);
+            }
+        }
+        "draw" => {
+            for s in args["strokes"].as_array_mut().into_iter().flatten() {
+                for p in s["points"].as_array_mut().into_iter().flatten() {
+                    point(p);
+                }
+            }
+        }
+        "repeat" => {
+            for s in args["steps"].as_array_mut().into_iter().flatten() {
+                point(&mut s["coordinate"]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Screenshots kept in the conversation. Each costs a local model a lot of memory and time to
+/// read, so once there are more than `PRUNE_ABOVE`, all but the newest `KEEP_IMAGES` become a
+/// short note. Pruning in a batch, not one at a time, keeps the start of the conversation the
+/// same for many steps, so the server can reuse what it already read.
+const KEEP_IMAGES: usize = 3;
+const PRUNE_ABOVE: usize = 8;
+
+fn prune_images(messages: &mut [Value]) {
+    let is_image = |p: &Value| p["type"] == "image_url";
+    let count: usize = messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .map(|parts| parts.iter().filter(|p| is_image(p)).count())
+        .sum();
+    if count <= PRUNE_ABOVE {
+        return;
+    }
+    let mut to_drop = count - KEEP_IMAGES;
+    for m in messages.iter_mut() {
+        if to_drop == 0 {
+            break;
+        }
+        let Some(parts) = m["content"].as_array_mut() else { continue };
+        for p in parts.iter_mut() {
+            if to_drop > 0 && is_image(p) {
+                *p = json!({ "type": "text", "text": "(an older screenshot, removed to save space)" });
+                to_drop -= 1;
+            }
+        }
+    }
+}
+
+fn image_part(b64: &str) -> Value {
+    json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{b64}", mime_of(b64)) } })
+}
+
+impl Compat {
+    fn call(&mut self) -> Result<Turn> {
+        prune_images(&mut self.messages);
+        let mut body = json!({
+            "model": self.s.agent_model,
+            // Enough for a step's tool calls and a short reply. OpenRouter checks that the account
+            // could pay for this many tokens before it starts, so a larger number would refuse
+            // accounts with little credit left.
+            "max_tokens": 4096,
+            "messages": self.messages,
+            "tools": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
+                .chain(extra_tools())
+                .map(|(n, d, s)| json!({ "type": "function", "function": { "name": n, "description": d, "parameters": s } }))
+                .collect::<Vec<_>>(),
+        });
+        llm::local_extras(&self.s, &mut body);
+        let v = llm::post_compat(&self.s, &body)?;
+        let choice = &v["choices"][0];
+        let msg = &choice["message"];
+        if msg.is_null() {
+            let why = v["error"]["message"].as_str().unwrap_or("no answer");
+            bail!("the AI service returned no answer ({why})");
+        }
+
+        // Keep the assistant turn: its text, its tool calls, and OpenRouter's reasoning details
+        // (which some models need back to keep their train of thought).
+        let mut keep = json!({ "role": "assistant", "content": msg["content"].clone() });
+        if keep["content"].is_null() {
+            keep["content"] = json!("");
+        }
+        if msg["tool_calls"].is_array() {
+            keep["tool_calls"] = msg["tool_calls"].clone();
+        }
+        if msg["reasoning_details"].is_array() {
+            keep["reasoning_details"] = msg["reasoning_details"].clone();
+        }
+        self.messages.push(keep);
+
+        let mut turn = Turn {
+            text: llm::chat_text(&v),
+            calls: vec![],
+            stop_note: None,
+        };
+        for (i, tc) in msg["tool_calls"].as_array().into_iter().flatten().enumerate() {
+            let f = &tc["function"];
+            let name = f["name"].as_str().unwrap_or("").to_string();
+            // Arguments are a JSON string; a few local servers send the object itself.
+            let mut args: Value = match &f["arguments"] {
+                Value::String(a) => serde_json::from_str(a).unwrap_or(Value::Null),
+                other => other.clone(),
+            };
+            if let Some(size) = self.grid {
+                grid_to_pixels(&name, &mut args, size);
+            }
+            let action = if name == "computer" {
+                args["action"].as_str().unwrap_or("").to_string()
+            } else {
+                name.clone()
+            };
+            turn.calls.push(Call {
+                id: tc["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("call{i}")),
+                fn_name: name,
+                action,
+                input: args,
+                toolset: None,
+            });
+        }
+        match choice["finish_reason"].as_str() {
+            Some("length") if turn.calls.is_empty() => {
+                turn.stop_note = Some("The model ran out of output tokens.".into());
+            }
+            Some("length") => bail!("response was cut off mid tool call"),
+            Some("content_filter") => {
+                turn.stop_note = Some("The AI service's content filter stopped this answer.".into());
+            }
+            _ => {}
+        }
+        Ok(turn)
+    }
+}
+
+impl Session for Compat {
+    fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
+        if uses_grid(&self.s.agent_model) {
+            self.grid = image_size(png_b64);
+        }
+        self.messages.push(json!({
+            "role": "user",
+            "content": [ { "type": "text", "text": text }, image_part(png_b64) ]
+        }));
+        self.call()
+    }
+
+    fn reply(&mut self, calls: &[Call], outs: &[ToolOut]) -> Result<Turn> {
+        let mut images = vec![];
+        for (c, o) in calls.iter().zip(outs) {
+            let mut text = if o.text.is_empty() { "OK".to_string() } else { o.text.clone() };
+            if o.is_error {
+                text = format!("ERROR: {text}");
+            }
+            if !o.images.is_empty() {
+                text.push_str(" (images attached in the next message)");
+                images.push(json!({ "type": "text", "text": format!("Images for call {}:", c.id) }));
+                images.extend(o.images.iter().map(|img| image_part(img)));
+            }
+            self.messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": text }));
+        }
+        if !images.is_empty() {
+            self.messages.push(json!({ "role": "user", "content": images }));
+        }
+        self.call()
+    }
+}
+
 // ───────────────────────────── Google Gemini ─────────────────────────────
 
 struct Gemini {
@@ -592,5 +829,54 @@ impl Session for Gemini {
         parts.extend(images);
         self.contents.push(json!({ "role": "user", "parts": parts }));
         self.call()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn images_left(messages: &[Value]) -> usize {
+        messages
+            .iter()
+            .filter_map(|m| m["content"].as_array())
+            .flatten()
+            .filter(|p| p["type"] == "image_url")
+            .count()
+    }
+
+    #[test]
+    fn turns_grid_answers_into_pixels() {
+        use base64::Engine as _;
+        let img = image::RgbImage::new(1366, 768);
+        let mut png = vec![];
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        assert_eq!(image_size(&b64), Some((1366.0, 768.0)));
+
+        assert!(uses_grid("qwen3.5-4b") && uses_grid("qwen/qwen3.8-27b") && uses_grid("Qwen3-VL-8B"));
+        assert!(!uses_grid("qwen2.5-vl-7b") && !uses_grid("anthropic/claude-sonnet-5.5"));
+
+        // The 4B's answer for the Save button (1060-1180, 700-736 on the test screen).
+        let mut a = json!({ "action": "left_click", "coordinate": [817, 929] });
+        grid_to_pixels("computer", &mut a, (1366.0, 768.0));
+        assert_eq!(a["coordinate"], json!([1116, 713]));
+        let mut d = json!({ "strokes": [{ "points": [[0, 0], [1000, 500]] }] });
+        grid_to_pixels("draw", &mut d, (1366.0, 768.0));
+        assert_eq!(d["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
+    }
+
+    #[test]
+    fn prunes_old_screenshots_in_a_batch() {
+        let shot = |i: usize| json!({ "role": "user", "content": [{ "type": "text", "text": format!("step {i}") }, image_part("aGk=")] });
+        let mut m: Vec<Value> = (0..PRUNE_ABOVE).map(shot).collect();
+        prune_images(&mut m);
+        assert_eq!(images_left(&m), PRUNE_ABOVE, "nothing removed at the limit");
+        m.push(shot(PRUNE_ABOVE));
+        prune_images(&mut m);
+        assert_eq!(images_left(&m), KEEP_IMAGES);
+        // The newest ones are the ones kept.
+        assert_eq!(m.last().unwrap()["content"][1]["type"], "image_url");
+        assert_eq!(m[0]["content"][1]["type"], "text");
     }
 }

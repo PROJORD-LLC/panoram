@@ -9,10 +9,10 @@ Panoram's legal pages live on projord.com, in the `projord` repo (`c:\laragon\ww
 | Page | File in the projord repo | Accepted in Panoram through |
 |---|---|---|
 | projord.com/panoram/terms | `public/pages/panoram/terms.html` | `config::TERMS_VERSION`, `config::TERMS_URL` |
-| projord.com/privacy | `public/pages/privacy.html` | `config::TERMS_VERSION`, `config::PRIVACY_URL` |
+| projord.com/panoram/privacy | `public/pages/panoram/privacy.html` | `config::TERMS_VERSION`, `config::PRIVACY_URL` |
 | projord.com/panoram/tester-terms | `public/pages/panoram/tester-terms.html` (source: `docs/tester-terms.md` here) | `tester::TERMS_VERSION` and `TERMS_VERSION` in `cloud/tester/src/index.js`, raised together |
 
-projord.com/terms covers the website only, not Panoram.
+projord.com/terms and projord.com/privacy cover the website only, not Panoram.
 
 **Run a legal check on every change that might make any of these pages wrong or incomplete.** Don't
 wait to be asked. Changes that need one include:
