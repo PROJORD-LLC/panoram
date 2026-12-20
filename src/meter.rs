@@ -29,6 +29,10 @@ impl VoiceMeter {
     pub fn set(&self, level: f32, pitch: f32, active: bool) {
         self.level.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.pitch.store(pitch.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        // Speech wakes the bar; the overlay sleeps while nothing happens.
+        if active && !self.active.swap(active, Ordering::Relaxed) {
+            crate::overlay::wake();
+        }
         self.active.store(active, Ordering::Relaxed);
     }
 

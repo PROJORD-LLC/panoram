@@ -918,7 +918,7 @@ impl App {
         let mut speak = self.cfg.speak_replies;
         if ui
             .checkbox(&mut speak, "Speak replies")
-            .on_hover_text("Read Panoram's replies and questions aloud. They always show as captions under the bubble. You can also say \"turn on voice replies\" or \"be quiet\".")
+            .on_hover_text("Read Panoram's replies and questions aloud. They always show as text too. You can also say \"turn on voice replies\" or \"be quiet\".")
             .changed()
         {
             voice::set_enabled(speak);

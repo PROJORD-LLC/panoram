@@ -60,6 +60,20 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// A warning or something needing attention (a retry, an error it got past): the orb turns
+    /// orange while it shows. The words must say what the warning is.
+    pub fn warning(&self, text: impl Into<String>) {
+        self.captions.put(text.into(), true, Tone::Warning);
+        self.ctx.request_repaint();
+    }
+
+    /// A question before something destructive (guard.rs `needs_yes`): the orb turns red while
+    /// it shows, and it stays up until answered or replaced. Red is used for nothing else.
+    pub fn confirm(&self, text: impl Into<String>) {
+        self.captions.put(text.into(), true, Tone::Confirm);
+        self.ctx.request_repaint();
+    }
+
     /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
@@ -88,6 +102,7 @@ impl UiHandle {
     /// bubble stays up and the caption doesn't fade.
     pub fn busy(&self) -> Busy {
         self.captions.busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        crate::overlay::wake();
         self.ctx.request_repaint();
         Busy(self.captions.clone())
     }
@@ -160,11 +175,58 @@ impl UiHandle {
     }
 }
 
+/// How careful to be, shown by the orb's colour (the words always say it too).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tone {
+    /// Blue: all is well.
+    #[default]
+    Normal,
+    /// Orange: a warning or something needing attention.
+    Warning,
+    /// Red: Pano is about to do something destructive and is asking first.
+    Confirm,
+}
+
+/// The newest caption.
+#[derive(Clone, Default, Debug)]
+pub struct Shown {
+    /// Numbered so the reader can tell a new one from a repeat.
+    pub id: u64,
+    /// Empty: clear (a status line only, or everything for [`Captions::clear_all`]).
+    pub text: String,
+    /// A message to read (a reply, a question) rather than a status line.
+    pub message: bool,
+    pub tone: Tone,
+}
+
+/// Moves for the island bar, asked for by voice (router.rs `bar_command`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BarCommand {
+    /// Close the bar and what it shows now.
+    Clear,
+    /// To one of six spots: top or bottom, and left, middle or right. Top middle is the dock.
+    Spot { top: bool, col: Col },
+    /// "A little" in a direction (dx, dy each -1, 0 or 1).
+    Nudge { dx: i8, dy: i8 },
+    /// "You're in the way": out of the way, nearby.
+    OutOfTheWay,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Col {
+    Left,
+    Middle,
+    Right,
+}
+
 /// The latest on-screen caption, numbered so the reader can tell a new one from a repeat.
 #[derive(Default)]
 pub struct Captions {
-    /// (id, text, is a message rather than a status line).
-    latest: Mutex<(u64, String, bool)>,
+    latest: Mutex<Shown>,
+    /// When the last caption was put up, to tell "clear" or "move left" meant for Pano.
+    put_at: Mutex<Option<std::time::Instant>>,
+    /// A move or clear asked for by voice, for the bar to act on.
+    command: Mutex<Option<BarCommand>>,
     /// How many things are in progress (see [`UiHandle::busy`]).
     busy: std::sync::atomic::AtomicUsize,
     /// To wake the main window when a caption is clicked.
@@ -177,6 +239,7 @@ pub struct Busy(Arc<Captions>);
 impl Drop for Busy {
     fn drop(&mut self) {
         self.0.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        crate::overlay::wake();
     }
 }
 
@@ -186,32 +249,65 @@ impl Captions {
         self.busy.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
+    /// Clears everything on screen: status line and messages ("Pano, clear").
+    pub fn clear_all(&self) {
+        self.put(String::new(), true, Tone::Normal);
+    }
+
+    /// Whether Pano put something on screen in the last 20 seconds.
+    pub fn spoke_recently(&self) -> bool {
+        self.put_at.lock().ok().and_then(|t| *t).is_some_and(|t| t.elapsed().as_secs() < 20)
+    }
+
+    /// Asks the bar to move or clear.
+    pub fn command(&self, c: BarCommand) {
+        if c == BarCommand::Clear {
+            self.clear_all();
+        }
+        if let Ok(mut s) = self.command.lock() {
+            *s = Some(c);
+        }
+        crate::overlay::wake();
+    }
+
+    /// The move or clear asked for since the last call, if any.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn take_command(&self) -> Option<BarCommand> {
+        self.command.lock().ok().and_then(|mut s| s.take())
+    }
+
     /// A status line: what Panoram is doing now. The next one replaces it.
     pub fn set(&self, text: String) {
-        self.put(text, false);
+        self.put(text, false, Tone::Normal);
     }
 
     /// A message to read (a reply, a question, a preview): stacks under the bubble and stays
     /// up for its reading time.
     pub fn set_message(&self, text: String) {
-        self.put(text, true);
+        self.put(text, true, Tone::Normal);
     }
 
-    fn put(&self, text: String, message: bool) {
+    fn put(&self, text: String, message: bool, tone: Tone) {
         if let Ok(mut l) = self.latest.lock() {
-            l.0 += 1;
-            l.1 = text;
-            l.2 = message;
+            l.id += 1;
+            l.text = text;
+            l.message = message;
+            l.tone = tone;
         }
+        if let Ok(mut t) = self.put_at.lock() {
+            *t = Some(std::time::Instant::now());
+        }
+        crate::overlay::wake();
     }
 
     /// The latest caption's id and text (the main window shows it on macOS and Linux).
     #[cfg_attr(windows, allow(dead_code))]
     pub fn get(&self) -> (u64, String) {
-        self.latest.lock().map(|l| (l.0, l.1.clone())).unwrap_or_default()
+        self.latest.lock().map(|l| (l.id, l.text.clone())).unwrap_or_default()
     }
 
-    pub fn get_full(&self) -> (u64, String, bool) {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn get_full(&self) -> Shown {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
     }
 
