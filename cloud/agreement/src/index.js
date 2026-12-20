@@ -7,12 +7,19 @@
 // is the current one, and its own transcription of the clip (a different model from Panoram's)
 // also hears a clear agreement. It never compares voices: no voiceprints are made.
 //
+// Two kinds of record: Panoram's terms (no "kind"), and joining the Training Program
+// ("kind": "training": three answers in one clip: 18 or older, living outside the EU, EEA, UK and
+// Switzerland, and agreeing to the Training Program Terms). Each kind's receipt is signed under its
+// own label, so one can't pass for the other; the tester service checks the training receipt.
+//
 // What's kept, in the private R2 bucket panoram-agreements:
 //   agreements/<install_id>/<record_id>.json   the record, with when and from where it arrived
 //   agreements/<install_id>/<record_id>.wav    the answer's audio
 //   versions/notice-<sha256>.txt               each notice's words, once
 //   versions/terms-<version>.html              each terms page as served, once
 //   versions/privacy-<version>.html            each privacy page as served, once
+//   training/<install_id>/<record_id>.json|.wav|.receipt.json   joining the Training Program
+//   versions/tester-terms-<version>.html       each Training Program Terms page as served, once
 // A record that doesn't check out is not kept. "Delete my data" doesn't delete agreements: they're
 // kept for the period in the Privacy Policy, to show the terms were agreed to.
 //
@@ -21,10 +28,13 @@
 //   GET /v1/admin/object?key=              read one stored object
 //
 // Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET.
-// Vars (wrangler.jsonc): TERMS_VERSION, NOTICES (allowed notice fingerprints, comma-separated).
+// Vars (wrangler.jsonc): TERMS_VERSION, NOTICES (allowed notice fingerprints, comma-separated),
+// TRAINING_TERMS_VERSION, TRAINING_NOTICES.
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
+const TESTER_TERMS_URL = "https://www.projord.com/panoram/tester-terms";
+const TRAINING = "training";
 const MAX_BODY = 3 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -74,6 +84,35 @@ export function normalize(heard) {
 
 export const isClearAgreement = (heard) => PHRASES.has(normalize(heard));
 
+// --- The same check as Panoram's for joining the Training Program (training_voice.rs) ----------
+
+const AGE = [
+  "i'm 18 or older", "i am 18 or older", "yes i'm 18 or older", "yes i am 18 or older", "i'm 18 or over",
+  "i am 18 or over", "i'm over 18", "i am over 18", "yes i'm over 18", "yes i am over 18",
+];
+const COUNTRY = [
+  "i live outside them", "yes i live outside them", "i live outside of them", "i live outside those places",
+  "i live outside all of them", "i don't live in any of them", "i do not live in any of them", "i don't live there",
+  "i do not live there",
+];
+const TRAINING_AGREE = new Set(["i agree", "yes i agree", "i agree to the terms", "i agree to them", "i accept", "yes i accept"]);
+
+/** All three answers, one after another: 18 or older, outside those places, I agree. */
+export function isClearJoining(heard) {
+  const w = normalize(heard)
+    .split(" ")
+    .map((x) => (x === "eighteen" ? "18" : x))
+    .join(" ");
+  return AGE.some((a) => {
+    if (!w.startsWith(a + " ")) return false;
+    const r = w.slice(a.length + 1);
+    return COUNTRY.some((c) => r.startsWith(c + " ") && TRAINING_AGREE.has(r.slice(c.length + 1)));
+  });
+}
+
+const isTraining = (rec) => rec.kind === TRAINING;
+const clearFor = (rec, heard) => (isTraining(rec) ? isClearJoining(heard) : isClearAgreement(heard));
+
 // --- Checks ------------------------------------------------------------------------------------
 
 /** Seconds of sound in a 16 kHz mono 16-bit WAV, or null if it isn't one. */
@@ -94,16 +133,17 @@ export async function problem(rec, env) {
   const s = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
   const n = (v) => Number.isInteger(v) && v >= 0;
   if (!rec || typeof rec !== "object") return "not a record";
+  if (rec.kind != null && rec.kind !== TRAINING) return "unknown kind";
   if (!UUID.test(rec.record_id || "") || !UUID.test(rec.install_id || "")) return "bad ids";
   if (rec.account_id != null && !s(rec.account_id, 64)) return "bad account";
   if (![rec.app_version, rec.os, rec.arch, rec.language].every((v) => s(v, 32))) return "bad details";
   if (!n(rec.terms_version) || !n(rec.notice_version) || !n(rec.said_at_ms)) return "bad numbers";
   if (!HEX64.test(rec.notice_sha256 || "") || !HEX64.test(rec.audio_sha256 || "")) return "bad fingerprints";
-  if (!s(rec.notice_text, 4000) || !s(rec.transcript, 200) || !s(rec.audio_wav, MAX_BODY)) return "missing parts";
+  if (!s(rec.notice_text, 4000) || !s(rec.transcript, 300) || !s(rec.audio_wav, MAX_BODY)) return "missing parts";
   if ((await sha256(enc.encode(rec.notice_text))) !== rec.notice_sha256) return "notice doesn't match its fingerprint";
-  const allowed = String(env.NOTICES || "").split(",").map((x) => x.trim());
+  const allowed = String((isTraining(rec) ? env.TRAINING_NOTICES : env.NOTICES) || "").split(",").map((x) => x.trim());
   if (!allowed.includes(rec.notice_sha256)) return "not a notice Panoram shows";
-  if (!isClearAgreement(rec.transcript)) return "the transcript isn't a clear agreement";
+  if (!clearFor(rec, rec.transcript)) return "the transcript isn't a clear agreement";
   return null;
 }
 
@@ -114,10 +154,11 @@ async function keepOnce(env, key, body) {
   await env.BUCKET.put(key, body);
 }
 
-/** The terms and privacy pages as served now, kept once per version. Returns their fingerprints. */
-async function keepPages(env, version) {
+/** The pages agreed to, as served now, kept once per version. Returns their fingerprints. */
+async function keepPages(env, version, training) {
   const out = {};
-  for (const [name, url] of [["terms", TERMS_URL], ["privacy", PRIVACY_URL]]) {
+  const pages = training ? [["tester-terms", TESTER_TERMS_URL]] : [["terms", TERMS_URL], ["privacy", PRIVACY_URL]];
+  for (const [name, url] of pages) {
     const key = `versions/${name}-${version}.html`;
     let stored = await env.BUCKET.get(key);
     if (!stored) {
@@ -127,7 +168,7 @@ async function keepPages(env, version) {
       await env.BUCKET.put(key, text, { customMetadata: { fetched: new Date().toISOString() } });
       stored = { text: async () => text };
     }
-    out[`${name}_sha256`] = await sha256(enc.encode(await stored.text()));
+    out[`${name.replace("-", "_")}_sha256`] = await sha256(enc.encode(await stored.text()));
   }
   return out;
 }
@@ -135,7 +176,7 @@ async function keepPages(env, version) {
 // --- The receipt -------------------------------------------------------------------------------
 
 export const signedText = (r) =>
-  `panoram-agreement-v1|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+  `${r.kind === TRAINING ? "panoram-training-v1" : "panoram-agreement-v1"}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
 
 async function signReceipt(env, r) {
   const key = await crypto.subtle.importKey("jwk", JSON.parse(env.RECEIPT_KEY), { name: "Ed25519" }, false, ["sign"]);
@@ -164,7 +205,8 @@ async function agree(request, env) {
   }
   if ((await sha256(audio)) !== rec.audio_sha256) return fail(422, "audio doesn't match its fingerprint");
   const secs = wavSeconds(audio);
-  if (secs == null || secs < 0.3 || secs > 25) return fail(422, "not a plausible answer");
+  if (secs == null || secs < (isTraining(rec) ? 1.5 : 0.3) || secs > (isTraining(rec) ? 40 : 25))
+    return fail(422, "not a plausible answer");
 
   // Projord's own hearing of the clip, by a different model from Panoram's.
   let heard = "";
@@ -174,19 +216,19 @@ async function agree(request, env) {
   } catch (e) {
     return fail(503, "couldn't transcribe");
   }
-  if (!isClearAgreement(heard)) return fail(422, "no clear agreement heard");
+  if (!clearFor(rec, heard)) return fail(422, "no clear agreement heard");
 
-  const current = Number(env.TERMS_VERSION);
+  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
   if (rec.terms_version > current) return fail(422, "unknown terms version");
 
   const now = Date.now();
-  const base = `agreements/${rec.install_id}/${rec.record_id}`;
+  const base = `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/${rec.record_id}`;
   // Sent again after a lost answer: the same receipt, if there was one.
   if (await env.BUCKET.head(`${base}.json`)) {
     const r = await env.BUCKET.get(`${base}.receipt.json`);
     return r ? json({ receipt: await r.json() }) : fail(409, "outdated");
   }
-  const pages = rec.terms_version === current ? await keepPages(env, current) : {};
+  const pages = rec.terms_version === current ? await keepPages(env, current, isTraining(rec)) : {};
   await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
   const { audio_wav, notice_text, ...kept } = rec;
   const stored = {
@@ -209,6 +251,7 @@ async function agree(request, env) {
   if (rec.terms_version < current) return fail(409, "outdated");
 
   const receipt = {
+    ...(isTraining(rec) ? { kind: TRAINING } : {}),
     record_id: rec.record_id,
     install_id: rec.install_id,
     terms_version: rec.terms_version,
@@ -235,8 +278,12 @@ async function adminRoute(request, env, url) {
   if (url.pathname === "/v1/admin/agreements") {
     const id = url.searchParams.get("install_id") || "";
     if (!UUID.test(id)) return fail(400, "bad install_id");
-    const list = await env.BUCKET.list({ prefix: `agreements/${id}/` });
-    return json({ objects: list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })) });
+    const objects = [];
+    for (const prefix of [`agreements/${id}/`, `training/${id}/`]) {
+      const list = await env.BUCKET.list({ prefix });
+      objects.push(...list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })));
+    }
+    return json({ objects });
   }
   if (url.pathname === "/v1/admin/object") {
     const key = url.searchParams.get("key") || "";
