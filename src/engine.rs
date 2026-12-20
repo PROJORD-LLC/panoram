@@ -353,11 +353,21 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             pending = Some(rec);
             attempt = 0;
             next_try = Instant::now();
-        } else if agreement::wants_notice_again(&heard.text) {
-            show_notice(agreement::terms_steps());
         } else {
-            ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
-            say(agreement::UNCLEAR);
+            // The set phrase, or the small model on this computer: "read it again" or a question.
+            // It never decides an agreement: that's the exact phrase above.
+            let rules = agreement::wants_notice_again(&heard.text).then_some("repeat");
+            match crate::understand::meant(crate::understand::Step::Terms, &heard.text, rules) {
+                Some("repeat") => show_notice(agreement::terms_steps()),
+                Some("ask") => {
+                    ui.notice(agreement::ABOUT_TERMS, Tone::Normal, agreement::LINKS);
+                    say(agreement::ABOUT_TERMS);
+                }
+                _ => {
+                    ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
+                    say(agreement::UNCLEAR);
+                }
+            }
         }
     }
 }
@@ -438,39 +448,46 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             return;
         }
         match checking.clone() {
-            Some((n, account)) => match profile::confirm(&heard.text, &n) {
-                Confirm::Yes if account => {
-                    profile::set_name(&n, true);
-                    ui.log("Name kept from the Projord account.");
-                    last_line(&format!("Nice to meet you, {n}."));
+            Some((n, account)) => match profile::understood(&heard.text, &n) {
+                None => {
+                    profile::skip_name();
+                    last_line(profile::SKIPPED);
                     return;
                 }
-                // A name of their own: kept here and, signed in, put on the Projord account too.
-                Confirm::Yes => {
-                    let _busy = ui.busy();
-                    let said = profile::change(&n, profile::part_of(&n), true);
-                    last_line(&said);
-                    return;
-                }
-                Confirm::No => {
-                    checking = None;
-                    expect(false);
-                    ask(if account { "Okay. What should I call you?" } else { "Sorry about that. What should I call you? You can spell it if that's easier." });
-                }
-                Confirm::Instead(m) => {
-                    expect(true);
-                    checks += 1;
-                    ask(&profile::check_back(&m, &heard.text, checks));
-                    checking = Some((m, false));
-                }
-                Confirm::Unclear => {
-                    unclear += 1;
-                    ask(&if unclear % 2 == 1 {
-                        format!("Should I call you {n}? Just say yes or no.")
-                    } else {
-                        format!("Sorry, was that a yes or a no for {n}?")
-                    });
-                }
+                Some(answer) => match answer {
+                    Confirm::Yes if account => {
+                        profile::set_name(&n, true);
+                        ui.log("Name kept from the Projord account.");
+                        last_line(&format!("Nice to meet you, {n}."));
+                        return;
+                    }
+                    // A name of their own: kept here and, signed in, put on the Projord account too.
+                    Confirm::Yes => {
+                        let _busy = ui.busy();
+                        let said = profile::change(&n, profile::part_of(&n), true);
+                        last_line(&said);
+                        return;
+                    }
+                    Confirm::No => {
+                        checking = None;
+                        expect(false);
+                        ask(if account { "Okay. What should I call you?" } else { "Sorry about that. What should I call you? You can spell it if that's easier." });
+                    }
+                    Confirm::Instead(m) => {
+                        expect(true);
+                        checks += 1;
+                        ask(&profile::check_back(&m, &heard.text, checks));
+                        checking = Some((m, false));
+                    }
+                    Confirm::Unclear => {
+                        unclear += 1;
+                        ask(&if unclear % 2 == 1 {
+                            format!("Should I call you {n}? Just say yes or no.")
+                        } else {
+                            format!("Sorry, was that a yes or a no for {n}?")
+                        });
+                    }
+                },
             },
             None => match profile::heard_name(&heard.text) {
                 Some(n) => {
@@ -555,6 +572,21 @@ fn offer_training(
                 say(tv::DECLINED);
                 return None;
             }
+            // "Not today", or a question: the small model on this computer. It never decides an
+            // agreement: that's the exact phrase above.
+            Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("decline") => {
+                ui.user(heard.text.clone());
+                ui.log("Declined helping train Pano.");
+                ui.message(tv::DECLINED);
+                say(tv::DECLINED);
+                return None;
+            }
+            Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("ask") => {
+                ui.user(heard.text.clone());
+                hinted = true;
+                ui.notice(tv::ABOUT, Tone::Normal, tv::LINKS);
+                say(tv::ABOUT);
+            }
             // A plain command, or a second answer that isn't one: back to the usual handling.
             Answer::Unclear if hinted || router::obvious_command(&heard.text).is_some() => {
                 ui.clear_caption();
@@ -626,7 +658,7 @@ fn connect_by_voice(
     from_settings: Option<Option<crate::config::Provider>>,
 ) -> bool {
     use crate::config::Provider;
-    use crate::connect::{self, Choice, Connection};
+    use crate::connect::{self, Connection};
     enum Wait {
         Choice,
         Key(Provider),
@@ -682,15 +714,32 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
-        if from_settings.is_some() && connect::is_cancel(&heard.text) {
+        // What was meant: the set phrases, with the small model on this computer behind them.
+        let meant = connect::meant(&heard.text);
+        if from_settings.is_some() && meant == Some("cancel") {
             ui.message(connect::CANCELLED);
             say(connect::CANCELLED);
             return false;
         }
+        // After answering a question, what's needed next.
+        let next = |wait: &Wait| -> String {
+            match wait {
+                Wait::Choice => "Which would you like: a free model on this computer, or your own key?".to_string(),
+                Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
+                Wait::LocalProgram => "When a model is loaded, say \u{201c}done\u{201d}.".to_string(),
+            }
+        };
+        let service = |label: &str| match label {
+            "anthropic" => Some(Provider::Anthropic),
+            "openai" => Some(Provider::OpenAI),
+            "gemini" => Some(Provider::Gemini),
+            "openrouter" => Some(Provider::OpenRouter),
+            _ => None,
+        };
         let mut done: Option<Connection> = None;
         // A choice can be (re)made at any point.
-        match connect::choice(&heard.text) {
-            Some(Choice::Local) => match find_local() {
+        match meant {
+            Some("local") => match find_local() {
                 Some(c) => done = Some(c),
                 None => {
                     connect::open_page(Provider::Local.key_url());
@@ -698,21 +747,25 @@ fn connect_by_voice(
                     wait = Wait::LocalProgram;
                 }
             },
-            Some(Choice::Service(p)) if !connect::says_copied(&heard.text) => {
+            Some(label) if service(label).is_some() => {
+                let p = service(label).unwrap();
                 connect::open_page(p.key_url());
                 ask(&connect::key_page_line(p), Tone::Normal);
                 wait = Wait::Key(p);
             }
-            Some(Choice::OwnKey) => {
+            Some("own_key") => {
                 ask(connect::WHICH_SERVICE, Tone::Normal);
                 wait = Wait::Choice;
             }
-            None if connect::wants_other(&heard.text) => {
+            Some("other") => {
                 ask(connect::OTHER, Tone::Normal);
                 wait = Wait::Choice;
             }
+            Some("ask_key") => ask(&format!("{} {}", connect::ABOUT_KEYS, next(&wait)), Tone::Normal),
+            Some("ask_local") => ask(&format!("{} {}", connect::ABOUT_LOCAL, next(&wait)), Tone::Normal),
             _ => match wait {
-                Wait::Key(p) if connect::says_copied(&heard.text) => {
+                // "Done" while waiting for a key means the key is copied.
+                Wait::Key(p) if matches!(meant, Some("copied" | "done")) => {
                     let key = connect::clipboard_text().unwrap_or_default();
                     if !connect::looks_like_key(p, &key) {
                         ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then say \u{201c}I've copied my key\u{201d}.", connect::name(p)), Tone::Warning);
@@ -728,7 +781,7 @@ fn connect_by_voice(
                         }
                     }
                 }
-                Wait::LocalProgram if connect::says_done(&heard.text) => match find_local() {
+                Wait::LocalProgram if matches!(meant, Some("done" | "copied")) => match find_local() {
                     Some(c) => done = Some(c),
                     None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
                 },

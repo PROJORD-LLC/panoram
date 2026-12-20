@@ -16,6 +16,7 @@ mod history;
 mod tray;
 mod care;
 mod training_voice;
+mod understand;
 mod data;
 mod desktop;
 mod ears;

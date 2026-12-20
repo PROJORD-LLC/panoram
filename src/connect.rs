@@ -67,6 +67,37 @@ pub fn choice(heard: &str) -> Option<Choice> {
     None
 }
 
+/// What the set phrases below find in what was said, as a label from
+/// training/understand/SPEC.md.
+pub fn rules_label(heard: &str) -> Option<&'static str> {
+    match choice(heard) {
+        Some(Choice::Service(p)) => Some(match p {
+            Provider::Anthropic => "anthropic",
+            Provider::OpenAI => "openai",
+            Provider::Gemini => "gemini",
+            _ => "openrouter",
+        }),
+        Some(Choice::Local) => Some("local"),
+        Some(Choice::OwnKey) => Some("own_key"),
+        None if wants_other(heard) => Some("other"),
+        None if is_cancel(heard) => Some("cancel"),
+        None if says_copied(heard) => Some("copied"),
+        None if says_done(heard) => Some("done"),
+        None => None,
+    }
+}
+
+/// What was meant, with the small model on this computer (understand.rs) behind the phrases.
+pub fn meant(heard: &str) -> Option<&'static str> {
+    crate::understand::meant(crate::understand::Step::Connect, heard, rules_label(heard))
+}
+
+/// "What's an API key?", "is it free?".
+pub const ABOUT_KEYS: &str = "A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.";
+
+/// "What's Ollama?", "is the free one any good?".
+pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, with a program like Ollama, so nothing you say or show leaves it. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
+
 /// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
 pub fn wants_other(heard: &str) -> bool {
     let w = words(heard);

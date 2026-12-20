@@ -1,0 +1,333 @@
+//! Understanding setup without an AI service (plan part Q). Before an AI is connected, Pano knows
+//! set phrases (connect.rs, profile.rs, agreement.rs, training_voice.rs); when they miss, this small
+//! model picks what was meant from the step's few options, or nothing. It runs on this computer and
+//! sends nothing anywhere.
+//!
+//! It never decides that someone agreed: the terms and the training question have no "agree"
+//! option here, and agreeing stays the exact phrase.
+//!
+//! The model (training/understand, about 2 MB) is a bag of hashed word, word-pair, letter and
+//! last-clause features, one hidden layer and one small output per step. Its features must match
+//! training/understand/train.py exactly.
+
+use std::sync::OnceLock;
+
+/// The model, built into Panoram.
+static MODEL_BYTES: &[u8] = include_bytes!("../assets/understand.bin");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    /// Choosing an AI service, and waiting for a key or a model program (connect.rs).
+    Connect,
+    /// "Should I call you Jordan?" (profile.rs).
+    NameCheck,
+    /// The terms question (agreement.rs): only "read it again" and questions.
+    Terms,
+    /// The training question (training_voice.rs): only declining and questions.
+    Training,
+}
+
+impl Step {
+    fn name(self) -> &'static str {
+        match self {
+            Step::Connect => "connect",
+            Step::NameCheck => "name_check",
+            Step::Terms => "terms",
+            Step::Training => "training",
+        }
+    }
+}
+
+/// How sure the model must be before its pick is used.
+const SURE: f32 = 0.6;
+
+struct Model {
+    buckets: usize,
+    dim: usize,
+    hidden: usize,
+    emb: Vec<f32>,
+    hid_w: Vec<f32>,
+    hid_b: Vec<f32>,
+    /// Per step: its name, its labels, and the head's weight and bias.
+    heads: Vec<(String, Vec<String>, Vec<f32>, Vec<f32>)>,
+}
+
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = ((h >> 10) & 0x1f) as i32;
+    let frac = (h & 0x3ff) as f32;
+    sign * match exp {
+        0 => frac * 2f32.powi(-24),
+        31 => if frac == 0.0 { f32::INFINITY } else { f32::NAN },
+        e => (1.0 + frac / 1024.0) * 2f32.powi(e - 15),
+    }
+}
+
+impl Model {
+    fn parse(b: &[u8]) -> Option<Model> {
+        if b.get(..4)? != b"PQU1" {
+            return None;
+        }
+        let mut at = 4usize;
+        let rd_u32 = |at: &mut usize| -> Option<usize> {
+            let s = b.get(*at..*at + 4)?;
+            *at += 4;
+            Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
+        };
+        let (buckets, dim, hidden, steps) = (rd_u32(&mut at)?, rd_u32(&mut at)?, rd_u32(&mut at)?, rd_u32(&mut at)?);
+        let mut names = Vec::new();
+        for _ in 0..steps {
+            let n = rd_u32(&mut at)?;
+            let mut list = Vec::new();
+            for _ in 0..n {
+                let len = rd_u32(&mut at)?;
+                list.push(String::from_utf8(b.get(at..at + len)?.to_vec()).ok()?);
+                at += len;
+            }
+            names.push(list);
+        }
+        let floats = |n: usize, at: &mut usize| -> Option<Vec<f32>> {
+            let s = b.get(*at..*at + n * 2)?;
+            *at += n * 2;
+            Some(s.chunks_exact(2).map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect())
+        };
+        let emb = floats(buckets * dim, &mut at)?;
+        let hid_w = floats(hidden * dim, &mut at)?;
+        let hid_b = floats(hidden, &mut at)?;
+        let mut heads = Vec::new();
+        for mut list in names {
+            let step = list.remove(0);
+            let w = floats(list.len() * hidden, &mut at)?;
+            let bias = floats(list.len(), &mut at)?;
+            heads.push((step, list, w, bias));
+        }
+        (at == b.len()).then_some(Model { buckets, dim, hidden, emb, hid_w, hid_b, heads })
+    }
+
+    /// Each label of the step with its probability.
+    fn scores(&self, step: Step, text: &str) -> Vec<(String, f32)> {
+        let Some((_, labels, w, bias)) = self.heads.iter().find(|h| h.0 == step.name()) else { return Vec::new() };
+        let feats = features(text);
+        let mut mean = vec![0f32; self.dim];
+        for f in &feats {
+            let row = (fnv1a(f) as usize % self.buckets) * self.dim;
+            for (m, e) in mean.iter_mut().zip(&self.emb[row..row + self.dim]) {
+                *m += e;
+            }
+        }
+        let n = feats.len().max(1) as f32;
+        mean.iter_mut().for_each(|m| *m /= n);
+        let h: Vec<f32> = (0..self.hidden)
+            .map(|i| (self.hid_b[i] + self.hid_w[i * self.dim..(i + 1) * self.dim].iter().zip(&mean).map(|(a, b)| a * b).sum::<f32>()).max(0.0))
+            .collect();
+        let logits: Vec<f32> =
+            (0..labels.len()).map(|j| bias[j] + w[j * self.hidden..(j + 1) * self.hidden].iter().zip(&h).map(|(a, b)| a * b).sum::<f32>()).collect();
+        let top = logits.iter().cloned().fold(f32::MIN, f32::max);
+        let exp: Vec<f32> = logits.iter().map(|l| (l - top).exp()).collect();
+        let sum: f32 = exp.iter().sum();
+        labels.iter().cloned().zip(exp.iter().map(|e| e / sum)).collect()
+    }
+}
+
+fn model() -> Option<&'static Model> {
+    static MODEL: OnceLock<Option<Model>> = OnceLock::new();
+    MODEL.get_or_init(|| Model::parse(MODEL_BYTES)).as_ref()
+}
+
+/// The model's likeliest label at this step and how sure it is, "none" included.
+pub fn model_scores(step: Step, text: &str) -> Option<(String, f32)> {
+    model()?.scores(step, text).into_iter().max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// What was meant at this step: the model's pick when it's sure it's one of the step's options,
+/// otherwise what the set phrases found (`rules`). On the gate (training/understand), this order
+/// is right 95.7% of the time, against 83.3% with the phrases first: their keywords are greedy
+/// ("is the key free?" has "key"). Agreeing is never decided here: callers check it first.
+pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'static str> {
+    match model_scores(step, text) {
+        Some((label, p)) if p >= SURE && label != "none" => LABELS.iter().copied().find(|l| *l == label),
+        _ => rules.filter(|l| *l != "none"),
+    }
+}
+
+const LABELS: &[&str] = &[
+    "local", "own_key", "anthropic", "openai", "gemini", "openrouter", "other", "copied", "done", "cancel", "ask_key", "ask_local",
+    "yes", "no", "correction", "skip", "repeat", "ask", "decline",
+];
+
+// --- Features: keep in step with training/understand/train.py ----------------------------------
+
+const TURN: &[&str] = &["actually", "wait", "no", "instead", "sorry", "rather", "hmm", "nope", "or"];
+
+fn words(text: &str) -> Vec<String> {
+    let t = text.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    t.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '\''))
+        .filter(|w| !w.trim_matches('\'').is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn fnv1a(s: &str) -> u32 {
+    let mut h: u32 = 0x811C9DC5;
+    for b in s.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    h
+}
+
+fn features(text: &str) -> Vec<String> {
+    let ws = words(text);
+    let mut out = Vec::new();
+    for w in &ws {
+        out.push(format!("w:{w}"));
+        let p: Vec<char> = format!(" {w} ").chars().collect();
+        for n in [3, 4, 5] {
+            for i in 0..(p.len() + 1).saturating_sub(n) {
+                out.push(format!("c:{}", p[i..i + n].iter().collect::<String>()));
+            }
+        }
+    }
+    let mut seq = vec!["<s>".to_string()];
+    seq.extend(ws.iter().cloned());
+    seq.push("</s>".to_string());
+    for pair in seq.windows(2) {
+        out.push(format!("b:{} {}", pair[0], pair[1]));
+    }
+    let mut last = 0;
+    for (i, w) in ws.iter().enumerate() {
+        if TURN.contains(&w.as_str()) && i + 1 < ws.len() {
+            last = i + 1;
+        }
+    }
+    for w in &ws[last..] {
+        out.push(format!("t:{w}"));
+    }
+    if ws.is_empty() {
+        out.push("e:empty".to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn features_match_python() {
+        // From train.py: features("Uh, Claude... no, OpenAI.")
+        let f = features("Uh, Claude... no, OpenAI.");
+        assert!(f.contains(&"w:claude".to_string()));
+        assert!(f.contains(&"b:no openai".to_string()));
+        assert!(f.contains(&"t:openai".to_string()) && !f.contains(&"t:claude".to_string()));
+        assert!(f.contains(&"c: op".to_string()));
+        // FNV-1a's published value for "a".
+        assert_eq!(fnv1a("a"), 0xe40c292c);
+    }
+
+    #[test]
+    fn loads_and_picks() {
+        assert!(model().is_some(), "assets/understand.bin didn't load");
+        assert_eq!(meant(Step::Connect, "Let's go with Claude.", None), Some("anthropic"));
+        assert_eq!(meant(Step::Connect, "Is the key free?", Some("own_key")), Some("ask_key"));
+        // Never an agreement: agreeing words are nothing here.
+        assert_eq!(meant(Step::Terms, "Yeah sure, fine.", None), None);
+        assert_eq!(meant(Step::Training, "Sure, why not.", None), None);
+    }
+
+    /// What Panoram does with a gate line: its set phrases first, then the model.
+    fn system(step: Step, text: &str, model_on: bool) -> &'static str {
+        let rules: Option<&'static str> = match step {
+            Step::Connect => crate::connect::rules_label(text),
+            Step::NameCheck => match crate::profile::confirm(text, "Jordan") {
+                crate::profile::Confirm::Yes => Some("yes"),
+                crate::profile::Confirm::No => Some("no"),
+                crate::profile::Confirm::Instead(_) => Some("correction"),
+                crate::profile::Confirm::Unclear if crate::profile::is_skip(text) => Some("skip"),
+                crate::profile::Confirm::Unclear => None,
+            },
+            Step::Terms => {
+                if crate::agreement::is_clear_agreement(text) || crate::agreement::is_clear_decline(text) {
+                    Some("none")
+                } else if crate::agreement::wants_notice_again(text) {
+                    Some("repeat")
+                } else {
+                    None
+                }
+            }
+            Step::Training => match crate::training_voice::answer(text) {
+                crate::training_voice::Answer::Yes => Some("none"),
+                crate::training_voice::Answer::No => Some("decline"),
+                crate::training_voice::Answer::Unclear => None,
+            },
+        };
+        if !model_on {
+            return rules.unwrap_or("none");
+        }
+        // Agreeing and declining the terms, and agreeing to training, stay exact phrases.
+        if rules == Some("none") {
+            return "none";
+        }
+        meant(step, text, rules).unwrap_or("none")
+    }
+
+    /// The gate (training/understand/data/gate.jsonl) scored as Panoram uses it: set phrases
+    /// alone, then with the model behind them.
+    #[test]
+    #[ignore]
+    fn gate() {
+        let text = std::fs::read_to_string("training/understand/data/gate.jsonl").unwrap();
+        let rows: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
+        for model_on in [false, true] {
+            let mut right = 0;
+            let mut per: std::collections::BTreeMap<&str, (u32, u32)> = Default::default();
+            for r in &rows {
+                let step_name = r["step"].as_str().unwrap();
+                let step = match step_name {
+                    "connect" => Step::Connect,
+                    "name_check" => Step::NameCheck,
+                    "terms" => Step::Terms,
+                    _ => Step::Training,
+                };
+                let got = system(step, r["text"].as_str().unwrap(), model_on);
+                let ok = got == r["label"].as_str().unwrap();
+                right += ok as u32;
+                let e = per.entry(step_name).or_default();
+                e.0 += ok as u32;
+                e.1 += 1;
+                if model_on && !ok && std::env::var_os("PANORAM_GATE_SHOW").is_some() {
+                    println!("  MISS {step_name:<10} {:?}: wanted {}, got {got}", r["text"].as_str().unwrap(), r["label"]);
+                }
+            }
+            println!("{}: {:.1}% ({right} of {})", if model_on { "phrases + model" } else { "phrases only" }, 100.0 * right as f64 / rows.len() as f64, rows.len());
+            for (s, (a, n)) in per {
+                println!("  {s}: {:.1}% of {n}", 100.0 * a as f64 / n as f64);
+            }
+        }
+    }
+
+    /// The Rust copy gives PyTorch's probabilities: PANORAM_UNDERSTAND_REF=<ref.json from
+    /// training/understand/ref.py>.
+    #[test]
+    #[ignore]
+    fn matches_pytorch() {
+        let path = std::env::var("PANORAM_UNDERSTAND_REF").unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let m = model().unwrap();
+        let mut worst = 0f32;
+        for r in &rows {
+            let step = match r["step"].as_str().unwrap() {
+                "connect" => Step::Connect,
+                "name_check" => Step::NameCheck,
+                "terms" => Step::Terms,
+                _ => Step::Training,
+            };
+            let ours = m.scores(step, r["text"].as_str().unwrap());
+            for (i, (_, p)) in ours.iter().enumerate() {
+                worst = worst.max((p - r["probs"][i].as_f64().unwrap() as f32).abs());
+            }
+        }
+        println!("{} lines, largest difference {worst}", rows.len());
+        assert!(worst < 2e-3);
+    }
+}

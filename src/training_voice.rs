@@ -244,6 +244,8 @@ pub const DECLINED: &str = "No problem. If you change your mind, just let me kno
 /// What the speech model is told to expect while Pano waits for the answer (whisper::hint).
 pub const HEAR: &str = "I agree. Yes, I agree. No. No thanks. Not now.";
 
+/// Said to a question about training before answering.
+pub const ABOUT: &str = "I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
 pub const HINT: &str = "To help train me, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
 pub const NOT_HERE: &str = "Sorry, training isn't open where you live yet.";
 

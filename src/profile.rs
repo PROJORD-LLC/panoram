@@ -429,6 +429,31 @@ pub fn confirm(text: &str, checking: &str) -> Confirm {
     Confirm::Unclear
 }
 
+/// An answer to "Should I call you Jordan?", with the small model on this computer
+/// (understand.rs) behind the set phrases: "Spot on." is a yes, "Wrong person." a no. `None`
+/// means they'd rather not give a name.
+pub fn understood(text: &str, checking: &str) -> Option<Confirm> {
+    let rules = confirm(text, checking);
+    let label = match &rules {
+        Confirm::Yes => Some("yes"),
+        Confirm::No => Some("no"),
+        Confirm::Instead(_) => Some("correction"),
+        Confirm::Unclear if is_skip(text) => Some("skip"),
+        Confirm::Unclear => None,
+    };
+    Some(match crate::understand::meant(crate::understand::Step::NameCheck, text, label) {
+        Some("yes") => Confirm::Yes,
+        Some("no") => Confirm::No,
+        Some("skip") => return None,
+        // The name itself is read by the phrases; without one, it's a no and Pano asks again.
+        Some("correction") => match rules {
+            Confirm::Instead(n) => Confirm::Instead(n),
+            _ => heard_name(text).filter(|n| !n.eq_ignore_ascii_case(checking)).map(Confirm::Instead).unwrap_or(Confirm::No),
+        },
+        _ => rules,
+    })
+}
+
 /// "Skip" / "I'd rather not say": no name, and the question isn't asked again.
 pub fn is_skip(text: &str) -> bool {
     let w = words(text);
