@@ -34,6 +34,39 @@ pub fn wake() {
     imp::wake();
 }
 
+/// Panoram's start: the bar opens big in the middle of the screen, waits `hold` seconds (the
+/// first start's intro sound), then springs to its spot and size like any other move.
+pub fn intro(hold: f32) {
+    if let Ok(mut i) = INTRO.lock() {
+        *i = Some(hold);
+    }
+    if let Ok(mut e) = INTRO_ENDS.lock() {
+        // Held, then about this long on the spring to its spot.
+        *e = Some(std::time::Instant::now() + std::time::Duration::from_secs_f32(hold + 0.7));
+    }
+    wake();
+}
+
+static INTRO_ENDS: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Waits until the start's intro is over, so Pano doesn't talk over its sound.
+pub fn wait_for_intro() {
+    let ends = INTRO_ENDS.lock().ok().and_then(|e| *e);
+    if let Some(at) = ends {
+        let now = std::time::Instant::now();
+        if at > now {
+            std::thread::sleep(at - now);
+        }
+    }
+}
+
+static INTRO: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn take_intro() -> Option<f32> {
+    INTRO.lock().ok()?.take()
+}
+
 #[cfg(not(windows))]
 pub struct Overlay;
 #[cfg(not(windows))]
@@ -186,6 +219,8 @@ const MAX_STRETCH: f32 = 0.08;
 const ORB_ANGLES: usize = 128;
 /// The circle growing in when the bar opens, and shrinking away when it closes, in seconds.
 const POP: f32 = 0.3;
+/// How big the bar starts in the middle of the screen when Panoram starts.
+const INTRO_ZOOM: f32 = 4.0;
 /// Words fade in this far apart, each over this long.
 const WORD_GAP: f32 = 0.04;
 const WORD_FADE: f32 = 0.15;
@@ -527,6 +562,10 @@ pub(crate) struct Bar {
     pub reduce: bool,
     /// The spot changed (dropped or moved by voice): save it.
     spot_changed: bool,
+    /// Panoram's start ([`intro`]): the bar's size on top of its usual one, and when it leaves the
+    /// middle of the screen (None once it has settled).
+    zoom: Spring,
+    intro_until: Option<f32>,
 }
 
 fn ease_out(x: f32) -> f32 {
@@ -558,6 +597,8 @@ impl Bar {
             voice_on: false,
             busy: false,
             seen: 0,
+            zoom: Spring::at(1.0),
+            intro_until: None,
             content: None,
             held: None,
             clicked_link: None,
@@ -604,7 +645,21 @@ impl Bar {
 
     /// The whole bar's scale: the circle growing in and shrinking away.
     fn scale(&self) -> f32 {
-        ease_out(self.grow_in) * (1.0 - self.shrink.powi(3))
+        ease_out(self.grow_in) * (1.0 - self.shrink.powi(3)) * self.zoom.p
+    }
+
+    /// Opens big in the middle of the screen, then after `hold` seconds springs to its spot.
+    pub fn intro(&mut self, hold: f32) {
+        self.intro_until = Some(self.t + hold);
+        self.open();
+        if self.reduce {
+            return;
+        }
+        let circle = CIRCLE * self.dpi;
+        let a = self.area;
+        self.x = Spring::at((a.l + a.r) / 2.0 - circle / 2.0);
+        self.y = Spring::at((a.t + a.b) / 2.0 - circle / 2.0);
+        self.zoom = Spring::at(INTRO_ZOOM);
     }
 
     pub fn shown(&self) -> bool {
@@ -937,7 +992,7 @@ impl Bar {
         }
 
         // Open while in use; close once nothing holds it.
-        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some();
+        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some() || self.intro_until.is_some();
         if in_use && (!self.shown || self.closing) {
             self.open();
         } else if !in_use && self.shown && !self.closing {
@@ -957,7 +1012,9 @@ impl Bar {
         let circle = CIRCLE * dpi;
         let block = self.block();
         let (tw, th) = match block {
-            Some(b) if !self.closing && t >= self.open_at => {
+            // During Panoram's start, only the circle: text in the big bar would look broken, so
+            // anything to say waits until it has settled at its usual size.
+            Some(b) if !self.closing && t >= self.open_at && self.intro_until.is_none() => {
                 ((TEXT_X + TEXT_RIGHT) * dpi + b.w as f32, (b.h as f32 + 2.0 * TEXT_TOP * dpi).max(circle))
             }
             _ => (circle, circle),
@@ -979,8 +1036,24 @@ impl Bar {
             let y = if an.top { an.ay } else { an.ay - th };
             (x.clamp(a.l + g, (a.r - g - tw).max(a.l + g)), y.clamp(a.t + g, (a.b - g - th).max(a.t + g)))
         };
+        // Panoram's start: held in the middle as the circle, then off to its spot on the same
+        // spring as every other move, shrinking to its usual size on it too.
+        let holding = self.intro_until.is_some_and(|until| t < until);
+        let (tx, ty, tw, th) = if holding {
+            let circle = CIRCLE * dpi;
+            ((a.l + a.r) / 2.0 - circle / 2.0, (a.t + a.b) / 2.0 - circle / 2.0, circle, circle)
+        } else {
+            (tx, ty, tw, th)
+        };
         self.target = (tx, ty, tw, th);
         let (k, z) = if self.reduce { (600.0, 1.0) } else { (SPRING_K, SPRING_Z) };
+        if self.intro_until.is_some() {
+            self.zoom.step(if holding { INTRO_ZOOM } else { 1.0 }, dt, k, z);
+            if !holding && (self.zoom.p - 1.0).abs() < 0.005 && self.zoom.v.abs() < 0.05 && self.x.resting(tx, dpi) && self.y.resting(ty, dpi) {
+                self.zoom = Spring::at(1.0);
+                self.intro_until = None;
+            }
+        }
         // Closing, position and size share the no-bounce spring, so the anchored side stays put.
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
@@ -1103,7 +1176,7 @@ impl Bar {
         };
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;
-        let opening = self.t < self.open_at + 0.05;
+        let opening = self.t < self.open_at + 0.05 || self.intro_until.is_some();
         moving || popping || revealing || recolouring || waves || self.busy || opening || self.drag.is_some()
     }
 
@@ -1160,7 +1233,7 @@ impl Bar {
     /// The largest window the bar can need, for allocating its buffer once.
     pub fn max_frame(dpi: f32, area: Area) -> (usize, usize) {
         let m = 2.0 * MARGIN * dpi;
-        let w = ((TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
+        let w = ((TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0).max(CIRCLE * INTRO_ZOOM) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
         let h = ((area.b - area.t) * 0.6 + 2.0 * TEXT_TOP * dpi + LINE * dpi) * (1.0 + MAX_STRETCH) + m;
         (w, h.ceil() as usize + 2)
     }
@@ -1681,6 +1754,9 @@ mod imp {
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
             }
+            if let Some(hold) = super::take_intro() {
+                bar.intro(hold);
+            }
             let was_shown = bar.shown();
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
@@ -1839,6 +1915,69 @@ mod tests {
         for _ in 0..(secs / DT) as usize {
             bar.step(DT, voice, busy, latest);
         }
+    }
+
+    /// Panoram's start: big in the middle while the intro plays, then to its spot and its usual
+    /// size on the spring, with no jump on any frame, then closed as usual.
+    #[test]
+    fn intro_holds_in_the_middle_then_glides_to_its_spot() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(3.0);
+        run(&mut bar, 2.5, QUIET, false, &none);
+        let (x, y, w, h) = bar.frame_rect().unwrap();
+        let (cx, cy) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
+        assert!((cx - 960.0).abs() < 2.0 && (cy - 516.0).abs() < 2.0, "held in the middle: {cx}, {cy}");
+        assert!(w as f32 > CIRCLE * (INTRO_ZOOM - 0.2), "big: {w}");
+        // Leaving: every frame moves a little, never a jump.
+        let mut last = (cx, cy, w as f32);
+        let mut biggest = 0f32;
+        for _ in 0..(2.0 / DT) as usize {
+            bar.step(DT, QUIET, false, &none);
+            let Some((x, y, w, h)) = bar.frame_rect() else { break };
+            let now = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0, w as f32);
+            biggest = biggest.max((now.0 - last.0).hypot(now.1 - last.1)).max((now.2 - last.2).abs());
+            last = now;
+            if bar.intro_until.is_none() {
+                break;
+            }
+        }
+        assert!(bar.intro_until.is_none(), "settled");
+        assert!(biggest < 60.0, "no frame jumps: the biggest step was {biggest} px");
+        assert!((bar.zoom.p - 1.0).abs() < 1e-6);
+        // At its spot (top middle) at its usual size, then it closes as usual.
+        let (_, y, w, _) = bar.frame_rect().unwrap();
+        assert!(y < 60 && (w as f32) < CIRCLE * 1.3, "at its spot: y {y}, w {w}");
+        run(&mut bar, 2.0, QUIET, false, &none);
+        assert!(!bar.shown());
+    }
+
+    /// Something to say during the start waits: the big bar never shows text.
+    #[test]
+    fn no_text_while_big() {
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(1.0);
+        let msg = shown(1, "Hi, I'm Pano.", true, Tone::Normal);
+        let mut widest_while_big = 0f32;
+        for _ in 0..(3.0 / DT) as usize {
+            bar.step(DT, QUIET, false, &msg);
+            if bar.zoom.p > 1.02 {
+                widest_while_big = widest_while_big.max(bar.w.p);
+            }
+        }
+        assert!(widest_while_big < CIRCLE + 1.0, "stayed a circle while big: {widest_while_big}");
+        assert!(bar.w.p > CIRCLE * 2.0, "then showed the message");
+    }
+
+    /// Every later start: no wait in the middle, straight to its spot.
+    #[test]
+    fn later_starts_leave_the_middle_at_once() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(0.0);
+        run(&mut bar, 0.5, QUIET, false, &none);
+        let (_, y, _, _) = bar.frame_rect().unwrap();
+        assert!(y < 400, "already on its way up: y {y}");
     }
 
     /// Renders the whole work area to a PNG over a light page, when PANORAM_BAR_DIR is set.

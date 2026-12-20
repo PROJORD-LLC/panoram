@@ -157,6 +157,9 @@ pub struct Config {
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
+    /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
+    #[serde(default)]
+    pub intro_played: bool,
     /// Picked a way to start on the first screen (on this computer, or an API key): until then,
     /// and while nothing is connected, the first screen shows instead of the AI service settings.
     #[serde(default)]
