@@ -38,6 +38,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 anyhow = "1"
+# Pano's pronunciation (src/pronounce, forked from misaki-rs): reading numbers, the word-splitting
+# patterns with look-ahead, and Unicode normalisation of the text.
+num2words = "1"
+fancy-regex = "0.19"
+unicode-normalization = "0.1"
+thiserror = "2"
 dirs = "6"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
