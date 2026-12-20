@@ -294,6 +294,15 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 mod tests {
     use super::is_newer;
 
+    /// HTTPS works: asks GitHub for the latest release, as the update check does. Needs the
+    /// internet: cargo test -- --ignored https.
+    #[test]
+    #[ignore]
+    fn https_works() {
+        let res = ureq::get(super::LATEST).header("User-Agent", "Panoram").call().expect("HTTPS request");
+        assert_eq!(res.status(), 200);
+    }
+
     #[test]
     fn versions() {
         assert!(is_newer("0.3.0", "0.2.0"));

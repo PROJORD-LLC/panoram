@@ -120,7 +120,22 @@ fn run(
 
     // Returns false to ask the detector to keep listening: the sentence sounds unfinished, so the
     // next stretch of speech is joined onto it. `last_chance` means no more is coming.
-    vad_loop(&rx, rate, running, voice, |utterance, last_chance| {
+    // Keeps the graphics card at full speed while someone talks, so their words are transcribed
+    // without waiting for it to wake (neural/awake.rs). None when speech runs on the processor.
+    // Not while a game is using the card: it keeps the card awake already, so pulses would only
+    // cost it frames. Checked once as each stretch of speech starts.
+    let awake = stt.awake();
+    let game = std::cell::Cell::new(false);
+    let wake = |starting: bool| {
+        let Some(a) = &awake else { return };
+        if starting {
+            game.set(card_busy_with_game());
+        }
+        if !game.get() {
+            a.poke();
+        }
+    };
+    vad_loop(&rx, rate, running, voice, wake, |utterance, last_chance| {
         // When this audio began (it ended just now), to tell whether Panoram was talking over it.
         let started = std::time::Instant::now()
             - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
@@ -193,6 +208,12 @@ fn run(
     Ok(())
 }
 
+/// A game is using the graphics card: Panoram is playing one, recording one that's in front, or
+/// the window in front fills the screen.
+fn card_busy_with_game() -> bool {
+    crate::neural::awake::playing() || crate::recorder::game_in_front() || crate::desktop::fullscreen_in_front()
+}
+
 /// Whether a transcript sounds like the speaker paused mid-sentence: it trails off with a comma
 /// or ellipsis, or ends on a word that needs something after it ("and", "the", "open").
 pub fn sounds_unfinished(text: &str) -> bool {
@@ -260,6 +281,7 @@ fn vad_loop(
     rate: usize,
     running: &AtomicBool,
     voice: &VoiceMeter,
+    wake: impl Fn(bool),
     mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
     let frame_len = rate * FRAME_MS / 1000;
@@ -305,6 +327,10 @@ fn vad_loop(
                 pitched = 0;
             }
             let talking = pitched >= TALKING_FRAMES;
+            // Speech under way, or a sentence held for its end: it will be transcribed soon.
+            if in_speech || held {
+                wake(false);
+            }
             voice.set(meter::level_from_rms(rms, noise), pitch, talking && (voiced || in_speech));
 
             if !in_speech {
@@ -319,6 +345,7 @@ fn vad_loop(
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
                     crate::llm::warm_up();
+                    wake(true);
                     silent_run = 0;
                     if !held {
                         speech.clear();

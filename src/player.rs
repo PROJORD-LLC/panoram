@@ -352,6 +352,8 @@ pub struct Player {
     inner: Arc<(Mutex<Shared>, Condvar)>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The game keeps the card awake: no keep-awake pulses meanwhile.
+    _playing: crate::neural::awake::Playing,
 }
 
 impl Player {
@@ -372,7 +374,7 @@ impl Player {
                 }
             })
             .ok();
-        Player { inner, stop, thread }
+        Player { inner, stop, thread, _playing: crate::neural::awake::Playing::start() }
     }
 
     /// Replace the standing orders. Predictions count from now.

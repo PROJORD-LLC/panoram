@@ -13,6 +13,7 @@ mod data;
 mod desktop;
 mod ears;
 mod engine;
+mod neural;
 mod eyes;
 mod guard;
 mod hands;
@@ -25,6 +26,7 @@ mod local;
 mod logs;
 mod meter;
 mod models;
+mod notes;
 mod overlay;
 mod playback;
 mod player;
@@ -264,6 +266,45 @@ fn main() -> eframe::Result {
         println!("{}", ingame::check(pid, secs));
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--skill-bench") {
+        let a: Vec<String> = std::env::args().collect();
+        let secs: f64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+        match skill::bench(a.get(2).map(String::as_str).unwrap_or(""), secs) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("skill bench failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--skill-compare") {
+        match skill::compare(std::env::args().nth(2).as_deref().unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("skill compare failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--fullscreen-check") {
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let f = desktop::fullscreen_in_front();
+            println!("full screen in front: {f} ({:.1} ms) — {}", t.elapsed().as_secs_f64() * 1000.0, desktop::front_window());
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--router-check") {
+        let rounds = std::env::args().nth(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+        match router::check(rounds, std::env::args().nth(3).as_deref().unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("router check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--speech-compare") {
+        match whisper::compare(std::env::args().nth(2).as_deref().unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("speech compare failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--skill-check") {
         let a: Vec<String> = std::env::args().collect();
         match skill::check(a.get(2).map(String::as_str).unwrap_or(""), a.get(3).map(String::as_str).unwrap_or("")) {
@@ -407,6 +448,8 @@ impl App {
             telemetry::set_dev(true);
         }
         telemetry::start_counting(cfg.dev_upload_logs);
+        // Shared notes: check for new ones in the background.
+        notes::refresh();
         // Testers record while Panoram is open.
         tester::start();
         Self {
@@ -1224,7 +1267,9 @@ impl eframe::App for App {
                                         // Excludes the side margins.
                                         .desired_width(ui.available_width() - 40.0),
                                 );
-                                if local && edited.lost_focus() {
+                                // A key is saved the moment it's pasted or typed, so a crash can't
+                                // lose it; the server address once the box is left.
+                                if (!local && edited.changed()) || (local && edited.lost_focus()) {
                                     self.cfg.save();
                                 }
                             });
@@ -1276,7 +1321,7 @@ impl eframe::App for App {
                         }
 
                         // Back to the first screen, while nothing is connected yet.
-                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() {
+                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() && start::offered() {
                             ui.vertical_centered(|ui| {
                                 if link(ui, egui::RichText::new("Other ways to start").small()).clicked() {
                                     self.cfg.chose_start = false;

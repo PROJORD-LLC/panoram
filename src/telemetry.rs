@@ -342,8 +342,8 @@ pub fn set_dev(on: bool) {
 }
 
 /// Sends a lesson Panoram just learned to `public.panoram_lessons` (insert-only for this key,
-/// and capped per install per day by the database), so the ones many installs learn on their own
-/// can be reviewed and made built-in notes for everyone. Only with usage sharing on, or from a
+/// and capped per install per day by the database), so it can become a shared note for
+/// everyone (notes.rs, cloud/library/notes.mjs). Only with usage sharing on, or from a
 /// developer's copy. Best effort, off the hot path.
 pub fn lesson(app: &str, text: &str, source: &str) {
     if !(enabled() || DEV.load(Ordering::Relaxed)) {
@@ -371,5 +371,37 @@ pub fn lesson(app: &str, text: &str, source: &str) {
             .header("apikey", PUBLISHABLE_KEY)
             .header("Prefer", "return=minimal")
             .send_json(row);
+    });
+}
+
+const NOTE_RESULTS: &str = rest!("rpc/panoram_note_results");
+
+/// Sends how a task went for the shared notes used in it: (note id, how strongly it went well,
+/// how strongly it went badly). Only with usage sharing on, or from a developer's copy. Signed in
+/// with a Projord account, the account's token goes along so the result counts more; the
+/// database keeps only that it was signed in, not who. Best effort, off the hot path.
+pub fn note_results(results: Vec<(i64, f32, f32)>) {
+    if results.is_empty() || !(enabled() || DEV.load(Ordering::Relaxed)) {
+        return;
+    }
+    let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let list: Vec<Value> = results
+        .into_iter()
+        .take(50)
+        .map(|(id, good, bad)| json!({ "id": id, "good": good, "bad": bad }))
+        .collect();
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into();
+        let mut req = agent.post(NOTE_RESULTS).header("apikey", PUBLISHABLE_KEY);
+        if let Ok(Some(token)) = crate::account::access_token() {
+            req = req.header("authorization", &format!("Bearer {token}"));
+        }
+        let _ = req.send_json(json!({ "p_install_id": s.install_id, "p_results": list }));
     });
 }

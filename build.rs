@@ -1,8 +1,10 @@
-// Embeds the Panoram icon and version info into the Windows executable, builds the overlay
-// Panoram loads into full-screen games (overlay-hook/), and fetches ONNX Runtime with DirectML,
-// which runs learned models (src/skill.rs). Panoram.exe carries both inside it.
+// Embeds the Panoram icon and version info into the Windows executable and builds the overlay
+// Panoram loads into full-screen games (overlay-hook/), which Panoram.exe carries inside it. With
+// the reference-runtime feature (developer builds only), also fetches ONNX Runtime with DirectML,
+// which Panoram's own engine for learned models is checked against (src/skill.rs).
 fn main() {
     println!("cargo:rerun-if-changed=assets/panoram.ico");
+    compress_fonts();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/panoram.ico")
@@ -14,13 +16,15 @@ fn main() {
             println!("cargo:warning=could not embed the app icon: {e}");
         }
         build_overlay();
-        fetch_onnxruntime();
+        if std::env::var_os("CARGO_FEATURE_REFERENCE_RUNTIME").is_some() {
+            fetch_onnxruntime();
+        }
     }
 }
 
 /// ONNX Runtime with DirectML, from Microsoft's NuGet packages, pinned and checked by hash. The
 /// DLLs are kept in target/onnxruntime-<version> so later builds don't download them again, and
-/// copied to OUT_DIR for src/skill.rs to include.
+/// copied to OUT_DIR for src/skill.rs to include (reference-runtime builds only).
 const ORT_VERSION: &str = "1.24.4";
 const ORT_SHA256: &str = "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681";
 const DML_VERSION: &str = "1.15.4";
@@ -85,5 +89,20 @@ fn build_overlay() {
             std::fs::copy(&built, &dest).expect("copying the overlay DLL");
         }
         other => panic!("building overlay-hook failed: {other:?}"),
+    }
+}
+
+/// The fonts Panoram embeds, compressed into OUT_DIR (theme.rs unpacks each once): about half
+/// the size in the program, for a millisecond or so at start.
+fn compress_fonts() {
+    use std::io::Write;
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    for name in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] {
+        let src = format!("assets/fonts/{name}");
+        println!("cargo:rerun-if-changed={src}");
+        let data = std::fs::read(&src).expect("reading a font");
+        let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::best());
+        z.write_all(&data).expect("compressing a font");
+        std::fs::write(out.join(format!("{name}.z")), z.finish().expect("compressing a font")).expect("writing a font");
     }
 }

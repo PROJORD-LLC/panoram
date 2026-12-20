@@ -24,6 +24,8 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+# HTTPS through rustls with aws-lc (the default): its key exchange is post-quantum, which ring's
+# isn't, so it stays even though ring would make the program a little smaller.
 ureq = { version = "3", features = ["json"] }
 # What needs the user's yes before a direct command runs (guard.rs).
 regex = "1"
@@ -45,12 +47,27 @@ csv = "1"
 umya-spreadsheet = "2.3"
 raw-window-handle = "0.6"
 openh264 = "0.9.10"
+# Panoram's own engine for learned models (neural/): the graphics card through wgpu, the same
+# library eframe already draws the window with, or the processor through rayon.
+wgpu = "30"
+pollster = "1"
+bytemuck = "1"
+rayon = "1"
+# Matrix products for the engine on the processor (already in the build through candle).
+gemm = "0.19"
+# Unpacks the fonts build.rs compressed (already in the build through other libraries).
+flate2 = "1"
+
+[features]
+# A developer build that carries ONNX Runtime (36 MB of DLLs) to check Panoram's engine against:
+# cargo build --release --features reference-runtime, then Panoram --skill-compare <model>.
+reference-runtime = ["dep:ort"]
 
 [target.'cfg(windows)'.dependencies]
 uiautomation = "0.26.0"
-# Runs learned models (skill.rs) on the graphics card through DirectML, or on the processor.
-# ONNX Runtime itself is loaded from the DLLs build.rs fetches and Panoram carries inside it.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
+# ONNX Runtime with DirectML, only with the reference-runtime feature: what Panoram's own engine
+# (neural/) is checked against. Loaded from the DLLs build.rs then fetches; not in releases.
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
@@ -58,6 +75,65 @@ x11rb = "0.13"
 
 [profile.release]
 opt-level = 3
+# The whole program optimized as one: across crates (lto) and without splitting each crate into
+# pieces optimized apart (codegen-units). Slower to build, smaller and faster to run.
+lto = "fat"
+codegen-units = 1
+# (Not panic = "abort": a panic in one of Panoram's background threads ends only that thread.)
+strip = "symbols"
+
+# Libraries where Panoram's speed doesn't depend on them (spreadsheets, the credential store,
+# speech output, rules for commands, web requests, turning recognized speech into text, ...)
+# are optimized for size; the window, engine, capture, video and audio stay optimized for speed.
+[profile.release.package.umya-spreadsheet]
+opt-level = "s"
+[profile.release.package.calamine]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+[profile.release.package.zip]
+opt-level = "s"
+[profile.release.package.csv]
+opt-level = "s"
+[profile.release.package.csv-core]
+opt-level = "s"
+[profile.release.package.keyring]
+opt-level = "s"
+[profile.release.package.tts]
+opt-level = "s"
+[profile.release.package.regex]
+opt-level = "s"
+[profile.release.package.regex-automata]
+opt-level = "s"
+[profile.release.package.regex-syntax]
+opt-level = "s"
+[profile.release.package.fancy-regex]
+opt-level = "s"
+[profile.release.package.tokenizers]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.ureq]
+opt-level = "s"
+[profile.release.package.rustls]
+opt-level = "s"
+[profile.release.package.rustls-webpki]
+opt-level = "s"
+[profile.release.package.chrono]
+opt-level = "s"
+[profile.release.package.uuid]
+opt-level = "s"
+[profile.release.package.uiautomation]
+opt-level = "s"
+[profile.release.package.enigo]
+opt-level = "s"
+
+# For trying changes: release speed without the whole-program pass (minutes faster to build).
+# cargo build --profile quick, then target/quick/Panoram.exe.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
 
 [profile.dev.package."*"]
 opt-level = 3
@@ -65,3 +141,5 @@ opt-level = 3
 [build-dependencies]
 winresource = "0.1"
 sha2 = "0.10"
+# Compresses the embedded fonts (theme.rs unpacks them).
+flate2 = "1"

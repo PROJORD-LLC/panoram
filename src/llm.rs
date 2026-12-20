@@ -169,6 +169,18 @@ pub fn local_extras(s: &RunSettings, body: &mut Value) {
 
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.
 pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<String> {
+    complete_text_usage(s, model, system, user).map(|(t, _)| t)
+}
+
+/// [`complete_text`], plus the service's token counts (for the router check).
+///
+/// No thinking before answering: the router's answer is a short label, it runs on everything the
+/// microphone hears, and thinking is billed and makes the wait vary from one sentence to the
+/// next. Claude: thinking off (allowed at low effort). ChatGPT: reasoning "none" (its default is
+/// medium). Gemini: thinking level "minimal", its lowest; it has no off. PANORAM_ROUTER_THINK=1
+/// sends the requests as before, for comparisons.
+pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<(String, Value)> {
+    let think = std::env::var_os("PANORAM_ROUTER_THINK").is_some();
     if s.provider.is_compatible() {
         let mut body = json!({
             "model": model,
@@ -180,43 +192,86 @@ pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> 
         });
         local_extras(s, &mut body);
         let v = post_compat(s, &body)?;
-        return Ok(chat_text(&v));
+        return Ok((chat_text(&v), v["usage"].clone()));
     }
     match s.provider {
         Provider::OpenRouter | Provider::Local => unreachable!("handled above"),
         Provider::Anthropic => {
-            let body = json!({
+            let mut body = json!({
                 "model": model,
                 "max_tokens": 1024,
                 "system": system,
                 "output_config": { "effort": "low" },
                 "messages": [{ "role": "user", "content": user }],
             });
-            let v = post_json(ANTHROPIC_URL, &anthropic_headers(&s.api_key, None), &body)?;
-            Ok(anthropic_text(&v))
+            if !think {
+                body["thinking"] = json!({ "type": "disabled" });
+            }
+            let v = post_lean(&LEAN_REFUSED[0], "thinking", ANTHROPIC_URL, &anthropic_headers(&s.api_key, None), body)?;
+            Ok((anthropic_text(&v), v["usage"].clone()))
         }
         Provider::OpenAI => {
-            let body = json!({ "model": model, "instructions": system, "input": user });
+            let mut body = json!({ "model": model, "instructions": system, "input": user });
+            if !think {
+                body["reasoning"] = json!({ "effort": "none" });
+            }
             let auth = format!("Bearer {}", s.api_key);
-            let v = post_json(
+            let v = post_lean(
+                &LEAN_REFUSED[1],
+                "reasoning",
                 OPENAI_URL,
                 &[("authorization", auth.as_str()), ("content-type", "application/json")],
-                &body,
+                body,
             )?;
-            Ok(openai_text(&v))
+            Ok((openai_text(&v), v["usage"].clone()))
         }
         Provider::Gemini => {
-            let body = json!({
+            let mut body = json!({
                 "systemInstruction": { "parts": [{ "text": system }] },
                 "contents": [{ "role": "user", "parts": [{ "text": user }] }],
             });
-            let v = post_json(
+            if !think {
+                body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "minimal" } });
+            }
+            let v = post_lean(
+                &LEAN_REFUSED[2],
+                "generationConfig",
                 &gemini_url(model),
                 &[("x-goog-api-key", s.api_key.as_str()), ("content-type", "application/json")],
-                &body,
+                body,
             )?;
-            Ok(gemini_text(&v))
+            Ok((gemini_text(&v), v["usageMetadata"].clone()))
         }
+    }
+}
+
+/// Set once a service refused the router's no-thinking setting (Claude, ChatGPT, Gemini).
+static LEAN_REFUSED: [std::sync::atomic::AtomicBool; 3] = [
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+    std::sync::atomic::AtomicBool::new(false),
+];
+
+/// POSTs the router's request. If the service refuses the no-thinking field (`field`) as a bad
+/// request, for example after a model change, sends it again without that field and leaves it
+/// out from then on, so the router keeps working with the model's own default.
+fn post_lean(refused: &std::sync::atomic::AtomicBool, field: &str, url: &str, headers: &[(&str, &str)], mut body: Value) -> Result<Value> {
+    use std::sync::atomic::Ordering;
+    if refused.load(Ordering::Relaxed) {
+        if let Some(o) = body.as_object_mut() {
+            o.remove(field);
+        }
+    }
+    match post_json(url, headers, &body) {
+        Err(e) if body.get(field).is_some() && e.to_string().starts_with("HTTP 400") => {
+            eprintln!("router: the service refused its no-thinking setting; using its default ({e:#})");
+            refused.store(true, Ordering::Relaxed);
+            if let Some(o) = body.as_object_mut() {
+                o.remove(field);
+            }
+            post_json(url, headers, &body)
+        }
+        r => r,
     }
 }
 

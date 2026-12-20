@@ -733,6 +733,11 @@ mod imp {
             self.stream.is_some()
         }
 
+        /// The last picture at full size, when kept (after grab_detail).
+        pub fn full(&self) -> Option<&image::RgbaImage> {
+            self.full.as_ref()
+        }
+
         /// The picture inside `rect` (screen pixels) at `w`x`h`, and the size captured.
         pub fn grab(&mut self, rect: (i32, i32, u32, u32), w: u32, h: u32) -> Option<(Vec<u8>, (u32, u32))> {
             // The monitor the window is on (found again if the window moves).

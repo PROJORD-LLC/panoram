@@ -1,8 +1,8 @@
-//! Local speech-to-text: OpenAI's Whisper (base.en) running on the CPU through candle, in pure
-//! Rust. The model (~290 MB) is downloaded once from Hugging Face on first start.
+//! Local speech-to-text: OpenAI's Whisper (base.en), on Panoram's engine on the graphics card (or candle on
+//! the processor). The model (145 MB at half precision) is downloaded once from Hugging Face.
 
 use crate::ui_state::UiHandle;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use candle_core::{Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::whisper::{self as m, audio, Config};
@@ -11,22 +11,160 @@ use std::path::Path;
 use tokenizers::Tokenizer;
 
 const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
-const FILES: &[&str] = &["config.json", "tokenizer.json", "model.safetensors"];
+/// The same model at half precision (Apache 2.0, like the original; every value checked equal).
+const HALF_REPO: &str = "https://huggingface.co/projord/whisper-base.en-f16/resolve/main";
+/// The half-precision file's SHA-256, so only that exact file is used.
+const HALF_SHA256: &str = "1f0175376850871f660778ad6bf9d029ae3f8b5e0e092c9f971dbc615942ddc4";
 const MAX_TOKENS: usize = 128;
-/// Silence kept after the speech (100 frames = 1 s) so the model hears the sentence end.
-const TAIL_FRAMES: usize = 100;
-/// Shortest encoder input (3 s); very short windows make the model unreliable.
-const MIN_FRAMES: usize = 300;
+/// Silence kept after the speech (400 frames = 4 s) so the model hears the sentence end.
+/// With 1 s (and a 3 s minimum) short commands often stuttered ("Scroll scroll ...") and were
+/// redone on the full 30 s window: 71 of 182 test clips, 71 word errors of 990. With 4 s and
+/// 6 s: 6 redone, 38 word errors, and faster (Dec 19, 2026; docs/optimization-plan.md).
+const TAIL_FRAMES: usize = 400;
+/// Shortest encoder input (6 s); shorter windows make the model unreliable.
+const MIN_FRAMES: usize = 600;
 /// "Previous text" shown to the decoder before each utterance. It biases recognition towards
 /// computer commands and app names without being transcribed itself.
 const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. A little more. Close this tab.";
 
-pub struct Stt {
+/// Runs the network: candle's Whisper on the processor, or Panoram's engine on the graphics card.
+trait Backend {
+    /// Encodes `frames` columns of the mel spectrogram (rows of `stride` numbers, one per band).
+    fn encode(&mut self, mel: &[f32], stride: usize, frames: usize) -> Result<()>;
+    /// Decodes `tokens[from..]` (from 0 starts a new sentence) and returns the scores of the last
+    /// `rows` positions.
+    fn step(&mut self, tokens: &[u32], from: usize, rows: usize) -> Result<Vec<Vec<f32>>>;
+    /// The encoder's output for the last encoding, for comparisons.
+    fn features(&mut self) -> Result<Vec<f32>>;
+    /// Where it runs.
+    fn place(&self) -> String;
+    /// One new token: the next token's number, the highest score after `suppress` (the last
+    /// one on a tie).
+    fn next(&mut self, tokens: &[u32], from: usize, suppress: &[f32]) -> Result<u32> {
+        let scores = self.step(tokens, from, 1)?;
+        Ok(best_token(&scores[0], suppress))
+    }
+    /// A handle that keeps the graphics card awake while someone speaks (an idle card slows its
+    /// clock). None for the processor runners.
+    fn awake(&mut self) -> Option<crate::neural::awake::Awake> {
+        None
+    }
+}
+
+/// The highest score after `suppress` (0 or minus infinity per token); the last one on a tie.
+fn best_token(scores: &[f32], suppress: &[f32]) -> u32 {
+    scores
+        .iter()
+        .zip(suppress)
+        .map(|(v, s)| v + s)
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i as u32)
+        .unwrap_or(0)
+}
+
+struct Candle {
     model: m::model::Whisper,
+    device: Device,
+    features: Option<Tensor>,
+}
+
+impl Backend for Candle {
+    fn encode(&mut self, mel: &[f32], stride: usize, frames: usize) -> Result<()> {
+        let n_mels = mel.len() / stride;
+        let t = Tensor::from_slice(mel, (1, n_mels, stride), &self.device)?.narrow(2, 0, frames)?;
+        self.features = Some(self.model.encoder.forward(&t, true)?);
+        Ok(())
+    }
+
+    fn step(&mut self, tokens: &[u32], from: usize, rows: usize) -> Result<Vec<Vec<f32>>> {
+        let features = self.features.as_ref().ok_or_else(|| anyhow!("nothing encoded"))?;
+        let input = Tensor::new(tokens, &self.device)?.unsqueeze(0)?;
+        let ys = self.model.decoder.forward(&input, features, from == 0)?;
+        let n = tokens.len();
+        (n - rows..n)
+            .map(|r| Ok(self.model.decoder.final_linear(&ys.i((..1, r..r + 1))?)?.i(0)?.i(0)?.to_vec1::<f32>()?))
+            .collect()
+    }
+
+    fn features(&mut self) -> Result<Vec<f32>> {
+        let f = self.features.as_ref().ok_or_else(|| anyhow!("nothing encoded"))?;
+        Ok(f.flatten_all()?.to_vec1::<f32>()?)
+    }
+
+    fn place(&self) -> String {
+        "the processor".into()
+    }
+}
+
+struct Engine(crate::neural::speech::Speech);
+
+impl Backend for Engine {
+    fn encode(&mut self, mel: &[f32], stride: usize, frames: usize) -> Result<()> {
+        self.0.encode(mel, stride, frames)
+    }
+
+    fn step(&mut self, tokens: &[u32], from: usize, rows: usize) -> Result<Vec<Vec<f32>>> {
+        self.0.step(tokens, from, rows)
+    }
+
+    fn features(&mut self) -> Result<Vec<f32>> {
+        self.0.features()
+    }
+
+    fn place(&self) -> String {
+        self.0.adapter.clone()
+    }
+
+    fn next(&mut self, tokens: &[u32], from: usize, suppress: &[f32]) -> Result<u32> {
+        if std::env::var_os("PANORAM_SPEECH_READ_SCORES").is_some() {
+            let scores = self.step(tokens, from, 1)?;
+            return Ok(best_token(&scores[0], suppress));
+        }
+        self.0.next(tokens, from, suppress)
+    }
+
+    fn awake(&mut self) -> Option<crate::neural::awake::Awake> {
+        self.0.awake()
+    }
+}
+
+struct EngineCpu(crate::neural::speech_cpu::SpeechCpu);
+
+impl Backend for EngineCpu {
+    fn encode(&mut self, mel: &[f32], stride: usize, frames: usize) -> Result<()> {
+        self.0.encode(mel, stride, frames)
+    }
+
+    fn step(&mut self, tokens: &[u32], from: usize, rows: usize) -> Result<Vec<Vec<f32>>> {
+        self.0.step(tokens, from, rows)
+    }
+
+    fn features(&mut self) -> Result<Vec<f32>> {
+        Ok(self.0.features())
+    }
+
+    fn place(&self) -> String {
+        "the processor".into()
+    }
+}
+
+/// Which network runs the speech model.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Runner {
+    Candle,
+    Engine,
+    /// Panoram's engine on the processor.
+    EngineCpu,
+}
+
+pub struct Stt {
+    model: Box<dyn Backend>,
+    pub runner: Runner,
+    config: Config,
     tokenizer: Tokenizer,
     filters: Vec<f32>,
-    suppress: Tensor,
-    device: Device,
+    suppress: Vec<f32>,
     sot: u32,
     eot: u32,
     no_timestamps: u32,
@@ -36,31 +174,75 @@ pub struct Stt {
     no_speech: Option<u32>,
     /// That likelihood for the last transcription (0 to 1).
     last_no_speech: f32,
+    /// The first step's scores for the next token in the last transcription (for comparisons).
+    pub last_first_scores: Vec<f32>,
+    /// Whether the last transcription retried on the full 30-second window.
+    pub last_full: bool,
+    /// The trimmed window's text up to where it started repeating, when it did.
+    pub last_cut: Vec<u32>,
 }
 
-/// Download any missing model files into `dir`.
+/// The weights at half precision, which is Whisper's own precision: made from Hugging Face's
+/// 32-bit file once, checked value by value to be exactly the same numbers.
+const HALF_FILE: &str = "model-f16.safetensors";
+
+fn half_weights(dir: &Path) -> Result<std::path::PathBuf> {
+    let half = dir.join(HALF_FILE);
+    if !half.exists() {
+        let t = crate::neural::speech::Tensors::read(&dir.join("model.safetensors"))?;
+        t.write(&half)?;
+    }
+    Ok(half)
+}
+
+/// Download any missing model files into `dir`: from Projord's half-precision copy on Hugging
+/// Face (half the size, the same numbers), or from OpenAI's original there when that copy can't
+/// be reached. A copy from the original is narrowed to half precision when it first loads.
 pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    for f in FILES {
-        let path = dir.join(f);
-        if path.exists() {
-            continue;
+    for f in ["config.json", "tokenizer.json"] {
+        if !dir.join(f).exists() {
+            download(&[HALF_REPO, REPO], f, &dir.join(f), None, ui)?;
         }
-        ui.log(format!("Downloading the speech model ({f}, one time only)…"));
-        let url = format!("{REPO}/{f}");
-        let resp = ureq::get(&url)
-            .call()
-            .with_context(|| format!("download {url}"))?;
+    }
+    if dir.join(HALF_FILE).exists() || dir.join("model.safetensors").exists() {
+        return Ok(());
+    }
+    match download(&[HALF_REPO], "model.safetensors", &dir.join(HALF_FILE), Some(HALF_SHA256), ui) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            crate::logs::append("speech", &format!("half-precision model unavailable ({e:#}), downloading the original"));
+            download(&[REPO], "model.safetensors", &dir.join("model.safetensors"), None, ui)
+        }
+    }
+}
+
+/// Downloads `file` from the first of `repos` that has it, to `to`, checking its SHA-256 when
+/// one is given.
+fn download(repos: &[&str], file: &str, to: &Path, sha256: Option<&str>, ui: &UiHandle) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut last = anyhow!("no source for {file}");
+    for repo in repos {
+        let url = format!("{repo}/{file}");
+        let resp = match ureq::get(&url).call() {
+            Ok(r) => r,
+            Err(e) => {
+                last = anyhow!("download {url}: {e}");
+                continue;
+            }
+        };
+        ui.log(format!("Downloading the speech model ({file}, one time only)…"));
         let total: u64 = resp
             .headers()
             .get("content-length")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        let tmp = dir.join(format!("{f}.part"));
+        let tmp = to.with_extension("part");
         let mut out = std::fs::File::create(&tmp)?;
         let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
         let mut buf = vec![0u8; 1 << 16];
+        let mut hash = Sha256::new();
         let (mut done, mut next_report) = (0u64, 10u64);
         loop {
             let n = reader.read(&mut buf)?;
@@ -68,6 +250,7 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
                 break;
             }
             out.write_all(&buf[..n])?;
+            hash.update(&buf[..n]);
             done += n as u64;
             if total > 0 && done * 100 / total >= next_report {
                 ui.status(format!("Downloading speech model… {}%", done * 100 / total));
@@ -76,21 +259,69 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
         }
         out.flush()?;
         drop(out);
-        std::fs::rename(&tmp, &path)?;
+        if let Some(want) = sha256 {
+            let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if got != want {
+                let _ = std::fs::remove_file(&tmp);
+                bail!("{url} isn't the expected file (SHA-256 {got})");
+            }
+        }
+        std::fs::rename(&tmp, to)?;
+        return Ok(());
     }
-    Ok(())
+    Err(last)
 }
 
 impl Stt {
+    /// Loads the speech model on Panoram's engine (the graphics card), or on candle when there's
+    /// no usable card or PANORAM_SPEECH=candle. Both give the same transcripts (checked with
+    /// `Panoram --speech-compare`); candle stays as the fallback until the engine has its own
+    /// processor path.
     pub fn load(dir: &Path) -> Result<Stt> {
+        match std::env::var("PANORAM_SPEECH").as_deref() {
+            Ok("candle") => return Stt::load_with(dir, Runner::Candle),
+            Ok("engine-cpu") => return Stt::load_with(dir, Runner::EngineCpu),
+            _ => {}
+        }
+        // The graphics card when it checks out and is faster; then the engine on the processor
+        // (the same results); candle last, until the engine's processor path has been in use.
+        match Stt::load_with(dir, Runner::Engine) {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                crate::logs::append("speech", &format!("speech on the graphics card unavailable, using the processor: {e:#}"));
+                Stt::load_with(dir, Runner::EngineCpu).or_else(|e| {
+                    crate::logs::append("speech", &format!("speech on the processor through the engine unavailable: {e:#}"));
+                    Stt::load_with(dir, Runner::Candle)
+                })
+            }
+        }
+    }
+
+    pub fn load_with(dir: &Path, runner: Runner) -> Result<Stt> {
         let device = Device::Cpu;
-        let config: Config = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json"))?)?;
+        let config_text = std::fs::read_to_string(dir.join("config.json"))?;
+        let config: Config = serde_json::from_str(&config_text)?;
         let tokenizer =
             Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!("tokenizer: {e}"))?;
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], m::DTYPE, &device)?
+        let weights = half_weights(dir)?;
+        let model: Box<dyn Backend> = match runner {
+            Runner::Candle => {
+                // candle widens the halves back to 32-bit as it loads them: the same numbers.
+                let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], m::DTYPE, &device)? };
+                Box::new(Candle { model: m::model::Whisper::load(&vb, config.clone())?, device, features: None })
+            }
+            Runner::Engine => {
+                let t = crate::neural::speech::Tensors::read(&weights)?;
+                let shape = crate::neural::speech::Shape::from_config(&config_text)?;
+                Box::new(Engine(crate::neural::speech::Speech::new(&t, shape)?))
+            }
+            Runner::EngineCpu => {
+                let t = crate::neural::speech::Tensors::read(&weights)?;
+                let shape = crate::neural::speech::Shape::from_config(&config_text)?;
+                let tanh = std::env::var("PANORAM_SPEECH_GELU").as_deref() != Ok("erf");
+                Box::new(EngineCpu(crate::neural::speech_cpu::SpeechCpu::new(&t, shape, tanh)?))
+            }
         };
-        let model = m::model::Whisper::load(&vb, config.clone())?;
         let tok = |s: &str| {
             tokenizer
                 .token_to_id(s)
@@ -121,22 +352,25 @@ impl Stt {
                 }
             })
             .collect();
-        let suppress = Tensor::new(suppress.as_slice(), &device)?;
         let filters = mel_filters(config.num_mel_bins, m::N_FFT, m::SAMPLE_RATE);
 
         let no_speech = m::NO_SPEECH_TOKENS.iter().find_map(|t| tokenizer.token_to_id(t));
         Ok(Stt {
             model,
+            runner,
+            config,
             tokenizer,
             filters,
             suppress,
-            device,
             sot,
             eot,
             no_timestamps,
             prompt,
             no_speech,
             last_no_speech: 0.0,
+            last_first_scores: vec![],
+            last_full: false,
+            last_cut: vec![],
         })
     }
 
@@ -156,74 +390,90 @@ impl Stt {
     /// and the audio is transcribed again on the full window, which is trusted: if it still hears
     /// the phrase twice, it was said twice.
     pub fn transcribe(&mut self, pcm: &[f32]) -> Result<String> {
-        let cfg = &self.model.config;
-        let n_mels = cfg.num_mel_bins;
-        let mel = audio::pcm_to_mel(cfg, pcm, &self.filters);
+        let n_mels = self.config.num_mel_bins;
+        let t0 = std::time::Instant::now();
+        let mel = if std::env::var_os("PANORAM_CANDLE_MEL").is_some() {
+            audio::pcm_to_mel(&self.config, pcm, &self.filters)
+        } else {
+            log_mel(pcm, &self.filters, n_mels)
+        };
+        if std::env::var_os("PANORAM_SPEECH_PROFILE").is_some() {
+            eprintln!("mel of {} samples: {:.2} ms", pcm.len(), t0.elapsed().as_secs_f64() * 1000.0);
+        }
         let frames = mel.len() / n_mels;
-        let mel = Tensor::from_vec(mel, (1, n_mels, frames), &self.device)?;
         let full = m::N_FRAMES.min(frames);
         let speech = pcm.len() / m::HOP_LENGTH;
-        let trimmed = ((speech + TAIL_FRAMES).div_ceil(2) * 2).clamp(MIN_FRAMES, m::N_FRAMES).min(frames);
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (tail, min) = (env("PANORAM_SPEECH_TAIL", TAIL_FRAMES), env("PANORAM_SPEECH_MIN", MIN_FRAMES));
+        let trimmed = ((speech + tail).div_ceil(2) * 2).clamp(min, m::N_FRAMES).min(frames);
         let force_full = std::env::var_os("PANORAM_FULL_WINDOW").is_some();
 
-        let tokens = match (trimmed < full && !force_full).then(|| self.decode(&mel.narrow(2, 0, trimmed)?, false)) {
+        self.last_full = false;
+        let tokens = match (trimmed < full && !force_full).then(|| self.decode(&mel, frames, trimmed, false)) {
             Some(Ok(Some(t))) => t,
             Some(Err(e)) => return Err(e),
             // Repeating itself on the trimmed window (or no trimmed attempt): full window.
-            _ => self.decode(&mel.narrow(2, 0, full)?, true)?.unwrap_or_default(),
+            r => {
+                self.last_full = r.is_some();
+                self.decode(&mel, frames, full, true)?.unwrap_or_default()
+            }
         };
         let text = self.tokenizer.decode(&tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }
 
-    /// Greedy decoding of one encoder window. Returns the text tokens, or None when `trusted` is
-    /// false and the text started repeating itself (the caller retries on the full window). On
-    /// a trusted window a runaway loop is cut back to its first copy, so it can never run on to
-    /// the token limit.
-    fn decode(&mut self, mel: &Tensor, trusted: bool) -> Result<Option<Vec<u32>>> {
-        let cfg = &self.model.config;
-        let features = self.model.encoder.forward(mel, true)?;
+    /// A handle to poke while someone is speaking: keeps the graphics card awake so the
+    /// transcription afterwards runs at full speed. None when speech runs on the processor.
+    pub fn awake(&mut self) -> Option<crate::neural::awake::Awake> {
+        self.model.awake()
+    }
+
+    /// Which network runs the model, and where.
+    pub fn describe(&self) -> String {
+        format!("{:?} on {}", self.runner, self.model.place())
+    }
+
+    /// The encoder's output for the last window transcribed (for comparisons).
+    pub fn features(&mut self) -> Result<Vec<f32>> {
+        self.model.features()
+    }
+
+    /// Greedy decoding of one encoder window (the first `window` of the mel's `stride` columns).
+    /// Returns the text tokens, or None when `trusted` is false and the text started repeating
+    /// itself (the caller retries on the full window). On a trusted window a runaway loop is cut
+    /// back to its first copy, so it can never run on to the token limit.
+    fn decode(&mut self, mel: &[f32], stride: usize, window: usize, trusted: bool) -> Result<Option<Vec<u32>>> {
+        self.model.encode(mel, stride, window)?;
         // A short "previous text" of typical commands nudges the decoder towards command words.
         let mut tokens: Vec<u32> = self.prompt.clone();
         let start = tokens.len() + 2;
         tokens.extend([self.sot, self.no_timestamps]);
-        let limit = MAX_TOKENS.min(cfg.max_target_positions.saturating_sub(4));
+        let limit = MAX_TOKENS.min(self.config.max_target_positions.saturating_sub(4));
         for i in 0..limit {
-            let input = Tensor::new(tokens.as_slice(), &self.device)?.unsqueeze(0)?;
-            let ys = self.model.decoder.forward(&input, &features, i == 0)?;
-            let (_, seq_len, _) = ys.dims3()?;
-            if i == 0 {
+            let next = if i == 0 {
+                let scores = self.model.step(&tokens, 0, 2)?;
                 // At the start-of-transcript position Whisper also predicts "no speech here".
                 self.last_no_speech = match self.no_speech {
-                    Some(ns) => {
-                        let at = self.model.decoder.final_linear(&ys.i((..1, start - 2..start - 1))?)?.i(0)?.i(0)?;
-                        let p = candle_nn::ops::softmax_last_dim(&at.to_dtype(candle_core::DType::F32)?)?;
-                        p.i(ns as usize)?.to_scalar::<f32>()?
-                    }
+                    Some(ns) => softmax_at(&scores[0], ns as usize),
                     None => 0.0,
                 };
-            }
-            let logits = self
-                .model
-                .decoder
-                .final_linear(&ys.i((..1, seq_len - 1..))?)?
-                .i(0)?
-                .i(0)?;
-            let logits = logits.broadcast_add(&self.suppress)?;
-            let v: Vec<f32> = logits.to_vec1()?;
-            let next = v
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .map(|(i, _)| i as u32)
-                .unwrap_or(self.eot);
+                self.last_first_scores = scores[1].clone();
+                best_token(&scores[1], &self.suppress)
+            } else {
+                self.model.next(&tokens, tokens.len() - 1, &self.suppress)?
+            };
             if next == self.eot {
                 break;
             }
             tokens.push(next);
             let text = &tokens[start..];
-            if !trusted && repeats(text, 2).is_some() {
-                return Ok(None);
+            if !trusted {
+                if let Some(n) = repeats(text, 2) {
+                    // What it had heard before repeating itself (for comparisons).
+                    let copies = if n <= 2 { 4 } else { 2 };
+                    self.last_cut = text[..text.len() - (copies - 1) * n].to_vec();
+                    return Ok(None);
+                }
             }
             if let Some(n) = repeats(text, 3) {
                 // A loop even on the full window: keep the first copy only.
@@ -234,6 +484,13 @@ impl Stt {
         }
         Ok(Some(tokens[start..].to_vec()))
     }
+}
+
+/// The probability softmax gives entry `i`.
+fn softmax_at(v: &[f32], i: usize) -> f32 {
+    let top = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let sum: f32 = v.iter().map(|x| (x - top).exp()).sum();
+    (v[i] - top).exp() / sum
 }
 
 /// If the text ends with a block of tokens repeated back to back `reps` times, the block's
@@ -249,9 +506,340 @@ fn repeats(t: &[u32], reps: usize) -> Option<usize> {
     })
 }
 
+/// Lower-case words without punctuation ("I'll" stays one word), with numbers in one form, as
+/// standard speech scoring does: "thirty percent", "30%" and "30 percent" all become "30 percent",
+/// "fifty dollars" and "$50" both "50 dollars". Writing a number as digits isn't a mistake.
+fn norm_words(s: &str) -> Vec<String> {
+    let s = s.to_lowercase().replace('%', " percent ");
+    let mut out: Vec<String> = vec![];
+    let mut dollars = false;
+    for w in s.split(|c: char| c.is_whitespace() || (c.is_ascii_punctuation() && !matches!(c, '\'' | '$'))) {
+        let w = w.trim_matches('\'');
+        if w.is_empty() {
+            continue;
+        }
+        let w = match w.strip_prefix('$') {
+            Some(rest) => {
+                dollars = true;
+                rest
+            }
+            None => w,
+        };
+        if w.is_empty() {
+            continue;
+        }
+        const ONES: [&str; 20] = [
+            "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+            "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+        ];
+        const TENS: [&str; 8] = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+        let number = if let Some(i) = ONES.iter().position(|x| *x == w) {
+            Some(i as u32)
+        } else {
+            TENS.iter().position(|x| *x == w).map(|i| (i as u32 + 2) * 10)
+        };
+        match number {
+            // "thirty five": add the ones onto the tens just written.
+            Some(n) if n < 10 => match out.last().and_then(|l| l.parse::<u32>().ok()) {
+                Some(t) if t >= 20 && t % 10 == 0 && t < 100 => *out.last_mut().unwrap() = (t + n).to_string(),
+                _ => out.push(n.to_string()),
+            },
+            Some(n) => out.push(n.to_string()),
+            None => out.push(w.to_string()),
+        }
+        if dollars && w.chars().all(|c| c.is_ascii_digit()) {
+            out.push("dollars".into());
+            dollars = false;
+        }
+    }
+    out
+}
+
+/// Word-level edit distance (substitutions, insertions and deletions).
+fn edit_distance(a: &[String], b: &[String]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, y) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(x != y)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// 16-bit mono WAV samples as numbers from -1 to 1 (the test clips are 16 kHz).
+/// 16 kHz mono 16-bit PCM.
+fn write_wav(path: &Path, pcm: &[f32]) -> Result<()> {
+    let data: Vec<u8> = pcm.iter().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
+    let mut b = Vec::with_capacity(44 + data.len());
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&16000u32.to_le_bytes());
+    b.extend_from_slice(&32000u32.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    b.extend_from_slice(&data);
+    std::fs::write(path, b)?;
+    Ok(())
+}
+
+fn read_wav(path: &Path) -> Result<Vec<f32>> {
+    let b = std::fs::read(path)?;
+    let mut at = 12;
+    while at + 8 <= b.len() {
+        let id = &b[at..at + 4];
+        let len = u32::from_le_bytes(b[at + 4..at + 8].try_into().unwrap()) as usize;
+        if id == b"data" {
+            let end = (at + 8 + len).min(b.len());
+            return Ok(b[at + 8..end].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect());
+        }
+        at += 8 + len + (len & 1);
+    }
+    bail!("{}: no audio", path.display())
+}
+
+/// Panoram --speech-compare <folder of .wav clips>: transcribes every clip (clean, with noise,
+/// and quiet) with candle and with Panoram's engine, and reports where they differ and how fast
+/// each is. The gate for moving speech onto the engine: identical transcripts.
+pub fn compare(clips: &str) -> Result<String> {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+    let dir = crate::config::models_dir().join("whisper-base.en");
+    let mut c = Stt::load_with(&dir, Runner::Candle)?;
+    let mut e = Stt::load_with(&dir, if std::env::var("PANORAM_SPEECH").as_deref() == Ok("engine-cpu") { Runner::EngineCpu } else { Runner::Engine })?;
+    let mut names: Vec<std::path::PathBuf> = std::fs::read_dir(clips)?
+        .filter_map(|d| d.ok().map(|d| d.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+        .collect();
+    names.sort();
+    let mut set: Vec<(String, Vec<f32>)> = vec![];
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut noise = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+    };
+    // PANORAM_SPEECH_PLAIN: the folder's clips as they are (one written by PANORAM_SPEECH_DUMP),
+    // for comparing with other programs on the same files.
+    let plain = std::env::var_os("PANORAM_SPEECH_PLAIN").is_some();
+    for p in names.iter().filter(|_| plain) {
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().replace('_', " ");
+        set.push((name, read_wav(p)?));
+    }
+    for p in names.iter().filter(|_| !plain) {
+        let pcm = read_wav(p)?;
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
+        let noisy: Vec<f32> = pcm.iter().map(|x| x + rms * 0.3 * noise()).collect();
+        let quiet: Vec<f32> = pcm.iter().map(|x| x * 0.08).collect();
+        set.push((format!("{name} clean"), pcm));
+        set.push((format!("{name} noisy"), noisy));
+        set.push((format!("{name} quiet"), quiet));
+    }
+    if !plain {
+        set.push(("silence".into(), vec![0.0; 32000]));
+        set.push(("noise".into(), (0..32000).map(|_| 0.02 * noise()).collect()));
+    }
+    // PANORAM_SPEECH_DUMP=<folder>: write the set as 16 kHz 16-bit WAVs (and phrases.txt) for
+    // other programs, then stop.
+    if let Some(to) = std::env::var_os("PANORAM_SPEECH_DUMP") {
+        let to = Path::new(&to);
+        std::fs::create_dir_all(to)?;
+        for (name, pcm) in &set {
+            write_wav(&to.join(format!("{}.wav", name.replace(' ', "_"))), pcm)?;
+        }
+        let _ = std::fs::copy(Path::new(clips).join("phrases.txt"), to.join("phrases.txt"));
+        return Ok(format!("wrote {} clips to {}", set.len(), to.display()));
+    }
+    // The sentences actually spoken (phrases.txt: clip name, tab, sentence), for word errors.
+    let truth: std::collections::HashMap<String, String> = std::fs::read_to_string(Path::new(clips).join("phrases.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(a, b)| (a.trim().to_string(), b.trim().to_string())))
+        .collect();
+    // PANORAM_SPEECH_SOLO=<ms>: time the engine alone, clips back to back, then again with <ms>
+    // of idle before each clip (speech in real use comes after quiet, and an idle card slows its
+    // clock). No candle in between.
+    if let Some(idle) = std::env::var("PANORAM_SPEECH_SOLO").ok().and_then(|v| v.parse::<u64>().ok()) {
+        e.transcribe(&set[0].1)?;
+        let awake = e.awake();
+        let mut out = String::new();
+        // PANORAM_SPEECH_WARM=<ms>: after the idle, warm the card for <ms> (as while someone
+        // speaks), poked every PANORAM_SPEECH_PULSE ms (30).
+        let warm = std::env::var("PANORAM_SPEECH_WARM").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let pulse = std::env::var("PANORAM_SPEECH_PULSE").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(30);
+        for (label, pause) in [("back to back", 0), ("after idle", idle)] {
+            let mut total = 0f64;
+            for (_, pcm) in &set {
+                if pause > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(pause));
+                    let t = Instant::now();
+                    let cpu_only = std::env::var_os("PANORAM_SPEECH_WARM_CPU").is_some();
+                    while t.elapsed().as_millis() < warm as u128 {
+                        if cpu_only {
+                            // Keep only the processor busy (no card work), to tell the two apart.
+                            std::hint::black_box((0..10_000u64).sum::<u64>());
+                            continue;
+                        }
+                        // Poked once a listening frame (30 ms), as the listener does.
+                        if let Some(a) = &awake {
+                            a.poke();
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(pulse));
+                    }
+                }
+                let t = Instant::now();
+                e.transcribe(pcm)?;
+                total += t.elapsed().as_secs_f64();
+            }
+            let _ = writeln!(out, "{label} ({pause} ms idle, then {} ms warm-up): {:.1} ms a clip", if pause > 0 { warm } else { 0 }, total * 1000.0 / set.len() as f64);
+        }
+        return Ok(out);
+    }
+    let (mut words, mut err_c, mut err_e) = (0usize, 0usize, 0usize);
+    // Warm both up once.
+    c.transcribe(&set[0].1)?;
+    e.transcribe(&set[0].1)?;
+    let mut out = format!("{} against {}\n", e.describe(), c.describe());
+    let (mut same, mut tc, mut te) = (0usize, 0f64, 0f64);
+    let (mut worst_ns, mut worst_scores, mut worst_feat) = (0f32, 0f32, 0f32);
+    for (name, pcm) in &set {
+        let t = Instant::now();
+        let a = c.transcribe(pcm)?;
+        tc += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        let b = e.transcribe(pcm)?;
+        te += t.elapsed().as_secs_f64();
+        if std::env::var_os("PANORAM_SPEECH_RETRIES").is_some() && e.last_full {
+            let cut = e.tokenizer.decode(&e.last_cut, true).unwrap_or_default();
+            let cut = cut.trim();
+            eprintln!("full-window retry: {}: {name}: full {b:?} / cut {cut:?}", if cut == b { "same" } else { "DIFFERENT" });
+        }
+        let ns = (c.no_speech_prob() - e.no_speech_prob()).abs();
+        worst_ns = worst_ns.max(ns);
+        let scale = c.last_first_scores.iter().fold(0f32, |m, x| m.max(x.abs())).max(1e-6);
+        let sd = crate::neural::max_diff(&c.last_first_scores, &e.last_first_scores) / scale;
+        worst_scores = worst_scores.max(sd);
+        let (fa, fb) = (c.features()?, e.features()?);
+        if fa.len() == fb.len() {
+            let fs = fa.iter().fold(0f32, |m, x| m.max(x.abs())).max(1e-6);
+            worst_feat = worst_feat.max(crate::neural::max_diff(&fa, &fb) / fs);
+        }
+        if let Some(t) = name.split(' ').next().and_then(|id| truth.get(id)) {
+            let r = norm_words(t);
+            words += r.len();
+            err_c += edit_distance(&r, &norm_words(&a));
+            let d = edit_distance(&r, &norm_words(&b));
+            err_e += d;
+            // PANORAM_SPEECH_ERRORS: list every clip the engine got wrong.
+            if d > 0 && std::env::var_os("PANORAM_SPEECH_ERRORS").is_some() {
+                eprintln!("{d} wrong: {name}: said {t:?}, heard {b:?}");
+            }
+        }
+        if a == b {
+            same += 1;
+        } else {
+            let _ = writeln!(out, "DIFFERENT {name}:\n  candle: {a:?}\n  engine: {b:?}");
+        }
+        if std::env::var_os("PANORAM_SPEECH_SHOW").is_some() {
+            let _ = writeln!(out, "{name}: {a:?} (no speech {:.3} / {:.3})", c.no_speech_prob(), e.no_speech_prob());
+        }
+    }
+    let n = set.len();
+    let _ = writeln!(out, "{same} of {n} transcripts identical");
+    let _ = writeln!(out, "largest differences: encoder output {worst_feat:.2e}, first scores {worst_scores:.2e} (of the largest score), no-speech probability {worst_ns:.2e}");
+    if words > 0 {
+        let _ = writeln!(
+            out,
+            "word errors against what was said: candle {err_c} ({:.2}%), engine {err_e} ({:.2}%) of {words} words",
+            err_c as f64 * 100.0 / words as f64,
+            err_e as f64 * 100.0 / words as f64
+        );
+    }
+    let _ = writeln!(out, "average time per clip: candle {:.1} ms, engine {:.1} ms", tc * 1000.0 / n as f64, te * 1000.0 / n as f64);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numbers_score_the_same_as_words_or_digits() {
+        let n = |x: &str| super::norm_words(x).join(" ");
+        assert_eq!(n("Turn the volume down to thirty percent."), n("Turn the volume down to 30%."));
+        assert_eq!(n("under fifty dollars"), n("under $50."));
+        assert_eq!(n("I'll be there at five."), "i'll be there at 5");
+        assert_eq!(n("thirty five apples"), "35 apples");
+        assert_ne!(n("Pause."), n("Pass."));
+    }
+
     use super::repeats;
+
+    /// A first start: the model comes from Projord's half-precision copy (only that file, 145 MB),
+    /// and transcribes a spoken clip like the full model. Network and graphics card:
+    /// `cargo test -- --ignored speech_first_start`; set PANORAM_TEST_CLIP to a 16 kHz WAV.
+    #[test]
+    #[ignore]
+    fn speech_first_start_from_half_copy() {
+        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+        let dir = std::env::temp_dir().join(format!("panoram-first-start-{}", std::process::id()));
+        super::ensure_model(&dir, &ui).unwrap();
+        assert!(dir.join(super::HALF_FILE).exists(), "half copy not downloaded");
+        assert!(!dir.join("model.safetensors").exists(), "the 32-bit file was downloaded too");
+        let size = std::fs::metadata(dir.join(super::HALF_FILE)).unwrap().len();
+        assert!(size < 150_000_000, "{size} bytes");
+        if let Ok(clip) = std::env::var("PANORAM_TEST_CLIP") {
+            let mut stt = super::Stt::load(&dir).unwrap();
+            let text = stt.transcribe(&super::read_wav(std::path::Path::new(&clip)).unwrap()).unwrap();
+            println!("{} heard: {text:?}", stt.describe());
+            assert!(text.to_lowercase().contains("chrome"), "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Downloads from the first source that answers, and refuses a file whose hash is wrong
+    /// (network: `cargo test -- --ignored speech_download`).
+    #[test]
+    #[ignore]
+    fn speech_download_falls_back_and_checks() {
+        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+        let dir = std::env::temp_dir().join(format!("panoram-speech-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("config.json");
+        let missing = "https://huggingface.co/projord/no-such-model-here/resolve/main";
+        super::download(&[missing, super::REPO], "config.json", &to, None, &ui).unwrap();
+        assert!(std::fs::read_to_string(&to).unwrap().contains("d_model"));
+        let bad = dir.join("bad.json");
+        assert!(super::download(&[super::REPO], "config.json", &bad, Some("00"), &ui).is_err());
+        assert!(!bad.exists() && !bad.with_extension("part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The spectrogram matches candle's bit for bit, on silence, short and long sounds, and
+    /// lengths on and off the frame grid.
+    #[test]
+    fn spectrogram_matches_candle_exactly() {
+        let filters = super::mel_filters(80, 400, 16000);
+        let cfg: super::Config = serde_json::from_str(
+            r#"{"num_mel_bins":80,"max_source_positions":1500,"d_model":512,"encoder_attention_heads":8,"encoder_layers":6,"vocab_size":51864,"max_target_positions":448,"decoder_attention_heads":8,"decoder_layers":6}"#,
+        )
+        .unwrap();
+        for (len, seed) in [(0usize, 1u64), (1, 2), (159, 3), (400, 4), (16000, 5), (25_761, 6), (241_000, 7)] {
+            let pcm: Vec<f32> = crate::neural::sample(len, seed, -0.5, 0.5).iter().enumerate().map(|(i, x)| x * (i as f32 * 0.001).sin()).collect();
+            let a = super::audio::pcm_to_mel(&cfg, &pcm, &filters);
+            let b = super::log_mel(&pcm, &filters, 80);
+            assert_eq!(a.len(), b.len(), "length for {len} samples");
+            let same = a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(same, "{len} samples: largest difference {}", crate::neural::max_diff(&a, &b));
+        }
+    }
 
     #[test]
     fn spots_repetition() {
@@ -267,6 +855,152 @@ mod tests {
         assert_eq!(repeats(&[7, 9, 9], 2), None);
         assert_eq!(repeats(&[9, 9, 9, 9], 2), Some(1));
     }
+}
+
+/// The cosines and sines one size of candle's Fourier transform uses, computed with the same
+/// expressions so every number matches.
+struct Trig {
+    /// For the radix-2 levels: (cos, -sin) of 2 pi k / n.
+    twiddle: Vec<(f32, f32)>,
+    /// For the odd-sized transform at the bottom: cos and sin of 2 pi k j / n, [k][j].
+    dft: Vec<(f32, f32)>,
+}
+
+/// Whisper's log-mel spectrogram, number for number what candle's `pcm_to_mel` gives (its
+/// arithmetic in the same order), but with the sines and cosines worked out once, the frames
+/// that are only padding filled with their known value, and the frames split across threads.
+pub fn log_mel(samples: &[f32], filters: &[f32], n_mel: usize) -> Vec<f32> {
+    use rayon::prelude::*;
+    const FFT: usize = 400;
+    const STEP: usize = 160;
+    let two_pi = std::f32::consts::PI + std::f32::consts::PI;
+    let hann: Vec<f32> = (0..FFT).map(|i| 0.5 * (1.0 - ((two_pi * i as f32) / FFT as f32).cos())).collect();
+    let pad = 100 * m::CHUNK_LENGTH / 2;
+    let n_len = samples.len() / STEP;
+    let n_len = if !n_len.is_multiple_of(pad) { (n_len / pad + 1) * pad } else { n_len };
+    let n_len = n_len + pad;
+    let n_freq = 1 + FFT / 2;
+
+    let mut trig: std::collections::HashMap<usize, Trig> = std::collections::HashMap::new();
+    let mut n = FFT;
+    while n % 2 == 0 {
+        let nt = n as f32;
+        let twiddle = (0..n / 2).map(|k| {
+            let theta = two_pi * k as f32 / nt;
+            (theta.cos(), -theta.sin())
+        });
+        trig.insert(n, Trig { twiddle: twiddle.collect(), dft: vec![] });
+        n /= 2;
+    }
+    let odd = n;
+    let nt = odd as f32;
+    let dft = (0..odd)
+        .flat_map(|k| (0..odd).map(move |j| (k, j)))
+        .map(|(k, j)| {
+            let angle = two_pi * k as f32 * j as f32 / nt;
+            (angle.cos(), angle.sin())
+        })
+        .collect();
+    trig.insert(odd, Trig { twiddle: vec![], dft });
+
+    // Each filter's span of non-zero weights, widened to candle's groups of four.
+    let spans: Vec<(usize, usize)> = (0..n_mel)
+        .map(|j| {
+            let row = &filters[j * n_freq..(j + 1) * n_freq];
+            let first = row.iter().position(|&w| w != 0.0).unwrap_or(n_freq);
+            let last = row.iter().rposition(|&w| w != 0.0).map_or(0, |l| l + 1);
+            (first, last)
+        })
+        .collect();
+    let silent = f32::max(0.0, 1e-10).log10();
+    let busy = samples.len().div_ceil(STEP).min(n_len);
+    let frames: Vec<Vec<f32>> = (0..busy)
+        .into_par_iter()
+        .map(|i| {
+            let offset = i * STEP;
+            let mut x = [0f32; FFT];
+            for j in 0..FFT.min(samples.len() - offset) {
+                x[j] = hann[j] * samples[offset + j];
+            }
+            let mut f = fft(&x, &trig);
+            for j in 0..FFT {
+                f[j] = f[2 * j] * f[2 * j] + f[2 * j + 1] * f[2 * j + 1];
+            }
+            for j in 1..FFT / 2 {
+                let v = f[FFT - j];
+                f[j] += v;
+            }
+            spans
+                .iter()
+                .enumerate()
+                .map(|(j, &(first, last))| {
+                    let w = &filters[j * n_freq..];
+                    let mut sum = 0f32;
+                    let mut k = first / 4 * 4;
+                    let unrolled = n_freq.saturating_sub(3);
+                    while k < unrolled && k < last {
+                        sum += f[k] * w[k] + f[k + 1] * w[k + 1] + f[k + 2] * w[k + 2] + f[k + 3] * w[k + 3];
+                        k += 4;
+                    }
+                    let mut k = k.max(unrolled);
+                    while k < n_freq {
+                        sum += f[k] * w[k];
+                        k += 1;
+                    }
+                    f32::max(sum, 1e-10).log10()
+                })
+                .collect()
+        })
+        .collect();
+    let mut mel = vec![silent; n_len * n_mel];
+    for (i, col) in frames.iter().enumerate() {
+        for (j, v) in col.iter().enumerate() {
+            mel[j * n_len + i] = *v;
+        }
+    }
+    let mmax = mel.iter().copied().max_by(|u, v| u.partial_cmp(v).unwrap_or(std::cmp::Ordering::Greater)).unwrap_or(0.0) - 8.0;
+    for v in mel.iter_mut() {
+        *v = f32::max(*v, mmax) / 4.0 + 1.0;
+    }
+    mel
+}
+
+/// candle's recursive Fourier transform (from whisper.cpp), with its sines and cosines looked up.
+/// Returns interleaved real and imaginary parts.
+fn fft(inp: &[f32], trig: &std::collections::HashMap<usize, Trig>) -> Vec<f32> {
+    let n = inp.len();
+    if n == 1 {
+        return vec![inp[0], 0.0];
+    }
+    let t = &trig[&n];
+    if n % 2 == 1 {
+        let mut out = Vec::with_capacity(2 * n);
+        for k in 0..n {
+            let (mut re, mut im) = (0f32, 0f32);
+            for (j, &x) in inp.iter().enumerate() {
+                let (c, s) = t.dft[k * n + j];
+                re += x * c;
+                im -= x * s;
+            }
+            out.push(re);
+            out.push(im);
+        }
+        return out;
+    }
+    let even: Vec<f32> = inp.iter().step_by(2).copied().collect();
+    let odd: Vec<f32> = inp.iter().skip(1).step_by(2).copied().collect();
+    let e = fft(&even, trig);
+    let o = fft(&odd, trig);
+    let mut out = vec![0f32; n * 2];
+    for k in 0..n / 2 {
+        let (re, im) = t.twiddle[k];
+        let (re_odd, im_odd) = (o[2 * k], o[2 * k + 1]);
+        out[2 * k] = e[2 * k] + re * re_odd - im * im_odd;
+        out[2 * k + 1] = e[2 * k + 1] + re * im_odd + im * re_odd;
+        out[2 * (k + n / 2)] = e[2 * k] - re * re_odd + im * im_odd;
+        out[2 * (k + n / 2) + 1] = e[2 * k + 1] - re * im_odd - im * re_odd;
+    }
+    out
 }
 
 /// Slaney-style mel filterbank, identical to `librosa.filters.mel(sr, n_fft, n_mels)` which

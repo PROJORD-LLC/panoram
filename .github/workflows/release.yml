@@ -37,6 +37,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Library and project paths in error messages, shortened (and without this machine's user
+      # folder): ~ for Cargo's home, r for the crates' sources, . for the project.
+      - name: Short paths
+        shell: bash
+        run: |
+          home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
+          if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
+          echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - shell: bash
@@ -51,6 +59,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
       - uses: Swatinem/rust-cache@v2
+      # Library and project paths in error messages, shortened (and without this machine's user
+      # folder): ~ for Cargo's home, r for the crates' sources, . for the project.
+      - name: Short paths
+        shell: bash
+        run: |
+          home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
+          if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
+          echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - name: Build (Apple silicon and Intel)
         env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
         run: |
@@ -172,6 +188,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Library and project paths in error messages, shortened (and without this machine's user
+      # folder): ~ for Cargo's home, r for the crates' sources, . for the project.
+      - name: Short paths
+        shell: bash
+        run: |
+          home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
+          if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
+          echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - name: System libraries
         run: |
           sudo apt-get update
