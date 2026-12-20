@@ -299,7 +299,8 @@ pub fn refusal(n: usize) -> &'static str {
 
 pub fn hint(n: usize) -> String {
     let say = ["I'm 18 or older", "I live outside them", "I agree"][n.min(2)];
-    format!("I need a clear answer to join. Say \u{201c}{say}\u{201d}, or \u{201c}cancel\u{201d}.")
+    // Ends on the answer, so it comes after Pano stops talking.
+    format!("I need a clear answer to join. To stop, say \u{201c}cancel\u{201d}. Otherwise, say \u{201c}{say}\u{201d}.")
 }
 
 pub const CANCELLED: &str = "Okay, you haven't joined the Training Program.";

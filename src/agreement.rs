@@ -94,7 +94,9 @@ pub fn notice_fingerprint() -> String {
 }
 
 /// What's said when the answer wasn't a clear "I agree".
-pub const UNCLEAR: &str = "I didn't catch a clear \u{201c}I agree\u{201d}, so nothing is accepted yet. Say \u{201c}I agree\u{201d} to accept, or \u{201c}read it again\u{201d} to hear the terms again.";
+/// Short, and ending on what to say, so the answer comes after Pano stops talking: words said
+/// over Pano's voice that match its own are taken for its echo.
+pub const UNCLEAR: &str = "Nothing is accepted yet. To hear it again, say \u{201c}read it again\u{201d}. To accept, say \u{201c}I agree\u{201d}.";
 
 fn normalize(heard: &str) -> String {
     let lower = heard.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -133,9 +135,16 @@ pub fn is_clear_agreement(heard: &str) -> bool {
 /// "Read it again", "what are the terms?": show and read the notice again.
 pub fn wants_notice_again(heard: &str) -> bool {
     let n = normalize(heard);
-    ["read it again", "say that again", "repeat", "what are the terms", "what did you say", "read the terms", "read them again", "again"]
-        .iter()
-        .any(|p| n == *p || n.starts_with(&format!("{p} ")))
+    const ASKS: &[&str] = &[
+        "read it again", "read it", "read that again", "read that", "read it to me again", "say that again",
+        "say it again", "repeat", "repeat that", "repeat it", "can you repeat that", "could you repeat that",
+        "what was that", "what was that again", "what did you say", "what did you just say", "come again",
+        "one more time", "again", "pardon", "sorry what", "what are the terms", "read the terms",
+        "read them again", "read the terms again", "go over it again", "start over", "from the start",
+    ];
+    let n = n.trim_start_matches("can you ").trim_start_matches("could you ").trim_start_matches("please ");
+    let n = n.trim_end_matches(" please");
+    ASKS.iter().any(|p| n == *p || n.starts_with(&format!("{p} ")))
 }
 
 /// [`Record::kind`] for joining the Training Program.
@@ -462,6 +471,10 @@ mod tests {
     fn asking_again() {
         assert!(wants_notice_again("Read it again."));
         assert!(wants_notice_again("Pano, what are the terms?"));
+        assert!(wants_notice_again("What was that again?"));
+        assert!(wants_notice_again("Read it."));
+        assert!(wants_notice_again("Can you say that again, please?"));
+        assert!(!wants_notice_again("Read my email"));
         assert!(!wants_notice_again("I agree."));
     }
 
