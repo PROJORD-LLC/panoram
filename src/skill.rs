@@ -558,6 +558,25 @@ fn move_value(edges: &[f32], bin: usize) -> f32 {
     }
 }
 
+/// The program in front, by its display name ("Terraria"), not counting Panoram or the desktop.
+/// Windows only; None elsewhere.
+pub fn front_program() -> Option<String> {
+    #[cfg(windows)]
+    {
+        let name = imp::front_program()?;
+        const NOT_APPS: &[&str] = &[
+            "windows explorer", "file explorer", "explorer", "program manager", "search", "start", "task switching",
+            "windows shell experience host", "shellexperiencehost", "searchhost", "startmenuexperiencehost", "task manager",
+            "lockapp", "panoram",
+        ];
+        (!NOT_APPS.contains(&name.trim().to_lowercase().as_str())).then_some(name)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// The program in front, its display name and whether Panoram has a learned skill for it.
 pub fn for_front() -> Option<(String, PathBuf)> {
     let name = imp::front_program()?;

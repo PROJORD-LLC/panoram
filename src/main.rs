@@ -60,6 +60,7 @@ mod userinput;
 mod voice;
 mod whisper;
 mod pronounce;
+mod profile;
 
 use config::{Config, Provider};
 use eframe::egui;

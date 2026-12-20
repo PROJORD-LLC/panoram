@@ -742,8 +742,9 @@ impl Hands {
             }
             Action::Type(text) => {
                 // Small chunks: between them Panoram waits out your own typing and makes sure
-                // its window is still the one in front.
-                let chars: Vec<char> = text.chars().collect();
+                // its window is still the one in front. Where the AI wrote {name}, the user's
+                // name is typed (profile.rs); the AI itself never sees it.
+                let chars: Vec<char> = crate::profile::fill(text).chars().collect();
                 let mut yours = None;
                 for chunk in chars.chunks(16) {
                     self.wait_for_your_typing();

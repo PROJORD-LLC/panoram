@@ -318,6 +318,8 @@ impl Captions {
     }
 
     fn put_full(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool) {
+        // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
+        let text = crate::profile::fill(&text);
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
             l.text = text;
