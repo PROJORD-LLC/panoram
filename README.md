@@ -4,7 +4,7 @@ Panoram is a free app that lets you use your computer by talking to it. Say what
 Panoram does the clicking, typing and scrolling for you, and answers questions about what's on your
 screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
 
-![Panoram's blue bubble and its "Thinking…" caption at the top of a Windows desktop with File Explorer and Excel open](assets/screenshot-thinking.webp)
+![Panoram's blue bubble and its "Thinking…" caption at the top of a desktop with a folder of files and a spreadsheet open](assets/screenshot-thinking.webp)
 
 ## Get started
 
