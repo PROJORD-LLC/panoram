@@ -181,6 +181,8 @@ impl Drop for Engine {
 /// more said. Asking to hear it again repeats the terms (without the hello).
 fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
+    // Not over the start's intro sound.
+    crate::overlay::wait_for_intro();
     let echo = Arc::new(voice::Echo::default());
     let speak = voice::spawn(running.clone(), echo.clone());
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
@@ -843,6 +845,19 @@ fn controller(
         // Just after agreeing to the terms: a friendly hand-off, said aloud like the notice was.
         ui.message(g.clone());
         let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+    } else if crate::greet::take_on_open() {
+        // Panoram just opened: a hello, new each time, once the intro has settled.
+        let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
+        let _ = std::thread::Builder::new().name("greet".into()).spawn(move || {
+            crate::overlay::wait_for_intro();
+            match crate::greet::line(&settings) {
+                Some(g) => {
+                    ui.message(g.clone());
+                    let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+                }
+                None => ui.log("No hello this time: the AI didn't give a usable line."),
+            }
+        });
     }
     // A name taken from the Projord account follows a change made there: checked now and every
     // few minutes while Pano is on.

@@ -7,6 +7,7 @@ mod agreement;
 mod agent;
 mod backdrop;
 mod brain;
+mod chime;
 mod chat;
 mod claude_code;
 mod config;
@@ -21,6 +22,7 @@ mod data;
 mod desktop;
 mod ears;
 mod engine;
+mod greet;
 mod neural;
 mod eyes;
 mod guard;
@@ -517,6 +519,19 @@ impl App {
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
+        // Panoram opens with a sound and the bar big in the middle of the screen: the intro the
+        // first time (held until it ends), the start chime after (straight to its spot, then a
+        // hello).
+        if cfg.intro_played {
+            chime::play(chime::Sound::Start);
+            overlay::intro(0.0);
+            greet::set_on_open();
+        } else {
+            let length = chime::play(chime::Sound::Intro);
+            overlay::intro(length.as_secs_f32());
+            cfg.intro_played = true;
+            cfg.save();
+        }
         // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
         let agreeing = (!agreed || !cfg.connected())
             .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), cfg.connected()));
@@ -1676,6 +1691,8 @@ impl eframe::App for App {
         }
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
+        // Closing normally ends on the quit chime (skipped if it can't play).
+        chime::play_and_wait(chime::Sound::Quit);
     }
 }
 
