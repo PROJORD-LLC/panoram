@@ -12,7 +12,7 @@
     // Raise with config::TERMS_VERSION in the same release.
     "TERMS_VERSION": "3",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "e01d6ab0f112a1cc3e19c679897ad3c0872a03c089ff7d3b748d87cd4f0e38d7",
+    "NOTICES": "883e6be199ad4073c2a1f1caafcbd40ed73a2ab19b75fd4b847133aafc6fa48e",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "2",
     // cargo test hears_the_training -- --nocapture prints it.

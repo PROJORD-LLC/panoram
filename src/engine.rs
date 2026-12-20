@@ -124,6 +124,15 @@ impl Engine {
             current_cancel: Arc::new(Mutex::new(None)),
             off_reason: Arc::new(Mutex::new(String::new())),
         };
+        // Escape turns Panoram off here too, as everywhere.
+        {
+            let (running, ui) = (running.clone(), ui.clone());
+            crate::hotkey::watch_escape(running.clone(), move || {
+                running.store(false, Ordering::Relaxed);
+                ui.log("Escape pressed: turned off.");
+                ui.status("Off (Escape pressed)");
+            });
+        }
         std::thread::Builder::new()
             .name("agreement".into())
             .spawn(move || {
@@ -166,7 +175,8 @@ impl Drop for Engine {
 }
 
 /// Shows and reads the terms notice, waits for a clear "I agree", sends the record to Projord
-/// and keeps trying until Projord confirms. Anything else said only gets the notice again.
+/// and keeps trying until Projord confirms. A clear "I don't agree" closes Panoram, with nothing
+/// more said. Asking to hear it again repeats the terms (without the hello).
 fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
     let echo = Arc::new(voice::Echo::default());
@@ -179,8 +189,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     // One line at a time, each up while Pano says it (or for its reading time if nothing is
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
     // answer only counts once the whole notice has been given.
-    let show_notice = || {
-        for step in agreement::steps() {
+    let show_notice = |steps: Vec<String>| {
+        for step in steps {
             if !running.load(Ordering::Relaxed) {
                 return;
             }
@@ -209,9 +219,19 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         while rx.try_recv().is_ok() {}
     };
     ui.log("Waiting for agreement to the terms, by voice.");
+    // A quiet "what was that?" can sound like noise to Whisper: here it may still repeat the terms.
+    struct Doubtful;
+    impl Drop for Doubtful {
+        fn drop(&mut self) {
+            ears::take_doubtful(false);
+        }
+    }
+    ears::take_doubtful(true);
+    let _doubtful = Doubtful;
 
     // Already agreed, with no AI service yet: straight to connecting one.
     if agreement::accepted() {
+        ears::take_doubtful(false);
         connect_by_voice(ui, &rx, &say, running, None);
         running.store(false, Ordering::Relaxed);
         return;
@@ -219,7 +239,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     // An agreement already given, not yet confirmed (offline last time): send it again.
     let mut pending = agreement::load_pending();
     if pending.is_none() {
-        show_notice();
+        show_notice(agreement::steps());
     }
     let mut attempt = 0u32;
     let mut next_try = Instant::now();
@@ -242,6 +262,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                         // say what's next instead.
                         std::thread::sleep(Duration::from_millis(3500));
                         if !connected {
+                            ears::take_doubtful(false);
                             while rx.try_recv().is_ok() {}
                             connect_by_voice(ui, &rx, &say, running, None);
                         }
@@ -275,6 +296,28 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         // Said over Pano's own voice: it may be Pano saying "I agree" in the notice. Never counts.
         if heard.over_pano {
             ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
+            ui.clear_caption();
+            continue;
+        }
+        if pending.is_some() {
+            // Already agreed; waiting for Projord. Only turning off is still heard.
+            if !heard.doubtful && router::is_turn_off(&heard.text) {
+                running.store(false, Ordering::Relaxed);
+                ui.status("Off");
+                break;
+            }
+            ui.clear_caption();
+            continue;
+        }
+        // Whisper wasn't sure this was words: it can only ask for the terms again.
+        if heard.doubtful {
+            if agreement::wants_notice_again(&heard.text) {
+                ui.user(heard.text.clone());
+                show_notice(agreement::terms_steps());
+            } else {
+                ui.log(format!("Ignored a sound that may not have been speech (it came out as \"{}\")", heard.text));
+                ui.clear_caption();
+            }
             continue;
         }
         if router::is_turn_off(&heard.text) {
@@ -282,9 +325,12 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             ui.status("Off");
             break;
         }
-        if pending.is_some() {
-            // Already agreed; waiting for Projord. Nothing else to do.
-            continue;
+        // "I don't agree": Panoram closes, with nothing more said.
+        if agreement::is_clear_decline(&heard.text) {
+            ui.log(format!("Heard a clear no to the terms: \"{}\". Closing Panoram.", heard.text));
+            running.store(false, Ordering::Relaxed);
+            crate::tray::quit();
+            break;
         }
         ui.user(heard.text.clone());
         if agreement::is_clear_agreement(&heard.text) {
@@ -297,7 +343,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             attempt = 0;
             next_try = Instant::now();
         } else if agreement::wants_notice_again(&heard.text) {
-            show_notice();
+            show_notice(agreement::terms_steps());
         } else {
             ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
             say(agreement::UNCLEAR);
@@ -359,6 +405,7 @@ fn join_by_voice(
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             if heard.over_pano {
+                ui.clear_caption();
                 continue;
             }
             if router::is_turn_off(&heard.text) {
@@ -515,6 +562,7 @@ fn connect_by_voice(
             Err(RecvTimeoutError::Disconnected) => return false,
         };
         if heard.over_pano {
+            ui.clear_caption();
             continue;
         }
         if router::is_turn_off(&heard.text) {
@@ -569,7 +617,10 @@ fn connect_by_voice(
                     None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
                 },
                 Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
-                _ => {}
+                // Anything else: no AI is connected to answer it, so say what's needed next
+                // (and the bar doesn't stay on "Thinking").
+                Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
+                Wait::LocalProgram => ask(connect::WAITING_LOCAL, Tone::Normal),
             },
         }
         if let Some(c) = done {

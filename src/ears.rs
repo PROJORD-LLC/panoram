@@ -23,6 +23,17 @@ const TALKING_FRAMES: usize = 4;
 /// Above this "no speech" likelihood from Whisper, a transcript is a sound, not words. Real
 /// speech rates about 0.00 to 0.01; taps on the mic rated 0.70 to 0.93 in testing.
 const NO_SPEECH_MAX: f32 = 0.5;
+/// Up to this, a sound may still be quiet or short words: a real "What was that?" rated 0.62.
+/// Such sounds are passed on only while [`take_doubtful`] is on, marked [`Heard::doubtful`].
+const DOUBTFUL_MAX: f32 = 0.85;
+
+/// Whether sounds Whisper isn't sure are words are passed on (marked doubtful) rather than dropped.
+static TAKE_DOUBTFUL: AtomicBool = AtomicBool::new(false);
+
+/// Turned on only while the terms are being asked, where a doubtful sound can at most repeat them.
+pub fn take_doubtful(on: bool) {
+    TAKE_DOUBTFUL.store(on, Ordering::Relaxed);
+}
 /// ~360 ms of silence closes an utterance. Pauses mid-request are fine: a piece that sounds
 /// unfinished is held and joined with what follows, and the router joins leftover fragments.
 const END_SILENCE_FRAMES: usize = 12;
@@ -43,6 +54,9 @@ pub struct Heard {
     pub audio: Vec<f32>,
     /// It started while Panoram was speaking (or just after), so Panoram's own voice may be in it.
     pub over_pano: bool,
+    /// Whisper wasn't sure it was words at all (see [`take_doubtful`]). Never an answer that
+    /// changes anything.
+    pub doubtful: bool,
 }
 
 pub fn spawn(
@@ -160,8 +174,11 @@ fn run(
         ));
         // A tap on the mic or a thud comes out as words too, often the start of Whisper's
         // prompt ("Open Chrome."), but Whisper itself rates it as most likely not speech.
+        let doubtful = no_speech >= NO_SPEECH_MAX
+            && no_speech < DOUBTFUL_MAX
+            && TAKE_DOUBTFUL.load(Ordering::Relaxed);
         if let Ok(raw) = &heard {
-            if no_speech >= NO_SPEECH_MAX && !raw.trim().is_empty() {
+            if no_speech >= NO_SPEECH_MAX && !doubtful && !raw.trim().is_empty() {
                 ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\")", raw.trim()));
                 return true;
             }
@@ -194,7 +211,7 @@ fn run(
                     false
                 } else {
                     let over_pano = echo.overlapped(started);
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano });
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, doubtful });
                     true
                 }
             }

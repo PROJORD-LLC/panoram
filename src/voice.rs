@@ -164,9 +164,24 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 echo.record(&text);
                 echo.hush.store(false, Ordering::Relaxed);
                 echo.speaking.store(true, Ordering::Relaxed);
+                // Whether this engine can say when it's speaking (Windows and macOS can).
+                let can_tell = engine.supported_features().is_speaking;
                 if engine.speak(text, true).is_ok() {
-                    std::thread::sleep(Duration::from_millis(250));
                     let start = Instant::now();
+                    // A long line takes a moment to prepare before it's heard: wait for it to
+                    // start, or the line would count as finished before a word was said, and the
+                    // bar would move on while it's still being read.
+                    if can_tell {
+                        while !engine.is_speaking().unwrap_or(false)
+                            && start.elapsed() < Duration::from_secs(5)
+                            && running.load(Ordering::Relaxed)
+                            && !echo.hush.load(Ordering::Relaxed)
+                        {
+                            std::thread::sleep(Duration::from_millis(30));
+                        }
+                    } else {
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
                     while engine.is_speaking().unwrap_or(false)
                         && start.elapsed() < longest
                         && running.load(Ordering::Relaxed)
