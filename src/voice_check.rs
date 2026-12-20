@@ -21,12 +21,13 @@ fn expected(phrase: &str) -> Option<(&'static str, &'static str)> {
         "change-my-last-name-to-lee" => ("any time", "Set(Lee, Last)"),
         "could-you-start-calling-me-sam" => ("any time", "Set(Sam, First)"),
         "whats-my-name" => ("any time", "What"),
-        "this-computer" => ("AI setup", "Local"),
-        "my-own-key" => ("AI setup", "OwnKey"),
-        "openai" => ("AI setup", "Service(OpenAI)"),
+        "this-computer" => ("AI setup", "local"),
+        "my-own-key" => ("AI setup", "own_key"),
+        "openai" => ("AI setup", "openai"),
         "actually-i-want-a-different-one" => ("AI setup", "other"),
         // At the key step, "done" means the key is copied.
-        "ive-copied-my-key" | "done" => ("AI setup", "copied"),
+        "ive-copied-my-key" => ("AI setup", "copied"),
+        "done" => ("AI setup", "done"),
         "nevermind" => ("AI setup", "cancel"),
         "nah-not-now" | "sure" => ("training", if phrase == "sure" { "Unclear" } else { "No" }),
         "stop-learning-from-me" => ("any time", "training leave"),
@@ -60,27 +61,20 @@ fn outcome(step: &str, text: &str) -> String {
                 profile::heard_name(text).unwrap_or_else(|| "no name".into())
             }
         }
-        "name check" => match profile::confirm(text, "Jordan") {
-            profile::Confirm::Instead(n) => format!("Instead({n})"),
-            c => format!("{c:?}"),
+        "name check" => match profile::understood(text, "Jordan") {
+            Some(profile::Confirm::Instead(n)) => format!("Instead({n})"),
+            Some(c) => format!("{c:?}"),
+            None => "skip".into(),
         },
-        "AI setup" => {
-            if connect::is_cancel(text) {
-                "cancel".into()
-            } else if connect::wants_other(text) {
-                "other".into()
-            } else if connect::says_copied(text) {
-                "copied".into()
-            } else if connect::says_done(text) {
-                "done".into()
-            } else {
-                match connect::choice(text) {
-                    Some(c) => format!("{c:?}"),
-                    None => "unclear".into(),
-                }
-            }
-        }
-        "training" => format!("{:?}", training_voice::answer(text)),
+        "AI setup" => connect::meant(text).unwrap_or("unclear").into(),
+        "training" => match training_voice::answer(text) {
+            training_voice::Answer::Unclear => match crate::understand::meant(crate::understand::Step::Training, text, None) {
+                Some("decline") => "No".into(),
+                Some(l) => l.into(),
+                None => "Unclear".into(),
+            },
+            a => format!("{a:?}"),
+        },
         "any time" => {
             if router::is_turn_off(text) {
                 "turn off".into()

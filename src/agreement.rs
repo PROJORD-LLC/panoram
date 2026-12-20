@@ -101,6 +101,9 @@ pub fn notice_fingerprint() -> String {
     hex(&Sha256::digest(notice().as_bytes()))
 }
 
+/// Said to a question about the terms before agreeing: no AI is connected yet to answer it.
+pub const ABOUT_TERMS: &str = "Good question. The Terms of Use and Privacy Policy are linked right here, and they explain it in full. When you're ready, say \u{201c}I agree\u{201d}, or \u{201c}I don't agree\u{201d} to close Panoram.";
+
 /// What's said when the answer wasn't a clear "I agree".
 /// Short, and ending on what to say, so the answer comes after Pano stops talking: words said
 /// over Pano's voice that match its own are taken for its echo.
