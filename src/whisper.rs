@@ -10,7 +10,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use tokenizers::Tokenizer;
 
-const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
+/// The speech model's home; about.rs names the model from it.
+pub const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
 /// The same model at half precision (Apache 2.0, like the original; every value checked equal).
 const HALF_REPO: &str = "https://huggingface.co/projord/whisper-base.en-f16/resolve/main";
 /// The half-precision file's SHA-256, so only that exact file is used.
@@ -325,7 +326,7 @@ impl Stt {
         }
         // The graphics card when it checks out and is faster; then the engine on the processor
         // (the same results); candle last, until the engine's processor path has been in use.
-        match Stt::load_with(dir, Runner::Engine) {
+        let loaded = match Stt::load_with(dir, Runner::Engine) {
             Ok(s) => Ok(s),
             Err(e) => {
                 crate::logs::append("speech", &format!("speech on the graphics card unavailable, using the processor: {e:#}"));
@@ -334,7 +335,15 @@ impl Stt {
                     Stt::load_with(dir, Runner::Candle)
                 })
             }
+        };
+        // Where speech runs, for Pano's facts about itself (about.rs).
+        if let Ok(s) = &loaded {
+            crate::about::set_speech(match s.runner {
+                Runner::Engine => format!("the graphics card ({})", s.model.place()),
+                _ => "the processor".to_string(),
+            });
         }
+        loaded
     }
 
     pub fn load_with(dir: &Path, runner: Runner) -> Result<Stt> {

@@ -247,6 +247,14 @@ fn play_schema() -> Value {
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
 
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
+/// Every tool the action model has, by name with its description, the same for every service.
+/// about.rs builds Pano's "what I can do" from this list, so it can't fall behind the tools.
+pub fn tool_list() -> Vec<(&'static str, String)> {
+    std::iter::once(("computer", COMPUTER_DESC.to_string()))
+        .chain(extra_tools().into_iter().map(|(n, d, _)| (n, d)))
+        .collect()
+}
+
 fn extra_tools() -> Vec<(&'static str, String, Value)> {
     let mut tools: Vec<(&'static str, String, Value)> = vec![
         ("remember", REMEMBER_DESC.into(), remember_schema()),
