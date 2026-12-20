@@ -131,6 +131,8 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
         "os": std::env::consts::OS,
         "body": body,
     });
+    // Device details (part C): the `device` column once it exists. SPINE: part C adds it.
+    let _device = crate::device::json();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))

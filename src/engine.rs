@@ -1282,6 +1282,14 @@ fn controller(
         if text != raw {
             ui.log(format!("Heard the same words repeated; treating them as one: \"{text}\""));
         }
+        // About Panoram itself ("what version are you?"): answered here, with no network call.
+        if let Some(answer) = crate::about::instant(&text) {
+            telemetry::utterance(&raw, "about", None);
+            ui.message(answer.clone());
+            push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
+            let _ = speak.send(answer);
+            continue;
+        }
         ui.status("Thinking…");
 
         let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
@@ -1373,6 +1381,24 @@ fn controller(
                 ui.message(reply.clone());
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
                 let _ = speak.send(reply);
+            }
+            Intent::Question(q) => {
+                // Answered in the background like a chat reply: a running task carries on.
+                telemetry::utterance(&raw, "question", None);
+                fragments.clear();
+                settle(&ui, &current);
+                push_transcript(&mut transcript, text.clone());
+                let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
+                let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
+                    let _busy = ui.busy();
+                    match crate::ask::answer(&settings, &q) {
+                        Ok(a) => {
+                            ui.message(a.clone());
+                            let _ = speak.send(a);
+                        }
+                        Err(e) => ui.error(format!("Couldn't answer that: {e:#}")),
+                    }
+                });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
