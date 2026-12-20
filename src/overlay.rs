@@ -973,7 +973,8 @@ impl Bar {
 
     /// Seconds until something shown is due to be taken down (to wake for it while at rest).
     pub fn next_deadline(&self) -> Option<f32> {
-        self.content.as_ref().map(|c| (c.until - self.t).max(0.0))
+        // A notice waiting for an answer has no deadline (its `until` is infinite).
+        self.content.as_ref().map(|c| (c.until - self.t).max(0.0)).filter(|s| s.is_finite())
     }
 
     /// The window's rectangle on screen (left, top, width, height in pixels): the bar, its
@@ -1587,7 +1588,10 @@ mod imp {
             let wait = if animating {
                 FRAME.saturating_sub(now.elapsed())
             } else if on_screen {
-                let due = bar.next_deadline().map_or(REST_POLL, |s| Duration::from_secs_f32(s).min(REST_POLL));
+                let due = bar
+                    .next_deadline()
+                    .and_then(|s| Duration::try_from_secs_f32(s).ok())
+                    .map_or(REST_POLL, |d| d.min(REST_POLL));
                 due.max(Duration::from_millis(1))
             } else {
                 let next = raise_at.iter().chain(check_at.iter()).min().map(|t| t.saturating_duration_since(now));
@@ -1869,6 +1873,8 @@ mod tests {
         save(&bar, "terms-notice");
         let c = bar.content.as_ref().expect("the notice shows");
         assert!(c.pinned && c.until.is_infinite());
+        // At rest it has no deadline to wake for (an infinite one crashed the bar's thread).
+        assert_eq!(bar.next_deadline(), None);
         // The bullets' wrapped rows line up after the bullet, so every row isn't flush left.
         assert!(c.block.h as f32 >= LINE * 7.0, "the notice keeps its lines and bullets");
         // Both links are marked: four words, "Terms of Use" and "Privacy Policy", twice each.
