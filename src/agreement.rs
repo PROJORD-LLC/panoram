@@ -138,9 +138,16 @@ pub fn wants_notice_again(heard: &str) -> bool {
         .any(|p| n == *p || n.starts_with(&format!("{p} ")))
 }
 
+/// [`Record::kind`] for joining the Training Program.
+pub const TRAINING: &str = "training";
+
 /// What's sent to Projord.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
+    /// Empty for Panoram's terms; "training" for joining the Training Program (its own terms,
+    /// age and country answers).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     pub record_id: String,
     pub install_id: String,
     /// The Projord account's ID, if signed in (not its email).
@@ -168,6 +175,7 @@ impl Record {
     pub fn new(install_id: &str, transcript: &str, pcm16k: &[f32]) -> Record {
         let wav = wav_16k(pcm16k);
         Record {
+            kind: String::new(),
             record_id: uuid::Uuid::new_v4().to_string(),
             install_id: install_id.to_string(),
             account_id: crate::account::signed_in().map(|u| u.id),
@@ -190,6 +198,9 @@ impl Record {
 /// Projord's signed answer.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Receipt {
+    /// As in [`Record::kind`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     pub record_id: String,
     pub install_id: String,
     pub terms_version: u32,
@@ -202,16 +213,34 @@ pub struct Receipt {
 
 impl Receipt {
     /// What Projord signs.
+    /// What Projord signs. Each kind has its own label, so one can't pass for the other.
     pub fn signed_text(&self) -> String {
+        let label = if self.kind == TRAINING { "panoram-training-v1" } else { "panoram-agreement-v1" };
         format!(
-            "panoram-agreement-v1|{}|{}|{}|{}|{}|{}",
+            "{label}|{}|{}|{}|{}|{}|{}",
             self.record_id, self.install_id, self.terms_version, self.notice_version, self.audio_sha256, self.confirmed_at_ms
         )
     }
 
     /// Whether Projord signed it, for this installation and the current terms.
     pub fn valid_for(&self, install_id: &str) -> bool {
-        self.install_id == install_id && self.terms_version >= config::TERMS_VERSION && verify(&self.signed_text(), &self.signature, RECEIPT_KEY)
+        self.kind.is_empty()
+            && self.install_id == install_id
+            && self.terms_version >= config::TERMS_VERSION
+            && verify(&self.signed_text(), &self.signature, RECEIPT_KEY)
+    }
+
+    /// Whether Projord signed it as joining the Training Program under its current terms.
+    pub fn valid_for_training(&self, install_id: &str) -> bool {
+        self.kind == TRAINING
+            && self.install_id == install_id
+            && self.terms_version >= crate::tester::TERMS_VERSION
+            && verify(&self.signed_text(), &self.signature, RECEIPT_KEY)
+    }
+
+    fn valid_as(&self, rec: &Record) -> bool {
+        self.kind == rec.kind
+            && if rec.kind == TRAINING { self.valid_for_training(&rec.install_id) } else { self.valid_for(&rec.install_id) }
     }
 }
 
@@ -250,7 +279,7 @@ pub fn submit(rec: &Record) -> Outcome {
     let body: serde_json::Value = res.into_body().read_json().unwrap_or_default();
     match status {
         200 => match serde_json::from_value::<Receipt>(body["receipt"].clone()) {
-            Ok(r) if r.record_id == rec.record_id && r.audio_sha256 == rec.audio_sha256 && r.valid_for(&rec.install_id) => Outcome::Confirmed(r),
+            Ok(r) if r.record_id == rec.record_id && r.audio_sha256 == rec.audio_sha256 && r.valid_as(rec) => Outcome::Confirmed(r),
             _ => Outcome::Rejected,
         },
         409 if body["error"] == "outdated" => Outcome::Outdated,
@@ -491,6 +520,7 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD;
         let key = b64.encode(pair.public_key().as_ref());
         let mut r = Receipt {
+            kind: String::new(),
             record_id: "r".into(),
             install_id: "i".into(),
             terms_version: config::TERMS_VERSION,
@@ -507,5 +537,10 @@ mod tests {
         // Not Projord's key: the real check refuses a receipt signed by anyone else.
         r.install_id = "i".into();
         assert!(!r.valid_for("i"));
+        // A receipt for the terms can't pass as one for joining the Training Program: each kind
+        // is signed under its own label.
+        r.signature = b64.encode(pair.sign(r.signed_text().as_bytes()).as_ref());
+        r.kind = TRAINING.into();
+        assert!(!verify(&r.signed_text(), &r.signature, &key));
     }
 }

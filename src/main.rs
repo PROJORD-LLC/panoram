@@ -15,6 +15,7 @@ mod settings;
 mod history;
 mod tray;
 mod care;
+mod training_voice;
 mod data;
 mod desktop;
 mod ears;
@@ -611,7 +612,7 @@ impl App {
                     *m = Some((true, "Joining\u{2026}".into()));
                 }
                 std::thread::spawn(move || {
-                    let r = tester::join(adult, region);
+                    let r = tester::join(adult, region, None);
                     if let Ok(mut m) = out.lock() {
                         *m = r.err().map(|e| (false, format!("{e:#}")));
                     }

@@ -33,6 +33,23 @@ const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
 const TERMS_VERSION = 2;
+// The agreement service's public key (RECEIPT_KEY in Panoram's agreement.rs): joining by voice
+// comes with its signed receipt, checked here.
+const RECEIPT_KEY = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
+
+/** Whether `r` is the agreement service's receipt for joining under the current terms. */
+async function joiningReceiptOk(r) {
+  if (!r || typeof r !== "object" || r.kind !== "training" || r.terms_version !== TERMS_VERSION) return false;
+  const text = `panoram-training-v1|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+  try {
+    const raw = Uint8Array.from(atob(RECEIPT_KEY), (c) => c.charCodeAt(0));
+    const sig = Uint8Array.from(atob(String(r.signature || "")), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, enc.encode(text));
+  } catch {
+    return false;
+  }
+}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -176,12 +193,18 @@ export default {
       if (body.region_ok !== true || BLOCKED.has(where))
         return fail(451, "Testing isn't offered in the EU, UK or Switzerland, or when your location can't be told (Tor).");
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
+      // Joined by voice: the receipt must check out. (Older copies join from the window without
+      // one; once they're gone, require it.)
+      const agreed = body.agreement != null;
+      if (agreed && !(await joiningReceiptOk(body.agreement)))
+        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const id = crypto.randomUUID();
       const record = {
         joined: new Date().toISOString(),
         country: where,
         terms: TERMS_VERSION,
         app_version: String(body.app_version || "").slice(0, 32),
+        ...(agreed ? { agreement: { record_id: body.agreement.record_id, install_id: body.agreement.install_id } } : {}),
       };
       await env.BUCKET.put(`testers/${id}.json`, JSON.stringify(record), {
         httpMetadata: { contentType: "application/json" },

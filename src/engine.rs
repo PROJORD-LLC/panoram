@@ -305,6 +305,155 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     }
 }
 
+/// Shows one step of a notice and waits while Pano says it (or for its reading time).
+fn read_step(ui: &UiHandle, echo: &voice::Echo, say: &dyn Fn(&str), running: &AtomicBool, step: &str, links: crate::ui_state::Links) {
+    ui.notice(step.to_string(), Tone::Normal, links);
+    say(step);
+    let words = step.split_whitespace().count() as u64;
+    let started = Instant::now();
+    let read = Duration::from_millis(1200 + words * 260);
+    while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_millis(1500) && !echo.speaking() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    while running.load(Ordering::Relaxed) && echo.speaking() && started.elapsed() < read * 3 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    while running.load(Ordering::Relaxed) && started.elapsed() < read.min(Duration::from_millis(1500 + words * 120)) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(250));
+}
+
+/// Joining the Training Program by voice (training_voice.rs): the notice, three questions with
+/// strict answers, the answers sent to Projord, and joining only with Projord's receipt.
+fn join_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    echo: &voice::Echo,
+    running: &Arc<AtomicBool>,
+) {
+    use crate::agreement::{self, Outcome};
+    use crate::training_voice::{self as tv, Answer};
+    ui.log("Joining the Training Program, by voice.");
+    for step in tv::steps() {
+        if !running.load(Ordering::Relaxed) {
+            return;
+        }
+        let links = if step.contains("Training Program Terms") { tv::LINKS } else { &[] };
+        read_step(ui, echo, say, running, &step, links);
+    }
+    while rx.try_recv().is_ok() {}
+    let mut answers: Vec<(String, Vec<f32>)> = Vec::new();
+    for (n, question) in tv::questions().iter().enumerate() {
+        let links = if n == 2 { tv::LINKS } else { &[] };
+        ui.notice(question.clone(), Tone::Normal, links);
+        say(question);
+        loop {
+            if !running.load(Ordering::Relaxed) {
+                return;
+            }
+            let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(h) => h,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            if heard.over_pano {
+                continue;
+            }
+            if router::is_turn_off(&heard.text) {
+                running.store(false, Ordering::Relaxed);
+                return;
+            }
+            ui.user(heard.text.clone());
+            if tv::is_cancel(&heard.text) {
+                ui.message(tv::CANCELLED);
+                say(tv::CANCELLED);
+                return;
+            }
+            match tv::answer(n, &heard.text) {
+                Answer::Yes => {
+                    answers.push((heard.text, heard.audio));
+                    break;
+                }
+                Answer::No => {
+                    ui.message(tv::refusal(n));
+                    say(tv::refusal(n));
+                    return;
+                }
+                Answer::Unclear => {
+                    let hint = tv::hint(n);
+                    ui.notice(hint.clone(), Tone::Warning, links);
+                    say(&hint);
+                }
+            }
+        }
+    }
+    // Projord checks the answers and signs; only then does Panoram join.
+    let install_id = crate::config::Config::load().install_id;
+    let rec = tv::record(&install_id, &answers);
+    // The same check Projord makes on the three answers together.
+    if !tv::answers_clear(&rec.transcript) {
+        let line = "I didn't get three clear answers, so you haven't joined. Say \u{201c}join the Training Program\u{201d} to try again.";
+        ui.warning(line);
+        say(line);
+        return;
+    }
+    let _busy = ui.busy();
+    for attempt in 0..4u32 {
+        if !running.load(Ordering::Relaxed) {
+            return;
+        }
+        ui.status("Sending your answers to Projord");
+        let outcome = agreement::submit(&rec);
+        match outcome {
+            Outcome::Confirmed(receipt) => {
+                ui.status("Joining the Training Program");
+                match crate::tester::join(true, true, Some(&receipt)) {
+                    Ok(()) => {
+                        let line = "You've joined the Training Program. Thank you for helping make Panoram better!";
+                        ui.log(format!("Joined the Training Program by voice (agreement {}).", receipt.record_id));
+                        ui.success(line);
+                        say(line);
+                    }
+                    Err(e) => {
+                        let line = format!("Projord confirmed your answers, but joining didn't work: {e:#}");
+                        ui.warning(line.clone());
+                        say(&line);
+                    }
+                }
+                return;
+            }
+            Outcome::Offline | Outcome::ProjordDown if attempt < 3 => {
+                let line = agreement::waiting_line(&outcome);
+                ui.warning(line);
+                if attempt == 0 {
+                    say(line);
+                }
+                std::thread::sleep(agreement::retry_delay(attempt).min(Duration::from_secs(20)));
+            }
+            Outcome::Offline | Outcome::ProjordDown => {
+                let line = "I still can't reach Projord, so you haven't joined. Say \u{201c}join the Training Program\u{201d} to try again later.";
+                ui.warning(line);
+                say(line);
+                return;
+            }
+            Outcome::Rejected => {
+                let line = "Projord couldn't confirm your answers, so you haven't joined. Say \u{201c}join the Training Program\u{201d} to try again.";
+                ui.warning(line);
+                say(line);
+                return;
+            }
+            Outcome::Outdated => {
+                let line = "The Training Program Terms have changed since this version of Panoram. Update Panoram to join.";
+                ui.warning(line);
+                say(line);
+                return;
+            }
+        }
+    }
+}
+
 /// Connecting an AI service by voice (connect.rs): Pano lists the choices, you say one. A key is
 /// made on the service's page in your browser and read from the clipboard when you say you've
 /// copied it; a model on this computer is found by itself. Ends once connected (green), handing
@@ -481,6 +630,8 @@ fn controller(
     let mut chat_page: Option<(usize, Instant)> = None;
     // When Pano asked "Delete it?": the next thing said answers it.
     let mut pending_delete: Option<Instant> = None;
+    // When Pano asked "Leave?" about the Training Program.
+    let mut pending_leave: Option<Instant> = None;
     // The service's models, for changing them by voice (settings.rs): one free request, in the
     // background, when Pano starts.
     let model_list: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
@@ -564,6 +715,65 @@ fn controller(
             };
             ui.message(said);
             let _ = speak.send(said.to_string());
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // The answer to "Leave the Training Program?": only a clear yes leaves.
+        if pending_leave.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            ui.user(raw.clone());
+            if crate::training_voice::confirms_leave(&raw) {
+                ui.status("Leaving the Training Program");
+                let (ui2, speak2) = (ui.clone(), speak.clone());
+                std::thread::spawn(move || {
+                    let _busy = ui2.busy();
+                    let (said, ok) = crate::training_voice::leave();
+                    if ok {
+                        ui2.success(said.clone());
+                    } else {
+                        ui2.warning(said.clone());
+                    }
+                    let _ = speak2.send(said);
+                });
+            } else {
+                ui.message(crate::training_voice::LEAVE_CANCELLED);
+                let _ = speak.send(crate::training_voice::LEAVE_CANCELLED.to_string());
+            }
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // The Training Program by voice (training_voice.rs).
+        let member = crate::tester::joined();
+        if let Some(asked) = crate::training_voice::ask(&raw).filter(|a| member || !a.members_only()) {
+            use crate::training_voice::{self as tv, Ask};
+            ui.user(raw.clone());
+            let said = match asked {
+                Ask::Status => tv::status(),
+                Ask::Join if member => "You're already in the Training Program. Thank you!".to_string(),
+                Ask::Join if !cfg!(windows) => "The Training Program records on Windows only for now.".to_string(),
+                Ask::Join => {
+                    telemetry::utterance(&raw, "training", None);
+                    push_transcript(&mut transcript, raw);
+                    if let Some(t) = &current {
+                        t.cancel.store(true, Ordering::Relaxed);
+                    }
+                    let say = |text: &str| {
+                        let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+                    };
+                    join_by_voice(&ui, &utt_rx, &say, &echo, &running);
+                    continue;
+                }
+                _ if !member => tv::NOT_JOINED.to_string(),
+                Ask::Leave => {
+                    pending_leave = Some(Instant::now());
+                    tv::LEAVE_QUESTION.to_string()
+                }
+                Ask::Block(name) => tv::block(&name),
+                Ask::Unblock(name) => tv::unblock(&name),
+                Ask::DeleteLast => tv::delete_last(),
+            };
+            ui.message(said.clone());
+            let _ = speak.send(said.replace('\u{2022}', ""));
+            telemetry::utterance(&raw, "training", None);
             push_transcript(&mut transcript, raw);
             continue;
         }

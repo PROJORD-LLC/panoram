@@ -248,9 +248,10 @@ fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::Result<serd
     }
 }
 
-/// Joins as a tester. `adult` and `region_ok` are what the tester ticked; the service also checks
-/// where the connection comes from.
-pub fn join(adult: bool, region_ok: bool) -> Result<()> {
+/// Joins as a tester. `adult` and `region_ok` are what the tester ticked or said; the service
+/// also checks where the connection comes from. `agreement` is Projord's receipt for joining by
+/// voice (training_voice.rs), which the service checks.
+pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
     if !cfg!(windows) {
         bail!("Tester recording works on Windows only for now.");
     }
@@ -261,6 +262,7 @@ pub fn join(adult: bool, region_ok: bool) -> Result<()> {
             "region_ok": region_ok,
             "terms": TERMS_VERSION,
             "app_version": env!("CARGO_PKG_VERSION"),
+            "agreement": agreement,
         }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
     let body = answer(res).map_err(|(_, m)| anyhow!(m))?;
