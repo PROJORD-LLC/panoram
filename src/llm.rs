@@ -67,6 +67,8 @@ pub fn warm_up() {
 /// server errors a few times with backoff; any other non-2xx status becomes an error that
 /// includes the start of the response body.
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value> {
+    // Safeguard: no request to an AI service before the terms are agreed (agreement.rs).
+    crate::agreement::require()?;
     let agent = agent();
     let mut delay = Duration::from_millis(800);
     for attempt in 0..4 {

@@ -31,6 +31,10 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// Put first in a message to speak it even with spoken replies off: the terms notice, which is
+/// read aloud to everyone (agreement.rs).
+pub const ALWAYS: char = '\u{1}';
+
 /// How long after speaking its words can still turn up in a transcript.
 const ECHO_WINDOW: Duration = Duration::from_secs(30);
 
@@ -56,15 +60,7 @@ impl Echo {
     /// finished is returned unchanged. Otherwise every run of two or more words that also appears,
     /// in order, in something it said recently is removed, and the user's own words are kept.
     pub fn strip(&self, heard: &str, started: Instant) -> String {
-        let overlapped = self.speaking.load(Ordering::Relaxed)
-            || self
-                .quiet_since
-                .lock()
-                .ok()
-                .and_then(|q| *q)
-                // Allow for room echo and audio latency just after it stopped.
-                .is_some_and(|q| q + Duration::from_millis(400) > started);
-        if !overlapped {
+        if !self.overlapped(started) {
             return heard.to_string();
         }
         let said: Vec<String> = match self.said.lock() {
@@ -76,6 +72,18 @@ impl Echo {
             Err(_) => return heard.to_string(),
         };
         strip_echo(heard, &said)
+    }
+
+    /// Whether audio that started at `started` overlapped Panoram speaking (or just after).
+    pub fn overlapped(&self, started: Instant) -> bool {
+        self.speaking.load(Ordering::Relaxed)
+            || self
+                .quiet_since
+                .lock()
+                .ok()
+                .and_then(|q| *q)
+                // Allow for room echo and audio latency just after it stopped.
+                .is_some_and(|q| q + Duration::from_millis(400) > started)
     }
 }
 
@@ -138,9 +146,15 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 // Spoken replies are off: the caption under the bubble still shows them.
-                if !enabled() {
+                let (text, always) = match text.strip_prefix(ALWAYS) {
+                    Some(t) => (t.to_string(), true),
+                    None => (text, false),
+                };
+                if !enabled() && !always {
                     continue;
                 }
+                // Long enough for the whole text at a slow pace.
+                let longest = Duration::from_secs(30) + Duration::from_millis(500) * text.split_whitespace().count() as u32;
                 let Some(engine) = tts.as_mut() else { continue };
                 echo.record(&text);
                 echo.hush.store(false, Ordering::Relaxed);
@@ -149,7 +163,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     std::thread::sleep(Duration::from_millis(250));
                     let start = Instant::now();
                     while engine.is_speaking().unwrap_or(false)
-                        && start.elapsed() < Duration::from_secs(30)
+                        && start.elapsed() < longest
                         && running.load(Ordering::Relaxed)
                     {
                         if echo.hush.swap(false, Ordering::Relaxed) {

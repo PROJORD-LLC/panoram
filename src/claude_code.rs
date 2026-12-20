@@ -390,6 +390,8 @@ fn anthropic_key() -> Option<String> {
 }
 
 fn start(input: &Value, ui: &UiHandle, speak: &Sender<String>) -> Result<String> {
+    // Safeguard: Claude Code never starts before the terms are agreed (agreement.rs).
+    crate::agreement::require()?;
     let request = input["request"].as_str().unwrap_or_default().trim().to_string();
     if request.is_empty() {
         bail!("say what Claude Code should do in request");

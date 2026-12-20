@@ -1,6 +1,7 @@
 /target
 *.part
 cloud/tester/.wrangler
+cloud/agreement/.wrangler
 
 training/.venv
 __pycache__/

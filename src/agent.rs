@@ -250,6 +250,10 @@ fn start_session(
 
 /// Run one task to completion (or until cancelled).
 pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
+    // Safeguard: no task before the terms are agreed (agreement.rs).
+    if crate::agreement::require().is_err() {
+        return Report { summary: "The terms haven't been agreed to yet.".into(), outcome: "error", actions: 0, failed_actions: 0 };
+    }
     crate::sheets::new_task();
     crate::claude_code::new_task();
     let mut stats = Stats::default();

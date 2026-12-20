@@ -36,10 +36,19 @@ const MAX_UTTERANCE_S: usize = 20;
 /// (~1.5 s) before acting on what was said.
 const CONTINUE_FRAMES: usize = 50;
 
+/// What was heard: the words, and the sound they came from.
+pub struct Heard {
+    pub text: String,
+    /// The sound, 16 kHz mono (kept for the terms agreement's record, agreement.rs).
+    pub audio: Vec<f32>,
+    /// It started while Panoram was speaking (or just after), so Panoram's own voice may be in it.
+    pub over_pano: bool,
+}
+
 pub fn spawn(
     running: Arc<AtomicBool>,
     echo: Arc<Echo>,
-    out: Sender<String>,
+    out: Sender<Heard>,
     ui: UiHandle,
     voice: Arc<VoiceMeter>,
 ) {
@@ -57,7 +66,7 @@ pub fn spawn(
 fn run(
     running: &AtomicBool,
     echo: &Echo,
-    out: &Sender<String>,
+    out: &Sender<Heard>,
     ui: &UiHandle,
     voice: &VoiceMeter,
 ) -> Result<()> {
@@ -184,7 +193,8 @@ fn run(
                     ui.clear_caption();
                     false
                 } else {
-                    let _ = out.send(text);
+                    let over_pano = echo.overlapped(started);
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano });
                     true
                 }
             }

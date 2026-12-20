@@ -22,7 +22,7 @@
 //! window around it is per platform. macOS and Linux get a window in part F of the plan.
 
 use crate::meter::Reading;
-use crate::ui_state::{BarCommand, Col, Shown, Tone};
+use crate::ui_state::{BarCommand, Col, Links, Shown, Tone};
 
 #[cfg(windows)]
 pub use imp::Overlay;
@@ -51,7 +51,10 @@ impl Overlay {
 const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
 const ORANGE: [[f32; 3]; 3] = [[255.0, 212.0, 140.0], [255.0, 138.0, 36.0], [255.0, 186.0, 150.0]];
 const RED: [[f32; 3]; 3] = [[255.0, 160.0, 160.0], [232.0, 44.0, 60.0], [255.0, 126.0, 170.0]];
+const GREEN: [[f32; 3]; 3] = [[160.0, 240.0, 190.0], [22.0, 178.0, 96.0], [150.0, 226.0, 220.0]];
 const BAR_FILL: [f32; 3] = [11.0, 13.0, 18.0];
+/// The legal links' colour: a light blue that reads as a link on the dark bar.
+const LINK_COLOUR: [f32; 3] = [143.0, 184.0, 255.0];
 
 /// Sizes at 100% display scaling, in pixels (from the approved mock-up).
 /// The closed bar: a circle just holding the orb. Also the bar's height with one line of text.
@@ -109,6 +112,8 @@ pub(crate) struct TextBlock {
     /// Word index + 1 per pixel (0: none).
     word: Vec<u16>,
     words: usize,
+    /// Per word: which link it's part of, + 1 (0: not a link).
+    link: Vec<u8>,
 }
 
 fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
@@ -118,9 +123,12 @@ fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
 
 /// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
 /// `px`, `line_h` apart, wrapping at `max_w`. A line cut short ends in an ellipsis.
-fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32) -> TextBlock {
+/// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "…" past each line's
+/// `max_lines`. A line starting "• " is a bullet point: its wrapped rows line up after the bullet.
+/// Words matching a link's words (ignoring trailing punctuation) are marked as that link.
+fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links: Links) -> TextBlock {
     use ab_glyph::{point, Font, PxScale, ScaleFont};
-    let empty = TextBlock { w: 0, h: 0, alpha: Vec::new(), word: Vec::new(), words: 0 };
+    let empty = TextBlock { w: 0, h: 0, alpha: Vec::new(), word: Vec::new(), words: 0, link: Vec::new() };
     let Some(font) = font() else { return empty };
     let sf = font.as_scaled(PxScale::from(px));
     let width = |s: &str| -> f32 {
@@ -140,16 +148,34 @@ fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32) -> Te
     // Rows of (word, x, word index, dimmed).
     let mut rows: Vec<Vec<(String, f32, usize, bool)>> = Vec::new();
     let mut index = 0;
+    let mut link_of: Vec<u8> = Vec::new();
+    let bare = |w: &str| w.trim_end_matches(['.', ',', ';', ':', '!', '?']).to_string();
     for &(text, dim, max_lines) in lines {
         let words: Vec<&str> = text.split_whitespace().collect();
         if words.is_empty() {
             continue;
         }
+        // Which of this line's words are links.
+        let mut marks = vec![0u8; words.len()];
+        for (li, (label, _)) in links.iter().enumerate() {
+            let lw: Vec<&str> = label.split_whitespace().collect();
+            if lw.is_empty() || lw.len() > words.len() {
+                continue;
+            }
+            for st in 0..=words.len() - lw.len() {
+                if lw.iter().enumerate().all(|(k, l)| bare(words[st + k]) == *l) {
+                    for m in &mut marks[st..st + lw.len()] {
+                        *m = (li + 1).min(255) as u8;
+                    }
+                }
+            }
+        }
+        let indent = if text.starts_with("\u{2022} ") { width("\u{2022} ") } else { 0.0 };
         let first = rows.len();
         let mut row: Vec<(String, f32, usize, bool)> = Vec::new();
         let mut x = 0.0;
         let mut cut = false;
-        for word in &words {
+        for (wi, word) in words.iter().enumerate() {
             let ww = width(word);
             let at = if row.is_empty() { 0.0 } else { x + space };
             if !row.is_empty() && at + ww > max_w {
@@ -158,12 +184,13 @@ fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32) -> Te
                     break;
                 }
                 rows.push(std::mem::take(&mut row));
-                row.push((word.to_string(), 0.0, index, dim));
-                x = ww;
+                row.push((word.to_string(), indent, index, dim));
+                x = indent + ww;
             } else {
                 row.push((word.to_string(), at, index, dim));
                 x = at + ww;
             }
+            link_of.push(marks[wi]);
             index += 1;
         }
         if cut {
@@ -224,7 +251,7 @@ fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32) -> Te
             }
         }
     }
-    TextBlock { w, h, alpha, word, words: index }
+    TextBlock { w, h, alpha, word, words: index, link: link_of }
 }
 
 // --- Motion -------------------------------------------------------------------------------------
@@ -307,6 +334,10 @@ struct Content {
     reveal: bool,
     /// Taken down after this (status lines are kept while busy, everything while hovered).
     until: f32,
+    /// The addresses of its links (`block.link` numbers them).
+    links: Links,
+    /// Waits for an answer: stays up until replaced, even while you speak.
+    pinned: bool,
 }
 
 struct Drag {
@@ -352,6 +383,8 @@ pub(crate) struct Bar {
     content: Option<Content>,
     /// A message a status line covered: back if the status line is cleared within its time.
     held: Option<Content>,
+    /// The legal link the last click landed on, for the window to open.
+    clicked_link: Option<&'static str>,
     steps: Vec<String>,
     listening: TextBlock,
     colors: [[f32; 3]; 3],
@@ -393,8 +426,9 @@ impl Bar {
             seen: 0,
             content: None,
             held: None,
+            clicked_link: None,
             steps: Vec::new(),
-            listening: layout(&[("Listening", false, 1)], TEXT_PX * dpi, LINE * dpi, MAX_TEXT_W * dpi),
+            listening: layout(&[("Listening", false, 1)], TEXT_PX * dpi, LINE * dpi, MAX_TEXT_W * dpi, &[]),
             colors: BLUE,
             drag: None,
             hovered: false,
@@ -489,10 +523,12 @@ impl Bar {
         }
     }
 
-    /// The mouse button came up. Returns true for a click (no drag): open the chat.
+    /// The mouse button came up. Returns true for a click (no drag): open the chat, or the link
+    /// clicked (see [`Bar::take_link`]).
     pub fn release(&mut self) -> bool {
         let Some(d) = self.drag.take() else { return false };
         if !d.moved {
+            self.clicked_link = self.link_at(d.sx, d.sy);
             return true;
         }
         // Where the pointer let go, not where the bar has caught up to.
@@ -501,6 +537,34 @@ impl Bar {
         let y = (d.py - d.oy).clamp(a.t, (a.b - self.h.p).max(a.t));
         self.snap(x, y);
         false
+    }
+
+    /// The address of the link under a point on the screen, if any.
+    pub fn link_at(&self, px: f32, py: f32) -> Option<&'static str> {
+        let c = self.content.as_ref()?;
+        let b = &c.block;
+        let (mx, my) = (px - self.x.p - TEXT_X * self.dpi, py - self.y.p - TEXT_TOP * self.dpi);
+        if mx < 0.0 || my < 0.0 || mx as usize >= b.w || my as usize >= b.h {
+            return None;
+        }
+        // Anywhere in the word's row, not just on a letter: look along the row for the nearest
+        // marked pixel within a few pixels.
+        let (mx, my) = (mx as usize, my as usize);
+        let reach = (4.0 * self.dpi) as usize;
+        let word = (mx.saturating_sub(reach)..(mx + reach).min(b.w))
+            .flat_map(|x| (my.saturating_sub(reach * 2)..(my + reach * 2).min(b.h)).map(move |y| (x, y)))
+            .map(|(x, y)| b.word[y * b.w + x])
+            .find(|&n| n > 0)?;
+        let l = *b.link.get(word as usize - 1)?;
+        if l == 0 {
+            return None;
+        }
+        c.links.get(l as usize - 1).map(|(_, url)| *url)
+    }
+
+    /// The link the last click was on, once.
+    pub fn take_link(&mut self) -> Option<&'static str> {
+        self.clicked_link.take()
     }
 
     /// After a drop: dock near the top middle, or snap to a nearby edge, and grow toward the side
@@ -634,16 +698,32 @@ impl Bar {
         }
         let max_w = self.max_text_w();
         if shown.message {
-            let block = layout(&[(text, false, self.max_lines())], TEXT_PX * dpi, LINE * dpi, max_w);
+            // One entry per line, so bullet points and paragraphs keep their own lines.
+            let max_lines = self.max_lines();
+            let lines: Vec<(&str, bool, usize)> =
+                text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (l, false, max_lines)).collect();
+            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w, shown.links);
             let reveal = !self.reduce;
             let revealed_at = if reveal { t + block.words as f32 * WORD_GAP + WORD_FADE } else { t };
             let words = block.words as f32;
-            let until = if shown.tone == Tone::Confirm {
+            let until = if shown.pinned {
+                f32::INFINITY
+            } else if shown.tone == Tone::Confirm {
                 t + CONFIRM_HOLD
             } else {
                 revealed_at + MESSAGE_HOLD + words * MESSAGE_PER_WORD
             };
-            self.content = Some(Content { block, kind: Kind::Message, tone: shown.tone, shown_at: t, revealed_at, reveal, until });
+            self.content = Some(Content {
+                block,
+                kind: Kind::Message,
+                tone: shown.tone,
+                shown_at: t,
+                revealed_at,
+                reveal,
+                until,
+                links: shown.links,
+                pinned: shown.pinned,
+            });
             self.held = None;
             self.steps.clear();
         } else {
@@ -651,7 +731,7 @@ impl Bar {
                 Some(c) if c.kind == Kind::Message => {
                     // Only a question waiting for an answer comes back if the status clears. An old
                     // answer never does: new work has started, so it's out of date.
-                    if c.tone == Tone::Confirm && c.until > t {
+                    if (c.tone == Tone::Confirm || c.pinned) && c.until > t {
                         self.held = Some(c);
                     }
                     self.steps.clear();
@@ -669,7 +749,7 @@ impl Bar {
             let n = self.steps.len();
             let lines: Vec<(&str, bool, usize)> =
                 self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), i + 1 < n, 2)).collect();
-            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w);
+            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w, &[]);
             self.content = Some(Content {
                 block,
                 kind: Kind::Steps,
@@ -678,6 +758,8 @@ impl Bar {
                 revealed_at: t,
                 reveal: false,
                 until: t + STATUS_HOLD,
+                links: &[],
+                pinned: false,
             });
         }
     }
@@ -692,10 +774,10 @@ impl Bar {
         // Speaking again takes the last answer down, so the bar shows it's listening rather than
         // looking stuck on the old reply. A question waiting for an answer stays up.
         if voice.active && !self.voice_on {
-            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm) {
+            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm && !c.pinned) {
                 self.content = None;
             }
-            if self.held.as_ref().is_some_and(|h| h.tone != Tone::Confirm) {
+            if self.held.as_ref().is_some_and(|h| h.tone != Tone::Confirm && !h.pinned) {
                 self.held = None;
             }
         }
@@ -806,6 +888,7 @@ impl Bar {
             Tone::Normal => BLUE,
             Tone::Warning => ORANGE,
             Tone::Confirm => RED,
+            Tone::Success => GREEN,
         };
         let e = 1.0 - (-8.0 * dt).exp();
         for (c, w) in self.colors.iter_mut().zip(want) {
@@ -880,6 +963,7 @@ impl Bar {
             Tone::Normal => BLUE,
             Tone::Warning => ORANGE,
             Tone::Confirm => RED,
+            Tone::Success => GREEN,
         };
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;
@@ -1066,7 +1150,8 @@ impl Bar {
                                 let fb = if by >= ey { 0.0 } else if fade_y > 0.5 && by > ey - fade_y { (ey - by) / fade_y } else { 1.0 };
                                 let ta = m as f32 / 255.0 * wa * widen * fr * fb * cover;
                                 if ta > 0.0 {
-                                    over(&mut c, &mut a, [255.0; 3], ta);
+                                    let is_link = b.word[k] > 0 && b.link.get(b.word[k] as usize - 1).is_some_and(|&l| l > 0);
+                                    over(&mut c, &mut a, if is_link { LINK_COLOUR } else { [255.0; 3] }, ta);
                                 }
                             }
                         }
@@ -1118,6 +1203,11 @@ fn spot_path() -> std::path::PathBuf {
 #[cfg(windows)]
 mod imp {
     use super::{spot_path, Area, Bar};
+
+    /// Opens one of the bar's links (only the legal pages, compiled in) in the browser.
+    fn open_page(url: &str) {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
     use crate::meter::VoiceMeter;
     use crate::ui_state::Captions;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -1404,7 +1494,10 @@ mod imp {
                 bar.drag_to(mx, my);
             }
             if RELEASED.swap(false, Ordering::Relaxed) && bar.release() {
-                captions.open_chat();
+                match bar.take_link() {
+                    Some(url) => open_page(url),
+                    None => captions.open_chat(),
+                }
             }
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
@@ -1532,7 +1625,7 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
 
     fn shown(id: u64, text: &str, message: bool, tone: Tone) -> Shown {
-        Shown { id, text: text.into(), message, tone }
+        Shown { id, text: text.into(), message, tone, ..Default::default() }
     }
 
     fn run(bar: &mut Bar, secs: f32, voice: Reading, busy: bool, latest: &Shown) {
@@ -1759,6 +1852,53 @@ mod tests {
         let (mw, mh) = Bar::max_frame(1.0, AREA);
         let (_, _, fw, fh) = bar.frame_rect().unwrap();
         assert!(fw as usize <= mw && fh as usize <= mh, "the window fits its buffer");
+    }
+
+    #[test]
+    fn the_terms_notice_waits_and_its_links_work() {
+        let mut bar = Bar::new(1.0, AREA);
+        let notice = Shown {
+            id: 1,
+            text: crate::agreement::notice(),
+            message: true,
+            tone: Tone::Normal,
+            links: crate::agreement::LINKS,
+            pinned: true,
+        };
+        run(&mut bar, 8.0, QUIET, false, &notice);
+        save(&bar, "terms-notice");
+        let c = bar.content.as_ref().expect("the notice shows");
+        assert!(c.pinned && c.until.is_infinite());
+        // The bullets' wrapped rows line up after the bullet, so every row isn't flush left.
+        assert!(c.block.h as f32 >= LINE * 7.0, "the notice keeps its lines and bullets");
+        // Both links are marked: four words, "Terms of Use" and "Privacy Policy", twice each.
+        let marked = c.block.link.iter().filter(|&&l| l > 0).count();
+        assert_eq!(marked, 2 * (3 + 2), "each link marked where it's named");
+        // Still up a minute later, and while you answer.
+        run(&mut bar, 60.0, QUIET, false, &notice);
+        run(&mut bar, 1.0, TALK, false, &notice);
+        assert!(bar.content.as_ref().is_some_and(|c| c.pinned), "the notice went while answering");
+        // Clicking a link's word gives its address; clicking plain words gives none.
+        let b = &bar.content.as_ref().unwrap().block;
+        let mut found = None;
+        'find: for y in 0..b.h {
+            for x in 0..b.w {
+                let n = b.word[y * b.w + x];
+                if n > 0 && b.link[n as usize - 1] == 1 {
+                    found = Some((x, y));
+                    break 'find;
+                }
+            }
+        }
+        let (x, y) = found.expect("a pixel of the Terms of Use link");
+        let (sx, sy) = (bar.x.p + TEXT_X + x as f32, bar.y.p + TEXT_TOP + y as f32);
+        assert_eq!(bar.link_at(sx, sy), Some(crate::config::TERMS_URL));
+        assert_eq!(bar.link_at(bar.x.p + TEXT_X + 2.0, bar.y.p + TEXT_TOP + 10.0), None, "\"Before\" isn't a link");
+        // Confirmed: green.
+        let done = shown(2, &crate::agreement::confirmed_line(), true, Tone::Success);
+        run(&mut bar, 2.0, QUIET, false, &done);
+        save(&bar, "terms-confirmed");
+        assert!(bar.colors[1][1] > bar.colors[1][0] && bar.colors[1][1] > bar.colors[1][2], "the orb turned green");
     }
 
     #[test]

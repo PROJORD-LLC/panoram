@@ -143,9 +143,13 @@ pub struct Config {
     /// tied to the user's identity. Created the first time usage sharing is turned on.
     #[serde(default)]
     pub install_id: String,
-    /// The [`TERMS_VERSION`] the user accepted; 0 = not yet.
+    /// The [`TERMS_VERSION`] the user accepted; 0 = not yet. From version 4, set only from a
+    /// receipt Projord signed (agreement.rs).
     #[serde(default)]
     pub accepted_terms: u32,
+    /// Projord's signed receipt for agreeing to the terms by voice (agreement.rs), as JSON.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub terms_receipt: String,
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
@@ -165,9 +169,15 @@ pub const TERMS_VERSION: u32 = 3;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/terms";
 pub const PRIVACY_URL: &str = "https://www.projord.com/panoram/privacy";
 
+/// The last terms version accepted by clicking a button. Later versions are agreed to by voice,
+/// with Projord's receipt (agreement.rs).
+pub const LAST_CLICKED_TERMS: u32 = 3;
+
 impl Config {
+    /// Agreed to the current terms. Cheap (called every frame); the receipt's signature is checked
+    /// at start by [`crate::agreement::check_at_start`], which resets this if it doesn't hold.
     pub fn terms_accepted(&self) -> bool {
-        self.accepted_terms >= TERMS_VERSION
+        self.accepted_terms >= TERMS_VERSION && (TERMS_VERSION <= LAST_CLICKED_TERMS || !self.terms_receipt.is_empty())
     }
 }
 

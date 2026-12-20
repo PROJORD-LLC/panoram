@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod account;
+mod agreement;
 mod agent;
 mod backdrop;
 mod brain;
@@ -383,6 +384,8 @@ struct App {
     cfg: Config,
     ui: UiHandle,
     engine: Option<Engine>,
+    /// Before the terms are agreed: the bar and microphone, waiting for a clear "I agree".
+    agreeing: Option<Engine>,
     error: Option<String>,
     /// The header logo and the display scale it was rendered for.
     logo: Option<(egui::TextureHandle, f32)>,
@@ -455,7 +458,13 @@ impl App {
         telemetry::set_enabled(cfg.share_usage);
         voice::set_enabled(cfg.speak_replies);
         takeover::set_enabled(!cfg.no_takeover);
-        telemetry::set_accepted(cfg.terms_accepted());
+        // The agreement record names this copy, so it has an ID from the start.
+        if cfg.install_id.is_empty() {
+            cfg.install_id = uuid::Uuid::new_v4().to_string();
+            cfg.save();
+        }
+        let agreed = agreement::check_at_start(&mut cfg);
+        telemetry::set_accepted(agreed);
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();
@@ -469,10 +478,13 @@ impl App {
         notes::refresh();
         // Testers record while Panoram is open.
         tester::start();
+        let ui_handle = UiHandle::new(cc.egui_ctx.clone());
+        let agreeing = (!agreed).then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone()));
         Self {
+            agreeing,
             updater: updater::Updater::spawn(cc.egui_ctx.clone()),
             cfg,
-            ui: UiHandle::new(cc.egui_ctx.clone()),
+            ui: ui_handle,
             engine: None,
             error: None,
             logo: {
@@ -1124,6 +1136,16 @@ impl eframe::App for App {
         if !self.rounded {
             self.rounded = true;
             round_corners(frame);
+        }
+        // Projord confirmed the agreement: keep its receipt, and the agreement mode hands over.
+        if let Some(r) = agreement::take_delivered() {
+            if agreement::store_receipt(&mut self.cfg, &r).is_ok() {
+                self.cfg.save();
+                telemetry::set_accepted(true);
+            }
+        }
+        if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
+            self.agreeing = None;
         }
         // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch
         // the window up.
