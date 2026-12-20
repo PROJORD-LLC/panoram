@@ -74,6 +74,11 @@ impl Echo {
         strip_echo(heard, &said)
     }
 
+    /// Whether Panoram is speaking right now.
+    pub fn speaking(&self) -> bool {
+        self.speaking.load(Ordering::Relaxed)
+    }
+
     /// Whether audio that started at `started` overlapped Panoram speaking (or just after).
     pub fn overlapped(&self, started: Instant) -> bool {
         self.speaking.load(Ordering::Relaxed)
