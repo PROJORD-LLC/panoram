@@ -1190,10 +1190,10 @@ impl eframe::App for App {
         for change in settings::take_changes() {
             if let settings::Change::ShareUsage(on) = change {
                 self.set_share_usage(on);
-            } else if settings::apply(&mut self.cfg, change) {
+            } else if settings::apply(&mut self.cfg, &change) {
                 self.cfg.save();
-                if let (Some(engine), settings::Change::Provider(p)) = (self.engine.take(), change) {
-                    self.start_with(Some(engine.hand_over()), Some(settings::switched_line(p)));
+                if let Some(engine) = self.engine.take() {
+                    self.start_with(Some(engine.hand_over()), settings::restart_line(&change));
                 }
             } else {
                 self.cfg.save();

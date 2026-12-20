@@ -54,6 +54,11 @@ impl Catalog {
     }
 }
 
+/// The models this service offers this key (for Local: the server's address), newest first.
+pub fn list(p: Provider, key: &str) -> Result<Vec<String>> {
+    fetch(p, key)
+}
+
 /// Whether the service accepts the key (its model list can be read with it).
 pub fn check(p: Provider, key: &str) -> Result<()> {
     fetch(p, key).map(|_| ())

@@ -55,12 +55,34 @@ fn view() -> View {
 }
 
 /// A change asked for by voice.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Change {
     SpeakReplies(bool),
     Takeover(bool),
     ShareUsage(bool),
     Provider(Provider),
+    /// A model by name: for tasks, or (`tasks` false) for understanding what was said.
+    Model { tasks: bool, id: String },
+    /// Back to the service's usual models.
+    DefaultModels,
+}
+
+impl Change {
+    /// Whether the engine starts again for it (with [`restart_line`]).
+    pub fn restarts(&self) -> bool {
+        matches!(self, Change::Provider(_) | Change::Model { .. } | Change::DefaultModels)
+    }
+}
+
+/// Said by the engine that takes over after a change that restarts it.
+pub fn restart_line(c: &Change) -> Option<String> {
+    match c {
+        Change::Provider(p) => Some(switched_line(*p)),
+        Change::Model { tasks: true, id } => Some(format!("Now using {id} for tasks.")),
+        Change::Model { tasks: false, id } => Some(format!("Now using {id} to understand what you say.")),
+        Change::DefaultModels => Some("Back to the usual models.".to_string()),
+        _ => None,
+    }
 }
 
 static CHANGES: Mutex<Vec<Change>> = Mutex::new(Vec::new());
@@ -168,6 +190,7 @@ pub fn advanced() -> String {
             None => lines.push(format!("\u{2022} Model for tasks: {}", v.agent_model)),
         }
         lines.push(format!("\u{2022} Model for understanding what you said: {}", v.router_model));
+        lines.push("To change a model, say \u{201c}what models are there?\u{201d}".to_string());
     }
     let others: Vec<String> = v.connected.iter().filter(|p| Some(**p) != v.provider).map(|p| switch_name(*p)).collect();
     if !others.is_empty() {
@@ -283,19 +306,25 @@ pub fn wants_connect(text: &str) -> Option<Option<Provider>> {
 /// whether it went through.
 pub fn ask(c: Change) -> (String, bool) {
     let v = view();
-    let said = match c {
-        Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(on)),
+    let said = match &c {
+        Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(*on)),
         Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
         Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. Say \u{201c}stop\u{201d} to stop me.".to_string(),
         Change::ShareUsage(true) => {
             "Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.".to_string()
         }
         Change::ShareUsage(false) => "Sharing usage data is off.".to_string(),
-        Change::Provider(p) if v.provider == Some(p) => {
-            return (format!("I'm already using {}.", switch_name(p)), false);
+        Change::Provider(p) if v.provider == Some(*p) => {
+            return (format!("I'm already using {}.", switch_name(*p)), false);
+        }
+        Change::Model { tasks: true, id } if *id == v.agent_model && v.fast_model.is_none() => {
+            return (format!("I'm already using {id} for tasks."), false);
+        }
+        Change::Model { tasks: false, id } if *id == v.router_model => {
+            return (format!("I'm already using {id} to understand what you say."), false);
         }
         // Said by the engine that takes over (main.rs), once it's running.
-        Change::Provider(p) => switched_line(p),
+        c => restart_line(c).unwrap_or_default(),
     };
     queue(c);
     (said, true)
@@ -307,8 +336,8 @@ pub fn switched_line(p: Provider) -> String {
 }
 
 /// Saves a change in the settings. Returns whether the AI engine must restart for it.
-pub fn apply(cfg: &mut Config, c: Change) -> bool {
-    match c {
+pub fn apply(cfg: &mut Config, c: &Change) -> bool {
+    match *c {
         Change::SpeakReplies(on) => {
             crate::voice::set_enabled(on);
             cfg.speak_replies = on;
@@ -324,8 +353,109 @@ pub fn apply(cfg: &mut Config, c: Change) -> bool {
             cfg.provider = p;
             return restart;
         }
+        Change::Model { tasks, ref id } => {
+            let models = if tasks { &mut cfg.agent_models } else { &mut cfg.router_models };
+            models.insert(cfg.provider, id.clone());
+            return true;
+        }
+        Change::DefaultModels => {
+            cfg.agent_models.remove(&cfg.provider);
+            cfg.router_models.remove(&cfg.provider);
+            return true;
+        }
     }
     false
+}
+
+/// "What models are there?", "which models can I use?"
+pub fn wants_models(text: &str) -> bool {
+    matches!(
+        phrase(text).as_str(),
+        "models" | "the models" | "what models are there" | "which models are there" | "what models can i use"
+            | "which models can i use" | "available models" | "the available models" | "what models do you have"
+            | "which models do you have" | "what are the models" | "what models" | "which models"
+            | "what other models are there"
+    )
+}
+
+/// A spoken model name, made comparable with model ids: "Claude Sonnet 5.5" and
+/// "claude-sonnet-5-5" both read "claudesonnet55".
+fn squash(text: &str) -> String {
+    const NUMBERS: [&str; 11] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && *w != "point" && *w != "dot")
+        .map(|w| NUMBERS.iter().position(|n| *n == w).map_or(w.to_string(), |i| i.to_string()))
+        .collect()
+}
+
+/// The model in `list` that `spoken` names: the same name, else the newest whose name holds it.
+pub fn find_model(list: &[String], spoken: &str) -> Option<String> {
+    let want = squash(spoken);
+    if want.len() < 3 {
+        return None;
+    }
+    // OpenRouter's ids start with the maker: "anthropic/claude-sonnet-5.5".
+    let name = |id: &str| squash(id.rsplit('/').next().unwrap_or(id));
+    list.iter()
+        .find(|id| squash(id) == want || name(id) == want)
+        .or_else(|| list.iter().find(|id| name(id).contains(&want)))
+        .cloned()
+}
+
+/// "Use Claude Sonnet 5.5", "switch to GPT 6.1 Terra for understanding", "use the usual
+/// models": a model change, if the name is one of `list` (the service's models).
+pub fn model_change(text: &str, list: Option<&[String]>) -> Option<Change> {
+    let p = phrase(text);
+    let rest = p
+        .strip_prefix("use ")
+        .or(p.strip_prefix("switch model "))
+        .or(p.strip_prefix("change model "))
+        .or(p.strip_prefix("switch "))
+        .or(p.strip_prefix("change "))?;
+    let rest = rest.trim_start_matches("the ").trim_end_matches(" instead");
+    if matches!(rest, "default models" | "usual models" | "default model" | "usual model" | "normal models") {
+        return Some(Change::DefaultModels);
+    }
+    let (name, tasks) = match rest.split_once(" for ") {
+        Some((name, role)) if role.starts_with("understanding") || role.starts_with("listening") || role.starts_with("routing") => {
+            (name, false)
+        }
+        Some((name, _)) => (name, true),
+        None => (rest, true),
+    };
+    let name = name.trim_end_matches(" model").trim_start_matches("model ");
+    let id = find_model(list?, name)?;
+    Some(Change::Model { tasks, id })
+}
+
+/// The service's models, for "what models are there?". `list` is `None` until it's fetched.
+pub fn models_text(list: Option<&[String]>) -> String {
+    let v = view();
+    let Some(list) = list.filter(|l| !l.is_empty()) else {
+        return format!("I couldn't get the list of models from {} yet. Try again in a moment.", service(&v));
+    };
+    const SHOWN: usize = 8;
+    let mut lines = vec![format!("Models from {}:", service(&v))];
+    for id in list.iter().take(SHOWN) {
+        let mut uses = Vec::new();
+        if *id == v.agent_model || v.fast_model.as_deref() == Some(id.as_str()) {
+            uses.push("tasks");
+        }
+        if *id == v.router_model {
+            uses.push("understanding what you say");
+        }
+        lines.push(if uses.is_empty() {
+            format!("\u{2022} {id}")
+        } else {
+            format!("\u{2022} {id} (in use for {})", uses.join(" and "))
+        });
+    }
+    if list.len() > SHOWN {
+        lines.push(format!("and {} more.", list.len() - SHOWN));
+    }
+    lines.push("Say \u{201c}use\u{201d} and a model's name to use it for tasks, or add \u{201c}for understanding\u{201d} for the one that understands what you say.".to_string());
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -363,6 +493,27 @@ mod tests {
         assert_eq!(wants_connect("Change to Gemini"), None);
         assert_eq!(wants_connect("Change the AI service"), Some(None));
         assert_eq!(change("Turn on the lights in Minecraft"), None);
+    }
+
+    #[test]
+    fn finds_models_by_spoken_name() {
+        let list: Vec<String> = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].map(String::from).to_vec();
+        assert_eq!(find_model(&list, "Claude Sonnet 5.5").as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(find_model(&list, "sonnet five point five").as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(find_model(&list, "Chrome"), None);
+        assert_eq!(
+            model_change("Use Claude Haiku 5.5 for understanding.", Some(&list)),
+            Some(Change::Model { tasks: false, id: "claude-haiku-5-5".into() })
+        );
+        assert_eq!(
+            model_change("Switch to Opus 5.5", Some(&list)),
+            Some(Change::Model { tasks: true, id: "claude-opus-5-5".into() })
+        );
+        assert_eq!(model_change("Use the usual models.", Some(&list)), Some(Change::DefaultModels));
+        assert_eq!(model_change("Use Chrome to open Gmail", Some(&list)), None);
+        let routed: Vec<String> = vec!["anthropic/claude-sonnet-5.5".into()];
+        assert_eq!(find_model(&routed, "Claude Sonnet 5.5").as_deref(), Some("anthropic/claude-sonnet-5.5"));
+        assert!(wants_models("What models are there?"));
     }
 
     #[test]
