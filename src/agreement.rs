@@ -365,13 +365,23 @@ pub fn take_delivered() -> Option<Receipt> {
 /// The receipt stored in config, checked again at every start.
 pub fn load_receipt(cfg: &config::Config) -> Option<Receipt> {
     let r: Receipt = serde_json::from_str(&cfg.terms_receipt).ok()?;
-    r.valid_for(&cfg.install_id).then_some(r)
+    r.valid_for(agreed_id(cfg)).then_some(r)
+}
+
+/// The install id the agreement was given under (the current one for older receipts).
+fn agreed_id(cfg: &config::Config) -> &str {
+    if cfg.agreed_install_id.is_empty() {
+        &cfg.install_id
+    } else {
+        &cfg.agreed_install_id
+    }
 }
 
 pub fn store_receipt(cfg: &mut config::Config, r: &Receipt) -> Result<()> {
-    if !r.valid_for(&cfg.install_id) {
+    if !r.valid_for(&r.install_id) || (r.install_id != cfg.install_id && r.install_id != cfg.agreed_install_id) {
         return Err(anyhow!("receipt doesn't check out"));
     }
+    cfg.agreed_install_id = r.install_id.clone();
     cfg.terms_receipt = serde_json::to_string(r)?;
     cfg.accepted_terms = r.terms_version;
     Ok(())

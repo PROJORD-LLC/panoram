@@ -150,6 +150,10 @@ pub struct Config {
     /// Projord's signed receipt for agreeing to the terms by voice (agreement.rs), as JSON.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub terms_receipt: String,
+    /// The install id the receipt was made for. "Delete my data" gives the install a new id; the
+    /// agreement (kept, by law) stays with the one it was given under.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agreed_install_id: String,
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
