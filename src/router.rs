@@ -15,6 +15,13 @@ pub enum Intent {
     /// The user is talking to the assistant itself, not asking for a task ("hi Pano", "I'm Sam",
     /// "testing"). Holds a short reply.
     Chat(String),
+    /// About helping train Pano (training_voice.rs): "start", "stop" or "status", said in any
+    /// words ("I don't want you learning from me anymore").
+    Training(String),
+    /// The user wants to be called something else, or to change their first or last name, in
+    /// words the quick phrases in profile.rs didn't catch. The name passed profile::clean, so
+    /// it's only a name.
+    Name(String, crate::profile::Part),
     /// Background speech, talking to someone else, filler, TV, etc.
     Ignore,
 }
@@ -24,8 +31,10 @@ A microphone is always on, so you hear everything near the computer: the user ta
 The assistant is called Pano (speech recognition may write it as "Piano", "Pono", "Panno" or "Panorama").
 
 For the NEW utterance, decide:
-- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more".
+- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more". Questions about the user's own Projord account ("what's my email on Projord?", "which Projord apps do I use?") are "command" too: the assistant can look them up.
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
+- "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games so it gets better at them. Use it when they want to start ("you can learn from me now", "I changed my mind, go ahead and train"), stop ("stop learning from me", "I don't want to help train you anymore") or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "command".
+- "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking about it ("what can you do?"). Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
@@ -43,7 +52,7 @@ The transcript comes from speech recognition and may contain mistakes. Infer the
 For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding information, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. Use their name if they gave it.>"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
 
 pub fn classify(
     s: &RunSettings,
@@ -54,7 +63,8 @@ pub fn classify(
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
-    let reply = llm::complete_text(s, &s.router_model, SYSTEM, &user)?;
+    let system = format!("{SYSTEM}{}", crate::profile::ai_hint());
+    let reply = llm::complete_text(s, &s.router_model, &system, &user)?;
     Ok(parse(&reply, utterance))
 }
 
@@ -108,6 +118,19 @@ fn parse(reply: &str, utterance: &str) -> Intent {
         "command" if !request.is_empty() => Intent::Command(request, quick),
         "command" => Intent::Command(utterance.to_string(), quick),
         "stop" => Intent::Stop,
+        "training" => match request.to_lowercase().as_str() {
+            r @ ("start" | "stop" | "status") => Intent::Training(r.to_string()),
+            _ => Intent::Ignore,
+        },
+        "name" => {
+            let parsed = request.split_once(':').and_then(|(part, name)| {
+                Some((crate::profile::Part::from_word(part)?, crate::profile::clean(name.trim())?))
+            });
+            match parsed {
+                Some((part, name)) => Intent::Name(name, part),
+                None => Intent::Ignore,
+            }
+        }
         "chat" => match v["reply"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
             Some(r) => Intent::Chat(r.to_string()),
             None => Intent::Ignore,
@@ -150,6 +173,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
         (&[], &[], "hey Sam, thanks for coming", None, "ignore"),
         (&[], &[], "run the weekly orders job", None, "command"),
+        (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
+        (&[], &[], "what's the email on my Projord account", None, "command"),
+        (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
     ];
     fn label(i: &Intent) -> &'static str {
         match i {
@@ -157,6 +183,8 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
             Intent::Command(_, false) => "complex",
             Intent::Stop => "stop",
             Intent::Chat(_) => "chat",
+            Intent::Training(_) => "training",
+            Intent::Name(..) => "name",
             Intent::Ignore => "ignore",
         }
     }

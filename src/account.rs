@@ -238,6 +238,97 @@ pub fn me() -> Result<Option<User>> {
     }
 }
 
+/// One of the account service's GET pages for the signed-in person. Ok(None) when nobody is
+/// signed in (or the session ended).
+fn get_signed_in(path: &str) -> Result<Option<serde_json::Value>> {
+    let Some(token) = access_token()? else { return Ok(None) };
+    let res = agent()
+        .get(format!("{ACCOUNTS_URL}{path}"))
+        .header("authorization", format!("Bearer {token}"))
+        .call()
+        .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+    match read(res) {
+        Ok((_, body)) => Ok(Some(body)),
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401 || a.status == 403) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The name on the signed-in person's Projord profile, if they set one. Read fresh each time,
+/// so a change made on accounts.projord.com or in another Projord app shows here.
+pub fn profile_name() -> Result<Option<String>> {
+    Ok(get_signed_in("/api/profile")?
+        .and_then(|p| p["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string)))
+}
+
+/// Changes the name on the signed-in person's Projord profile (the whole name, such as "Sam Lee";
+/// profile.rs works out which part changed). Every Projord app that shows the name is told. Ok(None)
+/// when nobody is signed in; an error carries the service's own message (a name it won't take, or
+/// too many changes in an hour).
+pub fn set_profile_name(name: &str) -> Result<Option<String>> {
+    let Some(token) = access_token()? else { return Ok(None) };
+    let res = agent()
+        .post(format!("{ACCOUNTS_URL}/api/profile"))
+        .header("authorization", format!("Bearer {token}"))
+        .send_json(serde_json::json!({ "name": name }))
+        .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+    match read(res) {
+        Ok((_, body)) => Ok(body["name"].as_str().map(str::to_string)),
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What Pano may tell the signed-in person about their own Projord account, when they ask
+/// (agent.rs, the projord_account tool). Never a password, token or code: the service doesn't
+/// give those out. The name isn't included: Pano writes {name} for it (name.rs), so it stays on
+/// this computer. None when nobody is signed in.
+pub fn summary() -> Result<Option<String>> {
+    let Some(profile) = get_signed_in("/api/profile")? else { return Ok(None) };
+    let emails = get_signed_in("/api/emails")?.unwrap_or_default();
+    let apps = get_signed_in("/api/apps")?.unwrap_or_default();
+    let mut lines = vec!["The user's Projord account (one account for every Projord product):".to_string()];
+    lines.push(format!(
+        "- Name on the profile: {}",
+        if profile["name"].as_str().is_some_and(|n| !n.trim().is_empty()) { "{name} (write {name}; Panoram fills it in)" } else { "not set" }
+    ));
+    lines.push(format!("- Username: {}", profile["username"].as_str().filter(|u| !u.is_empty()).unwrap_or("not set")));
+    lines.push(format!("- Profile picture: {}", if profile["picture_url"].as_str().is_some_and(|u| !u.is_empty()) { "set" } else { "not set" }));
+    if let Some(main) = emails["email"].as_str() {
+        lines.push(format!("- Main email: {main}"));
+    }
+    for e in emails["emails"].as_array().into_iter().flatten() {
+        let Some(addr) = e["email"].as_str() else { continue };
+        let mut line = format!("- Extra email: {addr}");
+        if e["company_domain"].as_bool() == Some(true) {
+            line.push_str(" (company address");
+            if let Some(until) = e["lapses_at"].as_str() {
+                line.push_str(&format!(", to verify again by {}", &until[..until.len().min(10)]));
+            }
+            line.push(')');
+        }
+        lines.push(line);
+    }
+    let apps: Vec<String> = apps["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let name = a["name"].as_str()?;
+            let first = a["first_used_at"].as_str().map(|d| &d[..d.len().min(10)]).unwrap_or("?");
+            let last = a["last_used_at"].as_str().map(|d| &d[..d.len().min(10)]).unwrap_or("?");
+            let on = if a["signed_in"].as_bool() == Some(true) { ", signed in now" } else { "" };
+            Some(format!("  - {name}: first used {first}, last used {last}{on}"))
+        })
+        .collect();
+    if !apps.is_empty() {
+        lines.push("- Projord apps used with this account:".to_string());
+        lines.extend(apps);
+    }
+    lines.push("Changes are made at accounts.projord.com (name, username, picture, emails, password).".to_string());
+    Ok(Some(lines.join("\n")))
+}
+
 /// Signs out on this computer. The sign-in is forgotten here even if the service can't be
 /// reached; the service then ends the session when it's 60 days unused.
 pub fn sign_out() {

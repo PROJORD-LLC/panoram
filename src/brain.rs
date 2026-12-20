@@ -244,6 +244,8 @@ fn play_schema() -> Value {
     })
 }
 
+const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
+
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
 fn extra_tools() -> Vec<(&'static str, String, Value)> {
     let mut tools: Vec<(&'static str, String, Value)> = vec![
@@ -255,6 +257,7 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         ("keep_going", KEEP_GOING_DESC.into(), keep_going_schema()),
         ("play", PLAY_DESC.into(), play_schema()),
         ("autoplay", AUTOPLAY_DESC.into(), keep_going_schema()),
+        ("projord_account", ACCOUNT_DESC.into(), json!({ "type": "object", "properties": {} })),
     ];
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());

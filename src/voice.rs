@@ -158,6 +158,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 if !enabled() && !always {
                     continue;
                 }
+                // The user's name, where the AI wrote {name} (profile.rs).
+                let text = crate::profile::fill(&text);
                 // Long enough for the whole text at a slow pace.
                 let longest = Duration::from_secs(30) + Duration::from_millis(500) * text.split_whitespace().count() as u32;
                 let Some(engine) = tts.as_mut() else { continue };

@@ -8,3 +8,6 @@ __pycache__/
 
 # Supabase CLI working files
 supabase/.temp
+
+# Claude Code personal settings
+.claude/settings.local.json

@@ -64,6 +64,21 @@ pub fn choice(heard: &str) -> Option<Choice> {
     None
 }
 
+/// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
+pub fn wants_other(heard: &str) -> bool {
+    let w = words(heard);
+    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
+    has(&[
+        "different one", "another one", "other one", "a different", "something else", "go back", "change it", "change my mind",
+        "changed my mind", "switch", "not that one", "wrong one", "start over", "other options", "the options", "what are my options",
+        "what were the options", "which ones", "choose again", "pick again",
+    ])
+}
+
+pub const OTHER: &str = "Sure. Which one would you like instead? Say one:\n\
+    \u{2022} A free model on this computer, with Ollama, LM Studio or llama.cpp\n\
+    \u{2022} Your own key from Anthropic, OpenAI, Google Gemini or OpenRouter";
+
 pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
 
 /// Said to anything else while waiting for a copied key: no AI is connected yet to answer it.
