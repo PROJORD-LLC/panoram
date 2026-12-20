@@ -565,12 +565,41 @@ pub fn for_front() -> Option<(String, PathBuf)> {
     Some((name, path))
 }
 
+/// While the learned model plays: what the user asked Pano to do. The Training Program marks
+/// what it records meanwhile, so the trainer never learns from the model's own presses.
+static PLAYING: Mutex<Option<String>> = Mutex::new(None);
+/// The last time the model stopped because the user took over: when, and what it had been asked.
+static TAKEN_OVER: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
+/// What the learned model was asked to do, while it plays.
+pub fn playing() -> Option<String> {
+    PLAYING.lock().ok().and_then(|p| p.clone())
+}
+
+/// The goal the model had, if the user took over from it within `within`.
+pub fn taken_over(within: Duration) -> Option<String> {
+    let t = TAKEN_OVER.lock().ok()?;
+    t.as_ref().filter(|(at, _)| at.elapsed() < within).map(|(_, g)| g.clone())
+}
+
 /// Plays the program in front with its skill until `cancel` is set. Keys and buttons are let go
-/// whenever it pauses (the game isn't in front) and when it stops.
-pub fn play(path: &std::path::Path, cancel: &std::sync::atomic::AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
+/// whenever it pauses (the game isn't in front) and when it stops. `goal` is what the user asked.
+pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
     // The game keeps the card awake: no keep-awake pulses meanwhile.
     let _playing = crate::neural::awake::Playing::start();
-    imp::play(path, cancel, ui)
+    if let Ok(mut p) = PLAYING.lock() {
+        *p = Some(goal.to_string());
+    }
+    let out = imp::play(path, cancel, ui);
+    if let Ok(mut p) = PLAYING.lock() {
+        *p = None;
+    }
+    if crate::takeover::taking_over() {
+        if let Ok(mut t) = TAKEN_OVER.lock() {
+            *t = Some((Instant::now(), goal.to_string()));
+        }
+    }
+    out
 }
 
 #[cfg(windows)]

@@ -188,7 +188,7 @@ pub fn delete_last() -> String {
 
 /// Raise when the joining notice or questions change (with TRAINING_NOTICES in the agreement
 /// service).
-pub const NOTICE_VERSION: u32 = 1;
+pub const NOTICE_VERSION: u32 = 2;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Program Terms", tester::TERMS_URL)];
 
@@ -196,7 +196,7 @@ pub const LINKS: crate::ui_state::Links = &[("Training Program Terms", tester::T
 pub fn steps() -> Vec<String> {
     vec![
         "The Training Program helps make Panoram better at your games and apps.".to_string(),
-        "While you're in it, Panoram records the window in front, shrunk to a small picture, with your keys, mouse and scroll wheel, and the program's name and window title. Each recording is sent to Projord to train Panoram's models.".to_string(),
+        "While you're in it, Panoram records the window in front, shrunk to a small picture, with your keys, mouse and scroll wheel, and the program's name and window title. Each recording is sent to Projord to train Panoram's models. When Panoram's own model plays a game for you, it also records what you asked for, and when you take back control.".to_string(),
         "Password fields, password managers, private browser windows and programs you block are never recorded. You can pause at any time, and leaving deletes everything you sent. The details are in the Training Program Terms.".to_string(),
     ]
 }

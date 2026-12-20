@@ -29,7 +29,7 @@ mod thin;
 
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 /// Bump when the tester terms change: testers who joined earlier are asked again.
-pub const TERMS_VERSION: u32 = 2;
+pub const TERMS_VERSION: u32 = 3;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/tester-terms";
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
@@ -54,6 +54,9 @@ const CLIP_MAX: Duration = Duration::from_secs(10 * 60);
 const CLIP_MIN_S: f64 = 5.0;
 /// Sent clips stay listed (picture and description only) this long, so they can still be deleted.
 const SENT_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+/// After someone takes control back from the learned model, frames are marked "after_takeover"
+/// for this long: what they did then is what the model should have done.
+const TAKEOVER_WINDOW: Duration = Duration::from_secs(10);
 /// Seconds of any one program recorded a day.
 pub const PER_PROGRAM_DAY_S: f64 = 2.0 * 3600.0;
 
@@ -754,6 +757,12 @@ mod imp {
         timing: Timing,
         /// Most frames a second it's captured at: the monitor's refresh rate.
         hz: u32,
+        /// While the learned model played (frames marked "autoplay": its own presses, which the
+        /// trainer never learns from) and just after someone took over ("after_takeover"), and
+        /// what the model had been asked to do.
+        autoplay_frames: u64,
+        takeover_frames: u64,
+        goals: Vec<String>,
     }
 
     /// Where a clip's time goes, per frame: checking the window, grabbing it and encoding it.
@@ -970,6 +979,14 @@ mod imp {
             "os": std::env::consts::OS,
             "panoram_version": env!("CARGO_PKG_VERSION"),
         });
+        let mut meta = meta;
+        if o.autoplay_frames + o.takeover_frames > 0 {
+            meta["autoplay"] = serde_json::json!({
+                "goals": o.goals,
+                "frames": o.autoplay_frames,
+                "after_takeover_frames": o.takeover_frames,
+            });
+        }
         if let Ok(text) = serde_json::to_string_pretty(&meta) {
             let _ = std::fs::write(dir.join("meta.json"), text);
         }
@@ -1300,6 +1317,9 @@ mod imp {
                             changing_frames: 0,
                             timing: Timing::default(),
                             hz,
+                            autoplay_frames: 0,
+                            takeover_frames: 0,
+                            goals: Vec::new(),
                         });
                     }
                     Err(e) => {
@@ -1312,6 +1332,21 @@ mod imp {
             let Some(o) = open.as_mut() else { continue };
             o.capture_size = size;
             let t_encode = Instant::now();
+            let auto = crate::skill::playing();
+            let goal = match &auto {
+                Some(g) => {
+                    o.clip.marks.push("autoplay");
+                    o.autoplay_frames += 1;
+                    Some(g.clone())
+                }
+                None => crate::skill::taken_over(TAKEOVER_WINDOW).inspect(|_| {
+                    o.clip.marks.push("after_takeover");
+                    o.takeover_frames += 1;
+                }),
+            };
+            if let Some(g) = goal.filter(|g| !o.goals.contains(g)) {
+                o.goals.push(g);
+            }
             if let Err(e) = o.clip.add_with(&rgb, Some((&square, square_at)), &inputs, pointer) {
                 crate::logs::append("train", &format!("recording failed: {e:#}"));
                 let _ = std::fs::remove_dir_all(folder().join(&o.id));
@@ -1320,7 +1355,8 @@ mod imp {
             }
             o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
             o.timing.report(&o.program);
-            o.input_frames += active as u64;
+            // The model's own presses aren't someone using the program.
+            o.input_frames += (active && auto.is_none()) as u64;
             o.changing_frames += moved as u64;
             last_kept = rgb;
             let program = o.program.clone();

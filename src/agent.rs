@@ -405,7 +405,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 ui.clear_caption();
                 ui.status("Playing with the learned model · say \"stop\" to end");
                 ui.log(format!("Autoplay: the learned model plays {name}"));
-                if let Err(e) = crate::skill::play(&path, &ctx.cancel, ui) {
+                if let Err(e) = crate::skill::play(&path, &h.request, &ctx.cancel, ui) {
                     stats.failed_actions += 1;
                     ui.error(format!("The learned model stopped: {e:#}"));
                 }

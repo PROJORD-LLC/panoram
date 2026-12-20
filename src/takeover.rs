@@ -43,6 +43,11 @@ pub fn task_ended(cancel: &Arc<AtomicBool>) -> bool {
     TOOK_OVER.swap(false, Ordering::Relaxed)
 }
 
+/// Whether the running task is being stopped because you took over (before `task_ended`).
+pub fn taking_over() -> bool {
+    TOOK_OVER.load(Ordering::Relaxed)
+}
+
 /// You pressed a key or clicked: stop the running task, if any.
 fn touched() {
     if !ENABLED.load(Ordering::Relaxed) {
