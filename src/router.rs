@@ -22,6 +22,9 @@ pub enum Intent {
     /// words the quick phrases in profile.rs didn't catch. The name passed profile::clean, so
     /// it's only a name.
     Name(String, crate::profile::Part),
+    /// A question to answer in words, not on the screen (plan part A1): facts, news, about Pano.
+    #[allow(dead_code)]
+    Question(crate::ask::Question),
     /// Background speech, talking to someone else, filler, TV, etc.
     Ignore,
 }
@@ -185,6 +188,7 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
             Intent::Chat(_) => "chat",
             Intent::Training(_) => "training",
             Intent::Name(..) => "name",
+            Intent::Question(_) => "question",
             Intent::Ignore => "ignore",
         }
     }

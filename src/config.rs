@@ -157,6 +157,9 @@ pub struct Config {
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
+    /// The user turned off starting Panoram with the computer (part K); on by default.
+    #[serde(default)]
+    pub autostart_off: bool,
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,

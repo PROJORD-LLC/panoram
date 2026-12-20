@@ -2,8 +2,11 @@
 // Copyright (c) 2026 PROJORD LLC. Licensed under the MIT License (see LICENSE).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod account;
 mod agreement;
+mod ask;
+mod autostart;
 mod agent;
 mod backdrop;
 mod brain;
@@ -20,6 +23,7 @@ mod training_voice;
 mod understand;
 mod data;
 mod desktop;
+mod device;
 mod ears;
 mod engine;
 mod greet;
@@ -531,6 +535,10 @@ impl App {
             overlay::intro(length.as_secs_f32());
             cfg.intro_played = true;
             cfg.save();
+        }
+        // Starts with the computer unless turned off (part K); kept in step each start.
+        if let Err(e) = autostart::set(!cfg.autostart_off) {
+            ui_handle.log(format!("Couldn't set Panoram to start with the computer: {e:#}"));
         }
         // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
         let agreeing = (!agreed || !cfg.connected())

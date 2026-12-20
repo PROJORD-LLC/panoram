@@ -121,6 +121,9 @@ pub fn send_current(install_id: &str, keys: &[String]) -> anyhow::Result<()> {
     if body.trim().is_empty() {
         anyhow::bail!("nothing logged yet");
     }
+    // Device details (part C) at the top of a sent log.
+    let device = crate::device::report();
+    let body = if device.is_empty() { body } else { format!("{device}\n\n{body}") };
     crate::telemetry::upload_log(install_id, &file_name(&path), 0, "sent", &body)
 }
 
