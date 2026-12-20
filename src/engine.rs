@@ -479,6 +479,20 @@ fn controller(
     let mut last_command_at: Option<Instant> = None;
     // The chat page last shown by voice, and when: "earlier" goes back from it.
     let mut chat_page: Option<(usize, Instant)> = None;
+    // The service's models, for changing them by voice (settings.rs): one free request, in the
+    // background, when Pano starts.
+    let model_list: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
+    {
+        let (out, p) = (model_list.clone(), settings.provider);
+        let key = if p == crate::config::Provider::Local { settings.base_url.clone() } else { settings.api_key.clone() };
+        let _ = std::thread::Builder::new().name("models".into()).spawn(move || {
+            if let Ok(list) = crate::models::list(p, &key) {
+                if let Ok(mut l) = out.lock() {
+                    *l = Some(list);
+                }
+            }
+        });
+    }
 
     while running.load(Ordering::Relaxed) {
         let raw = match utt_rx.recv_timeout(Duration::from_millis(200)) {
@@ -587,9 +601,23 @@ fn controller(
             connect_by_voice(&ui, &utt_rx, &say, &running, Some(to));
             continue;
         }
-        if let Some(change) = crate::settings::change(&raw) {
+        // "What models are there?" / "use Claude Sonnet 5.5": the service's models, listed once
+        // at the start (no waiting here).
+        let models = model_list.lock().ok().and_then(|l| l.clone());
+        if crate::settings::wants_models(&raw) {
             ui.user(raw.clone());
-            let (said, done) = crate::settings::ask(change);
+            let text = crate::settings::models_text(models.as_deref());
+            ui.message(text.clone());
+            let _ = speak.send(text.replace('\u{2022}', ""));
+            telemetry::utterance(&raw, "settings", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        if let Some(change) =
+            crate::settings::change(&raw).or_else(|| crate::settings::model_change(&raw, models.as_deref()))
+        {
+            ui.user(raw.clone());
+            let (said, done) = crate::settings::ask(change.clone());
             if let crate::settings::Change::SpeakReplies(on) = change {
                 // At once, so this reply follows the new setting.
                 voice::set_enabled(on);
@@ -599,7 +627,7 @@ fn controller(
             }
             if done {
                 ui.log(format!("Setting changed by voice: {change:?}"));
-                if let crate::settings::Change::Provider(_) = change {
+                if change.restarts() {
                     // This engine stops for the new one, which says so (main.rs).
                     push_transcript(&mut transcript, raw);
                     continue;
