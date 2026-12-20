@@ -4292,6 +4292,7 @@ dependencies = [
  "gemm",
  "image",
  "keyring",
+ "libc",
  "num2words",
  "objc2 0.6.5",
  "openh264",
