@@ -212,7 +212,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
 
     // Already agreed, with no AI service yet: straight to connecting one.
     if agreement::accepted() {
-        connect_by_voice(ui, &rx, &say, running);
+        connect_by_voice(ui, &rx, &say, running, None);
         running.store(false, Ordering::Relaxed);
         return;
     }
@@ -243,7 +243,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                         std::thread::sleep(Duration::from_millis(3500));
                         if !connected {
                             while rx.try_recv().is_ok() {}
-                            connect_by_voice(ui, &rx, &say, running);
+                            connect_by_voice(ui, &rx, &say, running, None);
                         }
                         running.store(false, Ordering::Relaxed);
                         return;
@@ -314,7 +314,10 @@ fn connect_by_voice(
     rx: &crossbeam_channel::Receiver<ears::Heard>,
     say: &dyn Fn(&str),
     running: &Arc<AtomicBool>,
-) {
+    // From settings, with the service already named ("use OpenAI"), or `Some(None)` for any
+    // ("add a key"): straight to it, and "never mind" stops. `None`: first run, no way out.
+    from_settings: Option<Option<crate::config::Provider>>,
+) -> bool {
     use crate::config::Provider;
     use crate::connect::{self, Choice, Connection};
     enum Wait {
@@ -327,22 +330,54 @@ fn connect_by_voice(
         say(text);
     };
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
-    ask(connect::ASK, Tone::Normal);
+    let finish = |c: Connection| {
+        ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
+        let line = connect::connected_line(&c);
+        connect::deliver(c);
+        ui.success(line.clone());
+        say(&line);
+        std::thread::sleep(Duration::from_millis(3000));
+    };
     let mut wait = Wait::Choice;
+    match from_settings {
+        // "Connect the model on this computer": found at once if it's running.
+        Some(Some(Provider::Local)) => match find_local() {
+            Some(c) => {
+                finish(c);
+                return true;
+            }
+            None => {
+                connect::open_page(Provider::Local.key_url());
+                ask(connect::NO_LOCAL, Tone::Normal);
+                wait = Wait::LocalProgram;
+            }
+        },
+        Some(Some(p)) if p != Provider::Local => {
+            connect::open_page(p.key_url());
+            ask(&connect::key_page_line(p), Tone::Normal);
+            wait = Wait::Key(p);
+        }
+        _ => ask(connect::ASK, Tone::Normal),
+    }
     while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => return false,
         };
         if heard.over_pano {
             continue;
         }
         if router::is_turn_off(&heard.text) {
             running.store(false, Ordering::Relaxed);
-            return;
+            return false;
         }
         ui.user(heard.text.clone());
+        if from_settings.is_some() && connect::is_cancel(&heard.text) {
+            ui.message(connect::CANCELLED);
+            say(connect::CANCELLED);
+            return false;
+        }
         let mut done: Option<Connection> = None;
         // A choice can be (re)made at any point.
         match connect::choice(&heard.text) {
@@ -350,7 +385,7 @@ fn connect_by_voice(
                 Some(c) => done = Some(c),
                 None => {
                     connect::open_page(Provider::Local.key_url());
-                    ask("I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.", Tone::Normal);
+                    ask(connect::NO_LOCAL, Tone::Normal);
                     wait = Wait::LocalProgram;
                 }
             },
@@ -389,15 +424,11 @@ fn connect_by_voice(
             },
         }
         if let Some(c) = done {
-            ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
-            let line = connect::connected_line(&c);
-            connect::deliver(c);
-            ui.success(line.clone());
-            say(&line);
-            std::thread::sleep(Duration::from_millis(3000));
-            return;
+            finish(c);
+            return true;
         }
     }
+    false
 }
 
 fn controller(
@@ -446,6 +477,8 @@ fn controller(
     let mut current: Option<Task> = None;
     // When the last command was given, for short follow-ups like "a little more".
     let mut last_command_at: Option<Instant> = None;
+    // The chat page last shown by voice, and when: "earlier" goes back from it.
+    let mut chat_page: Option<(usize, Instant)> = None;
 
     while running.load(Ordering::Relaxed) {
         let raw = match utt_rx.recv_timeout(Duration::from_millis(200)) {
@@ -504,6 +537,26 @@ fn controller(
             continue;
         }
 
+        // "Show the chat" / "earlier": what was said this session, in the bar (history.rs). Not
+        // added to the chat itself.
+        let earlier = chat_page.filter(|(_, at)| at.elapsed() < Duration::from_secs(45)).is_some()
+            && crate::history::wants_earlier(&raw);
+        if crate::history::wants_chat(&raw) || earlier {
+            let n = if earlier { chat_page.map_or(0, |(n, _)| n + 1) } else { 0 };
+            match crate::history::page(&ui.snapshot().log, n) {
+                Some(text) => {
+                    ui.message(text);
+                    chat_page = Some((n, Instant::now()));
+                }
+                None => {
+                    ui.message("That's the start of the chat.");
+                    chat_page = None;
+                }
+            }
+            telemetry::utterance(&raw, "chat", None);
+            continue;
+        }
+
         // "What are my settings?" / "turn off spoken replies" / "use OpenAI": settings by voice
         // (settings.rs), handled here with no network. The window saves and applies changes.
         if crate::settings::wants_list(&raw) || crate::settings::wants_advanced(&raw) {
@@ -513,6 +566,25 @@ fn controller(
             let _ = speak.send(text.replace('\u{2022}', ""));
             telemetry::utterance(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Connect OpenAI", "add a key", or switching to a service that isn't connected yet:
+        // connecting by voice, here in the bar. The window keeps it and restarts on it (main.rs).
+        let connect_to = crate::settings::wants_connect(&raw).or_else(|| match crate::settings::change(&raw) {
+            Some(crate::settings::Change::Provider(p)) if !crate::settings::is_connected(p) => Some(Some(p)),
+            _ => None,
+        });
+        if let Some(to) = connect_to {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "settings", None);
+            push_transcript(&mut transcript, raw);
+            if let Some(t) = &current {
+                t.cancel.store(true, Ordering::Relaxed);
+            }
+            let say = |text: &str| {
+                let _ = speak.send(text.replace('\u{2022}', ""));
+            };
+            connect_by_voice(&ui, &utt_rx, &say, &running, Some(to));
             continue;
         }
         if let Some(change) = crate::settings::change(&raw) {

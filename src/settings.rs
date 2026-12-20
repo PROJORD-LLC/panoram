@@ -244,6 +244,41 @@ fn switch(p: &str) -> Option<Change> {
     Some(Change::Provider(target))
 }
 
+/// Whether a service can be switched to without connecting it first.
+pub fn is_connected(p: Provider) -> bool {
+    view().connected.contains(&p)
+}
+
+/// "Connect OpenAI", "add an API key", "connect a different AI": `Some(Some(service))` when one is
+/// named, `Some(None)` to choose.
+pub fn wants_connect(text: &str) -> Option<Option<Provider>> {
+    let p = phrase(text);
+    let rest = p
+        .strip_prefix("connect ")
+        .or(p.strip_prefix("add "))
+        .or(p.strip_prefix("set up "))
+        .or(p.strip_prefix("change "))?;
+    let rest = rest.trim_start_matches("a ").trim_start_matches("an ").trim_start_matches("another ").trim_start_matches("my ");
+    let named = match rest.trim_end_matches(" key").trim_end_matches(" api") {
+        "anthropic" | "claude" | "anthropic api" | "claude api" => Some(Provider::Anthropic),
+        "openai" | "open ai" | "chatgpt" | "chat gpt" | "openai api" => Some(Provider::OpenAI),
+        "gemini" | "google gemini" | "google" | "gemini api" => Some(Provider::Gemini),
+        "openrouter" | "open router" => Some(Provider::OpenRouter),
+        "local model" | "model on this computer" | "model on my computer" => Some(Provider::Local),
+        _ => None,
+    };
+    if named.is_some() {
+        // "Change to Gemini" is a switch (`change`), not connecting it again.
+        return (!p.starts_with("change ")).then_some(named);
+    }
+    matches!(
+        rest,
+        "api key" | "key" | "new key" | "different ai" | "different ai service" | "new ai" | "ai service"
+            | "new ai service" | "other ai" | "different service" | "the ai service" | "ai"
+    )
+    .then_some(None)
+}
+
 /// Puts a change through: queued for the window to save and apply. Returns what to say, and
 /// whether it went through.
 pub fn ask(c: Change) -> (String, bool) {
@@ -258,12 +293,6 @@ pub fn ask(c: Change) -> (String, bool) {
         Change::ShareUsage(false) => "Sharing usage data is off.".to_string(),
         Change::Provider(p) if v.provider == Some(p) => {
             return (format!("I'm already using {}.", switch_name(p)), false);
-        }
-        Change::Provider(p) if !v.connected.contains(&p) => {
-            return (
-                format!("{} isn't connected yet. Connecting a new service by voice comes soon.", crate::connect::name(p)),
-                false,
-            );
         }
         // Said by the engine that takes over (main.rs), once it's running.
         Change::Provider(p) => switched_line(p),
@@ -325,6 +354,14 @@ mod tests {
         assert_eq!(change("Change the AI service to Claude"), Some(Change::Provider(Provider::Anthropic)));
         assert_eq!(change("Switch to the local model"), Some(Change::Provider(Provider::Local)));
         assert_eq!(change("Switch to the next tab"), None);
+        assert_eq!(wants_connect("Connect OpenAI."), Some(Some(Provider::OpenAI)));
+        assert_eq!(wants_connect("Add my Gemini key"), Some(Some(Provider::Gemini)));
+        assert_eq!(wants_connect("Add an API key."), Some(None));
+        assert_eq!(wants_connect("Connect a different AI."), Some(None));
+        assert_eq!(wants_connect("Connect to Wi-Fi"), None);
+        assert_eq!(wants_connect("Add a new slide"), None);
+        assert_eq!(wants_connect("Change to Gemini"), None);
+        assert_eq!(wants_connect("Change the AI service"), Some(None));
         assert_eq!(change("Turn on the lights in Minecraft"), None);
     }
 
@@ -341,7 +378,8 @@ mod tests {
         assert!(l.contains("AI service: Google Gemini"), "{l}");
         let a = advanced();
         assert!(a.contains("OpenAI"), "{a}");
-        assert!(!ask(Change::Provider(Provider::Anthropic)).1);
+        assert!(is_connected(Provider::OpenAI) && !is_connected(Provider::Anthropic));
+        assert!(!ask(Change::Provider(Provider::Gemini)).1, "already in use");
         assert!(ask(Change::Provider(Provider::OpenAI)).1);
         let _ = take_changes();
     }

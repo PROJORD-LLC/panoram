@@ -12,6 +12,7 @@ mod claude_code;
 mod config;
 mod connect;
 mod settings;
+mod history;
 mod data;
 mod desktop;
 mod ears;
@@ -1170,8 +1171,15 @@ impl eframe::App for App {
         }
         // An AI service connected by voice: keep it.
         if let Some(c) = connect::take_delivered() {
+            let before = self.cfg.provider;
             connect::apply(&mut self.cfg, &c);
             self.cfg.save();
+            // Connected from settings while running: start again on it, in the same bar.
+            let p = self.cfg.provider;
+            if let Some(engine) = self.engine.take() {
+                let line = (p != before).then(|| settings::switched_line(p));
+                self.start_with(Some(engine.hand_over()), line);
+            }
         }
         if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
             let done = self.agreeing.take().expect("checked above");

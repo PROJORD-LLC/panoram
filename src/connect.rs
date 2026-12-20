@@ -64,6 +64,18 @@ pub fn choice(heard: &str) -> Option<Choice> {
     None
 }
 
+pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
+
+pub const CANCELLED: &str = "Okay, I'll leave the AI service as it is.";
+
+/// "Never mind", "cancel", "stop": leaving connecting a service from settings.
+pub fn is_cancel(heard: &str) -> bool {
+    let w = words(heard);
+    ["never mind", "nevermind", "cancel", "stop", "forget it", "not now", "leave it", "skip"]
+        .iter()
+        .any(|p| w.contains(&format!(" {p} ")))
+}
+
 /// "I've copied my key", "done", "got it".
 pub fn says_copied(heard: &str) -> bool {
     let w = words(heard);
