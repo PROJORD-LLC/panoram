@@ -10,6 +10,8 @@ mod brain;
 mod chat;
 mod claude_code;
 mod config;
+mod connect;
+mod settings;
 mod data;
 mod desktop;
 mod ears;
@@ -453,6 +455,7 @@ impl App {
         // A later start or a panoram:// link can now wake the window.
         link::set_ctx(&cc.egui_ctx);
         let mut cfg = Config::load();
+        settings::publish(&cfg);
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
@@ -479,7 +482,9 @@ impl App {
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
-        let agreeing = (!agreed).then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone()));
+        // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
+        let agreeing = (!agreed || !cfg.connected())
+            .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), cfg.connected()));
         Self {
             agreeing,
             updater: updater::Updater::spawn(cc.egui_ctx.clone()),
@@ -856,6 +861,11 @@ impl App {
     }
 
     fn start(&mut self) {
+        self.start_with(None, None);
+    }
+
+    /// Starts Pano: in the agreement mode's bar if given, saying `greeting` first if given.
+    fn start_with(&mut self, bar: Option<(std::sync::Arc<overlay::Overlay>, std::sync::Arc<meter::VoiceMeter>)>, greeting: Option<String>) {
         let mut s = self.cfg.run_settings();
         if s.provider.needs_key() && s.api_key.is_empty() {
             self.error = Some("Enter an API key first.".into());
@@ -892,7 +902,7 @@ impl App {
         // Sends nothing unless usage sharing is on; ready in case it's turned on mid-session.
         telemetry::start_session(&s, &self.cfg.install_id);
         self.ui.status("Starting…");
-        self.engine = Some(Engine::start(s, self.ui.clone()));
+        self.engine = Some(Engine::start_with(s, self.ui.clone(), bar, greeting));
     }
 
     /// Turns usage sharing on or off (from the one-time question or settings) and saves.
@@ -1144,8 +1154,33 @@ impl eframe::App for App {
                 telemetry::set_accepted(true);
             }
         }
+        // Settings changed by voice (settings.rs): save them, and restart the engine in the same
+        // bar for a different AI service.
+        for change in settings::take_changes() {
+            if let settings::Change::ShareUsage(on) = change {
+                self.set_share_usage(on);
+            } else if settings::apply(&mut self.cfg, change) {
+                self.cfg.save();
+                if let (Some(engine), settings::Change::Provider(p)) = (self.engine.take(), change) {
+                    self.start_with(Some(engine.hand_over()), Some(settings::switched_line(p)));
+                }
+            } else {
+                self.cfg.save();
+            }
+        }
+        // An AI service connected by voice: keep it.
+        if let Some(c) = connect::take_delivered() {
+            connect::apply(&mut self.cfg, &c);
+            self.cfg.save();
+        }
         if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
-            self.agreeing = None;
+            let done = self.agreeing.take().expect("checked above");
+            // Agreed, with an AI service ready: Pano starts at once in the same bar and asks what
+            // to do. Otherwise the bar closes and the window shows what's next.
+            if self.cfg.terms_accepted() && self.cfg.connected() && self.engine.is_none() {
+                // Projord accounts don't have a name yet: "Thanks!" until they do.
+                self.start_with(Some(done.hand_over()), Some(agreement::ready_line(None)));
+            }
         }
         // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch
         // the window up.

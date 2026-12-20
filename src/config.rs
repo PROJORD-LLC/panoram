@@ -213,6 +213,8 @@ impl Config {
         if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, s);
         }
+        // Settings by voice reads them from here.
+        crate::settings::publish(self);
     }
 
     pub fn run_settings(&self) -> RunSettings {

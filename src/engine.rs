@@ -27,6 +27,9 @@ const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct Engine {
     _overlay: Arc<Overlay>,
+    meter: Arc<VoiceMeter>,
+    /// Handing the bar to the next engine: stopping doesn't hide it.
+    handing_over: AtomicBool,
     pointer: Arc<Pointer>,
     running: Arc<AtomicBool>,
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
@@ -43,13 +46,27 @@ struct Task {
 }
 
 impl Engine {
-    pub fn start(settings: RunSettings, ui: UiHandle) -> Engine {
-        let voice_meter = VoiceMeter::new();
+    /// Starts, taking over the bar from the agreement mode if given (so it doesn't close and
+    /// reopen), and says `greeting` first if given.
+    pub fn start_with(
+        settings: RunSettings,
+        ui: UiHandle,
+        bar: Option<(Arc<Overlay>, Arc<VoiceMeter>)>,
+        greeting: Option<String>,
+    ) -> Engine {
+        let (overlay, voice_meter) = match bar {
+            Some(b) => b,
+            None => {
+                let m = VoiceMeter::new();
+                (Arc::new(Overlay::show(m.clone(), ui.captions())), m)
+            }
+        };
         let pointer = Pointer::show();
         let running = Arc::new(AtomicBool::new(true));
         let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
-        let overlay = Arc::new(Overlay::show(voice_meter.clone(), ui.captions()));
         let engine = Engine {
+            meter: voice_meter.clone(),
+            handing_over: AtomicBool::new(false),
             _overlay: overlay.clone(),
             pointer: pointer.clone(),
             running: running.clone(),
@@ -79,20 +96,28 @@ impl Engine {
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting))
             .expect("spawn controller");
         engine
+    }
+
+    /// Stops this engine but keeps its bar up, for the next engine to take over.
+    pub fn hand_over(self) -> (Arc<Overlay>, Arc<VoiceMeter>) {
+        self.handing_over.store(true, Ordering::Relaxed);
+        (self._overlay.clone(), self.meter.clone())
     }
 
     /// Before the terms are agreed: only the bar and the microphone, listening for a clear
     /// "I agree" (agreement.rs). Nothing else runs: no screen, no AI, no mouse or keyboard. Stops
     /// itself once Projord confirms.
-    pub fn start_agreement(install_id: String, ui: UiHandle) -> Engine {
+    pub fn start_agreement(install_id: String, ui: UiHandle, connected: bool) -> Engine {
         let voice_meter = VoiceMeter::new();
         let pointer = Pointer::hidden();
         let running = Arc::new(AtomicBool::new(true));
         let overlay = Arc::new(Overlay::show(voice_meter.clone(), ui.captions()));
         let engine = Engine {
+            meter: voice_meter.clone(),
+            handing_over: AtomicBool::new(false),
             _overlay: overlay,
             pointer,
             running: running.clone(),
@@ -101,7 +126,11 @@ impl Engine {
         };
         std::thread::Builder::new()
             .name("agreement".into())
-            .spawn(move || agree_by_voice(&install_id, &ui, &running, voice_meter))
+            .spawn(move || {
+                agree_by_voice(&install_id, &ui, &running, voice_meter, connected);
+                // Wakes the window, which takes over from here (main.rs).
+                ui.status("Ready");
+            })
             .expect("spawn agreement");
         engine
     }
@@ -117,7 +146,9 @@ impl Engine {
     }
 
     pub fn stop(&self) {
-        self._overlay.hide();
+        if !self.handing_over.load(Ordering::Relaxed) {
+            self._overlay.hide();
+        }
         self.pointer.hide();
         self.running.store(false, Ordering::Relaxed);
         if let Ok(c) = self.current_cancel.lock() {
@@ -136,7 +167,7 @@ impl Drop for Engine {
 
 /// Shows and reads the terms notice, waits for a clear "I agree", sends the record to Projord
 /// and keeps trying until Projord confirms. Anything else said only gets the notice again.
-fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>) {
+fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
     let echo = Arc::new(voice::Echo::default());
     let speak = voice::spawn(running.clone(), echo.clone());
@@ -179,6 +210,12 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     };
     ui.log("Waiting for agreement to the terms, by voice.");
 
+    // Already agreed, with no AI service yet: straight to connecting one.
+    if agreement::accepted() {
+        connect_by_voice(ui, &rx, &say, running);
+        running.store(false, Ordering::Relaxed);
+        return;
+    }
     // An agreement already given, not yet confirmed (offline last time): send it again.
     let mut pending = agreement::load_pending();
     if pending.is_none() {
@@ -200,8 +237,14 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                         let line = agreement::confirmed_line();
                         ui.success(line.clone());
                         say(&line);
-                        // Leave the green line up for its reading time, then hand over.
-                        std::thread::sleep(Duration::from_secs(6));
+                        // Leave the green line up for its reading time, then hand over: Pano starts
+                        // and asks what to do (main.rs), in the same bar. With no AI service yet,
+                        // say what's next instead.
+                        std::thread::sleep(Duration::from_millis(3500));
+                        if !connected {
+                            while rx.try_recv().is_ok() {}
+                            connect_by_voice(ui, &rx, &say, running);
+                        }
                         running.store(false, Ordering::Relaxed);
                         return;
                     }
@@ -262,6 +305,101 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     }
 }
 
+/// Connecting an AI service by voice (connect.rs): Pano lists the choices, you say one. A key is
+/// made on the service's page in your browser and read from the clipboard when you say you've
+/// copied it; a model on this computer is found by itself. Ends once connected (green), handing
+/// the connection to the window to keep, or when Panoram is turned off.
+fn connect_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+) {
+    use crate::config::Provider;
+    use crate::connect::{self, Choice, Connection};
+    enum Wait {
+        Choice,
+        Key(Provider),
+        LocalProgram,
+    }
+    let ask = |text: &str, tone: Tone| {
+        ui.notice(text.to_string(), tone, &[]);
+        say(text);
+    };
+    let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
+    ask(connect::ASK, Tone::Normal);
+    let mut wait = Wait::Choice;
+    while running.load(Ordering::Relaxed) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if heard.over_pano {
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            return;
+        }
+        ui.user(heard.text.clone());
+        let mut done: Option<Connection> = None;
+        // A choice can be (re)made at any point.
+        match connect::choice(&heard.text) {
+            Some(Choice::Local) => match find_local() {
+                Some(c) => done = Some(c),
+                None => {
+                    connect::open_page(Provider::Local.key_url());
+                    ask("I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.", Tone::Normal);
+                    wait = Wait::LocalProgram;
+                }
+            },
+            Some(Choice::Service(p)) if !connect::says_copied(&heard.text) => {
+                connect::open_page(p.key_url());
+                ask(&connect::key_page_line(p), Tone::Normal);
+                wait = Wait::Key(p);
+            }
+            Some(Choice::OwnKey) => {
+                ask(connect::WHICH_SERVICE, Tone::Normal);
+                wait = Wait::Choice;
+            }
+            _ => match wait {
+                Wait::Key(p) if connect::says_copied(&heard.text) => {
+                    let key = connect::clipboard_text().unwrap_or_default();
+                    if !connect::looks_like_key(p, &key) {
+                        ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then say \u{201c}I've copied my key\u{201d}.", connect::name(p)), Tone::Warning);
+                    } else {
+                        let _busy = ui.busy();
+                        ui.status("Checking the key");
+                        match connect::check_key(p, &key) {
+                            Ok(()) => done = Some(Connection::Key(p, key)),
+                            Err(e) => {
+                                ui.log(format!("{} didn't accept the key: {e:#}", connect::name(p)));
+                                ask(&format!("{} didn't accept that key. Copy it again, then say \u{201c}I've copied my key\u{201d}.", connect::name(p)), Tone::Warning);
+                            }
+                        }
+                    }
+                }
+                Wait::LocalProgram if connect::says_done(&heard.text) => match find_local() {
+                    Some(c) => done = Some(c),
+                    None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
+                },
+                Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
+                _ => {}
+            },
+        }
+        if let Some(c) = done {
+            ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
+            let line = connect::connected_line(&c);
+            connect::deliver(c);
+            ui.success(line.clone());
+            say(&line);
+            std::thread::sleep(Duration::from_millis(3000));
+            return;
+        }
+    }
+}
+
 fn controller(
     settings: RunSettings,
     ui: UiHandle,
@@ -270,6 +408,7 @@ fn controller(
     voice_meter: Arc<VoiceMeter>,
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
+    greeting: Option<String>,
 ) {
     let action = match &settings.fast_model {
         Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
@@ -294,6 +433,11 @@ fn controller(
     let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
+    // Just after agreeing to the terms: a friendly hand-off, said aloud like the notice was.
+    if let Some(g) = greeting {
+        ui.message(g.clone());
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
+    }
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
@@ -356,6 +500,44 @@ fn controller(
             }
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // "What are my settings?" / "turn off spoken replies" / "use OpenAI": settings by voice
+        // (settings.rs), handled here with no network. The window saves and applies changes.
+        if crate::settings::wants_list(&raw) || crate::settings::wants_advanced(&raw) {
+            ui.user(raw.clone());
+            let text = if crate::settings::wants_advanced(&raw) { crate::settings::advanced() } else { crate::settings::list() };
+            ui.message(text.clone());
+            let _ = speak.send(text.replace('\u{2022}', ""));
+            telemetry::utterance(&raw, "settings", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        if let Some(change) = crate::settings::change(&raw) {
+            ui.user(raw.clone());
+            let (said, done) = crate::settings::ask(change);
+            if let crate::settings::Change::SpeakReplies(on) = change {
+                // At once, so this reply follows the new setting.
+                voice::set_enabled(on);
+                if !on {
+                    echo.hush();
+                }
+            }
+            if done {
+                ui.log(format!("Setting changed by voice: {change:?}"));
+                if let crate::settings::Change::Provider(_) = change {
+                    // This engine stops for the new one, which says so (main.rs).
+                    push_transcript(&mut transcript, raw);
+                    continue;
+                }
+                ui.message(said.clone());
+            } else {
+                ui.warning(said.clone());
+            }
+            let _ = speak.send(said);
+            telemetry::utterance(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
             continue;
         }

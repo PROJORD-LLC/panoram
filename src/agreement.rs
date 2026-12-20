@@ -388,6 +388,15 @@ pub fn waiting_line(o: &Outcome) -> &'static str {
     }
 }
 
+/// After agreeing, with an AI service connected: Pano is ready. With the Projord account's first
+/// name once accounts have one.
+pub fn ready_line(name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("Thanks, {n}! So, what should we start with?"),
+        None => "Thanks! So, what should we start with?".to_string(),
+    }
+}
+
 /// What's said once Projord confirms (green).
 pub fn confirmed_line() -> String {
     format!("Confirmed. You agreed to the Terms of Use and Privacy Policy of {TERMS_DATE}.")

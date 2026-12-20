@@ -43,6 +43,9 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 # Checks Projord's signature on the terms receipt (agreement.rs). Already built in for HTTPS.
 ring = "0.17"
+# Reads a copied API key when you say "I've copied my key" (connect.rs). Already in the build
+# through eframe.
+arboard = { version = "3.7", default-features = false }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 calamine = "0.40"
 csv = "1"
