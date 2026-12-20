@@ -332,6 +332,53 @@ pub fn record(install_id: &str, answers: &[(String, Vec<f32>)]) -> crate::agreem
 mod tests {
     use super::*;
 
+    /// The whole joining path against the live services, without touching this computer's
+    /// Training Program state: PANORAM_TEST_WAV is a 16 kHz mono WAV of the three answers. Sends a
+    /// record (left in the bucket under training/<random id>/, to delete afterwards), joins with
+    /// the receipt, checks a changed receipt is refused, then leaves (deleting the test member).
+    #[test]
+    #[ignore]
+    fn live_join_round_trip() {
+        let wav = std::fs::read(std::env::var("PANORAM_TEST_WAV").unwrap()).unwrap();
+        let pcm: Vec<f32> = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let id = uuid::Uuid::new_v4().to_string();
+        let said = "I'm 18 or older. I live outside them. I agree.";
+        let rec = record(&id, &[(said.to_string(), pcm)]);
+        let out = crate::agreement::submit(&rec);
+        println!("install {id}: {out:?}");
+        let crate::agreement::Outcome::Confirmed(receipt) = out else { panic!("not confirmed") };
+        assert!(receipt.valid_for_training(&id) && !receipt.valid_for(&id));
+
+        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let join = |agreement: &serde_json::Value| {
+            let mut res = agent
+                .post("https://panoram-tester.jmiller-08c.workers.dev/v1/join")
+                .send_json(serde_json::json!({
+                    "adult": true, "region_ok": true, "terms": tester::TERMS_VERSION,
+                    "app_version": "live-join-test", "agreement": agreement,
+                }))
+                .unwrap();
+            let status = res.status().as_u16();
+            (status, res.body_mut().read_json::<serde_json::Value>().unwrap_or_default())
+        };
+        let mut bad = serde_json::to_value(&receipt).unwrap();
+        bad["confirmed_at_ms"] = serde_json::json!(receipt.confirmed_at_ms + 1);
+        let (status, body) = join(&bad);
+        println!("changed receipt: {status} {body}");
+        assert_eq!(status, 403);
+        let (status, body) = join(&serde_json::to_value(&receipt).unwrap());
+        println!("real receipt: {status} {}", body["tester"]);
+        assert_eq!(status, 200);
+        let token = body["token"].as_str().unwrap();
+        let res = agent
+            .delete("https://panoram-tester.jmiller-08c.workers.dev/v1/me")
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .unwrap();
+        println!("left: {}", res.status());
+        assert!(res.status().is_success());
+    }
+
     #[test]
     fn hears_the_training_program_asks() {
         assert_eq!(ask("How's the Training Program?"), Some(Ask::Status));
