@@ -2,8 +2,10 @@
 Type=Application
 Name=Panoram
 Comment=Hands-free, voice-driven computer control
-Exec=Panoram
+Exec=Panoram %u
 Icon=panoram
 StartupWMClass=panoram
 Terminal=false
 Categories=Utility;Accessibility;
+# Opens Panoram from panoram:// links (the link's text is never read).
+MimeType=x-scheme-handler/panoram;

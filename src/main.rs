@@ -20,6 +20,7 @@ mod hands;
 mod hotkey;
 mod ingame;
 mod knowledge;
+mod link;
 mod llm;
 mod lessons;
 mod local;
@@ -61,6 +62,11 @@ use ui_state::UiHandle;
 const LOGO_PNG: &[u8] = include_bytes!("../assets/panoram-256.png");
 
 fn main() -> eframe::Result {
+    // Started by a panoram:// link, which any web page can open: ignore every argument (no
+    // developer flags) and just open, or bring the running copy forward.
+    if link::started_by_link() {
+        return gui();
+    }
     // Claude Code's permission hook (claude_code.rs): decide one tool call and exit, before
     // anything else starts.
     if std::env::args().nth(1).as_deref() == Some("--claude-code-hook") {
@@ -344,6 +350,15 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    gui()
+}
+
+/// Opens Panoram's window, unless a copy is already running: then that copy comes to the front
+/// and this one exits.
+fn gui() -> eframe::Result {
+    if !link::claim() {
+        return Ok(());
+    }
     shortcut::ensure();
 
     // The app ID matches panoram.desktop (packaging/linux), so Linux taskbars show its icon.
@@ -432,6 +447,8 @@ const BUTTON_H: f32 = 46.0;
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // A later start or a panoram:// link can now wake the window.
+        link::set_ctx(&cc.egui_ctx);
         let mut cfg = Config::load();
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
@@ -1450,7 +1467,12 @@ impl eframe::App for App {
             }
         }
         // A caption was clicked: bring the window (and its chat) to the front.
-        if chat::take_focus() {
+        // A caption was clicked, Panoram was started again, or a panoram:// link was opened.
+        let shown = link::take_show();
+        if chat::take_focus() || shown {
+            if shown {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            }
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);

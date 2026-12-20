@@ -1,0 +1,404 @@
+//! `panoram://` links, and one copy of Panoram at a time.
+//!
+//! A web page (for example the Connected apps list on accounts.projord.com) can open Panoram with
+//! a `panoram://open` link. Panoram registers the scheme for the current user: in the registry on
+//! Windows (here, at start), in Info.plist on macOS, and in its menu entry on Linux (shortcut.rs).
+//!
+//! The link only opens Panoram or brings it to the front. Any page can open one, so nothing in it
+//! is read: not the path, not the query, nothing. A copy started by a link also ignores every
+//! command-line flag (see [`started_by_link`]).
+//!
+//! One copy only: a second start (by a link, or any other way) tells the running copy to show its
+//! window and exits. The signal carries no text. Windows: a named mutex finds the first copy and a
+//! message-only window receives the signal. macOS and Linux: a private socket in the user's own
+//! folder. macOS also sends a link to the copy that's running by itself; Panoram answers that
+//! event the same way.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+/// Set when the window should come to the front (a second start, or a link).
+static SHOW: AtomicBool = AtomicBool::new(false);
+/// The window's context, to wake it when the signal arrives while it's idle or minimized.
+static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
+
+/// Whether this copy was started by a `panoram:` link: any argument that starts with `panoram:`,
+/// in any letter case. Such a start ignores all of its arguments, so a crafted link can't slip in
+/// a developer flag such as `--record`.
+pub fn started_by_link() -> bool {
+    is_link_start(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()))
+}
+
+fn is_link_start(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|a| {
+        let a = a.trim_start_matches(['"', '\'', ' ']);
+        a.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("panoram:"))
+    })
+}
+
+/// Called once the window exists, so a signal can wake it.
+pub fn set_ctx(ctx: &eframe::egui::Context) {
+    let _ = CTX.set(ctx.clone());
+    if SHOW.load(Ordering::Relaxed) {
+        ctx.request_repaint();
+    }
+}
+
+/// Whether the window should come to the front this frame.
+pub fn take_show() -> bool {
+    SHOW.swap(false, Ordering::Relaxed)
+}
+
+fn request_show() {
+    crate::logs::append("event", "Coming to the front: Panoram was started again, or a panoram:// link was opened.");
+    SHOW.store(true, Ordering::Relaxed);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// Makes this the only copy. If another copy is running, it's told to show its window, and this
+/// returns false: the caller exits. Otherwise this copy starts listening for later starts, and
+/// registers the link (Windows; elsewhere the packaging does it).
+pub fn claim() -> bool {
+    #[cfg(target_os = "macos")]
+    mac::listen_for_links();
+    if !imp::claim() {
+        return false;
+    }
+    #[cfg(all(windows, not(debug_assertions)))]
+    std::thread::spawn(|| {
+        if let Err(e) = imp::register_scheme() {
+            eprintln!("panoram:// link: {e:#}");
+        }
+    });
+    true
+}
+
+#[cfg(windows)]
+mod imp {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, FindWindowExW,
+        GetClassNameW, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        PostMessageW, RegisterClassExW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, HWND_MESSAGE, MSG, SW_RESTORE,
+        WM_APP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    };
+
+    /// One per user session (`Local\`), so two people signed in to one computer each have their own.
+    const MUTEX: &str = "Local\\com.projord.panoram.one";
+    const CLASS: &str = "PanoramOneCopy";
+    const SHOW_MSG: u32 = WM_APP + 1;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn claim() -> bool {
+        let name = wide(MUTEX);
+        // Kept for the life of the process (never closed): while it's held, this is the copy.
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let other = !mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if other {
+            signal_other();
+            return false;
+        }
+        std::thread::spawn(|| unsafe { listen() });
+        true
+    }
+
+    /// Tells the running copy to come forward. This copy was started in front (by the browser or
+    /// a click), so it may hand that right on; without it, Windows would only flash the taskbar.
+    fn signal_other() {
+        let class = wide(CLASS);
+        // The first copy may still be starting: give it a few seconds to make its window.
+        for _ in 0..30 {
+            let hwnd = unsafe { FindWindowExW(HWND_MESSAGE, std::ptr::null_mut(), class.as_ptr(), std::ptr::null()) };
+            if !hwnd.is_null() {
+                let mut pid = 0u32;
+                unsafe {
+                    GetWindowThreadProcessId(hwnd, &mut pid);
+                    if pid != 0 {
+                        AllowSetForegroundWindow(pid);
+                    }
+                    PostMessageW(hwnd, SHOW_MSG, 0, 0);
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == SHOW_MSG {
+            // Restored here, not only through the window's own frame: the window code doesn't act
+            // on a restore while the window is minimized.
+            bring_main_window_forward();
+            super::request_show();
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+
+    /// Restores Panoram's main window if it's minimized and puts it in front. The main window is
+    /// this process's window that the taskbar shows (not a tool window like the bubble).
+    unsafe fn bring_main_window_forward() {
+        unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> windows_sys::core::BOOL {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != std::process::id() || (IsWindowVisible(hwnd) == 0 && IsIconic(hwnd) == 0) {
+                return 1;
+            }
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 {
+                return 1;
+            }
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            let class = String::from_utf16_lossy(&class[..n]);
+            if class == CLASS || class.starts_with("PanoramOverlay") {
+                return 1;
+            }
+            *(found as *mut HWND) = hwnd;
+            0
+        }
+        let mut main: HWND = std::ptr::null_mut();
+        EnumWindows(Some(each), &mut main as *mut HWND as LPARAM);
+        if main.is_null() {
+            return;
+        }
+        if IsIconic(main) != 0 {
+            ShowWindow(main, SW_RESTORE);
+        }
+        SetForegroundWindow(main);
+    }
+
+    /// A message-only window (never shown) that waits for the signal. It sleeps in GetMessage, so
+    /// it costs nothing between signals.
+    unsafe fn listen() {
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let class = wide(CLASS);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst,
+            lpszClassName: class.as_ptr(),
+            ..std::mem::zeroed()
+        };
+        RegisterClassExW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&msg);
+        }
+    }
+
+    /// Registers `panoram://` for the current user, pointing at this copy. Reads first and writes
+    /// only when the path changed (a moved copy, or the first start), so a normal start costs one
+    /// registry read.
+    #[cfg(not(debug_assertions))]
+    pub fn register_scheme() -> anyhow::Result<()> {
+        let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+        let command = format!("\"{exe}\" \"%1\"");
+        const KEY: &str = "Software\\Classes\\panoram";
+        if reg::read(&format!("{KEY}\\shell\\open\\command")).as_deref() == Some(command.as_str()) {
+            return Ok(());
+        }
+        reg::write(KEY, None, "URL:Panoram")?;
+        reg::write(KEY, Some("URL Protocol"), "")?;
+        reg::write(&format!("{KEY}\\DefaultIcon"), None, &format!("\"{exe}\",0"))?;
+        reg::write(&format!("{KEY}\\shell\\open\\command"), None, &command)?;
+        Ok(())
+    }
+
+    #[cfg(not(debug_assertions))]
+    mod reg {
+        use super::wide;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+            RRF_RT_REG_SZ,
+        };
+
+        /// The default value of `HKCU\<key>`, if it's there.
+        pub fn read(key: &str) -> Option<String> {
+            let k = wide(key);
+            let mut buf = vec![0u16; 2048];
+            let mut size = (buf.len() * 2) as u32;
+            let r = unsafe {
+                RegGetValueW(HKEY_CURRENT_USER, k.as_ptr(), std::ptr::null(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size)
+            };
+            if r != 0 {
+                return None;
+            }
+            let len = (size as usize / 2).saturating_sub(1).min(buf.len());
+            Some(String::from_utf16_lossy(&buf[..len]))
+        }
+
+        /// Sets a text value under `HKCU\<key>`, making the key if needed (None: its default value).
+        pub fn write(key: &str, name: Option<&str>, value: &str) -> anyhow::Result<()> {
+            let k = wide(key);
+            let mut h: HKEY = std::ptr::null_mut();
+            let r = unsafe {
+                RegCreateKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, std::ptr::null(), 0, KEY_SET_VALUE, std::ptr::null(), &mut h, std::ptr::null_mut())
+            };
+            if r != 0 {
+                anyhow::bail!("can't open HKCU\\{key} (error {r})");
+            }
+            let n = name.map(wide);
+            let v = wide(value);
+            let r = unsafe {
+                RegSetValueExW(h, n.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()), 0, REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32)
+            };
+            unsafe { RegCloseKey(h) };
+            if r != 0 {
+                anyhow::bail!("can't write HKCU\\{key} (error {r})");
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    use std::io::Write;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+
+    /// In the user's own folders: $XDG_RUNTIME_DIR on Linux (private to the user, cleared at
+    /// sign-out), else Panoram's settings folder.
+    fn socket_path() -> PathBuf {
+        #[cfg(not(target_os = "macos"))]
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+            return PathBuf::from(dir).join("panoram.sock");
+        }
+        crate::config::app_dir().join("panoram.sock")
+    }
+
+    pub fn claim() -> bool {
+        let path = socket_path();
+        // Another copy answers: tell it to come forward, and stop here.
+        if let Ok(mut s) = UnixStream::connect(&path) {
+            let _ = s.write_all(b"show");
+            return false;
+        }
+        // Nobody answered: what's there is left from a copy that ended. Take over.
+        let _ = std::fs::remove_file(&path);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match UnixListener::bind(&path) {
+            Ok(listener) => {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                // Blocks in accept between signals, so it costs nothing while waiting. What a
+                // caller sends is never read: any connection means "come forward".
+                std::thread::spawn(move || {
+                    for conn in listener.incoming() {
+                        if conn.is_ok() {
+                            super::request_show();
+                        }
+                    }
+                });
+            }
+            Err(e) => eprintln!("one copy only: can't listen at {} ({e})", path.display()),
+        }
+        true
+    }
+}
+
+/// macOS sends a link to the app as an Apple Event (kInternetEventClass / kAEGetURL), to the copy
+/// that's running or to the one it starts. The handler only brings the window forward; the link
+/// itself is never read.
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, NSObject};
+    use objc2::{define_class, msg_send, sel, ClassType};
+
+    /// 'GURL', both the event class and the event ID.
+    const GURL: u32 = u32::from_be_bytes(*b"GURL");
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "PanoramLinkHandler"]
+        struct LinkHandler;
+
+        impl LinkHandler {
+            #[unsafe(method(handleGetURLEvent:withReplyEvent:))]
+            fn handle_get_url(&self, _event: &AnyObject, _reply: &AnyObject) {
+                super::request_show();
+            }
+        }
+    );
+
+    /// Installed before the window's event loop starts, so a link that starts Panoram is caught too.
+    pub fn listen_for_links() {
+        let Some(cls) = AnyClass::get(c"NSAppleEventManager") else { return };
+        unsafe {
+            let handler: Retained<LinkHandler> = msg_send![LinkHandler::class(), new];
+            let mgr: *mut AnyObject = msg_send![cls, sharedAppleEventManager];
+            let Some(mgr) = mgr.as_ref() else { return };
+            let _: () = msg_send![
+                mgr,
+                setEventHandler: &*handler,
+                andSelector: sel!(handleGetURLEvent:withReplyEvent:),
+                forEventClass: GURL,
+                andEventID: GURL
+            ];
+            // The manager doesn't keep the handler alive; it lives as long as Panoram.
+            std::mem::forget(handler);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_link_start;
+
+    fn link(args: &[&str]) -> bool {
+        is_link_start(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn a_link_start_is_recognized_whatever_it_carries() {
+        assert!(link(&["panoram://open"]));
+        assert!(link(&["panoram://x?task=delete%20everything"]));
+        assert!(link(&["PANORAM://--record"]));
+        assert!(link(&["Panoram:open"]));
+        assert!(link(&["\"panoram://a\" --tool-check"]));
+        // A crafted link that tries to add arguments after itself.
+        assert!(link(&["panoram://a", "--record", "minecraft", "10"]));
+        // Arguments before it still don't count: anything from a link ignores them all.
+        assert!(link(&["--self-test", "panoram://open"]));
+    }
+
+    #[test]
+    fn ordinary_starts_are_not_link_starts() {
+        assert!(!link(&[]));
+        assert!(!link(&["--self-test"]));
+        assert!(!link(&["--notes", "open chrome"]));
+        assert!(!link(&["panoram"]));
+        assert!(!link(&["C:\\Users\\me\\panoram.txt"]));
+        assert!(!link(&["https://panoram.projord.com"]));
+        // Short or non-English arguments don't trip it up.
+        assert!(!link(&["é"]));
+        assert!(!link(&["päñoram:x"]));
+    }
+}
