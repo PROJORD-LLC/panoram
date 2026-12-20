@@ -371,7 +371,7 @@ mod tests {
     use super::*;
 
     /// The whole joining path against the live services, without touching this computer's
-    /// Training Program state: PANORAM_TEST_WAV is a 16 kHz mono WAV of the three answers. Sends a
+    /// Training Program state: PANORAM_TEST_WAV is a 16 kHz mono WAV of "I agree". Sends a
     /// record (left in the bucket under training/<random id>/, to delete afterwards), joins with
     /// the receipt, checks a changed receipt is refused, then leaves (deleting the test member).
     #[test]

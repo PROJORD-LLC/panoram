@@ -83,7 +83,7 @@ pub fn ask(text: &str) -> Option<Ask> {
 }
 
 /// The question before deleting.
-pub const DELETE_QUESTION: &str = "This deletes everything this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Training Program recordings are separate. Delete it? Say \u{201c}yes, delete it\u{201d} or \u{201c}cancel\u{201d}.";
+pub const DELETE_QUESTION: &str = "This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Delete it? Say \u{201c}yes, delete it\u{201d} or \u{201c}cancel\u{201d}.";
 pub const DELETE_CANCELLED: &str = "Okay, nothing was deleted.";
 pub const SENDING_LOG: &str = "Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.";
 

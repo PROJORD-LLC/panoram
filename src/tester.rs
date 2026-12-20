@@ -30,7 +30,7 @@ mod thin;
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 /// Bump when the tester terms change: testers who joined earlier are asked again.
 pub const TERMS_VERSION: u32 = 3;
-pub const TERMS_URL: &str = "https://www.projord.com/panoram/tester-terms";
+pub const TERMS_URL: &str = "https://www.projord.com/panoram/training-terms";
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
 /// Video bitrate of a clip as sent, at about 20 frames a second (more when more frames are kept).
