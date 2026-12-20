@@ -210,6 +210,16 @@ fn controller(
             continue;
         }
 
+        // "Pano, clear" / "move to the bottom right": the island bar, handled here at once.
+        if let Some(cmd) = router::bar_command(&raw, ui.captions().spoke_recently()) {
+            ui.user(raw.clone());
+            ui.captions().command(cmd);
+            ui.log(format!("Bar: {cmd:?}"));
+            telemetry::utterance(&raw, "bar", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+
         // "Record me playing Minecraft" / "stop recording": training data,
         // handled here without the AI.
         if let Some(cmd) = crate::recorder::voice(&raw, &crate::recorder::titles()) {

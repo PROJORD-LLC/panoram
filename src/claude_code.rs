@@ -103,10 +103,11 @@ static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
 /// How Panoram speaks up between requests: the window's log and captions, and the voice.
 static VOICE: Mutex<Option<(UiHandle, Sender<String>)>> = Mutex::new(None);
 
-fn say(text: &str) {
+/// A question before something destructive: shown in red until answered.
+fn ask(text: &str) {
     if let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) {
         ui.assistant(text.to_string());
-        ui.caption(text.to_string());
+        ui.confirm(text.to_string());
         let _ = speak.send(text.to_string());
     }
 }
@@ -280,7 +281,7 @@ fn serve(conn: std::net::TcpStream, secret: &str) -> Result<()> {
     };
     log(format!("Claude Code wants to {why}: {detail}"));
     if first {
-        say(&question(&why, &detail));
+        ask(&question(&why, &detail));
     }
     status("Claude Code is waiting for your yes".into());
 
@@ -301,7 +302,7 @@ fn serve(conn: std::net::TcpStream, secret: &str) -> Result<()> {
     let next = asks.first().map(|a| question(&a.why, &a.detail));
     drop(asks);
     if let Some(q) = next {
-        say(&q);
+        ask(&q);
     }
     let mut conn = conn;
     writeln!(conn, "{}", if allow { "allow" } else { "deny" })?;

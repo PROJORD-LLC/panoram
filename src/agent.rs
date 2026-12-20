@@ -260,7 +260,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
                 ("Stopped.".into(), "stopped")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
-                ctx.ui.message("Something went wrong talking to the AI service.");
+                ctx.ui.warning("Something went wrong talking to the AI service.");
                 let _ = ctx.speak.send("Sorry, something went wrong talking to the AI service.".into());
                 (format!("error: {e}"), "error")
             }

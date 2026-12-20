@@ -330,6 +330,90 @@ pub fn is_follow_up(text: &str) -> bool {
 /// "Turn on voice replies" / "be quiet": switches spoken replies on (`Some(true)`) or off
 /// (`Some(false)`). Only short, whole phrases count, so a command such as "turn off voice chat in
 /// Discord" still goes to the AI.
+/// "Pano, clear", "move to the bottom right", "move left a little", "you're in the way": moves or
+/// clears the island bar, matched here with no network so it's instant. Only when the words name
+/// Pano or its message, or right after Pano put something on screen (`spoke_recently`):
+/// otherwise "clear" or "move left" may be about a text box or a window, and go to the router.
+pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::BarCommand> {
+    use crate::ui_state::{BarCommand, Col};
+    let norm: String = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
+        .collect();
+    let all: Vec<&str> = norm.split_whitespace().collect();
+    const NAMES: &[&str] = &["pano", "panno", "panoram", "panorama"];
+    let named = all.iter().any(|w| NAMES.contains(w));
+    const FILLER: &[&str] = &[
+        "hey", "pano", "panno", "panoram", "panorama", "please", "can", "could", "would", "you", "now", "ok",
+        "okay", "just", "go", "ahead", "and", "yourself",
+    ];
+    let words: Vec<&str> = all.iter().copied().filter(|w| !FILLER.contains(w)).collect();
+    let phrase = words.join(" ");
+    let about_message = words.iter().any(|w| matches!(*w, "message" | "messages" | "caption" | "captions" | "bar"));
+    if !(named || about_message || spoke_recently) {
+        return None;
+    }
+    const CLEAR: &[&str] = &[
+        "clear", "clear that", "clear it", "clear this", "clear that message", "clear the message",
+        "clear the messages", "clear your message", "clear messages", "clear the screen", "hide that",
+        "hide it", "hide that message", "hide the message", "hide the messages", "hide your message",
+        "dismiss", "dismiss that", "dismiss it", "dismiss the message", "close that", "close that message",
+        "close the message", "get rid of that", "get rid of that message", "that's enough", "thanks clear",
+    ];
+    if CLEAR.contains(&phrase.as_str()) {
+        return Some(BarCommand::Clear);
+    }
+    const IN_THE_WAY: &[&str] = &[
+        "you're in the way", "youre in the way", "you are in the way", "get out of the way",
+        "move out of the way", "out of the way", "you're blocking", "you're blocking this",
+        "you're covering", "you're covering this", "move",
+    ];
+    if IN_THE_WAY.contains(&phrase.as_str()) {
+        return Some(BarCommand::OutOfTheWay);
+    }
+    // Moves start with a moving word; everything after it must be about places.
+    let first = *words.first()?;
+    if !matches!(first, "move" | "back" | "slide" | "shift") {
+        return None;
+    }
+    const PLACE: &[&str] = &[
+        "to", "the", "over", "on", "a", "little", "bit", "bits", "tad", "more", "all", "way", "corner",
+        "side", "of", "screen", "left", "right", "top", "bottom", "up", "down", "middle", "center", "centre",
+        "back", "dock", "your", "spot", "place", "usual", "default", "lot", "far", "there", "it", "that",
+        "message", "bar", "upper", "lower",
+    ];
+    if !words[1..].iter().all(|w| PLACE.contains(w)) || words.len() < 2 && first != "back" {
+        return None;
+    }
+    let has = |w: &str| words.contains(&w);
+    let left = has("left");
+    let right = has("right");
+    let up = has("top") || has("up") || has("upper");
+    let down = has("bottom") || has("down") || has("lower");
+    let middle = has("middle") || has("center") || has("centre");
+    let home = has("dock") || has("usual") || has("default") || (first == "back" || has("back")) && !(left || right || down);
+    let little = has("little") || has("bit") || has("bits") || has("tad");
+    if left && right || up && down {
+        return None;
+    }
+    if home && !left && !right && !down {
+        return Some(BarCommand::Spot { top: true, col: Col::Middle });
+    }
+    if little {
+        let dx = if left { -1 } else if right { 1 } else { 0 };
+        let dy = if up { -1 } else if down { 1 } else { 0 };
+        return (dx != 0 || dy != 0).then_some(BarCommand::Nudge { dx, dy });
+    }
+    if !(left || right || up || down || middle) {
+        return None;
+    }
+    let col = if left { Col::Left } else if right { Col::Right } else { Col::Middle };
+    // "Move left" stays on the row it's on; top unless it says bottom.
+    Some(BarCommand::Spot { top: !down, col })
+}
+
 pub fn voice_toggle(text: &str) -> Option<bool> {
     let norm: String = text
         .to_lowercase()
@@ -532,6 +616,48 @@ mod tests {
             "Actually, open Firefox instead.", "Oops, I meant the second tab.",
         ] {
             assert!(!is_stop_phrase(t), "{t}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bar_command_tests {
+    use super::bar_command;
+    use crate::ui_state::{BarCommand, Col};
+
+    #[test]
+    fn clear_and_move_the_bar() {
+        let spot = |top, col| Some(BarCommand::Spot { top, col });
+        for (t, want) in [
+            ("Pano, clear.", Some(BarCommand::Clear)),
+            ("Clear that message", Some(BarCommand::Clear)),
+            ("Hide the messages please", Some(BarCommand::Clear)),
+            ("Pano, move left.", spot(true, Col::Left)),
+            ("Pano, move to the bottom right", spot(false, Col::Right)),
+            ("Pano, go back to the middle", spot(true, Col::Middle)),
+            ("Pano, move back", spot(true, Col::Middle)),
+            ("Panoram move down", spot(false, Col::Middle)),
+            ("Pano, move to the left a little", Some(BarCommand::Nudge { dx: -1, dy: 0 })),
+            ("Pano move up a bit", Some(BarCommand::Nudge { dx: 0, dy: -1 })),
+            ("Pano, you're in the way.", Some(BarCommand::OutOfTheWay)),
+            ("Move the message to the top left", spot(true, Col::Left)),
+        ] {
+            assert_eq!(bar_command(t, false), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn leaves_other_things_alone() {
+        // Not naming Pano or its message, and Pano hasn't just spoken: these are for the screen.
+        for t in ["Clear", "Move left", "Clear the search box", "Move the window left"] {
+            assert_eq!(bar_command(t, false), None, "{t}");
+        }
+        // Right after Pano spoke, short commands are for the bar...
+        assert_eq!(bar_command("Clear", true), Some(BarCommand::Clear));
+        assert_eq!(bar_command("Move left", true), Some(BarCommand::Spot { top: true, col: Col::Left }));
+        // ...but not ones about something else.
+        for t in ["Clear the search box", "Move the window left", "Move this file to the desktop", "Move left and right", "Open Chrome"] {
+            assert_eq!(bar_command(t, true), None, "{t}");
         }
     }
 }

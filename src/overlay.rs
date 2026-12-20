@@ -1,19 +1,38 @@
-//! While Panoram is on, a bubble in Panoram's colors sits at the top center of the screen. It rests
-//! at zero size, grows to full size as soon as you start talking, and reacts to your voice: its
-//! edge ripples with your pitch and waves roll outward with your volume. When you stop talking it
-//! shrinks back to nothing.
+//! Pano's island bar: a dark, rounded bar floating near the top middle of the screen, with
+//! Panoram's orb inside it on the left and what Pano is doing or saying to its right.
 //!
-//! Just below it, a dark pill captions what Panoram is doing ("Clicking", "Typing “hello”"), one
-//! action at a time; it fades away a few seconds after the last one.
+//! It shows only while Pano is in use: from when you start talking, through the task, until the
+//! reply has had its reading time. It opens from a small circle that grows in from nothing, widens
+//! into a pill on a soft spring, grows with its text, and closes back into the circle, which
+//! shrinks away. The orb's colour says how careful to be: blue normally, orange for a warning, red
+//! only when Pano asks before doing something destructive (the words always say it too). A soft
+//! glow in the orb's colour surrounds the bar.
 //!
-//! The bubble is a click-through, always-on-top layered window. When a program comes to the front
-//! (or the bubble appears) it's put back on top, so full-screen games that make their own window
-//! topmost don't cover it. marked `WDA_EXCLUDEFROMCAPTURE`:
-//! Windows draws it for you but leaves it out of every screen capture. So the AI never sees it in
-//! screenshots, and the screen-change detector never reacts to it.
+//! You can drag the bar anywhere; dropped near the top middle it docks there, near an edge it
+//! snaps to it. A click without dragging opens the chat. Voice commands move or clear it
+//! (router.rs `bar_command`). The spot is remembered between sessions.
+//!
+//! Windows: a click-through, always-on-top layered window just big enough for the bar and its
+//! glow, which moves with the bar. It's marked `WDA_EXCLUDEFROMCAPTURE`, so it never shows in
+//! screenshots: the AI never sees it, and the screen-change detector never reacts to it. When a
+//! program comes to the front it's put back on top, so full-screen games don't cover it. It draws
+//! only while something changes, and sleeps while hidden until speech or a caption wakes it.
+//!
+//! The drawing ([`Bar`]) is plain Rust into a pixel buffer, the same on every platform; only the
+//! window around it is per platform. macOS and Linux get a window in part F of the plan.
+
+use crate::meter::Reading;
+use crate::ui_state::{BarCommand, Col, Shown, Tone};
 
 #[cfg(windows)]
 pub use imp::Overlay;
+
+/// Something changed that the bar should look at now (speech started, a caption, busy changed, a
+/// voice command). The overlay sleeps between changes.
+pub fn wake() {
+    #[cfg(windows)]
+    imp::wake();
+}
 
 #[cfg(not(windows))]
 pub struct Overlay;
@@ -28,260 +47,86 @@ impl Overlay {
     pub fn hide(&self) {}
 }
 
-/// Brand colors.
-const BLUE: [f32; 3] = [18.0, 104.0, 255.0];
-const CYAN: [f32; 3] = [112.0, 214.0, 255.0];
-const LAVENDER: [f32; 3] = [196.0, 178.0, 255.0];
+/// The orb's three colours (highlight, body, rim) for each tone.
+const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
+const ORANGE: [[f32; 3]; 3] = [[255.0, 212.0, 140.0], [255.0, 138.0, 36.0], [255.0, 186.0, 150.0]];
+const RED: [[f32; 3]; 3] = [[255.0, 160.0, 160.0], [232.0, 44.0, 60.0], [255.0, 126.0, 170.0]];
+const BAR_FILL: [f32; 3] = [11.0, 13.0, 18.0];
 
-/// Sizes at 100% display scaling, in pixels.
-const BUBBLE_R: f32 = 26.0;
-/// The bubble's square drawing area, and the overlay window's width (wide enough for captions).
-const WINDOW: f32 = 220.0;
-const WINDOW_W: f32 = 520.0;
-const TOP_GAP: f32 = 14.0;
+/// Sizes at 100% display scaling, in pixels (from the approved mock-up).
+/// The closed bar: a circle just holding the orb. Also the bar's height with one line of text.
+const CIRCLE: f32 = 56.0;
+const ORB_R: f32 = 16.0;
+/// The orb's centre, from the bar's left and top edges.
+const ORB_C: f32 = 28.0;
+/// Where text starts, from the bar's left edge, and the space after it.
+const TEXT_X: f32 = 58.0;
+const TEXT_RIGHT: f32 = 26.0;
+const TEXT_PX: f32 = 20.0;
+/// Line spacing, and the space above the first line.
+const LINE: f32 = 28.0;
+const TEXT_TOP: f32 = 14.0;
+/// Longest text line.
+const MAX_TEXT_W: f32 = 560.0;
+/// The gap between the bar and the screen's edges.
+const EDGE_GAP: f32 = 16.0;
+/// Room around the bar for its glow and its stretch while moving.
+const MARGIN: f32 = 44.0;
 
-struct Ripple {
-    born: f32,
-    strength: f32,
-    speed: f32,
-    phase: f32,
-}
+/// Motion: the spring every move, resize and drop uses (stiffness, damping ratio), the faster
+/// spring that follows the pointer while dragging, and the most the bar stretches while moving.
+const SPRING_K: f32 = 180.0;
+const SPRING_Z: f32 = 0.675;
+const DRAG_K: f32 = 1400.0;
+const DRAG_Z: f32 = 0.9;
+const MAX_STRETCH: f32 = 0.08;
+/// Directions the orb's rippling edge is worked out for, each frame.
+const ORB_ANGLES: usize = 128;
+/// The circle growing in when the bar opens, and shrinking away when it closes, in seconds.
+const POP: f32 = 0.3;
+/// Words fade in this far apart, each over this long.
+const WORD_GAP: f32 = 0.04;
+const WORD_FADE: f32 = 0.15;
 
-const RIPPLE_LIFE: f32 = 1.2;
-const ANGLES: usize = 512;
-
-/// The animation state, advanced once per frame.
-struct Bubble {
-    t: f32,
-    scale: f32,
-    level: f32,
-    pitch: f32,
-    hold_until: f32,
-    last_ripple: f32,
-    ripples: Vec<Ripple>,
-    dpi: f32,
-}
-
-impl Bubble {
-    fn new(dpi: f32) -> Bubble {
-        Bubble {
-            t: 0.0,
-            scale: 0.0,
-            level: 0.0,
-            pitch: 0.4,
-            hold_until: -1.0,
-            last_ripple: -10.0,
-            ripples: Vec::new(),
-            dpi,
-        }
-    }
-
-    /// `busy`: Panoram is transcribing, deciding or acting. The bubble stays up until it's done
-    /// and nobody is talking.
-    fn step(&mut self, dt: f32, voice: crate::meter::Reading, busy: bool) {
-        self.t += dt;
-        let t = self.t;
-        if voice.active || busy {
-            self.hold_until = t + 0.35;
-        }
-        let target = if t < self.hold_until { 1.0 } else { 0.0 };
-        let k = if target > self.scale { 9.0 } else { 5.0 };
-        self.scale += (target - self.scale) * (1.0 - (-k * dt).exp());
-        if self.scale < 0.001 && target == 0.0 {
-            self.scale = 0.0;
-        }
-
-        // Working quietly: a slow, gentle breath (too small to send out waves).
-        let lvl_target = if voice.active {
-            voice.level
-        } else if busy {
-            0.035 + 0.03 * (t * 2.6).sin()
-        } else {
-            0.0
-        };
-        let k = if lvl_target > self.level { 22.0 } else { 7.0 };
-        self.level += (lvl_target - self.level) * (1.0 - (-k * dt).exp());
-        self.pitch += (voice.pitch - self.pitch) * (1.0 - (-5.0 * dt).exp());
-
-        // Higher voices send waves out more often; louder ones send stronger, faster waves.
-        let interval = 0.55 - 0.33 * self.pitch;
-        if self.scale > 0.6 && self.level > 0.08 && t - self.last_ripple >= interval {
-            self.last_ripple = t;
-            self.ripples.push(Ripple {
-                born: t,
-                strength: (0.35 + 0.65 * self.level).min(1.0),
-                speed: (45.0 + 70.0 * self.level) * self.dpi,
-                phase: t * 2.3,
-            });
-        }
-        self.ripples.retain(|r| t - r.born < RIPPLE_LIFE);
-    }
-
-    fn visible(&self) -> bool {
-        self.scale > 0.0 || !self.ripples.is_empty()
-    }
-
-    /// Draws one frame into a cleared, premultiplied BGRA buffer of `w` x `h` pixels, with the
-    /// bubble centered horizontally at height `cy`.
-    fn render(&self, buf: &mut [u8], w: usize, h: usize, cy: f32) {
-        if !self.visible() {
-            return;
-        }
-        let t = self.t;
-        let s = self.scale;
-        // A slight overshoot while growing makes it feel springy.
-        let grow = s * (1.0 + 0.12 * (s * std::f32::consts::PI).sin());
-        let r0 = BUBBLE_R * self.dpi * grow * (1.0 + 0.18 * self.level);
-        let amp = (0.018 + 0.06 * self.level) * s;
-        let p = self.pitch;
-
-        // Edge radius and color mix per angle, computed once per frame.
-        let mut edge = [0f32; ANGLES];
-        let mut hue = [0f32; ANGLES];
-        for (i, (e, h)) in edge.iter_mut().zip(hue.iter_mut()).enumerate() {
-            let th = i as f32 / ANGLES as f32 * std::f32::consts::TAU - std::f32::consts::PI;
-            let w = 0.5 * (2.0 * th + t * 0.9).sin()
-                + (1.0 - p) * (3.0 * th + t * 2.1).sin()
-                + p * (6.0 * th - t * 3.4).sin()
-                + 0.25 * p * (8.0 * th + t * 4.7).sin();
-            *e = r0 * (1.0 + amp * w);
-            *h = 0.5 + 0.5 * (th + t * 0.8).sin();
-        }
-
-        let cx = w as f32 / 2.0;
-        let glow_w = (5.0 + 12.0 * self.level) * self.dpi;
-        // Far enough out that the glow has faded to nothing (e^-5 < 1%).
-        let glow_reach = if s > 0.0 { r0 * (1.0 + amp) + 5.0 * glow_w } else { 0.0 };
-        let max_r = self
-            .ripples
-            .iter()
-            .map(|r| r0.max(6.0 * self.dpi) + (t - r.born) * r.speed + 6.0 * self.dpi)
-            .fold(glow_reach, f32::max)
-            .min(h as f32 / 2.0);
-        let y0 = (cy - max_r).floor().max(0.0) as usize;
-        let y1 = ((cy + max_r).ceil() as usize).min(h);
-        let x0 = (cx - max_r).floor().max(0.0) as usize;
-        let x1 = ((cx + max_r).ceil() as usize).min(w);
-        let hl = (cx - 0.35 * r0, cy - 0.4 * r0);
-        let glow_w = (5.0 + 12.0 * self.level) * self.dpi;
-
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-                let d = (dx * dx + dy * dy).sqrt();
-                if d > max_r {
-                    continue;
-                }
-                let th = dy.atan2(dx);
-                let ai = (((th + std::f32::consts::PI) / std::f32::consts::TAU * ANGLES as f32) as usize)
-                    .min(ANGLES - 1);
-                let re = edge[ai];
-                let u = hue[ai];
-
-                // Underneath: a soft glow and the outgoing waves.
-                let (mut a, mut c) = (0.0f32, [0.0f32; 3]);
-                if d > re && s > 0.0 {
-                    let g = (-(d - re) / glow_w).exp() * (0.25 + 0.45 * self.level) * s;
-                    a = g;
-                    c = mix(BLUE, CYAN, 0.3 + 0.5 * u);
-                }
-                for r in &self.ripples {
-                    let age = t - r.born;
-                    let life = 1.0 - age / RIPPLE_LIFE;
-                    let rr = (r0.max(6.0 * self.dpi) + age * r.speed)
-                        * (1.0 + 0.04 * r.strength * (4.0 * th + r.phase).sin());
-                    let width = (1.2 + 1.8 * r.strength) * self.dpi;
-                    let ring = (1.0 - (d - rr).abs() / width).max(0.0);
-                    if ring > 0.0 {
-                        let ra = ring * r.strength * life * life * 0.8;
-                        let rc = mix(CYAN, LAVENDER, 1.0 - life);
-                        // "over" for straight colors
-                        let na = ra + a * (1.0 - ra);
-                        if na > 0.0 {
-                            for k in 0..3 {
-                                c[k] = (rc[k] * ra + c[k] * a * (1.0 - ra)) / na;
-                            }
-                        }
-                        a = na;
-                    }
-                }
-
-                // On top: the bubble itself.
-                let cover = (re - d + 0.5).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    let rel = (d / re.max(1.0)).min(1.0);
-                    // Deep blue core, cyan sweeping around the rim, lavender catching the other side.
-                    let mut bc = mix(BLUE, CYAN, smoothstep(0.2, 1.0, rel) * (0.35 + 0.65 * u));
-                    bc = mix(bc, LAVENDER, smoothstep(0.5, 1.0, rel) * 0.75 * (1.0 - u));
-                    let hd = ((x as f32 - hl.0).powi(2) + (y as f32 - hl.1).powi(2)).sqrt() / (0.55 * r0);
-                    let spec = (1.0 - hd).max(0.0).powi(2) * 0.6;
-                    bc = mix(bc, [255.0; 3], spec);
-                    let ba = cover * 0.96;
-                    let na = ba + a * (1.0 - ba);
-                    for k in 0..3 {
-                        c[k] = (bc[k] * ba + c[k] * a * (1.0 - ba)) / na.max(1e-6);
-                    }
-                    a = na;
-                }
-
-                if a > 0.002 {
-                    let a = a.min(1.0);
-                    let i = (y * w + x) * 4;
-                    buf[i] = (c[2] * a) as u8;
-                    buf[i + 1] = (c[1] * a) as u8;
-                    buf[i + 2] = (c[0] * a) as u8;
-                    buf[i + 3] = (a * 255.0) as u8;
-                }
-            }
-        }
-    }
-}
-
-/// Caption timing, in seconds. A status line ("Clicking", "Thinking…") stays up this long after
-/// it last changed, or for as long as Panoram is busy.
+/// Timing, in seconds. A status line stays up this long after it last changed, or while Panoram
+/// is busy. A message stays its reading time (about 150 words a minute) after its last word is in.
 const STATUS_HOLD: f32 = 3.0;
-/// A message (a reply, a question, a preview) stays up for a base time plus time per word, so
-/// there's time to read it: about 150 words a minute.
 const MESSAGE_HOLD: f32 = 3.0;
 const MESSAGE_PER_WORD: f32 = 0.4;
-const CAPTION_IN: f32 = 14.0;
-const CAPTION_OUT: f32 = 5.0;
-/// Caption sizes at 100% display scaling.
-const CAPTION_TEXT_PX: f32 = 16.0;
-const CAPTION_H: f32 = 38.0;
-const CAPTION_PAD: f32 = 16.0;
-/// Space above and below a caption of more than one line.
-const CAPTION_VPAD: f32 = 8.0;
-/// Longest status line, in lines. Messages have no line limit: they show in full, and when the
-/// stack runs out of room the oldest leave early (see `Caption::step`).
-const STATUS_LINES: usize = 2;
-/// Line height as a multiple of the text size (Inter's ascent, descent and gap).
-const LINE_H: f32 = 1.25;
-const CAPTION_GAP: f32 = 16.0;
-/// Captions shown at once, stacked under the bubble (oldest on top), and the space between them.
-const STACK_MAX: usize = 4;
-const STACK_GAP: f32 = 6.0;
-/// Room below the bubble's square for the stack.
-const CAPTION_AREA: f32 = 440.0;
+/// A question before something destructive stays until answered, or this long.
+const CONFIRM_HOLD: f32 = 120.0;
+/// Steps shown while working: the newest bright, earlier ones dimmed.
+const STEPS: usize = 3;
 
-/// A line of text rasterized to an alpha mask.
-struct TextMask {
+// --- Text ---------------------------------------------------------------------------------------
+
+/// Lines of text drawn once to an alpha mask, with which word each pixel belongs to, so words can
+/// fade in one after another at almost no cost.
+pub(crate) struct TextBlock {
     w: usize,
     h: usize,
     alpha: Vec<u8>,
+    /// Word index + 1 per pixel (0: none).
+    word: Vec<u16>,
+    words: usize,
 }
 
-/// Rasterizes one line in Inter SemiBold at `px` pixels, shortened with an ellipsis to fit `max_w`.
-fn rasterize(text: &str, px: f32, max_w: f32, max_lines: usize) -> TextMask {
-    use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
-    let Ok(font) = FontRef::try_from_slice(crate::theme::inter_semibold()) else {
-        return TextMask { w: 0, h: 0, alpha: Vec::new() };
-    };
+fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
+    static FONT: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::theme::inter_semibold()).ok()).as_ref()
+}
+
+/// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
+/// `px`, `line_h` apart, wrapping at `max_w`. A line cut short ends in an ellipsis.
+fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32) -> TextBlock {
+    use ab_glyph::{point, Font, PxScale, ScaleFont};
+    let empty = TextBlock { w: 0, h: 0, alpha: Vec::new(), word: Vec::new(), words: 0 };
+    let Some(font) = font() else { return empty };
     let sf = font.as_scaled(PxScale::from(px));
-    let width = |chars: &[char]| -> f32 {
+    let width = |s: &str| -> f32 {
         let mut x = 0.0;
         let mut prev = None;
-        for &c in chars {
+        for c in s.chars() {
             let id = font.glyph_id(c);
             if let Some(p) = prev {
                 x += sf.kern(p, id);
@@ -291,290 +136,955 @@ fn rasterize(text: &str, px: f32, max_w: f32, max_lines: usize) -> TextMask {
         }
         x
     };
-    // Word-wrap into at most max_lines lines; the last one ends in an ellipsis if text is left.
-    let mut lines: Vec<Vec<char>> = vec![Vec::new()];
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut cut = false;
-    for (i, word) in words.iter().enumerate() {
-        let line = lines.last_mut().expect("one line");
-        let mut next = line.clone();
-        if !next.is_empty() {
-            next.push(' ');
+    let space = width(" ");
+    // Rows of (word, x, word index, dimmed).
+    let mut rows: Vec<Vec<(String, f32, usize, bool)>> = Vec::new();
+    let mut index = 0;
+    for &(text, dim, max_lines) in lines {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
         }
-        next.extend(word.chars());
-        if width(&next) <= max_w || line.is_empty() {
-            *line = next;
-        } else if lines.len() < max_lines {
-            lines.push(word.chars().collect());
-        } else {
-            cut = i < words.len();
-            break;
+        let first = rows.len();
+        let mut row: Vec<(String, f32, usize, bool)> = Vec::new();
+        let mut x = 0.0;
+        let mut cut = false;
+        for word in &words {
+            let ww = width(word);
+            let at = if row.is_empty() { 0.0 } else { x + space };
+            if !row.is_empty() && at + ww > max_w {
+                if rows.len() - first + 1 >= max_lines.max(1) {
+                    cut = true;
+                    break;
+                }
+                rows.push(std::mem::take(&mut row));
+                row.push((word.to_string(), 0.0, index, dim));
+                x = ww;
+            } else {
+                row.push((word.to_string(), at, index, dim));
+                x = at + ww;
+            }
+            index += 1;
         }
+        if cut {
+            // Shorten the last row until "…" fits after it.
+            while let Some(last) = row.last_mut() {
+                let end = last.1 + width(&last.0) + width("…");
+                if end <= max_w || last.0.chars().count() <= 1 {
+                    break;
+                }
+                last.0.pop();
+            }
+            if let Some(last) = row.last_mut() {
+                last.0 = format!("{}…", last.0.trim_end_matches([' ', ',', '.', ';', ':']));
+            }
+        }
+        // A single word wider than the line is cut at the edge by the mask's width.
+        rows.push(row);
     }
-    for line in lines.iter_mut() {
-        if width(line) > max_w {
-            cut = true;
-        }
+    if rows.is_empty() {
+        return empty;
     }
-    if cut {
-        let last = lines.last_mut().expect("one line");
-        while !last.is_empty() && width(last) + width(&['…']) > max_w {
-            last.pop();
-        }
-        while last.last() == Some(&' ') {
-            last.pop();
-        }
-        last.push('…');
-    }
-    let line_h = (sf.ascent() - sf.descent() + sf.line_gap()).ceil();
-    let w = lines.iter().map(|l| width(l)).fold(0.0, f32::max).ceil() as usize + 2;
-    let h = (line_h * (lines.len() - 1) as f32 + sf.ascent() - sf.descent()).ceil() as usize + 2;
+    let row_w = |r: &Vec<(String, f32, usize, bool)>| r.last().map_or(0.0, |l| l.1 + width(&l.0));
+    let w = (rows.iter().map(row_w).fold(0.0, f32::max).min(max_w).ceil() as usize) + 2;
+    let h = (line_h * rows.len() as f32).ceil() as usize;
     let mut alpha = vec![0u8; w * h];
-    let glyphs = lines.iter().enumerate().flat_map(|(row, line)| {
-        // Each line centered in the block.
-        let indent = ((w as f32 - 2.0 - width(line)) / 2.0).max(0.0);
-        let mut x = 1.0 + indent;
-        let mut prev = None;
-        let baseline = 1.0 + sf.ascent() + row as f32 * line_h;
-        line.iter()
-            .map(|&c| {
+    let mut word = vec![0u16; w * h];
+    // Each line's letters centred in its row.
+    let lift = (sf.ascent() + sf.descent()) / 2.0;
+    for (r, row) in rows.iter().enumerate() {
+        let baseline = r as f32 * line_h + line_h / 2.0 + lift;
+        for (text, x0, idx, dim) in row {
+            let mut x = 1.0 + x0;
+            let mut prev = None;
+            let shade = if *dim { 0.45 } else { 1.0 };
+            for c in text.chars() {
                 let id = font.glyph_id(c);
                 if let Some(p) = prev {
                     x += sf.kern(p, id);
                 }
-                let at = point(x, baseline);
+                let glyph = id.with_scale_and_position(PxScale::from(px), point(x, baseline));
                 x += sf.h_advance(id);
                 prev = Some(id);
-                (id, at)
-            })
-            .collect::<Vec<_>>()
-    });
-    for (id, at) in glyphs {
-        let glyph = id.with_scale_and_position(PxScale::from(px), at);
-        if let Some(o) = font.outline_glyph(glyph) {
-            let b = o.px_bounds();
-            o.draw(|gx, gy, cov| {
-                let (px_x, px_y) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                if px_x >= 0 && px_y >= 0 && (px_x as usize) < w && (px_y as usize) < h {
-                    let i = px_y as usize * w + px_x as usize;
-                    alpha[i] = alpha[i].max((cov.clamp(0.0, 1.0) * 255.0) as u8);
-                }
-            });
+                let Some(o) = font.outline_glyph(glyph) else { continue };
+                let b = o.px_bounds();
+                o.draw(|gx, gy, cov| {
+                    let (px, py) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
+                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                        let i = py as usize * w + px as usize;
+                        let a = (cov.clamp(0.0, 1.0) * shade * 255.0) as u8;
+                        if a > alpha[i] {
+                            alpha[i] = a;
+                        }
+                        if cov > 0.0 {
+                            word[i] = (*idx + 1).min(u16::MAX as usize) as u16;
+                        }
+                    }
+                });
+            }
         }
     }
-    TextMask { w, h, alpha }
+    TextBlock { w, h, alpha, word, words: index }
 }
 
-/// One caption in the stack.
-struct CaptionItem {
-    mask: TextMask,
-    /// A message (stays its own reading time) rather than a status line (replaced by the next).
-    message: bool,
-    since: f32,
-    hold: f32,
-    alpha: f32,
-    /// Offset from the top of the stack, eased toward its place.
-    y: f32,
-    leaving: bool,
+// --- Motion -------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Default, Debug)]
+struct Spring {
+    p: f32,
+    v: f32,
 }
 
-/// The captions under the bubble. Status lines replace each other in one slot; messages stack
-/// below the bubble, oldest on top, each fading after its own reading time, so a reply isn't
-/// lost when something else shows up right after it.
-struct Caption {
-    seen: u64,
-    items: Vec<CaptionItem>,
-    dpi: f32,
-    max_w: f32,
-    /// Height the stack may use.
-    max_h: f32,
-    /// The pointer is over a caption: nothing fades while you read it.
-    hovered: bool,
-}
-
-impl Caption {
-    fn new(dpi: f32, max_w: f32, max_h: f32) -> Caption {
-        Caption { seen: 0, items: Vec::new(), dpi, max_w, max_h, hovered: false }
+impl Spring {
+    fn at(p: f32) -> Spring {
+        Spring { p, v: 0.0 }
     }
 
-    /// The pointer moved onto or off the captions. Moving off gives what's showing 2 more seconds.
-    fn set_hover(&mut self, on: bool, t: f32) {
+    /// Moves toward `target` on a spring of stiffness `k` and damping ratio `z`.
+    fn step(&mut self, target: f32, dt: f32, k: f32, z: f32) {
+        let h = dt / 4.0;
+        for _ in 0..4 {
+            let a = k * (target - self.p) - 2.0 * z * k.sqrt() * self.v;
+            self.v += a * h;
+            self.p += self.v * h;
+        }
+    }
+
+    fn resting(&self, target: f32, dpi: f32) -> bool {
+        (self.p - target).abs() < 0.25 * dpi && self.v.abs() < 2.0 * dpi
+    }
+}
+
+/// Which way the bar grows from its spot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Grow {
+    Right,
+    Both,
+    Left,
+}
+
+/// Where the bar rests: a point it grows from (`ax`, `ay`), sideways by `grow`, and down from it
+/// (`top`) or up. Docked is the top middle, growing both ways.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Anchor {
+    grow: Grow,
+    top: bool,
+    ax: f32,
+    ay: f32,
+}
+
+/// The part of the screen the bar may use (the work area: without the taskbar), in pixels.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Area {
+    pub l: f32,
+    pub t: f32,
+    pub r: f32,
+    pub b: f32,
+}
+
+/// The spot, saved between sessions as fractions of the work area.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSpot {
+    grow: Grow,
+    top: bool,
+    fx: f32,
+    fy: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Steps,
+    Message,
+}
+
+struct Content {
+    block: TextBlock,
+    kind: Kind,
+    tone: Tone,
+    /// When its words start fading in, and when the last is in.
+    shown_at: f32,
+    revealed_at: f32,
+    reveal: bool,
+    /// Taken down after this (status lines are kept while busy, everything while hovered).
+    until: f32,
+}
+
+struct Drag {
+    /// The pointer's offset into the bar, where it went down, and whether it has moved enough to
+    /// count as a drag rather than a click.
+    ox: f32,
+    oy: f32,
+    sx: f32,
+    sy: f32,
+    px: f32,
+    py: f32,
+    moved: bool,
+}
+
+/// The island bar: its state, advanced once per frame, and its drawing.
+pub(crate) struct Bar {
+    dpi: f32,
+    t: f32,
+    area: Area,
+    anchor: Anchor,
+    x: Spring,
+    y: Spring,
+    w: Spring,
+    h: Spring,
+    /// Where the springs are heading this frame.
+    target: (f32, f32, f32, f32),
+    /// On screen at all (from the circle growing in until it has shrunk away).
+    shown: bool,
+    closing: bool,
+    /// The circle growing in (0 to 1) and shrinking away (0 to 1).
+    grow_in: f32,
+    shrink: f32,
+    /// Only with reduce motion: a fade instead of growing and shrinking.
+    fade: f32,
+    /// The circle widens into the pill from this time.
+    open_at: f32,
+    voice_until: f32,
+    level: f32,
+    pitch: f32,
+    voice_on: bool,
+    busy: bool,
+    seen: u64,
+    content: Option<Content>,
+    /// A message a status line covered: back if the status line is cleared within its time.
+    held: Option<Content>,
+    steps: Vec<String>,
+    listening: TextBlock,
+    colors: [[f32; 3]; 3],
+    drag: Option<Drag>,
+    hovered: bool,
+    pub reduce: bool,
+    /// The spot changed (dropped or moved by voice): save it.
+    spot_changed: bool,
+}
+
+fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
+}
+
+impl Bar {
+    pub fn new(dpi: f32, area: Area) -> Bar {
+        let circle = CIRCLE * dpi;
+        let mut bar = Bar {
+            dpi,
+            t: 0.0,
+            area,
+            anchor: Anchor { grow: Grow::Both, top: true, ax: 0.0, ay: 0.0 },
+            x: Spring::default(),
+            y: Spring::default(),
+            w: Spring::at(circle),
+            h: Spring::at(circle),
+            target: (0.0, 0.0, circle, circle),
+            shown: false,
+            closing: false,
+            grow_in: 1.0,
+            shrink: 0.0,
+            fade: 1.0,
+            open_at: 0.0,
+            voice_until: -1.0,
+            level: 0.0,
+            pitch: 0.4,
+            voice_on: false,
+            busy: false,
+            seen: 0,
+            content: None,
+            held: None,
+            steps: Vec::new(),
+            listening: layout(&[("Listening", false, 1)], TEXT_PX * dpi, LINE * dpi, MAX_TEXT_W * dpi),
+            colors: BLUE,
+            drag: None,
+            hovered: false,
+            reduce: false,
+            spot_changed: false,
+        };
+        bar.anchor = bar.dock();
+        bar
+    }
+
+    fn dock(&self) -> Anchor {
+        Anchor { grow: Grow::Both, top: true, ax: (self.area.l + self.area.r) / 2.0, ay: self.area.t + EDGE_GAP * self.dpi }
+    }
+
+    /// The screen's work area changed (taskbar moved, resolution changed).
+    pub fn set_area(&mut self, area: Area) {
+        let (old, docked) = (self.area, self.anchor == self.dock());
+        self.area = area;
+        if docked {
+            self.anchor = self.dock();
+        } else {
+            // Keep the same place relative to the screen.
+            let fx = (self.anchor.ax - old.l) / (old.r - old.l).max(1.0);
+            let fy = (self.anchor.ay - old.t) / (old.b - old.t).max(1.0);
+            self.anchor.ax = area.l + fx * (area.r - area.l);
+            self.anchor.ay = area.t + fy * (area.b - area.t);
+        }
+    }
+
+    fn max_text_w(&self) -> f32 {
+        let room = self.area.r - self.area.l - (2.0 * EDGE_GAP + TEXT_X + TEXT_RIGHT) * self.dpi;
+        (MAX_TEXT_W * self.dpi).min(room).max(120.0 * self.dpi)
+    }
+
+    fn max_lines(&self) -> usize {
+        (((self.area.b - self.area.t) * 0.6 / self.dpi - TEXT_TOP * 2.0) / LINE).floor().max(1.0) as usize
+    }
+
+    /// The whole bar's scale: the circle growing in and shrinking away.
+    fn scale(&self) -> f32 {
+        ease_out(self.grow_in) * (1.0 - self.shrink.powi(3))
+    }
+
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Whether the point (screen pixels) is on the bar.
+    pub fn hit(&self, px: f32, py: f32) -> bool {
+        self.shown
+            && self.scale() > 0.5
+            && !self.closing
+            && px >= self.x.p
+            && px <= self.x.p + self.w.p
+            && py >= self.y.p
+            && py <= self.y.p + self.h.p
+    }
+
+    /// The pointer moved onto or off the bar. Nothing is taken down while it's over the bar, and
+    /// moving off gives what's showing 2 more seconds.
+    pub fn set_hover(&mut self, on: bool) {
         if self.hovered && !on {
-            for it in self.items.iter_mut().filter(|i| !i.leaving) {
-                it.since = it.since.max(t - it.hold + 2.0);
+            let t = self.t;
+            if let Some(c) = self.content.as_mut() {
+                c.until = c.until.max(t + 2.0);
             }
         }
         self.hovered = on;
     }
 
-    /// Whether (x, y), in window pixels, is on a showing caption. `cx`, `top` and `w` as for
-    /// `render`.
-    fn hit(&self, x: f32, y: f32, cx: f32, top: f32, w: usize) -> bool {
-        self.items.iter().filter(|i| !i.leaving && i.alpha > 0.5).any(|i| {
-            let pw = (i.mask.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
-            let (t0, ph) = (top + i.y, self.pill_h(&i.mask));
-            (x - cx).abs() <= pw / 2.0 && y >= t0 && y <= t0 + ph
+    /// The mouse button went down at (px, py). Returns whether it was on the bar.
+    pub fn press(&mut self, px: f32, py: f32) -> bool {
+        if !self.hit(px, py) {
+            return false;
+        }
+        self.drag = Some(Drag { ox: px - self.x.p, oy: py - self.y.p, sx: px, sy: py, px, py, moved: false });
+        true
+    }
+
+    pub fn drag_to(&mut self, px: f32, py: f32) {
+        let dpi = self.dpi;
+        if let Some(d) = self.drag.as_mut() {
+            d.px = px;
+            d.py = py;
+            if (px - d.sx).hypot(py - d.sy) > 4.0 * dpi {
+                d.moved = true;
+            }
+        }
+    }
+
+    /// The mouse button came up. Returns true for a click (no drag): open the chat.
+    pub fn release(&mut self) -> bool {
+        let Some(d) = self.drag.take() else { return false };
+        if !d.moved {
+            return true;
+        }
+        // Where the pointer let go, not where the bar has caught up to.
+        let a = self.area;
+        let x = (d.px - d.ox).clamp(a.l, (a.r - self.w.p).max(a.l));
+        let y = (d.py - d.oy).clamp(a.t, (a.b - self.h.p).max(a.t));
+        self.snap(x, y);
+        false
+    }
+
+    /// After a drop: dock near the top middle, or snap to a nearby edge, and grow toward the side
+    /// with room.
+    fn snap(&mut self, x: f32, y: f32) {
+        let (a, dpi) = (self.area, self.dpi);
+        let (w, h) = (self.w.p, self.h.p);
+        let mid = (a.l + a.r) / 2.0;
+        if (x + w / 2.0 - mid).abs() < 150.0 * dpi && y < a.t + 110.0 * dpi {
+            self.anchor = self.dock();
+            self.spot_changed = true;
+            return;
+        }
+        let (g, near) = (EDGE_GAP * dpi, 70.0 * dpi);
+        let mut x = x.clamp(a.l + g, (a.r - g - w).max(a.l + g));
+        let mut y = y.clamp(a.t + g, (a.b - g - h).max(a.t + g));
+        if x - a.l < near {
+            x = a.l + g;
+        }
+        if a.r - (x + w) < near {
+            x = a.r - g - w;
+        }
+        if y - a.t < near {
+            y = a.t + g;
+        }
+        if a.b - (y + h) < near {
+            y = a.b - g - h;
+        }
+        let left = x + w / 2.0 < mid;
+        let top = y + h / 2.0 < (a.t + a.b) / 2.0;
+        self.anchor = Anchor {
+            grow: if left { Grow::Right } else { Grow::Left },
+            top,
+            ax: if left { x } else { x + w },
+            ay: if top { y } else { y + h },
+        };
+        self.spot_changed = true;
+    }
+
+    /// A move or clear asked for by voice.
+    pub fn apply(&mut self, cmd: BarCommand) {
+        let (a, dpi) = (self.area, self.dpi);
+        let g = EDGE_GAP * dpi;
+        match cmd {
+            BarCommand::Clear => {
+                self.content = None;
+                self.held = None;
+                self.steps.clear();
+                self.voice_until = self.t;
+                return;
+            }
+            BarCommand::Spot { top: true, col: Col::Middle } => self.anchor = self.dock(),
+            BarCommand::Spot { top, col } => {
+                let (grow, ax) = match col {
+                    Col::Left => (Grow::Right, a.l + g),
+                    Col::Middle => (Grow::Both, (a.l + a.r) / 2.0),
+                    Col::Right => (Grow::Left, a.r - g),
+                };
+                self.anchor = Anchor { grow, top, ax, ay: if top { a.t + g } else { a.b - g } };
+            }
+            BarCommand::Nudge { dx, dy } => self.nudge(dx, dy),
+            BarCommand::OutOfTheWay => {
+                // Toward the side with more room. (Finding what the bar covers comes later: plan E.)
+                let (x, w) = (self.x.p, self.w.p);
+                let dx = if x - a.l > a.r - (x + w) { -1 } else { 1 };
+                self.nudge(dx, 0);
+            }
+        }
+        self.spot_changed = true;
+    }
+
+    /// "A little" in a direction: one bar-width (or height) and a gap, kept on screen.
+    fn nudge(&mut self, dx: i8, dy: i8) {
+        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (w, h) = (self.w.p, self.h.p);
+        let x = (self.x.p + dx as f32 * (w + g)).clamp(a.l + g, (a.r - g - w).max(a.l + g));
+        let y = (self.y.p + dy as f32 * (h + g)).clamp(a.t + g, (a.b - g - h).max(a.t + g));
+        let mid = (a.l + a.r) / 2.0;
+        let left = x + w / 2.0 < mid;
+        let top = y + h / 2.0 < (a.t + a.b) / 2.0;
+        self.anchor = Anchor {
+            grow: if left { Grow::Right } else { Grow::Left },
+            top,
+            ax: if left { x } else { x + w },
+            ay: if top { y } else { y + h },
+        };
+    }
+
+    /// Whether the spot changed since the last call (to save it).
+    pub fn take_spot_changed(&mut self) -> bool {
+        std::mem::take(&mut self.spot_changed)
+    }
+
+    pub fn saved_spot(&self) -> String {
+        let a = self.area;
+        serde_json::to_string(&SavedSpot {
+            grow: self.anchor.grow,
+            top: self.anchor.top,
+            fx: (self.anchor.ax - a.l) / (a.r - a.l).max(1.0),
+            fy: (self.anchor.ay - a.t) / (a.b - a.t).max(1.0),
         })
+        .unwrap_or_default()
     }
 
-    fn pill_h(&self, m: &TextMask) -> f32 {
-        (CAPTION_H * self.dpi).max(m.h as f32 + 2.0 * CAPTION_VPAD * self.dpi)
+    pub fn restore_spot(&mut self, json: &str) {
+        let Ok(s) = serde_json::from_str::<SavedSpot>(json) else { return };
+        if !(0.0..=1.0).contains(&s.fx) || !(0.0..=1.0).contains(&s.fy) {
+            return;
+        }
+        let a = self.area;
+        self.anchor = Anchor { grow: s.grow, top: s.top, ax: a.l + s.fx * (a.r - a.l), ay: a.t + s.fy * (a.b - a.t) };
     }
 
-    /// `latest`: (id, text, is a message). `busy`: keep the status line up while Panoram works.
-    fn step(&mut self, dt: f32, t: f32, latest: (u64, String, bool), busy: bool) {
-        if latest.0 != self.seen {
-            self.seen = latest.0;
-            let (text, message) = (latest.1, latest.2);
-            let status = self.items.iter().rposition(|i| !i.message && !i.leaving);
-            if text.trim().is_empty() {
-                // Cleared: the status line goes; messages keep their reading time.
-                if let Some(s) = status {
-                    self.items[s].leaving = true;
-                }
+    /// A new caption: a status line, a message, or a clear.
+    fn take(&mut self, shown: &Shown) {
+        let t = self.t;
+        let dpi = self.dpi;
+        let text = shown.text.trim();
+        if text.is_empty() {
+            if shown.message {
+                // "Clear": everything goes.
+                self.content = None;
+                self.held = None;
+                self.steps.clear();
+            } else if self.content.as_ref().is_some_and(|c| c.kind == Kind::Steps) {
+                // The status line cleared: a message it covered comes back if it's still in time.
+                self.content = self.held.take().filter(|h| h.until > t);
+                self.steps.clear();
+            }
+            return;
+        }
+        let max_w = self.max_text_w();
+        if shown.message {
+            let block = layout(&[(text, false, self.max_lines())], TEXT_PX * dpi, LINE * dpi, max_w);
+            let reveal = !self.reduce;
+            let revealed_at = if reveal { t + block.words as f32 * WORD_GAP + WORD_FADE } else { t };
+            let words = block.words as f32;
+            let until = if shown.tone == Tone::Confirm {
+                t + CONFIRM_HOLD
             } else {
-                // A message gets as many lines as the whole stack area holds.
-                let fit = ((self.max_h - 2.0 * CAPTION_VPAD * self.dpi)
-                    / (CAPTION_TEXT_PX * self.dpi * LINE_H))
-                    .floor()
-                    .max(1.0) as usize;
-                let lines = if message { fit } else { STATUS_LINES };
-                let mask = rasterize(&text, CAPTION_TEXT_PX * self.dpi, self.max_w - 2.0 * CAPTION_PAD * self.dpi, lines);
-                let words = text.split_whitespace().count() as f32;
-                let hold = if message { MESSAGE_HOLD + words * MESSAGE_PER_WORD } else { STATUS_HOLD };
-                let last = self.items.len().checked_sub(1);
-                match status {
-                    // The status line is the newest caption: change it in place (a reply takes
-                    // the place of "Thinking…").
-                    Some(s) if Some(s) == last => {
-                        let it = &mut self.items[s];
-                        it.mask = mask;
-                        it.message = message;
-                        it.since = t;
-                        it.hold = hold;
+                revealed_at + MESSAGE_HOLD + words * MESSAGE_PER_WORD
+            };
+            self.content = Some(Content { block, kind: Kind::Message, tone: shown.tone, shown_at: t, revealed_at, reveal, until });
+            self.held = None;
+            self.steps.clear();
+        } else {
+            match self.content.take() {
+                Some(c) if c.kind == Kind::Message => {
+                    if c.until > t {
+                        self.held = Some(c);
                     }
-                    other => {
-                        if let Some(s) = other {
-                            self.items[s].leaving = true;
-                        }
-                        let y = self.stack_bottom() + 6.0 * self.dpi;
-                        self.items.push(CaptionItem { mask, message, since: t, hold, alpha: 0.0, y, leaving: false });
-                    }
+                    self.steps.clear();
                 }
-                // Too many: the oldest goes.
-                while self.items.iter().filter(|i| !i.leaving).count() > STACK_MAX {
-                    if let Some(old) = self.items.iter_mut().find(|i| !i.leaving) {
-                        old.leaving = true;
-                    }
-                }
-                // Out of room: the oldest go early, so the newest always shows in full.
-                loop {
-                    let live: Vec<usize> = (0..self.items.len())
-                        .filter(|&i| !self.items[i].leaving)
-                        .collect();
-                    let used: f32 = live
-                        .iter()
-                        .map(|&i| self.pill_h(&self.items[i].mask) + STACK_GAP * self.dpi)
-                        .sum();
-                    if live.len() <= 1 || used <= self.max_h {
-                        break;
-                    }
-                    self.items[live[0]].leaving = true;
-                }
+                Some(c) if self.busy => self.content = Some(c),
+                _ => self.steps.clear(),
+            }
+            // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
+            let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
+            if self.steps.last().map(String::as_str) != Some(text) {
+                self.steps.push(text.to_string());
+            }
+            let extra = self.steps.len().saturating_sub(STEPS);
+            self.steps.drain(..extra);
+            let n = self.steps.len();
+            let lines: Vec<(&str, bool, usize)> =
+                self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), i + 1 < n, 2)).collect();
+            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w);
+            self.content = Some(Content {
+                block,
+                kind: Kind::Steps,
+                tone: shown.tone,
+                shown_at: t,
+                revealed_at: t,
+                reveal: false,
+                until: t + STATUS_HOLD,
+            });
+        }
+    }
+
+    /// Advances one frame. `latest`: the newest caption. `busy`: Panoram is transcribing, deciding
+    /// or acting.
+    pub fn step(&mut self, dt: f32, voice: Reading, busy: bool, latest: &Shown) {
+        self.t += dt;
+        let t = self.t;
+        let dpi = self.dpi;
+        self.busy = busy;
+        self.voice_on = voice.active;
+        if voice.active {
+            self.voice_until = t + 0.35;
+        }
+        if latest.id != self.seen {
+            self.seen = latest.id;
+            self.take(latest);
+        }
+        // Take down what has had its time.
+        let expired = self.content.as_ref().is_some_and(|c| {
+            !self.hovered && t > c.until && !(c.kind == Kind::Steps && busy)
+        });
+        if expired {
+            self.content = None;
+            self.steps.clear();
+        }
+        if self.held.as_ref().is_some_and(|h| h.until <= t) {
+            self.held = None;
+        }
+
+        // Open while in use; close once nothing holds it.
+        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some();
+        if in_use && (!self.shown || self.closing) {
+            self.open();
+        } else if !in_use && self.shown && !self.closing {
+            self.closing = true;
+        }
+        if !self.shown {
+            return;
+        }
+
+        // Voice level and pitch, smoothed; a slow breath while working.
+        let lvl = if voice.active { voice.level } else { 0.0 };
+        let k = if lvl > self.level { 22.0 } else { 7.0 };
+        self.level += (lvl - self.level) * (1.0 - (-k * dt).exp());
+        self.pitch += (voice.pitch - self.pitch) * (1.0 - (-5.0 * dt).exp());
+
+        // Size: the circle while opening or closing, else what's shown.
+        let circle = CIRCLE * dpi;
+        let block = self.block();
+        let (tw, th) = match block {
+            Some(b) if !self.closing && t >= self.open_at => {
+                ((TEXT_X + TEXT_RIGHT) * dpi + b.w as f32, (b.h as f32 + 2.0 * TEXT_TOP * dpi).max(circle))
+            }
+            _ => (circle, circle),
+        };
+        // Place: under the pointer while dragged, else from the spot.
+        let (a, g) = (self.area, EDGE_GAP * dpi);
+        let (tx, ty) = if let Some(d) = &self.drag {
+            (
+                (d.px - d.ox).clamp(a.l, (a.r - self.w.p).max(a.l)),
+                (d.py - d.oy).clamp(a.t, (a.b - self.h.p).max(a.t)),
+            )
+        } else {
+            let an = self.anchor;
+            let x = match an.grow {
+                Grow::Right => an.ax,
+                Grow::Both => an.ax - tw / 2.0,
+                Grow::Left => an.ax - tw,
+            };
+            let y = if an.top { an.ay } else { an.ay - th };
+            (x.clamp(a.l + g, (a.r - g - tw).max(a.l + g)), y.clamp(a.t + g, (a.b - g - th).max(a.t + g)))
+        };
+        self.target = (tx, ty, tw, th);
+        let (k, z) = if self.reduce { (600.0, 1.0) } else { (SPRING_K, SPRING_Z) };
+        // Closing, position and size share the no-bounce spring, so the anchored side stays put.
+        let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
+        self.x.step(tx, dt, mk, mz);
+        self.y.step(ty, dt, mk, mz);
+        // Closing eases into the circle without bouncing, and the bar is never smaller than it.
+        let sz = if self.closing { 1.0 } else { z };
+        self.w.step(tw, dt, k, sz);
+        self.h.step(th, dt, k, sz);
+        for s in [&mut self.w, &mut self.h] {
+            if s.p < circle {
+                s.p = circle;
+                s.v = s.v.max(0.0);
             }
         }
-        let newest_status = self.items.iter().rposition(|i| !i.message && !i.leaving);
-        let hovered = self.hovered;
-        for (n, it) in self.items.iter_mut().enumerate() {
-            let fresh = t - it.since < it.hold || hovered;
-            let kept_busy = !it.message && busy && Some(n) == newest_status;
-            if !it.leaving && !fresh && !kept_busy {
-                it.leaving = true;
+
+        if self.grow_in < 1.0 {
+            self.grow_in = (self.grow_in + dt / POP).min(1.0);
+        }
+        if self.reduce && !self.closing && self.fade < 1.0 {
+            self.fade = (self.fade + dt / 0.15).min(1.0);
+        }
+        // Back to the circle: it shrinks away (a fade with reduce motion), then the bar is gone.
+        if self.closing && self.w.p < circle + 1.5 * dpi && self.h.p < circle + 1.5 * dpi {
+            if self.reduce {
+                self.fade -= dt / 0.15;
+            } else {
+                self.shrink += dt / POP;
             }
-            let (target, k) = if it.leaving { (0.0, CAPTION_OUT) } else { (1.0, CAPTION_IN) };
-            it.alpha += (target - it.alpha) * (1.0 - (-k * dt).exp());
+            if self.fade <= 0.0 || self.shrink >= 1.0 {
+                self.shown = false;
+                self.closing = false;
+                self.content = None;
+                self.held = None;
+                self.steps.clear();
+            }
         }
-        self.items.retain(|i| !(i.leaving && i.alpha < 0.004));
-        // Ease each pill to its place; a leaving one gives up its room as it fades.
-        let mut acc = 0.0;
-        let gap = STACK_GAP * self.dpi;
-        let ease = 1.0 - (-12.0 * dt).exp();
-        let heights: Vec<f32> = self.items.iter().map(|i| self.pill_h(&i.mask)).collect();
-        for (it, h) in self.items.iter_mut().zip(heights) {
-            it.y += (acc - it.y) * ease;
-            let room = if it.leaving { it.alpha.min(1.0) } else { 1.0 };
-            acc += (h + gap) * room;
-        }
-    }
 
-    fn stack_bottom(&self) -> f32 {
-        self.items.iter().map(|i| i.y + self.pill_h(&i.mask) + STACK_GAP * self.dpi).fold(0.0, f32::max)
-    }
-
-    fn visible(&self) -> bool {
-        self.items.iter().any(|i| i.alpha > 0.0)
-    }
-
-    /// Draws the stack centered at `cx`, its top edge at `top`, over what's already in `buf`.
-    fn render(&self, buf: &mut [u8], w: usize, h: usize, cx: f32, top: f32) {
-        for it in &self.items {
-            if it.alpha > 0.0 {
-                self.render_pill(buf, w, h, cx, top + it.y, &it.mask, it.alpha);
+        let tone = self.content.as_ref().map_or(Tone::Normal, |c| c.tone);
+        let want = match tone {
+            Tone::Normal => BLUE,
+            Tone::Warning => ORANGE,
+            Tone::Confirm => RED,
+        };
+        let e = 1.0 - (-8.0 * dt).exp();
+        for (c, w) in self.colors.iter_mut().zip(want) {
+            for (v, wv) in c.iter_mut().zip(w) {
+                *v += (wv - *v) * e;
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_pill(&self, buf: &mut [u8], w: usize, h: usize, cx: f32, top: f32, m: &TextMask, alpha: f32) {
-        // One line: a full pill. More lines: taller, with the same rounded corners.
-        let ph = self.pill_h(m);
-        let pw = (m.w as f32 + 2.0 * CAPTION_PAD * self.dpi).min(w as f32 - 2.0);
-        let x0 = cx - pw / 2.0;
-        let r = (CAPTION_H * self.dpi / 2.0).min(ph / 2.0);
-        // Rises 6 px into place as it fades in.
-        let top = top + (1.0 - alpha) * 6.0 * self.dpi;
-        let tx = (cx - m.w as f32 / 2.0).round() as i32;
-        let ty = (top + (ph - m.h as f32) / 2.0).round() as i32;
-        const PILL: [f32; 3] = [11.0, 13.0, 18.0];
-        let ys = top.floor().max(0.0) as usize;
-        let ye = ((top + ph).ceil() as usize).min(h);
-        let xs = x0.floor().max(0.0) as usize;
-        let xe = ((x0 + pw).ceil() as usize).min(w);
-        for y in ys..ye {
-            for x in xs..xe {
-                // Signed distance to the rounded rectangle.
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                let qx = (px - cx).abs() - (pw / 2.0 - r);
-                let qy = (py - (top + ph / 2.0)).abs() - (ph / 2.0 - r);
-                let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
-                let cover = (0.5 - d).clamp(0.0, 1.0);
-                if cover <= 0.0 {
+    /// From hidden: the circle grows in, then widens. While closing: open again from where it is.
+    fn open(&mut self) {
+        let t = self.t;
+        if self.shown {
+            // Reopen during the close.
+            if self.shrink > 0.0 {
+                let s = 1.0 - self.shrink.powi(3);
+                self.grow_in = 1.0 - (1.0 - s).cbrt();
+                self.shrink = 0.0;
+            }
+            self.closing = false;
+            self.fade = self.fade.max(0.0);
+            self.open_at = t;
+            return;
+        }
+        let circle = CIRCLE * self.dpi;
+        self.shown = true;
+        self.closing = false;
+        self.shrink = 0.0;
+        self.w = Spring::at(circle);
+        self.h = Spring::at(circle);
+        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let an = self.anchor;
+        let x = match an.grow {
+            Grow::Right => an.ax,
+            Grow::Both => an.ax - circle / 2.0,
+            Grow::Left => an.ax - circle,
+        };
+        let y = if an.top { an.ay } else { an.ay - circle };
+        self.x = Spring::at(x.clamp(a.l + g, a.r - g - circle));
+        self.y = Spring::at(y.clamp(a.t + g, a.b - g - circle));
+        if self.reduce {
+            self.grow_in = 1.0;
+            self.fade = 0.0;
+            self.open_at = t;
+        } else {
+            self.grow_in = 0.0;
+            self.fade = 1.0;
+            self.open_at = t + POP + 0.04;
+        }
+    }
+
+    /// The text to show: what Pano is doing or saying, else "Listening".
+    fn block(&self) -> Option<&TextBlock> {
+        match &self.content {
+            Some(c) => Some(&c.block),
+            None if self.shown && !self.closing => Some(&self.listening),
+            None => None,
+        }
+    }
+
+    /// Whether the next frame would look different from this one.
+    pub fn animating(&self) -> bool {
+        if !self.shown {
+            return false;
+        }
+        let (tx, ty, tw, th) = self.target;
+        let d = self.dpi;
+        let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d));
+        let popping = self.grow_in < 1.0 || self.shrink > 0.0 || self.fade < 1.0 || self.closing;
+        let revealing = self.content.as_ref().is_some_and(|c| c.reveal && self.t < c.revealed_at);
+        let want = match self.content.as_ref().map_or(Tone::Normal, |c| c.tone) {
+            Tone::Normal => BLUE,
+            Tone::Warning => ORANGE,
+            Tone::Confirm => RED,
+        };
+        let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
+        let waves = self.voice_on || self.level > 0.01;
+        let opening = self.t < self.open_at + 0.05;
+        moving || popping || revealing || recolouring || waves || self.busy || opening || self.drag.is_some()
+    }
+
+    /// Seconds until something shown is due to be taken down (to wake for it while at rest).
+    pub fn next_deadline(&self) -> Option<f32> {
+        self.content.as_ref().map(|c| (c.until - self.t).max(0.0))
+    }
+
+    /// The window's rectangle on screen (left, top, width, height in pixels): the bar, its
+    /// stretch and its glow. None while hidden.
+    pub fn frame_rect(&self) -> Option<(i32, i32, i32, i32)> {
+        if !self.shown {
+            return None;
+        }
+        let m = MARGIN * self.dpi;
+        let sc = self.scale();
+        let (cx, cy) = (self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0);
+        let half_w = self.w.p / 2.0 * (1.0 + MAX_STRETCH) * sc + m;
+        let half_h = self.h.p / 2.0 * (1.0 + MAX_STRETCH) * sc + m;
+        let x0 = (cx - half_w).floor() as i32;
+        let y0 = (cy - half_h).floor() as i32;
+        Some((x0, y0, (cx + half_w).ceil() as i32 - x0, (cy + half_h).ceil() as i32 - y0))
+    }
+
+    /// The largest window the bar can need, for allocating its buffer once.
+    pub fn max_frame(dpi: f32, area: Area) -> (usize, usize) {
+        let m = 2.0 * MARGIN * dpi;
+        let w = ((TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
+        let h = ((area.b - area.t) * 0.6 + 2.0 * TEXT_TOP * dpi + LINE * dpi) * (1.0 + MAX_STRETCH) + m;
+        (w, h.ceil() as usize + 2)
+    }
+
+    /// Draws the bar into a cleared, premultiplied BGRA buffer of `bw` x `bh` pixels whose top
+    /// left is at (`ox`, `oy`) on screen.
+    pub fn render(&self, buf: &mut [u8], bw: usize, bh: usize, ox: f32, oy: f32) {
+        if !self.shown {
+            return;
+        }
+        let sc = self.scale();
+        if sc <= 0.002 {
+            return;
+        }
+        let dpi = self.dpi;
+        let t = self.t;
+        let (x, y, w, h) = (self.x.p, self.y.p, self.w.p, self.h.p);
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        // Squash and stretch: longer along the way it's moving, by its speed; same area.
+        let speed = self.x.v.hypot(self.y.v) / dpi;
+        let st = if self.reduce { 0.0 } else { (speed * 0.00005).min(MAX_STRETCH) };
+        let ang = self.y.v.atan2(self.x.v);
+        let (sa, ca) = ang.sin_cos();
+        let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
+        let [c0, col, c2] = self.colors;
+        let fade = self.fade.clamp(0.0, 1.0);
+
+        // Orb.
+        let breath = if self.busy && !self.reduce { 1.0 + 0.07 * (t * std::f32::consts::TAU / 1.6).sin() } else { 1.0 };
+        let listen = if self.voice_on && !self.closing && !self.reduce { self.level.min(1.0) } else { 0.0 };
+        let orb_r = ORB_R * dpi * breath * (1.0 + 0.12 * listen);
+        let (orb_x, orb_y) = (x + ORB_C * dpi, y + ORB_C * dpi);
+        // The orb is bubbly, never a plain disc: its edge ripples with your voice's pitch, the
+        // light colour sweeps round its rim with the third catching the other side, and a shine
+        // sits top left. While you speak, waves roll out from it (kept inside the bar).
+        let (hl_x, hl_y) = (orb_x - 0.35 * orb_r, orb_y - 0.4 * orb_r);
+        let amp = if self.reduce { 0.0 } else { 0.018 + 0.06 * listen };
+        let p = self.pitch;
+        // Worked out once per frame for each of ORB_ANGLES directions, so each pixel only looks
+        // up its direction: the edge's radius, where the rim's colour sweep is, and the waves'
+        // wobble.
+        let mut edge = [0f32; ORB_ANGLES];
+        let mut sweep = [0f32; ORB_ANGLES];
+        let mut wobble = [0f32; ORB_ANGLES];
+        for k in 0..ORB_ANGLES {
+            let th = k as f32 / ORB_ANGLES as f32 * std::f32::consts::TAU - std::f32::consts::PI;
+            let w = 0.5 * (2.0 * th + t * 0.9).sin()
+                + (1.0 - p) * (3.0 * th + t * 2.1).sin()
+                + p * (6.0 * th - t * 3.4).sin()
+                + 0.25 * p * (8.0 * th + t * 4.7).sin();
+            edge[k] = orb_r * (1.0 + amp * w);
+            sweep[k] = 0.5 + 0.5 * (th + t * 0.8).sin();
+            wobble[k] = 1.0 + 0.04 * (4.0 * th + t * 2.3).sin();
+        }
+        let orb_reach = orb_r * (1.0 + amp * 2.0) + 14.0 * dpi;
+        let rings: Vec<(f32, f32, f32)> = (0..2)
+            .map(|i| {
+                let life = 1.0 - (t * (0.7 + 0.5 * p) + i as f32 * 0.5).fract();
+                (orb_r + 1.5 * dpi + (1.0 - life) * 10.0 * dpi, listen * life * life * 0.8, life)
+            })
+            .filter(|r| r.1 > 0.01)
+            .collect();
+
+        // Text: shown once the bar has widened past the orb, faded at the right and bottom edges
+        // while the bar is still growing or shrinking, never closer than 14 px to the edge.
+        let block = self.block();
+        let reveal = self.content.as_ref().filter(|c| c.reveal).map(|c| c.shown_at);
+        let widen = ((w - 72.0 * dpi) / (50.0 * dpi)).clamp(0.0, 1.0);
+        let (tw, th) = (self.target.2, self.target.3);
+        let gx = ((tw - w).abs() / (30.0 * dpi)).min(1.0);
+        let gy = ((th - h).abs() / (20.0 * dpi)).min(1.0);
+        let (ex, fade_x) = (x + w - 14.0 * dpi, 40.0 * dpi * gx);
+        let (ey, fade_y) = (y + h - 6.0 * dpi, 22.0 * dpi * gy);
+        let (text_x, text_y) = (x + TEXT_X * dpi, y + TEXT_TOP * dpi);
+        let word_alpha: Vec<f32> = match (block, reveal) {
+            (Some(b), Some(at)) => (0..b.words).map(|i| ((t - at - i as f32 * WORD_GAP) / WORD_FADE).clamp(0.0, 1.0)).collect(),
+            _ => Vec::new(),
+        };
+
+        let sdf = |lx: f32, ly: f32| {
+            let qx = lx.abs() - (w / 2.0 - rad);
+            let qy = ly.abs() - (h / 2.0 - rad);
+            qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
+        };
+        let glow_drop = 8.0 * dpi;
+        // Fades to under 1% inside the window's margin, so the glow never shows an edge.
+        let glow_w = 8.5 * dpi;
+        let reach = 4.6 * glow_w;
+
+        for j in 0..bh {
+            let py = oy + j as f32 + 0.5;
+            for i in 0..bw {
+                let px = ox + i as f32 + 0.5;
+                // Back from the screen to the unscaled, unstretched bar.
+                let (vx, vy) = ((px - cx) / sc, (py - cy) / sc);
+                let (u, v) = (vx * ca + vy * sa, -vx * sa + vy * ca);
+                let (u, v) = (u / (1.0 + st), v * (1.0 + st));
+                let (lx, ly) = (u * ca - v * sa, u * sa + v * ca);
+                let dg = sdf(lx, ly - glow_drop) * sc;
+                if dg > reach {
                     continue;
                 }
-                let pa = cover * 0.92 * alpha;
-                let (mx, my) = (x as i32 - tx, y as i32 - ty);
-                let ta = if mx >= 0 && my >= 0 && (mx as usize) < m.w && (my as usize) < m.h {
-                    m.alpha[my as usize * m.w + mx as usize] as f32 / 255.0 * cover * alpha
-                } else {
-                    0.0
-                };
-                // White text over the dark pill, then that over whatever is underneath.
-                let sa = ta + pa * (1.0 - ta);
-                let col = |k: usize| 255.0 * ta + PILL[k] * pa * (1.0 - ta); // premultiplied
-                let i = (y * w + x) * 4;
-                let keep = 1.0 - sa;
-                buf[i] = (col(2) + buf[i] as f32 * keep).min(255.0) as u8;
-                buf[i + 1] = (col(1) + buf[i + 1] as f32 * keep).min(255.0) as u8;
-                buf[i + 2] = (col(0) + buf[i + 2] as f32 * keep).min(255.0) as u8;
-                buf[i + 3] = (sa * 255.0 + buf[i + 3] as f32 * keep).min(255.0) as u8;
+                // The glow, strongest below the bar.
+                let mut a = 0.5 * (-(dg.max(0.0)) / glow_w).exp() * sc;
+                let mut c = col;
+                let d = sdf(lx, ly) * sc;
+                let cover = (0.5 - d).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    over(&mut c, &mut a, BAR_FILL, cover * 0.95);
+                    let (bx, by) = (cx + lx, cy + ly);
+                    // The orb, its soft light, and the waves while you speak.
+                    let (dx, dy) = (bx - orb_x, by - orb_y);
+                    if dx.abs() < orb_reach && dy.abs() < orb_reach && dx.hypot(dy) < orb_reach {
+                        let od = dx.hypot(dy);
+                        let k = (((dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::TAU * ORB_ANGLES as f32) as usize)
+                            .min(ORB_ANGLES - 1);
+                        let (re, u) = (edge[k], sweep[k]);
+                        if od > re {
+                            let g = (-(od - re) / ((3.0 + 6.0 * listen) * dpi)).exp() * (0.3 + 0.45 * listen);
+                            over(&mut c, &mut a, mix(col, c0, 0.3 + 0.5 * u), g * cover);
+                        }
+                        for &(rr, ra, life) in &rings {
+                            let rr = rr * wobble[k];
+                            let ring = (1.0 - (od - rr).abs() / ((0.8 + 1.2 * listen) * dpi)).clamp(0.0, 1.0);
+                            if ring > 0.0 {
+                                over(&mut c, &mut a, mix(c0, c2, 1.0 - life), ring * ra * cover);
+                            }
+                        }
+                        let oc = (re - od + 0.5).clamp(0.0, 1.0);
+                        if oc > 0.0 {
+                            // Deep core, the light colour sweeping round the rim, the third on the other side.
+                            let rel = (od / re.max(1.0)).min(1.0);
+                            let mut bc = mix(col, c0, smoothstep(0.2, 1.0, rel) * (0.35 + 0.65 * u));
+                            bc = mix(bc, c2, smoothstep(0.5, 1.0, rel) * 0.75 * (1.0 - u));
+                            let hd = (bx - hl_x).hypot(by - hl_y) / (0.55 * orb_r);
+                            bc = mix(bc, [255.0; 3], (1.0 - hd).max(0.0).powi(2) * 0.6);
+                            over(&mut c, &mut a, bc, oc * 0.96 * cover);
+                        }
+                    }
+                    // The words.
+                    if let Some(b) = block {
+                        let (mx, my) = ((bx - text_x).floor(), (by - text_y).floor());
+                        if widen > 0.0 && mx >= 0.0 && my >= 0.0 && (mx as usize) < b.w && (my as usize) < b.h {
+                            let k = my as usize * b.w + mx as usize;
+                            let m = b.alpha[k];
+                            if m > 0 {
+                                let wa = match b.word[k] {
+                                    0 => 1.0,
+                                    n => word_alpha.get(n as usize - 1).copied().unwrap_or(1.0),
+                                };
+                                let fr = if bx >= ex { 0.0 } else if fade_x > 0.5 && bx > ex - fade_x { (ex - bx) / fade_x } else { 1.0 };
+                                let fb = if by >= ey { 0.0 } else if fade_y > 0.5 && by > ey - fade_y { (ey - by) / fade_y } else { 1.0 };
+                                let ta = m as f32 / 255.0 * wa * widen * fr * fb * cover;
+                                if ta > 0.0 {
+                                    over(&mut c, &mut a, [255.0; 3], ta);
+                                }
+                            }
+                        }
+                    }
+                }
+                let a = (a * fade).min(1.0);
+                if a > 0.002 {
+                    let o = (j * bw + i) * 4;
+                    buf[o] = (c[2] * a) as u8;
+                    buf[o + 1] = (c[1] * a) as u8;
+                    buf[o + 2] = (c[0] * a) as u8;
+                    buf[o + 3] = (a * 255.0) as u8;
+                }
             }
         }
     }
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    let t = t.clamp(0.0, 1.0);
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+/// Paints `src` at alpha `sa` over the straight colour `c` with alpha `a`.
+fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
+    if sa <= 0.0 {
+        return;
+    }
+    let na = sa + *a * (1.0 - sa);
+    if na > 0.0 {
+        for k in 0..3 {
+            c[k] = (src[k] * sa + c[k] * *a * (1.0 - sa)) / na;
+        }
+    }
+    *a = na;
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -582,52 +1092,80 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// Where the bar's spot is saved.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn spot_path() -> std::path::PathBuf {
+    crate::config::app_dir().join("bar.json")
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{Bubble, Caption, BUBBLE_R, CAPTION_AREA, CAPTION_GAP, TOP_GAP, WINDOW, WINDOW_W};
+    use super::{spot_path, Area, Bar};
     use crate::meter::VoiceMeter;
     use crate::ui_state::Captions;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDeviceCaps, ReleaseDC,
         SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
         DIB_RGB_COLORS, LOGPIXELSX,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-        GetSystemMetrics, GetWindowLongPtrW, IsWindow, LoadCursorW, PeekMessageW, PostMessageW,
-        PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW,
-        ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, IDC_HAND,
-        MA_NOACTIVATE, MSG, PM_REMOVE, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA,
-        WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCHITTEST,
-        WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOOWNERZORDER, SWP_NOSIZE, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    };
+    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetSystemMetrics,
+        GetWindowLongPtrW, IsWindow, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW,
+        PostQuitMessage, RegisterClassExW, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, HTCLIENT,
+        HTTRANSPARENT, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG, PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN,
+        SM_CYSCREEN, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WINEVENT_OUTOFCONTEXT,
+        WINEVENT_SKIPOWNPROCESS, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEACTIVATE, WM_NCHITTEST, WM_QUIT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    };
 
     /// Another program came to the front (Windows tells us; nothing is polled).
     static FRONT_CHANGED: AtomicBool = AtomicBool::new(false);
+    /// The event the overlay thread sleeps on while nothing changes (see [`wake`]).
+    static WAKE: AtomicIsize = AtomicIsize::new(0);
+
+    pub fn wake() {
+        let h = WAKE.load(Ordering::Relaxed);
+        if h != 0 {
+            unsafe { SetEvent(h as _) };
+        }
+    }
 
     unsafe extern "system" fn on_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
         FRONT_CHANGED.store(true, Ordering::Relaxed);
+        wake();
     }
 
-    /// When a program comes to the front, the bubble goes back on top then, and again shortly
+    /// When a program comes to the front, the bar goes back on top then, and again shortly
     /// after: a game often makes its window full screen and topmost a moment after it's in front.
     const RAISE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_millis(300), Duration::from_millis(1500)];
     /// A game takes exclusive full screen a moment to a few seconds after it comes to the front.
     const CHECK_AFTER: [Duration; 4] =
         [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(12)];
+    /// While shown but still, how often to look at the pointer (for hovering): nothing is drawn.
+    const REST_POLL: Duration = Duration::from_millis(50);
+    const FRAME: Duration = Duration::from_millis(16);
 
-    /// The pointer is over a caption and Panoram isn't acting: the window takes clicks there.
+    /// The pointer is over the bar (and Panoram isn't acting), or the bar is being dragged: the
+    /// window takes the mouse.
     static HOT: AtomicBool = AtomicBool::new(false);
-    /// A caption was clicked (handled on the next frame).
-    static CLICKED: AtomicBool = AtomicBool::new(false);
+    static PRESSED: AtomicBool = AtomicBool::new(false);
+    static RELEASED: AtomicBool = AtomicBool::new(false);
 
     #[derive(Default)]
     struct Shared {
@@ -640,8 +1178,8 @@ mod imp {
     }
 
     impl Overlay {
-        /// Show the voice bubble, driven by `voice`. Returns immediately; the window lives on its
-        /// own thread until [`Overlay::hide`] is called.
+        /// Starts the bar, driven by `voice` and `captions`. Returns immediately; the window
+        /// lives on its own thread until [`Overlay::hide`] is called.
         pub fn show(voice: Arc<VoiceMeter>, captions: Arc<Captions>) -> Overlay {
             let shared = Arc::new(Shared::default());
             let s = shared.clone();
@@ -670,8 +1208,7 @@ mod imp {
 
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
-            // Clicks fall through to whatever is underneath, except on a caption while Panoram
-            // isn't acting (see HOT).
+            // Clicks fall through to whatever is underneath, except on the bar (see HOT).
             WM_NCHITTEST => {
                 if HOT.load(Ordering::Relaxed) {
                     HTCLIENT as LRESULT
@@ -683,10 +1220,20 @@ mod imp {
                 SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
                 1
             }
-            // Clicking a caption doesn't take the focus from the app you're in.
+            // Clicking the bar doesn't take the focus from the app you're in.
             WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+            WM_LBUTTONDOWN => {
+                SetCapture(hwnd);
+                PRESSED.store(true, Ordering::Relaxed);
+                0
+            }
             WM_LBUTTONUP => {
-                CLICKED.store(true, Ordering::Relaxed);
+                ReleaseCapture();
+                RELEASED.store(true, Ordering::Relaxed);
+                0
+            }
+            WM_CAPTURECHANGED => {
+                RELEASED.store(true, Ordering::Relaxed);
                 0
             }
             WM_CLOSE => {
@@ -705,18 +1252,31 @@ mod imp {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    unsafe fn work_area() -> Area {
+        let mut r: RECT = std::mem::zeroed();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as _, 0) == 0 || r.right <= r.left {
+            r = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+        }
+        Area { l: r.left as f32, t: r.top as f32, r: r.right as f32, b: r.bottom as f32 }
+    }
+
+    /// Windows "Animation effects" is off (Settings > Accessibility > Visual effects).
+    unsafe fn reduce_motion() -> bool {
+        let mut on: i32 = 1;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as _, 0) != 0 && on == 0
+    }
+
     unsafe fn run(voice: &VoiceMeter, captions: &Captions, shared: &Shared) {
         let screen_dc = GetDC(std::ptr::null_mut());
         let dpi = (GetDeviceCaps(screen_dc, LOGPIXELSX as _) as f32 / 96.0).max(1.0);
-        // The bubble's square, and the window: that square plus room below for stacked captions.
-        let square = (WINDOW * dpi).round() as i32;
-        let size = ((WINDOW + CAPTION_AREA) * dpi).round() as i32;
-        let width = (WINDOW_W * dpi).round() as i32;
-        // Bubble center: near the top edge. The window starts above the screen so the upper half
-        // of the waves runs off the top, as if the bubble were hanging from it.
-        let center_y = ((BUBBLE_R + TOP_GAP) * dpi).round() as i32;
-        let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        let y = center_y - square / 2;
+        let mut area = work_area();
+        let mut bar = Bar::new(dpi, area);
+        if let Ok(s) = std::fs::read_to_string(spot_path()) {
+            bar.restore_spot(&s);
+        }
+        bar.reduce = reduce_motion();
+        // The buffer is made once, big enough for the largest bar on this screen.
+        let (max_w, max_h) = Bar::max_frame(dpi, area);
 
         let hinst = GetModuleHandleW(std::ptr::null());
         let class = wide("PanoramOverlay");
@@ -728,17 +1288,16 @@ mod imp {
             ..std::mem::zeroed()
         };
         RegisterClassExW(&wc); // fails harmlessly if already registered by an earlier start
-
         let title = wide("Panoram");
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
-            x,
-            y,
-            width,
-            size,
+            0,
+            0,
+            1,
+            1,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinst,
@@ -756,8 +1315,8 @@ mod imp {
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader = BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -size,
+            biWidth: max_w as i32,
+            biHeight: -(max_h as i32),
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB,
@@ -772,48 +1331,21 @@ mod imp {
             return;
         }
         let old = SelectObject(mem_dc, dib);
-        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, (width * size * 4) as usize);
-        let pos = POINT { x, y };
-        let sz = SIZE { cx: width, cy: size };
-        let src = POINT { x: 0, y: 0 };
+        let dib_buf = std::slice::from_raw_parts_mut(bits as *mut u8, max_w * max_h * 4);
+        let mut frame: Vec<u8> = Vec::new();
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let (w, h, cy) = (width as usize, size as usize, (square / 2) as f32);
-        let bubble_rows = (square as usize).min(h);
-        let caption_top = cy + (BUBBLE_R + CAPTION_GAP) * dpi;
         // The same picture, shared with a full-screen game that has the overlay loaded (ingame.rs).
         let ingame = crate::ingame::Writer::open();
         let screen = (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32);
-        let present = |buf: &mut [u8], bubble: &Bubble, caption: &Caption, visible: bool| {
-            buf.fill(0);
-            bubble.render(&mut buf[..w * bubble_rows * 4], w, bubble_rows, cy);
-            caption.render(buf, w, h, w as f32 / 2.0, caption_top);
-            UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
-            if let Some(g) = &ingame {
-                g.write(buf, w as u32, h as u32, x, y, screen, visible);
-            }
-        };
 
-        let mut bubble = Bubble::new(dpi);
-        let mut caption = Caption::new(
-            dpi,
-            (WINDOW_W - 40.0) * dpi,
-            h as f32 - caption_top - 8.0 * dpi,
-        );
-        present(buf, &bubble, &caption, false);
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let event = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
+        WAKE.store(event as isize, Ordering::Relaxed);
         shared.hwnd.store(hwnd as isize, Ordering::SeqCst);
-
-        // Animation loop: about 60 frames a second while the bubble is showing, and a slow idle
-        // poll while it's at zero size.
-        let mut msg: MSG = std::mem::zeroed();
-        let mut last = Instant::now();
-        let mut drawn_empty = true;
-        // Delivered to this thread while it handles its messages below.
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -828,8 +1360,13 @@ mod imp {
         };
         let mut raise_at: Vec<Instant> = Vec::new();
         // When to look whether the program in front took the screen to itself (exclusive full
-        // screen), where only the in-game overlay can show the bubble.
+        // screen), where only the in-game overlay can show the bar.
         let mut check_at: Vec<Instant> = Vec::new();
+        let mut msg: MSG = std::mem::zeroed();
+        let mut last = Instant::now();
+        let mut on_screen = false;
+        let mut drawn: Option<(i32, i32, i32, i32)> = None;
+
         'outer: loop {
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
@@ -844,31 +1381,44 @@ mod imp {
             let dt = now.duration_since(last).as_secs_f32().min(0.1);
             last = now;
             let busy = captions.is_busy();
-            bubble.step(dt, voice.read(), busy);
-            caption.step(dt, bubble.t, captions.get_full(), busy);
-            // Over a caption and Panoram isn't acting: take clicks there and hold the captions.
+
             let mut p = POINT { x: 0, y: 0 };
             GetCursorPos(&mut p);
-            let hot = !busy
-                && caption.hit(
-                    (p.x - x) as f32,
-                    (p.y - y) as f32,
-                    w as f32 / 2.0,
-                    caption_top,
-                    w,
-                );
-            caption.set_hover(hot, bubble.t);
+            let (mx, my) = (p.x as f32, p.y as f32);
+            if PRESSED.swap(false, Ordering::Relaxed) && !bar.press(mx, my) {
+                ReleaseCapture();
+            }
+            if bar.dragging() {
+                bar.drag_to(mx, my);
+            }
+            if RELEASED.swap(false, Ordering::Relaxed) && bar.release() {
+                captions.open_chat();
+            }
+            if let Some(cmd) = captions.take_command() {
+                bar.apply(cmd);
+            }
+            let was_shown = bar.shown();
+            bar.step(dt, voice.read(), busy, &captions.get_full());
+            if bar.shown() && !was_shown {
+                // Opening: the screen or the motion setting may have changed while hidden.
+                let a = work_area();
+                if (a.l, a.t, a.r, a.b) != (area.l, area.t, area.r, area.b) {
+                    area = a;
+                    bar.set_area(a);
+                }
+                bar.reduce = reduce_motion();
+            }
+            if bar.take_spot_changed() {
+                let _ = std::fs::write(spot_path(), bar.saved_spot());
+            }
+            // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
+            let over = bar.hit(mx, my);
+            bar.set_hover(over && !busy);
+            let hot = bar.dragging() || (over && !busy);
             if hot != HOT.swap(hot, Ordering::Relaxed) {
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let ex = if hot {
-                    ex & !(WS_EX_TRANSPARENT as isize)
-                } else {
-                    ex | WS_EX_TRANSPARENT as isize
-                };
+                let ex = if hot { ex & !(WS_EX_TRANSPARENT as isize) } else { ex | WS_EX_TRANSPARENT as isize };
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-            }
-            if CLICKED.swap(false, Ordering::Relaxed) {
-                captions.open_chat();
             }
             if FRONT_CHANGED.swap(false, Ordering::Relaxed) {
                 raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
@@ -876,34 +1426,79 @@ mod imp {
             }
             if check_at.first().is_some_and(|t| *t <= now) {
                 check_at.remove(0);
-                #[cfg(windows)]
                 crate::ingame::maybe_load(|m| crate::logs::append("overlay", &m));
             }
             if let Some(g) = &ingame {
                 g.alive();
             }
-            if bubble.visible() || caption.visible() {
-                if drawn_empty {
-                    raise(); // just appeared: make sure nothing covers it
+
+            let animating = bar.animating();
+            match bar.frame_rect() {
+                Some(rect) => {
+                    if !on_screen {
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        raise(); // just appeared: make sure nothing covers it
+                        on_screen = true;
+                    }
+                    if raise_at.first().is_some_and(|t| *t <= now) {
+                        raise_at.remove(0);
+                        raise();
+                    }
+                    // Draw only when something changed.
+                    if animating || drawn != Some(rect) {
+                        let (fx, fy) = (rect.0, rect.1);
+                        let fw = (rect.2.max(1) as usize).min(max_w);
+                        let fh = (rect.3.max(1) as usize).min(max_h);
+                        frame.clear();
+                        frame.resize(fw * fh * 4, 0);
+                        bar.render(&mut frame, fw, fh, fx as f32, fy as f32);
+                        for row in 0..fh {
+                            dib_buf[row * max_w * 4..row * max_w * 4 + fw * 4]
+                                .copy_from_slice(&frame[row * fw * 4..(row + 1) * fw * 4]);
+                        }
+                        let pos = POINT { x: fx, y: fy };
+                        let sz = SIZE { cx: fw as i32, cy: fh as i32 };
+                        let src = POINT { x: 0, y: 0 };
+                        UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
+                        if let Some(g) = &ingame {
+                            g.write(&frame, fw as u32, fh as u32, fx, fy, screen, true);
+                        }
+                        drawn = Some(rect);
+                    }
                 }
-                if raise_at.first().is_some_and(|t| *t <= now) {
-                    raise_at.remove(0);
-                    raise();
+                None => {
+                    if on_screen {
+                        ShowWindow(hwnd, SW_HIDE);
+                        if let Some(g) = &ingame {
+                            g.write(&[], 0, 0, 0, 0, screen, false);
+                        }
+                        on_screen = false;
+                        drawn = None;
+                    }
                 }
-                present(buf, &bubble, &caption, true);
-                drawn_empty = false;
-                std::thread::sleep(Duration::from_millis(15));
+            }
+
+            // Sleep until the next frame, the next check, or a change.
+            let wait = if animating {
+                FRAME.saturating_sub(now.elapsed())
+            } else if on_screen {
+                let due = bar.next_deadline().map_or(REST_POLL, |s| Duration::from_secs_f32(s).min(REST_POLL));
+                due.max(Duration::from_millis(1))
             } else {
-                if !drawn_empty {
-                    present(buf, &bubble, &caption, false);
-                    drawn_empty = true;
-                }
-                std::thread::sleep(Duration::from_millis(30));
+                let next = raise_at.iter().chain(check_at.iter()).min().map(|t| t.saturating_duration_since(now));
+                next.unwrap_or(Duration::from_secs(3600))
+            };
+            if !wait.is_zero() {
+                MsgWaitForMultipleObjects(1, &event, 0, wait.as_millis().min(u32::MAX as u128) as u32, QS_ALLINPUT);
             }
         }
 
+        WAKE.store(0, Ordering::Relaxed);
         if !hook.is_null() {
             UnhookWinEvent(hook);
+        }
+        if !event.is_null() {
+            windows_sys::Win32::Foundation::CloseHandle(event);
         }
         SelectObject(mem_dc, old);
         DeleteObject(dib);
@@ -918,209 +1513,234 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meter::Reading;
 
-    /// Draws a few frames of the bubble to PNG files when PANORAM_BUBBLE_DIR is set, to check how
-    /// it looks (it's hidden from screenshots, so this is the only way to capture it).
-    #[test]
-    fn render_frames() {
-        let mut b = Bubble::new(1.5);
-        let mut cap = Caption::new(1.5, (WINDOW_W - 40.0) * 1.5, CAPTION_AREA * 1.5);
-        let square = (WINDOW * 1.5) as usize;
-        let size = ((WINDOW + CAPTION_AREA) * 1.5) as usize;
-        let width = (WINDOW_W * 1.5) as usize;
-        let mut buf = vec![0u8; width * size * 4];
-        let dir = std::env::var("PANORAM_BUBBLE_DIR").ok();
-        let mut frame = 0;
-        // A status line, a long reply, a new status line, then a question: the reply and the
-        // question stack, the status lines come and go.
-        let script: [(usize, &str, bool); 4] = [
-            (20, "Typing \u{201c}play my liked songs\u{201d}", false),
-            (50, "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. Nine unpaid or refunded orders and one duplicate were left out, and nothing is written yet, so should I add them?", true),
-            (70, "Clicking", false),
-            (90, "Chrome is open on the profile picker. Which profile should I use, Personal or Work?", true),
-        ];
-        let mut latest = (0u64, String::new(), false);
-        for step in 0..200 {
-            let talking = step < 110;
-            let level = if talking { 0.45 + 0.4 * ((step as f32) * 0.3).sin().abs() } else { 0.0 };
-            b.step(1.0 / 60.0, Reading { level, pitch: (step as f32 / 110.0).min(1.0), active: talking }, false);
-            if let Some((_, text, message)) = script.iter().find(|s| s.0 == step) {
-                latest = (latest.0 + 1, text.to_string(), *message);
-            }
-            cap.step(1.0 / 60.0, step as f32 / 60.0, latest.clone(), step < 110);
-            buf.fill(0);
-            b.render(&mut buf[..width * square * 4], width, square, square as f32 / 2.0);
-            cap.render(&mut buf, width, size, width as f32 / 2.0, square as f32 / 2.0 + (BUBBLE_R + CAPTION_GAP) * 1.5);
-            if step == 130 {
-                let shown = cap.items.iter().filter(|i| i.alpha > 0.5).count();
-                assert_eq!(shown, 2, "the reply and the question should both still be up");
-                assert!(cap.items.iter().all(|i| i.message), "the status line should be gone once idle");
-            }
-            if let Some(dir) = &dir {
-                if [5, 15, 40, 80, 120, 199].contains(&step) {
-                    // Composite onto a light page background to view it.
-                    let mut img = image::RgbImage::new(width as u32, size as u32);
-                    for (i, px) in img.pixels_mut().enumerate() {
-                        let a = buf[i * 4 + 3] as f32 / 255.0;
-                        let bg = 240.0 * (1.0 - a);
-                        *px = image::Rgb([
-                            (buf[i * 4 + 2] as f32 + bg) as u8,
-                            (buf[i * 4 + 1] as f32 + bg) as u8,
-                            (buf[i * 4] as f32 + bg) as u8,
-                        ]);
-                    }
-                    img.save(format!("{dir}/bubble-{frame}-step{step}.png")).unwrap();
-                    frame += 1;
+    const AREA: Area = Area { l: 0.0, t: 0.0, r: 1920.0, b: 1032.0 };
+    const QUIET: Reading = Reading { level: 0.0, pitch: 0.4, active: false };
+    const TALK: Reading = Reading { level: 0.6, pitch: 0.5, active: true };
+    const DT: f32 = 1.0 / 60.0;
+
+    fn shown(id: u64, text: &str, message: bool, tone: Tone) -> Shown {
+        Shown { id, text: text.into(), message, tone }
+    }
+
+    fn run(bar: &mut Bar, secs: f32, voice: Reading, busy: bool, latest: &Shown) {
+        for _ in 0..(secs / DT) as usize {
+            bar.step(DT, voice, busy, latest);
+        }
+    }
+
+    /// Renders the whole work area to a PNG over a light page, when PANORAM_BAR_DIR is set.
+    fn save(bar: &Bar, name: &str) {
+        let Ok(dir) = std::env::var("PANORAM_BAR_DIR") else { return };
+        let Some((x0, y0, w, h)) = bar.frame_rect() else { return };
+        let (w, h) = (w as usize, h as usize);
+        let mut buf = vec![0u8; w * h * 4];
+        bar.render(&mut buf, w, h, x0 as f32, y0 as f32);
+        let (cw, ch) = (AREA.r as u32 / 2, 400u32);
+        let mut img = image::RgbImage::from_pixel(cw, ch, image::Rgb([236, 240, 245]));
+        // Crop around the bar, kept on screen.
+        let ox = (x0 + w as i32 / 2 - cw as i32 / 2).clamp(0, AREA.r as i32 - cw as i32);
+        let oy = (y0 + h as i32 / 2 - ch as i32 / 2).clamp(0, AREA.b as i32 - ch as i32);
+        for j in 0..h {
+            for i in 0..w {
+                let (sx, sy) = (x0 + i as i32 - ox, y0 + j as i32 - oy);
+                if sx < 0 || sy < 0 || sx >= cw as i32 || sy >= ch as i32 {
+                    continue;
+                }
+                let k = (j * w + i) * 4;
+                let a = buf[k + 3] as f32 / 255.0;
+                let px = img.get_pixel_mut(sx as u32, sy as u32);
+                for (c, s) in [(0, 2), (1, 1), (2, 0)] {
+                    px.0[c] = (buf[k + s] as f32 + px.0[c] as f32 * (1.0 - a)).min(255.0) as u8;
                 }
             }
         }
-        assert!(!b.visible() || b.scale < 0.2, "bubble should be shrinking after talking stops");
+        img.save(format!("{dir}/bar-{name}.png")).unwrap();
     }
 
-    /// A still of the bubble and its "Thinking…" caption, zoomed in, on a transparent 1920x1080
-    /// canvas, top center as on screen: for laying over a screenshot. Run with
-    /// `PANORAM_STILL=out.png [PANORAM_STILL_SCALE=2.5] cargo test still_thinking -- --ignored`.
     #[test]
-    #[ignore]
-    fn still_thinking() {
-        let out = std::env::var("PANORAM_STILL").unwrap_or_else(|_| "thinking.png".into());
-        let dpi: f32 = std::env::var("PANORAM_STILL_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(2.5);
-        let (w, h) = (1920usize, 1080usize);
-        let mut b = Bubble::new(dpi);
-        let mut cap = Caption::new(dpi, (WINDOW_W - 40.0) * dpi, CAPTION_AREA * dpi);
-        let quiet = Reading { level: 0.0, pitch: 0.4, active: false };
-        // Settle into the busy breath, caption fully faded in.
-        for i in 0..150 {
-            b.step(1.0 / 60.0, quiet, true);
-            cap.step(1.0 / 60.0, i as f32 / 60.0, (1, "Thinking…".into(), false), true);
+    fn opens_listens_replies_and_closes() {
+        let mut bar = Bar::new(1.5, AREA);
+        let none = Shown::default();
+        assert!(!bar.shown(), "hidden until used");
+        // Speaking opens it: a circle first, which grows in, then the pill with "Listening".
+        bar.step(DT, TALK, false, &none);
+        assert!(bar.shown());
+        assert!(bar.scale() < 0.2, "the circle grows in from nothing");
+        run(&mut bar, 0.2, TALK, false, &none);
+        assert!((bar.w.p - CIRCLE * 1.5).abs() < 1.0, "still the circle while it grows in");
+        run(&mut bar, 1.0, TALK, false, &none);
+        save(&bar, "1-listening");
+        assert!(bar.w.p > CIRCLE * 1.5 + 50.0, "widened for \"Listening\"");
+        // Docked: centred at the top, 16 px down.
+        let cx = bar.x.p + bar.w.p / 2.0;
+        assert!((cx - 960.0).abs() < 2.0 && (bar.y.p - 24.0).abs() < 1.0, "docked top middle: {cx} {}", bar.y.p);
+
+        // Steps while working: the newest bright, older ones dimmed.
+        let mut id = 0;
+        for s in ["Opening Chrome", "Searching \u{2018}Hugging Face owner\u{2019}", "Reading the result"] {
+            id += 1;
+            run(&mut bar, 0.5, QUIET, true, &shown(id, s, false, Tone::Normal));
         }
-        let mut buf = vec![0u8; w * h * 4];
-        let cy = (BUBBLE_R + TOP_GAP) * dpi;
-        b.render(&mut buf, w, h, cy);
-        cap.render(&mut buf, w, h, w as f32 / 2.0, cy + (BUBBLE_R + CAPTION_GAP) * dpi);
-        // Premultiplied BGRA to straight RGBA.
-        let mut img = image::RgbaImage::new(w as u32, h as u32);
-        for (i, px) in img.pixels_mut().enumerate() {
-            let a = buf[i * 4 + 3];
-            let un = |v: u8| if a == 0 { 0 } else { ((v as f32 * 255.0 / a as f32).round()).min(255.0) as u8 };
-            *px = image::Rgba([un(buf[i * 4 + 2]), un(buf[i * 4 + 1]), un(buf[i * 4]), a]);
+        run(&mut bar, 1.0, QUIET, true, &shown(id, "Reading the result", false, Tone::Normal));
+        save(&bar, "2-steps");
+        assert_eq!(bar.steps.len(), 3);
+        run(&mut bar, 0.5, QUIET, true, &shown(id + 1, "Thinking\u{2026}", false, Tone::Normal));
+        assert_eq!(bar.steps.last().map(String::as_str), Some("Thinking"), "no trailing dots");
+        id += 1;
+        assert!(bar.h.p > CIRCLE * 1.5 * 1.5, "taller for three steps");
+
+        // A reply: words fade in first to last, and its reading time starts after the last.
+        id += 1;
+        let reply = shown(id, "Hugging Face is a privately held company. Cl\u{e9}ment Delangue, Julien Chaumond and Thomas Wolf founded it in 2016.", true, Tone::Normal);
+        bar.step(DT, QUIET, false, &reply);
+        run(&mut bar, 0.25, QUIET, false, &reply);
+        save(&bar, "3-reply-revealing");
+        run(&mut bar, 1.5, QUIET, false, &reply);
+        save(&bar, "4-reply");
+        let c = bar.content.as_ref().unwrap();
+        let words = c.block.words as f32;
+        assert!((c.until - c.revealed_at - (MESSAGE_HOLD + words * MESSAGE_PER_WORD)).abs() < 0.01);
+        assert!(bar.w.p <= (TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0) * 1.5, "no wider than the longest line");
+
+        // After its reading time it closes: back to the circle without going below it, then gone.
+        let mut smallest = f32::MAX;
+        let mut steps = 0;
+        while bar.shown() && steps < 60 * 30 {
+            bar.step(DT, QUIET, false, &reply);
+            smallest = smallest.min(bar.w.p).min(bar.h.p);
+            steps += 1;
         }
-        img.save(&out).unwrap();
+        assert!(!bar.shown(), "closed after the reading time");
+        assert!(smallest >= CIRCLE * 1.5 - 0.01, "went below the circle: {smallest}");
+    }
+
+    #[test]
+    fn colours_follow_the_tone() {
+        let mut bar = Bar::new(1.0, AREA);
+        let warn = shown(1, "I didn't catch that. Could you say it again?", true, Tone::Warning);
+        run(&mut bar, 1.5, QUIET, false, &warn);
+        save(&bar, "5-warning");
+        assert!((bar.colors[1][0] - ORANGE[1][0]).abs() < 2.0, "orange for a warning");
+        let ask = shown(2, "Delete 3 files from Downloads? Say yes or no.", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &ask);
+        save(&bar, "6-confirm");
+        assert!((bar.colors[1][1] - RED[1][1]).abs() < 2.0, "red to confirm");
+        // A question stays up until answered, well past a normal reading time.
+        run(&mut bar, 30.0, QUIET, false, &ask);
+        assert!(bar.shown() && bar.content.is_some(), "the question should still be up");
+        let ok = shown(3, "Deleted.", true, Tone::Normal);
+        run(&mut bar, 1.5, QUIET, false, &ok);
+        assert!((bar.colors[1][2] - BLUE[1][2]).abs() < 2.0, "blue again");
+    }
+
+    #[test]
+    fn a_status_line_doesnt_lose_the_reply() {
+        let mut bar = Bar::new(1.0, AREA);
+        run(&mut bar, 1.0, QUIET, false, &shown(1, "Chrome is open. Which profile should I use?", true, Tone::Normal));
+        // Someone speaks: "Thinking…", then it wasn't for Panoram and the status clears.
+        run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
+        assert_eq!(bar.content.as_ref().unwrap().kind, Kind::Steps);
+        run(&mut bar, 0.5, QUIET, false, &shown(3, "", false, Tone::Normal));
+        assert_eq!(bar.content.as_ref().map(|c| c.kind), Some(Kind::Message), "the reply should come back");
+        // "Pano, clear" takes everything down.
+        bar.apply(BarCommand::Clear);
+        run(&mut bar, 3.0, QUIET, false, &shown(4, "", true, Tone::Normal));
+        assert!(!bar.shown(), "cleared and closed");
     }
 
     #[test]
     fn stays_up_while_busy() {
-        let mut b = Bubble::new(1.0);
-        let quiet = Reading { level: 0.0, pitch: 0.4, active: false };
-        // You speak for a second, then Panoram works for 10 s without anyone talking.
-        for _ in 0..60 {
-            b.step(1.0 / 60.0, Reading { level: 0.5, pitch: 0.4, active: true }, false);
-        }
-        for i in 0..600 {
-            b.step(1.0 / 60.0, quiet, true);
-            assert!(b.scale > 0.95, "bubble shrank while Panoram was busy");
-            // Waves from the speech fade within a couple of seconds; the breath adds none.
-            if i > 150 {
-                assert!(b.ripples.is_empty(), "the quiet breath shouldn't send out waves");
-            }
-        }
-        for _ in 0..120 {
-            b.step(1.0 / 60.0, quiet, false);
-        }
-        assert!(b.scale < 0.05, "bubble should shrink once Panoram is idle");
-
-        let mut c = Caption::new(1.0, 400.0, 440.0);
-        c.step(0.1, 1.0, (1, "Thinking…".into(), false), true);
-        c.step(0.1, 30.0, (1, "Thinking…".into(), false), true);
-        assert!(c.visible(), "caption faded while Panoram was busy");
-        for i in 0..120 {
-            c.step(1.0 / 60.0, 30.0 + i as f32 / 60.0, (2, String::new(), false), false);
-        }
-        assert!(!c.visible(), "a cleared caption should fade out");
+        let mut bar = Bar::new(1.0, AREA);
+        run(&mut bar, 1.0, TALK, false, &Shown::default());
+        run(&mut bar, 10.0, QUIET, true, &shown(1, "Thinking\u{2026}", false, Tone::Normal));
+        assert!(bar.shown() && !bar.closing, "closed while Panoram was busy");
+        assert!(bar.content.is_some(), "the status line faded while busy");
+        assert!(bar.animating(), "the busy breath keeps it moving");
+        run(&mut bar, 6.0, QUIET, false, &shown(1, "Thinking\u{2026}", false, Tone::Normal));
+        assert!(!bar.shown(), "should close once idle");
+        assert!(!bar.animating(), "nothing to draw while hidden");
     }
 
     #[test]
-    fn messages_stack_show_in_full_and_stay_by_length() {
-        let long = "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. Nine unpaid or refunded orders and one duplicate were left out, and nothing is written yet, so should I add them?";
-        let mut c = Caption::new(1.0, 480.0, 440.0);
-        c.step(0.0, 0.0, (1, long.into(), true), false);
-        // Wraps to more than two lines instead of being cut off.
-        let line = rasterize("Hello", CAPTION_TEXT_PX, 1000.0, 1).h;
-        assert!(c.items[0].mask.h > line * 3, "the reply was cut short");
-        c.step(0.0, 1.0, (2, "Added 16 rows to Sales tracker".into(), true), false);
-        c.step(0.0, 2.0, (3, "Clicking".into(), false), true);
-        assert_eq!(c.items.len(), 3, "messages and the status line stack");
-        // Short messages go after a few seconds; long ones stay longer.
-        for i in 0..(20 * 60) {
-            c.step(1.0 / 60.0, 2.0 + i as f32 / 60.0, (3, "Clicking".into(), false), false);
-        }
-        assert_eq!(c.items.len(), 1, "only the long reply should still be up after 22 s");
-        assert!(c.items[0].message && c.items[0].mask.h > line * 3);
-        for i in 0..(10 * 60) {
-            c.step(1.0 / 60.0, 22.0 + i as f32 / 60.0, (3, "Clicking".into(), false), false);
-        }
-        assert!(!c.visible(), "the long reply should be gone after its reading time");
+    fn rests_without_redrawing() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Added 16 rows to Sales tracker", true, Tone::Normal);
+        run(&mut bar, 3.0, QUIET, false, &m);
+        assert!(bar.shown());
+        assert!(!bar.animating(), "a still message shouldn't redraw");
     }
 
     #[test]
-    fn stack_makes_room_and_hover_holds() {
-        let para = "This reply is far longer than any reply should be, with sentence after sentence about the spreadsheet, the rows it found, the columns it matched and the ones it left blank. ".repeat(4);
-        let mut c = Caption::new(1.0, 480.0, 300.0);
-        for (i, t) in [para.as_str(), para.as_str(), "Added 16 rows"]
-            .iter()
-            .enumerate()
-        {
-            c.step(0.0, i as f32, (i as u64 + 1, t.to_string(), true), false);
+    fn drags_snaps_docks_and_moves_by_voice() {
+        let mut bar = Bar::new(1.0, AREA);
+        // A question stays up, so the bar stays open through the test.
+        let m = shown(1, "Delete it?", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        // A click without dragging: a click, no move.
+        let (x, y) = (bar.x.p + 20.0, bar.y.p + 20.0);
+        assert!(bar.press(x, y));
+        assert!(bar.release(), "a click opens the chat");
+        assert_eq!(bar.anchor, bar.dock());
+        // Drag toward the left edge and drop: it snaps 16 px from the edge, growing rightward.
+        assert!(bar.press(x, y));
+        for i in 0..30 {
+            bar.drag_to(x - i as f32 * 30.0, y + i as f32 * 10.0);
+            bar.step(DT, QUIET, false, &m);
         }
-        let live: Vec<&CaptionItem> = c.items.iter().filter(|i| !i.leaving).collect();
-        let used: f32 = live.iter().map(|i| c.pill_h(&i.mask) + STACK_GAP).sum();
-        assert!(used <= 300.0, "the stack overflows its area: {used}");
-        assert!(
-            live.last().is_some_and(|i| i.message),
-            "the newest message must stay"
-        );
-        assert_eq!(c.items.len(), 2, "the oldest long reply should make room");
-        // No line limit: the long reply shows in more than 8 lines.
-        let line = rasterize("Hello", CAPTION_TEXT_PX, 1000.0, 1).h;
-        let mut tall = Caption::new(1.0, 480.0, 1000.0);
-        tall.step(0.0, 0.0, (1, para.repeat(3), true), false);
-        assert!(
-            tall.items[0].mask.h > line * 12,
-            "a long message was cut short: {} px",
-            tall.items[0].mask.h
-        );
+        assert!(!bar.release());
+        run(&mut bar, 1.5, QUIET, false, &m);
+        save(&bar, "7-dropped-left");
+        assert_eq!(bar.anchor.grow, Grow::Right);
+        assert!((bar.x.p - EDGE_GAP).abs() < 1.0, "snapped to the left edge: {}", bar.x.p);
+        assert!(bar.take_spot_changed());
+        // The spot survives a restart.
+        let saved = bar.saved_spot();
+        let mut again = Bar::new(1.0, AREA);
+        again.restore_spot(&saved);
+        assert_eq!(again.anchor, bar.anchor);
+        // By voice: bottom right, then a little left, then back to the dock.
+        bar.apply(BarCommand::Spot { top: false, col: Col::Right });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!((bar.x.p + bar.w.p - (AREA.r - EDGE_GAP)).abs() < 1.0);
+        assert!((bar.y.p + bar.h.p - (AREA.b - EDGE_GAP)).abs() < 1.0);
+        let before = bar.x.p;
+        bar.apply(BarCommand::Nudge { dx: -1, dy: 0 });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!(bar.x.p < before - bar.w.p, "moved one bar-width left");
+        bar.apply(BarCommand::Spot { top: true, col: Col::Middle });
+        assert_eq!(bar.anchor, bar.dock());
+        // Never off screen, wherever it's asked to go.
+        for _ in 0..10 {
+            bar.apply(BarCommand::Nudge { dx: 1, dy: 1 });
+            run(&mut bar, 0.5, QUIET, false, &m);
+            assert!(bar.x.p >= -1.0 && bar.x.p + bar.w.p <= AREA.r + 1.0);
+            assert!(bar.y.p >= -1.0 && bar.y.p + bar.h.p <= AREA.b + 1.0);
+        }
+    }
 
-        // Hovering holds everything; moving off gives 2 more seconds.
-        for _ in 0..60 {
-            c.step(1.0 / 60.0, 3.0, (3, "Added 16 rows".into(), true), false);
-        }
-        c.set_hover(true, 100.0);
-        c.step(1.0 / 60.0, 100.0, (3, "Added 16 rows".into(), true), false);
-        assert!(
-            c.items.iter().any(|i| !i.leaving),
-            "hovering should keep the captions up"
-        );
-        let top = c
-            .items
-            .iter()
-            .find(|i| !i.leaving && i.mask.w < 200)
-            .unwrap();
-        assert!(c.hit(240.0, top.y + 5.0, 240.0, 0.0, 480));
-        assert!(
-            !c.hit(5.0, top.y + 5.0, 240.0, 0.0, 480),
-            "outside the pill is not a hit"
-        );
-        c.set_hover(false, 100.0);
-        c.step(1.0 / 60.0, 101.0, (3, "Added 16 rows".into(), true), false);
-        assert!(
-            c.items.iter().any(|i| !i.leaving),
-            "still up a second after moving off"
-        );
-        c.step(1.0 / 60.0, 102.5, (3, "Added 16 rows".into(), true), false);
-        assert!(
-            c.items.iter().all(|i| i.leaving),
-            "gone 2 s after moving off"
-        );
+    #[test]
+    fn long_replies_wrap_and_fit() {
+        let mut bar = Bar::new(1.0, AREA);
+        let long = "I've prepared 16 paid orders from the December 14 export for the tracker's Orders table, with names and dates cleaned up and the order number in Notes. ".repeat(12);
+        run(&mut bar, 2.0, QUIET, false, &shown(1, &long, true, Tone::Normal));
+        let b = &bar.content.as_ref().unwrap().block;
+        assert!(b.h as f32 > LINE * 5.0, "wrapped onto many lines");
+        assert!(bar.y.p + bar.h.p <= AREA.b, "fits on screen");
+        let (mw, mh) = Bar::max_frame(1.0, AREA);
+        let (_, _, fw, fh) = bar.frame_rect().unwrap();
+        assert!(fw as usize <= mw && fh as usize <= mh, "the window fits its buffer");
+    }
+
+    #[test]
+    fn reduce_motion_fades_instead() {
+        let mut bar = Bar::new(1.0, AREA);
+        bar.reduce = true;
+        bar.step(DT, TALK, false, &Shown::default());
+        assert_eq!(bar.scale(), 1.0, "no growing in");
+        assert!(bar.fade < 0.5, "fades in instead");
+        run(&mut bar, 1.0, QUIET, false, &shown(1, "Hello there, all at once", true, Tone::Normal));
+        let c = bar.content.as_ref().unwrap();
+        assert!(!c.reveal, "words show at once");
     }
 }
