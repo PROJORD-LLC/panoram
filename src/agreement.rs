@@ -421,6 +421,24 @@ mod tests {
         assert!(r.valid_for(&r.install_id.clone()), "Projord's key should accept its own receipt");
     }
 
+    /// Sends a real record to Projord's service: PANORAM_TEST_WAV is a 16 kHz mono 16-bit WAV,
+    /// PANORAM_TEST_SAID what it says, PANORAM_TEST_EXPECT "confirmed" or "rejected". Leaves a test
+    /// record in the bucket (agreements/<random id>/), to delete afterwards.
+    #[test]
+    #[ignore]
+    fn live_round_trip() {
+        let wav = std::fs::read(std::env::var("PANORAM_TEST_WAV").unwrap()).unwrap();
+        let pcm: Vec<f32> = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let id = uuid::Uuid::new_v4().to_string();
+        let rec = Record::new(&id, &std::env::var("PANORAM_TEST_SAID").unwrap(), &pcm);
+        let out = submit(&rec);
+        println!("install {id}: {out:?}");
+        match std::env::var("PANORAM_TEST_EXPECT").unwrap().as_str() {
+            "confirmed" => assert!(matches!(out, Outcome::Confirmed(_))),
+            _ => assert_eq!(out, Outcome::Rejected),
+        }
+    }
+
     #[test]
     fn wav_has_a_proper_header() {
         let w = wav_16k(&[0.0, 0.5, -0.5, 1.0]);
