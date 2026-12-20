@@ -25,7 +25,7 @@ use std::time::Duration;
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 3;
+pub const NOTICE_VERSION: u32 = 4;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -69,18 +69,23 @@ pub const GREETING: &str = "Hi, I'm Pano. I'll help you get things done on your 
 pub fn steps() -> Vec<String> {
     vec![
         GREETING.to_string(),
-        format!("Before we get started, there's one quick thing to agree to: Panoram's Terms of Use and Privacy Policy, updated {TERMS_DATE}."),
+        format!("Before we get started, please agree to Panoram's Terms of Use and read its Privacy Policy, both updated {TERMS_DATE}."),
         "What you say becomes text on this computer. That text and pictures of your screen go to the AI service you pick.".to_string(),
         "Panoram moves your mouse and types for you, and it can make mistakes. You're responsible for what it does while it's on.".to_string(),
-        "The Training Program is separate. Nothing is recorded for it unless you join.".to_string(),
+        "Panoram also has a Training Program, which records your screen, keys and mouse to help train Panoram's own AI. You're only in it if you ask to join.".to_string(),
         "Panoram comes as is, with no warranty, and Projord's liability is limited as the terms say.".to_string(),
         question(),
     ]
 }
 
+/// The notice without Pano's hello: what "read it again" repeats.
+pub fn terms_steps() -> Vec<String> {
+    steps().into_iter().filter(|s| s != GREETING).collect()
+}
+
 /// The last step, left up while waiting: the recording warning comes before the question.
 pub fn question() -> String {
-    "Your answer is recorded and sent to Projord as proof that you agreed. Do you agree to the Terms of Use and Privacy Policy? Say \u{201c}I agree\u{201d}.".to_string()
+    "If you agree, your answer is recorded and sent to Projord as proof. Do you agree to the Terms of Use, and have you read the Privacy Policy? Say \u{201c}I agree\u{201d}, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
 }
 
 /// Everything shown and said before asking, in order: what the record's fingerprint covers.
@@ -96,7 +101,7 @@ pub fn notice_fingerprint() -> String {
 /// What's said when the answer wasn't a clear "I agree".
 /// Short, and ending on what to say, so the answer comes after Pano stops talking: words said
 /// over Pano's voice that match its own are taken for its echo.
-pub const UNCLEAR: &str = "Nothing is accepted yet. To hear it again, say \u{201c}read it again\u{201d}. To accept, say \u{201c}I agree\u{201d}.";
+pub const UNCLEAR: &str = "Nothing is accepted yet. To hear the terms again, say \u{201c}read it again\u{201d}. Otherwise, say \u{201c}I agree\u{201d} or \u{201c}I don't agree\u{201d}.";
 
 fn normalize(heard: &str) -> String {
     let lower = heard.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -132,19 +137,30 @@ pub fn is_clear_agreement(heard: &str) -> bool {
     PHRASES.contains(&normalize(heard).as_str())
 }
 
-/// "Read it again", "what are the terms?": show and read the notice again.
-pub fn wants_notice_again(heard: &str) -> bool {
-    let n = normalize(heard);
-    const ASKS: &[&str] = &[
-        "read it again", "read it", "read that again", "read that", "read it to me again", "say that again",
-        "say it again", "repeat", "repeat that", "repeat it", "can you repeat that", "could you repeat that",
-        "what was that", "what was that again", "what did you say", "what did you just say", "come again",
-        "one more time", "again", "pardon", "sorry what", "what are the terms", "read the terms",
-        "read them again", "read the terms again", "go over it again", "start over", "from the start",
+/// Whether what was heard is a clear no. As strict as [`is_clear_agreement`]: a no closes
+/// Panoram, with nothing more said.
+pub fn is_clear_decline(heard: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "i don't agree", "i do not agree", "no i don't agree", "no i do not agree", "i disagree", "no i disagree",
+        "no", "no i don't", "nope", "no thanks", "no thank you", "i decline", "i don't accept", "i do not accept",
+        "no i don't accept", "i refuse", "i don't agree to the terms", "i don't agree to them",
     ];
-    let n = n.trim_start_matches("can you ").trim_start_matches("could you ").trim_start_matches("please ");
-    let n = n.trim_end_matches(" please");
-    ASKS.iter().any(|p| n == *p || n.starts_with(&format!("{p} ")))
+    PHRASES.contains(&normalize(heard).as_str())
+}
+
+/// Anything asking to hear the terms again: "read it again", "what was that?", "huh?", "sorry,
+/// I missed that". Broad on purpose: at worst the terms are read once more. Not a yes or a no.
+pub fn wants_notice_again(heard: &str) -> bool {
+    if is_clear_agreement(heard) || is_clear_decline(heard) {
+        return false;
+    }
+    let n = normalize(heard);
+    const WORDS: &[&str] = &[
+        "again", "repeat", "reread", "pardon", "huh", "what", "sorry", "read", "hear", "heard", "catch",
+        "caught", "missed", "miss", "terms", "slower", "louder", "excuse",
+    ];
+    const PHRASES: &[&str] = &["come again", "say that", "say it", "one more time", "start over", "from the start", "go over"];
+    n.split(' ').any(|w| WORDS.contains(&w)) || PHRASES.iter().any(|p| n.contains(p))
 }
 
 /// [`Record::kind`] for joining the Training Program.
@@ -430,7 +446,7 @@ pub fn waiting_line(o: &Outcome) -> &'static str {
     match o {
         Outcome::Offline => "I heard you agree, but this computer isn't connected to the internet, so Projord can't confirm it yet. Panoram can't be used until it does. I'll send it as soon as you're back online.",
         Outcome::ProjordDown => "I heard you agree, but Projord's servers aren't answering, so it can't be confirmed yet. Panoram can't be used until it is. I'll keep trying.",
-        Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. Say \u{201c}I agree\u{201d} to try again.",
+        Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. Say \u{201c}I agree\u{201d} to try again, or \u{201c}I don't agree\u{201d} to close Panoram.",
         Outcome::Outdated => "The terms have changed since this copy of Panoram was made. Update Panoram, then I'll show you the new ones.",
         Outcome::Confirmed(_) => "",
     }
@@ -447,7 +463,7 @@ pub fn ready_line(name: Option<&str>) -> String {
 
 /// What's said once Projord confirms (green).
 pub fn confirmed_line() -> String {
-    format!("Confirmed. You agreed to the Terms of Use and Privacy Policy of {TERMS_DATE}.")
+    format!("Confirmed. You agreed to the Terms of Use of {TERMS_DATE}.")
 }
 
 #[cfg(test)]
@@ -469,19 +485,41 @@ mod tests {
 
     #[test]
     fn asking_again() {
-        assert!(wants_notice_again("Read it again."));
-        assert!(wants_notice_again("Pano, what are the terms?"));
-        assert!(wants_notice_again("What was that again?"));
-        assert!(wants_notice_again("Read it."));
-        assert!(wants_notice_again("Can you say that again, please?"));
-        assert!(!wants_notice_again("Read my email"));
-        assert!(!wants_notice_again("I agree."));
+        for again in [
+            "Read it again.", "Pano, what are the terms?", "What was that again?", "What was that?", "Read it.",
+            "Can you say that again, please?", "Huh?", "What?", "Sorry, I missed that.", "I didn't catch that.",
+            "Could you repeat it?", "Pardon?", "Come again?", "Excuse me?", "One more time.", "I couldn't hear you.",
+        ] {
+            assert!(wants_notice_again(again), "{again:?} should repeat the terms");
+        }
+        for not in ["I agree.", "I don't agree.", "Open Chrome.", "Okay.", ""] {
+            assert!(!wants_notice_again(not), "{not:?} shouldn't repeat the terms");
+        }
+    }
+
+    #[test]
+    fn only_a_clear_no_declines() {
+        for no in ["I don't agree.", "I disagree.", "No.", "No, I don't agree.", "Nope.", "No thanks.", "I do not accept.", "Pano, I don't agree."] {
+            assert!(is_clear_decline(no), "{no:?} should decline");
+        }
+        for not in ["I agree.", "Know.", "No, wait.", "Not yet.", "What?", "", "I don't know."] {
+            assert!(!is_clear_decline(not), "{not:?} shouldn't decline");
+        }
+    }
+
+    #[test]
+    fn repeating_skips_the_hello_and_ends_on_both_choices() {
+        let again = terms_steps();
+        assert!(!again.contains(&GREETING.to_string()));
+        assert_eq!(again.last(), Some(&question()));
+        assert!(question().contains("I agree") && question().contains("I don't agree"));
+        assert!(UNCLEAR.contains("I agree") && UNCLEAR.contains("I don't agree"));
     }
 
     #[test]
     fn the_notice_names_what_matters() {
         let n = notice();
-        for must in ["Terms of Use", "Privacy Policy", TERMS_DATE, "no warranty", "liability", "recorded and sent to Projord", "I agree"] {
+        for must in ["Terms of Use", "Privacy Policy", TERMS_DATE, "no warranty", "liability", "recorded and sent to Projord", "I agree", "I don't agree"] {
             assert!(n.contains(must), "notice is missing {must:?}");
         }
         assert_eq!(notice_fingerprint().len(), 64);

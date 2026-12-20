@@ -21,7 +21,6 @@ static WAKE: OnceLock<eframe::egui::Context> = OnceLock::new();
 /// Whether Panoram is on (listening), for the menu and the tooltip.
 static ON: AtomicBool = AtomicBool::new(false);
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn queue(a: Action) {
     if let Ok(mut q) = ACTIONS.lock() {
         q.push(a);
@@ -29,6 +28,11 @@ fn queue(a: Action) {
     if let Some(ctx) = WAKE.get() {
         ctx.request_repaint();
     }
+}
+
+/// Closes Panoram as if "Quit Panoram" were picked: for a clear "I don't agree" to the terms.
+pub fn quit() {
+    queue(Action::Quit);
 }
 
 /// For the window: what was picked from the menu since it last looked.

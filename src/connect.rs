@@ -66,6 +66,17 @@ pub fn choice(heard: &str) -> Option<Choice> {
 
 pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
 
+/// Said to anything else while waiting for a copied key: no AI is connected yet to answer it.
+pub fn waiting_key_line(p: Provider) -> String {
+    format!(
+        "I can answer once an AI is connected. Copy your {} key from the page I opened, then say \u{201c}I've copied my key\u{201d}.",
+        name(p)
+    )
+}
+
+/// Said to anything else while waiting for a model program on this computer.
+pub const WAITING_LOCAL: &str = "I can answer once an AI is connected. When a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.";
+
 pub const CANCELLED: &str = "Okay, I'll leave the AI service as it is.";
 
 /// "Never mind", "cancel", "stop": leaving connecting a service from settings.
