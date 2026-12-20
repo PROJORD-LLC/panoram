@@ -23,7 +23,6 @@ pub enum Intent {
     /// it's only a name.
     Name(String, crate::profile::Part),
     /// A question to answer in words, not on the screen (plan part A1): facts, news, about Pano.
-    #[allow(dead_code)]
     Question(crate::ask::Question),
     /// Background speech, talking to someone else, filler, TV, etc.
     Ignore,
@@ -34,11 +33,12 @@ A microphone is always on, so you hear everything near the computer: the user ta
 The assistant is called Pano (speech recognition may write it as "Piano", "Pono", "Panno" or "Panorama").
 
 For the NEW utterance, decide:
-- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more". Questions about the user's own Projord account ("what's my email on Projord?", "which Projord apps do I use?") are "command" too: the assistant can look them up.
+- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Asking to see or use a page is "command" too ("open the BBC", "show me that article", "pull up the source"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more". Questions about the user's own Projord account ("what's my email on Projord?", "which Projord apps do I use?") are "command" too: the assistant can look them up.
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
 - "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games so it gets better at them. Use it when they want to start ("you can learn from me now", "I changed my mind, go ahead and train"), stop ("stop learning from me", "I don't want to help train you anymore") or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "command".
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
-- "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking about it ("what can you do?"). Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
+- "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
+- "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -49,13 +49,13 @@ Speech is cut into utterances at pauses, so one request can arrive in pieces. <u
 
 When the assistant is busy, a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes (busy with "scroll YouTube Shorts" and the utterance is "open Chrome"), and for anything that sounds like it comes from the computer's own speakers (a video, an ad, a game) rather than from the user. Use "command" when the user clearly asks for something different, or corrects the task.
 
-When unsure, lean towards "ignore" unless the utterance (joined with any pieces it continues) is clearly an instruction to a computer.
+When unsure, lean towards "ignore" unless the utterance (joined with any pieces it continues) is clearly an instruction to a computer or a question for the assistant.
 The transcript comes from speech recognition and may contain mistakes. Infer the intended words.
 
-For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding information, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
+For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding something on a website to look at or use, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "training" | "name" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; otherwise empty>", "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for question: the question on its own, with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
 
 pub fn classify(
     s: &RunSettings,
@@ -134,6 +134,14 @@ fn parse(reply: &str, utterance: &str) -> Intent {
                 None => Intent::Ignore,
             }
         }
+        "question" => {
+            let flag = |k: &str| v[k].as_bool().unwrap_or(v[k].as_str() == Some("true"));
+            Intent::Question(crate::ask::Question {
+                text: if request.is_empty() { utterance.trim().to_string() } else { request },
+                web: flag("web"),
+                about_pano: flag("about_pano"),
+            })
+        }
         "chat" => match v["reply"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
             Some(r) => Intent::Chat(r.to_string()),
             None => Intent::Ignore,
@@ -179,6 +187,11 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
         (&[], &[], "what's the email on my Projord account", None, "command"),
         (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
+        (&[], &[], "Pano, what's the capital of Australia?", None, "question"),
+        (&[], &[], "tell me the most recent news", None, "question"),
+        (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
+        (&[], &[], "Pano, what version are you?", None, "question"),
+        (&[], &[], "hey Sam, what time does your flight land?", None, "ignore"),
     ];
     fn label(i: &Intent) -> &'static str {
         match i {
@@ -327,6 +340,10 @@ pub fn obvious_command(text: &str) -> Option<String> {
         "exit", "quit", "visit", "google",
     ];
     if !VERBS.contains(&verb) {
+        return None;
+    }
+    // "Find out who won", "search up the weather": a question to answer in words (the router).
+    if matches!(verb, "find" | "search" | "google") && matches!(words.get(1).copied(), Some("out" | "up")) {
         return None;
     }
     // Keep the user's own wording (and capitalization) after any lead-in.
@@ -630,9 +647,24 @@ mod tests {
         }
         assert_eq!(obvious_command("Please, scroll down").as_deref(), Some("Scroll down"));
         assert_eq!(obvious_command("hey Panoram, go to YouTube").as_deref(), Some("Go to YouTube"));
-        for t in ["Open", "Open Spotify and", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
+        for t in ["Find out who won the game", "Pano, search up the weather in Paris", "Open", "Open Spotify and", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
             assert_eq!(obvious_command(t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn questions_carry_their_flags() {
+        use super::{parse, Intent};
+        let q = |reply: &str, said: &str| match parse(reply, said) {
+            Intent::Question(q) => Some(q),
+            _ => None,
+        };
+        let got = q(r#"{"intent": "question", "request": "What is Hugging Face?", "web": false, "about_pano": false}"#, "what is hugging fish").unwrap();
+        assert_eq!((got.text.as_str(), got.web, got.about_pano), ("What is Hugging Face?", false, false));
+        let got = q(r#"{"intent": "question", "request": "", "web": true}"#, " what's the news ").unwrap();
+        assert_eq!((got.text.as_str(), got.web, got.about_pano), ("what's the news", true, false));
+        let got = q(r#"{"intent": "question", "request": "What version is Pano?", "web": "false", "about_pano": "true"}"#, "x").unwrap();
+        assert!(!got.web && got.about_pano);
     }
 
     #[test]
@@ -725,6 +757,72 @@ mod turn_off_tests {
         }
         for t in ["Turn off dark mode", "Disable the VPN", "Shut down the computer", "Turn off the lights in the game", "Stop"] {
             assert!(!is_turn_off(t), "{t}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod question_set_tests {
+    use super::{classify, Intent};
+
+    /// The router over the question set (tests/questions.json) with each connected service's real
+    /// key. Fails below 90% right labels, or if a question that needs the web becomes a task on the
+    /// screen (news must be told, never looked up in a browser).
+    /// `cargo test --profile quick question_set_router -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn question_set_router() {
+        let cases = crate::ask::question_set::load();
+        let services = crate::ask::question_set::services();
+        assert!(!services.is_empty(), "no AI service connected");
+        for s in &services {
+            let (mut right, mut web_right, mut web_total, mut pano_right, mut pano_total) = (0, 0, 0, 0, 0);
+            let mut to_screen = Vec::new();
+            let mut times = Vec::new();
+            for c in &cases {
+                let t = std::time::Instant::now();
+                let got = classify(s, &[], &[], &c.say, c.busy.as_deref(), None);
+                times.push(t.elapsed().as_millis());
+                let (label, flags) = match &got {
+                    Ok(Intent::Command(..)) => ("command", None),
+                    Ok(Intent::Question(q)) => ("question", Some((q.web, q.about_pano))),
+                    Ok(Intent::Chat(_)) => ("chat", None),
+                    Ok(Intent::Ignore) => ("ignore", None),
+                    Ok(Intent::Stop) => ("stop", None),
+                    Ok(Intent::Training(_)) => ("training", None),
+                    Ok(Intent::Name(..)) => ("name", None),
+                    Err(_) => ("error", None),
+                };
+                let ok = label == c.want;
+                right += ok as usize;
+                if c.want == "question" {
+                    web_total += 1;
+                    pano_total += 1;
+                    if let Some((web, pano)) = flags {
+                        web_right += (web == c.web) as usize;
+                        pano_right += (pano == c.about_pano) as usize;
+                    }
+                    if c.web && label == "command" {
+                        to_screen.push(c.say.clone());
+                    }
+                }
+                if !ok || flags.is_some_and(|(w, p)| w != c.web || p != c.about_pano) {
+                    println!("{:?}: \"{}\" want {} (web {}, about Pano {}), got {label} {flags:?}", s.provider, c.say, c.want, c.web, c.about_pano);
+                    if let Err(e) = &got {
+                        println!("  {e:#}");
+                    }
+                }
+            }
+            times.sort();
+            let med = times.get(times.len() / 2).copied().unwrap_or(0);
+            println!(
+                "{:?} ({}): right {right}/{}, web flag {web_right}/{web_total}, about-Pano flag {pano_right}/{pano_total}, median {med} ms",
+                s.provider,
+                s.router_model,
+                cases.len()
+            );
+            assert!(to_screen.is_empty(), "{:?} sent these to the screen: {to_screen:?}", s.provider);
+            assert!(right * 10 >= cases.len() * 9, "{:?}: {right}/{} right", s.provider, cases.len());
         }
     }
 }
