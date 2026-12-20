@@ -1,0 +1,348 @@
+//! Settings by voice (plan part M): "what are my settings?" lists them in the bar with their
+//! values, and "turn on spoken replies", "use OpenAI" and the like change them. No menu.
+//!
+//! The window owns the settings (main.rs): it publishes a copy here whenever they change, and
+//! takes the changes asked for by voice from here, saves them and puts them into effect.
+
+use crate::config::{Config, Provider};
+use std::sync::Mutex;
+
+/// What the bar needs to read the settings out.
+#[derive(Clone, Default)]
+struct View {
+    speak_replies: bool,
+    takeover: bool,
+    share_usage: bool,
+    provider: Option<Provider>,
+    /// Services that can be switched to: a key is saved, or a local model was found.
+    connected: Vec<Provider>,
+    agent_model: String,
+    fast_model: Option<String>,
+    router_model: String,
+    local_url: String,
+}
+
+static VIEW: Mutex<Option<View>> = Mutex::new(None);
+
+/// Called by the window whenever the settings change.
+pub fn publish(cfg: &Config) {
+    let s = cfg.run_settings();
+    let connected = [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local]
+        .into_iter()
+        .filter(|p| match p {
+            Provider::Local => !cfg.local_url.trim().is_empty(),
+            p => cfg.keys.get(p).is_some_and(|k| !k.trim().is_empty()),
+        })
+        .collect();
+    let view = View {
+        speak_replies: cfg.speak_replies,
+        takeover: !cfg.no_takeover,
+        share_usage: cfg.share_usage,
+        provider: cfg.connected().then_some(cfg.provider),
+        connected,
+        agent_model: s.agent_model,
+        fast_model: s.fast_model,
+        router_model: s.router_model,
+        local_url: cfg.local_url.trim().to_string(),
+    };
+    if let Ok(mut v) = VIEW.lock() {
+        *v = Some(view);
+    }
+}
+
+fn view() -> View {
+    VIEW.lock().ok().and_then(|v| v.clone()).unwrap_or_default()
+}
+
+/// A change asked for by voice.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Change {
+    SpeakReplies(bool),
+    Takeover(bool),
+    ShareUsage(bool),
+    Provider(Provider),
+}
+
+static CHANGES: Mutex<Vec<Change>> = Mutex::new(Vec::new());
+
+fn queue(c: Change) {
+    if let Ok(mut q) = CHANGES.lock() {
+        q.push(c);
+    }
+}
+
+/// For the window: the changes asked for since it last looked.
+pub fn take_changes() -> Vec<Change> {
+    CHANGES.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
+/// What was said, without punctuation, filler or Pano's name.
+fn phrase(text: &str) -> String {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    const FILLER: &[&str] = &[
+        "hey", "pano", "panno", "panoram", "panorama", "please", "can", "could", "would", "you", "now", "ok",
+        "okay", "just", "so", "um", "uh", "show", "me", "tell", "open", "read", "list", "go", "to", "let's",
+        "lets", "see",
+    ];
+    lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty() && !FILLER.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// "What are my settings?", "open settings", "settings".
+pub fn wants_list(text: &str) -> bool {
+    matches!(
+        phrase(text).as_str(),
+        "settings" | "my settings" | "the settings" | "your settings" | "what are my settings"
+            | "what are the settings" | "what are your settings" | "what settings are there"
+            | "what settings do i have" | "what settings are on" | "settings please"
+    )
+}
+
+/// "Advanced settings", "show the advanced settings".
+pub fn wants_advanced(text: &str) -> bool {
+    matches!(
+        phrase(text).as_str(),
+        "advanced settings" | "the advanced settings" | "my advanced settings" | "advanced"
+            | "what are the advanced settings" | "what are my advanced settings" | "more settings"
+    )
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn service(v: &View) -> String {
+    match v.provider {
+        Some(Provider::Local) => "a model on this computer".to_string(),
+        Some(p) => p.label().to_string(),
+        None => "none connected".to_string(),
+    }
+}
+
+/// The settings as bullet points, with what to say to change them.
+pub fn list() -> String {
+    let v = view();
+    let training = if !crate::tester::joined() {
+        "not joined"
+    } else if crate::tester::paused() {
+        "joined, paused"
+    } else {
+        "joined"
+    };
+    format!(
+        "Your settings:\n\
+         \u{2022} Spoken replies: {}\n\
+         \u{2022} Stop when you use the keyboard or mouse: {}\n\
+         \u{2022} Share usage data with Projord: {}\n\
+         \u{2022} AI service: {}\n\
+         \u{2022} Training Program: {training}\n\
+         Say a change, like \u{201c}turn off spoken replies\u{201d}. For models and addresses, say \u{201c}advanced settings\u{201d}.",
+        on_off(v.speak_replies),
+        on_off(v.takeover),
+        on_off(v.share_usage),
+        service(&v),
+    )
+}
+
+/// The advanced settings: which models do the work.
+pub fn advanced() -> String {
+    let v = view();
+    let mut lines = vec!["Advanced settings:".to_string()];
+    lines.push(format!("\u{2022} AI service: {}", service(&v)));
+    if v.provider == Some(Provider::Local) {
+        lines.push(format!("\u{2022} Model server: {}", v.local_url));
+        lines.push(format!("\u{2022} Model: {}", if v.agent_model.is_empty() { "the one it has loaded" } else { &v.agent_model }));
+    } else if v.provider.is_some() {
+        match &v.fast_model {
+            Some(fast) => {
+                lines.push(format!("\u{2022} Model for quick tasks: {fast}"));
+                lines.push(format!("\u{2022} Model for longer tasks: {}", v.agent_model));
+            }
+            None => lines.push(format!("\u{2022} Model for tasks: {}", v.agent_model)),
+        }
+        lines.push(format!("\u{2022} Model for understanding what you said: {}", v.router_model));
+    }
+    let others: Vec<String> = v.connected.iter().filter(|p| Some(**p) != v.provider).map(|p| switch_name(*p)).collect();
+    if !others.is_empty() {
+        lines.push(format!("You can also switch to {}: say \u{201c}use\u{201d} and its name.", join_or(&others)));
+    }
+    lines.join("\n")
+}
+
+fn switch_name(p: Provider) -> String {
+    match p {
+        Provider::Local => "the model on this computer".to_string(),
+        p => p.label().to_string(),
+    }
+}
+
+fn join_or(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+/// The change in what was said, if it's one. Whole phrases only, so "turn off dark mode" or "use
+/// Chrome" still go to the AI.
+pub fn change(text: &str) -> Option<Change> {
+    let p = phrase(text);
+    let (on, rest) = if let Some(r) = p.strip_prefix("turn on ").or(p.strip_prefix("switch on ")).or(p.strip_prefix("enable ")) {
+        (true, r)
+    } else if let Some(r) = p.strip_prefix("turn off ").or(p.strip_prefix("switch off ")).or(p.strip_prefix("disable ")) {
+        (false, r)
+    } else if let Some(r) = p.strip_suffix(" on") {
+        (true, r.trim_start_matches("turn ").trim_start_matches("switch "))
+    } else if let Some(r) = p.strip_suffix(" off") {
+        (false, r.trim_start_matches("turn ").trim_start_matches("switch "))
+    } else {
+        return switch(&p);
+    };
+    let rest = rest.trim_start_matches("the ").trim_start_matches("my ");
+    match rest {
+        "spoken replies" | "speak replies" | "speaking replies" | "voice replies" | "voice" | "speech" => {
+            Some(Change::SpeakReplies(on))
+        }
+        "stop when i use the keyboard or mouse" | "stop when i use the keyboard" | "stop when i use the mouse"
+        | "taking over" | "take over" | "takeover" => Some(Change::Takeover(on)),
+        "share usage data" | "sharing usage data" | "usage data" | "usage sharing" | "share usage data with projord" => {
+            Some(Change::ShareUsage(on))
+        }
+        _ => None,
+    }
+}
+
+/// "Use OpenAI", "switch to Gemini", "use the model on this computer": only to a service that's
+/// already connected.
+fn switch(p: &str) -> Option<Change> {
+    let rest = p
+        // ("to" is filler: "switch to Gemini" reads "switch gemini".)
+        .strip_prefix("use ")
+        .or(p.strip_prefix("change the ai service "))
+        .or(p.strip_prefix("change ai service "))
+        .or(p.strip_prefix("switch the ai service "))
+        .or(p.strip_prefix("switch ai service "))
+        .or(p.strip_prefix("switch "))
+        .or(p.strip_prefix("change "))?;
+    let rest = rest.trim_end_matches(" instead").trim_start_matches("the ");
+    let target = match rest {
+        "anthropic" | "claude" => Provider::Anthropic,
+        "openai" | "open ai" | "chatgpt" | "chat gpt" | "gpt" => Provider::OpenAI,
+        "gemini" | "google" | "google gemini" => Provider::Gemini,
+        "openrouter" | "open router" => Provider::OpenRouter,
+        "model on this computer" | "local model" | "computer's model" | "model on my computer" | "ollama" => Provider::Local,
+        _ => return None,
+    };
+    Some(Change::Provider(target))
+}
+
+/// Puts a change through: queued for the window to save and apply. Returns what to say, and
+/// whether it went through.
+pub fn ask(c: Change) -> (String, bool) {
+    let v = view();
+    let said = match c {
+        Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(on)),
+        Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
+        Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. Say \u{201c}stop\u{201d} to stop me.".to_string(),
+        Change::ShareUsage(true) => {
+            "Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.".to_string()
+        }
+        Change::ShareUsage(false) => "Sharing usage data is off.".to_string(),
+        Change::Provider(p) if v.provider == Some(p) => {
+            return (format!("I'm already using {}.", switch_name(p)), false);
+        }
+        Change::Provider(p) if !v.connected.contains(&p) => {
+            return (
+                format!("{} isn't connected yet. Connecting a new service by voice comes soon.", crate::connect::name(p)),
+                false,
+            );
+        }
+        // Said by the engine that takes over (main.rs), once it's running.
+        Change::Provider(p) => switched_line(p),
+    };
+    queue(c);
+    (said, true)
+}
+
+/// Said by the new engine after switching AI service.
+pub fn switched_line(p: Provider) -> String {
+    format!("Now using {}.", switch_name(p))
+}
+
+/// Saves a change in the settings. Returns whether the AI engine must restart for it.
+pub fn apply(cfg: &mut Config, c: Change) -> bool {
+    match c {
+        Change::SpeakReplies(on) => {
+            crate::voice::set_enabled(on);
+            cfg.speak_replies = on;
+        }
+        Change::Takeover(on) => {
+            crate::takeover::set_enabled(on);
+            cfg.no_takeover = !on;
+        }
+        // Done by the window (install id, usage question).
+        Change::ShareUsage(_) => {}
+        Change::Provider(p) => {
+            let restart = cfg.provider != p;
+            cfg.provider = p;
+            return restart;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hears_settings_requests() {
+        assert!(wants_list("What are my settings?"));
+        assert!(wants_list("Pano, open settings."));
+        assert!(wants_list("Settings."));
+        assert!(!wants_list("Open Chrome settings."));
+        assert!(wants_advanced("Show me the advanced settings."));
+    }
+
+    #[test]
+    fn hears_changes() {
+        assert_eq!(change("Turn off spoken replies."), Some(Change::SpeakReplies(false)));
+        assert_eq!(change("Spoken replies on, please."), Some(Change::SpeakReplies(true)));
+        assert_eq!(change("Turn on share usage data"), Some(Change::ShareUsage(true)));
+        assert_eq!(change("Turn off taking over."), Some(Change::Takeover(false)));
+        assert_eq!(change("Use OpenAI instead."), Some(Change::Provider(Provider::OpenAI)));
+        assert_eq!(change("Switch to Gemini."), Some(Change::Provider(Provider::Gemini)));
+        assert_eq!(change("Turn off dark mode."), None);
+        assert_eq!(change("Use Chrome."), None);
+        assert_eq!(change("Change the AI service to Claude"), Some(Change::Provider(Provider::Anthropic)));
+        assert_eq!(change("Switch to the local model"), Some(Change::Provider(Provider::Local)));
+        assert_eq!(change("Switch to the next tab"), None);
+        assert_eq!(change("Turn on the lights in Minecraft"), None);
+    }
+
+    #[test]
+    fn lists_with_values() {
+        let mut cfg = Config::default();
+        cfg.speak_replies = true;
+        cfg.provider = Provider::Gemini;
+        cfg.keys.insert(Provider::Gemini, "AIza-test".into());
+        cfg.keys.insert(Provider::OpenAI, "sk-test".into());
+        publish(&cfg);
+        let l = list();
+        assert!(l.contains("Spoken replies: on"), "{l}");
+        assert!(l.contains("AI service: Google Gemini"), "{l}");
+        let a = advanced();
+        assert!(a.contains("OpenAI"), "{a}");
+        assert!(!ask(Change::Provider(Provider::Anthropic)).1);
+        assert!(ask(Change::Provider(Provider::OpenAI)).1);
+        let _ = take_changes();
+    }
+}

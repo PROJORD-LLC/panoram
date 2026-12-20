@@ -178,7 +178,7 @@ const MARGIN: f32 = 2.0;
 /// Motion: the spring every move, resize and drop uses (stiffness, damping ratio), the faster
 /// spring that follows the pointer while dragging, and the most the bar stretches while moving.
 const SPRING_K: f32 = 180.0;
-const SPRING_Z: f32 = 0.675;
+const SPRING_Z: f32 = 0.8;
 const DRAG_K: f32 = 1400.0;
 const DRAG_Z: f32 = 0.9;
 const MAX_STRETCH: f32 = 0.08;
@@ -270,6 +270,39 @@ fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links
             }
         }
         let indent = if text.starts_with("\u{2022} ") { width("\u{2022} ") } else { 0.0 };
+        // Balanced: a line that wraps is split into rows of about the same length, so no word is
+        // left hanging alone on the last row. Same number of rows as filling each one, at the
+        // narrowest width that still gives that many.
+        let widths: Vec<f32> = words.iter().map(|w| width(w)).collect();
+        let rows_at = |limit: f32| -> usize {
+            let (mut n, mut x) = (1, 0.0);
+            for (i, &ww) in widths.iter().enumerate() {
+                let at = if i == 0 || x == 0.0 { 0.0 } else { x + space };
+                if i > 0 && x > 0.0 && at + ww > limit {
+                    n += 1;
+                    x = indent + ww;
+                } else {
+                    x = at + ww;
+                }
+            }
+            n
+        };
+        let full = rows_at(max_w);
+        let line_w = if full > 1 && full <= max_lines.max(1) {
+            let widest = widths.iter().copied().fold(0.0, f32::max) + indent;
+            let (mut lo, mut hi) = ((max_w / full as f32).max(widest), max_w);
+            for _ in 0..16 {
+                let mid = (lo + hi) / 2.0;
+                if rows_at(mid) <= full {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            hi
+        } else {
+            max_w
+        };
         let first = rows.len();
         let mut row: Vec<(String, f32, usize, bool)> = Vec::new();
         let mut x = 0.0;
@@ -277,7 +310,7 @@ fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links
         for (wi, word) in words.iter().enumerate() {
             let ww = width(word);
             let at = if row.is_empty() { 0.0 } else { x + space };
-            if !row.is_empty() && at + ww > max_w {
+            if !row.is_empty() && at + ww > line_w {
                 if rows.len() - first + 1 >= max_lines.max(1) {
                     cut = true;
                     break;
@@ -2122,6 +2155,22 @@ mod tests {
         bar.apply(BarCommand::Clear);
         run(&mut bar, 4.0, QUIET, false, &shown(2, "", true, Tone::Normal));
         assert!(bar.backdrop.is_none());
+    }
+
+    #[test]
+    fn wrapped_lines_are_balanced() {
+        let mut bar = Bar::new(1.0, AREA);
+        let hello = "Hi, I'm Pano. I'll help you get things done on your computer, just by asking.";
+        run(&mut bar, 2.0, QUIET, false, &shown(1, hello, true, Tone::Normal));
+        save(&bar, "balanced");
+        let b = &bar.content.as_ref().unwrap().block;
+        assert_eq!(b.h as f32, LINE * 2.0, "still two rows");
+        // Filled greedily the first row is nearly the full width and "asking." sits alone; balanced,
+        // the text is only a little over half as wide.
+        assert!((b.w as f32) < MAX_TEXT_W * 0.7, "rows should be about even: {} of {}", b.w, MAX_TEXT_W);
+        // One line that fits stays as it is.
+        let short = layout(&[("Chrome is open.", false, 3)], TEXT_PX, LINE, MAX_TEXT_W, &[]);
+        assert_eq!(short.h as f32, LINE);
     }
 
     #[test]

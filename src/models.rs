@@ -54,6 +54,11 @@ impl Catalog {
     }
 }
 
+/// Whether the service accepts the key (its model list can be read with it).
+pub fn check(p: Provider, key: &str) -> Result<()> {
+    fetch(p, key).map(|_| ())
+}
+
 fn fetch(p: Provider, key: &str) -> Result<Vec<String>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
