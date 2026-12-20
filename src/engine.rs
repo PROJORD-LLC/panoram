@@ -479,6 +479,8 @@ fn controller(
     let mut last_command_at: Option<Instant> = None;
     // The chat page last shown by voice, and when: "earlier" goes back from it.
     let mut chat_page: Option<(usize, Instant)> = None;
+    // When Pano asked "Delete it?": the next thing said answers it.
+    let mut pending_delete: Option<Instant> = None;
     // The service's models, for changing them by voice (settings.rs): one free request, in the
     // background, when Pano starts.
     let model_list: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
@@ -547,6 +549,45 @@ fn controller(
             }
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // The answer to "Delete it?": only a clear yes deletes; anything else cancels.
+        if pending_delete.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            ui.user(raw.clone());
+            let said = if crate::care::confirms_delete(&raw) {
+                crate::care::queue(crate::care::Request::DeleteData);
+                "Deleting your data\u{2026}"
+            } else {
+                crate::care::DELETE_CANCELLED
+            };
+            ui.message(said);
+            let _ = speak.send(said.to_string());
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Send my log", "delete my data", "show my lessons", "how much have I spent?" (care.rs).
+        if let Some(asked) = crate::care::ask(&raw) {
+            use crate::care::Ask;
+            ui.user(raw.clone());
+            let said = match asked {
+                Ask::SendLog => {
+                    crate::care::queue(crate::care::Request::SendLog);
+                    crate::care::SENDING_LOG.to_string()
+                }
+                Ask::DeleteData => {
+                    pending_delete = Some(Instant::now());
+                    crate::care::DELETE_QUESTION.to_string()
+                }
+                Ask::Lessons => crate::care::open_lessons(),
+                Ask::Spending => crate::care::spending_line(),
+            };
+            ui.message(said.clone());
+            let _ = speak.send(said);
+            if asked != Ask::DeleteData {
+                telemetry::utterance(&raw, "care", None);
+            }
             push_transcript(&mut transcript, raw);
             continue;
         }

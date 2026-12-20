@@ -14,6 +14,7 @@ mod connect;
 mod settings;
 mod history;
 mod tray;
+mod care;
 mod data;
 mod desktop;
 mod ears;
@@ -358,6 +359,11 @@ fn main() -> eframe::Result {
     gui()
 }
 
+/// Whether to show the old window (PANORAM_WINDOW=1), while it's still kept beside the bar.
+fn window_wanted() -> bool {
+    std::env::var_os("PANORAM_WINDOW").is_some_and(|v| v == "1")
+}
+
 /// Opens Panoram's window, unless a copy is already running: then that copy comes to the front
 /// and this one exits.
 fn gui() -> eframe::Result {
@@ -371,8 +377,17 @@ fn gui() -> eframe::Result {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(LOGO_PNG) {
         viewport = viewport.with_icon(icon);
     }
+    // eframe shows the window after its first frame whatever it's told; off-screen, that one
+    // frame isn't seen before the window hides again (`App::ui`).
+    if !window_wanted() {
+        viewport = viewport.with_position([-32000.0, -32000.0]);
+    }
     let options = eframe::NativeOptions {
         viewport: viewport
+            // No window (plan part M): everything is in the bar, by voice, and the tray icon.
+            // The old window stays reachable with PANORAM_WINDOW=1 until the bar is confirmed.
+            .with_visible(window_wanted())
+            .with_taskbar(window_wanted())
             // A first guess: from the first frame on, the window sizes itself to its content.
             .with_inner_size([440.0, 400.0])
             .with_resizable(false)
@@ -412,6 +427,10 @@ struct App {
     first: start::Start,
     /// What happened to the last "Send log" (shown in the settings menu), if it was pressed.
     log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// The bar said an update is installed (once).
+    update_said: bool,
+    /// Turned on once as Panoram started (no window to press Enable in).
+    turned_on_at_start: bool,
     /// What the last "Delete my data" said, if it was used.
     forget_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// Training Program sign-up: the two boxes ticked, and what joining or leaving said (they run
@@ -508,6 +527,8 @@ impl App {
             local: local::Finder::default(),
             first: start::Start::default(),
             log_sent: Default::default(),
+            update_said: false,
+            turned_on_at_start: false,
             forget_msg: Default::default(),
             tester_adult: false,
             tester_region: false,
@@ -986,23 +1007,7 @@ impl App {
         let pressed = ui.add_enabled_ui(!sending, |ui| buttons(ui, &[("Send log", Kind::Secondary), ("Lessons", Kind::Secondary)], pal)).inner;
         let log_button = pressed[0].clone().tip("If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.");
         if log_button.clicked() && !sending {
-            let state = self.log_sent.clone();
-            let ctx = ui.ctx().clone();
-            let id = self.cfg.install_id.clone();
-            let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
-            if let Ok(mut s) = state.lock() {
-                *s = Some("Sending…".into());
-            }
-            std::thread::spawn(move || {
-                let msg = match logs::send_current(&id, &keys) {
-                    Ok(()) => "Sent. Thank you!".to_string(),
-                    Err(e) => format!("Couldn't send: {e}"),
-                };
-                if let Ok(mut s) = state.lock() {
-                    *s = Some(msg);
-                }
-                ctx.request_repaint();
-            });
+            self.send_log(ui.ctx());
         }
         if pressed[1]
             .clone()
@@ -1095,31 +1100,83 @@ impl App {
         ui.add_space(6.0);
         let pressed = buttons(ui, &[("Cancel", Kind::Secondary), ("Delete", Kind::Danger)], pal);
         if pressed[1].clicked() {
-            // Nothing more is sent under the old id, and anything sent later can't be tied to it.
-            let old = std::mem::take(&mut self.cfg.install_id);
-            self.set_share_usage(false);
-            self.cfg.install_id = uuid::Uuid::new_v4().to_string();
-            self.cfg.save();
-            let (out, ctx) = (self.forget_msg.clone(), ui.ctx().clone());
-            if let Ok(mut m) = out.lock() {
-                *m = Some("Deleting your data\u{2026}".into());
-            }
-            std::thread::spawn(move || {
-                let said = if old.is_empty() {
-                    "Nothing was ever sent from this computer.".to_string()
-                } else {
-                    match telemetry::forget(&old) {
-                        Ok(_) => "Your data was deleted.".to_string(),
-                        Err(e) => format!("Couldn't delete your data: {e:#}"),
-                    }
-                };
-                if let Ok(mut m) = out.lock() {
-                    *m = Some(said);
-                }
-                ctx.request_repaint();
-            });
+            self.delete_data(ui.ctx());
         }
         pressed[0].clicked() || pressed[1].clicked()
+    }
+
+    /// Deletes everything this computer sent to Projord's usage database and turns sharing off
+    /// (from the window, or "delete my data" by voice). The terms agreement is kept (by law): it
+    /// stays tied to the id it was given under.
+    fn delete_data(&mut self, ctx: &egui::Context) {
+        // Nothing more is sent under the old id, and anything sent later can't be tied to it.
+        if self.cfg.agreed_install_id.is_empty() && !self.cfg.terms_receipt.is_empty() {
+            self.cfg.agreed_install_id = self.cfg.install_id.clone();
+        }
+        let old = std::mem::take(&mut self.cfg.install_id);
+        self.set_share_usage(false);
+        self.cfg.install_id = uuid::Uuid::new_v4().to_string();
+        self.cfg.save();
+        let (out, ctx, bar) = (self.forget_msg.clone(), ctx.clone(), self.ui.clone());
+        if let Ok(mut m) = out.lock() {
+            *m = Some("Deleting your data\u{2026}".into());
+        }
+        std::thread::spawn(move || {
+            let (said, ok) = if old.is_empty() {
+                ("Nothing was ever sent from this computer.".to_string(), true)
+            } else {
+                match telemetry::forget(&old) {
+                    Ok(_) => ("Your data was deleted.".to_string(), true),
+                    Err(e) => (format!("Couldn't delete your data: {e:#}"), false),
+                }
+            };
+            if ok {
+                bar.success(said.clone());
+            } else {
+                bar.warning(said.clone());
+            }
+            if let Ok(mut m) = out.lock() {
+                *m = Some(said);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Turns Panoram on, from the tray icon or by starting it again: Pano starts listening, or
+    /// asks for the terms or an AI service first if those aren't done.
+    fn turn_on(&mut self) {
+        if self.engine.is_some() || self.agreeing.is_some() {
+            return;
+        }
+        if self.cfg.terms_accepted() && self.cfg.connected() {
+            self.start();
+        } else {
+            self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
+        }
+    }
+
+    /// Sends this session's log to Projord, once, on purpose (the window's button, or "send my
+    /// log" by voice).
+    fn send_log(&mut self, ctx: &egui::Context) {
+        let state = self.log_sent.clone();
+        let ctx = ctx.clone();
+        let bar = self.ui.clone();
+        let id = self.cfg.install_id.clone();
+        let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
+        if let Ok(mut s) = state.lock() {
+            *s = Some("Sending…".into());
+        }
+        std::thread::spawn(move || {
+            let msg = match logs::send_current(&id, &keys) {
+                Ok(()) => "Sent. Thank you!".to_string(),
+                Err(e) => format!("Couldn't send: {e}"),
+            };
+            bar.message(if msg.starts_with("Sent") { "Log sent. Thank you!".to_string() } else { msg.clone() });
+            if let Ok(mut s) = state.lock() {
+                *s = Some(msg);
+            }
+            ctx.request_repaint();
+        });
     }
 
     fn stop(&mut self) {
@@ -1145,12 +1202,9 @@ fn pointer_on_clickables(ctx: &egui::Context) {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        pointer_on_clickables(ui.ctx());
-        if !self.rounded {
-            self.rounded = true;
-            round_corners(frame);
-        }
+    /// Everything that isn't drawing: runs even while the window is hidden (eframe calls it on
+    /// its own then), so the bar, the tray icon and changes made by voice work without it.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Projord confirmed the agreement: keep its receipt, and the agreement mode hands over.
         if let Some(r) = agreement::take_delivered() {
             if agreement::store_receipt(&mut self.cfg, &r).is_ok() {
@@ -1158,10 +1212,24 @@ impl eframe::App for App {
                 telemetry::set_accepted(true);
             }
         }
+        // Asked for by voice (care.rs): sending the log, deleting your data.
+        for request in care::take_requests() {
+            match request {
+                care::Request::SendLog => self.send_log(ctx),
+                care::Request::DeleteData => self.delete_data(ctx),
+            }
+        }
+        // An update installed: said once, in green.
+        if let updater::State::Ready(v) = self.updater.state() {
+            if !self.update_said {
+                self.update_said = true;
+                self.ui.success(format!("Panoram {v} is installed. It starts the next time Panoram starts."));
+            }
+        }
         // The tray icon's menu (tray.rs): Turn on, Turn off, Quit.
         for action in tray::take_actions() {
             match action {
-                tray::Action::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 tray::Action::TurnOff => {
                     if let Some(e) = self.agreeing.take() {
                         e.stop();
@@ -1169,20 +1237,19 @@ impl eframe::App for App {
                     self.stop();
                     self.ui.status("Off (from the tray icon)");
                 }
-                tray::Action::TurnOn if self.engine.is_none() && self.agreeing.is_none() => {
-                    if self.cfg.terms_accepted() && self.cfg.connected() {
-                        self.start();
-                    } else {
-                        // Not agreed or not connected yet: Pano asks by voice again.
-                        self.agreeing = Some(Engine::start_agreement(
-                            self.cfg.install_id.clone(),
-                            self.ui.clone(),
-                            self.cfg.connected(),
-                        ));
-                    }
-                }
-                tray::Action::TurnOn => {}
+                tray::Action::TurnOn => self.turn_on(),
             }
+        }
+        // Without the window there's no Enable button: Pano turns on as Panoram starts.
+        if !self.turned_on_at_start {
+            self.turned_on_at_start = true;
+            if !window_wanted() {
+                self.turn_on();
+            }
+        }
+        // Without the window, starting Panoram again (or a panoram:// link) turns it on.
+        if !window_wanted() && link::take_show() {
+            self.turn_on();
         }
         tray::set_on(self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()));
         // Settings changed by voice (settings.rs): save them, and restart the engine in the same
@@ -1214,7 +1281,7 @@ impl eframe::App for App {
         if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
             let done = self.agreeing.take().expect("checked above");
             // Agreed, with an AI service ready: Pano starts at once in the same bar and asks what
-            // to do. Otherwise the bar closes and the window shows what's next.
+            // to do. Otherwise the bar closes (turned off by voice or from the tray icon).
             if self.cfg.terms_accepted() && self.cfg.connected() && self.engine.is_none() {
                 // Projord accounts don't have a name yet: "Thanks!" until they do.
                 self.start_with(Some(done.hand_over()), Some(agreement::ready_line(None)));
@@ -1230,6 +1297,19 @@ impl eframe::App for App {
         if voice::enabled() != self.cfg.speak_replies {
             self.cfg.speak_replies = voice::enabled();
             self.cfg.save();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // No window (plan part M): eframe showed it after the first frame; hide it again.
+        if !window_wanted() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            return;
+        }
+        pointer_on_clickables(ui.ctx());
+        if !self.rounded {
+            self.rounded = true;
+            round_corners(frame);
         }
         let running = self.engine.is_some();
         // A new version installed in the background is already in place of this copy: it's used
