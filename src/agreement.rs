@@ -84,6 +84,9 @@ pub fn terms_steps() -> Vec<String> {
 }
 
 /// The last step, left up while waiting: the recording warning comes before the question.
+/// What the speech model is told to expect while Pano waits for the answer (whisper::hint).
+pub const HEAR: &str = "I agree. I don't agree. Can you repeat that?";
+
 pub fn question() -> String {
     "If you agree, your answer is recorded and sent to Projord as proof. Do you agree to the Terms of Use, and have you read the Privacy Policy? Say \u{201c}I agree\u{201d}, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
 }

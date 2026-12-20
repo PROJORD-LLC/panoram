@@ -33,7 +33,32 @@ const MIN_FRAMES: usize = 1000;
 const FULL_WINDOW_MAX_MS: f32 = 150.0;
 /// "Previous text" shown to the decoder before each utterance. It biases recognition towards
 /// computer commands and app names without being transcribed itself.
-const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. A little more. Close this tab.";
+const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Stop. Switch to Spotify. A little more. Close this tab.";
+
+/// The words the current step expects ("I agree. I don't agree."), given to the decoder in place
+/// of PROMPT while Pano waits for that answer, so short answers are heard as those words rather
+/// than something that merely sounds alike ("My unkey" for "My own key"). None: PROMPT.
+static HINT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the hint until the returned guard is dropped (the step ends), then puts back what was
+/// there before.
+pub fn hint(words: impl Into<String>) -> HintGuard {
+    let mut h = HINT.lock().unwrap_or_else(|e| e.into_inner());
+    let before = h.replace(words.into());
+    HintGuard(before)
+}
+
+pub struct HintGuard(Option<String>);
+
+impl Drop for HintGuard {
+    fn drop(&mut self) {
+        *HINT.lock().unwrap_or_else(|e| e.into_inner()) = self.0.take();
+    }
+}
+
+fn current_hint() -> Option<String> {
+    HINT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 /// Runs the network: candle's Whisper on the processor, or Panoram's engine on the graphics card.
 trait Backend {
@@ -178,6 +203,8 @@ pub struct Stt {
     no_timestamps: u32,
     /// `<|startofprev|>` plus the prompt tokens (empty with PANORAM_NO_PROMPT set).
     prompt: Vec<u32>,
+    /// The last step hint and its tokens, so it's encoded once.
+    hinted: Option<(String, Vec<u32>)>,
     /// `<|nospeech|>`: how likely Whisper thinks the audio has no speech at all.
     no_speech: Option<u32>,
     /// That likelihood for the last transcription (0 to 1).
@@ -379,6 +406,7 @@ impl Stt {
             eot,
             no_timestamps,
             prompt,
+            hinted: None,
             no_speech,
             last_no_speech: 0.0,
             last_first_scores: vec![],
@@ -450,6 +478,22 @@ impl Stt {
         self.text(&tokens)
     }
 
+    /// The decoder's "previous text": the current step's hint, or PROMPT.
+    fn prompt_tokens(&mut self) -> Vec<u32> {
+        if self.prompt.is_empty() {
+            return Vec::new();
+        }
+        let Some(hint) = current_hint() else { return self.prompt.clone() };
+        if self.hinted.as_ref().is_none_or(|(h, _)| *h != hint) {
+            let ids = match self.tokenizer.encode(format!(" {}", hint.trim()), false) {
+                Ok(enc) => std::iter::once(self.prompt[0]).chain(enc.get_ids().iter().copied()).collect(),
+                Err(_) => self.prompt.clone(),
+            };
+            self.hinted = Some((hint, ids));
+        }
+        self.hinted.as_ref().map(|(_, t)| t.clone()).unwrap_or_default()
+    }
+
     fn text(&self, tokens: &[u32]) -> Result<String> {
         let text = self.tokenizer.decode(tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
@@ -495,7 +539,7 @@ impl Stt {
     fn decode(&mut self, mel: &[f32], stride: usize, window: usize, trusted: bool) -> Result<Option<Vec<u32>>> {
         self.model.encode(mel, stride, window)?;
         // A short "previous text" of typical commands nudges the decoder towards command words.
-        let mut tokens: Vec<u32> = self.prompt.clone();
+        let mut tokens: Vec<u32> = self.prompt_tokens();
         let start = tokens.len() + 2;
         tokens.extend([self.sot, self.no_timestamps]);
         let limit = MAX_TOKENS.min(self.config.max_target_positions.saturating_sub(4));

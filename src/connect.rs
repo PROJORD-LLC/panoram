@@ -29,6 +29,9 @@ pub const ASK: &str = "Which AI should I use? Say one:\n\
 /// After "my own key" without a service.
 pub const WHICH_SERVICE: &str = "Whose key? Say Anthropic, OpenAI, Google Gemini or OpenRouter.";
 
+/// What the speech model is told to expect while choosing an AI (whisper::hint).
+pub const HEAR: &str = "This computer. My own key. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.";
+
 pub const UNCLEAR: &str = "I didn't catch which one. Say \u{201c}this computer\u{201d}, or the service for your key: Anthropic, OpenAI, Google Gemini or OpenRouter.";
 
 fn words(heard: &str) -> String {

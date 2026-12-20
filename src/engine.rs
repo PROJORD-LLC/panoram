@@ -185,6 +185,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     let speak = voice::spawn(running.clone(), echo.clone());
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(running.clone(), echo.clone(), tx, ui.clone(), voice_meter);
+    // Expected answers for the speech model; the name and AI steps inside set their own.
+    let _hear = crate::whisper::hint(agreement::HEAR);
     let say = |text: &str| {
         let _ = speak.send(format!("{}{}", voice::ALWAYS, text.replace('\u{2022}', "")));
     };
@@ -366,6 +368,13 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
 /// their own goes on the Projord account too; otherwise it stays on this computer.
 fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>) {
     use crate::profile::{self, Confirm};
+    // Expected answers for the speech model, changed with the name being checked. Cleared before
+    // it's set again, so the guard puts back the hint from before this step.
+    let mut hear: Option<crate::whisper::HintGuard> = None;
+    let mut expect = |checking: bool| {
+        hear = None;
+        hear = Some(crate::whisper::hint(profile::hear(checking)));
+    };
     // The last line stays up while it's said and read, before the next step replaces it.
     let last_line = |line: &str| {
         ui.message(line.to_string());
@@ -387,10 +396,14 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
     let mut checking: Option<(String, bool)> = None;
     match from_account {
         Some(n) => {
+            expect(true);
             ask(&format!("Should I call you {n}?"));
             checking = Some((n, true));
         }
-        None => ask(profile::WHAT_NAME),
+        None => {
+            expect(false);
+            ask(profile::WHAT_NAME);
+        }
     }
     // How many times a name was checked back, and unclear answers, so each line is worded anew.
     let (mut checks, mut unclear) = (0usize, 0usize);
@@ -425,7 +438,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             return;
         }
         match checking.clone() {
-            Some((n, account)) => match profile::confirm(&heard.text) {
+            Some((n, account)) => match profile::confirm(&heard.text, &n) {
                 Confirm::Yes if account => {
                     profile::set_name(&n, true);
                     ui.log("Name kept from the Projord account.");
@@ -441,9 +454,11 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                 }
                 Confirm::No => {
                     checking = None;
+                    expect(false);
                     ask(if account { "Okay. What should I call you?" } else { "Sorry about that. What should I call you? You can spell it if that's easier." });
                 }
                 Confirm::Instead(m) => {
+                    expect(true);
                     checks += 1;
                     ask(&profile::check_back(&m, &heard.text, checks));
                     checking = Some((m, false));
@@ -459,6 +474,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             },
             None => match profile::heard_name(&heard.text) {
                 Some(n) => {
+                    expect(true);
                     ask(&profile::check_back(&n, &heard.text, checks));
                     checks += 1;
                     checking = Some((n, false));
@@ -495,6 +511,7 @@ fn offer_training(
     use crate::agreement::{self, Outcome};
     use crate::training_voice::{self as tv, Answer};
     crate::profile::set_training_asked();
+    let _hear = crate::whisper::hint(tv::HEAR);
     ui.log(format!("Asking about helping train Pano{}.", app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()));
     let question = tv::question(app.as_deref());
     ui.notice(question.clone(), Tone::Normal, tv::LINKS);
@@ -619,6 +636,7 @@ fn connect_by_voice(
         ui.notice(text.to_string(), tone, &[]);
         say(text);
     };
+    let _hear = crate::whisper::hint(connect::HEAR);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
     let finish = |c: Connection| {
         ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
