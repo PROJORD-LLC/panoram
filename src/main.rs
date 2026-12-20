@@ -13,6 +13,7 @@ mod config;
 mod connect;
 mod settings;
 mod history;
+mod tray;
 mod data;
 mod desktop;
 mod ears;
@@ -455,6 +456,8 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // A later start or a panoram:// link can now wake the window.
         link::set_ctx(&cc.egui_ctx);
+        // The icon by the clock, with Turn on/off and Quit.
+        tray::show(&cc.egui_ctx);
         let mut cfg = Config::load();
         settings::publish(&cfg);
         // Turned on before the one-time question existed: that's already a yes.
@@ -1155,6 +1158,33 @@ impl eframe::App for App {
                 telemetry::set_accepted(true);
             }
         }
+        // The tray icon's menu (tray.rs): Turn on, Turn off, Quit.
+        for action in tray::take_actions() {
+            match action {
+                tray::Action::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                tray::Action::TurnOff => {
+                    if let Some(e) = self.agreeing.take() {
+                        e.stop();
+                    }
+                    self.stop();
+                    self.ui.status("Off (from the tray icon)");
+                }
+                tray::Action::TurnOn if self.engine.is_none() && self.agreeing.is_none() => {
+                    if self.cfg.terms_accepted() && self.cfg.connected() {
+                        self.start();
+                    } else {
+                        // Not agreed or not connected yet: Pano asks by voice again.
+                        self.agreeing = Some(Engine::start_agreement(
+                            self.cfg.install_id.clone(),
+                            self.ui.clone(),
+                            self.cfg.connected(),
+                        ));
+                    }
+                }
+                tray::Action::TurnOn => {}
+            }
+        }
+        tray::set_on(self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()));
         // Settings changed by voice (settings.rs): save them, and restart the engine in the same
         // bar for a different AI service.
         for change in settings::take_changes() {
@@ -1546,8 +1576,12 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        tray::remove();
         self.cfg.save();
         self.stop();
+        if let Some(e) = self.agreeing.take() {
+            e.stop();
+        }
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
     }
