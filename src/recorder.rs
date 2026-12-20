@@ -850,6 +850,9 @@ mod imp {
         /// Time actually recorded, in ms: the time between kept frames, not counting gaps.
         pub active_ms: u64,
         last_t: Option<u64>,
+        /// Marks written on the next frame's line as `"<mark>": true`, then cleared (the Training
+        /// Program's "autoplay" and "after_takeover").
+        pub marks: Vec<&'static str>,
     }
 
     struct Detail {
@@ -904,6 +907,7 @@ mod imp {
                 bytes: 0,
                 active_ms: 0,
                 last_t: None,
+                marks: Vec::new(),
             })
         }
 
@@ -987,6 +991,9 @@ mod imp {
             let mut line = line;
             if let Some(at) = detail_at {
                 line["detail"] = serde_json::json!(at);
+            }
+            for m in self.marks.drain(..) {
+                line[m] = serde_json::json!(true);
             }
             let line = line.to_string();
             writeln!(self.lines, "{line}")?;

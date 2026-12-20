@@ -32,7 +32,7 @@ const FILES = new Set(["video.h264", "detail.h264", "frames.jsonl", "meta.json"]
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
-const TERMS_VERSION = 2;
+const TERMS_VERSION = 3;
 // The agreement service's public key (RECEIPT_KEY in Panoram's agreement.rs): joining by voice
 // comes with its signed receipt, checked here.
 const RECEIPT_KEY = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
