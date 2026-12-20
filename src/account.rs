@@ -7,8 +7,8 @@
 //! macOS Keychain, the Secret Service on Linux), never in config.json. The access token lasts 15
 //! minutes and is kept in memory only.
 //!
-//! Not used by the rest of Panoram yet: it's for "Sign in" on the first screen and the AI that
-//! comes with a Projord account.
+//! Used for "Sign in" on the first screen, to make a signed-in copy's note results count more
+//! (notes.rs), and later the AI that comes with a paid Projord account.
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};

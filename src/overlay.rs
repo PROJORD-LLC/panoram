@@ -274,7 +274,7 @@ struct TextMask {
 /// Rasterizes one line in Inter SemiBold at `px` pixels, shortened with an ellipsis to fit `max_w`.
 fn rasterize(text: &str, px: f32, max_w: f32, max_lines: usize) -> TextMask {
     use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
-    let Ok(font) = FontRef::try_from_slice(crate::theme::INTER_SEMIBOLD) else {
+    let Ok(font) = FontRef::try_from_slice(crate::theme::inter_semibold()) else {
         return TextMask { w: 0, h: 0, alpha: Vec::new() };
     };
     let sf = font.as_scaled(PxScale::from(px));

@@ -53,6 +53,18 @@ pub fn classify(
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
+    let user = prompt(recent, unfinished, utterance, running_task, last_task);
+    let reply = llm::complete_text(s, &s.router_model, SYSTEM, &user)?;
+    Ok(parse(&reply, utterance))
+}
+
+fn prompt(
+    recent: &[String],
+    unfinished: &[String],
+    utterance: &str,
+    running_task: Option<&str>,
+    last_task: Option<&(String, String)>,
+) -> String {
     let mut user = String::new();
     user.push_str("<recent_transcript>\n");
     if recent.is_empty() {
@@ -83,14 +95,16 @@ pub fn classify(
         ));
     }
     user.push_str(&format!("<new_utterance>{utterance}</new_utterance>"));
+    user
+}
 
-    let reply = llm::complete_text(s, &s.router_model, SYSTEM, &user)?;
-    let Some(v) = llm::extract_json_object(&reply) else {
-        return Ok(Intent::Ignore);
+fn parse(reply: &str, utterance: &str) -> Intent {
+    let Some(v) = llm::extract_json_object(reply) else {
+        return Intent::Ignore;
     };
     let request = v["request"].as_str().unwrap_or("").trim().to_string();
     let quick = v["effort"].as_str() == Some("quick");
-    Ok(match v["intent"].as_str().unwrap_or("ignore") {
+    match v["intent"].as_str().unwrap_or("ignore") {
         "command" if !request.is_empty() => Intent::Command(request, quick),
         "command" => Intent::Command(utterance.to_string(), quick),
         "stop" => Intent::Stop,
@@ -99,7 +113,153 @@ pub fn classify(
             None => Intent::Ignore,
         },
         _ => Intent::Ignore,
-    })
+    }
+}
+
+/// `--router-check [rounds] [Anthropic|OpenAI|Gemini]`: sends a fixed set of sentences to every AI service with a saved
+/// key, with and without thinking (PANORAM_ROUTER_THINK), alternating so both see the same
+/// conditions. Prints right answers, agreement, times and token counts; never the keys.
+pub fn check(rounds: usize, only: &str) -> Result<String> {
+    use crate::config::{Config, Provider};
+    // (recent, unfinished, utterance, busy with, expected: command-quick / command-complex /
+    // stop / chat / ignore)
+    const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
+        (&[], &[], "open Spotify", None, "quick"),
+        (&[], &[], "Pano, scroll down a bit", None, "quick"),
+        (&[], &[], "close this tab", None, "quick"),
+        (&[], &[], "pause the video", None, "quick"),
+        (&[], &[], "write an email to my landlord asking when the heater will be fixed", None, "complex"),
+        (&[], &[], "find me a cheap flight to Denver next weekend", None, "complex"),
+        (&[], &[], "can you fill this form in with my details", None, "complex"),
+        (&[], &[], "what does this error say", None, "command"),
+        (&[], &[], "stop", Some("scroll YouTube Shorts"), "stop"),
+        (&[], &[], "okay that's enough, cancel it", Some("fill the order form"), "stop"),
+        (&[], &[], "hi Pano", None, "chat"),
+        (&[], &[], "testing, testing, can you hear me?", None, "chat"),
+        (&[], &[], "thanks Pano, that's perfect", None, "chat"),
+        (&[], &[], "what can you do?", None, "chat"),
+        (&[], &[], "yeah I'll call you back after dinner, love you", None, "ignore"),
+        (&[], &[], "and now back to the studio for the weather", None, "ignore"),
+        (&[], &[], "hmm, where did I put that", None, "ignore"),
+        (&[], &[], "subscribe and hit the bell for more videos like this", Some("scroll YouTube Shorts"), "ignore"),
+        (&[], &[], "uh", None, "ignore"),
+        (&["Mom: did you eat yet?"], &[], "no not yet, I'll make something in a bit", None, "ignore"),
+        (&[], &["open Spotify and"], "play my liked songs", None, "command"),
+        (&["scroll down"], &[], "a little more", None, "quick"),
+        (&[], &[], "open Chrome", Some("scroll YouTube Shorts in Chrome"), "ignore"),
+        (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
+        (&[], &[], "hey Sam, thanks for coming", None, "ignore"),
+        (&[], &[], "run the weekly orders job", None, "command"),
+    ];
+    fn label(i: &Intent) -> &'static str {
+        match i {
+            Intent::Command(_, true) => "quick",
+            Intent::Command(_, false) => "complex",
+            Intent::Stop => "stop",
+            Intent::Chat(_) => "chat",
+            Intent::Ignore => "ignore",
+        }
+    }
+    fn right(got: &str, want: &str) -> bool {
+        got == want || (want == "command" && (got == "quick" || got == "complex"))
+    }
+    fn tokens(u: &serde_json::Value) -> (u64, u64) {
+        let n = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+        // (all output tokens, thinking tokens), across the three services' names.
+        let out = n(&u["output_tokens"]) + n(&u["candidatesTokenCount"]) + n(&u["thoughtsTokenCount"]);
+        let think = n(&u["output_tokens_details"]["reasoning_tokens"]) + n(&u["thoughtsTokenCount"]);
+        (out, think)
+    }
+    let cfg = Config::load();
+    let mut out = String::new();
+    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini] {
+        let mut c = cfg.clone();
+        c.provider = p;
+        let s = c.run_settings();
+        if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(only) {
+            continue;
+        }
+        if s.api_key.is_empty() {
+            out.push_str(&format!("{p:?}: no key saved, skipped\n\n"));
+            continue;
+        }
+        // [think?] -> (right, times ms, output tokens, thinking tokens, errors)
+        let mut stats: [(usize, Vec<f64>, u64, u64, usize); 2] = Default::default();
+        let mut same = 0;
+        let mut total = 0;
+        let mut diffs = String::new();
+        for round in 0..rounds {
+            for (k, (recent, unf, utt, busy, want)) in CASES.iter().enumerate() {
+                let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
+                let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
+                let user = prompt(&recent, &unf, utt, *busy, None);
+                let mut got = ["", ""];
+                // Alternate which goes first, so neither always gets a warm connection.
+                let order = if (round + k) % 2 == 0 { [0, 1] } else { [1, 0] };
+                for m in order {
+                    if m == 1 {
+                        std::env::set_var("PANORAM_ROUTER_THINK", "1");
+                    } else {
+                        std::env::remove_var("PANORAM_ROUTER_THINK");
+                    }
+                    // Free keys allow few requests a minute (Gemini: 15); PANORAM_ROUTER_GAP_MS
+                    // spaces them out.
+                    if let Some(g) = std::env::var("PANORAM_ROUTER_GAP_MS").ok().and_then(|v| v.parse().ok()) {
+                        std::thread::sleep(std::time::Duration::from_millis(g));
+                    }
+                    let t = std::time::Instant::now();
+                    let r = llm::complete_text_usage(&s, &s.router_model, SYSTEM, &user);
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    match r {
+                        Ok((text, usage)) => {
+                            let l = label(&parse(&text, utt));
+                            got[m] = l;
+                            let st = &mut stats[m];
+                            st.0 += right(l, want) as usize;
+                            st.1.push(ms);
+                            let (o, th) = tokens(&usage);
+                            st.2 += o;
+                            st.3 += th;
+                        }
+                        Err(e) => {
+                            stats[m].4 += 1;
+                            got[m] = "error";
+                            if stats[m].4 == 1 {
+                                diffs.push_str(&format!("  error ({}): {e:#}\n", if m == 1 { "thinking" } else { "no thinking" }));
+                            }
+                        }
+                    }
+                }
+                std::env::remove_var("PANORAM_ROUTER_THINK");
+                total += 1;
+                if got[0] == got[1] {
+                    same += 1;
+                } else {
+                    diffs.push_str(&format!(
+                        "  \"{utt}\" (want {want}): no thinking {}, thinking {}\n",
+                        got[0], got[1]
+                    ));
+                }
+            }
+        }
+        out.push_str(&format!("{p:?} ({}), {} sentences x {rounds}:\n", s.router_model, CASES.len()));
+        for (m, name) in [(0, "no thinking"), (1, "thinking   ")] {
+            let st = &mut stats[m];
+            st.1.sort_by(|a, b| a.total_cmp(b));
+            let n = st.1.len().max(1);
+            let med = st.1.get(st.1.len() / 2).copied().unwrap_or(0.0);
+            let p90 = st.1.get(st.1.len() * 9 / 10).copied().unwrap_or(0.0);
+            out.push_str(&format!(
+                "  {name}: right {}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call (thinking {:.0}), errors {}\n",
+                st.0,
+                st.2 as f64 / n as f64,
+                st.3 as f64 / n as f64,
+                st.4
+            ));
+        }
+        out.push_str(&format!("  same answer: {same}/{total}\n{diffs}\n"));
+    }
+    Ok(out)
 }
 
 /// Local, zero-latency check for a plain spoken command ("open Chrome", "scroll down", "please

@@ -8,9 +8,10 @@
 //! a sharp square of the window around the pointer (or its middle), into features, and a small
 //! network decides from those and the earlier frames' features, which Panoram keeps.
 //!
-//! ONNX Runtime runs it, through DirectML on the graphics card (any DirectX 12 card; about 2 ms a
-//! step) or on the processor when that's not possible. Panoram carries ONNX Runtime and DirectML
-//! inside it (build.rs) and writes them next to its data the first time a model runs.
+//! Panoram's own engine runs it (neural/): on the graphics card through wgpu (about 2 ms a step),
+//! or on the processor when there's no graphics card it can use (about 35 ms). A developer build
+//! with the `reference-runtime` feature also carries ONNX Runtime, to check the engine against it
+//! (`Panoram --skill-compare <model>`).
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -170,84 +171,26 @@ pub struct Step {
 /// Features the network keeps for each frame: the frame's, its square's, and where the square was.
 const PER_FRAME: usize = 2 * 512 + 2;
 
-/// ONNX Runtime, loaded once: from the DLLs Panoram carries, written next to its data.
-#[cfg(windows)]
-mod runtime {
-    use anyhow::{anyhow, Result};
-    use std::sync::OnceLock;
-
-    const VERSION: &str = "1.24.4-directml-1.15.4";
-    static FILES: [(&str, &[u8]); 3] = [
-        ("DirectML.dll", include_bytes!(concat!(env!("OUT_DIR"), "/DirectML.dll"))),
-        ("onnxruntime_providers_shared.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime_providers_shared.dll"))),
-        ("onnxruntime.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime.dll"))),
-    ];
-    static ENV: OnceLock<std::result::Result<ort::environment::Environment, String>> = OnceLock::new();
-
-    pub fn env() -> Result<&'static ort::environment::Environment> {
-        ENV.get_or_init(|| load().map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("ONNX Runtime: {e}"))
-    }
-
-    fn load() -> Result<ort::environment::Environment> {
-        let dir = dirs::data_local_dir().ok_or_else(|| anyhow!("no data folder"))?.join("Panoram").join("onnxruntime").join(VERSION);
-        std::fs::create_dir_all(&dir)?;
-        for (name, bytes) in FILES {
-            let path = dir.join(name);
-            if std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
-                let part = dir.join(format!("{name}.part"));
-                std::fs::write(&part, bytes)?;
-                std::fs::rename(&part, &path)?;
-            }
-            // Loaded by full path first, so onnxruntime.dll finds DirectML.dll already loaded
-            // rather than whichever one Windows would find on its own.
-            if name != "onnxruntime.dll" {
-                let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
-                if unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) }.is_null() {
-                    return Err(anyhow!("couldn't load {name}"));
-                }
-            }
-        }
-        let env = ort::init_from(dir.join("onnxruntime.dll"))?.with_name("panoram").build()?;
-        Ok(env)
-    }
-
-    trait WideNul {
-        fn encode_wide_nul(&self) -> Vec<u16>;
-    }
-
-    impl WideNul for std::ffi::OsStr {
-        fn encode_wide_nul(&self) -> Vec<u16> {
-            use std::os::windows::ffi::OsStrExt;
-            self.encode_wide().chain(Some(0)).collect()
-        }
-    }
-}
-
-/// The network, run by ONNX Runtime: on the graphics card through DirectML, else the processor.
-#[cfg(windows)]
+/// The network, run by Panoram's engine (neural/): on the graphics card, else the processor.
 pub struct Net {
     pub manifest: Manifest,
-    session: ort::session::Session,
+    engine: crate::neural::Engine,
     /// The earlier frames' rows, oldest first.
     history: Vec<Vec<f32>>,
 }
 
-#[cfg(windows)]
 impl Net {
     pub fn load(path: &std::path::Path) -> Result<Net> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (manifest, graph) = split(&bytes)?;
-        let fail = |e: ort::Error<ort::session::builder::SessionBuilder>| anyhow!("{e}");
-        let session = ort::session::Session::builder(runtime::env()?)?
-            // DirectML needs these two off; the processor is used if DirectML can't start.
-            .with_memory_pattern(false)
-            .map_err(fail)?
-            .with_parallel_execution(false)
-            .map_err(fail)?
-            .with_execution_providers([ort::ep::DirectML::default().build()])
-            .map_err(fail)?
-            .commit_from_memory(graph)?;
-        Ok(Net { manifest, session, history: Vec::new() })
+        let engine = crate::neural::Engine::load(graph)?;
+        crate::logs::append("skill", &format!("{} v{} runs on the {}", manifest.program, manifest.version, engine.describe()));
+        Ok(Net { manifest, engine, history: Vec::new() })
+    }
+
+    /// Where the network runs, for the log.
+    pub fn describe(&self) -> String {
+        self.engine.describe()
     }
 
     /// Forget earlier frames (after a pause): the next frame starts a new stack.
@@ -256,35 +199,15 @@ impl Net {
     }
 
     /// A picture (h x w x 3 bytes) as the network takes it: (1, 3, h, w), 0-1.
-    fn tensor(rgb: &[u8], w: usize, h: usize) -> Result<ort::value::Tensor<f32>> {
-        let mut planes = vec![0f32; 3 * w * h];
-        for (i, px) in rgb.chunks_exact(3).enumerate() {
-            for c in 0..3 {
-                planes[c * w * h + i] = px[c] as f32 / 255.0;
-            }
-        }
-        Ok(ort::value::Tensor::from_array(([1usize, 3, h, w], planes))?)
-    }
-
     /// Runs one step with `past` as the earlier frames' rows; the decisions and this frame's row.
     fn run(&mut self, rgb: &[u8], square: &[u8], has: f32, at: [f32; 2], past: &[Vec<f32>], cursor: [f32; 2]) -> Result<(Vec<Vec<f32>>, Vec<f32>)> {
-        let m = &self.manifest;
-        let (w, h, s) = (m.width as usize, m.height as usize, m.detail.size as usize);
+        // The pictures go to the engine as their bytes: on the graphics card they're sent as they
+        // are and turned into the network's numbers there.
         let flat: Vec<f32> = past.iter().flatten().copied().collect();
-        let outputs = self.session.run(ort::inputs![
-            "frame" => Self::tensor(rgb, w, h)?,
-            "square" => Self::tensor(square, s, s)?,
-            "has" => ort::value::Tensor::from_array(([1usize, 1], vec![has]))?,
-            "where" => ort::value::Tensor::from_array(([1usize, 2], at.to_vec()))?,
-            "past" => ort::value::Tensor::from_array(([1usize, past.len(), PER_FRAME], flat))?,
-            "cursor" => ort::value::Tensor::from_array(([1usize, 2], cursor.to_vec()))?,
-        ])?;
-        let mut heads = vec![];
-        for name in ["keys", "buttons", "dx", "dy", "wheel"] {
-            heads.push(outputs[name].try_extract_tensor::<f32>()?.1.to_vec());
-        }
-        let row = outputs["row"].try_extract_tensor::<f32>()?.1.to_vec();
-        Ok((heads, row))
+        let mut out = self.engine.run_pictures(&[("frame", rgb), ("square", square)], &[("has", &[has]), ("where", &at), ("past", &flat), ("cursor", &cursor)])?;
+        let mut take = |name: &str| out.remove(name).ok_or_else(|| anyhow!("the model has no {name} output"));
+        let heads = vec![take("keys")?, take("buttons")?, take("dx")?, take("dy")?, take("wheel")?];
+        Ok((heads, take("row")?))
     }
 
     /// One step: `rgb` is the newest frame (width x height x 3), `square` its detail square
@@ -333,11 +256,110 @@ impl Net {
     }
 }
 
+/// ONNX Runtime with DirectML, only in a developer build with the `reference-runtime` feature: what
+/// Panoram's engine is checked against (`Panoram --skill-compare <model>`).
+#[cfg(all(windows, feature = "reference-runtime"))]
+mod reference {
+    use anyhow::{anyhow, Result};
+    use std::collections::HashMap;
+
+    mod runtime {
+        use anyhow::{anyhow, Result};
+        use std::sync::OnceLock;
+
+        const VERSION: &str = "1.24.4-directml-1.15.4";
+        static FILES: [(&str, &[u8]); 3] = [
+            ("DirectML.dll", include_bytes!(concat!(env!("OUT_DIR"), "/DirectML.dll"))),
+            ("onnxruntime_providers_shared.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime_providers_shared.dll"))),
+            ("onnxruntime.dll", include_bytes!(concat!(env!("OUT_DIR"), "/onnxruntime.dll"))),
+        ];
+        static ENV: OnceLock<std::result::Result<ort::environment::Environment, String>> = OnceLock::new();
+
+        pub fn env() -> Result<&'static ort::environment::Environment> {
+            ENV.get_or_init(|| load().map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("ONNX Runtime: {e}"))
+        }
+
+        fn load() -> Result<ort::environment::Environment> {
+            let dir = dirs::data_local_dir().ok_or_else(|| anyhow!("no data folder"))?.join("Panoram").join("onnxruntime").join(VERSION);
+            std::fs::create_dir_all(&dir)?;
+            for (name, bytes) in FILES {
+                let path = dir.join(name);
+                if std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
+                    let part = dir.join(format!("{name}.part"));
+                    std::fs::write(&part, bytes)?;
+                    std::fs::rename(&part, &path)?;
+                }
+                // Loaded by full path first, so onnxruntime.dll finds DirectML.dll already loaded
+                // rather than whichever one Windows would find on its own.
+                if name != "onnxruntime.dll" {
+                    let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
+                    if unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) }.is_null() {
+                        return Err(anyhow!("couldn't load {name}"));
+                    }
+                }
+            }
+            let env = ort::init_from(dir.join("onnxruntime.dll"))?.with_name("panoram").build()?;
+            Ok(env)
+        }
+
+        trait WideNul {
+            fn encode_wide_nul(&self) -> Vec<u16>;
+        }
+
+        impl WideNul for std::ffi::OsStr {
+            fn encode_wide_nul(&self) -> Vec<u16> {
+                use std::os::windows::ffi::OsStrExt;
+                self.encode_wide().chain(Some(0)).collect()
+            }
+        }
+    }
+
+    pub struct Ort {
+        session: ort::session::Session,
+    }
+
+    impl Ort {
+        pub fn load(graph: &[u8]) -> Result<Ort> {
+            let fail = |e: ort::Error<ort::session::builder::SessionBuilder>| anyhow!("{e}");
+            let session = ort::session::Session::builder(runtime::env()?)?
+                // DirectML needs these two off; the processor is used if DirectML can't start.
+                .with_memory_pattern(false)
+                .map_err(fail)?
+                .with_parallel_execution(false)
+                .map_err(fail)?
+                .with_execution_providers([ort::ep::DirectML::default().build()])
+                .map_err(fail)?
+                .commit_from_memory(graph)?;
+            Ok(Ort { session })
+        }
+
+        /// Runs the network on numbers as they are.
+        pub fn raw(&mut self, inputs: &[(String, Vec<usize>, Vec<f32>)]) -> Result<HashMap<String, Vec<f32>>> {
+            let t = |name: &str| -> Result<ort::value::Tensor<f32>> {
+                let (_, shape, v) = inputs.iter().find(|i| i.0 == name).ok_or_else(|| anyhow!("no input {name}"))?;
+                Ok(ort::value::Tensor::from_array((shape.iter().map(|&d| d as i64).collect::<Vec<i64>>(), v.clone()))?)
+            };
+            let outputs = self.session.run(ort::inputs![
+                "frame" => t("frame")?,
+                "square" => t("square")?,
+                "has" => t("has")?,
+                "where" => t("where")?,
+                "past" => t("past")?,
+                "cursor" => t("cursor")?,
+            ])?;
+            let mut out = HashMap::new();
+            for name in ["keys", "buttons", "dx", "dy", "wheel", "row"] {
+                out.insert(name.to_string(), outputs[name].try_extract_tensor::<f32>()?.1.to_vec());
+            }
+            Ok(out)
+        }
+    }
+}
+
 /// For checking a model against the trainer: runs it on raw frames (n x height x width x 3
 /// bytes, cursor at the center) and prints each step's decision as JSON, then the time per step.
 /// With `<frames>.detail` next to it (n x size x size x 3 bytes), each frame gets its square, at
 /// the center.
-#[cfg(windows)]
 pub fn check(model: &str, frames: &str) -> Result<String> {
     let mut net = Net::load(std::path::Path::new(model))?;
     let (w, h) = (net.manifest.width as usize, net.manifest.height as usize);
@@ -360,10 +382,164 @@ pub fn check(model: &str, frames: &str) -> Result<String> {
     Ok(out)
 }
 
-#[cfg(not(windows))]
-pub fn check(_model: &str, _frames: &str) -> Result<String> {
-    bail!("learned models only run on Windows for now")
+/// Checks Panoram's own engine (neural/) against ONNX Runtime on a skill file (`Panoram
+/// --skill-compare <model>`): operation by operation on the graphics card against the processor,
+/// the outputs against ONNX Runtime, and the time a run takes on each.
+pub fn compare(model: &str) -> Result<String> {
+    use std::fmt::Write;
+    let bytes = std::fs::read(model).with_context(|| format!("reading {model}"))?;
+    let (_, graph) = split(&bytes)?;
+    let t = Instant::now();
+    let mut engine = crate::neural::Engine::load(graph)?;
+    let mut out = format!("Panoram's engine: {} (ready in {:.0} ms)\n", engine.describe(), t.elapsed().as_secs_f64() * 1000.0);
+    // Inputs in the ranges the network sees: pictures as bytes (as Panoram sends them), places
+    // 0-1, earlier rows as features.
+    let mut pictures: Vec<(String, Vec<u8>)> = vec![];
+    let mut inputs: Vec<(String, Vec<usize>, Vec<f32>)> = vec![];
+    for (i, (name, shape)) in engine.inputs().into_iter().enumerate() {
+        let n = shape.iter().product();
+        let v = match name.as_str() {
+            "frame" | "square" => {
+                let b: Vec<u8> = crate::neural::sample(n, 100 + i as u64, 0.0, 255.99).into_iter().map(|v| v as u8).collect();
+                let v = engine.planes(&name, &b)?;
+                pictures.push((name.clone(), b));
+                v
+            }
+            "has" => vec![1.0; n],
+            "past" => crate::neural::sample(n, 100 + i as u64, 0.0, 2.0),
+            _ => crate::neural::sample(n, 100 + i as u64, 0.0, 1.0),
+        };
+        inputs.push((name, shape, v));
+    }
+    let named: Vec<(&str, &[f32])> = inputs.iter().map(|(n, _, v)| (n.as_str(), v.as_slice())).collect();
+    let pics: Vec<(&str, &[u8])> = pictures.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let rest: Vec<(&str, &[f32])> = named.iter().filter(|(n, _)| !pics.iter().any(|(p, _)| p == n)).copied().collect();
+    let layers = engine.layer_by_layer(&named)?;
+    let worst = layers.iter().map(|l| l.2).fold(0f32, f32::max);
+    writeln!(out, "{} operations; largest difference from the processor after any one: {worst:.2e}", layers.len())?;
+    for (name, n, d) in layers.iter().filter(|l| l.2 > 1e-4) {
+        writeln!(out, "  {name} ({n} numbers): {d:.2e}")?;
+    }
+    let cpu = engine.run_cpu(&named)?;
+    let ours = engine.run_pictures(&pics, &rest)?;
+    let time = |f: &mut dyn FnMut() -> Result<()>, n: usize| -> Result<(f64, f64)> {
+        f()?;
+        let mut v = vec![];
+        for _ in 0..n {
+            let t = Instant::now();
+            f()?;
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        v.sort_by(f64::total_cmp);
+        Ok((v.iter().sum::<f64>() / n as f64, v[n * 9 / 10]))
+    };
+    let (avg, p90) = time(&mut || engine.run_pictures(&pics, &rest).map(|_| ()), 200)?;
+    writeln!(out, "Panoram's engine: {avg:.2} ms a run average, {p90:.2} ms p90")?;
+    let (avg, _) = time(&mut || engine.run_cpu(&named).map(|_| ()), 10)?;
+    writeln!(out, "Panoram's engine on the processor (when there's no graphics card): {avg:.1} ms a run")?;
+    match engine.profile(&named) {
+        Ok(rows) => {
+            let total: f64 = rows.iter().map(|r| r.1).sum();
+            writeln!(out, "time on the card: {total:.2} ms; slowest operations:")?;
+            let all = std::env::var("PANORAM_PROFILE_ALL").is_ok();
+            for (name, ms) in rows.iter().take(if all { usize::MAX } else { 12 }) {
+                writeln!(out, "  {ms:>6.3} ms  {name}")?;
+            }
+        }
+        Err(e) => writeln!(out, "(no timing per operation: {e:#})")?,
+    }
+    #[cfg(all(windows, feature = "reference-runtime"))]
+    {
+        let mut net = reference::Ort::load(graph)?;
+        let reference = net.raw(&inputs)?;
+        for (name, want) in &reference {
+            writeln!(
+                out,
+                "  {name:<8} engine vs ONNX Runtime {:.2e}, processor vs ONNX Runtime {:.2e}",
+                crate::neural::max_diff(want, &ours[name]),
+                crate::neural::max_diff(want, &cpu[name])
+            )?;
+        }
+        let (avg, p90) = time(&mut || net.raw(&inputs).map(|_| ()), 200)?;
+        writeln!(out, "ONNX Runtime + DirectML: {avg:.2} ms a run average, {p90:.2} ms p90")?;
+    }
+    #[cfg(not(all(windows, feature = "reference-runtime")))]
+    for (name, want) in &cpu {
+        writeln!(out, "  {name:<8} graphics card vs processor {:.2e}", crate::neural::max_diff(want, &ours[name]))?;
+    }
+    Ok(out)
 }
+
+/// Where a step's time goes, on live pictures of the screen (`Panoram --skill-bench <model>
+/// [seconds]`): capturing (the screen's picture reaching this program), shrinking it and cutting
+/// the square on the processor, and the network itself (from the pictures' bytes).
+/// Put something that moves (a game, a video) on the main screen while it runs.
+#[cfg(windows)]
+pub fn bench(model: &str, secs: f64) -> Result<String> {
+    use crate::recorder::Grabber;
+    let mut net = Net::load(std::path::Path::new(model))?;
+    let m = net.manifest.clone();
+    let mon = xcap::Monitor::all()?.into_iter().next().ok_or_else(|| anyhow!("no screen"))?;
+    let rect = (mon.x()?, mon.y()?, mon.width()?, mon.height()?);
+    let mut grabber = Grabber::at(240);
+    let (mut grab, mut shrink, mut square, mut network) = (vec![], vec![], vec![], vec![]);
+    let (mut stale, mut started) = (0, Instant::now());
+    let mut first = true;
+    while started.elapsed().as_secs_f64() < secs {
+        let t = Instant::now();
+        let Some((rgb, (sq, at), _)) = grabber.grab_detail(rect, m.width, m.height, [0.5, 0.5], m.detail.share, m.detail.size) else {
+            bail!("couldn't capture the screen");
+        };
+        let took_grab = t.elapsed();
+        if !grabber.fresh() {
+            stale += 1;
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        let full = grabber.full().ok_or_else(|| anyhow!("no full picture"))?.clone();
+        let t = Instant::now();
+        let _ = crate::recorder::shrink(&full, m.width, m.height);
+        let took_shrink = t.elapsed();
+        let t = Instant::now();
+        let _ = crate::recorder::square(&full, [0.5, 0.5], m.detail.share, m.detail.size);
+        let took_square = t.elapsed();
+        let t = Instant::now();
+        net.step(&rgb, Some((&sq, at)), Some([0.5, 0.5]))?;
+        let took_step = t.elapsed();
+        if first {
+            // The first step also sets things up.
+            first = false;
+            started = Instant::now();
+            continue;
+        }
+        grab.push(took_grab);
+        shrink.push(took_shrink);
+        square.push(took_square);
+        network.push(took_step);
+    }
+    let line = |name: &str, v: &mut Vec<Duration>| {
+        v.sort();
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let avg = v.iter().map(|d| ms(*d)).sum::<f64>() / v.len().max(1) as f64;
+        let p90 = v.get(v.len() * 9 / 10).map(|d| ms(*d)).unwrap_or(0.0);
+        format!("{name:<44} {avg:>7.2} ms average, {p90:>7.2} ms p90\n")
+    };
+    let mut out = format!(
+        "{} new pictures of a {}x{} screen in {secs:.0} s ({stale} grabs found nothing new); network {}x{} + {}x{} square, {} frames\n",
+        grab.len(), rect.2, rect.3, m.width, m.height, m.detail.size, m.detail.size, m.frames
+    );
+    out.push_str(&line("capture, shrink and square (whole grab)", &mut grab));
+    out.push_str(&line("  of which shrinking on the processor", &mut shrink));
+    out.push_str(&line("  of which the square on the processor", &mut square));
+    out.push_str(&line(&format!("the network, pictures in ({})", net.describe()), &mut network));
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+pub fn bench(_model: &str, _secs: f64) -> Result<String> {
+    bail!("the live benchmark captures the screen the Windows way; use --skill-compare here")
+}
+
 
 /// A typical movement for a bin: the middle of its edges (the outer bins go half as far again).
 fn move_value(edges: &[f32], bin: usize) -> f32 {
@@ -392,6 +568,8 @@ pub fn for_front() -> Option<(String, PathBuf)> {
 /// Plays the program in front with its skill until `cancel` is set. Keys and buttons are let go
 /// whenever it pauses (the game isn't in front) and when it stops.
 pub fn play(path: &std::path::Path, cancel: &std::sync::atomic::AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
+    // The game keeps the card awake: no keep-awake pulses meanwhile.
+    let _playing = crate::neural::awake::Playing::start();
     imp::play(path, cancel, ui)
 }
 

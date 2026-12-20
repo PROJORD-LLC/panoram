@@ -83,7 +83,10 @@ fn save(key: &str, l: &AppLessons) {
     }
 }
 
-fn words(text: &str) -> std::collections::BTreeSet<String> {
+/// The words that matter in a text, for matching lessons and notes to a request.
+pub type Words = std::collections::BTreeSet<String>;
+
+pub fn words(text: &str) -> Words {
     const SKIP: &[&str] = &[
         "the", "a", "an", "to", "of", "in", "on", "and", "or", "it", "is", "be", "for", "then", "with",
         "that", "this", "you", "your", "by", "at", "as", "not", "click", "use", "press",

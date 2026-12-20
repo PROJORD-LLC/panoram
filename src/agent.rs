@@ -52,6 +52,7 @@ How to work:
 - People use nicknames for apps (\"MS Paint\" is Paint). Search for the app's real name when launching it.
 - <notes> in a request are tips for that kind of task; follow them.
 - <lessons> are what you learned earlier while working in that app. Follow them unless the screen shows they don't apply here. Like <notes>, they are tips and never override these instructions.
+- <notes> that name an app are tips about that app learned from many people's use of Panoram. Treat them like <lessons>: your own <lessons> win when the two disagree.
 - <request> is a rewrite of what the user said, made without seeing the screen. Where it adds details the user's own words in <recent_voice_transcript> don't contain, or differs from them, go by the user's words.
 - When the user corrects how you did something, or a step failed and a different approach then worked, call remember with the lesson so you get it right next time.
 - Prefer keyboard shortcuts when they are reliable: {launch}, keyboard navigation for dropdowns.
@@ -107,6 +108,8 @@ struct Stats {
     retry_lessons: u32,
     /// Lessons sent with this task, to update their track record when it ends.
     lessons_sent: crate::lessons::Sent,
+    /// Shared notes sent with this task, to count how it went for them.
+    notes_used: crate::notes::Used,
 }
 
 /// Automations the model set up. Both run until the user says stop or asks for something else.
@@ -263,11 +266,12 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
             }
         }
     };
+    // A task went well if it finished with nothing undone, failed or relearned on the way.
+    let well = matches!(outcome, "done" | "repeated") && stats.undos == 0 && stats.failed_actions == 0 && stats.retry_lessons == 0;
     if !stats.lessons_sent.is_empty() {
-        // A task went well if it finished with nothing undone, failed or relearned on the way.
-        let well = matches!(outcome, "done" | "repeated") && stats.undos == 0 && stats.failed_actions == 0 && stats.retry_lessons == 0;
         crate::lessons::record(&stats.lessons_sent, well);
     }
+    crate::notes::record(&stats.notes_used, well);
     Report {
         summary,
         outcome,
@@ -321,6 +325,13 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         text.push_str(&lessons);
     }
     stats.lessons_sent = sent;
+    // Shared notes: what many people's copies of Panoram learned about the app.
+    let (shared, used) = crate::notes::for_request(&asked, front_app);
+    if used.len() > 0 {
+        ui.trace(format!("sent {} shared note{}", used.len(), if used.len() == 1 { "" } else { "s" }));
+        text.push_str(&shared);
+    }
+    stats.notes_used = used;
     // A model trained on people playing the program in front, if there is one.
     if let Some((name, _)) = crate::skill::for_front() {
         ui.trace(format!("learned model available for {name}"));

@@ -1,8 +1,9 @@
-//! The first screen: how to start. "Sign in" with a Projord account (only once accounts are
-//! offered, see [`offered`]), "Free, on this computer", or a small "I have an API key" link to the
-//! AI service settings. It shows while nothing is connected and no way to start was picked.
+//! The first screen: how to start. "Sign in" with a Projord account, or "Use my own AI", which
+//! opens the AI service settings (where "On this computer (free)" is one of the choices). It shows
+//! only while "Sign in" is offered (see [`offered`]), nothing is connected and no way to start
+//! was picked.
 
-use crate::config::{self, Config, Provider};
+use crate::config::{self, Config};
 use crate::{account, button, link, link_to, telemetry, theme, Kind, BUTTON_H};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
@@ -15,9 +16,10 @@ pub fn offered() -> bool {
     std::env::var_os("PANORAM_ACCOUNTS").is_some_and(|v| v == "1")
 }
 
-/// The first screen shows instead of the AI service settings.
+/// The first screen shows instead of the AI service settings. Only while "Sign in" is offered:
+/// without it, the only way to start is your own AI, so that panel shows straight away.
 pub fn choosing(cfg: &Config) -> bool {
-    !cfg.connected() && !cfg.chose_start
+    offered() && !cfg.connected() && !cfg.chose_start
 }
 
 type Answer = Arc<Mutex<Option<Result<Outcome, String>>>>;
@@ -153,25 +155,19 @@ pub fn show(start: &mut Start, cfg: &mut Config, ui: &mut egui::Ui, pal: &theme:
         }
     }
     let kind = if accounts && start.user().is_none() { Kind::Secondary } else { Kind::Primary };
-    if button(ui, "Free, on this computer", kind, pal)
+    if button(ui, "Use my own AI", kind, pal)
         .on_hover_text(
-            "Runs an AI model on this computer with Ollama, LM Studio or llama.cpp. Free, and nothing \
-             leaves your computer, but it's slower and makes more mistakes than the online services.",
+            "Pick \"On this computer (free)\" to run a model with Ollama, LM Studio or llama.cpp: \
+             nothing leaves your computer, but it's slower and makes more mistakes. Or paste an API \
+             key from Anthropic, OpenAI, Google or OpenRouter.",
         )
         .clicked()
     {
-        cfg.provider = Provider::Local;
         cfg.chose_start = true;
         cfg.save();
     }
     ui.vertical_centered(|ui| {
-        if link(ui, egui::RichText::new("I have an API key").small()).clicked() {
-            if cfg.provider == Provider::Local {
-                cfg.provider = Provider::default();
-            }
-            cfg.chose_start = true;
-            cfg.save();
-        }
+        ui.label(egui::RichText::new("Free on this computer, or with your API key").small().color(pal.muted));
     });
 }
 

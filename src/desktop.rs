@@ -66,6 +66,32 @@ pub fn front_window() -> String {
     format!("{app} — {title}")
 }
 
+/// Whether the window in front fills its whole screen without being maximized (a full-screen game
+/// or video), not counting Panoram's own windows or the desktop itself. Every platform xcap can see windows on; false where
+/// it can't tell (Wayland).
+pub fn fullscreen_in_front() -> bool {
+    let Ok(all) = xcap::Window::all() else { return false };
+    let me = std::process::id();
+    let Some(w) = all.into_iter().find(|w| w.is_focused().unwrap_or(false) && !w.pid().is_ok_and(|p| p == me)) else {
+        return false;
+    };
+    // The desktop is a full-screen window too (Windows' "Program Manager", the Finder).
+    let app = w.app_name().unwrap_or_default().to_lowercase();
+    let title = w.title().unwrap_or_default();
+    if app.contains("explorer") || app.contains("finder") || title == "Program Manager" {
+        return false;
+    }
+    let Ok(m) = w.current_monitor() else { return false };
+    let (x, y, wd, ht) = (w.x().unwrap_or(0), w.y().unwrap_or(0), w.width().unwrap_or(0) as i32, w.height().unwrap_or(0) as i32);
+    let (mx, my, mw, mh) = (m.x().unwrap_or(0), m.y().unwrap_or(0), m.width().unwrap_or(1) as i32, m.height().unwrap_or(1) as i32);
+    if std::env::var_os("PANORAM_FULLSCREEN_DEBUG").is_some() {
+        eprintln!("window {x},{y} {wd}x{ht}; screen {mx},{my} {mw}x{mh}; maximized {:?}", w.is_maximized());
+    }
+    // A maximized window can fill the screen too (with the taskbar hidden); games and full-screen
+    // video use a borderless window the size of the screen instead, which isn't "maximized".
+    !w.is_maximized().unwrap_or(false) && x <= mx + 2 && y <= my + 2 && x + wd >= mx + mw - 2 && y + ht >= my + mh - 2
+}
+
 /// Brings window `id` (from [`open_windows`]) to the front, restoring it if minimized.
 pub fn focus(id: u32) -> Result<()> {
     let w = xcap::Window::all()?

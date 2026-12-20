@@ -4,3 +4,6 @@ cloud/tester/.wrangler
 
 training/.venv
 __pycache__/
+
+# Supabase CLI working files
+supabase/.temp

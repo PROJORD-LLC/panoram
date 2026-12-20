@@ -54,9 +54,24 @@ pub fn palette(dark: bool) -> Palette {
 }
 
 /// Inter (SIL Open Font License, see assets/fonts/Inter-LICENSE.txt), embedded so the app looks
-/// the same on every computer.
-pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+/// the same on every computer: compressed by build.rs, unpacked here the first time it's needed.
+pub fn inter_regular() -> &'static [u8] {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| unpack(include_bytes!(concat!(env!("OUT_DIR"), "/Inter-Regular.ttf.z"))))
+}
+
+pub fn inter_semibold() -> &'static [u8] {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| unpack(include_bytes!(concat!(env!("OUT_DIR"), "/Inter-SemiBold.ttf.z"))))
+}
+
+fn unpack(z: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut out = vec![];
+    // The bytes were compressed by build.rs from the same files, so this can't fail.
+    flate2::read::ZlibDecoder::new(z).read_to_end(&mut out).expect("unpacking an embedded font");
+    out
+}
 
 /// The family for headings and button labels.
 pub fn semibold() -> egui::FontFamily {
@@ -66,10 +81,10 @@ pub fn semibold() -> egui::FontFamily {
 fn install_fonts(ctx: &egui::Context) {
     use std::sync::Arc;
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(INTER_REGULAR)));
+    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(inter_regular())));
     fonts
         .font_data
-        .insert("inter-semibold".into(), Arc::new(egui::FontData::from_static(INTER_SEMIBOLD)));
+        .insert("inter-semibold".into(), Arc::new(egui::FontData::from_static(inter_semibold())));
     // Inter first; egui's built-in fonts stay behind it for symbols Inter doesn't have.
     let fallbacks = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
     fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
@@ -146,4 +161,14 @@ fn visuals(dark: bool) -> Visuals {
     w.hovered.bg_stroke = Stroke::new(1.0, p.title.gamma_multiply(0.45));
     w.active.bg_stroke = Stroke::new(1.0, p.title);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_fonts_unpack() {
+        for font in [super::inter_regular(), super::inter_semibold()] {
+            assert!(ab_glyph::FontRef::try_from_slice(font).is_ok());
+        }
+    }
 }
