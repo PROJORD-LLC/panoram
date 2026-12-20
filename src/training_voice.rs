@@ -241,6 +241,9 @@ pub fn notice_fingerprint() -> String {
 
 pub const AGREED: &str = "Thanks, {name}. If you ever want to stop, just let me know.";
 pub const DECLINED: &str = "No problem. If you change your mind, just let me know.";
+/// What the speech model is told to expect while Pano waits for the answer (whisper::hint).
+pub const HEAR: &str = "I agree. Yes, I agree. No. No thanks. Not now.";
+
 pub const HINT: &str = "To help train me, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
 pub const NOT_HERE: &str = "Sorry, training isn't open where you live yet.";
 

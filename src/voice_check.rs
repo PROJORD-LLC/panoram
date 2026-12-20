@@ -60,7 +60,7 @@ fn outcome(step: &str, text: &str) -> String {
                 profile::heard_name(text).unwrap_or_else(|| "no name".into())
             }
         }
-        "name check" => match profile::confirm(text) {
+        "name check" => match profile::confirm(text, "Jordan") {
             profile::Confirm::Instead(n) => format!("Instead({n})"),
             c => format!("{c:?}"),
         },
@@ -164,6 +164,16 @@ pub fn run(folder: &str) -> Result<String> {
         let (heard, got) = match speech_only(&pcm, noise) {
             None => (String::new(), "nothing".to_string()),
             Some(speech) => {
+                // The words the app tells the speech model to expect at this step.
+                let _hear = match step {
+                    "terms" => Some(crate::whisper::hint(crate::agreement::HEAR)),
+                    "name" => Some(crate::whisper::hint(crate::profile::hear(false))),
+                    "name check" => Some(crate::whisper::hint(crate::profile::hear(true))),
+                    "AI setup" => Some(crate::whisper::hint(crate::connect::HEAR)),
+                    "training" => Some(crate::whisper::hint(crate::training_voice::HEAR)),
+                    _ => None,
+                };
+                let _hear = if std::env::var_os("PANORAM_NO_HINTS").is_some() { None } else { _hear };
                 let heard = stt.transcribe(speech)?;
                 if std::env::var_os("PANORAM_VOICE_CHECK_DEBUG").is_some() {
                     eprintln!("{stem}: {:.2}s of speech, not-speech {:.2}, heard {heard:?}", speech.len() as f32 / 16000.0, stt.no_speech_prob());
