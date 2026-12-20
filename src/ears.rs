@@ -91,6 +91,7 @@ fn run(
     }
     ui.status("Loading speech model…");
     let mut stt = Stt::load(&dir)?;
+    crate::device::note("speech", stt.describe());
 
     let host = cpal::default_host();
     let device = host
@@ -133,6 +134,7 @@ fn run(
     stream.play()?;
     // Also record what the speakers play, to tell a voice in a video from the user's.
     let playback = crate::playback::Playback::start();
+    crate::device::note("hears_computer", playback.is_some());
     if playback.is_some() {
         ui.log("Also listening to this computer's own sound, so voices in videos aren't taken for commands.");
     } else {

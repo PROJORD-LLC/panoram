@@ -122,7 +122,7 @@ const LOGS: &str = rest!("panoram_logs");
 /// Uploads (part of) a log file to `public.panoram_logs`, also insert-only for this key. `reason`
 /// is `sent` (the user pressed "Send log") or `dev` (a developer's copy uploading its own logs).
 pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, body: &str) -> anyhow::Result<()> {
-    let row = json!({
+    let mut row = json!({
         "install_id": clip(install_id, 64),
         "log_file": clip(log_file, 64),
         "part": part.max(0),
@@ -131,19 +131,35 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
         "os": std::env::consts::OS,
         "body": body,
     });
-    // Device details (part C): the `device` column once it exists. SPINE: part C adds it.
-    let _device = crate::device::json();
+    // Device details (part C), only with a log the user sent: the block at the top of the body,
+    // and the same as JSON so reports can be sorted by card or system.
+    if reason == "sent" {
+        let device = crate::device::json();
+        if !device.is_null() {
+            row["device"] = device;
+        }
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let res = agent
-        .post(LOGS)
-        .header("apikey", PUBLISHABLE_KEY)
-        .header("Prefer", "return=minimal")
-        .send_json(row)?;
-    let status = res.status().as_u16();
+    let post = |row: &Value| -> anyhow::Result<u16> {
+        let res = agent
+            .post(LOGS)
+            .header("apikey", PUBLISHABLE_KEY)
+            .header("Prefer", "return=minimal")
+            .send_json(row)?;
+        Ok(res.status().as_u16())
+    };
+    let mut status = post(&row)?;
+    // A table without the `device` column yet answers 400: send without it (the body has it).
+    if status == 400 && row.get("device").is_some() {
+        if let Some(r) = row.as_object_mut() {
+            r.remove("device");
+        }
+        status = post(&row)?;
+    }
     if !(200..300).contains(&status) {
         anyhow::bail!("the server answered {status}");
     }
