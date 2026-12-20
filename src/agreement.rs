@@ -25,7 +25,7 @@ use std::time::Duration;
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 1;
+pub const NOTICE_VERSION: u32 = 3;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -60,16 +60,32 @@ pub fn require() -> Result<()> {
     }
 }
 
-/// The notice: shown in the bar and read out before asking. Lines starting "• " are bullets.
+/// Pano's hello, shown and said just before the notice.
+pub const GREETING: &str = "Hi, I'm Pano. I'll help you get things done on your computer, just by asking.";
+
+/// The notice, one short line at a time: each is shown while Pano says it, so the bar never
+/// fills with text. The last, the question, stays up until answered. All of them together are
+/// the notice that's recorded (see [`notice`]).
+pub fn steps() -> Vec<String> {
+    vec![
+        GREETING.to_string(),
+        format!("Before we get started, there's one quick thing to agree to: Panoram's Terms of Use and Privacy Policy, updated {TERMS_DATE}."),
+        "What you say becomes text on this computer. That text and pictures of your screen go to the AI service you pick.".to_string(),
+        "Panoram moves your mouse and types for you, and it can make mistakes. You're responsible for what it does while it's on.".to_string(),
+        "The Training Program is separate. Nothing is recorded for it unless you join.".to_string(),
+        "Panoram comes as is, with no warranty, and Projord's liability is limited as the terms say.".to_string(),
+        question(),
+    ]
+}
+
+/// The last step, left up while waiting: the recording warning comes before the question.
+pub fn question() -> String {
+    "Your answer is recorded and sent to Projord as proof that you agreed. Do you agree to the Terms of Use and Privacy Policy? Say \u{201c}I agree\u{201d}.".to_string()
+}
+
+/// Everything shown and said before asking, in order: what the record's fingerprint covers.
 pub fn notice() -> String {
-    format!(
-        "Before we start: Panoram's Terms of Use and Privacy Policy, updated {TERMS_DATE}. In short:\n\
-         \u{2022} What you say becomes text on this computer. That text and pictures of your screen go to the AI service you pick.\n\
-         \u{2022} Panoram moves your mouse and types for you, and it can make mistakes. You're responsible for what it does while it's on.\n\
-         \u{2022} The Training Program is separate. Nothing is recorded for it unless you join.\n\
-         \u{2022} Panoram comes as is, with no warranty, and Projord's liability is limited as the terms say.\n\
-         Your answer is recorded and sent to Projord as proof of your agreement. Do you agree to the Terms of Use and Privacy Policy? Say \u{201c}I agree\u{201d}."
-    )
+    steps().join("\n")
 }
 
 /// The notice's fingerprint, sent with the record so Projord can match it to its stored copy.

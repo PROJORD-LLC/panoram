@@ -145,9 +145,37 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     let say = |text: &str| {
         let _ = speak.send(format!("{}{}", voice::ALWAYS, text.replace('\u{2022}', "")));
     };
+    // One line at a time, each up while Pano says it (or for its reading time if nothing is
+    // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
+    // answer only counts once the whole notice has been given.
     let show_notice = || {
-        ui.notice(agreement::notice(), Tone::Normal, agreement::LINKS);
-        say(&agreement::notice());
+        for step in agreement::steps() {
+            if !running.load(Ordering::Relaxed) {
+                return;
+            }
+            let links = if step.contains("Terms of Use") { agreement::LINKS } else { &[] };
+            ui.notice(step.clone(), Tone::Normal, links);
+            if step == agreement::question() {
+                say(&step);
+                break;
+            }
+            say(&step);
+            let words = step.split_whitespace().count() as u64;
+            let started = Instant::now();
+            let read = Duration::from_millis(1200 + words * 260);
+            // Wait for the voice to start (it may be busy with the previous line), then to finish.
+            while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_millis(1500) && !echo.speaking() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            while running.load(Ordering::Relaxed) && echo.speaking() && started.elapsed() < read * 3 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            while running.load(Ordering::Relaxed) && started.elapsed() < read.min(Duration::from_millis(1500 + words * 120)) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        while rx.try_recv().is_ok() {}
     };
     ui.log("Waiting for agreement to the terms, by voice.");
 

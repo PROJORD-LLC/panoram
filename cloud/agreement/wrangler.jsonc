@@ -12,6 +12,6 @@
     // Raise with config::TERMS_VERSION in the same release.
     "TERMS_VERSION": "3",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "eef37b203676a968493ccd5dba9d4d728ce3475df555dcaa070b76ea6e74a7b7"
+    "NOTICES": "e01d6ab0f112a1cc3e19c679897ad3c0872a03c089ff7d3b748d87cd4f0e38d7"
   }
 }

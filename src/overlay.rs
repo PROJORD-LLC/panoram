@@ -5,15 +5,15 @@
 //! reply has had its reading time. It opens from a small circle that grows in from nothing, widens
 //! into a pill on a soft spring, grows with its text, and closes back into the circle, which
 //! shrinks away. The orb's colour says how careful to be: blue normally, orange for a warning, red
-//! only when Pano asks before doing something destructive (the words always say it too). A soft
-//! glow in the orb's colour surrounds the bar.
+//! only when Pano asks before doing something destructive (the words always say it too), green
+//! for a moment when something lasting is confirmed. No glow around the bar.
 //!
 //! You can drag the bar anywhere; dropped near the top middle it docks there, near an edge it
 //! snaps to it. A click without dragging opens the chat. Voice commands move or clear it
 //! (router.rs `bar_command`). The spot is remembered between sessions.
 //!
-//! Windows: a click-through, always-on-top layered window just big enough for the bar and its
-//! glow, which moves with the bar. It's marked `WDA_EXCLUDEFROMCAPTURE`, so it never shows in
+//! Windows: a click-through, always-on-top layered window just big enough for the bar, which
+//! moves with the bar. It's marked `WDA_EXCLUDEFROMCAPTURE`, so it never shows in
 //! screenshots: the AI never sees it, and the screen-change detector never reacts to it. When a
 //! program comes to the front it's put back on top, so full-screen games don't cover it. It draws
 //! only while something changes, and sleeps while hidden until speech or a caption wakes it.
@@ -73,8 +73,107 @@ const TEXT_TOP: f32 = 14.0;
 const MAX_TEXT_W: f32 = 560.0;
 /// The gap between the bar and the screen's edges.
 const EDGE_GAP: f32 = 16.0;
-/// Room around the bar for its glow and its stretch while moving.
-const MARGIN: f32 = 44.0;
+/// The frosted background: what's behind the bar, shrunk by BLUR_SCALE, blurred, then darkened
+/// toward the bar's colour by BLUR_TINT so white text always reads. BLUR_PAD is the extra area
+/// read around the bar (so the blur near its edge has something to draw from), BLUR_EVERY how
+/// often it's read while the bar is up.
+const BLUR_SCALE: usize = 4;
+const BLUR_RADIUS: usize = 6;
+const BLUR_TINT: f32 = 0.72;
+const BLUR_PAD: f32 = 48.0;
+pub(crate) const BLUR_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What's behind the bar, small and blurred, placed in screen pixels.
+struct Backdrop {
+    x: f32,
+    y: f32,
+    w: usize,
+    h: usize,
+    px: Vec<[f32; 3]>,
+    /// A rough fingerprint, to skip redrawing when nothing behind changed.
+    key: u64,
+}
+
+impl Backdrop {
+    /// From a BGRA screen picture of `w` x `h` at (`x`, `y`), `stride` bytes a row.
+    fn new(bgra: &[u8], stride: usize, x: i32, y: i32, w: usize, h: usize) -> Backdrop {
+        let (lw, lh) = (w.div_ceil(BLUR_SCALE).max(1), h.div_ceil(BLUR_SCALE).max(1));
+        let mut px = vec![[0f32; 3]; lw * lh];
+        for (ly, row) in px.chunks_mut(lw).enumerate() {
+            for (lx, out) in row.iter_mut().enumerate() {
+                let (mut sum, mut n) = ([0f32; 3], 0f32);
+                for sy in ly * BLUR_SCALE..((ly + 1) * BLUR_SCALE).min(h) {
+                    for sx in lx * BLUR_SCALE..((lx + 1) * BLUR_SCALE).min(w) {
+                        let o = sy * stride + sx * 4;
+                        if o + 2 < bgra.len() {
+                            sum[0] += bgra[o + 2] as f32;
+                            sum[1] += bgra[o + 1] as f32;
+                            sum[2] += bgra[o] as f32;
+                            n += 1.0;
+                        }
+                    }
+                }
+                *out = if n > 0.0 { [sum[0] / n, sum[1] / n, sum[2] / n] } else { [0.0; 3] };
+            }
+        }
+        // Three box blurs each way look like a smooth Gaussian.
+        for _ in 0..3 {
+            box_blur(&mut px, lw, lh, BLUR_RADIUS, true);
+            box_blur(&mut px, lw, lh, BLUR_RADIUS, false);
+        }
+        let mut key = 0xcbf29ce484222325u64 ^ ((x as u64) << 32) ^ (y as u64) ^ ((w as u64) << 48) ^ ((h as u64) << 16);
+        for p in &px {
+            for c in p {
+                key = (key ^ (*c as u64 >> 2)).wrapping_mul(0x100000001b3);
+            }
+        }
+        Backdrop { x: x as f32, y: y as f32, w: lw, h: lh, px, key }
+    }
+
+    /// The blurred colour at a screen point (smoothly between the small picture's pixels).
+    fn at(&self, sx: f32, sy: f32) -> [f32; 3] {
+        let fx = ((sx - self.x) / BLUR_SCALE as f32 - 0.5).clamp(0.0, (self.w - 1) as f32);
+        let fy = ((sy - self.y) / BLUR_SCALE as f32 - 0.5).clamp(0.0, (self.h - 1) as f32);
+        let (x0, y0) = (fx as usize, fy as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let p = |x: usize, y: usize| self.px[y * self.w + x];
+        let top = mix(p(x0, y0), p(x1, y0), tx);
+        let bottom = mix(p(x0, y1), p(x1, y1), tx);
+        mix(top, bottom, ty)
+    }
+}
+
+/// One box blur pass along rows (`across`) or columns, edges held.
+fn box_blur(px: &mut [[f32; 3]], w: usize, h: usize, r: usize, across: bool) {
+    let (n, lines) = if across { (w, h) } else { (h, w) };
+    let idx = |line: usize, i: usize| if across { line * w + i } else { i * w + line };
+    let mut tmp = vec![[0f32; 3]; n];
+    let span = (2 * r + 1) as f32;
+    for line in 0..lines {
+        let mut sum = [0f32; 3];
+        for k in 0..=2 * r {
+            let i = k.saturating_sub(r).min(n - 1);
+            for c in 0..3 {
+                sum[c] += px[idx(line, i)][c];
+            }
+        }
+        for i in 0..n {
+            tmp[i] = [sum[0] / span, sum[1] / span, sum[2] / span];
+            let out = i.saturating_sub(r).min(n - 1);
+            let inn = (i + r + 1).min(n - 1);
+            for c in 0..3 {
+                sum[c] += px[idx(line, inn)][c] - px[idx(line, out)][c];
+            }
+        }
+        for i in 0..n {
+            px[idx(line, i)] = tmp[i];
+        }
+    }
+}
+
+/// Room around the bar for its smoothed edge (its stretch while moving is allowed for apart).
+const MARGIN: f32 = 2.0;
 
 /// Motion: the spring every move, resize and drop uses (stiffness, damping ratio), the faster
 /// spring that follows the pointer while dragging, and the most the bar stretches while moving.
@@ -385,6 +484,8 @@ pub(crate) struct Bar {
     held: Option<Content>,
     /// The legal link the last click landed on, for the window to open.
     clicked_link: Option<&'static str>,
+    /// What's behind the bar, blurred (None: plain dark fill).
+    backdrop: Option<Backdrop>,
     steps: Vec<String>,
     listening: TextBlock,
     colors: [[f32; 3]; 3],
@@ -427,6 +528,7 @@ impl Bar {
             content: None,
             held: None,
             clicked_link: None,
+            backdrop: None,
             steps: Vec::new(),
             listening: layout(&[("Listening", false, 1)], TEXT_PX * dpi, LINE * dpi, MAX_TEXT_W * dpi, &[]),
             colors: BLUE,
@@ -877,6 +979,7 @@ impl Bar {
             if self.fade <= 0.0 || self.shrink >= 1.0 {
                 self.shown = false;
                 self.closing = false;
+                self.backdrop = None;
                 self.content = None;
                 self.held = None;
                 self.steps.clear();
@@ -993,6 +1096,34 @@ impl Bar {
         Some((x0, y0, (cx + half_w).ceil() as i32 - x0, (cy + half_h).ceil() as i32 - y0))
     }
 
+    /// The part of the screen to read for the frosted background: where the bar is and where it's
+    /// going, with room around it. None while hidden.
+    pub fn backdrop_region(&self) -> Option<(i32, i32, i32, i32)> {
+        let (fx, fy, fw, fh) = self.frame_rect()?;
+        let (tx, ty, tw, th) = self.target;
+        let pad = BLUR_PAD * self.dpi;
+        let l = (fx as f32).min(tx) - pad;
+        let t = (fy as f32).min(ty) - pad;
+        let r = ((fx + fw) as f32).max(tx + tw) + pad;
+        let b = ((fy + fh) as f32).max(ty + th) + pad;
+        Some((l.floor() as i32, t.floor() as i32, (r - l).ceil() as i32, (b - t).ceil() as i32))
+    }
+
+    /// The most the frosted background reads at once, for allocating its buffer once.
+    pub fn max_backdrop(dpi: f32, area: Area) -> (usize, usize) {
+        let (w, h) = Self::max_frame(dpi, area);
+        let pad = (2.0 * BLUR_PAD * dpi).ceil() as usize + 2;
+        (w + pad, h + pad)
+    }
+
+    /// A new picture of what's behind the bar. Returns whether it looks different (redraw).
+    pub fn set_backdrop(&mut self, bgra: &[u8], stride: usize, x: i32, y: i32, w: usize, h: usize) -> bool {
+        let b = Backdrop::new(bgra, stride, x, y, w, h);
+        let changed = self.backdrop.as_ref().is_none_or(|o| o.key != b.key);
+        self.backdrop = Some(b);
+        changed
+    }
+
     /// The largest window the bar can need, for allocating its buffer once.
     pub fn max_frame(dpi: f32, area: Area) -> (usize, usize) {
         let m = 2.0 * MARGIN * dpi;
@@ -1081,10 +1212,6 @@ impl Bar {
             let qy = ly.abs() - (h / 2.0 - rad);
             qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
         };
-        let glow_drop = 8.0 * dpi;
-        // Fades to under 1% inside the window's margin, so the glow never shows an edge.
-        let glow_w = 8.5 * dpi;
-        let reach = 4.6 * glow_w;
 
         for j in 0..bh {
             let py = oy + j as f32 + 0.5;
@@ -1095,17 +1222,20 @@ impl Bar {
                 let (u, v) = (vx * ca + vy * sa, -vx * sa + vy * ca);
                 let (u, v) = (u / (1.0 + st), v * (1.0 + st));
                 let (lx, ly) = (u * ca - v * sa, u * sa + v * ca);
-                let dg = sdf(lx, ly - glow_drop) * sc;
-                if dg > reach {
-                    continue;
-                }
-                // The glow, strongest below the bar.
-                let mut a = 0.5 * (-(dg.max(0.0)) / glow_w).exp() * sc;
-                let mut c = col;
+                // No glow around the bar (user, Dec 19, 2026): only the bar itself.
                 let d = sdf(lx, ly) * sc;
                 let cover = (0.5 - d).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let mut a = 0.0;
+                let mut c = col;
                 if cover > 0.0 {
-                    over(&mut c, &mut a, BAR_FILL, cover * 0.95);
+                    // Frosted: what's behind, blurred and darkened; plain dark without a picture.
+                    match &self.backdrop {
+                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), cover),
+                        None => over(&mut c, &mut a, BAR_FILL, cover * 0.95),
+                    }
                     let (bx, by) = (cx + lx, cy + ly);
                     // The orb, its soft light, and the waves while you speak.
                     let (dx, dy) = (bx - orb_x, by - orb_y);
@@ -1216,7 +1346,7 @@ mod imp {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDeviceCaps, ReleaseDC,
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, SRCCOPY, DeleteObject, GetDC, GetDeviceCaps, ReleaseDC,
         SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
         DIB_RGB_COLORS, LOGPIXELSX,
     };
@@ -1435,6 +1565,21 @@ mod imp {
         }
         let old = SelectObject(mem_dc, dib);
         let dib_buf = std::slice::from_raw_parts_mut(bits as *mut u8, max_w * max_h * 4);
+        // Where the screen behind the bar is read for its frosted background. The bar itself is
+        // left out of screen reads (WDA_EXCLUDEFROMCAPTURE), so it never blurs itself. The
+        // picture stays in this buffer: it's never saved or sent anywhere.
+        let (grab_w, grab_h) = Bar::max_backdrop(dpi, area);
+        let grab_dc = CreateCompatibleDC(screen_dc);
+        let mut gbmi = bmi;
+        gbmi.bmiHeader.biWidth = grab_w as i32;
+        gbmi.bmiHeader.biHeight = -(grab_h as i32);
+        let mut gbits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let grab = CreateDIBSection(grab_dc, &gbmi, DIB_RGB_COLORS, &mut gbits, std::ptr::null_mut(), 0);
+        let grab_old = if grab.is_null() { std::ptr::null_mut() } else { SelectObject(grab_dc, grab) };
+        let grab_buf: &[u8] =
+            if gbits.is_null() { &[] } else { std::slice::from_raw_parts(gbits as *const u8, grab_w * grab_h * 4) };
+        let mut next_grab = Instant::now();
+        let mut grabs_logged = 0;
         let mut frame: Vec<u8> = Vec::new();
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -1538,6 +1683,26 @@ mod imp {
                 g.alive();
             }
 
+            // The frosted background: read what's behind the bar now and then while it's up, and
+            // redraw only if it changed.
+            if bar.shown() && !grab_buf.is_empty() && now >= next_grab {
+                next_grab = now + super::BLUR_EVERY;
+                if let Some((gx, gy, gw, gh)) = bar.backdrop_region() {
+                    let (gw, gh) = ((gw.max(1) as usize).min(grab_w), (gh.max(1) as usize).min(grab_h));
+                    let read_at = Instant::now();
+                    let read = BitBlt(grab_dc, 0, 0, gw as i32, gh as i32, screen_dc, gx, gy, SRCCOPY) != 0;
+                    // For the speed rule: how long reading the screen takes, the first few times.
+                    if grabs_logged < 3 {
+                        grabs_logged += 1;
+                        crate::logs::append("overlay", &format!("read {gw}x{gh} behind the bar in {:.2} ms", read_at.elapsed().as_secs_f64() * 1000.0));
+                    }
+                    if read
+                        && bar.set_backdrop(grab_buf, grab_w * 4, gx, gy, gw, gh)
+                    {
+                        drawn = None;
+                    }
+                }
+            }
             let animating = bar.animating();
             match bar.frame_rect() {
                 Some(rect) => {
@@ -1612,6 +1777,11 @@ mod imp {
         SelectObject(mem_dc, old);
         DeleteObject(dib);
         DeleteDC(mem_dc);
+        if !grab.is_null() {
+            SelectObject(grab_dc, grab_old);
+            DeleteObject(grab);
+        }
+        DeleteDC(grab_dc);
         ReleaseDC(std::ptr::null_mut(), screen_dc);
         if IsWindow(hwnd) != 0 {
             DestroyWindow(hwnd);
@@ -1863,7 +2033,7 @@ mod tests {
         let mut bar = Bar::new(1.0, AREA);
         let notice = Shown {
             id: 1,
-            text: crate::agreement::notice(),
+            text: crate::agreement::question(),
             message: true,
             tone: Tone::Normal,
             links: crate::agreement::LINKS,
@@ -1875,11 +2045,11 @@ mod tests {
         assert!(c.pinned && c.until.is_infinite());
         // At rest it has no deadline to wake for (an infinite one crashed the bar's thread).
         assert_eq!(bar.next_deadline(), None);
-        // The bullets' wrapped rows line up after the bullet, so every row isn't flush left.
-        assert!(c.block.h as f32 >= LINE * 7.0, "the notice keeps its lines and bullets");
-        // Both links are marked: four words, "Terms of Use" and "Privacy Policy", twice each.
+        // A small screen, not a wall of text.
+        assert!(c.block.h as f32 <= LINE * 4.0, "the question should stay short");
+        // Both links are marked: "Terms of Use" and "Privacy Policy".
         let marked = c.block.link.iter().filter(|&&l| l > 0).count();
-        assert_eq!(marked, 2 * (3 + 2), "each link marked where it's named");
+        assert_eq!(marked, 3 + 2, "each link marked where it's named");
         // Still up a minute later, and while you answer.
         run(&mut bar, 60.0, QUIET, false, &notice);
         run(&mut bar, 1.0, TALK, false, &notice);
@@ -1905,6 +2075,53 @@ mod tests {
         run(&mut bar, 2.0, QUIET, false, &done);
         save(&bar, "terms-confirmed");
         assert!(bar.colors[1][1] > bar.colors[1][0] && bar.colors[1][1] > bar.colors[1][2], "the orb turned green");
+    }
+
+    #[test]
+    fn frosted_background_follows_whats_behind() {
+        let mut bar = Bar::new(1.0, AREA);
+        run(&mut bar, 2.0, QUIET, false, &shown(1, "Hi, I'm Pano. I'll help you get things done on your computer, just by asking.", true, Tone::Normal));
+        let (gx, gy, gw, gh) = bar.backdrop_region().unwrap();
+        let (gw, gh) = (gw as usize, gh as usize);
+        // Bright stripes behind the bar, as a busy page might be.
+        let mut pic = vec![0u8; gw * gh * 4];
+        for y in 0..gh {
+            for x in 0..gw {
+                let o = (y * gw + x) * 4;
+                let band = (x / 40) % 3;
+                pic[o..o + 4].copy_from_slice(&[[255, 120, 40, 255], [60, 220, 120, 255], [240, 240, 240, 255]][band]);
+            }
+        }
+        assert!(bar.set_backdrop(&pic, gw * 4, gx, gy, gw, gh), "a first picture redraws");
+        assert!(!bar.set_backdrop(&pic, gw * 4, gx, gy, gw, gh), "the same picture again doesn't");
+        // Cost, for the speed rule: reading in a picture, and drawing the whole bar over it.
+        let t0 = std::time::Instant::now();
+        for _ in 0..20 {
+            bar.set_backdrop(&pic, gw * 4, gx, gy, gw, gh);
+        }
+        let (_, _, fw, fh) = bar.frame_rect().unwrap();
+        let mut buf = vec![0u8; fw as usize * fh as usize * 4];
+        let t1 = std::time::Instant::now();
+        for _ in 0..20 {
+            buf.fill(0);
+            let (fx, fy, _, _) = bar.frame_rect().unwrap();
+            bar.render(&mut buf, fw as usize, fh as usize, fx as f32, fy as f32);
+        }
+        println!(
+            "blur {gw}x{gh}: {:.2} ms; draw {fw}x{fh}: {:.2} ms",
+            (t1 - t0).as_secs_f64() * 50.0,
+            t1.elapsed().as_secs_f64() * 50.0
+        );
+        save(&bar, "frosted");
+        // Smooth, not stripes: neighbouring blurred colours differ only a little.
+        let bd = bar.backdrop.as_ref().unwrap();
+        let (cx, cy) = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
+        let (a, b) = (bd.at(cx, cy), bd.at(cx + 6.0, cy));
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 40.0), "blurred: {a:?} vs {b:?}");
+        // Hidden: the picture is dropped.
+        bar.apply(BarCommand::Clear);
+        run(&mut bar, 4.0, QUIET, false, &shown(2, "", true, Tone::Normal));
+        assert!(bar.backdrop.is_none());
     }
 
     #[test]
