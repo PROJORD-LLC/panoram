@@ -419,7 +419,7 @@ impl Stt {
             }
         };
         let text = self.tokenizer.decode(&tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
-        Ok(text.trim().to_string())
+        Ok(without_repeats(text.trim()))
     }
 
     /// A handle to poke while someone is speaking: keeps the graphics card awake so the
@@ -590,7 +590,7 @@ fn write_wav(path: &Path, pcm: &[f32]) -> Result<()> {
     Ok(())
 }
 
-fn read_wav(path: &Path) -> Result<Vec<f32>> {
+pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
     let b = std::fs::read(path)?;
     let mut at = 12;
     while at + 8 <= b.len() {
@@ -770,6 +770,17 @@ pub fn compare(clips: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_doubled_sentence_counts_once() {
+        let w = super::without_repeats;
+        assert_eq!(w("Skip. Skip."), "Skip.");
+        assert_eq!(w("Done. Done."), "Done.");
+        assert_eq!(w("Jordan. jordan"), "Jordan.");
+        assert_eq!(w("Open Chrome. Then open Spotify."), "Open Chrome. Then open Spotify.");
+        assert_eq!(w("No, no, no."), "No, no, no.");
+        assert_eq!(w("Stop learning from me."), "Stop learning from me.");
+    }
+
     #[test]
     fn numbers_score_the_same_as_words_or_digits() {
         let n = |x: &str| super::norm_words(x).join(" ");
@@ -1044,6 +1055,24 @@ pub fn mel_filters(n_mels: usize, n_fft: usize, sr: usize) -> Vec<f32> {
         }
     }
     w
+}
+
+/// One sentence said once, written once: on a short clip Whisper often doubles it ("Skip. Skip.",
+/// "Jordan. Jordan."), which then reads as something else. A sentence repeated straight after
+/// itself is kept once; different sentences are left alone.
+pub fn without_repeats(text: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    let key = |s: &str| s.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let end = rest.find(['.', '!', '?']).map(|i| i + 1).unwrap_or(rest.len());
+        let (sentence, after) = rest.split_at(end);
+        if out.last().is_none_or(|last| key(last) != key(sentence)) {
+            out.push(sentence.trim());
+        }
+        rest = after.trim_start();
+    }
+    out.join(" ")
 }
 
 /// Whisper invents these from noise; never treat them as speech.
