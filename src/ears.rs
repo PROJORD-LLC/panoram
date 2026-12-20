@@ -22,7 +22,7 @@ const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
 const TALKING_FRAMES: usize = 4;
 /// Above this "no speech" likelihood from Whisper, a transcript is a sound, not words. Real
 /// speech rates about 0.00 to 0.01; taps on the mic rated 0.70 to 0.93 in testing.
-const NO_SPEECH_MAX: f32 = 0.5;
+pub(crate) const NO_SPEECH_MAX: f32 = 0.5;
 /// Up to this, a sound may still be quiet or short words: a real "What was that?" rated 0.62.
 /// Such sounds are passed on only while [`take_doubtful`] is on, marked [`Heard::doubtful`].
 const DOUBTFUL_MAX: f32 = 0.85;

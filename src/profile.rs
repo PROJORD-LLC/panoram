@@ -304,6 +304,8 @@ pub fn check_back(name: &str, heard: &str, turn: usize) -> String {
 pub fn heard_name(text: &str) -> Option<String> {
     const PREFIXES: &[&str] = &[
         "no you can call me", "no call me", "no it's", "no it is", "no my name is", "no it's actually", "actually it's",
+        // "No, it's Jordy" is often heard as "Now it's Jordy".
+        "now it's", "now it is", "now call me",
         "you can call me", "please call me", "just call me", "call me", "my name is", "my name's", "the name is",
         "the name's", "it's", "it is", "i'm", "i am", "i go by", "name's", "just", "no",
     ];
@@ -504,6 +506,8 @@ pub fn ask(text: &str) -> Option<Ask> {
         "call me", "you can call me", "please call me", "from now on call me", "start calling me", "my name is", "my name's",
         "change my name to", "set my name to", "update my name to", "rename me to", "my name is actually", "actually my name is",
         "i'd like you to call me", "i want you to call me", "can you call me", "could you call me", "i'd like to be called",
+        "start calling me", "can you start calling me", "could you start calling me", "please start calling me",
+        "can you please call me", "could you please call me", "could you please start calling me",
         "i want to be called", "i go by",
     ];
     let tidy = |rest: &str| -> Option<String> {
@@ -554,6 +558,8 @@ mod tests {
         assert_eq!(ask("My surname is O'Neil"), Some(Ask::Set("O'Neil".into(), Part::Last)));
         assert_eq!(ask("Change my first name to Sam please"), Some(Ask::Set("Sam".into(), Part::First)));
         assert_eq!(ask("Could you call me Jo from now on?"), Some(Ask::Set("Jo".into(), Part::First)));
+        assert_eq!(ask("Could you start calling me Sam?"), Some(Ask::Set("Sam".into(), Part::First)));
+        assert_eq!(confirm("Now it's Jordy."), Confirm::Instead("Jordy".into()));
         assert_eq!(ask("Call me back later."), None);
         assert_eq!(ask("Call me a taxi"), None);
         assert_eq!(ask("What's my name?"), Some(Ask::What));

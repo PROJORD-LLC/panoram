@@ -61,6 +61,7 @@ mod voice;
 mod whisper;
 mod pronounce;
 mod profile;
+mod voice_check;
 
 use config::{Config, Provider};
 use eframe::egui;
@@ -310,6 +311,13 @@ fn main() -> eframe::Result {
         match router::check(rounds, std::env::args().nth(3).as_deref().unwrap_or("")) {
             Ok(s) => println!("{s}"),
             Err(e) => println!("router check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--voice-check") {
+        match voice_check::run(std::env::args().nth(2).as_deref().unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("voice check failed: {e:#}"),
         }
         return Ok(());
     }
