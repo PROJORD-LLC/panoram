@@ -15,7 +15,8 @@
     "NOTICES": "883e6be199ad4073c2a1f1caafcbd40ed73a2ab19b75fd4b847133aafc6fa48e",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "3",
-    // cargo test hears_the_training -- --nocapture prints it.
-    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e"
+    // cargo test hears_the_training -- --nocapture prints it. Notice v2 (three answers), then v3
+    // (one "I agree"); keep the old ones while older copies may still send them.
+    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e,2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4"
   }
 }

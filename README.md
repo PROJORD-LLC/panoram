@@ -165,7 +165,7 @@ Panoram works your real computer, so:
   Panoram record the window in front and the keys and mouse that go with it, and send the recordings
   to PROJORD to train Panoram. Password fields, password managers, private browser windows and
   programs you block are skipped. See the
-  [Training Program terms](https://www.projord.com/panoram/tester-terms).
+  [Training Terms](https://www.projord.com/panoram/training-terms).
 
 The full details are in the [Privacy Policy](https://www.projord.com/panoram/privacy) and the
 [Terms of Use](https://www.projord.com/panoram/terms).

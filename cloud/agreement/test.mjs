@@ -1,6 +1,8 @@
 // Checks the service's own rules against Panoram's (node test.mjs).
 import assert from "node:assert/strict";
-import { isClearAgreement, isClearJoining, wavSeconds, signedText } from "./src/index.js";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText } from "./src/index.js";
 
 for (const yes of ["I agree.", "Yes, I agree.", "I accept.", "Pano, I agree.", "Um, I agree.", "I AGREE!", "I agree to the terms."])
   assert.ok(isClearAgreement(yes), yes);
@@ -28,4 +30,43 @@ assert.equal(
   signedText({ kind: "training", record_id: "r", install_id: "i", terms_version: 2, notice_version: 1, audio_sha256: "a", confirmed_at_ms: 1 }),
   "panoram-training-v1|r|i|2|1|a|1",
 );
+
+// Joining from notice version 3: one answer, "I agree" or "Yes, I agree" (training_voice.rs AGREE).
+for (const yes of ["I agree.", "Yes, I agree.", "Pano, yes I agree", "Um, I agree!"]) assert.ok(isClearJoiningAnswer(yes), yes);
+for (const no of ["No.", "No thanks.", "I accept.", "I agree to the terms.", "I don't agree.", "Yes.", ""])
+  assert.ok(!isClearJoiningAnswer(no), no);
+const training = (notice_version) => ({ kind: "training", notice_version });
+assert.ok(clearFor(training(3), "I agree.") && clearFor(training(4), "Yes, I agree."));
+assert.ok(!clearFor(training(3), "I'm 18 or older. I live outside them. I agree."));
+// Older copies (versions 1 and 2) still answer three times, and a lone "I agree" isn't enough there.
+assert.ok(clearFor(training(2), "I'm 18 or older. I live outside them. I agree."));
+assert.ok(clearFor(training(1), "I'm 18 or older. I live outside them. I accept."));
+assert.ok(!clearFor(training(2), "I agree."));
+
+// The whole record check, with the vars as deployed.
+const vars = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
+const env = {
+  NOTICES: vars.match(/"NOTICES": "([^"]*)"/)[1],
+  TRAINING_NOTICES: vars.match(/"TRAINING_NOTICES": "([^"]*)"/)[1],
+};
+const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
+// training_voice.rs QUESTION, as every copy sends it.
+const V3 =
+  "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u201cI agree\u201d. Otherwise, just say no.";
+assert.equal(sha(V3), "2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4");
+const rec = (notice_text, notice_version, transcript) => ({
+  kind: "training", record_id: "00000000-0000-4000-8000-000000000001", install_id: "00000000-0000-4000-8000-000000000002",
+  app_version: "0.0.0", os: "windows", arch: "x86_64", language: "en", terms_version: 3, notice_version, said_at_ms: 1,
+  notice_text, notice_sha256: sha(notice_text), audio_wav: "AAAA", audio_sha256: "0".repeat(64), transcript,
+});
+assert.equal(await problem(rec(V3, 3, "I agree."), env), null);
+assert.equal(await problem(rec(V3, 3, "Yes, I agree."), env), null);
+assert.equal(await problem(rec(V3, 3, "No."), env), "the transcript isn't a clear agreement");
+assert.equal(await problem(rec(V3 + " ", 3, "I agree."), env), "not a notice Panoram shows");
+assert.equal(await problem(rec("Some other notice.", 3, "I agree."), env), "not a notice Panoram shows");
+// An older copy's notice (any allowed one) with its three answers still passes.
+const OLD = "An older copy's notice.";
+const oldEnv = { ...env, TRAINING_NOTICES: `${env.TRAINING_NOTICES},${sha(OLD)}` };
+assert.equal(await problem(rec(OLD, 2, "I'm 18 or older. I live outside them. I agree."), oldEnv), null);
+assert.equal(await problem(rec(OLD, 2, "I agree."), oldEnv), "the transcript isn't a clear agreement");
 console.log("ok");

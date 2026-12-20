@@ -8,9 +8,12 @@
 // also hears a clear agreement. It never compares voices: no voiceprints are made.
 //
 // Two kinds of record: Panoram's terms (no "kind"), and joining the Training Program
-// ("kind": "training": three answers in one clip: 18 or older, living outside the EU, EEA, UK and
-// Switzerland, and agreeing to the Training Program Terms). Each kind's receipt is signed under its
-// own label, so one can't pass for the other; the tester service checks the training receipt.
+// ("kind": "training"). From notice version 3 the question says you must be 18 or older and the
+// answer is just "I agree" (Panoram doesn't ask where the computer is set to the EU, EEA, UK or
+// Switzerland). Notice versions 1 and 2 asked for three answers in one clip: 18 or older, living
+// outside those places, and agreeing to the Training Program Terms; older copies still send those.
+// Each kind's receipt is signed under its own label, so one can't pass for the other; the tester
+// service checks the training receipt.
 //
 // What's kept, in the private R2 bucket panoram-agreements:
 //   agreements/<install_id>/<record_id>.json   the record, with when and from where it arrived
@@ -33,7 +36,7 @@
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
-const TESTER_TERMS_URL = "https://www.projord.com/panoram/tester-terms";
+const TESTER_TERMS_URL = "https://www.projord.com/panoram/training-terms";
 const TRAINING = "training";
 const MAX_BODY = 3 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -97,7 +100,8 @@ const COUNTRY = [
 ];
 const TRAINING_AGREE = new Set(["i agree", "yes i agree", "i agree to the terms", "i agree to them", "i accept", "yes i accept"]);
 
-/** All three answers, one after another: 18 or older, outside those places, I agree. */
+/** Notice versions 1 and 2: all three answers, one after another: 18 or older, outside those
+ * places, I agree. */
 export function isClearJoining(heard) {
   const w = normalize(heard)
     .split(" ")
@@ -110,8 +114,17 @@ export function isClearJoining(heard) {
   });
 }
 
+// From this notice version on, one answer: only the words the question asks for (training_voice.rs AGREE).
+const SINGLE_ANSWER_FROM = 3;
+const JOIN_AGREE = new Set(["i agree", "yes i agree"]);
+
+/** Notice version 3 on: "I agree" or "Yes, I agree", nothing else. */
+export const isClearJoiningAnswer = (heard) => JOIN_AGREE.has(normalize(heard));
+
 const isTraining = (rec) => rec.kind === TRAINING;
-const clearFor = (rec, heard) => (isTraining(rec) ? isClearJoining(heard) : isClearAgreement(heard));
+const singleAnswer = (rec) => isTraining(rec) && rec.notice_version >= SINGLE_ANSWER_FROM;
+export const clearFor = (rec, heard) =>
+  !isTraining(rec) ? isClearAgreement(heard) : singleAnswer(rec) ? isClearJoiningAnswer(heard) : isClearJoining(heard);
 
 // --- Checks ------------------------------------------------------------------------------------
 
@@ -205,7 +218,9 @@ async function agree(request, env) {
   }
   if ((await sha256(audio)) !== rec.audio_sha256) return fail(422, "audio doesn't match its fingerprint");
   const secs = wavSeconds(audio);
-  if (secs == null || secs < (isTraining(rec) ? 1.5 : 0.3) || secs > (isTraining(rec) ? 40 : 25))
+  // Three answers take a while to say; one "I agree" doesn't.
+  const longAnswer = isTraining(rec) && !singleAnswer(rec);
+  if (secs == null || secs < (longAnswer ? 1.5 : 0.3) || secs > (isTraining(rec) ? 40 : 25))
     return fail(422, "not a plausible answer");
 
   // Projord's own hearing of the clip, by a different model from Panoram's.
