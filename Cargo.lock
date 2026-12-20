@@ -4275,6 +4275,7 @@ dependencies = [
  "gemm",
  "image",
  "keyring",
+ "objc2 0.6.5",
  "openh264",
  "ort",
  "pollster",

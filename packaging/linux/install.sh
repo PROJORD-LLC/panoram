@@ -7,5 +7,8 @@ install -m 755 Panoram "$HOME/.local/bin/Panoram"
 install -m 644 panoram.png "$HOME/.local/share/icons/hicolor/256x256/apps/panoram.png"
 install -m 644 panoram.svg "$HOME/.local/share/icons/hicolor/scalable/apps/panoram.svg"
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/Panoram|" panoram.desktop > "$HOME/.local/share/applications/panoram.desktop"
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/Panoram %u|" panoram.desktop > "$HOME/.local/share/applications/panoram.desktop"
+# panoram:// links open Panoram.
+update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
+xdg-mime default panoram.desktop x-scheme-handler/panoram 2>/dev/null || true
 echo "Panoram is installed. Open it from your app menu, or run: $HOME/.local/bin/Panoram"

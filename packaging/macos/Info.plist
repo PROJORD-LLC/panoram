@@ -14,6 +14,13 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 PROJORD LLC. MIT License.</string>
   <key>NSMicrophoneUsageDescription</key><string>Panoram listens for your voice commands. Speech is transcribed on this Mac.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.projord.panoram.url</string>
+      <key>CFBundleURLSchemes</key><array><string>panoram</string></array>
+    </dict>
+  </array>
   <key>NSAppleEventsUsageDescription</key><string>Panoram controls apps on your behalf when you ask it to.</string>
 </dict>
 </plist>
