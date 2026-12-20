@@ -21,8 +21,16 @@ const MAX_TOKENS: usize = 128;
 /// redone on the full 30 s window: 71 of 182 test clips, 71 word errors of 990. With 4 s and
 /// 6 s: 6 redone, 38 word errors, and faster (Dec 19, 2026; docs/optimization-plan.md).
 const TAIL_FRAMES: usize = 400;
-/// Shortest encoder input (6 s); shorter windows make the model unreliable.
-const MIN_FRAMES: usize = 600;
+/// Shortest encoder input when the full window is too slow here (10 s). The synthetic voices
+/// above did as well at 6 s, but on the owner's own recordings (Dec 20, 2026; 86 clips, said
+/// once each) 6 s doubled 4 short sentences ("Skip. Skip.") and misheard more: 73 understood;
+/// 10 s: 76 and none doubled; the full 30 s: 78 and none doubled. Shorter windows make the
+/// model unreliable.
+const MIN_FRAMES: usize = 1000;
+/// Whisper was trained on 30-second windows and hears best with one. It's used whenever it's
+/// quick on this computer: a graphics card takes ~20–60 ms more a sentence than the trimmed
+/// window. When transcriptions on it average more than this, the trimmed window is used instead.
+const FULL_WINDOW_MAX_MS: f32 = 150.0;
 /// "Previous text" shown to the decoder before each utterance. It biases recognition towards
 /// computer commands and app names without being transcribed itself.
 const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press Enter. Scroll down. Switch to Spotify. A little more. Close this tab.";
@@ -178,6 +186,11 @@ pub struct Stt {
     pub last_first_scores: Vec<f32>,
     /// Whether the last transcription retried on the full 30-second window.
     pub last_full: bool,
+    /// Whether to use the full window from the start (it's quick enough here), and how long it
+    /// has taken on average (ms; 0 before the first one).
+    use_full: bool,
+    full_ms: f32,
+    full_runs: u32,
     /// The trimmed window's text up to where it started repeating, when it did.
     pub last_cut: Vec<u32>,
 }
@@ -370,6 +383,10 @@ impl Stt {
             last_no_speech: 0.0,
             last_first_scores: vec![],
             last_full: false,
+            // The graphics card tries the full window; the processor starts trimmed.
+            use_full: runner == Runner::Engine,
+            full_ms: 0.0,
+            full_runs: 0,
             last_cut: vec![],
         })
     }
@@ -407,19 +424,52 @@ impl Stt {
         let (tail, min) = (env("PANORAM_SPEECH_TAIL", TAIL_FRAMES), env("PANORAM_SPEECH_MIN", MIN_FRAMES));
         let trimmed = ((speech + tail).div_ceil(2) * 2).clamp(min, m::N_FRAMES).min(frames);
         let force_full = std::env::var_os("PANORAM_FULL_WINDOW").is_some();
+        let force_trim = std::env::var_os("PANORAM_TRIMMED_WINDOW").is_some();
 
         self.last_full = false;
-        let tokens = match (trimmed < full && !force_full).then(|| self.decode(&mel, frames, trimmed, false)) {
-            Some(Ok(Some(t))) => t,
-            Some(Err(e)) => return Err(e),
-            // Repeating itself on the trimmed window (or no trimmed attempt): full window.
-            r => {
-                self.last_full = r.is_some();
+        if (self.use_full || force_full) && !force_trim || trimmed >= full {
+            let started = std::time::Instant::now();
+            let tokens = self.decode(&mel, frames, full, true)?.unwrap_or_default();
+            self.note_full_window(started.elapsed().as_secs_f32() * 1000.0);
+            return self.text(&tokens);
+        }
+        let tokens = match self.decode(&mel, frames, trimmed, false)? {
+            // A sentence said twice on the trimmed window, though it was said once: the short
+            // window's mistake, so it's heard again on the full one.
+            Some(t) if !self.text(&t)?.is_empty() && has_doubled_sentence(&self.text(&t)?) => None,
+            t => t,
+        };
+        let tokens = match tokens {
+            Some(t) => t,
+            // Repeating itself on the trimmed window: full window.
+            None => {
+                self.last_full = true;
                 self.decode(&mel, frames, full, true)?.unwrap_or_default()
             }
         };
-        let text = self.tokenizer.decode(&tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
-        Ok(without_repeats(text.trim()))
+        self.text(&tokens)
+    }
+
+    fn text(&self, tokens: &[u32]) -> Result<String> {
+        let text = self.tokenizer.decode(tokens, true).map_err(|e| anyhow!("decode: {e}"))?;
+        Ok(text.trim().to_string())
+    }
+
+    /// Times the full window here; once it averages too slow, the trimmed window is used.
+    fn note_full_window(&mut self, ms: f32) {
+        if std::env::var_os("PANORAM_SPEECH_PROFILE").is_some() {
+            eprintln!("full window: {ms:.1} ms (average {:.1}, run {})", self.full_ms, self.full_runs + 1);
+        }
+        self.full_runs += 1;
+        self.full_ms = if self.full_runs == 1 { ms } else { self.full_ms * 0.7 + ms * 0.3 };
+        // The first one includes warming up; judge after three.
+        if self.use_full && self.full_runs >= 3 && self.full_ms > FULL_WINDOW_MAX_MS {
+            self.use_full = false;
+            crate::logs::append(
+                "speech",
+                &format!("the full speech window takes {:.0} ms here, so the shorter one is used", self.full_ms),
+            );
+        }
     }
 
     /// A handle to poke while someone is speaking: keeps the graphics card awake so the
@@ -771,14 +821,14 @@ pub fn compare(clips: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_doubled_sentence_counts_once() {
-        let w = super::without_repeats;
-        assert_eq!(w("Skip. Skip."), "Skip.");
-        assert_eq!(w("Done. Done."), "Done.");
-        assert_eq!(w("Jordan. jordan"), "Jordan.");
-        assert_eq!(w("Open Chrome. Then open Spotify."), "Open Chrome. Then open Spotify.");
-        assert_eq!(w("No, no, no."), "No, no, no.");
-        assert_eq!(w("Stop learning from me."), "Stop learning from me.");
+    fn finds_a_doubled_sentence() {
+        let d = super::has_doubled_sentence;
+        assert!(d("Skip. Skip."));
+        assert!(d("Done. Done."));
+        assert!(d("Jordan. jordan"));
+        assert!(!d("Open Chrome. Then open Spotify."));
+        assert!(!d("No, no, no."));
+        assert!(!d("Stop learning from me."));
     }
 
     #[test]
@@ -1057,22 +1107,24 @@ pub fn mel_filters(n_mels: usize, n_fft: usize, sr: usize) -> Vec<f32> {
     w
 }
 
-/// One sentence said once, written once: on a short clip Whisper often doubles it ("Skip. Skip.",
-/// "Jordan. Jordan."), which then reads as something else. A sentence repeated straight after
-/// itself is kept once; different sentences are left alone.
-pub fn without_repeats(text: &str) -> String {
-    let mut out: Vec<&str> = vec![];
+/// Whether a sentence comes twice in a row ("Skip. Skip."): on a short clip, the trimmed window
+/// sometimes makes Whisper write what was said once twice. Short words said twice inside one
+/// sentence ("no, no") don't count.
+pub fn has_doubled_sentence(text: &str) -> bool {
     let key = |s: &str| s.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
+    let mut last: Option<String> = None;
     let mut rest = text.trim();
     while !rest.is_empty() {
         let end = rest.find(['.', '!', '?']).map(|i| i + 1).unwrap_or(rest.len());
         let (sentence, after) = rest.split_at(end);
-        if out.last().is_none_or(|last| key(last) != key(sentence)) {
-            out.push(sentence.trim());
+        let k = key(sentence);
+        if !k.is_empty() && last.as_deref() == Some(k.as_str()) {
+            return true;
         }
+        last = Some(k);
         rest = after.trim_start();
     }
-    out.join(" ")
+    false
 }
 
 /// Whisper invents these from noise; never treat them as speech.
