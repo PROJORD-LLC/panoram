@@ -1,7 +1,14 @@
-//! Answering questions (plan part A1): one call to the fast model, with the service's own web
-//! search when the question needs live facts. SPINE STUB: part A1 fills this in.
+//! Answering questions (plan part A1): one call to the fast model, with no screenshot and no
+//! agent loop. When the question needs live facts (`web`), the request turns on the service's own
+//! search: Claude's web search tool, OpenAI's `web_search`, Gemini's Google Search grounding or
+//! OpenRouter's web plugin. A local model has no search: it answers from what it knows and says so.
+//! The answer is shown in the bar and spoken, so it's short and tidied into plain sentences, and
+//! names its source in words when it came from a search.
 
-use crate::config::RunSettings;
+use crate::config::{Provider, RunSettings};
+use crate::llm;
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
 
 /// A question the router found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +21,649 @@ pub struct Question {
     pub about_pano: bool,
 }
 
+/// Added to a local model's answer when the question needed the web.
+const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
+
 /// The answer to show and say, or an error to show.
-pub fn answer(_s: &RunSettings, _q: &Question) -> anyhow::Result<String> {
-    anyhow::bail!("answering questions isn't built yet")
+pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
+    let model = answer_model(s);
+    let search = q.web && s.provider != Provider::Local;
+    let facts = if q.about_pano { crate::about::facts() } else { String::new() };
+    let system = system_prompt(&today(), q, search, &facts);
+    let req = request(s, &model, &system, &q.text, search);
+    let v = send(s.provider, req)?;
+    let (text, sources) = read(s.provider, &v);
+    let mut a = tidy(&text);
+    if a.is_empty() {
+        bail!("the AI service sent back no answer");
+    }
+    if search {
+        if let Some(name) = unnamed_source(&a, &sources) {
+            a.push_str(&format!(" That's from {name}."));
+        }
+    } else if q.web {
+        a.push(' ');
+        a.push_str(NO_WEB);
+    }
+    Ok(a)
+}
+
+/// The fast model: Auto's quick-command model, or the service's fast one when the user picked an
+/// action model. Locally, whatever model is loaded.
+fn answer_model(s: &RunSettings) -> String {
+    match (&s.fast_model, s.provider) {
+        (_, Provider::Local) => s.agent_model.clone(),
+        (Some(m), _) => m.clone(),
+        (None, p) => p.fast_agent_model().to_string(),
+    }
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%A, %B %-d, %Y").to_string()
+}
+
+fn system_prompt(today: &str, q: &Question, search: bool, facts: &str) -> String {
+    let mut p = format!(
+        "You are Pano, a voice assistant on the user's computer. Answer the question you're given. \
+Your answer is shown in a small bar and read aloud, so write it the way you'd say it to someone: \
+one or two short sentences in plain words, with no lists, headings, markdown, links or web addresses. \
+For news, give two or three headlines, one short line each. Give the answer itself; don't tell the \
+user to look it up. If you don't know, say so in one sentence.\nToday is {today}."
+    );
+    if search {
+        p.push_str(
+            "\nSearch the web for anything recent or likely to have changed. Name where the answer \
+came from in words, such as \"Reuters says\" or \"according to Wikipedia\".",
+        );
+    } else if q.web {
+        p.push_str("\nYou can't search the web right now: answer from what you know.");
+    }
+    if q.about_pano && !facts.trim().is_empty() {
+        p.push_str(
+            "\n\nThe question is about you, Pano, the voice assistant in the Panoram app. Answer \
+from these facts. If they don't cover it, say you're not sure, and that projord.com/panoram has more.\n<facts>\n",
+        );
+        p.push_str(facts.trim());
+        p.push_str("\n</facts>");
+    }
+    p
+}
+
+/// One request, ready to send.
+#[derive(Debug)]
+struct Request {
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+}
+
+fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Request {
+    let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    match s.provider {
+        Provider::Anthropic => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 2048,
+                "system": system,
+                "output_config": { "effort": "low" },
+                "messages": [{ "role": "user", "content": question }],
+            });
+            if search {
+                body["tools"] = json!([{ "type": "web_search_20260318", "name": "web_search", "max_uses": 3 }]);
+            }
+            Request {
+                url: llm::ANTHROPIC_URL.into(),
+                headers: h(&llm::anthropic_headers(&s.api_key, None)),
+                body,
+            }
+        }
+        Provider::OpenAI => {
+            let mut body = json!({
+                "model": model,
+                "instructions": system,
+                "input": question,
+                "reasoning": { "effort": "low" },
+            });
+            if search {
+                body["tools"] = json!([{ "type": "web_search" }]);
+            }
+            let auth = format!("Bearer {}", s.api_key);
+            Request {
+                url: llm::OPENAI_URL.into(),
+                headers: h(&[("authorization", &auth), ("content-type", "application/json")]),
+                body,
+            }
+        }
+        Provider::Gemini => {
+            let mut body = json!({
+                "systemInstruction": { "parts": [{ "text": system }] },
+                "contents": [{ "role": "user", "parts": [{ "text": question }] }],
+                "generationConfig": { "thinkingConfig": { "thinkingLevel": "low" } },
+            });
+            if search {
+                body["tools"] = json!([{ "google_search": {} }]);
+            }
+            Request {
+                url: llm::gemini_url(model),
+                headers: h(&[("x-goog-api-key", &s.api_key), ("content-type", "application/json")]),
+                body,
+            }
+        }
+        Provider::OpenRouter | Provider::Local => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 1024,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": question },
+                ],
+            });
+            llm::local_extras(s, &mut body);
+            if search && s.provider == Provider::OpenRouter {
+                body["plugins"] = json!([{ "id": "web", "max_results": 3 }]);
+            }
+            Request { url: llm::chat_url(&s.base_url), headers: llm::compat_headers(s), body }
+        }
+    }
+}
+
+/// Sends the request. If the service refuses the thinking setting as a bad request (a model that
+/// doesn't take it), sends it again without. Claude's search can pause a long turn
+/// (`pause_turn`): the turn is handed back so it carries on, a few times at most.
+fn send(provider: Provider, mut req: Request) -> Result<Value> {
+    let post = |req: &Request| {
+        let refs: Vec<(&str, &str)> = req.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        llm::post_json(&req.url, &refs, &req.body)
+    };
+    let field = match provider {
+        Provider::Anthropic => "output_config",
+        Provider::OpenAI => "reasoning",
+        Provider::Gemini => "generationConfig",
+        Provider::OpenRouter | Provider::Local => "",
+    };
+    let mut v = match post(&req) {
+        Err(e) if !field.is_empty() && e.to_string().starts_with("HTTP 400") && req.body.get(field).is_some() => {
+            if let Some(o) = req.body.as_object_mut() {
+                o.remove(field);
+            }
+            post(&req)?
+        }
+        r => r?,
+    };
+    if provider == Provider::Anthropic {
+        for _ in 0..3 {
+            if v["stop_reason"] != "pause_turn" {
+                break;
+            }
+            let so_far = v["content"].clone();
+            if let Some(m) = req.body["messages"].as_array_mut() {
+                m.push(json!({ "role": "assistant", "content": so_far }));
+            }
+            v = post(&req)?;
+        }
+    }
+    Ok(v)
+}
+
+/// A page the answer drew on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Source {
+    url: String,
+    title: String,
+}
+
+/// The answer's text and the pages it cited, in each service's format.
+fn read(provider: Provider, v: &Value) -> (String, Vec<Source>) {
+    let mut sources = Vec::new();
+    let mut add = |url: &Value, title: &Value| {
+        let s = Source {
+            url: url.as_str().unwrap_or("").to_string(),
+            title: title.as_str().unwrap_or("").to_string(),
+        };
+        if !(s.url.is_empty() && s.title.is_empty()) && !sources.contains(&s) {
+            sources.push(s);
+        }
+    };
+    let text = match provider {
+        Provider::Anthropic => {
+            for b in v["content"].as_array().into_iter().flatten() {
+                for c in b["citations"].as_array().into_iter().flatten() {
+                    add(&c["url"], &c["title"]);
+                }
+            }
+            llm::anthropic_text(v)
+        }
+        Provider::OpenAI => {
+            for item in v["output"].as_array().into_iter().flatten() {
+                for c in item["content"].as_array().into_iter().flatten() {
+                    for a in c["annotations"].as_array().into_iter().flatten() {
+                        if a["type"] == "url_citation" {
+                            add(&a["url"], &a["title"]);
+                        }
+                    }
+                }
+            }
+            llm::openai_text(v)
+        }
+        Provider::Gemini => {
+            let chunks = &v["candidates"][0]["groundingMetadata"]["groundingChunks"];
+            for c in chunks.as_array().into_iter().flatten() {
+                add(&c["web"]["uri"], &c["web"]["title"]);
+            }
+            llm::gemini_text(v)
+        }
+        Provider::OpenRouter | Provider::Local => {
+            for a in v["choices"][0]["message"]["annotations"].as_array().into_iter().flatten() {
+                add(&a["url_citation"]["url"], &a["url_citation"]["title"]);
+            }
+            llm::chat_text(v)
+        }
+    };
+    (text, sources)
+}
+
+/// A source's name as words: "Reuters", "Wikipedia", "BBC". From the address, or from the title
+/// when the address is a redirect (Gemini's titles are the site's domain).
+fn source_name(s: &Source) -> Option<String> {
+    let host = |u: &str| -> String {
+        let rest = u.split("://").nth(1).unwrap_or(u);
+        rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
+    };
+    let mut h = host(&s.url);
+    if h.is_empty() || h.contains("vertexaisearch") || h.contains("googleapis") {
+        let t = s.title.trim().to_lowercase();
+        if t.contains('.') && !t.contains(' ') {
+            h = host(&t);
+        } else if !t.is_empty() && h.is_empty() {
+            return Some(s.title.trim().to_string());
+        } else {
+            return None;
+        }
+    }
+    let parts: Vec<&str> = h.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    // "bbc.co.uk", "abc.net.au": the name is before the two-part ending.
+    let n = parts.len();
+    let second_level = matches!(parts[n - 2], "co" | "com" | "net" | "org" | "gov" | "ac");
+    let label = if second_level && n >= 3 { parts[n - 3] } else { parts[n - 2] };
+    const KNOWN: &[(&str, &str)] = &[
+        ("wikipedia", "Wikipedia"),
+        ("reuters", "Reuters"),
+        ("apnews", "AP News"),
+        ("bbc", "the BBC"),
+        ("nytimes", "The New York Times"),
+        ("washingtonpost", "The Washington Post"),
+        ("wsj", "The Wall Street Journal"),
+        ("theguardian", "The Guardian"),
+        ("cnn", "CNN"),
+        ("npr", "NPR"),
+        ("nbcnews", "NBC News"),
+        ("cbsnews", "CBS News"),
+        ("abcnews", "ABC News"),
+        ("foxnews", "Fox News"),
+        ("cnbc", "CNBC"),
+        ("bloomberg", "Bloomberg"),
+        ("espn", "ESPN"),
+        ("weather", "The Weather Channel"),
+        ("accuweather", "AccuWeather"),
+        ("britannica", "Britannica"),
+        ("timeanddate", "Time and Date"),
+        ("nasa", "NASA"),
+        ("github", "GitHub"),
+        ("youtube", "YouTube"),
+        ("projord", "Projord"),
+    ];
+    if let Some((_, name)) = KNOWN.iter().find(|(k, _)| *k == label) {
+        return Some(name.to_string());
+    }
+    let mut c = label.chars();
+    let first = c.next()?;
+    Some(first.to_uppercase().chain(c).collect())
+}
+
+/// When the answer came from a search but doesn't name any of its sources, the first source's
+/// name, to add. None when it already names one, or there were none.
+fn unnamed_source(answer: &str, sources: &[Source]) -> Option<String> {
+    let lower = answer.to_lowercase();
+    let names: Vec<String> = sources.iter().filter_map(source_name).collect();
+    let bare = |n: &str| n.trim_start_matches("the ").trim_start_matches("The ").to_lowercase();
+    if names.iter().any(|n| lower.contains(&bare(n))) {
+        return None;
+    }
+    names.into_iter().next()
+}
+
+/// Plain spoken text from a model's reply: no markdown, links, web addresses or citation marks;
+/// list items become lines; at most about 600 characters, cut at a sentence.
+fn tidy(text: &str) -> String {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut l = strip_markup(raw);
+        let t = l.trim_start();
+        // List bullets and numbers at the start of a line.
+        let t = t.trim_start_matches(['-', '*', '•', '#', '>']).trim_start();
+        let t = match t.split_once(". ") {
+            Some((n, rest)) if !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()) => rest,
+            _ => t,
+        };
+        l = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !l.is_empty() {
+            lines.push(l);
+        }
+    }
+    let mut out = lines.join("\n");
+    const MAX: usize = 600;
+    if out.chars().count() > MAX {
+        let cut: String = out.chars().take(MAX).collect();
+        let end = cut.rfind(['.', '!', '?']).map(|i| i + 1).unwrap_or(cut.len());
+        out = cut[..end].trim_end().to_string();
+    }
+    out
+}
+
+/// Removes markdown emphasis and code marks, turns [text](link) into text, and drops web
+/// addresses, citation marks ([1], 【1†source】) and tags such as <cite>.
+fn strip_markup(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '*' | '`' => i += 1,
+            '_' if i + 1 < chars.len() && chars[i + 1] == '_' => i += 2,
+            '[' | '【' => {
+                let close = if c == '[' { ']' } else { '】' };
+                let Some(j) = chars[i + 1..].iter().position(|&x| x == close).map(|p| i + 1 + p) else {
+                    out.push(c);
+                    i += 1;
+                    continue;
+                };
+                let inner: String = chars[i + 1..j].iter().collect();
+                if c == '[' && chars.get(j + 1) == Some(&'(') {
+                    // [text](link): keep the text.
+                    let end = chars[j + 1..].iter().position(|&x| x == ')').map(|p| j + 1 + p).unwrap_or(j);
+                    out.push_str(&inner);
+                    i = end + 1;
+                } else if c == '【' || inner.chars().all(|x| x.is_ascii_digit() || x == ',' || x == ' ') {
+                    i = j + 1;
+                } else {
+                    out.push_str(&inner);
+                    i = j + 1;
+                }
+            }
+            '<' => match chars[i + 1..].iter().position(|&x| x == '>') {
+                Some(p) if p < 40 && chars.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic() || *x == '/') => i += p + 2,
+                _ => {
+                    out.push(c);
+                    i += 1;
+                }
+            },
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    // Bare web addresses, and the "()" or "( )" they leave behind.
+    let words: Vec<&str> = out
+        .split(' ')
+        .filter(|w| {
+            let w = w.trim_start_matches('(');
+            !(w.starts_with("http://") || w.starts_with("https://") || w.starts_with("www."))
+        })
+        .collect();
+    words.join(" ").replace("()", "").replace(" .", ".").replace(" ,", ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(p: Provider) -> RunSettings {
+        RunSettings {
+            provider: p,
+            api_key: "k".into(),
+            base_url: match p {
+                Provider::OpenRouter => "https://openrouter.ai/api/v1".into(),
+                Provider::Local => "http://localhost:11434/v1".into(),
+                _ => String::new(),
+            },
+            agent_model: "strong".into(),
+            fast_model: Some("fast".into()),
+            router_model: "router".into(),
+        }
+    }
+
+    #[test]
+    fn each_service_uses_its_own_search() {
+        let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true);
+        assert_eq!(r.url, llm::ANTHROPIC_URL);
+        assert_eq!(r.body["tools"][0]["type"], "web_search_20260318");
+        assert_eq!(r.body["tools"][0]["name"], "web_search");
+        assert_eq!(r.body["system"], "sys");
+        assert_eq!(r.body["messages"][0]["content"], "q");
+
+        let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true);
+        assert_eq!(r.url, llm::OPENAI_URL);
+        assert_eq!(r.body["tools"][0]["type"], "web_search");
+        assert_eq!(r.body["instructions"], "sys");
+
+        let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true);
+        assert!(r.url.contains("models/fast:generateContent"));
+        assert!(r.body["tools"][0]["google_search"].is_object());
+
+        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true);
+        assert_eq!(r.url, "https://openrouter.ai/api/v1/chat/completions");
+        assert_eq!(r.body["plugins"][0]["id"], "web");
+        assert_eq!(r.body["messages"][0]["role"], "system");
+    }
+
+    #[test]
+    fn no_search_unless_asked() {
+        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
+            let r = request(&settings(p), "m", "sys", "q", false);
+            assert!(r.body.get("tools").is_none() && r.body.get("plugins").is_none(), "{p:?}");
+        }
+        // A local server gets no plugins even if asked, and thinking is off.
+        let r = request(&settings(Provider::Local), "m", "sys", "q", true);
+        assert!(r.body.get("plugins").is_none());
+        assert_eq!(r.body["chat_template_kwargs"]["enable_thinking"], false);
+    }
+
+    #[test]
+    fn picks_the_fast_model() {
+        assert_eq!(answer_model(&settings(Provider::Anthropic)), "fast");
+        let mut s = settings(Provider::OpenAI);
+        s.fast_model = None;
+        assert_eq!(answer_model(&s), Provider::OpenAI.fast_agent_model());
+        assert_eq!(answer_model(&settings(Provider::Local)), "strong");
+    }
+
+    #[test]
+    fn prompt_has_the_facts_and_the_search_line() {
+        let q = Question { text: "what version are you".into(), web: false, about_pano: true };
+        let p = system_prompt("Sunday, December 20, 2026", &q, false, "Version: 0.5.0");
+        assert!(p.contains("Version: 0.5.0") && p.contains("December 20, 2026"));
+        assert!(!p.contains("Search the web"));
+        let q = Question { text: "news".into(), web: true, about_pano: false };
+        assert!(system_prompt("d", &q, true, "").contains("Search the web"));
+        assert!(system_prompt("d", &q, false, "").contains("can't search"));
+        // Empty facts (part B not filled in yet) add nothing.
+        let q = Question { text: "x".into(), web: false, about_pano: true };
+        assert!(!system_prompt("d", &q, false, " ").contains("<facts>"));
+    }
+
+    #[test]
+    fn reads_sources_from_each_service() {
+        let v = json!({"content": [
+            {"type": "server_tool_use"},
+            {"type": "text", "text": "Reuters says it rained.", "citations": [{"url": "https://www.reuters.com/x", "title": "Rain"}]},
+        ]});
+        let (t, s) = read(Provider::Anthropic, &v);
+        assert_eq!(t, "Reuters says it rained.");
+        assert_eq!(source_name(&s[0]).as_deref(), Some("Reuters"));
+
+        let v = json!({"output": [{"type": "message", "content": [{"type": "output_text", "text": "Hi",
+            "annotations": [{"type": "url_citation", "url": "https://en.wikipedia.org/wiki/X", "title": "X"}]}]}]});
+        let (t, s) = read(Provider::OpenAI, &v);
+        assert_eq!(t, "Hi");
+        assert_eq!(source_name(&s[0]).as_deref(), Some("Wikipedia"));
+
+        let v = json!({"candidates": [{"content": {"parts": [{"text": "Hi"}]}, "groundingMetadata": {"groundingChunks": [
+            {"web": {"uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", "title": "bbc.co.uk"}}]}}]});
+        let (_, s) = read(Provider::Gemini, &v);
+        assert_eq!(source_name(&s[0]).as_deref(), Some("the BBC"));
+
+        let v = json!({"choices": [{"message": {"content": "Hi", "annotations": [
+            {"type": "url_citation", "url_citation": {"url": "https://www.espn.com/nba", "title": "NBA"}}]}}]});
+        let (_, s) = read(Provider::OpenRouter, &v);
+        assert_eq!(source_name(&s[0]).as_deref(), Some("ESPN"));
+    }
+
+    #[test]
+    fn names_a_source_only_when_missing() {
+        let s = vec![Source { url: "https://www.reuters.com/a".into(), title: String::new() }];
+        assert_eq!(unnamed_source("Reuters says it's sunny.", &s), None);
+        assert_eq!(unnamed_source("It's sunny.", &s).as_deref(), Some("Reuters"));
+        assert_eq!(unnamed_source("It's sunny.", &[]), None);
+        let bbc = vec![Source { url: "https://www.bbc.com/news".into(), title: String::new() }];
+        assert_eq!(unnamed_source("According to BBC News, it's over.", &bbc), None);
+        let other = vec![Source { url: "https://www.timesofindia.com/x".into(), title: String::new() }];
+        assert_eq!(unnamed_source("Done.", &other).as_deref(), Some("Timesofindia"));
+    }
+
+    #[test]
+    fn tidies_answers_for_speaking() {
+        assert_eq!(tidy("**Canberra** is the capital."), "Canberra is the capital.");
+        assert_eq!(
+            tidy("It's 12 degrees [1][2], says [the BBC](https://bbc.com/weather)."),
+            "It's 12 degrees, says the BBC."
+        );
+        assert_eq!(tidy("See https://example.com for more."), "See for more.");
+        assert_eq!(tidy("- First headline\n- Second headline\n\n"), "First headline\nSecond headline");
+        assert_eq!(tidy("1. One thing\n2. Another"), "One thing\nAnother");
+        assert_eq!(tidy("<cite index=\"1-2\">Twelve</cite> people."), "Twelve people.");
+        assert_eq!(tidy("It was 2.5 million【3†source】."), "It was 2.5 million.");
+        assert_eq!(tidy("3 < 5 and x_y stays"), "3 < 5 and x_y stays");
+        let long = "This is a sentence. ".repeat(60);
+        let t = tidy(&long);
+        assert!(t.len() <= 600 && t.ends_with('.'), "{t}");
+    }
+}
+
+/// The question set (tests/questions.json), the gate for this path: every later change (A2, a new
+/// model, a prompt change) has to match or beat it.
+#[cfg(test)]
+pub(crate) mod question_set {
+    use crate::config::{Config, Provider, RunSettings};
+    use serde_json::Value;
+
+    pub struct Case {
+        pub say: String,
+        pub busy: Option<String>,
+        pub want: String,
+        pub web: bool,
+        pub about_pano: bool,
+        pub answer_has: Vec<String>,
+    }
+
+    pub fn load() -> Vec<Case> {
+        let v: Value = serde_json::from_str(include_str!("../tests/questions.json")).expect("questions.json is JSON");
+        let strings = |x: &Value| x.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
+        v["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .map(|c| Case {
+                say: c["say"].as_str().expect("say").to_string(),
+                busy: c["busy"].as_str().map(String::from),
+                want: c["want"].as_str().expect("want").to_string(),
+                web: c["web"].as_bool().unwrap_or(false),
+                about_pano: c["about_pano"].as_bool().unwrap_or(false),
+                answer_has: strings(&c["answer_has"]),
+            })
+            .collect()
+    }
+
+    /// The services with a saved key (or Local with an address), limited to
+    /// PANORAM_TEST_PROVIDER when it's set ("Anthropic", "OpenAI", "Gemini", "OpenRouter", "Local").
+    pub fn services() -> Vec<RunSettings> {
+        let cfg = Config::load();
+        let only = std::env::var("PANORAM_TEST_PROVIDER").unwrap_or_default();
+        let mut out = Vec::new();
+        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
+            if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(&only) {
+                continue;
+            }
+            let mut c = cfg.clone();
+            c.provider = p;
+            if c.connected() {
+                out.push(c.run_settings());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_set_is_well_formed() {
+        let cases = load();
+        assert!((45..=60).contains(&cases.len()), "{} cases", cases.len());
+        for c in &cases {
+            assert!(matches!(c.want.as_str(), "question" | "command" | "chat" | "ignore"), "{}", c.say);
+            assert!(c.want == "question" || !(c.web || c.about_pano || !c.answer_has.is_empty()), "{}", c.say);
+        }
+        assert!(cases.iter().filter(|c| c.web).count() >= 10);
+        assert!(cases.iter().filter(|c| c.about_pano).count() >= 4);
+    }
+
+    /// Answers every question in the set with each connected service, and prints accuracy (on the
+    /// cases with checked answers) and time to answer. Costs a few cents a run.
+    /// `cargo test --profile quick question_set_answers -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn question_set_answers() {
+        let cases: Vec<Case> = load().into_iter().filter(|c| c.want == "question").collect();
+        let services = services();
+        assert!(!services.is_empty(), "no AI service connected");
+        let mut report = String::new();
+        for s in &services {
+            let (mut right, mut checked, mut errors) = (0, 0, 0);
+            let mut times = Vec::new();
+            for c in &cases {
+                let q = super::Question { text: c.say.clone(), web: c.web, about_pano: c.about_pano };
+                let t = std::time::Instant::now();
+                let r = super::answer(s, &q);
+                let ms = t.elapsed().as_millis();
+                times.push(ms);
+                match r {
+                    Ok(a) => {
+                        let lower = a.to_lowercase();
+                        let ok = c.answer_has.iter().any(|w| lower.contains(&w.to_lowercase()));
+                        if !c.answer_has.is_empty() {
+                            checked += 1;
+                            right += ok as usize;
+                        }
+                        let mark = if c.answer_has.is_empty() { " " } else if ok { "+" } else { "x" };
+                        println!("{:?} {mark} {ms:>6} ms  {} -> {a}", s.provider, c.say);
+                    }
+                    Err(e) => {
+                        errors += 1;
+                        println!("{:?} ! {ms:>6} ms  {} -> error: {e:#}", s.provider, c.say);
+                    }
+                }
+            }
+            times.sort();
+            let med = times.get(times.len() / 2).copied().unwrap_or(0);
+            let p90 = times.get(times.len() * 9 / 10).copied().unwrap_or(0);
+            report.push_str(&format!(
+                "{:?}: right {right}/{checked} checked answers, errors {errors}, median {med} ms, slowest-10% {p90} ms\n",
+                s.provider
+            ));
+            assert_eq!(errors, 0, "{:?} failed to answer some questions", s.provider);
+        }
+        println!("\n{report}");
+    }
 }
