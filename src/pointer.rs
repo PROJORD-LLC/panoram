@@ -49,6 +49,11 @@ impl Pointer {
         Arc::new(Pointer { shared })
     }
 
+    /// No pointer window at all: before the terms are agreed, nothing is clicked.
+    pub fn hidden() -> Arc<Pointer> {
+        Arc::new(Pointer { shared: Arc::new(Shared::default()) })
+    }
+
     /// Glides from `from` to `to` (physical screen pixels) and returns when it arrives, so the
     /// real click can follow right away.
     pub fn glide(&self, from: (i32, i32), to: (i32, i32)) {

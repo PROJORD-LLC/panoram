@@ -8,7 +8,7 @@ use crate::meter::VoiceMeter;
 use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::router::{self, Intent};
-use crate::ui_state::UiHandle;
+use crate::ui_state::{Tone, UiHandle};
 use crate::{ears, telemetry, voice};
 use crossbeam_channel::RecvTimeoutError;
 use std::collections::VecDeque;
@@ -84,6 +84,28 @@ impl Engine {
         engine
     }
 
+    /// Before the terms are agreed: only the bar and the microphone, listening for a clear
+    /// "I agree" (agreement.rs). Nothing else runs: no screen, no AI, no mouse or keyboard. Stops
+    /// itself once Projord confirms.
+    pub fn start_agreement(install_id: String, ui: UiHandle) -> Engine {
+        let voice_meter = VoiceMeter::new();
+        let pointer = Pointer::hidden();
+        let running = Arc::new(AtomicBool::new(true));
+        let overlay = Arc::new(Overlay::show(voice_meter.clone(), ui.captions()));
+        let engine = Engine {
+            _overlay: overlay,
+            pointer,
+            running: running.clone(),
+            current_cancel: Arc::new(Mutex::new(None)),
+            off_reason: Arc::new(Mutex::new(String::new())),
+        };
+        std::thread::Builder::new()
+            .name("agreement".into())
+            .spawn(move || agree_by_voice(&install_id, &ui, &running, voice_meter))
+            .expect("spawn agreement");
+        engine
+    }
+
     /// False once stopped, including by the Escape key or by voice.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
@@ -109,6 +131,106 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Shows and reads the terms notice, waits for a clear "I agree", sends the record to Projord
+/// and keeps trying until Projord confirms. Anything else said only gets the notice again.
+fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>) {
+    use crate::agreement::{self, Outcome};
+    let echo = Arc::new(voice::Echo::default());
+    let speak = voice::spawn(running.clone(), echo.clone());
+    let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
+    ears::spawn(running.clone(), echo.clone(), tx, ui.clone(), voice_meter);
+    let say = |text: &str| {
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, text.replace('\u{2022}', "")));
+    };
+    let show_notice = || {
+        ui.notice(agreement::notice(), Tone::Normal, agreement::LINKS);
+        say(&agreement::notice());
+    };
+    ui.log("Waiting for agreement to the terms, by voice.");
+
+    // An agreement already given, not yet confirmed (offline last time): send it again.
+    let mut pending = agreement::load_pending();
+    if pending.is_none() {
+        show_notice();
+    }
+    let mut attempt = 0u32;
+    let mut next_try = Instant::now();
+    while running.load(Ordering::Relaxed) {
+        if let Some(rec) = pending.clone() {
+            if Instant::now() >= next_try {
+                let _busy = ui.busy();
+                ui.status("Confirming with Projord");
+                let outcome = agreement::submit(&rec);
+                ui.log(format!("Agreement sent to Projord: {outcome:?}"));
+                match outcome {
+                    Outcome::Confirmed(r) => {
+                        agreement::clear_pending();
+                        agreement::deliver(r);
+                        let line = agreement::confirmed_line();
+                        ui.success(line.clone());
+                        say(&line);
+                        // Leave the green line up for its reading time, then hand over.
+                        std::thread::sleep(Duration::from_secs(6));
+                        running.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                    Outcome::Offline | Outcome::ProjordDown => {
+                        if attempt == 0 {
+                            ui.notice(agreement::waiting_line(&outcome), Tone::Warning, &[]);
+                            say(agreement::waiting_line(&outcome));
+                        }
+                        next_try = Instant::now() + agreement::retry_delay(attempt);
+                        attempt += 1;
+                    }
+                    Outcome::Rejected | Outcome::Outdated => {
+                        agreement::clear_pending();
+                        pending = None;
+                        attempt = 0;
+                        let links = if outcome == Outcome::Rejected { agreement::LINKS } else { &[] };
+                        ui.notice(agreement::waiting_line(&outcome), Tone::Warning, links);
+                        say(agreement::waiting_line(&outcome));
+                    }
+                }
+            }
+        }
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        // Said over Pano's own voice: it may be Pano saying "I agree" in the notice. Never counts.
+        if heard.over_pano {
+            ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            ui.status("Off");
+            break;
+        }
+        if pending.is_some() {
+            // Already agreed; waiting for Projord. Nothing else to do.
+            continue;
+        }
+        ui.user(heard.text.clone());
+        if agreement::is_clear_agreement(&heard.text) {
+            let rec = agreement::Record::new(install_id, &heard.text, &heard.audio);
+            if let Err(e) = agreement::save_pending(&rec) {
+                ui.error(format!("Couldn't keep the agreement on this computer: {e:#}"));
+            }
+            ui.log(format!("Heard a clear agreement: \"{}\"", heard.text));
+            pending = Some(rec);
+            attempt = 0;
+            next_try = Instant::now();
+        } else if agreement::wants_notice_again(&heard.text) {
+            show_notice();
+        } else {
+            ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
+            say(agreement::UNCLEAR);
+        }
     }
 }
 
@@ -142,7 +264,7 @@ fn controller(
     let echo = Arc::new(voice::Echo::default());
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
-    let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<String>();
+    let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
@@ -155,7 +277,7 @@ fn controller(
 
     while running.load(Ordering::Relaxed) {
         let raw = match utt_rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(t) => t,
+            Ok(h) => h.text,
             Err(RecvTimeoutError::Timeout) => {
                 if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
                     current = None;

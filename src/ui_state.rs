@@ -74,6 +74,20 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// Something lasting was confirmed: green for its reading time. Used rarely, for the moments
+    /// listed in the plan (part J), not for every finished command.
+    pub fn success(&self, text: impl Into<String>) {
+        self.captions.put(text.into(), true, Tone::Success);
+        self.ctx.request_repaint();
+    }
+
+    /// A notice that waits for an answer (the terms): stays up until replaced, with `links` the
+    /// only clickable words. Lines starting "• " are bullet points.
+    pub fn notice(&self, text: impl Into<String>, tone: Tone, links: Links) {
+        self.captions.put_full(text.into(), true, tone, links, true);
+        self.ctx.request_repaint();
+    }
+
     /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
@@ -185,7 +199,14 @@ pub enum Tone {
     Warning,
     /// Red: Pano is about to do something destructive and is asking first.
     Confirm,
+    /// Green, for a moment: something lasting was confirmed (the terms agreed and confirmed by
+    /// Projord, an AI service connected, an update installed). Not for ordinary finished commands.
+    Success,
 }
+
+/// A link the bar may show, as (the words that are the link, the address). Only these two: the
+/// bar's only clickable words are the legal pages (voice only otherwise).
+pub type Links = &'static [(&'static str, &'static str)];
 
 /// The newest caption.
 #[derive(Clone, Default, Debug)]
@@ -197,6 +218,11 @@ pub struct Shown {
     /// A message to read (a reply, a question) rather than a status line.
     pub message: bool,
     pub tone: Tone,
+    /// Words that open a page when clicked. Compiled in only (`'static`), never from what the AI
+    /// or a web page says.
+    pub links: Links,
+    /// Stays up until replaced, however long it takes to answer (the terms notice).
+    pub pinned: bool,
 }
 
 /// Moves for the island bar, asked for by voice (router.rs `bar_command`).
@@ -288,11 +314,17 @@ impl Captions {
     }
 
     fn put(&self, text: String, message: bool, tone: Tone) {
+        self.put_full(text, message, tone, &[], false);
+    }
+
+    fn put_full(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool) {
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
             l.text = text;
             l.message = message;
             l.tone = tone;
+            l.links = links;
+            l.pinned = pinned;
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());

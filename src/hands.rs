@@ -578,6 +578,8 @@ impl Hands {
     /// Execute a mouse/keyboard action. `scale` maps model-space to physical pixels
     /// (physical = model / scale). Screenshot/zoom/wait actions are handled by the agent.
     pub fn perform(&mut self, action: &Action, scale: f64) -> Result<()> {
+        // Safeguard: no mouse or keyboard before the terms are agreed (agreement.rs).
+        crate::agreement::require()?;
         // Escape turns Panoram off when you press it, but not when Panoram presses it itself.
         let own_escape = matches!(action,
             Action::Key { combo, .. } | Action::HoldKey { combo, .. } if combo.contains(&Key::Escape));

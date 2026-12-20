@@ -4282,6 +4282,7 @@ dependencies = [
  "raw-window-handle",
  "rayon",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

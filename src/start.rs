@@ -4,7 +4,7 @@
 //! was picked.
 
 use crate::config::{self, Config};
-use crate::{account, button, link, link_to, telemetry, theme, Kind, BUTTON_H};
+use crate::{account, button, link, link_to, theme, Kind, BUTTON_H};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
 
@@ -91,22 +91,17 @@ fn heading(ui: &mut egui::Ui, text: &str, pal: &theme::Palette) {
 }
 
 /// Asked once, and again whenever TERMS_VERSION is bumped. Shown before anything else.
-pub fn terms(ui: &mut egui::Ui, cfg: &mut Config, pal: &theme::Palette) {
+pub fn terms(ui: &mut egui::Ui, _cfg: &mut Config, pal: &theme::Palette) {
+    // Agreed to by voice only, in the bar (agreement.rs): no button.
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let words = |s: &str| egui::RichText::new(s).color(pal.muted);
-        ui.label(words("To use Panoram, accept the "));
+        ui.label(words("Pano is asking in the bar at the top of your screen. Read the "));
         link_to(ui, "Terms of Use", config::TERMS_URL);
         ui.label(words(" and "));
         link_to(ui, "Privacy Policy", config::PRIVACY_URL);
-        ui.label(words("."));
+        ui.label(words(", then say \u{201c}I agree\u{201d} to accept."));
     });
-    ui.add_space(6.0);
-    if button(ui, "I accept", Kind::Primary, pal).clicked() {
-        cfg.accepted_terms = config::TERMS_VERSION;
-        telemetry::set_accepted(true);
-        cfg.save();
-    }
 }
 
 /// The first screen.
