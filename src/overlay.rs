@@ -649,7 +649,9 @@ impl Bar {
         } else {
             match self.content.take() {
                 Some(c) if c.kind == Kind::Message => {
-                    if c.until > t {
+                    // Only a question waiting for an answer comes back if the status clears. An old
+                    // answer never does: new work has started, so it's out of date.
+                    if c.tone == Tone::Confirm && c.until > t {
                         self.held = Some(c);
                     }
                     self.steps.clear();
@@ -687,6 +689,16 @@ impl Bar {
         let t = self.t;
         let dpi = self.dpi;
         self.busy = busy;
+        // Speaking again takes the last answer down, so the bar shows it's listening rather than
+        // looking stuck on the old reply. A question waiting for an answer stays up.
+        if voice.active && !self.voice_on {
+            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm) {
+                self.content = None;
+            }
+            if self.held.as_ref().is_some_and(|h| h.tone != Tone::Confirm) {
+                self.held = None;
+            }
+        }
         self.voice_on = voice.active;
         if voice.active {
             self.voice_until = t + 0.35;
@@ -1635,9 +1647,9 @@ mod tests {
     }
 
     #[test]
-    fn a_status_line_doesnt_lose_the_reply() {
+    fn a_status_line_doesnt_lose_a_question() {
         let mut bar = Bar::new(1.0, AREA);
-        run(&mut bar, 1.0, QUIET, false, &shown(1, "Chrome is open. Which profile should I use?", true, Tone::Normal));
+        run(&mut bar, 1.0, QUIET, false, &shown(1, "Chrome is open. Which profile should I use?", true, Tone::Confirm));
         // Someone speaks: "Thinking…", then it wasn't for Panoram and the status clears.
         run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
         assert_eq!(bar.content.as_ref().unwrap().kind, Kind::Steps);
@@ -1647,6 +1659,23 @@ mod tests {
         bar.apply(BarCommand::Clear);
         run(&mut bar, 3.0, QUIET, false, &shown(4, "", true, Tone::Normal));
         assert!(!bar.shown(), "cleared and closed");
+    }
+
+    #[test]
+    fn a_new_question_takes_the_old_answer_down() {
+        let mut bar = Bar::new(1.0, AREA);
+        run(&mut bar, 1.0, QUIET, false, &shown(1, "Hugging Face is a privately held company.", true, Tone::Normal));
+        assert_eq!(bar.content.as_ref().map(|c| c.kind), Some(Kind::Message));
+        // Asking again: the old answer goes, and the bar says it's listening.
+        run(&mut bar, 0.5, TALK, false, &shown(1, "Hugging Face is a privately held company.", true, Tone::Normal));
+        assert!(bar.content.is_none(), "the old answer stayed up while listening");
+        run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
+        run(&mut bar, 0.5, QUIET, true, &shown(3, "", false, Tone::Normal));
+        assert!(bar.content.as_ref().map_or(true, |c| c.kind != Kind::Message), "the old answer came back");
+        // A question waiting for an answer stays up while you answer it.
+        run(&mut bar, 1.0, QUIET, false, &shown(4, "Delete it?", true, Tone::Confirm));
+        run(&mut bar, 0.5, TALK, false, &shown(4, "Delete it?", true, Tone::Confirm));
+        assert_eq!(bar.content.as_ref().map(|c| c.kind), Some(Kind::Message), "the question went while answering");
     }
 
     #[test]
