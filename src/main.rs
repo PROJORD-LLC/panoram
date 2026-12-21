@@ -94,6 +94,7 @@ mod voiceprint;
 mod fetch;
 mod bundle;
 mod free_model;
+mod free_split;
 
 use config::{Config, Provider};
 use eframe::egui;

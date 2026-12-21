@@ -178,21 +178,32 @@ pub fn facts() -> String {
         } else {
             format!("AI service: {}. ", cfg.provider.label())
         };
-        match &s.fast_model {
-            Some(fast) => ai.push_str(&format!(
+        let task_key = cfg.task_key();
+        match (&s.fast_model, &task_key) {
+            (_, Some(k)) => ai.push_str(&format!(
+                "Models: {} to understand what was said and answer questions, {} for tasks.",
+                model(&s.router_model),
+                model(&k.agent_model)
+            )),
+            (Some(fast), _) => ai.push_str(&format!(
                 "Models: {} for quick commands, {} for longer tasks, {} to understand what was said.",
                 model(fast),
                 model(&s.agent_model),
                 model(&s.router_model)
             )),
-            None => ai.push_str(&format!(
+            (None, _) => ai.push_str(&format!(
                 "Models: {} for commands, {} to understand what was said.",
                 model(&s.agent_model),
                 model(&s.router_model)
             )),
         }
         let behind = !s.projord && crate::account::is_signed_in();
-        if cfg.provider == Provider::Local && !behind {
+        let key = task_key.map(|k| k.provider);
+        if cfg.free_model_chosen() {
+            ai.push(' ');
+            ai.push_str(&free_split_fact(key, behind));
+        }
+        if cfg.provider == Provider::Local && !behind && key.is_none() {
             ai.push_str(" Everything sent to the AI stays on this computer.");
         }
         if behind {
@@ -236,6 +247,21 @@ pub fn facts() -> String {
         crate::tester::TERMS_URL
     ));
     out
+}
+
+/// Which model does what with the free model chosen (free_split.rs): `key` is the service of the
+/// person's own AI key, if they saved one.
+fn free_split_fact(key: Option<Provider>, signed_in: bool) -> String {
+    let free = "The free model on this computer understands what was said, answers questions, and does one-step commands such as opening an app, scrolling, pressing keys or pausing a video; from a connected service it only reads, once a request.";
+    let rest = match (key, signed_in) {
+        (Some(p), _) => format!(
+            "Every task on the computer, one-step commands included, goes to {} with the user's own key, so screenshots for tasks go there; questions stay on the free model.",
+            p.label()
+        ),
+        (None, true) => "Longer tasks on the computer, and changes in a connected service, go to Projord's AI through the user's Projord account, counted against its daily usage; so does a one-step command the free model doesn't finish.".to_string(),
+        (None, false) => "Longer tasks on the computer, and changes in a connected service, need the user's own AI key or a Projord account: Pano says so instead of trying them on the free model.".to_string(),
+    };
+    format!("{free} {rest}")
 }
 
 /// Whether one of the phrases engine.rs checks before the router takes this, with `models` as
@@ -416,6 +442,22 @@ fn recording_answer() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which model does what, with the free model chosen, for each way it can be set up.
+    #[test]
+    fn free_model_facts() {
+        let key = free_split_fact(Some(Provider::Anthropic), true);
+        assert!(key.contains("Anthropic (Claude) with the user's own key") && key.contains("questions stay on the free model"), "{key}");
+        let projord = free_split_fact(None, true);
+        assert!(projord.contains("Projord's AI") && projord.contains("daily usage"), "{projord}");
+        let alone = free_split_fact(None, false);
+        assert!(alone.contains("instead of trying them"), "{alone}");
+        for f in [key, projord, alone] {
+            assert!(f.starts_with("The free model on this computer understands"), "{f}");
+        }
+        // Pano's line for it says what's possible, never words to say.
+        assert!(!crate::free_split::NOT_ON_FREE.contains(['"', '\u{201c}']));
+    }
 
     #[test]
     fn answers_clear_questions() {
