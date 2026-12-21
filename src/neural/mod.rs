@@ -65,7 +65,7 @@ impl Engine {
     /// One run, on the graphics card if there's one: each output's numbers by name.
     pub fn run_once(&mut self, inputs: &[(&str, &[f32])]) -> Result<HashMap<String, Vec<f32>>> {
         let out = match &mut self.gpu {
-            Some(g) => g.run(inputs)?,
+            Some(g) => g.run_pictures(&[], inputs)?,
             None => cpu::run(&self.graph, inputs)?,
         };
         Ok(out.into_iter().collect())
