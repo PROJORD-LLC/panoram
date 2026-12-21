@@ -45,6 +45,7 @@ mod hands;
 mod hotkey;
 mod icons;
 mod ingame;
+mod intonation;
 mod knowledge;
 mod link;
 mod llm;
