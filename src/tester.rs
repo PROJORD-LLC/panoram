@@ -258,8 +258,8 @@ pub fn terms_current() -> bool {
 /// A member agrees to the current Training Terms (they changed since joining). The service is
 /// told first: until it knows, the member's recordings aren't trained on, and from version 4 they
 /// are deleted if the member doesn't agree in time (cloud/tester). `agreement` is Projord's
-/// receipt when the member agreed by voice.
-pub fn renew(agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
+/// receipt for the member's spoken agreement, which the service requires.
+pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
     if token.is_empty() {
         bail!("you're not in the Training Program");
@@ -403,10 +403,9 @@ fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::Result<serd
     }
 }
 
-/// Joins as a tester. `adult` and `region_ok` are what the tester ticked or said; the service
-/// also checks where the connection comes from. `agreement` is Projord's receipt for joining by
-/// voice (training_voice.rs), which the service checks.
-pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
+/// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs): the
+/// service requires it, uses each receipt once, and checks where the connection comes from.
+pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     if !cfg!(windows) {
         bail!("Tester recording works on Windows only for now.");
     }
@@ -415,8 +414,6 @@ pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::R
     let res = agent(30)
         .post(url)
         .send_json(serde_json::json!({
-            "adult": adult,
-            "region_ok": region_ok,
             "terms": TERMS_VERSION,
             "app_version": env!("CARGO_PKG_VERSION"),
             "agreement": agreement,
@@ -695,17 +692,14 @@ pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
 }
 
 /// Checks the whole upload path with a made-up clip (plain colored frames, nothing from the
-/// screen): joins without saving, uploads, then leaves, which deletes it again.
-/// `Panoram --tester-upload-check`.
+/// screen), using this copy's membership (joining needs a spoken agreement): uploads it, then
+/// deletes that one recording again. `Panoram --tester-upload-check`.
 #[cfg(windows)]
 pub fn upload_check() -> Result<String> {
-    let url = format!("{SERVICE}/v1/join");
-    crate::gate::check(&url)?;
-    let res = agent(30)
-        .post(url)
-        .send_json(serde_json::json!({ "adult": true, "region_ok": true, "terms": TERMS_VERSION, "app_version": "upload-check" }))?;
-    let body = answer(res).map_err(|(s, m)| anyhow!("join: {s} {m}"))?;
-    let token = body["token"].as_str().unwrap_or_default().to_string();
+    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    if token.is_empty() {
+        bail!("join the Training Program first (by voice): the check uploads as this copy's membership");
+    }
     let id = "20000101-000000-upload-check".to_string();
     let dir = folder().join(&id);
     let mut clip = crate::recorder::Clip::create(&dir, WIDTH, HEIGHT, BITRATE)?;
@@ -720,10 +714,12 @@ pub fn upload_check() -> Result<String> {
     let p = scan().into_iter().find(|p| p.id == id).ok_or_else(|| anyhow!("clip not found"))?;
     let up = upload(&p, &token);
     let _ = std::fs::remove_dir_all(&dir);
-    let gone = agent(60).delete(format!("{SERVICE}/v1/me")).header("Authorization", format!("Bearer {token}")).call()?;
-    let left = answer(gone).map_err(|(s, m)| anyhow!("leave: {s} {m}"))?;
+    let url = format!("{SERVICE}/v1/recording/{id}");
+    crate::gate::check(&url)?;
+    let gone = agent(60).delete(url).header("Authorization", format!("Bearer {token}")).call()?;
+    let deleted = answer(gone).map_err(|(s, m)| anyhow!("delete: {s} {m}"))?;
     let kept = up.map_err(|(s, m)| anyhow!("upload: {s} {m}"))?;
-    Ok(format!("uploaded {} bytes in 3 files (not kept: {kept:?}), then left: {left}", p.bytes))
+    Ok(format!("uploaded {} bytes in 3 files (not kept: {kept:?}), then deleted it: {deleted}", p.bytes))
 }
 
 /// A folder- and URL-safe name: ASCII letters, digits and dashes.

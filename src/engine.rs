@@ -757,9 +757,9 @@ fn offer_training(
         ui.log(format!("Training answer sent to Projord: {outcome:?}"));
         let line = match outcome {
             Outcome::Confirmed(receipt) => match if renewing {
-                crate::tester::renew(Some(&receipt))
+                crate::tester::renew(&receipt)
             } else {
-                crate::tester::join(true, true, Some(&receipt))
+                crate::tester::join(&receipt)
             } {
                 Ok(()) => {
                     answered();
