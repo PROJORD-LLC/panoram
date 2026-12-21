@@ -158,7 +158,7 @@ pub fn meant(heard: &str) -> Option<&'static str> {
 pub const ABOUT_KEYS: &str = "A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.";
 
 /// "What's Ollama?", "is the free one any good?".
-pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
+pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so what it works on stays there. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
 
 /// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
 pub fn wants_other(heard: &str) -> bool {

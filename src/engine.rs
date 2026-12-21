@@ -2383,6 +2383,31 @@ fn controller(
                 }
             }
             Intent::Command(mut request, quick) => {
+                // With the free model chosen, only questions and one-step commands stay on it;
+                // the rest goes to a stronger model, or Pano says it can't yet (free_split.rs).
+                let cfg = crate::config::Config::load();
+                let free = cfg.free_model_chosen() && settings.provider == crate::config::Provider::Local && !settings.projord;
+                let key = cfg.task_key().filter(|_| free);
+                let doer = crate::free_split::decide(free, key.is_some(), crate::account::is_signed_in(), crate::free_split::simple(&request));
+                let task_settings = match doer {
+                    crate::free_split::Doer::Here => settings.clone(),
+                    crate::free_split::Doer::OwnKey => key.unwrap_or_else(|| settings.clone()),
+                    crate::free_split::Doer::Projord => crate::projord::fallback_settings(&settings),
+                    crate::free_split::Doer::NotOnFree => {
+                        telemetry::utterance(&raw, "free_limit", Some(&request));
+                        fragments.clear();
+                        settle(&ui, &current);
+                        let line = crate::free_split::NOT_ON_FREE.to_string();
+                        ui.log(format!("Not on the free model: {request}"));
+                        ui.message(line.clone());
+                        push_transcript(&mut transcript, format!("(Pano replied) {line}"));
+                        let _ = speak.send(line);
+                        continue;
+                    }
+                };
+                if doer != crate::free_split::Doer::Here {
+                    ui.trace(format!("free model: this goes to {}", if doer == crate::free_split::Doer::OwnKey { "the AI key" } else { "Projord's AI" }));
+                }
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
                 telemetry::utterance(&raw, route, Some(&request));
@@ -2415,7 +2440,8 @@ fn controller(
                 // Your own key press or click stops it (you're taking over).
                 crate::takeover::task_started(&cancel);
                 let ctx = AgentCtx {
-                    settings: settings.clone(),
+                    free_limits: free && doer == crate::free_split::Doer::Here,
+                    settings: task_settings,
                     eyes: eyes.clone(),
                     cancel: cancel.clone(),
                     ui: ui.clone(),

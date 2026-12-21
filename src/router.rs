@@ -268,14 +268,19 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
     }
     let cfg = Config::load();
     let mut out = String::new();
-    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini] {
+    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Local] {
         let mut c = cfg.clone();
         c.provider = p;
         let s = c.run_settings();
         if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(only) {
             continue;
         }
-        if s.api_key.is_empty() {
+        // The model on this computer (free_split.rs measures the free model as the router) only
+        // when asked for by name.
+        if p == Provider::Local && (only.is_empty() || s.base_url.is_empty()) {
+            continue;
+        }
+        if s.api_key.is_empty() && p != Provider::Local {
             out.push_str(&format!("{p:?}: no key saved, skipped\n\n"));
             continue;
         }
@@ -293,6 +298,10 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                 // Alternate which goes first, so neither always gets a warm connection.
                 let order = if (round + k) % 2 == 0 { [0, 1] } else { [1, 0] };
                 for m in order {
+                    // Thinking is always off on this computer (llm.rs `local_extras`): one ask.
+                    if p == Provider::Local && m == 1 {
+                        continue;
+                    }
                     if m == 1 {
                         std::env::set_var("PANORAM_ROUTER_THINK", "1");
                     } else {
@@ -310,6 +319,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                         Ok((text, usage)) => {
                             let l = label(&parse(&text, utt));
                             got[m] = l;
+                            if !right(l, want) {
+                                diffs.push_str(&format!("  wrong: \"{utt}\" want {want}, got {l}\n"));
+                            }
                             let st = &mut stats[m];
                             st.0 += right(l, want) as usize;
                             st.1.push(ms);
@@ -327,6 +339,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                     }
                 }
                 std::env::remove_var("PANORAM_ROUTER_THINK");
+                if p == Provider::Local {
+                    got[1] = got[0];
+                }
                 total += 1;
                 if got[0] == got[1] {
                     same += 1;
@@ -851,6 +866,21 @@ mod turn_off_tests {
         for t in ["Turn off dark mode", "Disable the VPN", "Shut down the computer", "Turn off the lights in the game", "Stop"] {
             assert!(!is_turn_off(t), "{t}");
         }
+    }
+}
+
+#[cfg(test)]
+mod local_router_tests {
+    /// The router's check sentences on the model on this computer (the free model), with its
+    /// server running at the configured address.
+    /// `cargo test --profile quick router_on_free_model -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn router_on_free_model() {
+        // Measuring only: the owner agreed on this computer (config.json); the check never acts.
+        crate::agreement::set_accepted(true);
+        let rounds = std::env::var("PANORAM_ROUTER_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
+        println!("{}", super::check(rounds, "local").unwrap());
     }
 }
 
