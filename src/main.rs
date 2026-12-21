@@ -651,11 +651,11 @@ impl App {
             // Nothing until woken.
         } else if cfg.intro_played {
             chime::play(chime::Sound::Start);
-            overlay::intro(0.0);
+            overlay::intro(0.0, false);
             greet::set_on_open();
         } else {
             let length = chime::play(chime::Sound::Intro);
-            overlay::intro(length.as_secs_f32());
+            overlay::intro(length.as_secs_f32(), true);
             cfg.intro_played = true;
             cfg.save();
         }
