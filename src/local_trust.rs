@@ -262,11 +262,25 @@ fn forget_checked(url: &str) {
 
 /// Ok to send a request to `url`: it isn't on this computer, Panoram started it, or the person
 /// said yes to the program listening there. Checked again every 30 seconds.
+/// Servers named for this run only by whoever started it (`--task-check projord` with
+/// PANORAM_TASK_URL: the switching rule's own model server on Modal). Never saved.
+static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Trusts the server at `url` for this run: the command that started Panoram named it.
+pub fn named_for_run(url: &str) {
+    if let Ok(mut n) = NAMED.lock() {
+        n.push(base_of(url).to_string());
+    }
+}
+
 pub fn require(url: &str) -> Result<()> {
     if !crate::llm::is_local(url) {
         return Ok(());
     }
     let base = base_of(url).to_string();
+    if NAMED.lock().is_ok_and(|n| n.contains(&base)) {
+        return Ok(());
+    }
     if CHECKED.lock().is_ok_and(|c| c.iter().any(|(u, t)| *u == base && t.elapsed() < RECHECK)) {
         return Ok(());
     }
