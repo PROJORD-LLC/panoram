@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText, placeOf } from "./src/index.js";
-import worker, { fromB64, toB64, sealedText, sealHolds, recording, clockProblem, readCapped, audioAad, SKEW_MS } from "./src/index.js";
-import { open } from "../shared/lock.js";
+import worker, { fromB64, toB64, sealedText, sealHolds, recording, clockProblem, readCapped, SKEW_MS } from "./src/index.js";
 
 assert.deepEqual(placeOf({ cf: { country: "US", regionCode: "IL", region: "Illinois" } }), { country: "US", region: "IL" });
 assert.deepEqual(placeOf({}), { country: "", region: "" });
@@ -126,12 +125,12 @@ console.log("ok");
 {
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
-  const KEYS = JSON.stringify({ "test-1": testKey.private_jwk });
+  const lockEnv = { [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private };
 
-  // A recording locked by Panoram (src/lock.rs) opens here, and only unchanged, with its key and context.
+  // A recording sealed by Panoram (src/lock.rs) opens here only unchanged, under its key id.
   const L = fixture("locked-audio.json");
-  const aad = audioAad(L.kid, L.audio_sha256);
-  const plain = await open(L.audio_locked, L.kid, aad, KEYS, 2e6);
+  const as = (patch) => ({ audio_locked: L.audio_locked, audio_key_id: L.kid, ...patch });
+  const plain = await recording(as({}), lockEnv);
   assert.ok(plain, "the locked recording should open");
   assert.equal(toB64(plain), L.wav_b64);
   assert.equal(createHash("sha256").update(plain).digest("hex"), L.audio_sha256);
@@ -140,17 +139,13 @@ console.log("ok");
     b[at] ^= 1;
     return toB64(b);
   };
-  assert.equal(await open(flip(L.audio_locked, 50), L.kid, aad, KEYS, 2e6), null, "changed ciphertext");
-  assert.equal(await open(flip(L.audio_locked, 3), L.kid, aad, KEYS, 2e6), null, "changed one-time key");
-  assert.equal(await open(L.audio_locked, "dev-1", aad, KEYS, 2e6), null, "unknown key id");
-  assert.equal(await open(L.audio_locked, "test-1", audioAad("dev-1", L.audio_sha256), KEYS, 2e6), null, "another key id's context");
-  assert.equal(await open(L.audio_locked, L.kid, audioAad(L.kid, "0".repeat(64)), KEYS, 2e6), null, "another fingerprint");
-  assert.equal(await open(L.audio_locked, "__proto__", aad, KEYS, 2e6), null);
-  assert.equal(await open(L.audio_locked, L.kid, aad, KEYS, 1000), null, "over the size cap");
-  assert.equal(await open("not base64!", L.kid, aad, KEYS, 2e6), null);
-  assert.equal(await open(L.audio_locked, L.kid, aad, "not json", 2e6), null);
-  const other = crypto.subtle && (await import("node:crypto")).generateKeyPairSync("x25519").privateKey.export({ format: "jwk" });
-  assert.equal(await open(L.audio_locked, L.kid, aad, JSON.stringify({ "test-1": other }), 2e6), null, "another private key");
+  assert.equal(await recording(as({ audio_locked: flip(L.audio_locked, 120) }), lockEnv), null, "changed ciphertext");
+  assert.equal(await recording(as({ audio_locked: flip(L.audio_locked, 10) }), lockEnv), null, "changed one-time key");
+  assert.equal(await recording(as({ audio_key_id: "p1" }), lockEnv), null, "another key id than the file's");
+  assert.equal(await recording(as({}), {}), null, "no private key");
+  assert.equal(await recording(as({ audio_locked: "not base64!" }), lockEnv), null);
+  assert.equal(await recording(as({ audio_locked: toB64(fromB64(L.audio_locked).slice(0, -5)) }), lockEnv), null, "cut short");
+  assert.equal(await recording(as({}), { [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: toB64(new Uint8Array(32).fill(7)) }), null, "another private key");
 
   // The seal: the same text as Panoram's, checked with the record's key.
   const R = fixture("sealed-record.json");
@@ -159,8 +154,7 @@ console.log("ok");
   for (const [field, value] of [["transcript", "I accept."], ["said_at_ms", R.record.said_at_ms - 1], ["audio_locked", flip(R.record.audio_locked, 60)], ["audio_key_id", "p1"]])
     assert.ok(!(await sealHolds({ ...R.record, [field]: value })), `a changed ${field} breaks the seal`);
   assert.ok(!(await sealHolds({ ...R.record, seal: "AAAA" })));
-  const envLocked = { AUDIO_KEYS: KEYS };
-  const wav = await recording(R.record, envLocked);
+  const wav = await recording(R.record, lockEnv);
   assert.ok(wav && wavSeconds(wav) === 1);
 
   // Strict parsing.
@@ -207,7 +201,7 @@ console.log("ok");
     NOTICES: vars.match(/"NOTICES": "([^"]*)"/)[1],
     TRAINING_NOTICES: vars.match(/"TRAINING_NOTICES": "([^"]*)"/)[1],
     TRAINING_TERMS_VERSION: "4",
-    AUDIO_KEYS: KEYS,
+    ...lockEnv,
     RECEIPT_KEY: JSON.stringify(receiptKey.export({ format: "jwk" })),
     BUCKET,
     AI: { run: async () => ({ text: "I agree." }) },

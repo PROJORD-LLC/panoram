@@ -229,7 +229,8 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub audio_wav: String,
     /// The answer's audio, locked to Projord's key [`Record::audio_key_id`] (lock.rs), base64.
-    /// Bound to the key id and [`Record::audio_sha256`] ([`audio_aad`]).
+    /// Its key id is in the sealed file and in the record's seal, and the service checks the
+    /// opened recording against [`Record::audio_sha256`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub audio_locked: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -241,14 +242,37 @@ pub struct Record {
     pub seal: String,
 }
 
-/// What the recording's lock is bound to (lock.rs `seal`'s associated data).
-pub fn audio_aad(kid: &str, audio_sha256: &str) -> String {
-    format!("panoram-audio-v1|{kid}|{audio_sha256}")
+/// The key the recording is locked to: Projord's current one (lock.rs). In tests, the committed
+/// test key (cloud/agreement/fixtures/test-key.json, cloud/shared/lock.test.mjs).
+fn audio_key() -> Result<(&'static str, [u8; 32])> {
+    #[cfg(test)]
+    return Ok(("t9", base64::engine::general_purpose::STANDARD.decode(TEST_AUDIO_KEY)?.try_into().map_err(|_| anyhow!("key"))?));
+    #[allow(unreachable_code)]
+    Ok((crate::lock::KEY_ID, crate::lock::public_key(crate::lock::KEY_ID)?))
+}
+
+#[cfg(test)]
+const TEST_AUDIO_KEY: &str = "vP8CYwcv454uP6yHwuNbb5BZ3U1RrghhxbYK92/ZdiI=";
+
+/// Whether `locked` (base64) is a recording sealed to Projord under `kid`, no longer than a
+/// recording can be. It's opened only by Projord's service.
+fn looks_locked(locked: &str, kid: &str) -> bool {
+    let Ok(b) = base64::engine::general_purpose::STANDARD.decode(locked) else { return false };
+    let n = kid.len();
+    b.len() <= MAX_WAV + 4096 && crate::lock::is_locked(&b) && b.len() > 6 + n && b[4] == 1 && b[5] as usize == n && &b[6..6 + n] == kid.as_bytes()
 }
 
 /// The longest recording kept or sent: 25 seconds of 16 kHz 16-bit audio is 800 KB, a 40-second
 /// Training Program answer 1.3 MB.
 const MAX_WAV: usize = 2 * 1024 * 1024;
+
+/// The recording sealed to `public` under `kid` (lock.rs), base64.
+fn lock_to(kid: &str, public: &[u8; 32], wav: &[u8]) -> Result<String> {
+    let mut s = crate::lock::Sealer::to(kid, public, Vec::with_capacity(wav.len() + 1024))?;
+    std::io::Write::write_all(&mut s, wav)?;
+    let (out, _) = s.finish()?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(out))
+}
 
 impl Record {
     /// A record of `transcript`, said in `pcm16k` (16 kHz samples): the recording locked to
@@ -264,8 +288,10 @@ impl Record {
     fn unsealed(install_id: &str, transcript: &str, pcm16k: &[f32], account_id: Option<String>) -> Record {
         let wav = wav_16k(pcm16k);
         let audio_sha256 = hex(&Sha256::digest(&wav));
-        let kid = crate::lock::KEY_ID;
-        let audio_locked = crate::lock::seal(&wav, audio_aad(kid, &audio_sha256).as_bytes()).unwrap_or_default();
+        let (kid, audio_locked) = match audio_key() {
+            Ok((kid, public)) => (kid, lock_to(kid, &public, &wav).unwrap_or_default()),
+            Err(_) => (crate::lock::KEY_ID, String::new()),
+        };
         drop(wav);
         Record {
             kind: String::new(),
@@ -362,10 +388,10 @@ impl Record {
         if self.audio_sha256.len() != 64 || !self.audio_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
             return Err("bad audio fingerprint");
         }
-        if !self.audio_wav.is_empty() || !crate::lock::PUBLIC_KEYS.iter().any(|(k, _)| *k == self.audio_key_id) {
+        if !self.audio_wav.is_empty() || audio_key().map_or(true, |(k, _)| k != self.audio_key_id) {
             return Err("recording not locked");
         }
-        if !crate::lock::looks_sealed(&self.audio_locked, MAX_WAV) {
+        if !looks_locked(&self.audio_locked, &self.audio_key_id) {
             return Err("bad locked recording");
         }
         if self.said_at_ms > now_ms() + DAY_MS {
@@ -947,7 +973,7 @@ mod tests {
         let public = crate::sign::public_b64(&key);
         let rec = agreed(&key);
         assert!(rec.audio_wav.is_empty() && !rec.audio_locked.is_empty());
-        assert_eq!(rec.audio_key_id, crate::lock::KEY_ID);
+        assert_eq!(rec.audio_key_id, "t9");
         let path = temp_file();
         save_pending_to(&path, &rec).unwrap();
         let back = read_pending(&path, Some(&public)).unwrap().unwrap();
@@ -1050,6 +1076,26 @@ mod tests {
     /// test.mjs): a whole record as Panoram sends it, its recording locked to the committed test
     /// key and sealed with a throwaway key. Run when the record or seal changes:
     /// cargo test --profile quick write_record_fixture -- --ignored
+    /// Writes cloud/agreement/fixtures/locked-audio.json for the service's tests (node test.mjs): a
+    /// recording sealed by lock.rs to the committed test key. Run when the lock format changes:
+    /// cargo test --profile quick write_lock_fixture -- --ignored
+    #[test]
+    #[ignore]
+    fn write_lock_fixture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cloud/agreement/fixtures");
+        let test: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("test-key.json")).unwrap()).unwrap();
+        let public: [u8; 32] = base64::engine::general_purpose::STANDARD.decode(test["public"].as_str().unwrap()).unwrap().try_into().unwrap();
+        let kid = test["kid"].as_str().unwrap();
+        let wav = wav_16k(&(0..16_000).map(|i| ((i as f32) / 40.0).sin() * 0.3).collect::<Vec<_>>());
+        let out = serde_json::json!({
+            "kid": kid,
+            "audio_sha256": hex(&Sha256::digest(&wav)),
+            "audio_locked": lock_to(kid, &public, &wav).unwrap(),
+            "wav_b64": base64::engine::general_purpose::STANDARD.encode(&wav),
+        });
+        std::fs::write(dir.join("locked-audio.json"), serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
+    }
+
     #[test]
     #[ignore]
     fn write_record_fixture() {
@@ -1058,9 +1104,9 @@ mod tests {
         let pcm: Vec<f32> = (0..16_000).map(|i| ((i as f32) / 30.0).sin() * 0.2).collect();
         let mut rec = Record::unsealed(&uuid::Uuid::new_v4().to_string(), "I agree.", &pcm, None);
         let wav = wav_16k(&pcm);
-        rec.audio_key_id = "test-1".into();
-        rec.audio_locked =
-            crate::lock::seal_to(&wav, audio_aad("test-1", &rec.audio_sha256).as_bytes(), "test-1", test["public"].as_str().unwrap()).unwrap();
+        let public: [u8; 32] = base64::engine::general_purpose::STANDARD.decode(test["public"].as_str().unwrap()).unwrap().try_into().unwrap();
+        rec.audio_key_id = test["kid"].as_str().unwrap().into();
+        rec.audio_locked = lock_to(&rec.audio_key_id, &public, &wav).unwrap();
         rec.seal_with(&test_key());
         let out = serde_json::json!({ "record": rec, "sealed_text": rec.sealed_text() });
         std::fs::write(dir.join("sealed-record.json"), serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();

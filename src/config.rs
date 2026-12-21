@@ -120,8 +120,13 @@ impl Provider {
 pub struct Config {
     #[serde(default)]
     pub provider: Provider,
-    #[serde(default)]
+    /// The person's own AI keys, in memory. On disk they're in the credential store (keys.rs);
+    /// config.json has them only where there's no store.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub keys: HashMap<Provider, String>,
+    /// Which services' keys are in the credential store (keys.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stored_keys: Vec<Provider>,
     #[serde(default)]
     pub agent_models: HashMap<Provider, String>,
     #[serde(default)]
@@ -256,23 +261,35 @@ pub struct RunSettings {
 
 impl Config {
     pub fn load() -> Config {
-        std::fs::read_to_string(config_path())
+        let mut cfg: Config = std::fs::read_to_string(config_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             // A first start gets the same defaults as a settings file missing a setting.
-            .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default())
+            .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default());
+        // AI keys come from the credential store; any still in the file move there.
+        if crate::keys::after_load(&mut cfg) && !cfg!(test) {
+            cfg.write();
+        }
+        cfg
     }
 
     pub fn save(&self) {
+        self.write();
+        // Settings by voice reads them from here.
+        crate::settings::publish(self);
+    }
+
+    /// Writes config.json, with AI keys in the credential store instead (keys.rs). Tests never
+    /// touch the real store, so they write the file as it was.
+    fn write(&self) {
         let path = config_path();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
+        let on_disk = if cfg!(test) { self.clone() } else { crate::keys::for_file(self) };
+        if let Ok(s) = serde_json::to_string_pretty(&on_disk) {
             let _ = std::fs::write(path, s);
         }
-        // Settings by voice reads them from here.
-        crate::settings::publish(self);
     }
 
     pub fn run_settings(&self) -> RunSettings {

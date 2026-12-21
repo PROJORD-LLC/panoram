@@ -136,16 +136,18 @@ Panoram works your real computer, so:
 - **Your voice stays on your computer.** Speech is turned into text there.
 - **A voice print** is made only if you ask Pano to answer only your voice, and only where the law
   allows it: four sentences you read become a voice print in `voiceprint.json` on your computer,
-  never sent anywhere. Ask Pano to forget your voice and it's deleted at once.
+  encrypted with a key in your computer's credential store, and never sent anywhere. Ask Pano to
+  forget your voice and it's deleted at once.
 - **Your screen:** while Panoram is on, it checks a tiny, low-detail copy of your screen a few times a
   second to notice changes, and that stays on your computer. Screenshots go only to the AI you
   picked, and only while it's working on something you asked for.
 - **What you say, as text,** goes to the AI you picked when Panoram needs to tell whether a sentence
   was meant for it, and with each request, along with a list of your open windows and the lessons
   for the app you're using. With an AI on your own computer, all of this stays there.
-- **Your key** is stored as plain text in `config.json` in Panoram's data folder:
-  `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS,
-  `~/.local/share/Panoram` on Linux. Protect that computer as you would a password.
+- **Your key** is kept in your computer's credential store: Windows Credential Manager, the macOS
+  Keychain, or your Linux system's keyring. On a Linux computer without a keyring, it's stored as
+  plain text in `config.json` in `~/.local/share/Panoram`. Either way, anything running under your
+  account can get to it, so protect that computer as you would a password.
 - **Copy counts:** once you've accepted the terms, Panoram tells PROJORD when a copy runs for the first
   time and once on each day it's open. Each message carries only the app version and the operating
   system, with no ID, so they can't be linked to each other or to you.

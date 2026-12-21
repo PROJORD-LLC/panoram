@@ -1,4 +1,5 @@
 import { purge, report } from "./purge.js";
+import { isSealed, openBytes, openStream } from "../../shared/lock.js";
 
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
@@ -11,6 +12,11 @@ import { purge, report } from "./purge.js";
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   POST   /v1/terms                     a member agrees to the current Training Terms
 //   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates)
+//
+// Panoram seals each file to Projord's public key before it's sent (src/lock.rs): it's opened here as
+// it arrives (cloud/shared/lock.js, with the LOCK_KEY_<id> secret), so what's stored, and what the
+// trainer reads, is the recording as made. Files from copies of Panoram that didn't seal yet arrive
+// in the open and are stored as they come; once no such copy is in use, refuse them.
 //
 // When a recording's meta.json arrives the recording is complete: it's checked for quality (junk
 // is deleted at once) and put in the trainer's inbox (inbox/<member>/<session>.json).
@@ -354,15 +360,56 @@ export default {
       const sent = await sentToday(env, id);
       if (sent + size > MAX_DAY) return fail(429, "Today's upload limit is reached; the rest goes tomorrow.");
       let body = request.body;
+      // A sealed file streams through being opened as it's stored.
+      let opening = null;
       let meta = null;
       if (file === "meta.json") {
-        const text = await request.text();
+        let bytes = new Uint8Array(await request.arrayBuffer());
+        if (isSealed(bytes)) {
+          try {
+            bytes = await openBytes(env, bytes);
+          } catch (e) {
+            return fail(400, `couldn't open meta.json: ${e.message}`);
+          }
+        }
+        const text = new TextDecoder().decode(bytes);
         try {
           meta = JSON.parse(text);
         } catch {
           return fail(400, "meta.json isn't JSON");
         }
         body = text;
+      } else {
+        // The first bytes say whether it's sealed; the stream goes on from them either way.
+        const reader = request.body.getReader();
+        const first = await reader.read();
+        const whole = new ReadableStream({
+          start(c) {
+            if (first.value) c.enqueue(first.value);
+            if (first.done) c.close();
+          },
+          async pull(c) {
+            const { value, done } = await reader.read();
+            if (done) c.close();
+            else c.enqueue(value);
+          },
+          cancel: (r) => reader.cancel(r),
+        });
+        let length = size;
+        let from = whole;
+        if (first.value && isSealed(first.value)) {
+          try {
+            const opened = await openStream(env, whole, size);
+            from = opened.body;
+            length = opened.size;
+          } catch (e) {
+            return fail(400, `couldn't open ${file}: ${e.message}`);
+          }
+        }
+        // R2 stores a stream only when its length is known.
+        const fixed = new FixedLengthStream(length);
+        opening = from.pipeTo(fixed.writable);
+        body = fixed.readable;
       }
       await env.BUCKET.put(`usage/${id}/${today()}.json`, JSON.stringify({ bytes: sent + size }));
       if (meta) {
@@ -373,9 +420,18 @@ export default {
           return json({ stored: true, kept: false, reason: why });
         }
       }
-      await env.BUCKET.put(`recordings/${id}/${session}/${file}`, body, {
-        customMetadata: { country: where, ...(meta ? actors(meta) : {}) },
-      });
+      try {
+        // A sealed file that doesn't open fully (changed or cut short) errors its stream, so the
+        // put fails and nothing is stored.
+        await Promise.all([
+          env.BUCKET.put(`recordings/${id}/${session}/${file}`, body, {
+            customMetadata: { country: where, ...(meta ? actors(meta) : {}) },
+          }),
+          opening,
+        ]);
+      } catch (e) {
+        return fail(400, `couldn't open ${file}: ${e.message}`);
+      }
       if (meta) {
         const entry = {
           tester: id,

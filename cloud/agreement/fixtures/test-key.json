@@ -1,11 +1,6 @@
 {
-  "note": "TEST ONLY: used by test.mjs and seal.rs write_lock_fixture. Never used by Panoram or the deployed service.",
-  "kid": "test-1",
-  "public": "s+Vr6tR+Azi3QlblFDjn9Nu+L5njgThVqcvDVZQWXHg=",
-  "private_jwk": {
-    "crv": "X25519",
-    "d": "sMjV8HINJ7h0JQdFwhLqPUKHjKwAIS5KNNjPFM1cXE8",
-    "x": "s-Vr6tR-Azi3QlblFDjn9Nu-L5njgThVqcvDVZQWXHg",
-    "kty": "OKP"
-  }
+  "note": "TEST ONLY: the throwaway key of cloud/shared/lock.test.mjs, used by test.mjs and agreement.rs write_record_fixture. Never used by Panoram or the deployed service.",
+  "kid": "t9",
+  "public": "vP8CYwcv454uP6yHwuNbb5BZ3U1RrghhxbYK92/ZdiI=",
+  "private": "6IGh2giBMr0/b421qTuTacPYu5NbeCfWSG6CiIAkVHc="
 }
