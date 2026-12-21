@@ -1,5 +1,6 @@
-//! The full build: the speech model and Pano's voice carried in the download from the website,
-//! so Pano hears and speaks at first start, offline. Updates come as the lighter build without
+//! The full build: the speech model, Pano's voice and the program that runs models on this
+//! computer (llama.cpp's server, without a model) carried in the download from the website, so
+//! Pano hears and speaks at first start, and a model file already on the computer runs, offline. Updates come as the lighter build without
 //! them (the same program), and those files download only when their SHA-256 changes (fetch.rs).
 //!
 //! Where the full build keeps them:
@@ -94,6 +95,13 @@ fn read_appended(exe: &Path) -> Result<Option<Index>> {
     Ok(Some(serde_json::from_slice(&list)?))
 }
 
+/// Whether this copy of Panoram carries the file with this SHA-256.
+pub fn carries(sha256: &str) -> bool {
+    let Some(store) = store() else { return false };
+    let (Store::Exe(_, index) | Store::Folder(_, index)) = store;
+    index.files.iter().any(|i| i.sha256.eq_ignore_ascii_case(sha256))
+}
+
 /// If this copy of Panoram carries the file with this SHA-256, copies it to `to` (checked as it's
 /// copied) and says true.
 pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
@@ -143,10 +151,15 @@ pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
 /// Everything the full build carries: (what, sources, files), with each file's place under
 /// `models`.
 pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
-    vec![
+    let mut all = vec![
         ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
         ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
-    ]
+    ];
+    // llama.cpp's server for this platform (none for Intel Macs), so a model file found on the
+    // computer runs without the internet (local.rs). The archive, as downloaded: free_model.rs
+    // unpacks it the first time it's needed.
+    all.extend(crate::free_model::bundled_engine_files(models));
+    all
 }
 
 /// `Panoram --fetch-models <dir>`: downloads what the full build carries into `dir`, laid out as
