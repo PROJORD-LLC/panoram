@@ -36,6 +36,8 @@ import modal
 SETUPS = {
     # The 35B MoE in FP8 on an H100: the first plan, now the baseline to measure against.
     "fp8-h100": {"model": "Qwen/Qwen3.5-35B-A3B-FP8", "gpu": "H100", "max_seqs": 32},
+    # The same FP8 model on an L40S: what the first "int4-l40s" runs really served (COST.md).
+    "fp8-l40s": {"model": "Qwen/Qwen3.5-35B-A3B-FP8", "gpu": "L40S", "max_seqs": 24},
     # The live setup (owner, Dec 21, 2026): the same model, Qwen's own 4-bit (GPTQ-Int4, about
     # 20 GB) on a card at under half the price.
     "int4-l40s": {"model": "Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", "gpu": "L40S", "max_seqs": 24},
@@ -156,15 +158,23 @@ def _warm_up():
     gpu=CHOSEN["gpu"],
     volumes={"/weights": weights},
     secrets=[secret],
+    # The container imports this file again, without the shell's variables: without these it
+    # served the default setup's model on whatever card was asked for (COST.md's first runs, Dec
+    # 21, 2026, all served the 35B FP8, whatever PROJORD_SETUP said).
+    env={k: os.environ[k] for k in ("PROJORD_SETUP", "PROJORD_WEIGHTS") if os.environ.get(k)},
     # No card while nobody's asking (no charge), and up IDLE seconds after the last request.
     min_containers=0,
     scaledown_window=IDLE,
     timeout=24 * 3600,
-    # The bill's ceiling: at most two cards at once, whatever the traffic.
-    max_containers=2,
+    # The bill's ceiling: at most two cards at once, whatever the traffic. Measuring uses one
+    # (PROJORD_MAX_CONTAINERS=1): requests sent to a second card still starting expire (HTTP 408)
+    # and count as failed tasks.
+    max_containers=int(os.environ.get("PROJORD_MAX_CONTAINERS", "2")),
 )
 @modal.concurrent(max_inputs=CHOSEN["max_seqs"])
 @modal.web_server(port=8000, startup_timeout=900)
 def serve():
+    # In the container's log, so a run shows what it really served.
+    print(f"projord-model: setup {SETUP}, model {CHOSEN['model']}, card {CHOSEN['gpu']}", flush=True)
     subprocess.Popen(_args())
     threading.Thread(target=_warm_up, daemon=True).start()
