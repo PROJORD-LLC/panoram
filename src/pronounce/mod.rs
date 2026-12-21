@@ -18,6 +18,7 @@ pub mod language;
 pub mod languages;
 pub mod lexicon;
 pub mod normalize;
+pub mod other;
 pub mod norms;
 pub mod spacy_tagger;
 pub mod spacy_tokenizer;

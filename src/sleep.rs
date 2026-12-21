@@ -132,6 +132,8 @@ pub fn after_name(text: &str) -> Option<String> {
 /// "Pano, go to sleep": back to listening for the name only. Checked before turning off, which
 /// otherwise shares these words. Other ways of saying it reach it through the router (router.rs `CONTROLS`).
 pub fn asks_sleep(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")

@@ -238,6 +238,7 @@ and never tell them the exact words to say. Asked what you can do, describe a fe
         p.push_str(facts.trim());
         p.push_str("\n</facts>");
     }
+    p.push_str(&crate::lang::ai_line());
     p
 }
 

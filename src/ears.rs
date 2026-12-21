@@ -2,7 +2,6 @@
 //! activity detector cuts speech into utterances, and local Whisper transcribes each one. Silence
 //! costs nothing; only finished utterances move on to the router.
 
-use crate::config::models_dir;
 use crate::meter::{self, VoiceMeter};
 use crate::voice::Echo;
 use crate::ui_state::UiHandle;
@@ -91,13 +90,16 @@ fn run(
     ui: &UiHandle,
     voice: &VoiceMeter,
 ) -> Result<()> {
-    let dir = models_dir().join("whisper-base.en");
-    whisper::ensure_model(&dir, ui)?;
+    // base.en for English; the multilingual model, fetched the first time, for the others.
+    let lang = crate::lang::current();
+    let dir = whisper::dir_for(lang);
+    whisper::ensure_for(lang, ui)?;
     if !running.load(Ordering::Relaxed) {
         return Ok(());
     }
     ui.status("Loading speech model…");
     let mut stt = Stt::load(&dir)?;
+    stt.set_language(lang)?;
     crate::device::note("speech", stt.describe());
 
     let host = cpal::default_host();

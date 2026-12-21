@@ -59,6 +59,11 @@ pub fn memory_total_mb() -> Option<u64> {
 }
 
 /// Free space where `path` is (or would be), in bytes.
+/// The computer's language setting ("en-US", "es-MX"), if it can be read.
+pub fn locale() -> Option<String> {
+    sys::locale()
+}
+
 pub fn disk_free(path: &std::path::Path) -> Option<u64> {
     path.ancestors().find(|d| d.exists()).and_then(sys::disk_free)
 }

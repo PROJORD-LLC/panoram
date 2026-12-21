@@ -254,3 +254,6 @@ The voice print model is WeSpeaker's ResNet34 trained on VoxCeleb, by the
 Pronunciation (`src/pronounce`) is a fork of misaki-rs by Michele Yin (MIT, see
 [src/pronounce/LICENSE-misaki-rs](src/pronounce/LICENSE-misaki-rs)), with misaki's dictionaries by
 hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).
+Japanese pronunciation reads a dictionary built from UniDic 3.1.0 by the UniDic Consortium (BSD,
+see [src/pronounce/LICENSE-UniDic](src/pronounce/LICENSE-UniDic)) and misaki's Japanese word list
+(Apache 2.0); Mandarin's is built from jieba's word list and pypinyin's readings (both MIT).
