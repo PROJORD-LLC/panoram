@@ -46,6 +46,10 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         &["claude_code", "claude_code_answer", "claude_code_stop"],
         "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder, Pano says when it's done, and asks the user before anything destructive.",
     ),
+    (
+        &["connector_tools", "connector_call", "connector_connect", "connector_disconnect"],
+        "Use services connected to Panoram (connectors), such as Projord's own plans and usage, Stripe, Notion or Todoist: connect or disconnect one when the user asks, with the service's own sign-in in the browser, and read from or act in it. Before anything in a service that would delete, send, post, pay, refund, move money or give access, Panoram asks out loud and goes ahead only on the user's yes; a service Projord hasn't checked gets a spoken warning before it's connected.",
+    ),
 ];
 
 /// What Panoram handles on this computer, without the AI, described the way Pano would tell
@@ -70,6 +74,9 @@ const VOICE: &[(&str, &str)] = &[
     ("On Projord's AI, Pano says what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Pano signs in to a Projord account when asked: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Pano tells people about Projord's plans and prices, and opens the plans page when asked.", "what plans are there"),
+    ("Pano connects a service Projord has checked, by name, or any service's connector by its web address, and disconnects one, when asked; each service's own sign-in opens in the browser.", "connect stripe"),
+    ("Pano pauses, resumes and skips what's playing in a music or video app, goes back or forward in it, and says what's playing.", "what's playing"),
+    ("While music plays, Pano turns it down whenever someone is talking, and starting a new sound stops the one playing.", "pause the music"),
     ("Where the law allows it, Pano learns the user's voice when asked, from four sentences they read, and then answers only them; other voices need to say Pano's name. The voice print stays on this computer, is never sent anywhere, and is deleted at once when the user asks Pano to forget their voice.", "only answer my voice"),
     ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
@@ -93,7 +100,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "119cc49e7acb7879";
+const CHECKED_TOOLS: &str = "3be5f9ad555ab15f";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
@@ -259,6 +266,8 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::settings::model_change(p, Some(models)).is_some()
         || crate::recorder::voice(p, &[]).is_some()
         || crate::screen_guard::answer(p).is_some()
+        || crate::connectors::ask(p).is_some()
+        || crate::media::ask(p).is_some()
         || crate::voiceprint::ask(p).is_some()
 }
 
@@ -523,6 +532,12 @@ mod tests {
         assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
         assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
         assert_eq!(crate::screen_guard::answer("no"), Some(false));
+        assert!(crate::connectors::ask("disconnect Stripe").is_some());
+        assert_eq!(crate::connectors::ask("connect another AI service"), None, "that's settings.rs");
+        assert_eq!(crate::connectors::ask("connect Gemini"), None, "AI services are settings.rs");
+        assert_eq!(crate::connectors::ask("connect the model on this computer"), None);
+        assert_eq!(crate::media::ask("skip this song"), Some(crate::media::Ask::Next));
+        assert_eq!(crate::media::ask("go back ten seconds"), Some(crate::media::Ask::Seek(-10.0)));
         assert_eq!(crate::voiceprint::ask("forget my voice"), Some(crate::voiceprint::Ask::Off));
     }
 

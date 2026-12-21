@@ -56,7 +56,6 @@ pub fn site_key(url_or_host: &str) -> Option<String> {
 }
 
 /// A connection's key, such as `conn-spotify`.
-#[allow(dead_code)] // for connections (part O)
 pub fn connection_key(id: &str) -> String {
     let id: String = id.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     format!("conn-{id}")
@@ -67,7 +66,6 @@ fn dir() -> PathBuf {
 }
 
 /// Keeps a connection's own icon (PNG or JPEG bytes). It shows from the next message on.
-#[allow(dead_code)] // for connections (part O)
 pub fn register(key: &str, bytes: &[u8]) -> anyhow::Result<()> {
     let img = decode(bytes).ok_or_else(|| anyhow::anyhow!("not a picture"))?;
     std::fs::create_dir_all(dir())?;

@@ -1,0 +1,665 @@
+//! What's playing on this computer, and Pano's one audio player in the bar (plan part O, "Media in
+//! the bar").
+//!
+//! Any app that plays sound tells the system what it's playing (Windows' media controls, MPRIS on
+//! Linux; on a Mac, Music and Spotify answer through their own scripting). Panoram reads that:
+//! the title, who it's by, the cover, how far in it is. So "pause", "skip" and "what's playing?"
+//! work for Spotify, a browser, a music app or a video player alike, with no account to connect.
+//!
+//! The player shows in the bar only once the person has asked about what's playing (it doesn't
+//! pop up for every video they watch), and then stays until the sound ends or they close it. While
+//! the person or Pano talks, the playing app is turned down, and back up after (Windows and
+//! Linux). Starting something new stops what was playing.
+
+use crate::cards::Picture;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// What's playing, as the system says.
+#[derive(Debug, Clone)]
+pub struct Now {
+    /// The app playing it, as the system names it ("Spotify.exe", "chrome").
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<Arc<Picture>>,
+    /// Seconds in and long, when the app says (0 when it doesn't).
+    pub position: f32,
+    pub duration: f32,
+    pub playing: bool,
+    /// When `position` was read, so the bar can move the line on smoothly between reads.
+    pub read_at: Instant,
+}
+
+impl Now {
+    /// Where it is now, carried on from the last read while playing.
+    pub fn position_now(&self) -> f32 {
+        let p = if self.playing { self.position + self.read_at.elapsed().as_secs_f32() } else { self.position };
+        if self.duration > 0.0 { p.min(self.duration) } else { p }
+    }
+
+    /// 0 to 1 along the line, or None when the app doesn't say how long it is.
+    pub fn fraction(&self) -> Option<f32> {
+        (self.duration > 0.5).then(|| (self.position_now() / self.duration).clamp(0.0, 1.0))
+    }
+}
+
+/// The player in the bar: what it shows and a number that changes with each new read.
+struct Shown {
+    now: Now,
+    version: u64,
+    paused_since: Option<Instant>,
+}
+
+static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
+static VERSION: AtomicU64 = AtomicU64::new(1);
+static WATCHING: AtomicBool = AtomicBool::new(false);
+/// A paused player closes itself after this.
+const PAUSED_CLOSE: Duration = Duration::from_secs(90);
+
+/// The player to draw, and its version (bar_media.rs redraws the text and cover only when it
+/// changes).
+pub fn shown() -> Option<(Now, u64)> {
+    SHOWN.lock().ok()?.as_ref().map(|s| (s.now.clone(), s.version))
+}
+
+/// Takes the player out of the bar ("close it"). What's playing carries on.
+pub fn close() {
+    if let Ok(mut s) = SHOWN.lock() {
+        *s = None;
+    }
+    crate::overlay::wake();
+}
+
+fn show(now: Now) {
+    if let Ok(mut s) = SHOWN.lock() {
+        let paused_since = match s.as_ref() {
+            _ if now.playing => None,
+            Some(old) => old.paused_since.or(Some(Instant::now())),
+            None => Some(Instant::now()),
+        };
+        // Same song and cover already decoded: keep the cover rather than read it again.
+        let mut now = now;
+        if now.cover.is_none() {
+            if let Some(old) = s.as_ref().filter(|o| o.now.title == now.title && o.now.app == now.app) {
+                now.cover = old.now.cover.clone();
+            }
+        }
+        *s = Some(Shown { now, version: VERSION.fetch_add(1, Ordering::Relaxed), paused_since });
+    }
+    crate::overlay::wake();
+    watch();
+}
+
+/// While the player is up: read what's playing every second, and close it when the sound has
+/// ended, gone, or stayed paused for a while.
+fn watch() {
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("media".into()).spawn(|| {
+        let mut cover_for = String::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let (app, paused_long) = match SHOWN.lock().ok().and_then(|s| s.as_ref().map(|s| (s.now.app.clone(), s.paused_since.is_some_and(|p| p.elapsed() > PAUSED_CLOSE)))) {
+                Some(x) => x,
+                None => break,
+            };
+            match sys::now(false) {
+                Some(mut n) if n.app == app && !paused_long => {
+                    // The cover only when the song changed.
+                    let key = format!("{}\u{1}{}", n.title, n.artist);
+                    if key != cover_for {
+                        cover_for = key;
+                        n.cover = sys::now(true).and_then(|c| c.cover);
+                    }
+                    show(n);
+                }
+                _ => {
+                    close();
+                    break;
+                }
+            }
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+// ───────────────────────────── By voice ─────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    Pause,
+    Play,
+    Next,
+    Previous,
+    WhatsPlaying,
+    /// Seconds to move (back is negative).
+    Seek(f32),
+    Close,
+}
+
+fn words(text: &str) -> String {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    const FILLER: &[&str] = &["hey", "pano", "panno", "please", "can", "could", "you", "now", "ok", "okay", "just", "um", "uh", "the", "this", "that", "a"];
+    lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty() && !FILLER.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A request about what's playing, in the usual few words. Anything else (and anything longer)
+/// goes to the AI as usual, so "pause the video and go back to my email" isn't cut short.
+pub fn ask(text: &str) -> Option<Ask> {
+    let w = words(text);
+    let w = w.as_str();
+    const MEDIA: &str = r"(?:music|song|track|audio|video|podcast|it|playback|spotify|player)";
+    let re = |p: &str| regex::Regex::new(&format!("^(?:{p})$")).expect("media phrase");
+    static PHRASES: std::sync::OnceLock<Vec<(regex::Regex, Ask)>> = std::sync::OnceLock::new();
+    // "stop it" and "close it" may mean Pano or a window, so "it" only goes with pause and play.
+    const NAMED: &str = r"(?:music|song|track|audio|video|podcast|playback|spotify|player)";
+    let list = PHRASES.get_or_init(|| {
+        vec![
+            (re(&format!("pause(?: {MEDIA})?|stop {NAMED}|pause what's playing|hold {MEDIA}")), Ask::Pause),
+            (re(&format!("(?:resume|unpause)(?: {MEDIA})?|play {MEDIA} again|keep playing|carry on playing|(?:play|start) (?:music|song|it) again|play")), Ask::Play),
+            (re(&format!("(?:skip|next)(?: {MEDIA}| one)?|skip (?:this|song|track)|play next(?: song| track)?|next please")), Ask::Next),
+            (re(&format!("(?:previous|last)(?: {MEDIA}| one)|go back (?:a|one) (?:song|track)|play previous(?: song| track)?")), Ask::Previous),
+            (re("what's playing|what is playing|what song is (?:this|playing)|what's (?:this )?song|what am i listening to|who is (?:this|singing)|who's (?:this|singing)|now playing"), Ask::WhatsPlaying),
+            (re(&format!("close {NAMED}|hide {NAMED}|close (?:music|audio) player|close player|close (?:checkout|payment)(?: page| window)?|cancel (?:checkout|payment)")), Ask::Close),
+        ]
+    });
+    if let Some((_, a)) = list.iter().find(|(r, _)| r.is_match(w)) {
+        return Some(*a);
+    }
+    // "go back 10 seconds", "skip ahead 30 seconds", "forward a minute".
+    static SEEK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let seek = SEEK.get_or_init(|| {
+        regex::Regex::new(r"^(?:go |skip |jump )?(back|backward|forward|ahead|rewind)(?: by)? (\d+ |ten |twenty |thirty |fifteen |five |one )?(seconds?|minutes?)$").expect("seek phrase")
+    });
+    let c = seek.captures(w)?;
+    // "a" is dropped with the filler words, so "forward a minute" arrives as "forward minute".
+    let n: f32 = match c.get(2).map_or("one", |m| m.as_str().trim()) {
+        "one" => 1.0,
+        "five" => 5.0,
+        "ten" => 10.0,
+        "fifteen" => 15.0,
+        "twenty" => 20.0,
+        "thirty" => 30.0,
+        d => d.parse().ok()?,
+    };
+    let secs = if c[3].starts_with("minute") { n * 60.0 } else { n };
+    let back = matches!(&c[1], "back" | "backward" | "rewind");
+    Some(Ask::Seek(if back { -secs } else { secs }))
+}
+
+/// Does what was asked and returns what Pano says. None when there's nothing playing to act on
+/// (the request then goes to the AI as usual).
+pub fn answer(a: Ask) -> Option<String> {
+    if a == Ask::Close {
+        let was = shown().is_some();
+        close();
+        return was.then(|| "Okay.".to_string());
+    }
+    let now = sys::now(true)?;
+    let name = app_name(&now.app);
+    let said = match a {
+        Ask::Pause if !now.playing => format!("{name} is already paused."),
+        Ask::Pause => {
+            sys::control(Control::Pause);
+            String::new()
+        }
+        Ask::Play if now.playing => format!("{name} is already playing."),
+        Ask::Play => {
+            sys::control(Control::Play);
+            String::new()
+        }
+        Ask::Next => {
+            sys::control(Control::Next);
+            String::new()
+        }
+        Ask::Previous => {
+            sys::control(Control::Previous);
+            String::new()
+        }
+        Ask::Seek(s) => {
+            sys::control(Control::Seek((now.position_now() + s).max(0.0)));
+            String::new()
+        }
+        Ask::WhatsPlaying => playing_line(&now),
+        Ask::Close => unreachable!(),
+    };
+    // Read again after a moment so the player shows the change.
+    let next = if matches!(a, Ask::WhatsPlaying) {
+        Some(now)
+    } else {
+        std::thread::sleep(Duration::from_millis(350));
+        sys::now(true)
+    };
+    if let Some(n) = next {
+        show(n);
+    }
+    Some(said)
+}
+
+/// "That's Blinding Lights by The Weeknd, on Spotify."
+pub fn playing_line(n: &Now) -> String {
+    let on = app_name(&n.app);
+    let what = match (n.title.trim(), n.artist.trim()) {
+        ("", _) => return format!("Something's playing on {on}, but it doesn't say what."),
+        (t, "") => t.to_string(),
+        (t, a) => format!("{t} by {a}"),
+    };
+    format!("That's {what}, on {on}{}.", if n.playing { "" } else { ", paused" })
+}
+
+/// "Spotify.exe" → "Spotify"; "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" → "Media
+/// Player"; a browser by its name.
+pub fn app_name(app: &str) -> String {
+    let a = app.to_lowercase();
+    for (k, v) in [
+        ("spotify", "Spotify"), ("chrome", "Chrome"), ("msedge", "Edge"), ("edge", "Edge"), ("firefox", "Firefox"),
+        ("zunemusic", "Media Player"), ("zunevideo", "Media Player"), ("vlc", "VLC"), ("itunes", "iTunes"),
+        ("music", "Music"), ("brave", "Brave"), ("opera", "Opera"), ("tidal", "Tidal"), ("deezer", "Deezer"),
+        ("youtube", "YouTube"), ("rhythmbox", "Rhythmbox"),
+    ] {
+        if a.contains(k) {
+            return v.to_string();
+        }
+    }
+    let base = app.rsplit(['\\', '/', '!']).next().unwrap_or(app).trim_end_matches(".exe").trim_end_matches(".desktop");
+    let base = base.rsplit('.').next().unwrap_or(base);
+    if base.is_empty() { "the player".to_string() } else { base.to_string() }
+}
+
+/// Something new is about to play (a song through a connector, Pano singing): what's playing
+/// now stops first, so two sounds never play over each other.
+pub fn before_new_sound() {
+    if let Some(n) = sys::now(false) {
+        if n.playing {
+            sys::control(Control::Pause);
+        }
+    }
+}
+
+// ───────────────────────────── Turning it down while people talk ─────────────────────────────
+
+/// While the person speaks (`listening`) or Pano does (`speaking`), the playing app is turned
+/// down to a third, and back up half a second after both stop. Runs until `running` goes false.
+pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool + Send + 'static, speaking: impl Fn() -> bool + Send + 'static) {
+    let _ = std::thread::Builder::new().name("duck".into()).spawn(move || {
+        let mut ducked: Option<String> = None;
+        let mut quiet_since: Option<Instant> = None;
+        while running.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(80));
+            let talking = listening() || speaking();
+            match (&ducked, talking) {
+                (None, true) => {
+                    // Only the player Pano is showing: an app the person didn't ask about is left alone.
+                    if let Some((n, _)) = shown().filter(|(n, _)| n.playing) {
+                        if sys::duck(&n.app, true) {
+                            ducked = Some(n.app);
+                        }
+                    }
+                    quiet_since = None;
+                }
+                (Some(_), true) => quiet_since = None,
+                (Some(app), false) => {
+                    let since = *quiet_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_millis(500) {
+                        sys::duck(app, false);
+                        ducked = None;
+                    }
+                }
+                (None, false) => {}
+            }
+        }
+        if let Some(app) = ducked {
+            sys::duck(&app, false);
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Control {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    /// To this many seconds in.
+    Seek(f32),
+}
+
+// ───────────────────────────── Windows ─────────────────────────────
+
+#[cfg(windows)]
+mod sys {
+    use super::{Control, Now};
+    use std::time::Instant;
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    };
+
+    fn session() -> Option<Session> {
+        let m = Manager::RequestAsync().ok()?.join().ok()?;
+        m.GetCurrentSession().ok()
+    }
+
+    /// What's playing now; with `cover`, its picture too (slower).
+    pub fn now(cover: bool) -> Option<Now> {
+        let s = session()?;
+        let app = s.SourceAppUserModelId().ok()?.to_string();
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let timeline = s.GetTimelineProperties().ok();
+        let status = s.GetPlaybackInfo().ok().and_then(|p| p.PlaybackStatus().ok());
+        let playing = status == Some(Status::Playing);
+        // TimeSpan is in 100 ns units. The position was true at LastUpdatedTime.
+        let (mut position, duration) = timeline
+            .as_ref()
+            .map(|t| (t.Position().map(|p| p.Duration as f32 / 1e7).unwrap_or(0.0), t.EndTime().map(|p| p.Duration as f32 / 1e7).unwrap_or(0.0)))
+            .unwrap_or((0.0, 0.0));
+        if playing {
+            if let Some(updated) = timeline.and_then(|t| t.LastUpdatedTime().ok()) {
+                // DateTime: 100 ns units since 1601.
+                let now_ft = (chrono::Utc::now().timestamp_millis() + 11_644_473_600_000) * 10_000;
+                let since = (now_ft - updated.UniversalTime) as f32 / 1e7;
+                if (0.0..3600.0).contains(&since) {
+                    position += since;
+                }
+            }
+        }
+        let picture = if cover { props.Thumbnail().ok().and_then(|t| read_picture(&t)) } else { None };
+        Some(Now {
+            app,
+            title: props.Title().map(|t| t.to_string()).unwrap_or_default(),
+            artist: props.Artist().map(|t| t.to_string()).unwrap_or_default(),
+            cover: picture,
+            position,
+            duration,
+            playing,
+            read_at: Instant::now(),
+        })
+    }
+
+    fn read_picture(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<std::sync::Arc<crate::cards::Picture>> {
+        use windows::Storage::Streams::DataReader;
+        let stream = r.OpenReadAsync().ok()?.join().ok()?;
+        let size = stream.Size().ok()? as u32;
+        if size == 0 || size > 4 * 1024 * 1024 {
+            return None;
+        }
+        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+        reader.LoadAsync(size).ok()?.join().ok()?;
+        let mut buf = vec![0u8; size as usize];
+        reader.ReadBytes(&mut buf).ok()?;
+        crate::cards::Picture::decode(&buf)
+    }
+
+    pub fn control(c: Control) {
+        let Some(s) = session() else { return };
+        let r = match c {
+            Control::Play => s.TryPlayAsync(),
+            Control::Pause => s.TryPauseAsync(),
+            Control::Next => s.TrySkipNextAsync(),
+            Control::Previous => s.TrySkipPreviousAsync(),
+            Control::Seek(secs) => s.TryChangePlaybackPositionAsync((secs as f64 * 1e7) as i64),
+        };
+        if let Ok(op) = r {
+            let _ = op.join();
+        }
+    }
+
+    /// Turns the app's own volume (the system's per-app mixer) down to a third, or back to where
+    /// it was. Returns whether an app's sound was found.
+    pub fn duck(app: &str, down: bool) -> bool {
+        use std::sync::Mutex;
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+        // The volumes before turning down, by process id.
+        static SAVED: Mutex<Vec<(u32, f32)>> = Mutex::new(Vec::new());
+        let stem = app.to_lowercase();
+        let stem = stem.rsplit(['\\', '!']).next().unwrap_or(&stem).trim_end_matches(".exe").to_string();
+        let stem = stem.split('_').next().unwrap_or(&stem).rsplit('.').next().unwrap_or(&stem).to_string();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return false };
+            let Ok(device) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else { return false };
+            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return false };
+            let Ok(list) = manager.GetSessionEnumerator() else { return false };
+            let mut found = false;
+            let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+            for i in 0..list.GetCount().unwrap_or(0) {
+                let Ok(control) = list.GetSession(i) else { continue };
+                let Ok(c2) = control.cast::<IAudioSessionControl2>() else { continue };
+                let Ok(pid) = c2.GetProcessId() else { continue };
+                if pid == 0 || !process_name(pid).to_lowercase().contains(&stem) {
+                    continue;
+                }
+                let Ok(vol) = control.cast::<ISimpleAudioVolume>() else { continue };
+                found = true;
+                if down {
+                    let Ok(v) = vol.GetMasterVolume() else { continue };
+                    if !saved.iter().any(|(p, _)| *p == pid) {
+                        saved.push((pid, v));
+                    }
+                    let _ = vol.SetMasterVolume(v / 3.0, std::ptr::null());
+                } else if let Some(i) = saved.iter().position(|(p, _)| *p == pid) {
+                    let (_, v) = saved.remove(i);
+                    let _ = vol.SetMasterVolume(v, std::ptr::null());
+                }
+            }
+            found
+        }
+    }
+
+    fn process_name(pid: u32) -> String {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 512];
+            let mut n = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n) != 0;
+            CloseHandle(h);
+            if ok { String::from_utf16_lossy(&buf[..n as usize]).rsplit('\\').next().unwrap_or("").to_string() } else { String::new() }
+        }
+    }
+}
+
+// ───────────────────────────── Linux: MPRIS through playerctl ─────────────────────────────
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod sys {
+    use super::{Control, Now};
+    use std::process::Command;
+    use std::time::Instant;
+
+    fn run(args: &[&str]) -> Option<String> {
+        let out = Command::new("playerctl").args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    pub fn now(cover: bool) -> Option<Now> {
+        let line = run(&["metadata", "--format", "{{playerName}}\u{1}{{status}}\u{1}{{title}}\u{1}{{artist}}\u{1}{{position}}\u{1}{{mpris:length}}\u{1}{{mpris:artUrl}}"])?;
+        let f: Vec<&str> = line.split('\u{1}').collect();
+        if f.len() < 7 {
+            return None;
+        }
+        let micros = |s: &str| s.parse::<f64>().map(|v| (v / 1e6) as f32).unwrap_or(0.0);
+        let picture = if cover {
+            match f[6] {
+                u if u.starts_with("file://") => std::fs::read(u.trim_start_matches("file://")).ok().and_then(|b| crate::cards::Picture::decode(&b)),
+                u => crate::cards::Picture::fetch(u),
+            }
+        } else {
+            None
+        };
+        Some(Now {
+            app: f[0].to_string(),
+            playing: f[1] == "Playing",
+            title: f[2].to_string(),
+            artist: f[3].to_string(),
+            position: micros(f[4]),
+            duration: micros(f[5]),
+            cover: picture,
+            read_at: Instant::now(),
+        })
+    }
+
+    pub fn control(c: Control) {
+        let secs;
+        let args: Vec<&str> = match c {
+            Control::Play => vec!["play"],
+            Control::Pause => vec!["pause"],
+            Control::Next => vec!["next"],
+            Control::Previous => vec!["previous"],
+            Control::Seek(s) => {
+                secs = format!("{s:.0}");
+                vec!["position", secs.as_str()]
+            }
+        };
+        let _ = run(&args);
+    }
+
+    pub fn duck(app: &str, down: bool) -> bool {
+        use std::sync::Mutex;
+        static SAVED: Mutex<Option<String>> = Mutex::new(None);
+        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        if down {
+            let Some(v) = run(&["-p", app, "volume"]) else { return false };
+            let Ok(f) = v.parse::<f32>() else { return false };
+            *saved = Some(v);
+            run(&["-p", app, "volume", &format!("{:.2}", f / 3.0)]).is_some()
+        } else {
+            match saved.take() {
+                Some(v) => run(&["-p", app, "volume", &v]).is_some(),
+                None => false,
+            }
+        }
+    }
+}
+
+// ───────────────────────────── macOS: Music and Spotify by their own scripting ─────────────────────────────
+
+#[cfg(target_os = "macos")]
+mod sys {
+    use super::{Control, Now};
+    use std::process::Command;
+    use std::time::Instant;
+
+    fn osa(script: &str) -> Option<String> {
+        let out = Command::new("osascript").args(["-e", script]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn running(app: &str) -> bool {
+        osa(&format!("application \"{app}\" is running")).as_deref() == Some("true")
+    }
+
+    /// The app that's playing, else one that's open and paused.
+    fn app() -> Option<&'static str> {
+        let open: Vec<&'static str> = ["Spotify", "Music"].into_iter().filter(|a| running(a)).collect();
+        open.iter().copied().find(|a| osa(&format!("tell application \"{a}\" to player state as string")).as_deref() == Some("playing")).or(open.first().copied())
+    }
+
+    pub fn now(_cover: bool) -> Option<Now> {
+        let a = app()?;
+        let len = if a == "Spotify" { "(duration of current track) / 1000" } else { "duration of current track" };
+        let line = osa(&format!(
+            "tell application \"{a}\" to (player state as string) & \"\u{1}\" & (name of current track) & \"\u{1}\" & (artist of current track) & \"\u{1}\" & (player position as string) & \"\u{1}\" & (({len}) as string)"
+        ))?;
+        let f: Vec<&str> = line.split('\u{1}').collect();
+        if f.len() < 5 {
+            return None;
+        }
+        let num = |s: &str| s.replace(',', ".").parse::<f32>().unwrap_or(0.0);
+        Some(Now {
+            app: a.to_string(),
+            playing: f[0] == "playing",
+            title: f[1].to_string(),
+            artist: f[2].to_string(),
+            position: num(f[3]),
+            duration: num(f[4]),
+            cover: None,
+            read_at: Instant::now(),
+        })
+    }
+
+    pub fn control(c: Control) {
+        let Some(a) = app() else { return };
+        let cmd = match c {
+            Control::Play => "play".to_string(),
+            Control::Pause => "pause".to_string(),
+            Control::Next => "next track".to_string(),
+            Control::Previous => "previous track".to_string(),
+            Control::Seek(s) => format!("set player position to {s:.0}"),
+        };
+        let _ = osa(&format!("tell application \"{a}\" to {cmd}"));
+    }
+
+    pub fn duck(app: &str, down: bool) -> bool {
+        use std::sync::Mutex;
+        static SAVED: Mutex<Option<i32>> = Mutex::new(None);
+        if app != "Spotify" && app != "Music" {
+            return false;
+        }
+        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        if down {
+            let Some(v) = osa(&format!("tell application \"{app}\" to sound volume")).and_then(|v| v.parse::<i32>().ok()) else { return false };
+            *saved = Some(v);
+            osa(&format!("tell application \"{app}\" to set sound volume to {}", v / 3)).is_some()
+        } else {
+            match saved.take() {
+                Some(v) => osa(&format!("tell application \"{app}\" to set sound volume to {v}")).is_some(),
+                None => false,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hears_media_requests() {
+        assert_eq!(ask("pause"), Some(Ask::Pause));
+        assert_eq!(ask("Pano, pause the music"), Some(Ask::Pause));
+        assert_eq!(ask("stop the music"), Some(Ask::Pause));
+        assert_eq!(ask("skip this song"), Some(Ask::Next));
+        assert_eq!(ask("next track"), Some(Ask::Next));
+        assert_eq!(ask("play the previous song"), Some(Ask::Previous));
+        assert_eq!(ask("what's playing?"), Some(Ask::WhatsPlaying));
+        assert_eq!(ask("who's singing"), Some(Ask::WhatsPlaying));
+        assert_eq!(ask("go back 10 seconds"), Some(Ask::Seek(-10.0)));
+        assert_eq!(ask("skip ahead thirty seconds"), Some(Ask::Seek(30.0)));
+        assert_eq!(ask("forward a minute"), Some(Ask::Seek(60.0)));
+        assert_eq!(ask("close the player"), Some(Ask::Close));
+        assert_eq!(ask("close the checkout"), Some(Ask::Close));
+        assert_eq!(ask("stop it"), None, "could mean Pano");
+        assert_eq!(ask("close it"), None, "could mean a window");
+        assert_eq!(ask("what's on"), None);
+        assert_eq!(ask("resume"), Some(Ask::Play));
+        // Longer requests go to the AI.
+        assert_eq!(ask("pause the video and open my email"), None);
+        assert_eq!(ask("play Blinding Lights"), None);
+        assert_eq!(ask("stop"), None, "\u{201c}stop\u{201d} is Pano's own stop");
+        assert_eq!(ask("next tab"), None);
+    }
+
+    #[test]
+    fn names_apps_and_says_whats_on() {
+        assert_eq!(app_name("Spotify.exe"), "Spotify");
+        assert_eq!(app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+        assert_eq!(app_name("C:\\apps\\Foobar2000.exe"), "Foobar2000");
+        let n = Now { app: "Spotify.exe".into(), title: "Blinding Lights".into(), artist: "The Weeknd".into(), cover: None, position: 10.0, duration: 200.0, playing: false, read_at: Instant::now() };
+        assert_eq!(playing_line(&n), "That's Blinding Lights by The Weeknd, on Spotify, paused.");
+        assert!((n.fraction().unwrap() - 0.05).abs() < 1e-4, "paused: the line stays put");
+    }
+}
