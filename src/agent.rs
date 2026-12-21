@@ -40,7 +40,7 @@ pub struct AgentCtx {
     pub pointer: Arc<crate::pointer::Pointer>,
 }
 
-fn system_prompt(w: u32, h: u32) -> String {
+pub(crate) fn system_prompt(w: u32, h: u32) -> String {
     let (os, switch, launch) = os_hints();
     format!(
         "You operate the user's {os} on their behalf, hands-free. The user speaks; speech recognition transcribes their words (it can mishear, so infer the intended meaning). You see the primary display through screenshots that are {w}x{h} pixels; all coordinates you give are in that pixel space.
