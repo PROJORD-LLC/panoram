@@ -418,6 +418,7 @@ pub fn start(provider: Provider, url: String, headers: Vec<(String, String)>, bo
 
 fn stream_into(provider: Provider, url: &str, headers: &[(String, String)], mut body: Value, tx: &Sender<Piece>, stop: &AtomicBool) -> Result<()> {
     crate::agreement::require()?;
+    crate::local_trust::require(url)?;
     for _ in 0..4 {
         let mut req = crate::llm::agent().post(url);
         for (k, v) in headers {

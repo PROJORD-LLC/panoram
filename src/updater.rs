@@ -1,13 +1,26 @@
 //! Silent auto-update, like Discord's: every start asks Projord's download server
 //! (builds.projord.com) for the latest release, or GitHub when that can't be reached. If it's
-//! newer, Panoram downloads it, checks its SHA-256 against the one the release lists, and swaps it
-//! in place of the running copy, which keeps running: the new version starts the next time
-//! Panoram opens. No prompts, and Panoram never closes itself to update. If anything fails, the current
-//! version just keeps running and the next start tries again.
+//! newer, Panoram downloads it, checks it, and swaps it in place of the running copy, which keeps
+//! running: the new version starts the next time Panoram opens. No prompts, and Panoram never
+//! closes itself to update. If anything fails, the current version just keeps running and the
+//! next start tries again.
+//!
+//! What's checked, on both paths alike:
+//! - The release list (`panoram-release.json`: tag, each file's name, size and SHA-256) carries an
+//!   Ed25519 signature made offline with Projord's update key (scripts/sign-release.mjs); Panoram
+//!   has the public half built in ([`UPDATE_KEYS`]) and uses nothing from a list it can't verify.
+//! - The tag must be newer than this version: an old signed list can't roll Panoram back.
+//! - Files come only over HTTPS, only from Projord's builds host or GitHub's release hosts, each
+//!   redirect checked again; the file's size and SHA-256 must match the signed list.
+//! - On macOS the new Panoram.app must also carry PROJORD LLC's Developer ID signature (team
+//!   [`TEAM_ID`]) and pass Gatekeeper before it's swapped in.
+//!
+//! A build with no update key (until the launch key is set) never updates.
 //!
 //! Skipped in debug builds and when `PANORAM_NO_UPDATE=1` is set.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -15,64 +28,169 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The latest release on Projord's download server: { "tag", "files": { name: { url, size,
-/// sha256 } }, "downloads": ... }, written by the release workflow after the files it lists.
-/// `files` lists the lighter build for updates under each platform's name; `downloads` the full
-/// build the website offers, with the speech model and voice in it (bundle.rs).
+/// The latest release on Projord's download server: { "tag", "release", "signature", "files",
+/// "downloads" }, written by the release workflow after the files it lists. `release` is the
+/// signed release list's exact text and `signature` its signature (base64); `files` and
+/// `downloads` are what Panoram before the signed lists and the website read.
 const OWN_LATEST: &str = "https://builds.projord.com/panoram/latest.json";
+/// Where each release's own files are on Projord's server.
+const OWN_FILES: &str = "https://builds.projord.com/panoram";
 /// The same release on GitHub, when Projord's server can't be reached.
 const LATEST: &str = "https://api.github.com/repos/PROJORD-LLC/panoram/releases/latest";
 
-/// A release's file for this platform: where to get it, its size and its SHA-256.
+/// Projord's update keys: Ed25519 public keys, base64 (32 bytes each). A release list signed by
+/// any of them is trusted; more than one only while a key is being replaced. The private half is
+/// kept offline and in the release workflow's `UPDATE_SIGNING_KEY` secret, never in a repository.
+/// Empty until the launch key is made (scripts/sign-release.mjs says how): until then this build
+/// never updates itself.
+const UPDATE_KEYS: &[&str] = &[];
+
+/// PROJORD LLC's Apple Developer team, whose Developer ID signs Panoram.app.
+#[cfg(any(test, target_os = "macos"))]
+const TEAM_ID: &str = "296A993S5C";
+
+/// The signed release list and its signature, as release assets and in latest.json.
+const RELEASE_LIST: &str = "panoram-release.json";
+const RELEASE_SIG: &str = "panoram-release.json.sig";
+
+/// The only hosts Panoram downloads updates from: Projord's builds host, and GitHub's API and
+/// release file hosts (a GitHub download redirects to one of the last two).
+const HOSTS: &[&str] =
+    &["builds.projord.com", "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+
+/// The release list and its signature, still unchecked, and where this platform's file is.
 #[derive(Debug, PartialEq)]
 struct Found {
     tag: String,
     url: String,
+    list: Vec<u8>,
+    signature: String,
+}
+
+/// This platform's file in a release list whose signature checked out.
+#[derive(Debug, PartialEq)]
+struct Release {
+    tag: String,
     size: u64,
-    sha256: Option<String>,
+    sha256: String,
 }
 
-/// Reads Projord's latest.json. None when this platform's file isn't listed yet.
+/// Reads Projord's latest.json. None for a release with no signed list.
 fn from_own(v: &Value) -> Option<Found> {
-    let f = &v["files"][ASSET];
+    let tag = v["tag"].as_str().filter(|t| safe_tag(t))?.to_string();
     Some(Found {
-        tag: v["tag"].as_str()?.to_string(),
-        url: f["url"].as_str()?.to_string(),
-        size: f["size"].as_u64().unwrap_or(0),
-        sha256: f["sha256"].as_str().map(str::to_lowercase),
+        url: format!("{OWN_FILES}/{tag}/{UPDATE_ASSET}"), // gate: an address; get() checks it
+        list: v["release"].as_str()?.as_bytes().to_vec(),
+        signature: v["signature"].as_str()?.to_string(),
+        tag,
     })
 }
 
-/// Reads GitHub's latest release: the lighter build, or the full one for a release from before
-/// there were two. None while its files are still being attached.
-fn from_github(release: &Value) -> Option<Found> {
+/// GitHub's latest release: its tag and the addresses of this platform's lighter build, the
+/// release list and its signature. None while its files are still being attached, or for a
+/// release with no signed list.
+fn github_assets(release: &Value) -> Option<(String, String, String, String)> {
     let assets = release["assets"].as_array()?;
-    let asset = assets.iter().find(|a| a["name"] == UPDATE_ASSET).or_else(|| assets.iter().find(|a| a["name"] == ASSET))?;
-    Some(Found {
-        tag: release["tag_name"].as_str()?.to_string(),
-        url: asset["browser_download_url"].as_str()?.to_string(),
-        size: asset["size"].as_u64().unwrap_or(0),
-        sha256: asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase),
-    })
+    let url = |name: &str| -> Option<String> {
+        assets.iter().find(|a| a["name"] == name)?["browser_download_url"].as_str().map(str::to_string)
+    };
+    let tag = release["tag_name"].as_str().filter(|t| safe_tag(t))?.to_string();
+    Some((tag, url(UPDATE_ASSET)?, url(RELEASE_LIST)?, url(RELEASE_SIG)?))
 }
 
 /// The latest release: from Projord's server, or from GitHub when that fails.
 fn latest(agent: &ureq::Agent) -> Result<Option<Found>> {
     let own = crate::gate::check(OWN_LATEST)
-        .and_then(|_| agent.get(OWN_LATEST).header("User-Agent", "Panoram-updater").call().map_err(anyhow::Error::from))
-        .and_then(|mut r| r.body_mut().read_json::<Value>().map_err(anyhow::Error::from));
+        .and_then(|_| get(agent, OWN_LATEST, None))
+        .and_then(|mut r| r.body_mut().with_config().limit(1 << 20).read_json::<Value>().map_err(anyhow::Error::from));
     match own {
         Ok(v) => return Ok(from_own(&v)),
         Err(e) => log(&format!("Projord's download server: {e:#}; asking GitHub")),
     }
-    let release: Value = agent
-        .get(LATEST)
-        .header("User-Agent", "Panoram-updater")
-        .header("Accept", "application/vnd.github+json")
-        .call()?
-        .body_mut()
-        .read_json()?;
-    Ok(from_github(&release))
+    let release: Value =
+        get(agent, LATEST, Some("application/vnd.github+json"))?.body_mut().with_config().limit(1 << 20).read_json()?;
+    let Some((tag, url, list_url, sig_url)) = github_assets(&release) else {
+        return Ok(None);
+    };
+    let small = |u: &str| -> Result<Vec<u8>> {
+        Ok(get(agent, u, None)?.body_mut().with_config().limit(1 << 20).read_to_vec()?)
+    };
+    let list = small(&list_url)?;
+    let signature = String::from_utf8(small(&sig_url)?).context("the signature isn't text")?;
+    Ok(Some(Found { tag, url, list, signature }))
+}
+
+/// Checks the release list's signature against `keys`, then reads this platform's `asset` from it.
+fn verify(list: &[u8], signature: &str, keys: &[&str], asset: &str) -> Result<Release> {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let sig = b64.decode(signature.trim()).context("the signature isn't base64")?;
+    let signed = keys.iter().any(|k| {
+        b64.decode(k).is_ok_and(|pk| {
+            pk.len() == 32 && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pk).verify(list, &sig).is_ok()
+        })
+    });
+    if !signed {
+        bail!("the release list isn't signed with Projord's update key");
+    }
+    let v: Value = serde_json::from_slice(list).context("reading the release list")?;
+    if v["app"] != "panoram" {
+        bail!("the release list isn't Panoram's");
+    }
+    let tag = v["tag"].as_str().filter(|t| safe_tag(t)).ok_or_else(|| anyhow!("the release list has no tag"))?;
+    let f = &v["files"][asset];
+    let size = f["size"].as_u64().filter(|n| *n > 0).ok_or_else(|| anyhow!("the release list has no size for {asset}"))?;
+    let sha256 = f["sha256"]
+        .as_str()
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| anyhow!("the release list has no SHA-256 for {asset}"))?
+        .to_lowercase();
+    Ok(Release { tag: tag.to_string(), size, sha256 })
+}
+
+/// A tag as the release workflow makes them ("v1.2.3", maybe "-beta.1"): safe in an address.
+fn safe_tag(t: &str) -> bool {
+    t.len() <= 40 && t.starts_with('v') && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+/// Ok when `url` is HTTPS on one of [`HOSTS`], on the usual port, with no user name.
+fn allowed(url: &str) -> Result<()> {
+    let uri: ureq::http::Uri = url.parse().with_context(|| format!("not an address: {url}"))?;
+    let authority = uri.authority().ok_or_else(|| anyhow!("no host in {url}"))?;
+    if uri.scheme_str() != Some("https") {
+        bail!("{url} isn't HTTPS");
+    }
+    if authority.as_str().contains('@') || authority.port_u16().is_some_and(|p| p != 443) {
+        bail!("{url} isn't a plain HTTPS address");
+    }
+    let host = authority.host().to_ascii_lowercase();
+    if !HOSTS.contains(&host.as_str()) {
+        bail!("{host} isn't one of Panoram's update hosts");
+    }
+    Ok(())
+}
+
+/// GETs `url`, following up to five redirects itself so each one is checked with [`allowed`].
+fn get(agent: &ureq::Agent, url: &str, accept: Option<&str>) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut url = url.to_string();
+    for _ in 0..6 {
+        allowed(&url)?;
+        crate::gate::check(&url)?;
+        let mut req = agent.get(&url).header("User-Agent", "Panoram-updater");
+        if let Some(a) = accept {
+            req = req.header("Accept", a);
+        }
+        let resp = req.call().with_context(|| format!("{url}"))?;
+        if !resp.status().is_redirection() {
+            return Ok(resp);
+        }
+        url = resp
+            .headers()
+            .get("location")
+            .and_then(|l| l.to_str().ok())
+            .ok_or_else(|| anyhow!("{url} redirected nowhere"))?
+            .to_string();
+    }
+    bail!("too many redirects")
 }
 
 /// The release file for this platform, as the release workflow names it.
@@ -147,7 +265,13 @@ impl Updater {
 
 /// Checks, downloads and installs. Returns the version installed, or None if already up to date.
 fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
+    if UPDATE_KEYS.is_empty() {
+        bail!("this build has no update key, so it doesn't update itself");
+    }
+    // Redirects are followed by get(), each checked; HTTPS only, redirects included.
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
@@ -156,8 +280,13 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     let Some(found) = latest(&agent)? else {
         return Ok(None);
     };
-    let tag = found.tag.clone();
+    let release = verify(&found.list, &found.signature, UPDATE_KEYS, UPDATE_ASSET)?;
+    if release.tag != found.tag {
+        bail!("the release list is for {}, not {}", release.tag, found.tag);
+    }
+    let tag = release.tag.clone();
     let latest = tag.trim_start_matches('v');
+    // Only newer: an older signed list can't take Panoram back to an older version.
     if !is_newer(latest, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
@@ -167,22 +296,18 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     if std::fs::read_to_string(&marker).is_ok_and(|t| t.trim() == tag) {
         return Ok(None);
     }
-    let (url, size, digest) = (found.url.as_str(), found.size, found.sha256.clone());
 
     set(State::Installing(latest.to_string()));
     let dir = update_dir();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let download = dir.join(ASSET);
-    let got = download_to(&agent, url, &download, size)?;
-    if size > 0 && got.0 != size {
-        bail!("download is {} bytes, expected {size}", got.0);
+    let got = download_to(&agent, &found.url, &download, release.size)?;
+    if got.0 != release.size {
+        bail!("download is {} bytes, expected {}", got.0, release.size);
     }
-    match digest {
-        Some(want) if want != got.1 => bail!("download checksum doesn't match the release"),
-        Some(_) => {}
-        // Every release lists its checksum; never install an unverifiable file.
-        None => bail!("the release has no checksum"),
+    if got.1 != release.sha256 {
+        bail!("download checksum doesn't match the signed release list");
     }
 
     install(&download, &dir)?;
@@ -201,8 +326,8 @@ pub fn percent() -> u64 {
 
 fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result<(u64, String)> {
     PERCENT.store(0, std::sync::atomic::Ordering::Relaxed);
-    let mut resp = agent.get(url).header("User-Agent", "Panoram-updater").call()?;
-    let mut reader = resp.body_mut().as_reader();
+    let resp = get(agent, url, None)?;
+    let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -212,9 +337,13 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result
         if n == 0 {
             break;
         }
+        total += n as u64;
+        // Never more than the signed list says.
+        if total > size {
+            bail!("download is bigger than the release list says");
+        }
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])?;
-        total += n as u64;
         if size > 0 {
             PERCENT.store((total * 100 / size).min(100), std::sync::atomic::Ordering::Relaxed);
         }
@@ -249,6 +378,7 @@ fn install(download: &Path, dir: &Path) -> Result<()> {
     if !new.join("Contents/MacOS/Panoram").exists() {
         bail!("the download has no Panoram.app");
     }
+    check_signature(&new)?;
     let old = old_bundle(&bundle);
     let _ = std::fs::remove_dir_all(&old);
     std::fs::rename(&bundle, &old).context("moving the running copy aside")?;
@@ -277,6 +407,27 @@ fn install(download: &Path, dir: &Path) -> Result<()> {
     std::fs::copy(&new, &staged).context("copying the new version in")?;
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(&staged, &exe).context("replacing the program")?;
+    Ok(())
+}
+
+/// The code requirement a new Panoram.app must meet: signed with a Developer ID Application
+/// certificate (Apple's anchor, the Developer ID marks) issued to PROJORD LLC's team.
+#[cfg(any(test, target_os = "macos"))]
+fn requirement() -> String {
+    format!(
+        "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{TEAM_ID}\""
+    )
+}
+
+/// Refuses a new Panoram.app that isn't intact and signed by PROJORD LLC's Developer ID, or that
+/// Gatekeeper wouldn't open (not notarized).
+#[cfg(target_os = "macos")]
+fn check_signature(app: &Path) -> Result<()> {
+    let path = app.to_string_lossy();
+    run("codesign", &["--verify", "--deep", "--strict", "--test-requirement", &requirement(), &path])
+        .context("the new Panoram.app isn't signed by Projord")?;
+    run("spctl", &["--assess", "--type", "execute", &path]).context("Gatekeeper refuses the new Panoram.app")?;
     Ok(())
 }
 
@@ -359,7 +510,27 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_github, from_own, is_newer, ASSET};
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    /// A test-only update key, made from a fixed seed. Never a real key: Projord's is made offline
+    /// and only its public half is in the code.
+    fn test_key(seed: u8) -> (Ed25519KeyPair, String) {
+        let k = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        let public = base64::engine::general_purpose::STANDARD.encode(k.public_key().as_ref());
+        (k, public)
+    }
+
+    fn list(tag: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({ "app": "panoram", "tag": tag, "files": {
+            UPDATE_ASSET: { "size": 40, "sha256": "AB".repeat(32) },
+            ASSET: { "size": 500, "sha256": "cd".repeat(32) } } }))
+        .unwrap()
+    }
+
+    fn sign(k: &Ed25519KeyPair, list: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(k.sign(list).as_ref())
+    }
 
     /// HTTPS works: asks GitHub for the latest release, as the update check does. Needs the
     /// internet: cargo test -- --ignored https.
@@ -371,24 +542,114 @@ mod tests {
     }
 
     #[test]
+    fn only_a_signed_list_is_used() {
+        let (k, public) = test_key(7);
+        let (other, other_public) = test_key(8);
+        let l = list("v0.5.0");
+        let sig = sign(&k, &l);
+        let r = verify(&l, &sig, &[&public], UPDATE_ASSET).unwrap();
+        assert_eq!(r, Release { tag: "v0.5.0".into(), size: 40, sha256: "ab".repeat(32) });
+        // Any of several keys (while one is replaced).
+        assert!(verify(&l, &sig, &[&other_public, &public], UPDATE_ASSET).is_ok());
+        // Another key, no key, a changed list or a broken signature: refused.
+        assert!(verify(&l, &sign(&other, &l), &[&public], UPDATE_ASSET).is_err());
+        assert!(verify(&l, &sig, &[], UPDATE_ASSET).is_err());
+        let mut changed = l.clone();
+        let at = changed.iter().position(|b| *b == b'4').unwrap();
+        changed[at] = b'5';
+        assert!(verify(&changed, &sig, &[&public], UPDATE_ASSET).is_err());
+        assert!(verify(&l, "not base64!", &[&public], UPDATE_ASSET).is_err());
+        // Signed, but not Panoram's, or without this platform's file.
+        let foreign = serde_json::to_vec(&serde_json::json!({ "app": "other", "tag": "v0.5.0", "files": {} })).unwrap();
+        assert!(verify(&foreign, &sign(&k, &foreign), &[&public], UPDATE_ASSET).is_err());
+        assert!(verify(&l, &sig, &[&public], "Panoram-other.bin").is_err());
+    }
+
+    #[test]
+    fn this_build_has_no_key_until_launch() {
+        // Until the launch key is set, a release build never updates (update() refuses first).
+        for k in UPDATE_KEYS {
+            let pk = base64::engine::general_purpose::STANDARD.decode(k).unwrap();
+            assert_eq!(pk.len(), 32, "an update key is 32 bytes");
+        }
+        if UPDATE_KEYS.is_empty() {
+            let e = update(&|_| {}).unwrap_err();
+            assert!(format!("{e:#}").contains("no update key"), "{e:#}");
+        }
+    }
+
+    #[test]
+    fn only_https_from_projord_or_github() {
+        for ok in [
+            "https://builds.projord.com/panoram/v1.0.0/Panoram-update.exe",
+            "https://github.com/PROJORD-LLC/panoram/releases/download/v1.0.0/Panoram-update.exe",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r",
+            "https://objects.githubusercontent.com/x",
+            "https://BUILDS.projord.com:443/x",
+        ] {
+            assert!(allowed(ok).is_ok(), "{ok}");
+        }
+        for no in [
+            "http://builds.projord.com/panoram/x",
+            "https://evil.example/x",
+            "https://builds.projord.com.evil.example/x",
+            "https://user@builds.projord.com/x",
+            "https://builds.projord.com:8443/x",
+            "file:///C:/x",
+            "builds.projord.com/x",
+        ] {
+            assert!(allowed(no).is_err(), "{no}");
+        }
+    }
+
+    #[test]
     fn reads_projords_list_and_githubs_release_alike() {
-        let own = serde_json::json!({ "tag": "v0.5.0", "files": { ASSET: {
-            "url": format!("https://builds.projord.com/panoram/v0.5.0/{ASSET}"), "size": 10, "sha256": "AB12" } } });
-        let gh = serde_json::json!({ "tag_name": "v0.5.0", "assets": [{ "name": ASSET,
-            "browser_download_url": format!("https://github.com/x/{ASSET}"), "size": 10, "digest": "sha256:AB12" }] });
+        let (k, public) = test_key(7);
+        let l = list("v0.5.0");
+        let sig = sign(&k, &l);
+        let own = serde_json::json!({ "tag": "v0.5.0", "release": String::from_utf8(l.clone()).unwrap(), "signature": sig,
+            "files": { ASSET: { "url": "https://evil.example/x", "size": 10, "sha256": "00" } } });
         let a = from_own(&own).unwrap();
-        let b = from_github(&gh).unwrap();
-        assert_eq!((a.tag.as_str(), a.size, a.sha256.as_deref()), ("v0.5.0", 10, Some("ab12")));
-        assert_eq!((b.tag.as_str(), b.size, b.sha256.as_deref()), ("v0.5.0", 10, Some("ab12")));
-        assert!(a.url.starts_with("https://builds.projord.com/"));
-        // A release whose file for this platform isn't up yet is skipped, not an error.
+        // The address is made from the tag, never taken from the unsigned part of the file.
+        assert_eq!(a.url, format!("https://builds.projord.com/panoram/v0.5.0/{UPDATE_ASSET}"));
+        assert_eq!(verify(&a.list, &a.signature, &[&public], UPDATE_ASSET).unwrap().tag, "v0.5.0");
+        // A release with no signed list, or an odd tag, is skipped.
         assert_eq!(from_own(&serde_json::json!({ "tag": "v0.5.0", "files": {} })), None);
-        assert_eq!(from_github(&serde_json::json!({ "tag_name": "v0.5.0", "assets": [] })), None);
-        // The lighter build is picked over the full one.
-        let both = serde_json::json!({ "tag_name": "v0.5.0", "assets": [
-            { "name": ASSET, "browser_download_url": "https://github.com/x/full", "size": 500, "digest": "sha256:aa" },
-            { "name": super::UPDATE_ASSET, "browser_download_url": "https://github.com/x/light", "size": 40, "digest": "sha256:bb" }] });
-        assert_eq!(from_github(&both).unwrap().url, "https://github.com/x/light");
+        assert_eq!(from_own(&serde_json::json!({ "tag": "../x", "release": "{}", "signature": "" })), None);
+        let asset = |name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("https://github.com/x/{name}") });
+        let gh = serde_json::json!({ "tag_name": "v0.5.0",
+            "assets": [asset(ASSET), asset(UPDATE_ASSET), asset(RELEASE_LIST), asset(RELEASE_SIG)] });
+        let (tag, url, list_url, sig_url) = github_assets(&gh).unwrap();
+        assert_eq!(tag, "v0.5.0");
+        // The lighter build, not the full one.
+        assert_eq!(url, format!("https://github.com/x/{UPDATE_ASSET}"));
+        assert!(list_url.ends_with(RELEASE_LIST) && sig_url.ends_with(RELEASE_SIG));
+        // Files still being attached, or no signed list: skipped.
+        assert_eq!(github_assets(&serde_json::json!({ "tag_name": "v0.5.0", "assets": [] })), None);
+        let unsigned = serde_json::json!({ "tag_name": "v0.5.0", "assets": [asset(UPDATE_ASSET)] });
+        assert_eq!(github_assets(&unsigned), None);
+    }
+
+    #[test]
+    fn mac_requirement_names_projords_team() {
+        let r = requirement();
+        assert!(r.starts_with("=anchor apple generic"));
+        assert!(r.contains("leaf[subject.OU] = \"296A993S5C\""));
+        assert!(!r.contains('\n') && !r.contains("  "), "one line: {r}");
+    }
+
+    /// A list signed by scripts/sign-release.mjs checks out here: run the script with a test key
+    /// (`node scripts/sign-release.mjs make-key <folder>`, then `sign`), then
+    /// `PANORAM_RELEASE_DIR=<out folder> PANORAM_RELEASE_PUB=<key .pub text> cargo test --profile quick updater::tests::script_signature -- --ignored`
+    #[test]
+    #[ignore]
+    fn script_signature() {
+        let dir = PathBuf::from(std::env::var("PANORAM_RELEASE_DIR").unwrap());
+        let public = std::env::var("PANORAM_RELEASE_PUB").unwrap();
+        let l = std::fs::read(dir.join(RELEASE_LIST)).unwrap();
+        let sig = std::fs::read_to_string(dir.join(RELEASE_SIG)).unwrap();
+        let r = verify(&l, &sig, &[public.trim()], UPDATE_ASSET).unwrap();
+        assert!(r.size > 0);
     }
 
     #[test]

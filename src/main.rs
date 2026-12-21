@@ -55,6 +55,7 @@ mod link;
 mod llm;
 mod lessons;
 mod local;
+mod local_trust;
 mod lock;
 mod logs;
 mod media;

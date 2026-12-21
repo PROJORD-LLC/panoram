@@ -158,7 +158,10 @@ fn launch() -> Result<(Child, String)> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 4);
     std::fs::create_dir_all(crate::free_model::engine_dir())?;
     let log = std::fs::File::create(crate::free_model::engine_dir().join("setup-server.log"))?;
+    // A new key each start, so only Panoram can use it (local_trust.rs).
+    let key = crate::local_trust::new_key();
     let mut cmd = Command::new(&server);
+    cmd.env(crate::local_trust::KEY_ENV, &key).args(crate::local_trust::SERVER_ARGS);
     cmd.arg("-m")
         .arg(&model)
         .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--alias", ALIAS, "-c", &CONTEXT.to_string()])
@@ -169,28 +172,37 @@ fn launch() -> Result<(Child, String)> {
         .stderr(log);
     crate::free_model::no_window(&mut cmd);
     let mut child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(800))).http_status_as_error(false).build().into();
+    crate::local_trust::add_own(&url, &key, child.id());
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(60) {
-        if agent.get(&format!("{url}/models")).call().is_ok_and(|r| r.status().is_success()) {
+        if crate::free_model::answers_with(&url, Some(&key)) {
+            // The program answering on the port must be the one just started.
+            if let Err(e) = crate::local_trust::verify_own(&url) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
             return Ok((child, url));
         }
         if !matches!(child.try_wait(), Ok(None)) {
+            crate::local_trust::remove_own(&url);
             bail!("llama-server stopped while loading the setup model");
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     let _ = child.kill();
     let _ = child.wait();
+    crate::local_trust::remove_own(&url);
     bail!("the setup model didn't load within a minute")
 }
 
 /// Stops it (setup is over, or Panoram is quitting).
 pub fn stop() {
     let Ok(mut s) = STATE.lock() else { return };
-    if let State::Ready(child, _) = &mut *s {
+    if let State::Ready(child, url) = &mut *s {
         let _ = child.kill();
         let _ = child.wait();
+        crate::local_trust::remove_own(url);
         crate::logs::append("setup model", "stopped");
     }
     *s = State::Off;
