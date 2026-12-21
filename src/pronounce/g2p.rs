@@ -587,7 +587,8 @@ impl G2P {
                 (t.clone(), norm, !ws.is_empty())
             })
             .collect();
-        let group_tags = self.spacy_tagger.tag(&tagger_input);
+        let mut group_tags = self.spacy_tagger.tag(&tagger_input);
+        fix_read_tags(&tagger_input, &mut group_tags);
         // Subtokenize each spaCy token with misaki's SUBTOKEN_REGEX. Every
         // subtoken inherits the parent's tag; only the last carries the
         // parent's trailing whitespace (`tks[-1].whitespace = token.whitespace`).
@@ -1880,6 +1881,73 @@ impl G2P {
     fn convert_number(&self, word: &str) -> String {
         self.get_number_spoken(word, None, true, "")
             .unwrap_or_else(|| word.to_string())
+    }
+}
+
+/// "read" is said "reed" (now, or a command) or "red" (past). The tagger often calls it past when it
+/// isn't ("agree to the terms and read the policy"), so the words around it decide: after have or
+/// be it's past ("have you read"), after to, a modal, do or please it's now ("can read"), after "and"
+/// or "or" it matches the verb before ("agree ... and read"), and first in a sentence it's a command.
+fn fix_read_tags(words: &[(String, String, bool)], tags: &mut [&str]) {
+    let low: Vec<String> = words.iter().map(|w| w.0.to_lowercase().replace('\u{2019}', "'")).collect();
+    let ends_sentence = |w: &str| matches!(w, "." | "!" | "?" | ";" | ":");
+    for i in 0..low.len().min(tags.len()) {
+        if low[i] != "read" {
+            continue;
+        }
+        // The word before, past adverbs ("already", "not") and a subject ("have you read").
+        let mut j = i;
+        let prev = loop {
+            if j == 0 {
+                break None;
+            }
+            j -= 1;
+            let t = tags[j];
+            if t.starts_with("RB") {
+                continue;
+            }
+            break Some(j);
+        };
+        // A subject between them counts only in a question ("have you read", "can you read");
+        // otherwise the subject says nothing about the tense ("I read it yesterday").
+        let prev = match prev {
+            Some(p) if tags[p] == "PRP" || tags[p] == "NNP" => {
+                let asks = p > 0
+                    && matches!(
+                        low[p - 1].as_str(),
+                        "have" | "has" | "had" | "do" | "does" | "did" | "can" | "could" | "will" | "would" | "should" | "is" | "was" | "are" | "were"
+                    );
+                if !asks {
+                    continue;
+                }
+                Some(p - 1)
+            }
+            other => other,
+        };
+        let Some(p) = prev else {
+            tags[i] = "VB";
+            continue;
+        };
+        let w = low[p].as_str();
+        let tag = match w {
+            "have" | "has" | "had" | "having" | "'ve" | "'d" | "be" | "been" | "being" | "is" | "was" | "were" | "are"
+            | "am" | "'re" | "'m" | "get" | "got" | "gets" => Some("VBN"),
+            "to" | "will" | "would" | "can" | "could" | "should" | "must" | "may" | "might" | "shall" | "do" | "does"
+            | "did" | "please" | "let" | "let's" | "'ll" | "ca" | "wo" | "n't" | "not" | "never" => Some("VB"),
+            "and" | "or" => {
+                // The tense of the verb this one is joined to.
+                (0..p).rev().take_while(|&k| !ends_sentence(&low[k])).find(|&k| tags[k].starts_with("VB") && k + 1 != i).map(|k| match tags[k] {
+                    "VBD" => "VBD",
+                    "VBN" => "VBN",
+                    _ => "VB",
+                })
+            }
+            _ if ends_sentence(w) || w == "\"" || w == "\u{201c}" => Some("VB"),
+            _ => None,
+        };
+        if let Some(t) = tag {
+            tags[i] = t;
+        }
     }
 }
 

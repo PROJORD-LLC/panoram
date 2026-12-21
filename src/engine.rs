@@ -12,7 +12,7 @@ use crate::ui_state::{Tone, UiHandle};
 use crate::{ears, telemetry, voice};
 use crossbeam_channel::RecvTimeoutError;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -26,6 +26,30 @@ const MAX_FRAGMENTS: usize = 3;
 const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(60);
 /// How often a name taken from the Projord account is checked for a change there.
 const PROFILE_SYNC: Duration = Duration::from_secs(180);
+
+/// The training question is first asked by itself only once this many tasks went well this
+/// launch: after Pano has done something real for the person, not straight after setup.
+const TRAINING_AFTER_TASKS: u32 = 2;
+/// Tasks this launch that finished ("done" or "repeated") having done something on the computer.
+/// Kept across sleep and wake (each wake starts a new engine).
+static TASKS_DONE: AtomicU32 = AtomicU32::new(0);
+/// When the last of those finished: the question waits a moment after it.
+static LAST_DONE: Mutex<Option<Instant>> = Mutex::new(None);
+/// The training question was asked by itself this launch. Unanswered, it's asked again on a later
+/// launch; answered, never by itself again (profile.rs training_asked).
+static OFFERED: AtomicBool = AtomicBool::new(false);
+/// Said just before the training question when it follows a task that went well.
+const TRAINING_LEAD_IN: &str = "Glad that worked.";
+/// Said once when Projord can't take the answer to the training question right now.
+const CANT_REACH_TRAINING: &str = "I can't reach Projord right now, so training hasn't started. I'll ask you again another time.";
+
+/// Whether it's a good moment to ask about training by itself: enough tasks went well, the last
+/// finished a few seconds ago, and it hasn't been asked yet this launch.
+fn training_moment() -> bool {
+    !OFFERED.load(Ordering::Relaxed)
+        && TASKS_DONE.load(Ordering::Relaxed) >= TRAINING_AFTER_TASKS
+        && LAST_DONE.lock().ok().and_then(|l| *l).is_some_and(|t| t.elapsed() > Duration::from_secs(3))
+}
 
 pub struct Engine {
     _overlay: Arc<Overlay>,
@@ -304,7 +328,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                         running.store(false, Ordering::Relaxed);
                         return;
                     }
-                    Outcome::Offline | Outcome::ProjordDown => {
+                    Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => {
                         if attempt == 0 {
                             ui.notice(agreement::waiting_line(&outcome), Tone::Warning, &[]);
                             say(agreement::waiting_line(&outcome));
@@ -337,6 +361,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         if pending.is_some() {
             // Already agreed; waiting for Projord. Only turning off is still heard.
             if !heard.doubtful && router::is_turn_off(&heard.text) {
+                // Turning off by voice ends on the same chime as quitting.
+                crate::chime::play(crate::chime::Sound::Quit);
                 running.store(false, Ordering::Relaxed);
                 ui.status("Off");
                 break;
@@ -356,6 +382,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             ui.status("Off");
             break;
@@ -462,6 +490,8 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return;
         }
@@ -545,7 +575,7 @@ fn change_name(ui: &UiHandle, speak: &crossbeam_channel::Sender<String>, name: S
 /// The training question (training_voice.rs), asked once by itself or when the user asks to
 /// start: exactly "I agree" starts it, after Projord checks the answer and signs a receipt; any
 /// clear no declines. Something else said is handed back, so a command given meanwhile isn't
-/// lost; the question isn't asked again by itself either way.
+/// lost. Asked by itself at most once a launch; once answered, never by itself again.
 ///
 /// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
 /// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
@@ -556,15 +586,21 @@ fn offer_training(
     say: &dyn Fn(&str),
     running: &Arc<AtomicBool>,
     app: Option<String>,
+    lead_in: Option<&str>,
 ) -> Option<ears::Heard> {
     use crate::agreement::{self, Outcome};
     use crate::training_voice::{self as tv, Answer};
     let renewing = crate::tester::joined();
     if renewing {
         crate::profile::set_training_renew_asked();
-    } else {
-        crate::profile::set_training_asked();
     }
+    // Not asked by itself again this launch; on a later one only if this goes unanswered.
+    OFFERED.store(true, Ordering::Relaxed);
+    let answered = || {
+        if !renewing {
+            crate::profile::set_training_asked();
+        }
+    };
     let _hear = crate::whisper::hint(tv::HEAR);
     // A no to the new terms: stop now and delete what was sent ("not now" only waits).
     let declined = |soft: bool| {
@@ -594,7 +630,10 @@ fn offer_training(
     ));
     let question = if renewing { tv::RENEW.to_string() } else { tv::question(app.as_deref()) };
     ui.notice(question.clone(), Tone::Normal, tv::LINKS);
-    say(&question);
+    match lead_in {
+        Some(l) => say(&format!("{l} {question}")),
+        None => say(&question),
+    }
     while rx.try_recv().is_ok() {}
     let started = Instant::now();
     let mut hinted = false;
@@ -629,6 +668,7 @@ fn offer_training(
             }
             Answer::No => {
                 ui.user(heard.text.clone());
+                answered();
                 declined(tv::is_later(&heard.text));
                 return None;
             }
@@ -636,6 +676,7 @@ fn offer_training(
             // agreement: that's the exact phrase above, and never deletes anything either.
             Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("decline") => {
                 ui.user(heard.text.clone());
+                answered();
                 declined(true);
                 return None;
             }
@@ -673,6 +714,7 @@ fn offer_training(
         }
         ui.status("Sending your answer to Projord");
         let outcome = agreement::submit(&rec);
+        ui.log(format!("Training answer sent to Projord: {outcome:?}"));
         let line = match outcome {
             Outcome::Confirmed(receipt) => match if renewing {
                 crate::tester::renew(Some(&receipt))
@@ -680,6 +722,7 @@ fn offer_training(
                 crate::tester::join(true, true, Some(&receipt))
             } {
                 Ok(()) => {
+                    answered();
                     ui.log(format!(
                         "{} (agreement {}).",
                         if renewing { "Agreed to the new Training Terms" } else { "Started helping train Pano" },
@@ -689,20 +732,29 @@ fn offer_training(
                     say(tv::AGREED);
                     return None;
                 }
-                Err(e) => format!("Projord confirmed your answer, but training didn't start: {e:#}. Ask me again in a moment."),
-            },
-            Outcome::Offline | Outcome::ProjordDown if attempt < 3 => {
-                let line = agreement::waiting_line(&outcome);
-                ui.warning(line);
-                if attempt == 0 {
-                    say(line);
+                Err(e) => {
+                    ui.log(format!("Projord confirmed the answer, but the tester service refused: {e:#}"));
+                    CANT_REACH_TRAINING.to_string()
                 }
+            },
+            // A short outage: tried again quietly for about twenty seconds before saying anything
+            // (the terms' waiting line is about using Panoram at all, not about training).
+            Outcome::Offline | Outcome::ProjordDown if attempt < 3 => {
+                ui.status("Can't reach Projord yet. Trying again");
                 std::thread::sleep(agreement::retry_delay(attempt).min(Duration::from_secs(20)));
                 continue;
             }
-            Outcome::Offline | Outcome::ProjordDown => "I still can't reach Projord, so training hasn't started. Ask me again later.".to_string(),
-            Outcome::Rejected => "Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.".to_string(),
-            Outcome::Outdated => "The Training Terms changed since this version of Panoram. Once it updates, ask me again.".to_string(),
+            // Projord's side isn't ready (or can't be reached): said once, plainly, and asked
+            // again on a later launch, since nothing was started.
+            Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => CANT_REACH_TRAINING.to_string(),
+            Outcome::Rejected => {
+                answered();
+                "Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.".to_string()
+            }
+            Outcome::Outdated => {
+                answered();
+                "The Training Terms changed since this version of Panoram. Once it updates, ask me again.".to_string()
+            }
         };
         ui.warning(line.clone());
         say(&line);
@@ -987,6 +1039,8 @@ fn connect_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return false;
         }
@@ -1178,6 +1232,8 @@ fn agree_again_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return Agreed::Off;
         }
@@ -1315,6 +1371,8 @@ fn sign_in_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return SignedIn::Off;
         }
@@ -1504,8 +1562,8 @@ fn controller(
                     current = None;
                     ui.status("Listening");
                 }
-                // The one-time training question: quiet for a while, nothing running, Pano not
-                // talking, and another program in front.
+                // The training question: after a task or two went well (training_moment), quiet
+                // for a while, nothing running, Pano not talking, and another program in front.
                 let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
                 if idle && training_check.elapsed() > Duration::from_secs(2) {
                     training_check = Instant::now();
@@ -1514,14 +1572,17 @@ fn controller(
                     let ask_now = if member {
                         !crate::tester::terms_current() && !crate::profile::training_renew_asked()
                     } else {
-                        !crate::profile::training_asked() && crate::training_voice::open_here()
+                        !crate::profile::training_asked() && training_moment() && crate::training_voice::open_here()
                     };
                     if cfg!(windows) && ask_now {
                         if let Some(app) = crate::skill::front_program() {
                             let say = |text: &str| {
                                 let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                             };
-                            handed_back = offer_training(&ui, &utt_rx, &say, &running, Some(app));
+                            // Tied to what just happened, before the question itself (whose words
+                            // stay as they are: they're the notice Projord keeps).
+                            let lead_in = (!member).then_some(TRAINING_LEAD_IN);
+                            handed_back = offer_training(&ui, &utt_rx, &say, &running, Some(app), lead_in);
                             last_heard = Instant::now();
                         }
                     }
@@ -1531,6 +1592,9 @@ fn controller(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         last_heard = Instant::now();
+        // Something new was said: answers still being worked out for earlier ones give way. The
+        // router says below whether it's for Pano at all.
+        let asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
         // Never let a {name} the user said reach the AI as if Pano wrote it (profile.rs).
         let raw = crate::profile::strip_marker(&raw);
         // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
@@ -1564,6 +1628,8 @@ fn controller(
         // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before
         // the router, so it works even while a task is running and never waits on the network.
         if router::is_turn_off(&raw) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             ui.user(raw.clone());
             echo.hush();
             if let Some(t) = &current {
@@ -1797,7 +1863,7 @@ fn controller(
                     let say = |text: &str| {
                         let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                     };
-                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program());
+                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None);
                     continue;
                 }
                 _ if !member => tv::NOT_JOINED.to_string(),
@@ -2207,6 +2273,8 @@ fn controller(
             (false, true) => "follow_up",
             (false, false) => "command",
         };
+        // Not counted as something new while the router decides: it may not be for Pano.
+        ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
@@ -2266,6 +2334,10 @@ fn controller(
             }
         };
         drop(routing);
+        if !matches!(intent, Intent::Ignore | Intent::Pano(_)) {
+            ASKED.store(asked_before + 1, Ordering::Relaxed);
+        }
+        let asked_now = ASKED.load(Ordering::Relaxed);
 
         match intent {
             Intent::Ignore => {
@@ -2286,9 +2358,15 @@ fn controller(
                 telemetry::utterance(&raw, "chat", None);
                 fragments.clear();
                 settle(&ui, &current);
+                // They spoke again while this was worked out (asked again, or something else):
+                // that gets the answer, and this one is neither shown nor said.
+                if stale(asked_now, ASKED.load(Ordering::Relaxed), !utt_rx.is_empty()) {
+                    ui.log("Skipped a reply: you said something newer while it was worked out.");
+                    continue;
+                }
                 ui.message(reply.clone());
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
-                let _ = speak.send(reply);
+                let _ = speak.send(voice::reply(reply));
             }
             Intent::Question(q) => {
                 // Answered in the background like a chat reply: a running task carries on.
@@ -2303,6 +2381,10 @@ fn controller(
                         ui.caption("Searching the web");
                     }
                     match crate::ask::answer_with_sources(&settings, &q) {
+                        // Something newer was asked while this was looked up: that's answered instead.
+                        Ok(_) if stale(asked_now, ASKED.load(Ordering::Relaxed), false) => {
+                            ui.log("Skipped an answer: you asked something newer while it was looked up.");
+                        }
                         Ok((a, sources)) => {
                             // The first time it moved from their own key to Projord's AI: said once, first.
                             let a = match crate::projord::take_switch_line() {
@@ -2311,7 +2393,7 @@ fn controller(
                             };
                             // A searched answer starts with its sites' icons (part P).
                             ui.message_from(a.clone(), sources);
-                            let _ = speak.send(a);
+                            let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
                             let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
@@ -2348,7 +2430,7 @@ fn controller(
                         let say = |text: &str| {
                             let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                         };
-                        handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program());
+                        handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None);
                         continue;
                     }
                     "stop" if member => {
@@ -2445,6 +2527,12 @@ fn controller(
                             ui2.message("Stopped: you took over. I can pick up where I left off whenever you like.");
                             ui2.status("Listening");
                         }
+                        if matches!(outcome, "done" | "repeated") && report.actions > 0 {
+                            TASKS_DONE.fetch_add(1, Ordering::Relaxed);
+                            if let Ok(mut l) = LAST_DONE.lock() {
+                                *l = Some(Instant::now());
+                            }
+                        }
                         telemetry::task(
                             &req2,
                             outcome,
@@ -2478,6 +2566,17 @@ fn controller(
     ui.status("Idle");
 }
 
+/// Counts what the user asks. An answer worked out in the background (a question) is shown and
+/// said only if nothing newer was asked meanwhile, so only the newest answer is heard.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a reply worked out while the user went on talking should be dropped: they asked
+/// something newer (`now` isn't what it was when this was asked) or are already waiting to be
+/// heard again (`waiting`).
+fn stale(asked: u64, now: u64, waiting: bool) -> bool {
+    asked != now || waiting
+}
+
 fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
     t.push_back((Instant::now(), text));
     while t.len() > TRANSCRIPT_MAX
@@ -2497,4 +2596,20 @@ fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
     let avoid = crate::desktop::front_rect().map(|r| if cfg!(target_os = "macos") { r.map(px) } else { r });
     let pointer = enigo::Enigo::new(&enigo::Settings::default()).ok().and_then(|e| e.location().ok()).map(|(x, y)| (px(x), px(y)));
     (avoid.is_some() || pointer.is_some()).then_some(crate::ui_state::BarCommand::Away { avoid, pointer })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stale;
+
+    /// "How's it going?" said again while the first was still being answered: the first answer
+    /// is dropped, so only the newest is shown and said.
+    #[test]
+    fn newer_requests_drop_older_answers() {
+        // Nothing new since it was asked: shown and said.
+        assert!(!stale(4, 4, false));
+        // Asked again (still waiting to be routed), or something newer already handled.
+        assert!(stale(4, 4, true));
+        assert!(stale(4, 5, false));
+    }
 }

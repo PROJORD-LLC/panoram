@@ -278,6 +278,8 @@ pub enum Trigger {
     /// A key combination that acts on the window or program itself, whatever has the keyboard:
     /// Alt+F4, Ctrl+W, Cmd+Q, Win+Down ([`window_shortcut`]).
     Shortcut(What),
+    /// A middle click: on a tab, it closes the tab.
+    MiddleClick,
 }
 
 /// A button in a window's title bar, or the title bar itself, as found at a point.
@@ -325,6 +327,13 @@ pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
     let role = s.element.map(|e| e.role);
     let name = s.element.map(|e| e.name.as_str()).unwrap_or("");
     let field = role == Some(Role::Field);
+    // A middle click on a tab closes it; anywhere else it's judged as a click.
+    if t == Trigger::MiddleClick {
+        if role == Some(Role::Inert) && !name.trim().is_empty() {
+            return Some(What::CloseTab);
+        }
+        return judge(Trigger::Click, s);
+    }
     let sizing = |w: What| if matches!(w, What::Minimize | What::Maximize) && s.sized_ok { None } else { Some(w) };
     if let Trigger::Shortcut(w) = t {
         return sizing(w);
@@ -451,6 +460,39 @@ pub fn window_shortcut(combo: &[Key], mac: bool) -> Option<What> {
     }
 }
 
+/// The one tab the user's own words ask to close, as the words that name it: "close this tab"
+/// gives none (the tab in front), "close the YouTube tab" gives ["youtube"]. None when they
+/// didn't ask to close one tab (several tabs, a window or an app always ask).
+pub fn asks_to_close_tab(words: &str) -> Option<Vec<String>> {
+    let w = words.to_lowercase().replace('\u{2019}', "'");
+    if re(r"\b(?:all|every|other|tabs|both)\b").is_match(&w) {
+        return None;
+    }
+    let c = re(r"\bclose (?:out )?((?:[\w.'-]+ ){0,4}?)tab\b").captures(&w)?;
+    const NOT_A_NAME: &[&str] = &["this", "that", "the", "my", "current", "last", "open", "a", "one", "of", "out"];
+    Some(c[1].split_whitespace().filter(|x| !NOT_A_NAME.contains(x)).map(str::to_string).collect())
+}
+
+/// Whether closing this tab is surely what the user asked for, so it goes ahead without asking.
+/// `asked`: the tab their own words named ([`asks_to_close_tab`]); `title`: the window ("app —
+/// title", whose title is the tab in front); `target`: the tab's own name when a click picks it.
+/// Unsure, so asked about: the AI closing a tab on its own, a name that doesn't match, and a tab
+/// that looks like it has unsaved work (a modified mark, a draft or a form being written).
+pub fn tab_confident(asked: Option<&[String]>, title: &str, target: &str) -> bool {
+    let Some(named) = asked else { return false };
+    let unsaved = |t: &str| {
+        let t = t.trim();
+        t.starts_with('\u{25cf}') || t.contains(" \u{25cf} ") || t.starts_with('*') || t.contains("— *") || t.ends_with('*')
+            || re(r"\b(?:unsaved|not saved|modified|draft|compose|new message|editing|untitled)\b").is_match(t)
+    };
+    let tab = if target.trim().is_empty() { title.split(" — ").nth(1).unwrap_or(title) } else { target };
+    if unsaved(tab) || unsaved(title) {
+        return false;
+    }
+    let both = format!("{title} {target}").to_lowercase();
+    named.iter().all(|n| both.contains(n.as_str()))
+}
+
 /// Whether the user's own words ask to minimize, maximize or resize a window.
 pub fn asks_to_size(words: &str) -> bool {
     re(r"\b(?:minimi[sz]e|maximi[sz]e|restore|full ?screen|smaller|bigger|shrink|enlarge|resize|snap|side by side|tile|hide (?:the |this |that )?window|show (?:the |my )?desktop)").is_match(words)
@@ -547,6 +589,7 @@ pub fn triggers(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), he
     let click = |p: (i32, i32)| (Trigger::Click, Some(p));
     match action {
         Action::Click { button: Button::Right, .. } => vec![],
+        Action::Click { button: Button::Middle, at, .. } => vec![(Trigger::MiddleClick, Some(at.map(to_input).unwrap_or(here)))],
         Action::Click { at, .. } => vec![click(at.map(to_input).unwrap_or(here))],
         Action::Drag { from, to, .. } => vec![click(to_input(*from)), click(to_input(*to))],
         Action::MouseDown => vec![click(here)],
@@ -724,6 +767,10 @@ struct Task {
     allowed_down: Option<(i32, i32)>,
     /// The user's own words for this task asked to minimize, maximize or resize a window.
     sized_ok: bool,
+    /// The user's own words asked to close one tab ("close this tab", "close the YouTube tab"),
+    /// with the words that name it: a close Panoram is confident is that one goes ahead without
+    /// asking ([`tab_confident`]). Used up by the first.
+    tab_ask: Option<Vec<String>>,
 }
 
 static TASK: Mutex<Option<Task>> = Mutex::new(None);
@@ -732,7 +779,7 @@ static TASK: Mutex<Option<Task>> = Mutex::new(None);
 /// forgotten, since the user has just asked for something new.
 pub fn begin(ui: &UiHandle, speak: &Sender<String>, cancel: &Arc<AtomicBool>) {
     if let Ok(mut t) = TASK.lock() {
-        *t = Some(Task { ui: ui.clone(), speak: speak.clone(), cancel: cancel.clone(), described: String::new(), declined: vec![], allowed_down: None, sized_ok: false });
+        *t = Some(Task { ui: ui.clone(), speak: speak.clone(), cancel: cancel.clone(), described: String::new(), declined: vec![], allowed_down: None, sized_ok: false, tab_ask: None });
     }
 }
 
@@ -749,6 +796,7 @@ pub fn set_user_words(text: &str) {
     if let Ok(mut t) = TASK.lock() {
         if let Some(t) = t.as_mut() {
             t.sized_ok = asks_to_size(text);
+            t.tab_ask = asks_to_close_tab(text);
         }
     }
 }
@@ -811,7 +859,7 @@ pub fn check(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here:
             let tap = !matches!(action, Action::Draw { strokes, .. } if strokes.len() > 1);
             // A title-bar button under a click; a double-click on the title bar maximizes.
             let caption = match (trigger, point) {
-                (Trigger::Click, Some(p)) => match probe::caption_at(p) {
+                (Trigger::Click | Trigger::MiddleClick, Some(p)) => match probe::caption_at(p) {
                     Some(Caption::TitleBar) if double => Some(Caption::Maximize),
                     Some(Caption::TitleBar) => None,
                     c => c,
@@ -835,6 +883,24 @@ pub fn check(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here:
             let nearby = nearby.unwrap_or_default();
             let signals = Signals { element: element.as_ref(), nearby: &nearby, title: &window, described: &described, unread, caption, sized_ok };
             let Some(what) = judge(trigger, &signals) else { break };
+            // A tab the user asked to close, surely that one: closed without asking (once).
+            // Windows and apps always ask.
+            if what == What::CloseTab {
+                let target = element.as_ref().filter(|_| point.is_some()).map(|e| e.name.clone()).unwrap_or_default();
+                let sure = TASK.lock().ok().is_some_and(|mut t| {
+                    t.as_mut().is_some_and(|t| {
+                        let ok = tab_confident(t.tab_ask.as_deref(), &window, &target);
+                        if ok {
+                            t.tab_ask = None;
+                        }
+                        ok
+                    })
+                });
+                if sure {
+                    log_line("Closing the tab you asked to close.".to_string());
+                    break;
+                }
+            }
             if asked.contains(&what) {
                 // The user already said yes to this one.
                 break;
@@ -1428,6 +1494,83 @@ mod tests {
         let b = el("", Role::Action);
         let s = Signals { element: Some(&b), described: "I'll close the Chrome window.", ..Default::default() };
         assert_eq!(judge(Trigger::Click, &s), Some(What::Close));
+    }
+
+    /// Closing a tab: done without asking when Panoram is sure it's the tab the user asked to
+    /// close; asked about when unsure (the AI's own idea, another tab, unsaved work, a second
+    /// one). Middle clicks on a tab and a tab's × button count as closing it.
+    #[test]
+    fn closing_a_tab_goes_by_confidence() {
+        let tab = el("Inbox - Gmail", Role::Inert);
+        assert_eq!(judge(Trigger::MiddleClick, &Signals { element: Some(&tab), ..Default::default() }), Some(What::CloseTab));
+        let link = el("Read more", Role::Action);
+        assert_eq!(judge(Trigger::MiddleClick, &Signals { element: Some(&link), ..Default::default() }), None);
+        assert_eq!(click_on(&el("Close tab", Role::Action)), Some(What::CloseTab));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let middle = Action::Click { button: enigo::Button::Middle, count: 1, at: Some((5, 6)), mods: vec![] };
+        assert_eq!(triggers(&middle, &to, (0, 0), false), vec![(Trigger::MiddleClick, Some((5, 6)))]);
+        // What the user's words ask.
+        assert_eq!(asks_to_close_tab("Close this tab"), Some(vec![]));
+        assert_eq!(asks_to_close_tab("can you close the YouTube tab"), Some(vec!["youtube".to_string()]));
+        assert_eq!(asks_to_close_tab("close all the tabs"), None);
+        assert_eq!(asks_to_close_tab("close the other tabs"), None);
+        assert_eq!(asks_to_close_tab("close that window"), None);
+        assert_eq!(asks_to_close_tab("open a new tab"), None);
+        // How sure.
+        let yt: Vec<String> = vec!["youtube".into()];
+        assert!(tab_confident(Some(&[][..]), "chrome — Inbox - Gmail", ""));
+        assert!(tab_confident(Some(&yt[..]), "chrome — Lo-fi beats - YouTube", ""));
+        assert!(tab_confident(Some(&yt[..]), "chrome — Inbox - Gmail", "Lo-fi beats - YouTube"));
+        assert!(!tab_confident(Some(&yt[..]), "chrome — Inbox - Gmail", ""), "another tab");
+        assert!(!tab_confident(None, "chrome — Inbox - Gmail", ""), "the AI's own idea");
+        assert!(!tab_confident(Some(&[][..]), "Code — \u{25cf} main.rs - panoram - Visual Studio Code", ""), "unsaved edits");
+        assert!(!tab_confident(Some(&[][..]), "notepad — *notes.txt - Notepad", ""), "unsaved edits");
+        assert!(!tab_confident(Some(&[][..]), "chrome — New Message - Gmail", ""), "a message being written");
+
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crossbeam_channel::unbounded();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let wait_and_say_no = || {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !ASK.lock().unwrap().as_ref().is_some_and(|a| a.answer.is_none()) {
+                assert!(Instant::now() < until, "no question was asked");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let q = ASK.lock().unwrap().as_ref().unwrap().question.clone();
+            assert_eq!(hear("no", true), Heard::Answered);
+            q
+        };
+        *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Field)), "chrome — Lo-fi beats - YouTube".into(), None));
+        begin(&ui, &speak, &cancel);
+        set_user_words("Close the YouTube tab");
+        let ctrl_w = Action::Key { combo: vec![Key::Control, Key::Unicode('w')], repeat: 1 };
+        // The tab they asked about: no question.
+        assert!(check(&ctrl_w, &to, (0, 0)).is_ok());
+        assert!(ASK.lock().unwrap().is_none());
+        // A second one: unsure, so asked.
+        let a = ctrl_w.clone();
+        let held = std::thread::spawn(move || check(&a, &to, (0, 0)));
+        assert_eq!(wait_and_say_no(), "Should I close this tab?");
+        assert!(held.join().unwrap().is_err());
+        // Asked to close a tab, the AI can't close the whole window with it.
+        end();
+        begin(&ui, &speak, &cancel);
+        set_user_words("close this tab");
+        let alt_f4 = Action::Key { combo: vec![Key::Alt, Key::F4], repeat: 1 };
+        let held = std::thread::spawn(move || check(&alt_f4, &to, (0, 0)));
+        assert_eq!(wait_and_say_no(), "Should I close this window?");
+        assert!(held.join().unwrap().is_err());
+        // The AI closing a tab on its own: asked.
+        end();
+        begin(&ui, &speak, &cancel);
+        set_user_words("play some lo-fi music");
+        let a = ctrl_w.clone();
+        let held = std::thread::spawn(move || check(&a, &to, (0, 0)));
+        assert_eq!(wait_and_say_no(), "Should I close this tab?");
+        assert!(held.join().unwrap().is_err());
+        end();
+        *probe::FAKE.lock().unwrap() = None;
     }
 
     /// The whole hold for a title-bar close button and for Alt+F4: Pano asks, a no refuses it,

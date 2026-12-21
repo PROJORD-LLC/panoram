@@ -68,6 +68,30 @@ mod tests {
         }
     }
 
+    /// Words spelled the same but said differently ("read" as reed or red) follow the sentence.
+    #[test]
+    fn heteronyms_follow_the_sentence() {
+        let Ok(us) = G2P::new(Language::EnglishUS) else { return };
+        let say = |t: &str| us.g2p(t).unwrap().0;
+        let cases: &[(&str, &str)] = &[
+            ("please agree to Panoram's Terms of Use and read its Privacy Policy.", "ɹˈid"),
+            ("Before we get started, please agree to Panoram's Terms of Use and read its Privacy Policy, both updated December 21, 2026.", "ɹˈid"),
+            ("I can read the terms again.", "ɹˈid"),
+            ("Please read the terms.", "ɹˈid"),
+            ("Have you read the Privacy Policy?", "ɹˈɛd"),
+            ("I read it yesterday.", "ɹˈɛd"),
+        ];
+        let mut wrong = vec![];
+        for (text, want) in cases {
+            let ps = say(text);
+            println!("{text}\n  {ps}");
+            if !ps.contains(want) {
+                wrong.push(format!("{text}: wanted {want} in {ps}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Speed and output on a file of sentences, one per line:
     /// PANORAM_G2P_SENTENCES=path cargo test --release g2p_speed -- --ignored --nocapture
     /// With PANORAM_G2P_OUT, writes {"us": [...], "gb": [...]} for comparing with misaki.
