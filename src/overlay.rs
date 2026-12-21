@@ -86,6 +86,23 @@ enum Uncover {
 
 static UNCOVER: std::sync::Mutex<Option<Uncover>> = std::sync::Mutex::new(None);
 
+/// Panoram is quitting: the bar closes the way it always does (back to the circle, which shrinks
+/// away) and doesn't open again.
+static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the bar is on screen (closing included), for quitting once it's gone.
+static SHOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Closes the bar for good, with its closing animation (see [`LEAVING`]).
+pub fn leave() {
+    LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake();
+}
+
+/// Whether the bar is on screen, closing included.
+pub fn showing() -> bool {
+    SHOWING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn bar_rect() -> Option<[i32; 4]> {
     BAR_RECT.lock().ok().and_then(|r| *r)
 }
@@ -97,6 +114,7 @@ pub fn spots() -> Vec<(bool, Col, [i32; 4])> {
 
 fn publish(bar: &Bar) {
     crate::uncover::start();
+    SHOWING.store(bar.shown(), std::sync::atomic::Ordering::SeqCst);
     let r =(bar.shown() && !bar.closing).then(|| {
         let (x, y, w, h) = bar.outline();
         [x as i32, y as i32, (x + w) as i32, (y + h) as i32]
@@ -736,6 +754,8 @@ pub(crate) struct Bar {
     /// On screen at all (from the circle growing in until it has shrunk away).
     shown: bool,
     closing: bool,
+    /// Panoram is quitting ([`LEAVING`]): it closes and stays closed.
+    leaving: bool,
     /// The circle growing in (0 to 1) and shrinking away (0 to 1).
     grow_in: f32,
     shrink: f32,
@@ -803,6 +823,7 @@ impl Bar {
             target: (0.0, 0.0, circle, circle),
             shown: false,
             closing: false,
+            leaving: false,
             grow_in: 1.0,
             shrink: 0.0,
             fade: 1.0,
@@ -1459,6 +1480,8 @@ impl Bar {
             || self.intro_until.is_some()
             || self.orb.holds_open()
             || self.media.holds();
+        // Quitting: nothing holds it open any more.
+        let in_use = in_use && !self.leaving;
         if in_use && (!self.shown || self.closing) {
             self.open();
         } else if !in_use && self.shown && !self.closing {
@@ -2263,6 +2286,7 @@ mod imp {
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
             bar.set_signals(crate::orb::read());
+            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -2630,6 +2654,7 @@ mod other {
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
             bar.set_signals(crate::orb::read());
+            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -3099,6 +3124,22 @@ mod tests {
         run(&mut bar, 3.0, QUIET, false, &m);
         assert!(bar.shown());
         assert!(!bar.animating(), "a still message shouldn't redraw");
+    }
+
+    /// Quitting: the bar goes back to the circle and shrinks away, even with a pinned question or
+    /// the pointer on it, and nothing opens it again.
+    #[test]
+    fn quitting_closes_it_with_its_animation() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Delete 3 files?", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!(bar.shown());
+        bar.hovered = true;
+        bar.leaving = true;
+        run(&mut bar, 0.05, QUIET, false, &m);
+        assert!(bar.shown() && bar.closing, "it closes, not vanishes");
+        run(&mut bar, 2.0, TALK, true, &m);
+        assert!(!bar.shown(), "gone after its animation");
     }
 
     /// "Move out of the way": the spot that covers least of the window in front, clear of the
