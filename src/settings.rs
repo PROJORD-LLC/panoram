@@ -176,7 +176,7 @@ pub fn list() -> String {
          \u{2022} Start with your computer: {}\n\
          \u{2022} AI service: {}\n\
          \u{2022} Training Program: {training}\n\
-         Say a change, like \u{201c}turn off spoken replies\u{201d}. For models and addresses, say \u{201c}advanced settings\u{201d}.",
+         You can change any of these just by asking. Which models I use is in the advanced settings.",
         on_off(v.speak_replies),
         on_off(v.takeover),
         on_off(v.share_usage),
@@ -205,12 +205,12 @@ pub fn advanced() -> String {
         }
         lines.push(format!("\u{2022} Model for understanding what you said: {}", v.router_model));
         if !v.projord {
-            lines.push("To change a model, say \u{201c}what models are there?\u{201d}".to_string());
+            lines.push("I can list the other models if you'd like to change one.".to_string());
         }
     }
     let others: Vec<String> = v.connected.iter().filter(|p| Some(**p) != v.provider).map(|p| switch_name(*p)).collect();
     if !others.is_empty() {
-        lines.push(format!("You can also switch to {}: say \u{201c}use\u{201d} and its name.", join_or(&others)));
+        lines.push(format!("You can also switch to {}.", join_or(&others)));
     }
     lines.join("\n")
 }
@@ -343,7 +343,7 @@ pub fn ask(c: Change) -> (String, bool) {
     let said = match &c {
         Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(*on)),
         Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
-        Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. Say \u{201c}stop\u{201d} to stop me.".to_string(),
+        Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.".to_string(),
         Change::ShareUsage(true) => {
             "Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.".to_string()
         }
@@ -373,7 +373,7 @@ pub fn ask(c: Change) -> (String, bool) {
 }
 
 /// Said when asked to change a model on Projord's AI.
-const PROJORD_MODELS: &str = "Projord picks the model for its AI. To choose your own, add your own AI key: say \u{201c}connect another AI service\u{201d}.";
+const PROJORD_MODELS: &str = "Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.";
 
 /// Said by the new engine after switching AI service.
 pub fn switched_line(p: Provider) -> String {
@@ -512,7 +512,7 @@ fn models_text_in(v: &View, list: Option<&[String]>) -> String {
     if list.len() > SHOWN {
         lines.push(format!("and {} more.", list.len() - SHOWN));
     }
-    lines.push("Say \u{201c}use\u{201d} and a model's name to use it for tasks, or add \u{201c}for understanding\u{201d} for the one that understands what you say.".to_string());
+    lines.push("Tell me which one you'd like for tasks, or for understanding what you say.".to_string());
     lines.join("\n")
 }
 
