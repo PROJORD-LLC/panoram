@@ -87,21 +87,23 @@ pub const SONNET: &str = "claude-sonnet-5-5";
 pub const OWN_MODEL: &str = "projord-1";
 
 /// Whether Projord's own model is one of the models ([`set_own_model`], from
-/// `Config::projord_model`). Off by default, so the models above are the launch's.
-static OWN_MODEL_ON: AtomicBool = AtomicBool::new(false);
+/// `Config::projord_model_off`). On from launch: the router picks it when it's the best choice.
+static OWN_MODEL_ON: AtomicBool = AtomicBool::new(true);
 
 /// Turns Projord's own model on or off as a candidate (when Panoram starts).
 pub fn set_own_model(on: bool) {
     OWN_MODEL_ON.store(on, Ordering::Relaxed);
 }
 
-/// Where Projord's own model goes in a level's list when it's on: first for simple and everyday
-/// requests, the short screen-in, action-out steps it's tuned for, so it's the one measured in
-/// use; it isn't used for hard ones (it can't search the web, and isn't measured on long tasks
-/// yet), which still follow when a request steps up. Change this once it's measured.
+/// Where Projord's own model goes in a level's list: by measurement, like every other model
+/// (owner, Dec 21, 2026: picked when it's the best). It hasn't been measured on the task set
+/// beside the models above yet, so for simple and everyday requests it comes after them, the
+/// next company when they fail; move it up to its measured place once it's compared
+/// (cloud/projord-model/eval_served.py against the others). Not for hard ones: it can't search
+/// the web and isn't measured on long tasks.
 fn own_model_place(level: Level) -> Option<usize> {
     match level {
-        Level::Simple | Level::Everyday => Some(0),
+        Level::Simple | Level::Everyday => Some(usize::MAX),
         Level::Hard => None,
     }
 }
@@ -1210,22 +1212,23 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
 
     #[test]
     fn projords_own_model_only_when_switched_on() {
-        // Off (the default): the launch's lists, unchanged.
+        // Off: the measured lists, unchanged.
         for (level, list) in ROUTES {
             assert_eq!(routes_with(level, false), list.to_vec(), "{level:?}");
             assert!(chain_with(level, false).iter().all(|s| s.provider != Provider::Projord));
         }
-        assert!(!OWN_MODEL_ON.load(Ordering::Relaxed), "off unless config.json turns it on");
-        assert!(chain(Level::Simple).iter().all(|s| s.provider != Provider::Projord));
-        // On: first for simple and everyday requests, the others behind it at other companies.
+        assert!(OWN_MODEL_ON.load(Ordering::Relaxed), "on from launch unless config.json turns it off");
+        // On: in its measured place for simple and everyday requests; until it's compared, after
+        // the measured models.
         for level in [Level::Simple, Level::Everyday] {
             let list = routes_with(level, true);
-            assert_eq!(list[0], Route { provider: Provider::Projord, model: OWN_MODEL });
-            assert_eq!(&list[1..], routes_with(level, false).as_slice(), "the measured models follow");
+            let n = list.len() - 1;
+            assert_eq!(list[n], Route { provider: Provider::Projord, model: OWN_MODEL });
+            assert_eq!(&list[..n], routes_with(level, false).as_slice(), "the measured models come first");
             let chain = chain_with(level, true);
-            assert_eq!((chain[0].provider, chain[0].agent_model.as_str()), (Provider::Projord, OWN_MODEL));
-            assert!(chain[0].projord && chain[0].api_key.is_empty(), "through the relay, with the sign-in");
-            assert_ne!(chain[1].provider, Provider::Projord, "fails over to another company");
+            let own = chain.iter().position(|s| s.provider == Provider::Projord).unwrap();
+            assert_eq!(chain[own].agent_model, OWN_MODEL);
+            assert!(chain[own].projord && chain[own].api_key.is_empty(), "through the relay, with the sign-in");
         }
         // Not for hard ones (no web search of its own): a web question never gets it.
         assert_eq!(routes_with(Level::Hard, true), routes_with(Level::Hard, false));
@@ -1235,8 +1238,9 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len());
         // Its failures move on like any other company's.
         let chain = chain_with(Level::Everyday, true);
-        let (i, _) = failover(&chain, |s| if s.provider == Provider::Projord { Err(anyhow!("HTTP 503: down")) } else { Ok(()) }).unwrap();
-        assert_eq!(i, 1);
+        let own = chain.iter().position(|s| s.provider == Provider::Projord).unwrap();
+        let (i, _) = failover(&chain[own..], |s| if s.provider == Provider::Projord { Err(anyhow!("HTTP 503: down")) } else { Ok(()) }).unwrap();
+        assert_eq!(i, 1, "its failures move on like any other company's");
     }
 
     #[test]
