@@ -577,6 +577,9 @@ struct App {
     log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The bar said an update is installed (once).
     update_said: bool,
+    /// While an update downloads and installs: the orb split into six (which keeps the bar up)
+    /// and the last percent shown.
+    update_shown: Option<(orb::Activity, u64)>,
     /// Turned on once as Panoram started (no window to press Enable in).
     turned_on_at_start: bool,
     /// Started by the computer at sign-in, with setup done: it starts asleep (part K).
@@ -745,6 +748,7 @@ impl App {
             first: start::Start::default(),
             log_sent: Default::default(),
             update_said: false,
+            update_shown: None,
             turned_on_at_start: false,
             start_asleep,
             taskbar_button: taskbar_button_wanted(),
@@ -1594,6 +1598,20 @@ impl eframe::App for App {
                 care::Request::SendLog => self.send_log(ctx),
                 care::Request::DeleteData => self.delete_data(ctx),
             }
+        }
+        // An update on its way: the bar stays up with the six orbs and how far it is.
+        match self.updater.state() {
+            updater::State::Installing(v) => {
+                let n = updater::percent() / 10 * 10;
+                if self.update_shown.as_ref().is_none_or(|(_, shown)| *shown != n) {
+                    let guard = self.update_shown.take().map(|(g, _)| g).unwrap_or_else(orb::transfer);
+                    self.ui.caption(format!("Updating Panoram to {v}\u{2026} {n}%"));
+                    self.update_shown = Some((guard, n));
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
+            _ if self.update_shown.take().is_some() => self.ui.clear_caption(),
+            _ => {}
         }
         // An update installed: said once, in green.
         if let updater::State::Ready(v) = self.updater.state() {
