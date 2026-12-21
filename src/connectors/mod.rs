@@ -530,6 +530,46 @@ pub fn request_note(request: &str) -> String {
     s
 }
 
+/// Whether the request names Projord or a connected service, by name or as it's often heard.
+pub fn names_service(request: &str) -> bool {
+    let lower = format!(" {} ", norm(request));
+    let says = |name: &str, id: &str| {
+        lower.contains(&format!(" {} ", name.to_lowercase())) || known(id).is_some_and(|k| k.heard.iter().any(|h| lower.contains(&format!(" {h} "))))
+    };
+    says("projord", "projord") || connected().iter().any(|c| says(&c.name, &c.id))
+}
+
+/// Whether a connector_call only reads (free_split.rs): Projord's own read tools, or a connected
+/// service's tool that says it only reads, or whose name says so and which the service doesn't
+/// call destructive. Anything that would need the person's yes doesn't count.
+pub fn call_only_reads(input: &Value) -> bool {
+    let service = input["service"].as_str().unwrap_or("").trim();
+    let tool = input["tool"].as_str().unwrap_or("").trim();
+    let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    match find(service) {
+        Some(Err(k)) if k.id == "projord" => builtin::tools().iter().any(|t| t.name == tool && t.read_only == Some(true)),
+        Some(Ok(s)) => {
+            let Ok(tools) = tools_of(&s) else { return false };
+            let t = tools.iter().find(|t| t.name == tool);
+            t.is_some_and(|t| reads_only(t)) && needs_yes(&s, t, tool, &args).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// A tool that only reads: it says so, or its name starts with a reading word and it doesn't
+/// say it's destructive or that it writes.
+fn reads_only(t: &mcp::Tool) -> bool {
+    const READ: &[&str] = &["get", "list", "search", "read", "fetch", "find", "retrieve", "query", "show", "describe", "lookup", "count", "view"];
+    match t.read_only {
+        Some(r) => r,
+        None => {
+            let first = t.name.to_lowercase().split(['_', '-', '.']).next().unwrap_or("").to_string();
+            t.destructive != Some(true) && READ.contains(&first.as_str())
+        }
+    }
+}
+
 /// Tools as the AI reads them: one line each, then its inputs.
 fn describe(tools: &[mcp::Tool]) -> String {
     let mut s = String::new();

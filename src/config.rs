@@ -313,6 +313,24 @@ impl Config {
         self.own_connected() || self.keys.values().any(|k| !k.trim().is_empty())
     }
 
+    /// Panoram's own free model is the AI chosen (free_model.rs), which does only questions and
+    /// one-step commands (free_split.rs).
+    pub fn free_model_chosen(&self) -> bool {
+        self.provider == Provider::Local && self.free_model
+    }
+
+    /// With the free model chosen: the person's own AI key's settings, for tasks on the computer
+    /// (free_split.rs). The first saved key, in the order the services are offered.
+    pub fn task_key(&self) -> Option<RunSettings> {
+        if !self.free_model_chosen() {
+            return None;
+        }
+        let p = Provider::ALL.into_iter().find(|p| *p != Provider::Local && self.keys.get(p).is_some_and(|k| !k.trim().is_empty()))?;
+        let mut c = self.clone();
+        c.provider = p;
+        Some(c.run_settings())
+    }
+
     /// Projord's AI is used: there's no AI key or local model of their own (their own always
     /// wins, and is never counted) and [`without_own_ai`] picks it. Cheap: called every frame.
     pub fn uses_projord(&self) -> bool {
@@ -345,6 +363,24 @@ pub fn without_own_ai(signed_in: bool) -> NoOwnAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The free model chosen with a key saved: tasks go to the key's service (free_split.rs).
+    #[test]
+    fn tasks_go_to_a_saved_key() {
+        let mut cfg = Config::default();
+        cfg.provider = Provider::Local;
+        cfg.local_url = "http://127.0.0.1:41780/v1".into();
+        assert!(cfg.task_key().is_none(), "not the free model");
+        cfg.free_model = true;
+        assert!(cfg.free_model_chosen() && cfg.task_key().is_none(), "no key saved");
+        cfg.keys.insert(Provider::Gemini, " AIza-test ".into());
+        cfg.keys.insert(Provider::OpenRouter, String::new());
+        let k = cfg.task_key().expect("the Gemini key");
+        assert_eq!((k.provider, k.api_key.as_str(), k.projord), (Provider::Gemini, "AIza-test", false));
+        assert!(k.fast_model.is_some(), "Auto: quick commands on the key's fast model");
+        cfg.provider = Provider::Gemini;
+        assert!(cfg.task_key().is_none(), "a key chosen does everything, as before");
+    }
 
     #[test]
     fn own_ai_always_wins() {

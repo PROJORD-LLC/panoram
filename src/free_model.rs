@@ -133,12 +133,12 @@ pub fn gb(bytes: u64) -> String {
 pub fn offer_line(fit: &Fit, size: u64) -> (String, bool) {
     match fit {
         Fit::Good => (
-            format!("I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?", gb(size)),
+            format!("I can set up a free model that runs right here, so what it works on stays on this computer. It's a {} download. Should I go ahead?", gb(size)),
             true,
         ),
         Fit::Slow => (
             format!(
-                "I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?",
+                "I can set up a free model that runs right here, so what it works on stays on this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?",
                 gb(size)
             ),
             true,

@@ -38,6 +38,9 @@ pub struct AgentCtx {
     pub speak: Sender<String>,
     /// Shows each click on screen (a gliding pointer and a press ring).
     pub pointer: Arc<crate::pointer::Pointer>,
+    /// The free model is doing this task (free_split.rs): a few steps, and one read from a
+    /// connected service, before it hands over or stops.
+    pub free_limits: bool,
 }
 
 fn system_prompt(w: u32, h: u32) -> String {
@@ -96,7 +99,8 @@ fn os_hints() -> (&'static str, &'static str, &'static str) {
 /// How a task went: the spoken summary, plus what's recorded in (opt-in) usage data.
 pub struct Report {
     pub summary: String,
-    /// `done`, `repeated` (a repeat automation ran until stopped), `error`, `stopped` or `too_many_steps`.
+    /// `done`, `repeated` (a repeat automation ran until stopped), `error`, `stopped`, `too_many_steps` or `free_limit`
+    /// (the free model stopped short, free_split.rs).
     pub outcome: &'static str,
     pub actions: u32,
     pub failed_actions: u32,
@@ -114,6 +118,8 @@ struct Stats {
     lessons_sent: crate::lessons::Sent,
     /// Shared notes sent with this task, to count how it went for them.
     notes_used: crate::notes::Used,
+    /// Reads from a connected service on the free model (free_split.rs).
+    free_reads: u32,
 }
 
 /// Automations the model set up. Both run until the user says stop or asks for something else.
@@ -413,6 +419,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // Cards from an earlier task don't come up with this one's reply.
     let _ = crate::connectors::builtin::take_stash();
     let _ = crate::connectors::take_used();
+    if ctx.free_limits && crate::free_split::one_step(&h.request) {
+        text.push_str(crate::free_split::FREE_NOTE);
+    }
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
     // Auto: quick commands go to the fast model, the rest to the strong one.
@@ -461,6 +470,8 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     } else {
         ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model
     };
+    // The free model on a one-step command: a few steps, then Projord's AI or a line (free_split.rs).
+    let mut free = ctx.free_limits && !projord;
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();
@@ -581,7 +592,38 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         asked = std::time::Instant::now();
         ui.thinking();
         let stuck = stats.failed_actions >= STEP_UP_FAILURES || (!plan.ongoing && steps >= STEP_UP_STEPS);
-        if can_step_up && stuck {
+        let free_stuck = free && (stats.failed_actions > 0 || plan.ongoing || steps >= crate::free_split::FREE_STEPS);
+        if free_stuck && !crate::account::is_signed_in() {
+            // Only the free model, and it didn't manage: say so rather than keep trying.
+            let line = crate::free_split::NOT_ON_FREE.to_string();
+            ui.log(format!("The free model didn't finish this in {steps} step{}.", if steps == 1 { "" } else { "s" }));
+            ui.message(line.clone());
+            let _ = ctx.speak.send(line.clone());
+            return Ok((line, "free_limit"));
+        } else if free_stuck {
+            // Signed in: Projord's AI picks up from the screen as it is now, counted as usual.
+            free = false;
+            projord = true;
+            can_step_up = level == crate::projord::Level::Everyday;
+            since_start = 0;
+            chain = crate::projord::chain(level);
+            crate::projord::set_step_deadline(Some(level));
+            ui.log("Handing this to Projord's AI: the free model didn't finish it.");
+            ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+            shot = screen::capture()?;
+            hands.note_focus();
+            let resume = format!(
+                "{text}\n\nA smaller model started this task and didn't finish it ({} failed action{} in {steps} step{}). \
+                 The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
+                stats.failed_actions,
+                if stats.failed_actions == 1 { "" } else { "s" },
+                if steps == 1 { "" } else { "s" },
+            );
+            asked = std::time::Instant::now();
+            let (i, s, new_session, new_turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            (at, settings, session, turn) = (i, s, new_session, new_turn);
+            view.saw_full(&shot);
+        } else if can_step_up && stuck {
             // The fast model is stuck: the strong one picks up from the screen as it is now.
             can_step_up = false;
             since_start = 0;
@@ -856,9 +898,24 @@ fn execute_batch(
                     Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })
                 }
             },
+            // The free model reads from a connected service once a task, and changes nothing there
+            // (free_split.rs). Connecting by name only opens the service's sign-in.
+            name if ctx.free_limits
+                && match name {
+                    "connector_call" => stats.free_reads >= 1 || !crate::connectors::call_only_reads(&call.input),
+                    "connector_disconnect" => true,
+                    _ => false,
+                } =>
+            {
+                ctx.ui.trace(format!("{name} not done on the free model"));
+                Ok(ToolOut { text: crate::free_split::FREE_CONNECTOR_NOTE.into(), images: vec![], is_error: true })
+            }
             name if crate::connectors::TOOL_NAMES.contains(&name) => match crate::connectors::run_tool(name, &call.input, &ctx.ui, &ctx.speak) {
                 Ok(o) => {
                     stats.actions += 1;
+                    if ctx.free_limits && name == "connector_call" {
+                        stats.free_reads += 1;
+                    }
                     Ok(ToolOut { text: o.text, images: vec![], is_error: o.is_error })
                 }
                 // Held for the user's yes and not done: handled below like a held click.
