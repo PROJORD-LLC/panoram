@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText } from "./src/index.js";
+import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText, placeOf } from "./src/index.js";
+
+assert.deepEqual(placeOf({ cf: { country: "US", regionCode: "IL", region: "Illinois" } }), { country: "US", region: "IL" });
+assert.deepEqual(placeOf({}), { country: "", region: "" });
 
 for (const yes of ["I agree.", "Yes, I agree.", "I accept.", "Pano, I agree.", "Um, I agree.", "I AGREE!", "I agree to the terms."])
   assert.ok(isClearAgreement(yes), yes);
