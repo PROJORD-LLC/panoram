@@ -216,9 +216,10 @@ automatically (`local.rs`), or to the llama.cpp server Panoram downloads and run
 
 ### Settings for developers
 
-- `PANORAM_NO_UPDATE=1` turns off self-updates. Updates are checked against the SHA-256 digest GitHub
-  publishes for the release file, and each install or failure is written to `update.log` in the data
-  folder.
+- `PANORAM_NO_UPDATE=1` turns off self-updates. An update installs only from a release list signed
+  with PROJORD's update key (`scripts/sign-release.mjs`), whose public half is built in
+  (`UPDATE_KEYS` in `src/updater.rs`); a build without one doesn't update. Each install or failure is
+  written to `update.log` in the data folder.
 - `PANORAM_REAL_MOUSE=1` (Windows) uses the real mouse for everything in place of the virtual touch
   screen and pen.
 - `"dev_upload_logs": true` in `config.json` marks a developer's own copy: it uploads its log as it's
@@ -241,7 +242,7 @@ The binary is `target/release/Panoram.exe` (`target/release/Panoram` on macOS an
 Bump `version` in `Cargo.toml`, then push a matching tag (`git tag v<version> && git push origin
 v<version>`). The release workflow builds Windows, macOS and Linux, attaches the files, and only then
 publishes the release, so installed copies and the projord.com download buttons pick it up once all
-the files are there.
+the files are there. The workflow signs the release list with the `UPDATE_SIGNING_KEY` secret.
 
 ## License
 

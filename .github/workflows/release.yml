@@ -9,10 +9,19 @@
 # Projord's download server (builds.projord.com, the R2 bucket projord-builds):
 #   panoram/<tag>/<file>      each release's files, never changed
 #   panoram/latest/<file>     the latest release's files: projord.com's download buttons
-#   panoram/latest.json       { tag, files, downloads }, written last. `files` lists the lighter
-#                             builds under each platform's name ({ url, size, sha256 }): the
-#                             update check reads it (GitHub's latest release is its fallback).
+#   panoram/latest.json       { tag, release, signature, files, downloads }, written last.
+#                             `release` and `signature` are the signed release list (below): the
+#                             update check reads them (GitHub's latest release is its fallback).
+#                             `files` lists the lighter builds under each platform's name
+#                             ({ url, size, sha256 }) for Panoram from before the signed lists;
 #                             `downloads` lists the full builds, for the website.
+#
+# Update signing: panoram-release.json (the tag and each file's name, size and SHA-256) and its
+# Ed25519 signature panoram-release.json.sig, made by scripts/sign-release.mjs with the
+# UPDATE_SIGNING_KEY secret, go up beside the files on both servers. Panoram installs an update
+# only when the signature checks out against a key in UPDATE_KEYS in src/updater.rs. The script
+# says how to make the key. Without the secret, a tag still ships but unsigned (a warning), unless
+# src/updater.rs already lists a key: then it fails, since no copy would install it.
 # Upload secrets: CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit" on the Projord
 # account) and CLOUDFLARE_ACCOUNT_ID. The full builds are too big for wrangler (about 300 MB at
 # most), so files go up through R2's S3 API, with keys made from that token (Cloudflare: the
@@ -310,10 +319,19 @@ jobs:
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
+      # The signing script and the update keys Panoram has built in, beside the files.
+      - uses: actions/checkout@v5
+        with:
+          path: repo
+          sparse-checkout: |
+            scripts
+            src/updater.rs
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v5
         with: { merge-multiple: true }
       - env:
           GH_TOKEN: "${{ github.token }}"
+          UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}"
           TAG: "${{ github.ref_name }}"
           REPO: "${{ github.repository }}"
           CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}"
@@ -329,6 +347,23 @@ jobs:
             echo "::error::$TAG is already published; make a new version instead of replacing its files."
             exit 1
           fi
+          # 0. The signed release list (scripts/sign-release.mjs). The key is written outside the
+          #    workspace for the moment it's used, and removed whatever happens.
+          SIGNED=""
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            KEYFILE="$RUNNER_TEMP/update-signing.key"
+            trap 'rm -f "$KEYFILE"' EXIT
+            printf '%s' "$UPDATE_SIGNING_KEY" > "$KEYFILE"
+            node repo/scripts/sign-release.mjs sign --key "$KEYFILE" --tag "$TAG" --out . --keys-from repo/src/updater.rs $FILES
+            rm -f "$KEYFILE"
+            SIGNED="panoram-release.json panoram-release.json.sig"
+          elif grep -Eq 'const UPDATE_KEYS: &\[&str\] = &\[ *"' repo/src/updater.rs; then
+            echo "::error::src/updater.rs lists an update key but the UPDATE_SIGNING_KEY secret isn't set: no copy of Panoram would install this release."
+            exit 1
+          else
+            echo "::warning::No UPDATE_SIGNING_KEY secret and no key in src/updater.rs: this release isn't signed, and builds without a key don't update themselves."
+          fi
+          FILES="$FILES $SIGNED"
           # 1. Projord's download server: this release's own folder, then the latest copies.
           # R2's S3 API (multipart, so the full builds fit): keys from the token unless given.
           if [ -z "$R2_ACCESS_KEY_ID" ]; then
@@ -356,6 +391,10 @@ jobs:
           python3 - "$TAG" $FULL > latest.json <<'PY'
           import hashlib, json, os, sys
           tag, full = sys.argv[1], sys.argv[2:]
+          signed = {}
+          if os.path.exists("panoram-release.json"):
+              signed["release"] = open("panoram-release.json", encoding="utf-8").read()
+              signed["signature"] = open("panoram-release.json.sig", encoding="utf-8").read().strip()
           def info(f):
               h = hashlib.sha256()
               with open(f, "rb") as fh:
@@ -363,7 +402,7 @@ jobs:
                       h.update(b)
               return {"url": f"https://builds.projord.com/panoram/{tag}/{f}", "size": os.path.getsize(f), "sha256": h.hexdigest()}
           light = lambda f: f.replace(".exe", "-update.exe").replace(".zip", "-update.zip").replace(".tar.gz", "-update.tar.gz")
-          out = {"tag": tag, "files": {f: info(light(f)) for f in full}, "downloads": {f: info(f) for f in full}}
+          out = {"tag": tag, **signed, "files": {f: info(light(f)) for f in full}, "downloads": {f: info(f) for f in full}}
           print(json.dumps(out, indent=1))
           PY
           put "panoram/latest.json" latest.json "public, max-age=60"
