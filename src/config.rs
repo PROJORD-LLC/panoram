@@ -130,10 +130,15 @@ pub struct Config {
     /// when Panoram finds one running; empty until then.
     #[serde(default)]
     pub local_url: String,
-    /// The model on this computer is Panoram's own free model (free_model.rs): Panoram starts its
-    /// server when it opens and stops it when it quits.
+    /// Panoram runs the model on this computer itself: it starts it when it opens and stops it
+    /// when it quits. Its own free model (free_model.rs), or what [`Config::local_start`] names.
     #[serde(default)]
     pub free_model: bool,
+    /// What Panoram starts for the model on this computer when it isn't the free model: a model
+    /// file it found, run by its own llama-server, or Ollama or LM Studio it found installed
+    /// (local.rs). None: the free model, or a server someone else runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_start: Option<LocalStart>,
     /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
     /// too). Also turned on and off by voice. Stored under a new name: the old setting was off
     /// by default for Windows' voice, and Pano's own voice starts on for everyone.
@@ -184,6 +189,23 @@ pub struct Config {
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_upload_logs: bool,
+}
+
+/// What Panoram starts for a model on this computer it found (local.rs), kept so it starts again
+/// each time Panoram opens.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalStart {
+    /// A model file, run by Panoram's own llama-server, with its image part if it has one.
+    File {
+        model: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mmproj: Option<PathBuf>,
+    },
+    /// Ollama, started with `ollama serve`.
+    Ollama { program: PathBuf },
+    /// LM Studio's server, started with `lms server start`.
+    LmStudio { lms: PathBuf },
 }
 
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
@@ -316,7 +338,7 @@ impl Config {
     /// Panoram's own free model is the AI chosen (free_model.rs), which does only questions and
     /// one-step commands (free_split.rs).
     pub fn free_model_chosen(&self) -> bool {
-        self.provider == Provider::Local && self.free_model
+        self.provider == Provider::Local && self.free_model && self.local_start.is_none()
     }
 
     /// With the free model chosen: the person's own AI key's settings, for tasks on the computer
@@ -391,6 +413,13 @@ mod tests {
         cfg.provider = Provider::Local;
         cfg.local_url = "http://localhost:11434/v1".into();
         assert!(cfg.has_own_ai() && !cfg.uses_projord(), "nor a chosen local model");
+        // A model file Panoram found and runs is the person's own, with no free-model limits.
+        cfg.free_model = true;
+        assert!(cfg.free_model_chosen());
+        cfg.local_start = Some(LocalStart::File { model: "C:/m/llama.gguf".into(), mmproj: None });
+        assert!(!cfg.free_model_chosen());
+        let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.local_start, cfg.local_start, "kept across restarts");
         assert_eq!(without_own_ai(false), NoOwnAi::Connect, "no account, no Projord AI");
         assert_eq!(without_own_ai(true), NoOwnAi::Projord);
     }

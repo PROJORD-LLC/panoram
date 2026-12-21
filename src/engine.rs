@@ -1003,7 +1003,9 @@ fn connect_by_voice(
     };
     let _hear = crate::whisper::hint(connect::HEAR);
     let mut chatter = ChatterCount::new(true);
-    let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
+    // A model already on this computer (local.rs): a server running, then Ollama or LM Studio
+    // installed, then a model file; started if needed, saying so. Before the terms, running only.
+    let find_local = || crate::local::connect_best(&|line: &str| ask(line, Tone::Normal)).map(Connection::Local);
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
     let begin_free = || {
