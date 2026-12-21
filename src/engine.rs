@@ -432,6 +432,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
 /// their own goes on the Projord account too; otherwise it stays on this computer.
 fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>) {
     use crate::profile::{self, Confirm};
+    // Pano's setup model on this computer, while no AI is connected yet.
+    let _setup_model = (!crate::config::Config::load().connected()).then(crate::setup_model::Session::begin);
     // Expected answers for the speech model, changed with the name being checked. Cleared before
     // it's set again, so the guard puts back the hint from before this step.
     let mut hear: Option<crate::whisper::HintGuard> = None;
@@ -452,6 +454,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
     let ask = |text: &str| {
         ui.notice(text.to_string(), Tone::Normal, &[]);
         say(text);
+        crate::setup_ai::pano_said(text);
     };
     let from_account = crate::account::signed_in()
         .and_then(|_| crate::account::profile_name().ok().flatten())
@@ -506,8 +509,57 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             last_line(profile::SKIPPED);
             return;
         }
+        // The phrases here first; only what they miss goes to the setup model on this computer
+        // (setup_ai.rs), as one of this step's tools.
+        let missed = match &checking {
+            Some((n, _)) => matches!(profile::understood(&heard.text, n), Some(Confirm::Unclear)),
+            None => profile::heard_name(&heard.text).is_none(),
+        };
+        let ai = if missed {
+            let _busy = ui.busy();
+            crate::setup_ai::understand(&crate::setup_ai::Step::Name(checking.as_ref().map(|(n, _)| n.clone())), &heard.text)
+        } else {
+            None
+        };
+        // The setup model's answer to the name, when it gave one.
+        let (mut picked, mut picked_name): (Option<Confirm>, Option<String>) = (None, None);
+        if let Some(m) = ai {
+            use crate::setup_ai::Tool;
+            match m.tool {
+                Tool::Control(phrase) => {
+                    if !base_command(ui, &phrase, say) && router::is_turn_off_in_setup(&phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                    continue;
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    let again = match &checking {
+                        Some((n, _)) => format!("Should I call you {n}?"),
+                        None => "What should I call you?".to_string(),
+                    };
+                    ask(&format!("{} {again}", m.say));
+                    continue;
+                }
+                Tool::Nothing => {
+                    ui.clear_caption();
+                    continue;
+                }
+                Tool::SkipName => {
+                    profile::skip_name();
+                    last_line(profile::SKIPPED);
+                    return;
+                }
+                Tool::Yes => picked = Some(Confirm::Yes),
+                Tool::No => picked = Some(Confirm::No),
+                Tool::Name(n) if checking.is_some() => picked = Some(Confirm::Instead(n)),
+                Tool::Name(n) => picked_name = Some(n),
+                _ => {}
+            }
+        }
         match checking.clone() {
-            Some((n, account)) => match profile::understood(&heard.text, &n) {
+            Some((n, account)) => match picked.map(Some).unwrap_or_else(|| profile::understood(&heard.text, &n)) {
                 None => {
                     profile::skip_name();
                     last_line(profile::SKIPPED);
@@ -548,7 +600,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     }
                 },
             },
-            None => match profile::heard_name(&heard.text) {
+            None => match picked_name.or_else(|| profile::heard_name(&heard.text)) {
                 Some(n) => {
                     expect(true);
                     ask(&profile::check_back(&n, &heard.text, checks));
@@ -1000,9 +1052,41 @@ fn connect_by_voice(
     let ask = |text: &str, tone: Tone| {
         ui.notice(text.to_string(), tone, &[]);
         say(text);
+        crate::setup_ai::pano_said(text);
     };
     let _hear = crate::whisper::hint(connect::HEAR);
     let mut chatter = ChatterCount::new(true);
+    // After answering a question, what's needed next.
+    let next = |wait: &Wait| -> String {
+        match wait {
+            Wait::Choice => connect::NEXT_CHOICE.to_string(),
+            Wait::Own => connect::OWN.to_string(),
+            Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
+            Wait::FreeModel => "Should I download the free model?".to_string(),
+            Wait::Downloading => crate::free_model::busy_line(),
+        }
+    };
+    let step_of = |wait: &Wait| match wait {
+        Wait::Choice => crate::setup_ai::Step::Choice,
+        Wait::Own => crate::setup_ai::Step::Own,
+        Wait::Key(p) => crate::setup_ai::Step::Key(*p),
+        Wait::FreeModel => crate::setup_ai::Step::FreeModel,
+        Wait::Downloading => crate::setup_ai::Step::Downloading,
+    };
+    // What Pano wasn't sure of and asked about first ("Should I open OpenRouter's page?").
+    let mut asked_first: Option<crate::setup_ai::Meant> = None;
+    // Pano's setup model on this computer during first setup (not when connecting from settings,
+    // where the connected AI carries on); stopped when this step ends.
+    let _setup_model = from_settings.is_none().then(crate::setup_model::Session::begin);
+    // "Later" at the AI step, during first setup: Pano says so and turns off (Panoram stays in the
+    // tray), and setup picks up at this step next time.
+    let pausable = |wait: &Wait| from_settings.is_none() && matches!(wait, Wait::Choice | Wait::Own | Wait::Key(_));
+    let pause = |wait: &Wait| {
+        crate::setup_ai::pause_at(step_of(wait));
+        ask(connect::PAUSED, Tone::Normal);
+        crate::chime::play(crate::chime::Sound::Quit);
+        running.store(false, Ordering::Relaxed);
+    };
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
@@ -1064,6 +1148,19 @@ fn connect_by_voice(
             ask(connect::OWN, Tone::Normal);
             wait = Wait::Own;
         }
+        // Paused last time ("later"): picked up at the same step.
+        _ if from_settings.is_none() => match crate::setup_ai::take_paused() {
+            Some(crate::setup_ai::Step::Own) => {
+                ask(connect::OWN, Tone::Normal);
+                wait = Wait::Own;
+            }
+            Some(crate::setup_ai::Step::Key(p)) => {
+                connect::open_page(p.key_url());
+                ask(&connect::key_page_line(p), Tone::Normal);
+                wait = Wait::Key(p);
+            }
+            _ => ask(connect::ASK, Tone::Normal),
+        },
         _ => ask(connect::ASK, Tone::Normal),
     }
     while running.load(Ordering::Relaxed) {
@@ -1103,8 +1200,111 @@ fn connect_by_voice(
             continue;
         }
         ui.user(heard.text.clone());
+        if pausable(&wait) && asked_first.is_none() && connect::wants_pause(&heard.text) {
+            pause(&wait);
+            return false;
+        }
+        // The setup model on this computer (setup_ai.rs): what was meant, as one of this step's
+        // tools. A yes to what it asked about first does it; a no doesn't.
+        let ai = match asked_first.take().map(|m| (crate::free_model::answer(&heard.text), m)) {
+            Some((Some(true), m)) => Some(crate::setup_ai::Meant { sure: true, ..m }),
+            Some((Some(false), _)) => {
+                ask(&format!("Okay. {}", next(&wait)), Tone::Normal);
+                continue;
+            }
+            _ => {
+                let _busy = ui.busy();
+                crate::setup_ai::understand(&step_of(&wait), &heard.text)
+            }
+        };
+        let mut from_ai: Option<&'static str> = None;
+        if let Some(m) = &ai {
+            use crate::setup_ai::Tool;
+            // Not sure, and it would do something: asked first.
+            if m.acts() && !m.sure {
+                let q = if m.say.is_empty() { "Sorry, I'm not sure what you'd like. Could you say it another way?".to_string() } else { m.say.clone() };
+                ask(&q, Tone::Normal);
+                asked_first = Some(m.clone());
+                continue;
+            }
+            match &m.tool {
+                Tool::PauseSetup if pausable(&wait) => {
+                    pause(&wait);
+                    return false;
+                }
+                Tool::Control(phrase) => {
+                    if !base_command(ui, phrase, say) && router::is_turn_off_in_setup(phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return false;
+                    }
+                    continue;
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    chatter.heard(true);
+                    ask(&format!("{} {}", m.say, next(&wait)), Tone::Normal);
+                    continue;
+                }
+                Tool::Nothing => {
+                    if chatter.heard(false) == Chatter::TurnOff {
+                        ask(CHATTER_OFF, Tone::Normal);
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return false;
+                    }
+                    ui.clear_caption();
+                    continue;
+                }
+                _ => {}
+            }
+            from_ai = match &m.tool {
+                Tool::SignIn => Some("sign_in"),
+                Tool::Service(Provider::Anthropic) => Some("anthropic"),
+                Tool::Service(Provider::OpenAI) => Some("openai"),
+                Tool::Service(Provider::Gemini) => Some("gemini"),
+                Tool::Service(_) => Some("openrouter"),
+                Tool::OwnAi => Some("own_ai"),
+                Tool::ThisComputer(_) => Some("local"),
+                Tool::KeyCopied => Some("copied"),
+                Tool::Choices => Some("other"),
+                Tool::Cancel | Tool::PauseSetup => Some("cancel"),
+                Tool::FreeModel(true) => Some("yes"),
+                Tool::FreeModel(false) => Some("no"),
+                _ => None,
+            };
+        }
         // While the free model downloads: stopping it, or how far along it is.
         if matches!(wait, Wait::Downloading) {
+            if let Some(label) = from_ai {
+                if matches!(label, "cancel" | "no") {
+                    setup = None;
+                    ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                } else {
+                    ask(&crate::free_model::busy_line(), Tone::Normal);
+                }
+                continue;
+            }
+        }
+        if matches!(wait, Wait::FreeModel) {
+            match from_ai {
+                Some("yes") => {
+                    ask(crate::free_model::STARTED, Tone::Normal);
+                    setup = Some(begin_free());
+                    wait = Wait::Downloading;
+                    continue;
+                }
+                Some("no") => {
+                    ask(&format!("{} {}", crate::free_model::DECLINED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // Without the setup model (none in this copy, or it couldn't load or answer): the set
+        // phrases and the sorter, as before.
+        if ai.is_none() && matches!(wait, Wait::Downloading) {
             if connect::is_cancel(&heard.text) || crate::free_model::answer(&heard.text) == Some(false) {
                 setup = None;
                 ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
@@ -1116,7 +1316,7 @@ fn connect_by_voice(
         }
         // Asked whether to download it: any yes or no. Anything else goes on below (another
         // choice, or a question).
-        if matches!(wait, Wait::FreeModel) {
+        if ai.is_none() && matches!(wait, Wait::FreeModel) {
             match crate::free_model::answer(&heard.text) {
                 Some(true) => {
                     ask(crate::free_model::STARTED, Tone::Normal);
@@ -1142,8 +1342,8 @@ fn connect_by_voice(
         .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"))
         // "Try again" after the sign-in page timed out, was turned down or couldn't open.
         .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
-        // What was meant: the set phrases, with the small model on this computer behind them.
-        let meant = first.or_else(|| connect::meant(&heard.text));
+        // What was meant: the setup model's pick, or the set phrases with the sorter behind them.
+        let meant = if ai.is_some() { from_ai } else { first.or_else(|| connect::meant(&heard.text)) };
         // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
         // and after a few in a row Pano turns off rather than repeating itself.
         match chatter.heard(meant.is_some()) {
@@ -1186,16 +1386,6 @@ fn connect_by_voice(
             say(connect::CANCELLED);
             return false;
         }
-        // After answering a question, what's needed next.
-        let next = |wait: &Wait| -> String {
-            match wait {
-                Wait::Choice => connect::NEXT_CHOICE.to_string(),
-                Wait::Own => connect::OWN.to_string(),
-                Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
-                Wait::FreeModel => "Should I download the free model?".to_string(),
-                Wait::Downloading => crate::free_model::busy_line(),
-            }
-        };
         let service = |label: &str| match label {
             "anthropic" => Some(Provider::Anthropic),
             "openai" => Some(Provider::OpenAI),
@@ -1380,8 +1570,11 @@ fn sign_in_by_voice(
     let tell = |(shown, said): (String, String), tone: Tone| {
         ui.notice(shown, tone, &[]);
         say(&said);
+        crate::setup_ai::pano_said(&said);
     };
     let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
+    // What Pano wasn't sure of and asked about first.
+    let mut asked_first: Option<crate::setup_ai::Meant> = None;
     let started = {
         let _busy = ui.busy();
         ui.status("Opening Projord's sign-in page");
@@ -1475,6 +1668,63 @@ fn sign_in_by_voice(
             continue;
         }
         ui.user(heard.text.clone());
+        // The setup model understands it (setup_ai.rs); the set phrases below when it can't.
+        let ai = match asked_first.take().map(|m| (crate::free_model::answer(&heard.text), m)) {
+            Some((Some(true), m)) => Some(crate::setup_ai::Meant { sure: true, ..m }),
+            Some((Some(false), _)) => {
+                tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
+                continue;
+            }
+            _ => {
+                let _busy = ui.busy();
+                crate::setup_ai::understand(&crate::setup_ai::Step::SignIn, &heard.text)
+            }
+        };
+        if let Some(m) = ai {
+            use crate::setup_ai::Tool;
+            if m.acts() && !m.sure {
+                let q = if m.say.is_empty() { "Sorry, I'm not sure what you'd like. Could you say it another way?".to_string() } else { m.say.clone() };
+                tell((q.clone(), q), Tone::Normal);
+                asked_first = Some(m);
+                continue;
+            }
+            match m.tool {
+                Tool::Cancel | Tool::Choices => {
+                    tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
+                    return SignedIn::Cancelled;
+                }
+                Tool::PageAgain => {
+                    if connect::open_sign_in_page(&d.verify_url) {
+                        tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+                    } else {
+                        tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+                    }
+                }
+                Tool::SignedIn => {
+                    chatter.heard(true);
+                    claimed = true;
+                    next = Instant::now();
+                }
+                Tool::Control(phrase) => {
+                    if !base_command(ui, &phrase, say) && router::is_turn_off_in_setup(&phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return SignedIn::Off;
+                    }
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    chatter.heard(true);
+                    let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
+                    tell((format!("{} {shown}", m.say), format!("{} {said}", m.say)), Tone::Normal);
+                }
+                _ => {
+                    // Not said to Pano: left alone (they may be signing in while talking).
+                    chatter.heard(false);
+                    ui.clear_caption();
+                }
+            }
+            continue;
+        }
         if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
             tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
             return SignedIn::Cancelled;
