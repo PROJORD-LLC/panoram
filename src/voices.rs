@@ -41,7 +41,7 @@ fn id_of(c: char) -> Option<usize> {
 }
 
 /// Vowel symbols: each is the centre of one syllable (diphthongs are one symbol in misaki).
-fn is_vowel(c: char) -> bool {
+pub(crate) fn is_vowel(c: char) -> bool {
     "AIOQWYaeiouæɑɐɒɔəɚɛɜɝɪʊʌᵊɨɯøœɤ".contains(c)
 }
 
@@ -267,13 +267,26 @@ impl Model {
         Ok(self.pronouncer(info(voice).british)?.phonemes(text))
     }
 
-    /// One sentence in a voice. Longer than the model takes in one pass, it's split at spaces.
+    /// One sentence in a voice, with the pitch its words call for at the end (a yes/no question
+    /// rises, intonation.rs). Longer than the model takes in one pass, it's split at spaces.
     pub fn say(&self, voice: &str, text: &str, speed: f32) -> Result<Spoken> {
-        let ps = self.phonemes(voice, text)?;
-        self.say_phonemes(voice, &ps, speed)
+        self.say_with(voice, text, speed, crate::intonation::contour(crate::intonation::lang_of_voice(voice), text))
     }
 
+    /// A sentence, or a piece of one, with the end's pitch given: a sentence said in pieces takes
+    /// the whole sentence's contour on its last piece.
+    pub fn say_with(&self, voice: &str, text: &str, speed: f32, contour: crate::intonation::Contour) -> Result<Spoken> {
+        let ps = self.phonemes(voice, text)?;
+        self.make(voice, &ps, speed, contour, None)
+    }
+
+    #[cfg(test)]
     pub fn say_phonemes(&self, voice: &str, ps: &str, speed: f32) -> Result<Spoken> {
+        self.make(voice, ps, speed, crate::intonation::Contour::Level, None)
+    }
+
+    /// `seed` fixes the model's random numbers, so two runs can be compared by ear.
+    fn make(&self, voice: &str, ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
         let style_pack = self.styles.get(info(voice).id).ok_or_else(|| anyhow!("no voice {voice}"))?;
         let chars: Vec<char> = ps.chars().filter(|&c| id_of(c).is_some()).collect();
         let mut out = Spoken { samples: vec![], marks: vec![], lead: 0, trail: 0 };
@@ -286,7 +299,13 @@ impl Model {
             }
             let row = (ids.len() - 1).min(509);
             let style = &style_pack[row * 256..(row + 1) * 256];
-            let (samples, durs) = self.kokoro.speak(&ids, style, speed, &mut Trace::default())?;
+            let mut trace = Trace { seed, ..Default::default() };
+            // The end's pitch goes on the last piece, the one the sentence ends in.
+            if n == last && contour != crate::intonation::Contour::Level {
+                let spoken = piece.to_vec();
+                trace.pitch = Some(Box::new(move |f0: &mut [f32], loud: &[f32], durs: &[usize]| crate::intonation::apply(contour, &spoken, f0, loud, durs)));
+            }
+            let (samples, durs) = self.kokoro.speak(&ids, style, speed, &mut trace)?;
             // durs has the two ends; the phonemes are in between.
             let timed: Vec<(char, usize)> = piece.iter().zip(&durs[1..]).map(|(&c, &d)| (c, d * FRAME)).collect();
             let base = out.samples.len() + durs[0] * FRAME;
@@ -637,6 +656,135 @@ mod tests {
             let tail: Vec<String> = voiced[voiced.len().saturating_sub(12)..].iter().map(|v| format!("{v:.0}")).collect();
             println!("{text:?} {ps:?}: pitch mid {:.0} Hz, last fifth {:.0} Hz; last 12: {}", avg(&voiced[k * 2..k * 3]), avg(&voiced[voiced.len() - k..]), tail.join(" "));
         }
+    }
+
+    /// Questions in the real voice (skipped without the voice files): each said level and with
+    /// its contour, from the same random numbers. The rise is measured in the sound with a pitch
+    /// tracker; the length, stop marks and quiet at each end must not change, and the bend must
+    /// add no jump bigger than the voice's own. With PANORAM_INTONATION_OUT set, both versions are
+    /// written there as WAVs to compare by ear.
+    /// cargo test --profile quick question_rises_in_the_real_voice -- --nocapture
+    #[test]
+    fn question_rises_in_the_real_voice() {
+        use crate::intonation::{apply, contour, stretch, track, Contour};
+        if !dir().join("kokoro.safetensors").exists() {
+            return;
+        }
+        let out = std::env::var("PANORAM_INTONATION_OUT").ok().map(PathBuf::from);
+        if let Some(o) = &out {
+            std::fs::create_dir_all(o).unwrap();
+        }
+        let m = Model::load(&dir()).unwrap();
+        let semis = |a: f32, b: f32| 12.0 * (b / a).log2();
+        let median = |mut v: Vec<f32>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let lines = [
+            ("af_heart", "Is it on?"),
+            ("af_heart", "Do you want the British voice?"),
+            ("af_heart", "Jordan, want me to get better at Chrome and your other apps?"),
+            ("af_heart", "So, should I open Spotify for you?"),
+            ("af_heart", "That's the one, right?"),
+            ("bm_fable", "Can you hear me now?"),
+            ("bm_fable", "Did that work?"),
+        ];
+        let mut measured = 0;
+        for (n, (v, text)) in lines.iter().enumerate() {
+            let c = contour("en", text);
+            assert_ne!(c, Contour::Level, "{text}");
+            let ps = m.phonemes(v, text).unwrap();
+            let chars: Vec<char> = ps.chars().filter(|&ch| id_of(ch).is_some()).collect();
+            let ids: Vec<usize> = chars.iter().filter_map(|&ch| id_of(ch)).collect();
+            let row = (ids.len() - 1).min(509);
+            let style = &m.styles[info(v).id][row * 256..(row + 1) * 256];
+            let run = |bent: bool| {
+                let mut tr = Trace { keep: true, seed: Some(7), ..Default::default() };
+                if bent {
+                    let spoken = chars.clone();
+                    tr.pitch = Some(Box::new(move |f0: &mut [f32], loud: &[f32], d: &[usize]| apply(c, &spoken, f0, loud, d)));
+                }
+                let t = std::time::Instant::now();
+                let (audio, durs) = m.kokoro.speak(&ids, style, 1.0, &mut tr).unwrap();
+                let took = t.elapsed();
+                let f0 = tr.stages.iter().find(|(name, _)| name == "f0").unwrap().1.clone();
+                let loud = tr.stages.iter().find(|(name, _)| name == "n").unwrap().1.clone();
+                (audio, durs, f0, took, loud)
+            };
+            let (flat, fd, ff0, flat_took, loud) = run(false);
+            let (bent, bd, bf0, bent_took, _) = run(true);
+            assert_eq!(flat.len(), bent.len(), "{text}: length changed");
+            assert_eq!(fd, bd, "{text}: timing changed");
+            // The cost of the bend alone.
+            let mut f0 = ff0.clone();
+            let t = std::time::Instant::now();
+            apply(c, &chars, &mut f0, &loud, &fd);
+            let cost = t.elapsed();
+            assert!(cost.as_micros() < 1_000, "{text}: bend took {cost:?}");
+            // The stretch that rises, in samples (300 a pitch point).
+            let (from, peak, _) = stretch(&chars, &ff0, &loud, &fd).unwrap();
+            let (from, to) = (from * 300, peak * 300);
+            let hop = 120;
+            // The pitch in the sound, every 5 ms, over the stretch (the tracker's window is 30 ms:
+            // started 15 ms early so each point is centred where it says).
+            let tracked = |x: &[f32]| -> Vec<f32> { track(&x[from.saturating_sub(360)..(to + 1200).min(x.len())], 24_000.0, hop).into_iter().take((to - from) / hop).collect() };
+            let (lt, bt) = (tracked(&flat), tracked(&bent));
+            // Octave slips (a breathy voice read an octave low) put right against the pitch the
+            // model asked for at that moment, as a tracker would by following the curve.
+            let fix = |p: Vec<f32>, curve: &[f32]| -> Vec<f32> {
+                p.iter()
+                    .enumerate()
+                    .map(|(i, &v)| {
+                        let want = curve[((from + i * hop) / 300).min(curve.len() - 1)];
+                        if v <= 0.0 || want <= 30.0 {
+                            0.0
+                        } else if semis(want, v) < -8.0 {
+                            v * 2.0
+                        } else if semis(want, v) > 8.0 {
+                            v / 2.0
+                        } else {
+                            v
+                        }
+                    })
+                    .collect()
+            };
+            let (lt, bt) = (fix(lt, &ff0), fix(bt, &bf0));
+            // Where the rise starts: the model's pitch there (unchanged by the bend). Where it
+            // ends: the top of the heard rise (each point the median of three, so one stray
+            // reading doesn't count), bent and level at the same moment.
+            let start = ff0[from / 300];
+            let voiced: Vec<usize> = (0..bt.len()).filter(|&i| bt[i] > 0.0 && lt[i] > 0.0).collect();
+            let smooth = |p: &[f32], k: usize| median(voiced[k.saturating_sub(1)..(k + 2).min(voiced.len())].iter().map(|&i| p[i]).collect());
+            let top = (voiced.len() / 2..voiced.len()).max_by(|&a, &b| smooth(&bt, a).partial_cmp(&smooth(&bt, b)).unwrap()).unwrap_or(0);
+            let (fs, bs) = (start, start);
+            let (fe, be) = if voiced.is_empty() { (0.0, 0.0) } else { (smooth(&lt, top), smooth(&bt, top)) };
+            let (rise_flat, rise_bent) = (semis(fs, fe), semis(bs, be));
+            // The sound follows the bent curve.
+            let asked = voiced.get(top).map_or(0.0, |&i| bf0[((from + i * hop) / 300).min(bf0.len() - 1)]);
+            let jump = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            println!(
+                "{v} {text:?} {ps:?}: {:?}; tail {:.0} ms; level {fs:.0}\u{2192}{fe:.0} Hz ({rise_flat:+.1} st), bent {bs:.0}\u{2192}{be:.0} Hz ({rise_bent:+.1} st, {asked:.0} Hz asked); bend {cost:?}; made in {flat_took:?} / {bent_took:?}; biggest step {:.3} / {:.3}",
+                c,
+                (to - from) / 24,
+                jump(&flat),
+                jump(&bent)
+            );
+            // Heard for long enough (30 ms of voice) to say.
+            if voiced.len() >= 6 {
+                measured += 1;
+                assert!((2.5..=6.5).contains(&rise_bent), "{text}: heard a rise of {rise_bent:.1} semitones");
+                assert!(semis(asked, be).abs() < 1.5, "{text}: asked for {asked:.0} Hz, heard {be:.0}");
+            }
+            assert!(jump(&bent) <= jump(&flat) * 1.5 + 0.02, "{text}: a jump");
+            // The same through the path Pano uses: marks and quiet unchanged.
+            let (a, b) = (m.make(v, &ps, 1.0, Contour::Level, Some(7)).unwrap(), m.make(v, &ps, 1.0, c, Some(7)).unwrap());
+            assert_eq!((a.samples.len(), &a.marks, a.lead, a.trail), (b.samples.len(), &b.marks, b.lead, b.trail));
+            if let Some(o) = &out {
+                crate::neural::kokoro::write_wav(&o.join(format!("{n}-{v}-before.wav")), &flat).unwrap();
+                crate::neural::kokoro::write_wav(&o.join(format!("{n}-{v}-after.wav")), &bent).unwrap();
+            }
+        }
+        assert!(measured >= lines.len() - 2, "only {measured} rises could be measured");
     }
 
     #[test]
