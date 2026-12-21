@@ -1,6 +1,8 @@
 // Panoram agreement service: proof that someone agreed to Panoram's terms by voice (plan part M).
 //
 //   POST /v1/agreement     a record from Panoram (agreement.rs) -> { receipt } signed by Projord
+//   POST /v1/lesson        a lesson a confirmed copy learned (telemetry.rs lesson), signed with the
+//                          copy's pinned key, passed on to Panoram's database (panoram_lesson_add)
 //
 // Before signing, it checks the record: the audio's fingerprint matches, the clip is a plausible
 // length, the notice is one Panoram really shows (its fingerprint is in NOTICES), the terms version
@@ -13,9 +15,22 @@
 // copy's own Ed25519 key (kept in the computer's credential store) signs its fields (sealedText),
 // and its recording comes locked to Projord's public key (../shared/lock.js), opened here. The
 // first key a copy uses is kept (agreements/<install_id>/seal-key.json); later records from that
-// copy must carry it. Older copies send no seal and a plain recording (audio_wav): accepted
-// while those copies exist, unless the copy already has a key. None of this proves a record is
-// real (anyone can make a key and lock a recording); the checks above do that.
+// copy must carry it. Records without a seal, or with a plain recording, are refused. None of
+// this proves a record is real (anyone can make a key and lock a recording); the checks above do
+// that.
+//
+// Every request is rate-limited before any work: per connecting IP (AGREE_LIMIT, LESSON_LIMIT),
+// and per copy (COPY_LIMIT, keyed by install_id; for lessons, by the pinned key). Whisper only
+// runs on a request that passed them and every cheap check. A copy can keep at most
+// MAX_RECORDS records.
+//
+// Receipts name the key that signed them (key_id, RECEIPT_KEY_ID in wrangler.jsonc), so the
+// receipt key can be rotated: Panoram and the tester service keep a public key per key id.
+//
+// Lessons: only a copy whose terms agreement Projord confirmed (agreements/<install_id>/
+// confirmed.json, written with its receipt) can send them, signed with the key pinned for it.
+// They go to Panoram's database with the LESSONS_KEY secret, which may only call
+// panoram_lesson_add; the database caps each copy's lessons a day by that pinned key.
 //
 // Everything in a request is treated as hostile: the body is capped while it's read, every field
 // is checked for type and size before use, base64 and the WAV header are parsed strictly, R2 keys
@@ -47,9 +62,11 @@
 //   GET /v1/admin/object?key=              read one stored object
 //
 // Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET,
-// LOCK_KEY_<ID> (Projord's X25519 private keys for sealed recordings, ../shared/lock.js; LOCK_KEY_P1 at launch).
+// LOCK_KEY_<ID> (Projord's X25519 private keys for sealed recordings, ../shared/lock.js; LOCK_KEY_P1 at launch),
+// LESSONS_KEY (its hash is private.job_keys 'lessons'). Rotation: docs/keys.md.
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
-// comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES.
+// comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES,
+// RECEIPT_KEY_ID. Bindings: AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT (Cloudflare rate limits).
 
 import { purge, report } from "./purge.js";
 import { isSealed, openBytes } from "../../shared/lock.js";
@@ -69,6 +86,11 @@ export const SKEW_MS = 24 * 3600 * 1000;
 // The longest recording: 40 seconds of 16 kHz 16-bit audio, and the WAV header.
 const MAX_WAV = 44 + 40 * 32000;
 const B64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// The most records one copy can have kept: agreeing again each time the terms change, and a few
+// retries, fit far below it.
+export const MAX_RECORDS = 40;
+// A lesson's signature is good for this long after it was made (by the computer's clock).
+export const LESSON_SKEW_MS = 10 * 60 * 1000;
 
 const HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
@@ -212,12 +234,17 @@ export async function sealedText(r) {
 
 /** Whether the record's seal is its seal_key's signature of its fields. */
 export async function sealHolds(rec) {
-  const key = fromB64(rec.seal_key);
-  const sig = fromB64(rec.seal);
+  return signedBy(rec.seal_key, rec.seal, await sealedText(rec));
+}
+
+/** Whether `sigB64` is the Ed25519 key `keyB64`'s signature of `text`. */
+export async function signedBy(keyB64, sigB64, text) {
+  const key = fromB64(keyB64);
+  const sig = fromB64(sigB64);
   if (!key || key.length !== 32 || !sig || sig.length !== 64) return false;
   try {
     const k = await crypto.subtle.importKey("raw", key, { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, k, sig, enc.encode(await sealedText(rec)));
+    return await crypto.subtle.verify({ name: "Ed25519" }, k, sig, enc.encode(text));
   } catch {
     return false;
   }
@@ -230,22 +257,18 @@ export function sealedKeyId(b) {
   return b.length > 6 + n ? new TextDecoder().decode(b.slice(6, 6 + n)) : null;
 }
 
-/** The plain recording, from a locked one (or an older copy's plain one), or null. */
+/** The plain recording, from the locked one, or null. */
 export async function recording(rec, env) {
   // Sealed to the key the record names (its seal covers audio_key_id); the caller checks the
   // opened recording against audio_sha256.
-  if (rec.audio_locked) {
-    const b = fromB64(rec.audio_locked);
-    if (!b || b.length > MAX_WAV + 4096 || sealedKeyId(b) !== rec.audio_key_id) return null;
-    try {
-      const wav = await openBytes(env, b);
-      return wav.length <= MAX_WAV ? wav : null;
-    } catch {
-      return null;
-    }
+  const b = fromB64(rec.audio_locked);
+  if (!b || b.length > MAX_WAV + 4096 || sealedKeyId(b) !== rec.audio_key_id) return null;
+  try {
+    const wav = await openBytes(env, b);
+    return wav.length <= MAX_WAV ? wav : null;
+  } catch {
+    return null;
   }
-  const wav = fromB64(rec.audio_wav);
-  return wav && wav.length <= MAX_WAV ? wav : null;
 }
 
 /** Why `said_at_ms` can't be right for this record's terms, or null. */
@@ -270,14 +293,12 @@ export async function problem(rec, env) {
   if (!n(rec.terms_version) || !n(rec.notice_version) || !n(rec.said_at_ms)) return "bad numbers";
   if (!HEX64.test(rec.notice_sha256 || "") || !HEX64.test(rec.audio_sha256 || "")) return "bad fingerprints";
   if (!s(rec.notice_text, 4000) || !s(rec.transcript, 300)) return "missing parts";
-  // The recording: locked to one of Projord's keys (from this version), or plain from older copies.
-  const locked = rec.audio_locked != null;
-  if (locked === (rec.audio_wav != null)) return "missing parts";
-  if (locked ? !s(rec.audio_locked, MAX_BODY) || !s(rec.audio_key_id, 32) || !/^[a-z0-9-]+$/.test(rec.audio_key_id) : !s(rec.audio_wav, MAX_BODY))
+  // The recording: locked to one of Projord's keys, never plain.
+  if (rec.audio_wav != null) return "recording not locked";
+  if (!s(rec.audio_locked, MAX_BODY) || !s(rec.audio_key_id, 32) || !/^[a-z0-9-]+$/.test(rec.audio_key_id))
     return "missing parts";
-  // The seal: both or neither, and the right shape.
-  if ((rec.seal != null) !== (rec.seal_key != null)) return "bad seal";
-  if (rec.seal != null && (!s(rec.seal, 100) || !s(rec.seal_key, 60))) return "bad seal";
+  // The seal: always, and the right shape.
+  if (!s(rec.seal, 100) || !s(rec.seal_key, 60)) return "bad seal";
   if ((await sha256(enc.encode(rec.notice_text))) !== rec.notice_sha256) return "notice doesn't match its fingerprint";
   const allowed = String((isTraining(rec) ? env.TRAINING_NOTICES : env.NOTICES) || "").split(",").map((x) => x.trim());
   if (!allowed.includes(rec.notice_sha256)) return "not a notice Panoram shows";
@@ -313,8 +334,16 @@ async function keepPages(env, version, training) {
 
 // --- The receipt -------------------------------------------------------------------------------
 
+// The key id is signed too, so a receipt can't be moved to another key's id.
 export const signedText = (r) =>
-  `${r.kind === TRAINING ? "panoram-training-v1" : "panoram-agreement-v1"}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+  `${r.kind === TRAINING ? "panoram-training-v2" : "panoram-agreement-v2"}|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+
+/** The id of the key receipts are signed with now (RECEIPT_KEY_ID): lowercase letters and digits. */
+export function receiptKeyId(env) {
+  const id = String(env.RECEIPT_KEY_ID || "");
+  if (!/^[a-z0-9]{1,16}$/.test(id)) throw new Error("RECEIPT_KEY_ID isn't set");
+  return id;
+}
 
 async function signReceipt(env, r) {
   const key = await crypto.subtle.importKey("jwk", JSON.parse(env.RECEIPT_KEY), { name: "Ed25519" }, false, ["sign"]);
@@ -366,7 +395,22 @@ const KEPT = [
   "notice_version", "notice_sha256", "transcript", "said_at_ms", "audio_sha256", "audio_key_id", "seal_key", "seal",
 ];
 
+/** Whether `limiter` lets `key` through now. A missing binding refuses: a rate limit that isn't
+ * set up must never mean no limit. */
+export async function allowed(limiter, key) {
+  if (!limiter) return false;
+  try {
+    return (await limiter.limit({ key })).success === true;
+  } catch {
+    return false;
+  }
+}
+
+const ipOf = (request) => request.headers.get("cf-connecting-ip") || "unknown";
+
 async function agree(request, env) {
+  // Before anything is read: per connecting IP.
+  if (!(await allowed(env.AGREE_LIMIT, ipOf(request)))) return fail(429, "too many requests");
   const text = await readCapped(request, MAX_BODY);
   if (text == null) return fail(413, "too large");
   let rec;
@@ -384,12 +428,24 @@ async function agree(request, env) {
   if (rec.terms_version > current) return fail(422, "unknown terms version");
   const late = clockProblem(rec, env, now);
   if (late) return fail(422, late);
-  if (rec.seal != null && !(await sealHolds(rec))) return fail(422, "seal doesn't check out");
+  if (!(await sealHolds(rec))) return fail(422, "seal doesn't check out");
+  if (!(await allowed(env.COPY_LIMIT, rec.install_id))) return fail(429, "too many requests");
   // The copy's first key: later records from the copy must carry the same one.
   const pinKey = `agreements/${rec.install_id}/seal-key.json`;
   const pinned = await env.BUCKET.get(pinKey);
   const pin = pinned ? await pinned.json() : null;
   if (pin && pin.seal_key !== rec.seal_key) return fail(409, "seal key changed");
+
+  // Sent again after a lost answer: the same receipt, before any more work.
+  const base = `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/${rec.record_id}`;
+  if (await env.BUCKET.head(`${base}.json`)) {
+    const r = await env.BUCKET.get(`${base}.receipt.json`);
+    return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
+  }
+  // A copy keeps only so many records.
+  const held = await env.BUCKET.list({ prefix: `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/`, limit: MAX_RECORDS * 3 + 5 });
+  if (held.objects.filter((o) => o.key.endsWith(".json") && !/\.receipt\.json$|\/(seal-key|confirmed)\.json$/.test(o.key)).length >= MAX_RECORDS)
+    return fail(429, "too many records from this copy");
 
   const audio = await recording(rec, env);
   if (!audio) return fail(422, "bad audio");
@@ -410,13 +466,7 @@ async function agree(request, env) {
   }
   if (!clearFor(rec, heard)) return fail(422, "no clear agreement heard");
 
-  const base = `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/${rec.record_id}`;
-  // Sent again after a lost answer: the same receipt, if there was one.
-  if (await env.BUCKET.head(`${base}.json`)) {
-    const r = await env.BUCKET.get(`${base}.receipt.json`);
-    return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
-  }
-  if (rec.seal_key != null && !pin)
+  if (!pin)
     await env.BUCKET.put(pinKey, JSON.stringify({ seal_key: rec.seal_key, first_record_id: rec.record_id, at_ms: now }), {
       httpMetadata: { contentType: "application/json" },
     });
@@ -426,7 +476,7 @@ async function agree(request, env) {
   const stored = {
     ...kept,
     ...pages,
-    audio_was_locked: rec.audio_locked != null,
+    audio_was_locked: true,
     received_at_ms: now,
     sent_late: now - rec.said_at_ms > LATE_MS,
     clock_gap_ms: now - rec.said_at_ms,
@@ -445,6 +495,7 @@ async function agree(request, env) {
 
   const receipt = {
     ...(isTraining(rec) ? { kind: TRAINING } : {}),
+    key_id: receiptKeyId(env),
     record_id: rec.record_id,
     install_id: rec.install_id,
     terms_version: rec.terms_version,
@@ -454,7 +505,97 @@ async function agree(request, env) {
   };
   receipt.signature = await signReceipt(env, receipt);
   await env.BUCKET.put(`${base}.receipt.json`, JSON.stringify(receipt));
+  // The copy's terms agreement is confirmed: from now on it may send lessons, signed with its key.
+  if (!isTraining(rec))
+    await env.BUCKET.put(
+      `agreements/${rec.install_id}/confirmed.json`,
+      JSON.stringify({ seal_key: rec.seal_key, record_id: rec.record_id, terms_version: rec.terms_version, at_ms: now }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
   return json({ receipt, place: placeOf(request) });
+}
+
+// --- Lessons -----------------------------------------------------------------------------------
+
+const LESSON_SOURCES = new Set(["correction", "retry", "faster"]);
+
+/** What a copy signs when it sends a lesson (telemetry.rs lesson_text): the variable-length
+ * fields by fingerprint, so no field can run into the next. */
+export async function lessonText(l) {
+  return [
+    "panoram-lesson-v1",
+    l.install_id,
+    await sha256Text(l.app),
+    await sha256Text(l.lesson),
+    l.source,
+    await sha256Text(l.app_version),
+    await sha256Text(l.os),
+    l.sent_at_ms,
+  ].join("|");
+}
+
+/** Why a lesson can't be accepted as sent (its shape only), or null. */
+export function lessonProblem(l, now) {
+  const s = (v, min, max) => typeof v === "string" && [...v].length >= min && [...v].length <= max;
+  if (!l || typeof l !== "object" || Array.isArray(l)) return "not a lesson";
+  if (!UUID.test(l.install_id || "")) return "bad ids";
+  if (!s(l.app, 1, 64) || !s(l.lesson, 12, 400) || !LESSON_SOURCES.has(l.source)) return "bad lesson";
+  if (!s(l.app_version, 1, 32) || !s(l.os, 1, 16)) return "bad details";
+  if (!Number.isInteger(l.sent_at_ms) || Math.abs(now - l.sent_at_ms) > LESSON_SKEW_MS) return "stale";
+  if (!s(l.seal, 1, 100)) return "bad seal";
+  return null;
+}
+
+/** Whether `seal` is the copy's pinned key's signature of the lesson. */
+export async function lessonSealHolds(l, sealKey) {
+  return signedBy(sealKey, l.seal, await lessonText(l));
+}
+
+async function lesson(request, env) {
+  if (!(await allowed(env.LESSON_LIMIT, ipOf(request)))) return fail(429, "too many requests");
+  const text = await readCapped(request, 8 * 1024);
+  if (text == null) return fail(413, "too large");
+  let l;
+  try {
+    l = JSON.parse(text);
+  } catch {
+    return fail(400, "not JSON");
+  }
+  const now = Date.now();
+  const why = lessonProblem(l, now);
+  if (why) return fail(422, why);
+  // Only a copy Projord confirmed, with the key pinned for it.
+  const [pinned, confirmed] = await Promise.all([
+    env.BUCKET.get(`agreements/${l.install_id}/seal-key.json`),
+    env.BUCKET.get(`agreements/${l.install_id}/confirmed.json`),
+  ]);
+  const pin = pinned ? await pinned.json() : null;
+  const ok = confirmed ? await confirmed.json() : null;
+  if (!pin || !ok || ok.seal_key !== pin.seal_key) return fail(403, "not a confirmed copy");
+  if (!(await lessonSealHolds(l, pin.seal_key))) return fail(403, "seal doesn't check out");
+  // The copy is its pinned key, whatever IP it comes from.
+  const copy = await sha256Text(pin.seal_key);
+  if (!(await allowed(env.COPY_LIMIT, `lesson:${copy}`))) return fail(429, "too many requests");
+  if (!env.LESSONS_KEY || !env.SUPABASE_URL) return fail(503, "lessons aren't set up");
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_lesson_add`, {
+    method: "POST",
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, "content-type": "application/json" },
+    body: JSON.stringify({
+      p_key: env.LESSONS_KEY,
+      p_copy: copy,
+      p_install_id: l.install_id,
+      p_app: l.app,
+      p_lesson: l.lesson,
+      p_source: l.source,
+      p_app_version: l.app_version,
+      p_os: l.os,
+    }),
+  });
+  if (res.ok) return json({ sent: true });
+  const body = await res.text();
+  if (/too many lessons/.test(body)) return fail(429, "too many lessons from this copy today");
+  console.error("lesson insert", res.status, body.slice(0, 300));
+  return fail(502, "couldn't store the lesson");
 }
 
 /** Projord's own bearer token is right (compared in constant time). */
@@ -511,6 +652,7 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/v1/agreement" && request.method === "POST") return await agree(request, env);
+      if (url.pathname === "/v1/lesson" && request.method === "POST") return await lesson(request, env);
       if (url.pathname.startsWith("/v1/admin/")) {
         if (!(await isAdmin(request, env))) return fail(401, "unauthorized");
         return await adminRoute(request, env, url);

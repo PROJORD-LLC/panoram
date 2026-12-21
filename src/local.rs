@@ -1058,20 +1058,57 @@ pub fn list_line(found: &[Candidate]) -> String {
     }
 }
 
+/// Whether Panoram may use the server running at `url` (local_trust.rs): it started it, the
+/// person said yes to the program listening there before, or says yes now. `confirm` asks the
+/// question out loud and returns the answer.
+fn trusted(url: &str, say: &dyn Fn(&str), confirm: &dyn Fn(&str) -> bool) -> bool {
+    use crate::local_trust::Trust;
+    match crate::local_trust::check(url) {
+        Trust::Ours | Trust::Yes | Trust::Nobody => true,
+        Trust::Ask(owner) => {
+            if confirm(&crate::local_trust::question(&owner)) {
+                crate::local_trust::allow(&owner);
+                true
+            } else {
+                crate::logs::append("local", &format!("the person said no to the model server from {}", owner.name()));
+                say("Okay, I won't use it.");
+                false
+            }
+        }
+    }
+}
+
 /// Setup's quick path (engine.rs): the best model on this computer, started if it needs to be,
 /// with what Pano says along the way given to `say`. None (anything worth saying already said)
 /// when there's none, so setup can offer the free model. Before the terms are agreed, only a
-/// server already running is used.
-pub fn connect_best(say: &dyn Fn(&str)) -> Option<String> {
+/// server already running is used. A server Panoram didn't start is used only after a yes to
+/// `confirm`, asked once per program.
+pub fn connect_best(say: &dyn Fn(&str), confirm: &dyn Fn(&str) -> bool) -> Option<String> {
     if !crate::agreement::accepted() {
-        return find().map(|(_, url)| url.to_string());
+        let (_, url) = find()?;
+        return trusted(url, say, confirm).then(|| url.to_string());
     }
     let found = discover(None);
+    let mut declined: Vec<String> = vec![];
     for c in found.iter().filter(|c| !c.empty).take(3) {
+        if let Kind::Running { url } = &c.kind {
+            if declined.contains(url) {
+                continue;
+            }
+            if !trusted(url, say, confirm) {
+                declined.push(url.clone());
+                continue;
+            }
+        }
         if !matches!(c.kind, Kind::Running { .. }) {
             say(&starting_line(c));
         }
         match connect(c) {
+            // Ollama or LM Studio was already running, started by someone else: asked like any
+            // other server Panoram didn't start.
+            Ok(url) if matches!(c.kind, Kind::Ollama { .. } | Kind::LmStudio { .. }) && !trusted(&url, say, confirm) => {
+                declined.push(url);
+            }
             Ok(url) => {
                 let sees = c.sees.or_else(|| {
                     let name = match c.place {

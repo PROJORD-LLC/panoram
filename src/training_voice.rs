@@ -422,7 +422,7 @@ mod tests {
             let mut res = agent
                 .post("https://panoram-tester.jmiller-08c.workers.dev/v1/join")
                 .send_json(serde_json::json!({
-                    "adult": true, "region_ok": true, "terms": tester::TERMS_VERSION,
+                    "terms": tester::TERMS_VERSION,
                     "app_version": "live-join-test", "agreement": agreement,
                 }))
                 .unwrap();
@@ -438,6 +438,9 @@ mod tests {
         println!("real receipt: {status} {}", body["tester"]);
         assert_eq!(status, 200);
         let token = body["token"].as_str().unwrap();
+        let (status, _) = join(&serde_json::to_value(&receipt).unwrap());
+        println!("same receipt again: {status}");
+        assert_eq!(status, 409, "a receipt joins once");
         let res = agent
             .delete("https://panoram-tester.jmiller-08c.workers.dev/v1/me")
             .header("Authorization", format!("Bearer {token}"))

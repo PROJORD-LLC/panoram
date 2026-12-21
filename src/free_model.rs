@@ -336,9 +336,18 @@ pub fn is_ours(url: &str) -> bool {
     running_url().is_some_and(|u| u == url) || crate::local::started(url)
 }
 
+/// Whether the server at `url` lists its models, asked with Panoram's key for it (local_trust.rs).
 fn answers(url: &str) -> bool {
+    answers_with(url, crate::local_trust::key_for(url).as_deref())
+}
+
+pub(crate) fn answers_with(url: &str, key: Option<&str>) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(800))).http_status_as_error(false).build().into();
-    agent.get(&format!("{url}/models")).call().is_ok_and(|r| r.status().is_success())
+    let mut req = agent.get(&format!("{url}/models"));
+    if let Some(k) = key {
+        req = req.header("Authorization", &format!("Bearer {k}"));
+    }
+    req.call().is_ok_and(|r| r.status().is_success())
 }
 
 fn port_free(port: u16) -> bool {
@@ -386,7 +395,10 @@ pub fn start_weights(w: &Weights) -> Result<String> {
     };
     let url = format!("http://127.0.0.1:{port}/v1");
     let log = std::fs::File::create(engine_dir().join("server.log"))?;
+    // A new key each start, so only Panoram can use it (local_trust.rs).
+    let key = crate::local_trust::new_key();
     let mut cmd = Command::new(&server);
+    cmd.env(crate::local_trust::KEY_ENV, &key).args(crate::local_trust::SERVER_ARGS);
     cmd.arg("-m").arg(&w.model);
     if let Some(m) = &w.mmproj {
         cmd.arg("--mmproj").arg(m);
@@ -398,14 +410,21 @@ pub fn start_weights(w: &Weights) -> Result<String> {
         .stderr(log);
     no_window(&mut cmd);
     let child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
-    crate::logs::append("free model", &format!("started llama-server (pid {}) on port {port} with {}", child.id(), w.alias));
+    let pid = child.id();
+    crate::local_trust::add_own(&url, &key, pid);
+    crate::logs::append("free model", &format!("started llama-server (pid {pid}) on port {port} with {}", w.alias));
     if let Ok(mut s) = SERVER.lock() {
         *s = Some((child, url.clone(), w.clone()));
     }
     // Loading the model takes a few seconds, longer the first time.
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(180) {
-        if answers(&url) {
+        if answers_with(&url, Some(&key)) {
+            // The program answering on the port must be the one just started.
+            if let Err(e) = crate::local_trust::verify_own(&url) {
+                stop_engine();
+                return Err(e);
+            }
             return Ok(url);
         }
         if running_url().is_none() {
@@ -473,9 +492,10 @@ pub fn stop() {
 
 /// Stops Panoram's own llama-server, if it's running.
 pub fn stop_engine() {
-    if let Some((mut child, _, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
+    if let Some((mut child, url, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
         let _ = child.kill();
         let _ = child.wait();
+        crate::local_trust::remove_own(&url);
         crate::logs::append("free model", "stopped llama-server");
     }
 }
