@@ -79,6 +79,9 @@ mod pronounce;
 mod profile;
 mod projord;
 mod voice_check;
+mod fetch;
+mod bundle;
+mod free_model;
 
 use config::{Config, Provider};
 use eframe::egui;
@@ -105,6 +108,43 @@ fn main() -> eframe::Result {
         if let Err(e) = selftest::run(args.next()) {
             eprintln!("self-test failed: {e:#}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // The release workflow's steps for the full build (bundle.rs): download what it carries into a
+    // folder, and add that folder to the end of Panoram.exe.
+    if std::env::args().nth(1).as_deref() == Some("--fetch-models") {
+        let dir = std::env::args().nth(2).unwrap_or_else(|| "models".into());
+        if let Err(e) = bundle::fetch_into(std::path::Path::new(&dir)) {
+            eprintln!("--fetch-models failed: {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--bundle-check") {
+        let dir = std::env::args().nth(2).unwrap_or_else(|| "bundle-check".into());
+        match bundle::check(std::path::Path::new(&dir)) {
+            Ok((n, bytes)) => println!("{n} files, {bytes} bytes, all checked"),
+            Err(e) => {
+                eprintln!("--bundle-check failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--pack-models") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        let result = match (std::env::current_exe(), a.first(), a.get(1)) {
+            (Ok(exe), Some(dir), Some(out)) => bundle::pack(&exe, std::path::Path::new(dir), std::path::Path::new(out)),
+            _ => Err(anyhow::anyhow!("usage: Panoram --pack-models <folder> <out.exe>")),
+        };
+        match result {
+            Ok(n) => println!("{n} bytes"),
+            Err(e) => {
+                eprintln!("--pack-models failed: {e:#}");
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
@@ -558,6 +598,22 @@ impl App {
         // Starts with the computer unless turned off (part K); kept in step each start.
         if let Err(e) = autostart::set(!cfg.autostart_off) {
             ui_handle.log(format!("Couldn't set Panoram to start with the computer: {e:#}"));
+        }
+        // Downloads wake the window, so the orb can show them (fetch.rs, plan part P).
+        {
+            let ctx = cc.egui_ctx.clone();
+            fetch::on_change(move || ctx.request_repaint());
+        }
+        // The free model on this computer: its server starts with Panoram (free_model.rs).
+        if cfg.provider == Provider::Local && cfg.free_model {
+            let want = cfg.local_url.clone();
+            let log = ui_handle.clone();
+            std::thread::spawn(move || match free_model::start() {
+                // Another program took its port: the new address is kept.
+                Ok(url) if url != want => connect::deliver(connect::Connection::Local(url)),
+                Ok(_) => {}
+                Err(e) => log.log(format!("Couldn't start the free model: {e:#}")),
+            });
         }
         // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
         let agreeing = (!agreed || !cfg.connected())
@@ -1759,6 +1815,8 @@ impl eframe::App for App {
         }
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
+        // The free model's server, if Panoram started it (and only that one).
+        free_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play).
         chime::play_and_wait(chime::Sound::Quit);
     }

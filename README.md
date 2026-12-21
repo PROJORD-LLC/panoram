@@ -31,13 +31,16 @@ screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
    - **OpenRouter.** One key that reaches AI from many companies, from
      [OpenRouter](https://openrouter.ai/settings/keys). A few of its free choices work without
      credit, with a daily limit.
-   - **On this computer (free).** Run a free AI app such as [Ollama](https://ollama.com/download),
-     LM Studio or llama.cpp, load an AI that can see pictures (Qwen3.5 9B, for one), and Panoram
-     finds it by itself. It costs nothing and keeps everything on your computer. It needs a graphics
-     card with about 8 GB of memory, and it's slower and less accurate than the online services.
+   - **On this computer (free).** Panoram offers to download a free AI (Qwen3.5 4B, about 3.4 GB)
+     and the program that runs it, then starts it for you. If you already run Ollama, LM Studio or
+     llama.cpp, it uses that instead. It costs nothing and keeps everything on your computer. It
+     needs 8 GB of memory, it's slow without a graphics card of its own, and it's less accurate than
+     the online services. Not on Intel Macs yet.
 4. Press **Enable** and start talking. Press **Disable** when you're done.
 
-The first time, Panoram downloads its speech engine (about 290 MB). After that, you're set.
+The download from projord.com includes Pano's voice and its speech engine, so Panoram hears and
+speaks from the first start, even offline. Updates leave them out, and Panoram downloads them again
+only when they change.
 
 ## How to use it
 
@@ -200,8 +203,9 @@ commands and the strong one for the rest, and steps up when the fast one gets st
 | OpenRouter | `anthropic/claude-opus-5.5` | `anthropic/claude-sonnet-5.5` | `anthropic/claude-haiku-5.5` |
 | On this computer | whatever model the local server has loaded | (none) | the action model |
 
-The local option talks to any OpenAI-compatible server (Ollama, LM Studio, llama.cpp) and is found
-automatically (`local.rs`).
+The local option talks to any OpenAI-compatible server (Ollama, LM Studio, llama.cpp), found
+automatically (`local.rs`), or to the llama.cpp server Panoram downloads and runs itself
+(`free_model.rs`). All downloads go through `fetch.rs`; the full build's files are in `bundle.rs`.
 
 ### Settings for developers
 
