@@ -56,6 +56,7 @@ mod sheets;
 mod skill;
 mod start;
 mod takeover;
+mod taskset;
 mod telemetry;
 mod tester;
 mod theme;
@@ -137,6 +138,16 @@ fn main() -> eframe::Result {
         let secs = std::env::args().nth(2).and_then(|v| v.parse().ok()).unwrap_or(6);
         if let Err(e) = selftest::loopback_test(secs) {
             eprintln!("loopback test failed: {e:#}");
+        }
+        return Ok(());
+    }
+
+    // The task set (tests/tasks): `Panoram --task-check <service> <model>`, `--route-check`.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--task-check" | "--route-check")) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let r = if std::env::args().nth(1).as_deref() == Some("--task-check") { taskset::check(&args) } else { taskset::route_check(&args) };
+        if let Err(e) = r {
+            eprintln!("task check failed: {e:#}");
         }
         return Ok(());
     }
