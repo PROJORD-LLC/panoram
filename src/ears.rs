@@ -43,6 +43,10 @@ const SHORT_UTTERANCE_MS: usize = 1200;
 const PREROLL_MS: usize = 300;
 const MIN_UTTERANCE_MS: usize = 400;
 const MAX_UTTERANCE_S: usize = 20;
+/// With the voice print on, whose voice it is is worked out from the first this-much of a longer
+/// stretch of speech while it's still being said, so it's done before the transcription starts
+/// and doesn't share the graphics card with it (voiceprint.rs). Shorter ones are checked at the end.
+const EARLY_CHECK_MS: usize = 2300;
 /// After a sentence that sounds unfinished ("open Spotify and"), how long to wait for the rest
 /// (~1.5 s) before acting on what was said.
 const CONTINUE_FRAMES: usize = 50;
@@ -57,6 +61,9 @@ pub struct Heard {
     /// Whisper wasn't sure it was words at all (see [`take_doubtful`]). Never an answer that
     /// changes anything.
     pub doubtful: bool,
+    /// With the voice print on (voiceprint.rs): whether this was the person's voice. None when
+    /// it's off or couldn't be told.
+    pub mine: Option<bool>,
 }
 
 pub fn spawn(
@@ -181,11 +188,22 @@ fn run(
             crate::interrupt::Act::None => {}
         }
     };
-    vad_loop(&rx, rate, running, voice, wake, on_frame, |utterance, last_chance| {
+    // The voice print's check started while someone is still talking (EARLY_CHECK_MS).
+    let early: std::cell::RefCell<Option<crate::voiceprint::Pending>> = std::cell::RefCell::new(None);
+    let on_early = |so_far: &[f32]| {
+        if crate::voiceprint::on() {
+            *early.borrow_mut() = Some(crate::voiceprint::check(&resample_to_16k(so_far, rate)));
+        }
+    };
+    vad_loop(&rx, rate, running, voice, wake, on_frame, on_early, |utterance, last_chance| {
+        let early_check = early.borrow_mut().take();
         // When this audio began (it ended just now), to tell whether Panoram was talking over it.
         let started = std::time::Instant::now()
             - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
         let pcm16 = resample_to_16k(utterance, rate);
+        // Whose voice it is: already under way for a longer stretch, else worked out beside the
+        // transcription (nothing when it's off).
+        let voice_check = early_check.unwrap_or_else(|| crate::voiceprint::check(&pcm16));
         let began = std::time::Instant::now();
         let heard = stt.transcribe(&pcm16);
         let no_speech = stt.no_speech_prob();
@@ -234,7 +252,12 @@ fn run(
                     false
                 } else {
                     let over_pano = echo.overlapped(started);
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, doubtful });
+                    let (mine, waited) = voice_check.verdict();
+                    if mine.is_some() {
+                        // Only how long it held things up: never the score or anything of the voice.
+                        ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
+                    }
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, doubtful, mine });
                     true
                 }
             }
@@ -333,8 +356,12 @@ pub(crate) fn vad_loop(
     voice: &VoiceMeter,
     wake: impl Fn(bool),
     mut on_frame: impl FnMut(f32, bool, bool),
+    mut on_early: impl FnMut(&[f32]),
     mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
+    let early_len = rate * EARLY_CHECK_MS / 1000;
+    // Whether this utterance's early part has been handed over yet.
+    let mut early_sent = false;
     let frame_len = rate * FRAME_MS / 1000;
     let preroll_len = rate * PREROLL_MS / 1000;
     let mut pending: Vec<f32> = Vec::new();
@@ -403,6 +430,7 @@ pub(crate) fn vad_loop(
                     silent_run = 0;
                     if !held {
                         speech.clear();
+                        early_sent = false;
                     }
                     // When continuing a held sentence, the new speech is appended to it.
                     held = false;
@@ -418,6 +446,10 @@ pub(crate) fn vad_loop(
                 }
             } else {
                 speech.extend_from_slice(&frame);
+                if !early_sent && speech.len() >= early_len {
+                    early_sent = true;
+                    on_early(&speech);
+                }
                 silent_run = if voiced { 0 } else { silent_run + 1 };
                 let end_after = if speech.len() < rate * SHORT_UTTERANCE_MS / 1000 {
                     SHORT_END_FRAMES
