@@ -1911,6 +1911,8 @@ fn controller(
                 continue;
             }
             if let Some(said) = crate::media::answer(asked) {
+                // Done by rule, with no model (actor.rs).
+                crate::actor::rule_step(&raw, "done");
                 ui.user(raw.clone());
                 if !said.is_empty() {
                     ui.message(said.clone());
@@ -2433,6 +2435,8 @@ fn controller(
                 }
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
+                // What the person asked, as said (recordings keep it with the steps: actor.rs).
+                let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));
                 fragments.clear();
                 last_command_at = Some(Instant::now());
@@ -2488,6 +2492,7 @@ fn controller(
                     .spawn(move || {
                         let _busy = task_busy;
                         let started = Instant::now();
+                        let task_id = crate::actor::task_begin(&asked_for, None);
                         let mut report = agent::run_task(&ctx, handoff);
                         let took_over = crate::takeover::task_ended(&ctx.cancel);
                         let outcome = if took_over {
@@ -2497,6 +2502,7 @@ fn controller(
                         } else {
                             report.outcome
                         };
+                        crate::actor::task_end(task_id, outcome);
                         if took_over {
                             // Said so, and noted for a later "keep going".
                             report.summary = format!(

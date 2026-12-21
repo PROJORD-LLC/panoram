@@ -11,7 +11,7 @@
 use crate::hands::parse_combo;
 use crate::screen;
 use anyhow::{anyhow, bail, Result};
-use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
 use image::RgbaImage;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -594,6 +594,7 @@ impl Input {
         if k == Key::Escape {
             crate::hotkey::note_self_escape();
         }
+        let _sending = crate::actor::sending();
         let _ = self.enigo.key(k, dir);
     }
 
@@ -654,7 +655,7 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
     let monitor = screen::primary_monitor()?;
     let (mw, mh) = (monitor.width().map_err(|e| anyhow!("{e}"))?, monitor.height().map_err(|e| anyhow!("{e}"))?);
     let mut input = Input {
-        enigo: Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?,
+        enigo: Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("input init: {e}"))?,
         held: vec![],
         taps: vec![],
         ipp: screen::input_per_pixel(),
@@ -910,14 +911,14 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
                     match ord.relative_gain {
                         Some(g) => {
                             let (dx, dy) = ((target[0] - area_center[0]) * k * g, (target[1] - area_center[1]) * k * g);
-                            let _ = input.enigo.move_mouse(dx.round() as i32, dy.round() as i32, Coordinate::Rel);
+                            { let _sending = crate::actor::sending(); let _ = input.enigo.move_mouse(dx.round() as i32, dy.round() as i32, Coordinate::Rel); }
                         }
                         None => {
-                            let _ = input.enigo.move_mouse((target[0] * k).round() as i32, (target[1] * k).round() as i32, Coordinate::Abs);
+                            { let _sending = crate::actor::sending(); let _ = input.enigo.move_mouse((target[0] * k).round() as i32, (target[1] * k).round() as i32, Coordinate::Abs); }
                         }
                     }
                     if *click && due(*every) {
-                        let _ = input.enigo.button(Button::Left, Direction::Click);
+                        { let _sending = crate::actor::sending(); let _ = input.enigo.button(Button::Left, Direction::Click); }
                         last_fire.insert(i, now);
                         fired.push(r.label.clone());
                     }
