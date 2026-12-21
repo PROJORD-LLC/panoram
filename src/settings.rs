@@ -15,6 +15,8 @@ struct View {
     share_usage: bool,
     start_with_computer: bool,
     provider: Option<Provider>,
+    /// Projord's AI, with the Projord account (projord.rs).
+    projord: bool,
     /// Services that can be switched to: a key is saved, or a local model was found.
     connected: Vec<Provider>,
     agent_model: String,
@@ -40,7 +42,8 @@ pub fn publish(cfg: &Config) {
         takeover: !cfg.no_takeover,
         share_usage: cfg.share_usage,
         start_with_computer: !cfg.autostart_off,
-        provider: cfg.connected().then_some(cfg.provider),
+        provider: cfg.own_connected().then_some(cfg.provider).or_else(|| s.projord.then_some(s.provider)),
+        projord: s.projord,
         connected,
         agent_model: s.agent_model,
         fast_model: s.fast_model,
@@ -145,6 +148,9 @@ fn on_off(on: bool) -> &'static str {
 }
 
 fn service(v: &View) -> String {
+    if v.projord {
+        return "Projord's AI, with your Projord account".to_string();
+    }
     match v.provider {
         Some(Provider::Local) => "a model on this computer".to_string(),
         Some(p) => p.label().to_string(),
@@ -187,6 +193,8 @@ pub fn advanced() -> String {
     if v.provider == Some(Provider::Local) {
         lines.push(format!("\u{2022} Model server: {}", v.local_url));
         lines.push(format!("\u{2022} Model: {}", if v.agent_model.is_empty() { "the one it has loaded" } else { &v.agent_model }));
+    } else if v.projord {
+        lines.push("\u{2022} Models: Projord picks one for each request, by how hard it is".to_string());
     } else if v.provider.is_some() {
         match &v.fast_model {
             Some(fast) => {
@@ -196,7 +204,9 @@ pub fn advanced() -> String {
             None => lines.push(format!("\u{2022} Model for tasks: {}", v.agent_model)),
         }
         lines.push(format!("\u{2022} Model for understanding what you said: {}", v.router_model));
-        lines.push("To change a model, say \u{201c}what models are there?\u{201d}".to_string());
+        if !v.projord {
+            lines.push("To change a model, say \u{201c}what models are there?\u{201d}".to_string());
+        }
     }
     let others: Vec<String> = v.connected.iter().filter(|p| Some(**p) != v.provider).map(|p| switch_name(*p)).collect();
     if !others.is_empty() {
@@ -342,7 +352,11 @@ pub fn ask(c: Change) -> (String, bool) {
         Change::StartWithComputer(false) => {
             "Off: I won't start with your computer anymore. Open me yourself whenever you want me.".to_string()
         }
-        Change::Provider(p) if v.provider == Some(*p) => {
+        // Projord picks the models for its AI.
+        Change::Model { .. } | Change::DefaultModels if v.projord => {
+            return (PROJORD_MODELS.to_string(), false);
+        }
+        Change::Provider(p) if v.provider == Some(*p) && !v.projord => {
             return (format!("I'm already using {}.", switch_name(*p)), false);
         }
         Change::Model { tasks: true, id } if *id == v.agent_model && v.fast_model.is_none() => {
@@ -357,6 +371,9 @@ pub fn ask(c: Change) -> (String, bool) {
     queue(c);
     (said, true)
 }
+
+/// Said when asked to change a model on Projord's AI.
+const PROJORD_MODELS: &str = "Projord picks the model for its AI. To choose your own, add your own AI key: say \u{201c}connect another AI service\u{201d}.";
 
 /// Said by the new engine after switching AI service.
 pub fn switched_line(p: Provider) -> String {

@@ -205,6 +205,12 @@ pub struct RunSettings {
     /// the user picked an action model.
     pub fast_model: Option<String>,
     pub router_model: String,
+    /// Projord's AI: `provider` through Projord's relay (projord.rs), with the Projord sign-in in
+    /// place of a key, counted against the account's usage.
+    pub projord: bool,
+    /// Projord's AI only: the model on this computer, for simple requests (understanding what was
+    /// said), when one is installed. Never counted; a failure steps up to the relay.
+    pub simple_local: Option<Box<RunSettings>>,
 }
 
 impl Config {
@@ -228,6 +234,15 @@ impl Config {
     }
 
     pub fn run_settings(&self) -> RunSettings {
+        if self.uses_projord() {
+            // Projord's AI picks the model for each request by level (projord.rs `chain`). These
+            // name one model at one company, the everyday level's first, so anything that uses
+            // them directly sends a request the relay understands. The model on this computer
+            // for simple requests is added when the engine starts, if one is installed
+            // (`simple_local`).
+            use crate::projord::{route, settings_for, Level};
+            return settings_for(route(Level::Everyday));
+        }
         let p = self.provider;
         let pick = |m: &HashMap<Provider, String>, d: &str| {
             m.get(&p)
@@ -252,6 +267,8 @@ impl Config {
                 None => p.default_router_model().to_string(),
             },
             agent_model,
+            projord: false,
+            simple_local: None,
         }
     }
 
@@ -263,12 +280,69 @@ impl Config {
         }
     }
 
-    /// Whether there's enough to start: a key, or for Local an address.
+    /// Whether there's enough to start: a key, for Local an address, or Projord's AI.
     pub fn connected(&self) -> bool {
+        self.own_connected() || self.uses_projord()
+    }
+
+    /// The chosen service is the person's own: a key, or for Local an address.
+    pub fn own_connected(&self) -> bool {
         match self.provider {
             Provider::Local => !self.local_url.trim().is_empty(),
             p => self.keys.get(&p).is_some_and(|k| !k.trim().is_empty()),
         }
+    }
+
+    /// Whether any AI of the person's own is set up: a saved key for any service, or a model on
+    /// this computer that was chosen.
+    pub fn has_own_ai(&self) -> bool {
+        self.own_connected() || self.keys.values().any(|k| !k.trim().is_empty())
+    }
+
+    /// Projord's AI is used: there's no AI key or local model of their own (their own always
+    /// wins, and is never counted) and [`without_own_ai`] picks it. Cheap: called every frame.
+    pub fn uses_projord(&self) -> bool {
+        !self.has_own_ai() && without_own_ai(crate::account::is_signed_in()) == NoOwnAi::Projord
+    }
+}
+
+/// What a person with no AI key or local model of their own gets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NoOwnAi {
+    /// Setup by voice: connect an AI service or a model on this computer (connect.rs).
+    Connect,
+    /// Projord's AI, counted against their Projord usage (projord.rs).
+    Projord,
+}
+
+/// The one place that decides what a person with nothing of their own connected gets.
+///
+/// Decided by the owner (Dec 20, 2026): Projord's AI for anyone signed in, which itself uses the
+/// model on this computer for simple requests when one is installed (projord.rs `pick`). Without
+/// an account, setup by voice, as before.
+pub fn without_own_ai(signed_in: bool) -> NoOwnAi {
+    if signed_in {
+        NoOwnAi::Projord
+    } else {
+        NoOwnAi::Connect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_ai_always_wins() {
+        let mut cfg = Config::default();
+        cfg.keys.insert(Provider::Gemini, "AIza-test".into());
+        assert!(cfg.has_own_ai() && !cfg.uses_projord(), "a saved key is never replaced by Projord's AI");
+        cfg.keys.clear();
+        cfg.provider = Provider::Local;
+        cfg.local_url = "http://localhost:11434/v1".into();
+        assert!(cfg.has_own_ai() && !cfg.uses_projord(), "nor a chosen local model");
+        assert_eq!(without_own_ai(false), NoOwnAi::Connect, "no account, no Projord AI");
+        assert_eq!(without_own_ai(true), NoOwnAi::Projord);
     }
 }
 

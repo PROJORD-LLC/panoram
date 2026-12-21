@@ -701,7 +701,10 @@ fn connect_by_voice(
     use crate::config::Provider;
     use crate::connect::{self, Connection};
     enum Wait {
+        /// Step 1: the Projord account, or their own AI.
         Choice,
+        /// Step 2: which of their own (a service's key, or this computer).
+        Own,
         Key(Provider),
         LocalProgram,
     }
@@ -712,7 +715,14 @@ fn connect_by_voice(
     let _hear = crate::whisper::hint(connect::HEAR);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
     let finish = |c: Connection| {
-        ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
+        ui.log(format!(
+            "Connected by voice: {}",
+            match &c {
+                Connection::Key(p, _) => p.label(),
+                Connection::Local(_) => "this computer",
+                Connection::Projord => "Projord's AI",
+            }
+        ));
         let line = connect::connected_line(&c);
         connect::deliver(c);
         ui.success(line.clone());
@@ -738,6 +748,11 @@ fn connect_by_voice(
             ask(&connect::key_page_line(p), Tone::Normal);
             wait = Wait::Key(p);
         }
+        // "Add a key": straight to step 2.
+        Some(None) => {
+            ask(connect::OWN, Tone::Normal);
+            wait = Wait::Own;
+        }
         _ => ask(connect::ASK, Tone::Normal),
     }
     while running.load(Ordering::Relaxed) {
@@ -755,8 +770,38 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
+        // "The first one" etc. in the order this step lists them, and signing in to Projord,
+        // before the set phrases and the small model on this computer.
+        let first = match wait {
+            Wait::Choice => connect::ordinal(&heard.text, false),
+            Wait::Own => connect::ordinal(&heard.text, true),
+            _ => None,
+        }
+        .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
         // What was meant: the set phrases, with the small model on this computer behind them.
-        let meant = connect::meant(&heard.text);
+        let meant = first.or_else(|| connect::meant(&heard.text));
+        if meant == Some("sign_in") {
+            if crate::account::is_signed_in() {
+                finish(Connection::Projord);
+                return true;
+            }
+            match sign_in_by_voice(ui, rx, say, running) {
+                SignedIn::Yes => {
+                    finish(Connection::Projord);
+                    return true;
+                }
+                SignedIn::Off => return false,
+                SignedIn::No => {
+                    wait = Wait::Choice;
+                    continue;
+                }
+                SignedIn::Cancelled => {
+                    ask(connect::NEXT_CHOICE, Tone::Normal);
+                    wait = Wait::Choice;
+                    continue;
+                }
+            }
+        }
         if from_settings.is_some() && meant == Some("cancel") {
             ui.message(connect::CANCELLED);
             say(connect::CANCELLED);
@@ -765,7 +810,8 @@ fn connect_by_voice(
         // After answering a question, what's needed next.
         let next = |wait: &Wait| -> String {
             match wait {
-                Wait::Choice => "Which would you like: a free model on this computer, or your own key?".to_string(),
+                Wait::Choice => connect::NEXT_CHOICE.to_string(),
+                Wait::Own => connect::OWN.to_string(),
                 Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
                 Wait::LocalProgram => "When a model is loaded, say \u{201c}done\u{201d}.".to_string(),
             }
@@ -794,9 +840,10 @@ fn connect_by_voice(
                 ask(&connect::key_page_line(p), Tone::Normal);
                 wait = Wait::Key(p);
             }
-            Some("own_key") => {
-                ask(connect::WHICH_SERVICE, Tone::Normal);
-                wait = Wait::Choice;
+            // Step 2: their own AI's choices.
+            Some("own_ai") => {
+                ask(connect::OWN, Tone::Normal);
+                wait = Wait::Own;
             }
             Some("other") => {
                 ask(connect::OTHER, Tone::Normal);
@@ -827,6 +874,7 @@ fn connect_by_voice(
                     None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
                 },
                 Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
+                Wait::Own => ask(connect::UNCLEAR_OWN, Tone::Warning),
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
@@ -839,6 +887,193 @@ fn connect_by_voice(
         }
     }
     false
+}
+
+enum Agreed {
+    Yes,
+    /// Said no (the line about what's left was said).
+    No,
+    /// Panoram was turned off (by voice or Esc).
+    Off,
+}
+
+/// Agreeing again, by voice, to Projord's updated Terms or Privacy Policy (account.rs, "Agreeing
+/// again"), the way the terms step works: the pages are links in the bar, only a clear "I agree"
+/// counts, and a clear "no" leaves Projord's AI unused. Esc and "turn off" stop it as everywhere.
+fn agree_again_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+    mut a: crate::account::Agreement,
+    signing_in: Option<&crate::account::DeviceSignIn>,
+) -> Agreed {
+    use crate::connect;
+    let ask = |a: &crate::account::Agreement, line: &str, tone: Tone| {
+        ui.notice(line.to_string(), tone, connect::agreement_links(a));
+        say(line);
+    };
+    ui.log("Projord asks to agree to its updated pages.");
+    ask(&a, &connect::agreement_line(&a), Tone::Normal);
+    while running.load(Ordering::Relaxed) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Agreed::Off,
+        };
+        if heard.over_pano {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            return Agreed::Off;
+        }
+        ui.user(heard.text.clone());
+        if crate::agreement::is_clear_agreement(&heard.text) {
+            let result = {
+                let _busy = ui.busy();
+                ui.status("Telling Projord");
+                crate::account::accept_agreement(&a, signing_in)
+            };
+            match result {
+                Ok(crate::account::Accepted::Yes) => {
+                    ui.log("Agreed to Projord's updated pages.");
+                    ui.success(connect::AGREED);
+                    say(connect::AGREED);
+                    return Agreed::Yes;
+                }
+                // Changed again since: the new pages instead.
+                Ok(crate::account::Accepted::Changed(new)) => {
+                    a = new;
+                    ask(&a, &connect::agreement_line(&a), Tone::Normal);
+                }
+                Err(e) => {
+                    ui.log(format!("Agreeing failed: {e:#}"));
+                    ask(&a, connect::AGREEMENT_FAILED, Tone::Warning);
+                }
+            }
+        } else if crate::agreement::is_clear_decline(&heard.text) {
+            ui.notice(connect::AGREEMENT_DECLINED.to_string(), Tone::Normal, &[]);
+            say(connect::AGREEMENT_DECLINED);
+            return Agreed::No;
+        } else if crate::agreement::wants_notice_again(&heard.text) {
+            ask(&a, &connect::agreement_line(&a), Tone::Normal);
+        } else {
+            ask(&a, connect::AGREEMENT_UNCLEAR, Tone::Normal);
+        }
+    }
+    Agreed::Off
+}
+
+enum SignedIn {
+    Yes,
+    /// Not signed in: turned down, timed out or Projord out of reach (already said).
+    No,
+    /// "Never mind" (already said).
+    Cancelled,
+    /// Panoram was turned off (by voice or Esc).
+    Off,
+}
+
+/// Signing in to Projord by voice: opens Projord's sign-in page in the browser, says the code the
+/// page shows, and waits for the account to come back (account.rs `device_start`), listening the
+/// whole time. Esc and "turn off" stop it as everywhere; "never mind" goes back.
+fn sign_in_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+) -> SignedIn {
+    use crate::account::{self, DevicePoll};
+    use crate::connect;
+    let tell = |(shown, said): (String, String), tone: Tone| {
+        ui.notice(shown, tone, &[]);
+        say(&said);
+    };
+    let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
+    let started = {
+        let _busy = ui.busy();
+        ui.status("Opening Projord's sign-in page");
+        account::device_start()
+    };
+    let d = match started {
+        Ok(d) => d,
+        Err(e) => {
+            ui.log(format!("Couldn't start signing in: {e:#}"));
+            warn(connect::SIGN_IN_FAILED);
+            return SignedIn::No;
+        }
+    };
+    connect::open_page(&d.verify_url);
+    tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    let until = Instant::now() + d.expires_in;
+    let mut gap = d.interval;
+    let mut next = Instant::now() + gap;
+    let mut failures = 0u32;
+    while running.load(Ordering::Relaxed) {
+        if Instant::now() >= until {
+            warn(connect::SIGN_IN_EXPIRED);
+            return SignedIn::No;
+        }
+        if Instant::now() >= next {
+            match account::device_poll(&d) {
+                Ok(DevicePoll::Done(_)) => {
+                    ui.log("Signed in to Projord by voice.");
+                    return SignedIn::Yes;
+                }
+                Ok(DevicePoll::Pending) => failures = 0,
+                Ok(DevicePoll::SlowDown) => gap += Duration::from_secs(5),
+                Ok(DevicePoll::Expired) => {
+                    warn(connect::SIGN_IN_EXPIRED);
+                    return SignedIn::No;
+                }
+                Ok(DevicePoll::Denied) => {
+                    warn(connect::SIGN_IN_DENIED);
+                    return SignedIn::No;
+                }
+                // Signed in on the page, with Projord's updated pages still to agree to.
+                Ok(DevicePoll::AgreementNeeded(a)) => match agree_again_by_voice(ui, rx, say, running, a, Some(&d)) {
+                    Agreed::Yes => {
+                        next = Instant::now();
+                        continue;
+                    }
+                    Agreed::No => return SignedIn::No,
+                    Agreed::Off => return SignedIn::Off,
+                },
+                // A dropped connection: keep asking, and give up after a minute of them.
+                Err(e) => {
+                    failures += 1;
+                    ui.log(format!("Asking about the sign-in: {e:#}"));
+                    if failures * gap.as_secs() as u32 >= 60 {
+                        warn(connect::SIGN_IN_FAILED);
+                        return SignedIn::No;
+                    }
+                }
+            }
+            next = Instant::now() + gap;
+        }
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return SignedIn::Off,
+        };
+        if heard.over_pano {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            return SignedIn::Off;
+        }
+        ui.user(heard.text.clone());
+        if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
+            tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
+            return SignedIn::Cancelled;
+        }
+        tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
+    }
+    SignedIn::Off
 }
 
 fn controller(
@@ -862,13 +1097,27 @@ fn controller(
         settings.provider.label()
     ));
     crate::llm::set_endpoint(&match settings.provider {
+        p if settings.projord => crate::projord::relay_url(p, &settings.agent_model).unwrap_or_default(),
         crate::config::Provider::Anthropic => crate::llm::ANTHROPIC_URL.to_string(),
         crate::config::Provider::OpenAI => crate::llm::OPENAI_URL.to_string(),
         crate::config::Provider::Gemini => crate::llm::gemini_url(&settings.agent_model),
         crate::config::Provider::OpenRouter | crate::config::Provider::Local => crate::llm::chat_url(&settings.base_url),
     });
-    // A model on this computer costs nothing per request.
-    crate::usage::set_free(crate::llm::is_local(&settings.base_url));
+    // A model on this computer costs nothing per request, and Projord's AI costs the person
+    // nothing (it's counted as Projord usage instead).
+    crate::usage::set_free(crate::llm::is_local(&settings.base_url) || settings.projord);
+    // Projord's AI: the ring shows what's left of today's usage, asked for once now so it's right
+    // from the start; each answer updates it after.
+    crate::projord::set_active(settings.projord, Some(ui.clone()));
+    // Their own AI first again at each start (projord.rs `own_first`).
+    crate::projord::reset_fallback();
+    if settings.projord {
+        let _ = std::thread::Builder::new().name("usage".into()).spawn(|| {
+            if let Err(e) = crate::projord::fetch_usage() {
+                crate::logs::append("projord", &format!("usage at start: {e:#}"));
+            }
+        });
+    }
     let echo = Arc::new(voice::Echo::default());
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
@@ -941,13 +1190,19 @@ fn controller(
     {
         let (out, p) = (model_list.clone(), settings.provider);
         let key = if p == crate::config::Provider::Local { settings.base_url.clone() } else { settings.api_key.clone() };
-        let _ = std::thread::Builder::new().name("models".into()).spawn(move || {
+        // Projord's AI has the one model Projord runs.
+        if settings.projord {
+            if let Ok(mut l) = out.lock() {
+                *l = Some(vec![settings.agent_model.clone()]);
+            }
+        }
+        let _ = (!settings.projord).then(|| std::thread::Builder::new().name("models".into()).spawn(move || {
             if let Ok(list) = crate::models::list(p, &key) {
                 if let Ok(mut l) = out.lock() {
                     *l = Some(list);
                 }
             }
-        });
+        }));
     }
 
     while running.load(Ordering::Relaxed) {
@@ -1134,6 +1389,24 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
+        // "How much usage do I have left?", "what plans are there?", "how much is Pro?", "show
+        // me the plans" (projord.rs). Fetched live, so answered in the background.
+        if let Some(asked) = crate::projord::ask(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "plans", None);
+            push_transcript(&mut transcript, raw);
+            let (ui, speak, on_projord) = (ui.clone(), speak.clone(), settings.projord);
+            let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
+                let _busy = ui.busy();
+                let said = match asked {
+                    crate::projord::Ask::UsageLeft => crate::projord::usage_answer(on_projord),
+                    a => crate::projord::answer(&a),
+                };
+                ui.message(said.clone());
+                let _ = speak.send(said);
+            });
+            continue;
+        }
         // "Send my log", "delete my data", "show my lessons", "how much have I spent?" (care.rs).
         if let Some(asked) = crate::care::ask(&raw) {
             use crate::care::Ask;
@@ -1148,6 +1421,8 @@ fn controller(
                     crate::care::DELETE_QUESTION.to_string()
                 }
                 Ask::Lessons => crate::care::open_lessons(),
+                // On Projord's AI nothing is spent: what's left of today's usage instead.
+                Ask::Spending if settings.projord => crate::projord::usage_answer(true),
                 Ask::Spending => crate::care::spending_line(),
             };
             ui.message(said.clone());
@@ -1188,6 +1463,24 @@ fn controller(
             let _ = speak.send(text.replace('\u{2022}', ""));
             telemetry::utterance(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Sign in to Projord": the sign-in page in the browser, here in the bar. With an AI of
+        // your own connected, it keeps answering; without one, Pano is already on Projord's.
+        if crate::connect::wants_projord_sign_in(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "settings", None);
+            push_transcript(&mut transcript, raw);
+            let say = |text: &str| {
+                let _ = speak.send(text.to_string());
+            };
+            if crate::account::is_signed_in() {
+                ui.message(crate::connect::ALREADY_SIGNED_IN);
+                say(crate::connect::ALREADY_SIGNED_IN);
+            } else if let SignedIn::Yes = sign_in_by_voice(&ui, &utt_rx, &say, &running) {
+                ui.success(crate::connect::SIGNED_IN_OWN_AI);
+                say(crate::connect::SIGNED_IN_OWN_AI);
+            }
             continue;
         }
         // "Connect OpenAI", "add a key", or switching to a service that isn't connected yet:
@@ -1332,6 +1625,30 @@ fn controller(
             let _ = speak.send(answer);
             continue;
         }
+        // Projord's updated pages to agree to first: asked by voice; once agreed, what was said
+        // is carried out.
+        if settings.projord {
+            if let Some(a) = crate::account::agreement_needed() {
+                let say = |t: &str| {
+                    let _ = speak.send(t.to_string());
+                };
+                match agree_again_by_voice(&ui, &utt_rx, &say, &running, a, None) {
+                    Agreed::Yes => {}
+                    Agreed::No | Agreed::Off => continue,
+                }
+            }
+        }
+        // Projord's AI with today's usage used up: one line instead of a request that would be
+        // refused. Anything already running carries on. With a model on this computer loaded,
+        // it quietly takes over what it can (understanding, questions); a task that needs the
+        // screen still gets the line (agent.rs).
+        if let Some(line) = settings.projord.then(crate::projord::out_now).flatten().filter(|_| settings.simple_local.is_none()) {
+            telemetry::utterance(&raw, "out_of_usage", None);
+            push_transcript(&mut transcript, text.clone());
+            ui.warning(line.clone());
+            let _ = speak.send(line);
+            continue;
+        }
         ui.status("Thinking…");
 
         let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
@@ -1396,6 +1713,27 @@ fn controller(
         };
         let intent = match intent {
             Ok(i) => i,
+            // Projord asked to agree to its updated pages first: asked now; said again after.
+            Err(e) if crate::account::is_agreement_needed(&e) => {
+                settle(&ui, &current);
+                if let Some(a) = crate::account::agreement_needed() {
+                    let say = |t: &str| {
+                        let _ = speak.send(t.to_string());
+                    };
+                    if let Agreed::Yes = agree_again_by_voice(&ui, &utt_rx, &say, &running, a, None) {
+                        let _ = speak.send("Now, what would you like?".to_string());
+                    }
+                }
+                continue;
+            }
+            Err(e) if crate::projord::is_out(&e) => {
+                telemetry::utterance(&raw, "out_of_usage", None);
+                settle(&ui, &current);
+                let line = e.to_string();
+                ui.warning(line.clone());
+                let _ = speak.send(line);
+                continue;
+            }
             Err(e) => {
                 ui.error(format!("Router error: {e:#}"));
                 telemetry::utterance(&raw, "router_error", Some(&format!("{e:#}")));
@@ -1417,6 +1755,10 @@ fn controller(
             }
             Intent::Chat(reply) => {
                 // Said to Pano, not a task: answer, and leave whatever is running alone.
+                let reply = match crate::projord::take_switch_line() {
+                    Some(line) => format!("{line} {reply}"),
+                    None => reply,
+                };
                 telemetry::utterance(&raw, "chat", None);
                 fragments.clear();
                 settle(&ui, &current);
@@ -1435,8 +1777,18 @@ fn controller(
                     let _busy = ui.busy();
                     match crate::ask::answer(&settings, &q) {
                         Ok(a) => {
+                            // The first time it moved from their own key to Projord's AI: said once, first.
+                            let a = match crate::projord::take_switch_line() {
+                                Some(line) => format!("{line} {a}"),
+                                None => a,
+                            };
                             ui.message(a.clone());
                             let _ = speak.send(a);
+                        }
+                        Err(e) if crate::projord::is_out(&e) => {
+                            let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
+                            ui.warning(line.clone());
+                            let _ = speak.send(line);
                         }
                         Err(e) => ui.error(format!("Couldn't answer that: {e:#}")),
                     }

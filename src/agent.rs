@@ -222,6 +222,32 @@ fn with_model(s: &RunSettings, model: &str) -> RunSettings {
     RunSettings { agent_model: model.to_string(), ..s.clone() }
 }
 
+/// Projord's AI: starts a session on the first model of `chain` from `from` that answers, moving
+/// on when a company is down, slow, rate-limited or erroring (projord.rs `failover`). Returns
+/// where in the chain it started, so a later failure moves on from there.
+fn start_projord(
+    ctx: &AgentCtx,
+    chain: &[RunSettings],
+    from: usize,
+    system: String,
+    text: &str,
+    png_b64: &str,
+) -> Result<(usize, RunSettings, Box<dyn brain::Session>, brain::Turn)> {
+    let rest = chain.get(from..).unwrap_or_default();
+    let (i, (session, turn)) = crate::projord::failover(rest, |s| {
+        if cancelled(ctx) {
+            anyhow::bail!("stopped");
+        }
+        let mut session = brain::new_session(s, system.clone());
+        let turn = session.start(text, png_b64)?;
+        Ok((session, turn))
+    })?;
+    if i > 0 {
+        ctx.ui.trace(format!("Projord's AI: {} answered", rest[i].agent_model));
+    }
+    Ok((from + i, rest[i].clone(), session, turn))
+}
+
 /// Starts a session on `settings`. With Auto, if that model refuses (for example a key without
 /// access to it), tries the other one before giving up. Returns the settings actually used.
 fn start_session(
@@ -234,8 +260,12 @@ fn start_session(
     let mut session = brain::new_session(&settings, system.clone());
     match session.start(text, png_b64) {
         Ok(turn) => Ok((settings, session, turn)),
+        // Out of Projord usage: nothing else to try.
+        Err(e) if crate::projord::is_out(&e) => Err(e),
         Err(e) if !cancelled(ctx) => {
             let other = match &ctx.settings.fast_model {
+                // Projord's AI only steps up, from the everyday model to the hard one.
+                Some(_) if ctx.settings.projord && settings.agent_model == ctx.settings.agent_model => return Err(e),
                 Some(fast) if *fast != settings.agent_model => fast.clone(),
                 Some(_) => ctx.settings.agent_model.clone(),
                 None => return Err(e),
@@ -258,12 +288,20 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     }
     crate::sheets::new_task();
     crate::claude_code::new_task();
+    // Every relay call in this task carries one task id, so it can finish its steps.
+    let _task = crate::projord::task_scope();
     let mut stats = Stats::default();
     let (summary, outcome) = match run_inner(ctx, &handoff, &mut stats) {
         Ok(done) => done,
         Err(e) => {
             if ctx.cancel.load(Ordering::Relaxed) {
                 ("Stopped.".into(), "stopped")
+            } else if crate::projord::is_out(&e) {
+                // Projord's AI ran out of today's usage partway: say so once, with the ways on.
+                let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
+                ctx.ui.warning(line.clone());
+                let _ = ctx.speak.send(line);
+                ("Stopped: out of today's Projord usage.".into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
                 ctx.ui.warning("Something went wrong talking to the AI service.");
@@ -292,6 +330,15 @@ fn cancelled(ctx: &AgentCtx) -> bool {
 
 fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, &'static str)> {
     let ui = &ctx.ui;
+    // On Projord's AI: the person's own, or their own key's service out of credit or not
+    // answering while they're signed in (projord.rs `own_first`).
+    let mut projord = ctx.settings.projord || crate::projord::falling_back(&ctx.settings);
+    // Projord's AI with today's usage gone: a new task doesn't start (one that started before
+    // finishes). The model on this computer may be answering questions meanwhile, but a task
+    // needs the screen read and acted on, so it gets the out-of-usage line (run_task).
+    if projord && crate::projord::out_now().is_some() {
+        return Err(crate::projord::OutOfUsage { resets_at: None }.into());
+    }
     // Nothing was just clicked, so only wait briefly in case the screen is mid-animation.
     ctx.eyes.wait_quiet(Duration::from_millis(250), Duration::from_millis(400));
     let mut shot = screen::capture()?;
@@ -370,14 +417,47 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let mut window = String::new();
     note_window(ui, &mut window);
     let mut asked = std::time::Instant::now();
-    let (mut settings, mut session, mut turn) =
-        start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+    // Projord's AI: the level's models in order, then the levels above (projord.rs `chain`); the
+    // task keeps to the one that answers, so its prompt cache holds.
+    let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
+    let mut chain = if projord { crate::projord::chain(level) } else { Vec::new() };
+    if projord {
+        crate::projord::set_step_deadline(Some(level));
+    }
+    let mut at = 0usize;
+    let (mut settings, mut session, mut turn) = if projord {
+        let (i, s, session, turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+        at = i;
+        (s, session, turn)
+    } else {
+        match start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64) {
+            Ok(started) => started,
+            // Their own key's service is out of credit or not answering, and they're signed in:
+            // Projord's AI does the task instead, from the start.
+            Err(e) if !cancelled(ctx) && crate::projord::switch_to_projord(&ctx.settings, &e) => {
+                projord = true;
+                chain = crate::projord::chain(level);
+                crate::projord::set_step_deadline(Some(level));
+                let (i, s, session, turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+                at = i;
+                (s, session, turn)
+            }
+            Err(e) => return Err(e),
+        }
+    };
     // Whether this task can still move up to the strong model.
-    let mut can_step_up = ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model;
+    let mut can_step_up = if projord {
+        level == crate::projord::Level::Everyday && crate::projord::route(crate::projord::Level::Hard).model != settings.agent_model
+    } else {
+        ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model
+    };
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();
     let (mut steps, mut since_start) = (0usize, 0usize);
+    // Projord's AI: a quick task GPT-6 Luna stopped to ask about though it was harmless goes to
+    // Claude Sonnet 5.5 once (the measurements' only Luna misses).
+    let mut asked_again = false;
 
     loop {
         if cancelled(ctx) {
@@ -388,12 +468,54 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             n => format!("AI answered in {:.1}s: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
         });
         let say = turn.text.trim().to_string();
+        if turn.calls.is_empty() && projord && !cancelled(ctx) {
+            // A model that refused, or asked permission it didn't need: the next one does the
+            // task from the screen as it is now. What the first said is never shown, said or
+            // kept; only the log notes the switch.
+            let refused = crate::model_stops::refused(&say, turn.stop_note.as_deref()) && at + 1 < chain.len();
+            let needless = !asked_again
+                && h.quick
+                && settings.agent_model == crate::projord::LUNA
+                && crate::model_stops::asks_permission(&say)
+                && !crate::model_stops::risky_request(&h.request);
+            let sonnet = chain.iter().position(|c| c.agent_model == crate::projord::SONNET).filter(|_| needless);
+            if refused || sonnet.is_some() {
+                ui.trace(format!(
+                    "{} {}; the next model does it",
+                    settings.agent_model,
+                    if refused { "declined the task" } else { "stopped to ask before a harmless action" }
+                ));
+                asked_again |= needless;
+                since_start = 0;
+                ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+                shot = screen::capture()?;
+                hands.note_focus();
+                let resume = if steps == 0 {
+                    text.clone()
+                } else {
+                    format!(
+                        "{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request."
+                    )
+                };
+                asked = std::time::Instant::now();
+                let from = sonnet.unwrap_or(at + 1);
+                let (i, s, new_session, new_turn) = start_projord(ctx, &chain, from, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                view.saw_full(&shot);
+                (at, settings, session, turn) = (i, s, new_session, new_turn);
+                continue;
+            }
+        }
         if turn.calls.is_empty() {
             let summary = match (&turn.stop_note, say.is_empty()) {
                 (Some(note), true) => note.clone(),
                 (Some(note), false) => format!("{say} ({note})"),
                 (None, true) => "Done.".to_string(),
                 (None, false) => say,
+            };
+            // The first time Pano moved from their own key to Projord's AI: one line, once.
+            let summary = match crate::projord::take_switch_line() {
+                Some(line) => format!("{line} {summary}"),
+                None => summary,
             };
             ui.assistant(summary.clone());
             // Shown under the bubble, and spoken too if voice replies are on.
@@ -441,7 +563,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // The fast model is stuck: the strong one picks up from the screen as it is now.
             can_step_up = false;
             since_start = 0;
-            settings = with_model(&settings, &ctx.settings.agent_model);
+            if !projord {
+                settings = with_model(&settings, &ctx.settings.agent_model);
+            }
             ui.log(format!("Handing this to {}, the stronger model.", settings.agent_model));
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             shot = screen::capture()?;
@@ -454,9 +578,17 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 if steps == 1 { "" } else { "s" },
             );
             asked = std::time::Instant::now();
-            // If the key can't use the strong model, the fast one carries on.
-            (settings, session, turn) =
-                start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            if projord {
+                // The hard level's models, best first.
+                chain = crate::projord::chain(crate::projord::Level::Hard);
+                crate::projord::set_step_deadline(Some(crate::projord::Level::Hard));
+                let (i, s, new_session, new_turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                (at, settings, session, turn) = (i, s, new_session, new_turn);
+            } else {
+                // If the key can't use the strong model, the fast one carries on.
+                (settings, session, turn) =
+                    start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            }
             view.saw_full(&shot);
         } else if plan.ongoing && since_start >= ROLL_AFTER {
             // Fresh session: the goal and the screen as it is now, nothing older.
@@ -479,7 +611,55 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             turn = session.start(&resume, &shot.png_b64)?;
             view.saw_full(&shot);
         } else {
-            turn = session.reply(&turn.calls, &outs)?;
+            turn = match session.reply(&turn.calls, &outs) {
+                Ok(t) => t,
+                // Projord's AI: the model's company stopped answering partway. The next model
+                // picks up from the screen as it is now, without a word to the user.
+                Err(e) if projord && !cancelled(ctx) && crate::projord::fails_over(&e) && at + 1 < chain.len() => {
+                    ui.trace(format!("{} stopped answering ({e:#}); the next model carries on", settings.agent_model));
+                    since_start = 0;
+                    ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+                    shot = screen::capture()?;
+                    hands.note_focus();
+                    let resume = format!(
+                        "{text}\n\nAnother model started this task and stopped answering after {steps} step{}. \
+                         The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
+                        if steps == 1 { "" } else { "s" },
+                    );
+                    asked = std::time::Instant::now();
+                    let (i, s, new_session, new_turn) =
+                        start_projord(ctx, &chain, at + 1, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                    view.saw_full(&shot);
+                    (at, settings, session) = (i, s, new_session);
+                    new_turn
+                }
+                // Their own key's service ran out or stopped answering partway, and they're signed
+                // in: Projord's AI picks up from the screen as it is now.
+                Err(e) if !projord && !cancelled(ctx) && crate::projord::switch_to_projord(&ctx.settings, &e) => {
+                    ui.trace(format!("{} stopped answering ({e:#}); Projord's AI carries on", settings.agent_model));
+                    projord = true;
+                    let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
+                    chain = crate::projord::chain(level);
+                    crate::projord::set_step_deadline(Some(level));
+                    can_step_up = level == crate::projord::Level::Everyday;
+                    since_start = 0;
+                    ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+                    shot = screen::capture()?;
+                    hands.note_focus();
+                    let resume = format!(
+                        "{text}\n\nAnother model started this task and stopped answering after {steps} step{}. \
+                         The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
+                        if steps == 1 { "" } else { "s" },
+                    );
+                    asked = std::time::Instant::now();
+                    let (i, s, new_session, new_turn) =
+                        start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                    view.saw_full(&shot);
+                    (at, settings, session) = (i, s, new_session);
+                    new_turn
+                }
+                Err(e) => return Err(e),
+            };
         }
     }
 }
@@ -853,6 +1033,8 @@ mod tests {
             agent_model: model.clone(),
             fast_model: None,
             router_model: model,
+            projord: false,
+            simple_local: None,
         };
         let started = std::time::Instant::now();
         let mut session = crate::brain::new_session(&s, super::system_prompt(1366, 768));
