@@ -111,6 +111,84 @@ pub struct Spoken {
     pub samples: Vec<f32>,
     /// Sample offsets it may stop at (see [`stop_marks`]).
     pub marks: Vec<usize>,
+    /// The quiet the model puts before the first sound and after the last, in samples.
+    pub lead: usize,
+    pub trail: usize,
+}
+
+/// The fade at a join between two pieces of one sentence: 4 ms, too short to hear, long enough
+/// not to click.
+const JOIN_FADE: usize = 96;
+/// Quiet kept before the first sound of a reply, and at a join: 50 ms, so a sound that starts
+/// softly (a breath, an "h") isn't cut.
+pub const KEEP_LEAD: usize = 1_200;
+
+impl Spoken {
+    /// Ends where the last sound does: the piece that follows carries on the same sentence.
+    pub fn trim_end(&mut self) {
+        let keep = self.samples.len().saturating_sub(self.trail);
+        self.samples.truncate(keep);
+        let n = JOIN_FADE.min(keep);
+        for (i, v) in self.samples[keep - n..].iter_mut().enumerate() {
+            *v *= 1.0 - (i + 1) as f32 / n as f32;
+        }
+        self.marks.retain(|&m| m <= keep);
+        self.trail = 0;
+    }
+
+    /// Starts just before the first sound (`keep` samples of the quiet left): the model puts a
+    /// third of a second or more of quiet before every sentence, which is only right between
+    /// sentences.
+    pub fn trim_start(&mut self, keep: usize) {
+        let cut = self.lead.saturating_sub(keep).min(self.samples.len());
+        self.samples.drain(..cut);
+        let n = JOIN_FADE.min(self.samples.len());
+        for (i, v) in self.samples[..n].iter_mut().enumerate() {
+            *v *= i as f32 / n as f32;
+        }
+        self.marks = self.marks.iter().filter(|&&m| m > cut).map(|&m| m - cut).collect();
+        self.lead -= cut;
+    }
+}
+
+/// Words that start a new part of a sentence, where a short pause sounds natural ("I opened it,
+/// but it's empty").
+const TURNS: &[&str] = &["but", "so", "because", "although", "though", "since", "unless", "which", "while", "whereas"];
+
+/// The first few words of a long sentence, to say on their own so Pano starts talking sooner,
+/// and the rest, made while they play. Breaks only where the sentence already pauses: a comma,
+/// colon, semicolon or dash among its first eight words ("Jordan," on its own is fine), or before "but", "so", "because" and
+/// the like (given a comma there). A question breaks only at its own punctuation, so its
+/// rise stays with its last words. None when the sentence is short enough to start at once.
+pub fn first_piece(sentence: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = sentence.split_whitespace().collect();
+    if words.len() < 5 {
+        return None;
+    }
+    let question = sentence.trim_end().ends_with('?');
+    let room = |head: usize| head >= 1 && words.len() - head >= 3;
+    let join = |a: &[&str]| a.join(" ");
+    for i in 0..words.len().min(8) {
+        let w = words[i];
+        let head = i + 1;
+        if w.ends_with([',', ';', ':', '\u{2014}']) && room(head) {
+            return Some((join(&words[..head]), join(&words[head..])));
+        }
+        // A dash standing between words: "Done \u{2014} it's open".
+        if matches!(w, "\u{2014}" | "-" | "\u{2013}") && room(i) {
+            return Some((format!("{} \u{2014}", join(&words[..i])), join(&words[head..])));
+        }
+    }
+    if question {
+        return None;
+    }
+    (3..words.len().min(9))
+        .find(|&i| {
+            let w = words[i].to_lowercase();
+            let prev = words[i - 1];
+            TURNS.contains(&w.as_str()) && !prev.ends_with([',', ';', ':', '.']) && words.len() - i >= 3
+        })
+        .map(|i| (format!("{},", join(&words[..i])), join(&words[i..])))
 }
 
 /// The voice's folder under Panoram's models folder.
@@ -198,8 +276,10 @@ impl Model {
     pub fn say_phonemes(&self, voice: &str, ps: &str, speed: f32) -> Result<Spoken> {
         let style_pack = self.styles.get(info(voice).id).ok_or_else(|| anyhow!("no voice {voice}"))?;
         let chars: Vec<char> = ps.chars().filter(|&c| id_of(c).is_some()).collect();
-        let mut out = Spoken { samples: vec![], marks: vec![] };
-        for piece in split_ids(&chars, MAX_IDS - 2) {
+        let mut out = Spoken { samples: vec![], marks: vec![], lead: 0, trail: 0 };
+        let pieces = split_ids(&chars, MAX_IDS - 2);
+        let last = pieces.len().saturating_sub(1);
+        for (n, piece) in pieces.into_iter().enumerate() {
             let ids: Vec<usize> = piece.iter().filter_map(|&c| id_of(c)).collect();
             if ids.is_empty() {
                 continue;
@@ -211,6 +291,12 @@ impl Model {
             let timed: Vec<(char, usize)> = piece.iter().zip(&durs[1..]).map(|(&c, &d)| (c, d * FRAME)).collect();
             let base = out.samples.len() + durs[0] * FRAME;
             out.marks.extend(stop_marks(&timed).into_iter().map(|m| m + base));
+            if n == 0 {
+                out.lead = durs[0] * FRAME;
+            }
+            if n == last {
+                out.trail = durs.last().map_or(0, |d| d * FRAME).min(samples.len());
+            }
             out.samples.extend(samples);
         }
         Ok(out)
@@ -455,6 +541,104 @@ mod tests {
         }
     }
 
+    /// How soon the first sound is ready: each line made whole, then as a short first piece
+    /// and the rest, with the pause at the join; both as WAVs in PANORAM_VOICE_OUT to compare by
+    /// ear. Also the pitch at the end of a statement, a question and an exclamation.
+    /// PANORAM_VOICE_OUT=dir cargo test --profile quick first_sound_timing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn first_sound_timing() {
+        let Ok(out) = std::env::var("PANORAM_VOICE_OUT") else { return };
+        let out = PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        let m = Model::load(&dir()).unwrap();
+        m.warm("af_heart");
+        let _ = m.say("af_heart", "Warming up.", 1.0);
+        let lines = [
+            "Jordan, want me to get better at Chrome and your other apps?",
+            "I'd learn from recordings of how you use them.",
+            "Thanks, Jordan. If you ever want to stop, just let me know.",
+            "Done! I've moved the Claude Code window to the top-right corner out of the way of Visual Studio Code.",
+            "I tried to undo a fill, but there is no fill to undo.",
+            "Before we start, please read the terms and privacy notice on screen.",
+            "It's going well, thanks for asking. What can I help you with?",
+            "Sure, I opened Spotify.",
+        ];
+        // The quickest of five tries: other programs on the computer slow single runs down.
+        let timed = |text: &str| -> (Spoken, f32) {
+            let mut best = f32::MAX;
+            let mut out = None;
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                let s = m.say("af_heart", text, 1.0).unwrap();
+                best = best.min(t.elapsed().as_secs_f32() * 1000.0);
+                out = Some(s);
+            }
+            (out.unwrap(), best)
+        };
+        for (n, line) in lines.iter().enumerate() {
+            let first = sentences(line).remove(0);
+            let (whole, whole_ms) = timed(&first);
+            let (joined, summary) = match first_piece(&first) {
+                Some((head, tail)) => {
+                    let (mut h, head_ms) = timed(&head);
+                    let (mut r, tail_ms) = timed(&tail);
+                    let (trail, lead) = (h.trail, r.lead);
+                    h.trim_start(KEEP_LEAD);
+                    h.trim_end();
+                    r.trim_start(KEEP_LEAD);
+                    let plays = h.samples.len() as f32 / 24.0;
+                    let mut joined = h.samples.clone();
+                    joined.extend(&r.samples);
+                    let summary = format!(
+                        "pieced: heard after {:.0} ms ({:?} made in {head_ms:.0} ms, plays {plays:.0} ms), rest made in {tail_ms:.0} ms{}; trimmed {} + {} ms at the join",
+                        head_ms + 50.0,
+                        head,
+                        if tail_ms > plays { " (late)" } else { "" },
+                        trail / 24,
+                        lead / 24
+                    );
+                    (joined, summary)
+                }
+                None => {
+                    let (mut w, _) = (m.say("af_heart", &first, 1.0).unwrap(), 0);
+                    w.trim_start(KEEP_LEAD);
+                    (w.samples, format!("not split: heard after {:.0} ms with the quiet before it trimmed", whole_ms + 50.0))
+                }
+            };
+            let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+            // Where the sound really starts: the first 10 ms loud enough to hear.
+            let heard = whole.samples.chunks(240).position(|c| rms(c) > 0.01).unwrap_or(0) * 10;
+            println!(
+                "{first:?}\n  before: heard after {:.0} ms (made in {whole_ms:.0} ms, {:.2} s of speech; quiet {} ms before, {} ms after; sound from {heard} ms, quiet part rms {:.4})\n  now: {summary}",
+                whole_ms + heard as f32,
+                whole.samples.len() as f32 / 24000.0,
+                whole.lead / 24,
+                whole.trail / 24,
+                rms(&whole.samples[..whole.lead.min(whole.samples.len())])
+            );
+            crate::neural::kokoro::write_wav(&out.join(format!("line{n}-whole.wav")), &whole.samples).unwrap();
+            crate::neural::kokoro::write_wav(&out.join(format!("line{n}-pieced.wav")), &joined).unwrap();
+        }
+        let style = &m.styles["af_heart"];
+        // Inflection: the model's pitch over the last word, for the same words ending three ways.
+        for text in ["It's on.", "It's on?", "It's on!", "Is it on?", "You want the British voice.", "You want the British voice?", "Do you want the British voice?", "That's amazing.", "That's amazing!"] {
+            let ps = m.phonemes("af_heart", text).unwrap();
+            let ids: Vec<usize> = ps.chars().filter_map(id_of).collect();
+            let row = (ids.len() - 1).min(509);
+            let mut tr = Trace { keep: true, ..Default::default() };
+            let (_, durs) = m.kokoro.speak(&ids, &style[row * 256..(row + 1) * 256], 1.0, &mut tr).unwrap();
+            let f0 = &tr.stages.iter().find(|(n, _)| n == "f0").unwrap().1;
+            // f0 is at twice the frame rate; the end token is left out.
+            let end = 2 * (durs.iter().sum::<usize>() - durs.last().unwrap());
+            let voiced: Vec<f32> = f0[..end].iter().copied().filter(|&v| v > 50.0).collect();
+            let k = voiced.len() / 5;
+            let avg = |s: &[f32]| s.iter().sum::<f32>() / s.len().max(1) as f32;
+            let tail: Vec<String> = voiced[voiced.len().saturating_sub(12)..].iter().map(|v| format!("{v:.0}")).collect();
+            println!("{text:?} {ps:?}: pitch mid {:.0} Hz, last fifth {:.0} Hz; last 12: {}", avg(&voiced[k * 2..k * 3]), avg(&voiced[voiced.len() - k..]), tail.join(" "));
+        }
+    }
+
     #[test]
     fn hears_voice_requests() {
         assert!(asks_list("What voices are there?"));
@@ -496,6 +680,25 @@ mod tests {
             assert!(lines.iter().any(|(id, line)| *id == v.id && line.contains(v.name)), "{} doesn't introduce itself", v.name);
         }
         assert!(sample_line(info("am_fenrir")).contains("Fenrir"));
+    }
+
+    #[test]
+    fn starts_long_sentences_with_a_short_piece() {
+        let piece = |s: &str| first_piece(s).map(|(a, b)| (a, b));
+        let p = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        // Short: said whole.
+        assert_eq!(piece("Sure, I opened Spotify."), None);
+        assert_eq!(piece("It's going well, thanks for asking."), p("It's going well,", "thanks for asking."));
+        // At the sentence's own pause.
+        assert_eq!(piece("Thanks for asking, it's going well and I'm ready to help."), p("Thanks for asking,", "it's going well and I'm ready to help."));
+        assert_eq!(piece("I tried to undo a fill, but there is no fill to undo."), p("I tried to undo a fill,", "but there is no fill to undo."));
+        // Before "but", "so", "because": given the comma it would have there.
+        assert_eq!(piece("The file is open now so you can start editing it."), p("The file is open now,", "so you can start editing it."));
+        // A question keeps its rise: split only at its own punctuation.
+        assert_eq!(piece("Do you want me to open it now so you can read the whole thing?"), None);
+        assert_eq!(piece("Jordan, want me to get better at Chrome and your other apps?").map(|(a, _)| a), Some("Jordan,".to_string()));
+        // Nowhere natural to break: said whole.
+        assert_eq!(piece("I moved the Claude Code window to the top right corner of the screen."), None);
     }
 
     #[test]
