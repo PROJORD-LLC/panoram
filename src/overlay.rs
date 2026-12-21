@@ -2273,6 +2273,9 @@ mod imp {
                         let sz = SIZE { cx: fw as i32, cy: fh as i32 };
                         let src = POINT { x: 0, y: 0 };
                         UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
+                        if crate::taskbar_thumb::active() {
+                            crate::taskbar_thumb::bar_drawn(Some((&frame, fw, fh)));
+                        }
                         if let Some(g) = &ingame {
                             g.write(&frame, fw as u32, fh as u32, fx, fy, screen, true);
                         }
@@ -2281,6 +2284,9 @@ mod imp {
                 }
                 None => {
                     if on_screen {
+                        if crate::taskbar_thumb::active() {
+                            crate::taskbar_thumb::bar_drawn(None);
+                        }
                         ShowWindow(hwnd, SW_HIDE);
                         if let Some(g) = &ingame {
                             g.write(&[], 0, 0, 0, 0, screen, false);
