@@ -919,6 +919,53 @@ fn voice_print_by_voice(
 /// made on the service's page in your browser and read from the clipboard when you say you've
 /// copied it; a model on this computer is found by itself. Ends once connected (green), handing
 /// the connection to the window to keep, or when Panoram is turned off.
+/// What to do with something heard during setup that wasn't an answer.
+#[derive(Debug, PartialEq)]
+enum Chatter {
+    Answer,
+    Quiet,
+    TurnOff,
+}
+
+/// Said when Pano turns off after a run of talk that wasn't to it.
+const CHATTER_OFF: &str = "It sounds like you're busy, so I'll turn off for now. When you're ready, turn me on from the icon by the clock.";
+
+/// Counts things heard in a row during a setup step that weren't answers. The first is answered;
+/// more within half a minute of that answer aren't (Pano repeating itself to a conversation in
+/// the room); and with `can_turn_off`, the fifth in a row turns Pano off.
+struct ChatterCount {
+    in_a_row: u32,
+    answered: Option<Instant>,
+    can_turn_off: bool,
+}
+
+impl ChatterCount {
+    const TURN_OFF_AFTER: u32 = 5;
+    const QUIET_FOR: Duration = Duration::from_secs(30);
+
+    fn new(can_turn_off: bool) -> Self {
+        ChatterCount { in_a_row: 0, answered: None, can_turn_off }
+    }
+
+    /// `answer`: what was heard was an answer to the step.
+    fn heard(&mut self, answer: bool) -> Chatter {
+        if answer {
+            self.in_a_row = 0;
+            self.answered = None;
+            return Chatter::Answer;
+        }
+        self.in_a_row += 1;
+        if self.can_turn_off && self.in_a_row >= Self::TURN_OFF_AFTER {
+            return Chatter::TurnOff;
+        }
+        if self.answered.is_some_and(|t| t.elapsed() < Self::QUIET_FOR) {
+            return Chatter::Quiet;
+        }
+        self.answered = Some(Instant::now());
+        Chatter::Answer
+    }
+}
+
 fn connect_by_voice(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -946,6 +993,7 @@ fn connect_by_voice(
         say(text);
     };
     let _hear = crate::whisper::hint(connect::HEAR);
+    let mut chatter = ChatterCount::new(true);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
@@ -1084,6 +1132,21 @@ fn connect_by_voice(
         .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
         // What was meant: the set phrases, with the small model on this computer behind them.
         let meant = first.or_else(|| connect::meant(&heard.text));
+        // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
+        // and after a few in a row Pano turns off rather than repeating itself.
+        match chatter.heard(meant.is_some()) {
+            Chatter::Answer => {}
+            Chatter::Quiet => {
+                ui.clear_caption();
+                continue;
+            }
+            Chatter::TurnOff => {
+                ask(CHATTER_OFF, Tone::Normal);
+                crate::chime::play(crate::chime::Sound::Quit);
+                running.store(false, Ordering::Relaxed);
+                return false;
+            }
+        }
         if meant == Some("sign_in") {
             if crate::account::is_signed_in() {
                 finish(Connection::Projord);
@@ -1317,6 +1380,7 @@ fn sign_in_by_voice(
         tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
     }
     let until = Instant::now() + d.expires_in;
+    let mut chatter = ChatterCount::new(false);
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
     let mut failures = 0u32;
@@ -1388,6 +1452,11 @@ fn sign_in_by_voice(
             } else {
                 tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
             }
+            continue;
+        }
+        // Anything else: reminded once, then left alone (they may be signing in while talking).
+        if chatter.heard(false) == Chatter::Quiet {
+            ui.clear_caption();
             continue;
         }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
@@ -2643,6 +2712,31 @@ fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
 #[cfg(test)]
 mod tests {
     use super::stale;
+
+    /// The owner's log: five minutes of a conversation in the room during setup, each bit answered
+    /// with the same line. Now: answered once, then quiet, then Pano turns off.
+    #[test]
+    fn talk_not_to_pano_is_answered_once_then_turns_it_off() {
+        use super::{Chatter, ChatterCount};
+        let mut c = ChatterCount::new(true);
+        assert_eq!(c.heard(false), Chatter::Answer);
+        for _ in 0..3 {
+            assert_eq!(c.heard(false), Chatter::Quiet);
+        }
+        assert_eq!(c.heard(false), Chatter::TurnOff);
+        // A real answer in between starts it over.
+        let mut c = ChatterCount::new(true);
+        for _ in 0..4 {
+            c.heard(false);
+        }
+        assert_eq!(c.heard(true), Chatter::Answer);
+        assert_eq!(c.heard(false), Chatter::Answer);
+        // Waiting for the sign-in, it never turns off.
+        let mut s = ChatterCount::new(false);
+        for _ in 0..20 {
+            assert_ne!(s.heard(false), Chatter::TurnOff);
+        }
+    }
 
     /// "How's it going?" said again while the first was still being answered: the first answer
     /// is dropped, so only the newest is shown and said.
