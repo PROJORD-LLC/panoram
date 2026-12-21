@@ -9,6 +9,10 @@ mod ask;
 mod autostart;
 mod agent;
 mod backdrop;
+#[cfg(test)]
+mod bar_snapshots;
+#[cfg(not(windows))]
+mod bar_window;
 mod bar_media;
 mod brain;
 mod cards;

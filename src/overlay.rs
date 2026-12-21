@@ -32,6 +32,8 @@ pub use imp::Overlay;
 pub fn wake() {
     #[cfg(windows)]
     imp::wake();
+    #[cfg(not(windows))]
+    other::wake();
 }
 
 /// Panoram's start: the bar opens big in the middle of the screen, waits `hold` seconds (the
@@ -62,23 +64,12 @@ pub fn wait_for_intro() {
 
 static INTRO: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn take_intro() -> Option<f32> {
     INTRO.lock().ok()?.take()
 }
 
 #[cfg(not(windows))]
-pub struct Overlay;
-#[cfg(not(windows))]
-impl Overlay {
-    pub fn show(
-        _voice: std::sync::Arc<crate::meter::VoiceMeter>,
-        _captions: std::sync::Arc<crate::ui_state::Captions>,
-    ) -> Overlay {
-        Overlay
-    }
-    pub fn hide(&self) {}
-}
+pub use other::Overlay;
 
 /// The orb's three colours (highlight, body, rim) for each tone.
 const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
@@ -692,6 +683,19 @@ impl Bar {
             && px <= self.x.p + self.w.p
             && py >= self.y.p
             && py <= self.y.p + self.h.p
+    }
+
+    /// Whether a click now would land on the bar (it's open, not closing).
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub fn clickable(&self) -> bool {
+        self.shown && self.scale() > 0.5 && !self.closing
+    }
+
+    /// The bar's outline on screen (left, top, width, height), for windows that must say ahead
+    /// of time where they take the mouse (Linux).
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub fn outline(&self) -> (f32, f32, f32, f32) {
+        (self.x.p, self.y.p, self.w.p, self.h.p)
     }
 
     /// The pointer moved onto or off the bar. Nothing is taken down while it's over the bar, and
@@ -1973,6 +1977,252 @@ mod imp {
         if IsWindow(hwnd) != 0 {
             DestroyWindow(hwnd);
         }
+    }
+}
+
+/// macOS and Linux: the same bar, drawn by the same code, in the window [`crate::bar_window`]
+/// makes there. This loop is Windows' loop (in `imp`) with the window's calls swapped for that
+/// one's; Windows keeps its own, driven by its window messages.
+#[cfg(not(windows))]
+mod other {
+    use super::{spot_path, Bar};
+    use crate::bar_window::{Mouse, Window};
+    use crate::meter::VoiceMeter;
+    use crate::ui_state::Captions;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Set by [`wake`]; the loop sleeps on it while nothing changes.
+    static WOKEN: Mutex<bool> = Mutex::new(false);
+    static WAKER: Condvar = Condvar::new();
+
+    pub fn wake() {
+        if let Ok(mut w) = WOKEN.lock() {
+            *w = true;
+            WAKER.notify_all();
+        }
+    }
+
+    /// Sleeps for `d`, or less if something wakes the bar.
+    fn sleep(d: Duration) {
+        let Ok(w) = WOKEN.lock() else { return };
+        if let Ok((mut w, _)) = WAKER.wait_timeout_while(w, d, |w| !*w) {
+            *w = false;
+        }
+    }
+
+    /// While shown but still, how often to look at the pointer (for hovering): nothing is drawn.
+    /// Over the bar, every frame, so a quick click isn't missed between looks.
+    const REST_POLL: Duration = Duration::from_millis(50);
+    const FRAME: Duration = Duration::from_millis(16);
+    /// When a program comes to the front, the bar goes back on top then, and again shortly after
+    /// (as on Windows: a game often goes full screen a moment after it's in front).
+    const RAISE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_millis(300), Duration::from_millis(1500)];
+
+    pub struct Overlay {
+        closed: Arc<AtomicBool>,
+    }
+
+    impl Overlay {
+        /// Starts the bar, driven by `voice` and `captions`. Returns at once; the bar lives on its
+        /// own thread until [`Overlay::hide`].
+        pub fn show(voice: Arc<VoiceMeter>, captions: Arc<Captions>) -> Overlay {
+            let closed = Arc::new(AtomicBool::new(false));
+            let c = closed.clone();
+            let _ = std::thread::Builder::new().name("overlay".into()).spawn(move || run(&voice, &captions, &c));
+            Overlay { closed }
+        }
+
+        pub fn hide(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+            wake();
+        }
+    }
+
+    impl Drop for Overlay {
+        fn drop(&mut self) {
+            self.hide();
+        }
+    }
+
+    fn run(voice: &VoiceMeter, captions: &Captions, closed: &AtomicBool) {
+        let mut win = match Window::open() {
+            Ok(w) => w,
+            Err(e) => {
+                crate::logs::append("overlay", &format!("no window for the bar: {e}"));
+                return;
+            }
+        };
+        let dpi = win.scale();
+        let mut area = win.area();
+        let mut bar = Bar::new(dpi, area);
+        if let Ok(s) = std::fs::read_to_string(spot_path()) {
+            bar.restore_spot(&s);
+        }
+        bar.reduce = win.reduce_motion();
+        let (max_w, max_h) = Bar::max_frame(dpi, area);
+        let (grab_w, grab_h) = Bar::max_backdrop(dpi, area);
+        // What's behind the bar, for its frosted background. It stays in this buffer: it's never
+        // saved or sent anywhere.
+        let mut behind: Vec<u8> = Vec::new();
+        let mut next_grab = Instant::now();
+        let mut grabs_logged = 0;
+        let mut frame: Vec<u8> = Vec::new();
+        let mut last = Instant::now();
+        let mut on_screen = false;
+        let mut drawn: Option<(i32, i32, i32, i32)> = None;
+        let mut was_down = false;
+        let mut hot = false;
+        let mut taking: Option<(i32, i32, i32, i32)> = None;
+        let mut raise_at: Vec<Instant> = Vec::new();
+
+        while !closed.load(Ordering::SeqCst) {
+            let now = Instant::now();
+            let dt = now.duration_since(last).as_secs_f32().min(0.1);
+            last = now;
+            let busy = captions.is_busy();
+
+            // The pointer, and the left button pressed or let go on the bar.
+            let (mx, my, down) = win.pointer();
+            if down && !was_down && hot {
+                bar.press(mx, my);
+            }
+            was_down = down;
+            if bar.dragging() {
+                bar.drag_to(mx, my);
+            }
+            if !down && bar.dragging() && bar.release() {
+                match bar.take_link() {
+                    Some(url) => crate::connect::open_page(url),
+                    None => captions.open_chat(),
+                }
+            }
+            if let Some(cmd) = captions.take_command() {
+                bar.apply(cmd);
+            }
+            if let Some(hold) = super::take_intro() {
+                bar.intro(hold);
+            }
+            let was_shown = bar.shown();
+            bar.set_usage(crate::orb::usage_left());
+            bar.set_signals(crate::orb::read());
+            bar.step(dt, voice.read(), busy, &captions.get_full());
+            if bar.shown() && !was_shown {
+                // Opening: the screen or the motion setting may have changed while hidden.
+                let a = win.area();
+                if (a.l, a.t, a.r, a.b) != (area.l, area.t, area.r, area.b) {
+                    area = a;
+                    bar.set_area(a);
+                }
+                bar.reduce = win.reduce_motion();
+            }
+            if bar.take_spot_changed() {
+                let _ = std::fs::write(spot_path(), bar.saved_spot());
+            }
+            // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
+            let over = bar.hit(mx, my);
+            bar.set_hover(over && !busy);
+            hot = bar.dragging() || (over && !busy);
+            // Where the window takes the mouse. A window that learns where the pointer is only
+            // while it's over the window (Linux) takes it over the whole bar whenever Panoram
+            // isn't acting; the others only once the pointer is there, as on Windows.
+            let take = match win.mouse() {
+                Mouse::WhenOver if hot => bar.frame_rect(),
+                Mouse::OverBar if bar.dragging() || (!busy && bar.clickable()) => {
+                    let (x, y, w, h) = bar.outline();
+                    Some((x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32))
+                }
+                _ => None,
+            };
+            if take != taking {
+                win.take_mouse(take, hot);
+                taking = take;
+            }
+            if win.front_changed() {
+                raise_at = RAISE_AFTER.iter().map(|d| now + *d).collect();
+            }
+
+            // The frosted background: read what's behind the bar now and then while it's up, and
+            // redraw only if it changed. A window that can't leave itself out of the read (X11)
+            // reads once, just before it shows, around where the bar can grow.
+            let rect = bar.frame_rect();
+            if bar.shown() && now >= next_grab {
+                next_grab = now + super::BLUR_EVERY;
+                let region = if win.reads_behind_itself() {
+                    bar.backdrop_region()
+                } else if !on_screen {
+                    // Centred on the bar, as much as fits in the work area.
+                    rect.map(|(x, y, w, h)| {
+                        let (gw, gh) = ((grab_w as f32).min(area.r - area.l), (grab_h as f32).min(area.b - area.t));
+                        let gx = (x as f32 + w as f32 / 2.0 - gw / 2.0).clamp(area.l, area.r - gw);
+                        let gy = (y as f32 + h as f32 / 2.0 - gh / 2.0).clamp(area.t, area.b - gh);
+                        (gx as i32, gy as i32, gw as i32, gh as i32)
+                    })
+                } else {
+                    None
+                };
+                if let Some((gx, gy, gw, gh)) = region {
+                    let (gw, gh) = ((gw.max(1) as usize).min(grab_w), (gh.max(1) as usize).min(grab_h));
+                    let read_at = Instant::now();
+                    if let Some(stride) = win.read_behind(gx, gy, gw, gh, &mut behind) {
+                        if grabs_logged < 3 {
+                            grabs_logged += 1;
+                            crate::logs::append("overlay", &format!("read {gw}x{gh} behind the bar in {:.2} ms", read_at.elapsed().as_secs_f64() * 1000.0));
+                        }
+                        if bar.set_backdrop(&behind, stride, gx, gy, gw, gh) {
+                            drawn = None;
+                        }
+                    }
+                }
+            }
+            let animating = bar.animating();
+            match rect {
+                Some(rect) => {
+                    if raise_at.first().is_some_and(|t| *t <= now) {
+                        raise_at.remove(0);
+                        win.raise();
+                    }
+                    // Draw only when something changed.
+                    if animating || drawn != Some(rect) || !on_screen {
+                        let (fx, fy) = (rect.0, rect.1);
+                        let fw = (rect.2.max(1) as usize).min(max_w);
+                        let fh = (rect.3.max(1) as usize).min(max_h);
+                        frame.clear();
+                        frame.resize(fw * fh * 4, 0);
+                        bar.render(&mut frame, fw, fh, fx as f32, fy as f32);
+                        win.show(&frame, fw, fh, fx, fy);
+                        on_screen = true;
+                        drawn = Some(rect);
+                    }
+                }
+                None => {
+                    if on_screen {
+                        win.hide();
+                        on_screen = false;
+                        drawn = None;
+                    }
+                }
+            }
+
+            // Sleep until the next frame, the next check, or a change.
+            let wait = if animating || hot {
+                FRAME.saturating_sub(now.elapsed())
+            } else if on_screen {
+                let due = bar
+                    .next_deadline()
+                    .and_then(|s| Duration::try_from_secs_f32(s).ok())
+                    .map_or(REST_POLL, |d| d.min(REST_POLL));
+                due.max(Duration::from_millis(1))
+            } else {
+                let next = raise_at.iter().min().map(|t| t.saturating_duration_since(now));
+                next.unwrap_or(Duration::from_secs(3600))
+            };
+            if !wait.is_zero() {
+                sleep(wait);
+            }
+        }
+        win.close();
     }
 }
 
