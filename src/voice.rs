@@ -434,7 +434,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                                 }
                             }
                             Ok(Said::Old(samples)) => ctl.push(&samples, &[]),
-                            Err(e) => crate::logs::append("voice", &format!("couldn't say \"{sentence}\": {e}")),
+                            Err(e) => crate::logs::append("voice", &format!("couldn't speak \"{sentence}\": {e}")),
                         }
                         if pause {
                             // A short pause between voices; a stop during it ends at once.
