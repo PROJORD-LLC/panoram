@@ -52,6 +52,8 @@ pub enum What {
     Access,
     Submit,
     Confirm,
+    /// Panoram couldn't read what the button or key would do, in a window where it could matter.
+    Unread,
 }
 
 impl What {
@@ -71,6 +73,7 @@ impl What {
             What::Access => "Should I give that access?",
             What::Submit => "Should I submit it?",
             What::Confirm => "Should I confirm it?",
+            What::Unread => "I can't tell what this button does. Should I press it?",
         }
     }
 
@@ -90,6 +93,7 @@ impl What {
             What::Access => "give access",
             What::Submit => "submit it",
             What::Confirm => "confirm it",
+            What::Unread => "press something it couldn't read",
         }
     }
 }
@@ -161,6 +165,15 @@ const TITLE_WORDS: &[(&str, &str, What)] = &[
     ("fr", r"paiement|commande", What::Checkout),
     ("de", r"kasse|bezahlung|zahlung", What::Checkout),
 ];
+
+/// Windows where a press Panoram can't read could buy or send something: browsers, mail, chat
+/// and shops. "app — title".
+const CAREFUL_WINDOW: &str = r"firefox|chrome|chromium|brave|msedge|\bedge\b|opera|vivaldi|safari|epiphany|librewolf|waterfox|floorp|\bzen\b|\barc\b|tor browser|falkon|konqueror|thunderbird|evolution|geary|kmail|mailspring|\bmail\b|outlook|whatsapp|slack|teams|discord|messenger|telegram|signal|wechat|skype|element|\bchat\b|\bshop|store\b|\bcart\b|basket|checkout|amazon|ebay|etsy|walmart|aliexpress|\border";
+
+/// How the AI describes a click it's making on a button, and on things that only open or show
+/// something (a link, a tab) — those pass even when unread.
+const SAYS_BUTTON: &str = r"\bbutton\b";
+const SAYS_LINK_OR_TAB: &str = r"\b(?:link|tab|menu|search result|result)\b";
 
 /// Programs where Enter in the message box sends it.
 const MESSAGING: &str = r"whatsapp|slack|microsoft teams|\bteams\b|discord|messenger|telegram|signal|wechat|skype|imessage|\bmessages\b|google chat|\bchat\b|instagram|linkedin|outlook|thunderbird|\bmail\b";
@@ -254,6 +267,8 @@ pub struct Signals<'a> {
     pub title: &'a str,
     /// What the AI said alongside this step.
     pub described: &'a str,
+    /// Neither the control's name nor the words on screen could be read here.
+    pub unread: bool,
 }
 
 /// The parts of a control's name short enough to be a label ("Place order"), not a paragraph or
@@ -308,7 +323,25 @@ pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
     if let Some(w) = title_reads_as(s.title) {
         return Some(w);
     }
-    reads_as(s.described)
+    if let Some(w) = reads_as(s.described) {
+        return Some(w);
+    }
+    careful(t, s)
+}
+
+/// More caution where nothing could be read: in a browser, mail, chat or shop window, Enter, Space
+/// and a click the AI calls a button are asked about. Typing, scrolling, and clicks on what the
+/// AI calls a link or tab go ahead.
+fn careful(t: Trigger, s: &Signals) -> Option<What> {
+    if !s.unread || !re(CAREFUL_WINDOW).is_match(s.title) {
+        return None;
+    }
+    let press = match t {
+        Trigger::Enter { .. } | Trigger::Space => true,
+        Trigger::Click => re(SAYS_BUTTON).is_match(s.described) && !re(SAYS_LINK_OR_TAB).is_match(s.described),
+        _ => false,
+    };
+    press.then_some(What::Unread)
 }
 
 /// What sets the check off for one key combination, if anything.
@@ -593,18 +626,22 @@ pub fn check(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here:
             // A drawing's many strokes go by the other signals; a single tap is read.
             // Read only when the words could change the answer (not for typing in a text box).
             let tap = !matches!(action, Action::Draw { strokes, .. } if strokes.len() > 1);
-            let quick = Signals { element: element.as_ref(), nearby: "", title: &window, described: &described };
+            let quick = Signals { element: element.as_ref(), nearby: "", title: &window, described: &described, unread: false };
             let could = Signals { nearby: "Place order", ..quick };
-            let nearby = if judge(trigger, &quick).is_some() || judge(trigger, &could).is_none() {
-                String::new()
+            let nearby: Option<String> = if judge(trigger, &quick).is_some() || judge(trigger, &could).is_none() {
+                Some(String::new())
             } else {
                 match (point, element.as_ref().and_then(|e| e.rect)) {
                     (Some(p), _) if tap => probe::read_around(p),
                     (None, Some(r)) if r[3] - r[1] <= 160 && r[2] - r[0] <= 1200 => probe::read_box(r),
-                    _ => String::new(),
+                    _ => None,
                 }
             };
-            let signals = Signals { element: element.as_ref(), nearby: &nearby, title: &window, described: &described };
+            // Couldn't read anything: no name for the control, and no words on screen.
+            let named = element.as_ref().is_some_and(|e| !e.name.trim().is_empty());
+            let unread = !named && nearby.as_deref().is_none_or(|t| t.trim().is_empty());
+            let nearby = nearby.unwrap_or_default();
+            let signals = Signals { element: element.as_ref(), nearby: &nearby, title: &window, described: &described, unread };
             let Some(what) = judge(trigger, &signals) else { break };
             if asked.contains(&what) {
                 // The user already said yes to this one.
@@ -680,6 +717,8 @@ fn why(s: &Signals, what: What) -> String {
         format!("the window is \u{201c}{}\u{201d}", short(s.title))
     } else if reads_as(s.described) == Some(what) {
         "the AI said so".to_string()
+    } else if what == What::Unread {
+        "nothing there could be read".to_string()
     } else {
         "the key would send what's written".to_string()
     }
@@ -758,358 +797,8 @@ fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
 
 // ───────────────────────────── Reading the screen ─────────────────────────────
 
-/// The system's description of controls, and text read off the screen. Coordinates are input
-/// coordinates (physical pixels on Windows, points on a Mac).
-mod probe {
-    use super::Element;
-
-    /// For tests: a made-up screen (the control everywhere, the window title), so a test never
-    /// depends on what's really in front.
-    #[cfg(test)]
-    pub static FAKE: std::sync::Mutex<Option<(Option<Element>, String)>> = std::sync::Mutex::new(None);
-
-    fn fake() -> Option<(Option<Element>, String)> {
-        #[cfg(test)]
-        return FAKE.lock().ok().and_then(|f| f.clone());
-        #[cfg(not(test))]
-        None
-    }
-
-    /// The window in front, "app — title".
-    pub fn window() -> String {
-        fake().map(|f| f.1).unwrap_or_else(crate::desktop::front_window)
-    }
-    pub fn element_at(p: (i32, i32)) -> Option<Element> {
-        fake().map_or_else(|| super::sys::element_at(p), |f| f.0)
-    }
-    pub fn focused() -> Option<Element> {
-        fake().map_or_else(super::sys::focused, |f| f.0)
-    }
-    pub fn read_around(p: (i32, i32)) -> String {
-        if fake().is_some() { String::new() } else { super::sys::read_around(p) }
-    }
-    pub fn read_box(r: [i32; 4]) -> String {
-        if fake().is_some() { String::new() } else { super::sys::read_box(r) }
-    }
-}
-
-/// Reading the real screen, per system.
-mod sys {
-    #[cfg(windows)]
-    pub use super::win::{element_at, focused, read_around, read_box};
-    #[cfg(target_os = "macos")]
-    pub use super::mac::{element_at, focused};
-
-    /// Windows only for now: macOS and Linux go by the other signals.
-    #[cfg(not(windows))]
-    pub fn read_around(_p: (i32, i32)) -> String {
-        String::new()
-    }
-    #[cfg(not(windows))]
-    pub fn read_box(_r: [i32; 4]) -> String {
-        String::new()
-    }
-    /// Linux: no accessibility reading yet (AT-SPI); the screen text, title and the AI's own
-    /// words still count.
-    #[cfg(all(unix, not(target_os = "macos")))]
-    pub fn element_at(_p: (i32, i32)) -> Option<super::Element> {
-        None
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    pub fn focused() -> Option<super::Element> {
-        None
-    }
-}
-
-#[cfg(windows)]
-mod win {
-    use super::{Element, Role};
-    use uiautomation::types::ControlType;
-    use uiautomation::patterns::UIValuePattern;
-    use uiautomation::types::Point;
-    use uiautomation::{UIAutomation, UIElement};
-
-    thread_local! {
-        static UIA: Option<UIAutomation> = UIAutomation::new().or_else(|_| UIAutomation::new_direct()).ok();
-    }
-
-    fn role_of(e: &UIElement) -> Role {
-        let Ok(t) = e.get_control_type() else { return Role::Other };
-        match t {
-            ControlType::Edit => Role::Field,
-            ControlType::ComboBox | ControlType::Document => {
-                let editable = e.get_pattern::<UIValuePattern>().and_then(|p| p.is_readonly()).map(|ro| !ro).unwrap_or(false);
-                if editable {
-                    Role::Field
-                } else if matches!(t, ControlType::ComboBox) {
-                    Role::Inert
-                } else {
-                    Role::Other
-                }
-            }
-            ControlType::Button | ControlType::SplitButton | ControlType::Hyperlink | ControlType::MenuItem | ControlType::Image => Role::Action,
-            ControlType::CheckBox | ControlType::RadioButton | ControlType::Tab | ControlType::TabItem | ControlType::ScrollBar
-            | ControlType::Slider | ControlType::Spinner | ControlType::TreeItem | ControlType::Header | ControlType::HeaderItem
-            | ControlType::ProgressBar | ControlType::TitleBar | ControlType::Separator | ControlType::Thumb | ControlType::ToolTip
-            | ControlType::StatusBar => Role::Inert,
-            _ => Role::Other,
-        }
-    }
-
-    fn text_of(e: &UIElement) -> String {
-        let mut parts = vec![e.get_name().unwrap_or_default(), e.get_help_text().unwrap_or_default()];
-        if role_of(e) != Role::Field {
-            parts.push(e.get_pattern::<UIValuePattern>().and_then(|p| p.get_value()).unwrap_or_default());
-        }
-        parts.retain(|p| !p.trim().is_empty());
-        parts.join(" | ")
-    }
-
-    fn describe(uia: &UIAutomation, e: UIElement) -> Option<Element> {
-        // Panoram's own windows (the bubble, the pointer) aren't what's being pressed.
-        if e.get_process_id().ok() == Some(std::process::id()) {
-            return None;
-        }
-        let rect = |e: &UIElement| e.get_bounding_rectangle().ok().map(|r| [r.get_left(), r.get_top(), r.get_right(), r.get_bottom()]);
-        let mut name = text_of(&e);
-        let mut role = role_of(&e);
-        let mut at = rect(&e);
-        // The words or icon inside a button: the button is what's pressed, so its name counts.
-        if role == Role::Other || role == Role::Action {
-            if let Ok(walker) = uia.get_control_view_walker() {
-                let mut cur = e;
-                for _ in 0..3 {
-                    let Ok(parent) = walker.get_parent(&cur) else { break };
-                    if role_of(&parent) == Role::Action {
-                        let n = text_of(&parent);
-                        if !n.is_empty() {
-                            name = format!("{name} | {n}");
-                        }
-                        role = Role::Action;
-                        at = rect(&parent).or(at);
-                    }
-                    if matches!(parent.get_control_type(), Ok(ControlType::Window | ControlType::Pane)) {
-                        break;
-                    }
-                    cur = parent;
-                }
-            }
-        }
-        Some(Element { name: name.chars().take(400).collect(), role, rect: at })
-    }
-
-    pub fn element_at(p: (i32, i32)) -> Option<Element> {
-        UIA.with(|u| {
-            let u = u.as_ref()?;
-            let e = u.element_from_point(Point::new(p.0, p.1)).ok()?;
-            describe(u, e)
-        })
-    }
-
-    pub fn focused() -> Option<Element> {
-        UIA.with(|u| {
-            let u = u.as_ref()?;
-            let e = u.get_focused_element().ok()?;
-            describe(u, e)
-        })
-    }
-
-    /// Text read off the screen around a point: about the size of a wide button.
-    pub fn read_around(p: (i32, i32)) -> String {
-        let k = crate::screen::primary_monitor().ok().and_then(|m| m.scale_factor().ok()).unwrap_or(1.0).max(1.0) as i32;
-        read_box([p.0 - 110 * k, p.1 - 22 * k, p.0 + 110 * k, p.1 + 22 * k])
-    }
-
-    /// Text read off the screen in a box, with a little room around it.
-    pub fn read_box(r: [i32; 4]) -> String {
-        let Some(img) = crate::screen::region([r[0] - 12, r[1] - 6, r[2] + 12, r[3] + 6]) else { return String::new() };
-        ocr(&img).unwrap_or_default()
-    }
-
-    /// Windows' own text recognition (Windows 10 and later), on this computer.
-    fn ocr(img: &image::RgbaImage) -> ::windows::core::Result<String> {
-        use ::windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-        use ::windows::Media::Ocr::OcrEngine;
-        use ::windows::Storage::Streams::DataWriter;
-        // Small text reads better a little larger.
-        let img = image::imageops::resize(img, img.width() * 2, img.height() * 2, image::imageops::FilterType::Triangle);
-        let max = OcrEngine::MaxImageDimension().unwrap_or(2600);
-        let img = if img.width() > max || img.height() > max {
-            let s = max as f32 / img.width().max(img.height()) as f32;
-            image::imageops::resize(&img, (img.width() as f32 * s) as u32, (img.height() as f32 * s) as u32, image::imageops::FilterType::Triangle)
-        } else {
-            img
-        };
-        let gray: Vec<u8> = img.pixels().map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect();
-        let writer = DataWriter::new()?;
-        writer.WriteBytes(&gray)?;
-        let buffer = writer.DetachBuffer()?;
-        let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Gray8, img.width() as i32, img.height() as i32)?;
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
-        let result = engine.RecognizeAsync(&bitmap)?.join()?;
-        let mut lines = vec![];
-        for line in result.Lines()? {
-            lines.push(line.Text()?.to_string_lossy());
-        }
-        Ok(lines.join("\n"))
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod mac {
-    //! The macOS accessibility interface (the permission Panoram already has to use the mouse
-    //! and keyboard).
-    use super::{Element, Role};
-    use std::ffi::c_void;
-
-    type CFTypeRef = *const c_void;
-    type AXUIElementRef = *const c_void;
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXUIElementCreateSystemWide() -> AXUIElementRef;
-        fn AXUIElementCopyElementAtPosition(app: AXUIElementRef, x: f32, y: f32, element: *mut AXUIElementRef) -> i32;
-        fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFTypeRef, value: *mut CFTypeRef) -> i32;
-        fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> i32;
-        fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
-        fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
-    }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFStringCreateWithBytes(alloc: *const c_void, bytes: *const u8, len: isize, encoding: u32, external: u8) -> CFTypeRef;
-        fn CFStringGetCString(s: CFTypeRef, buf: *mut u8, size: isize, encoding: u32) -> u8;
-        fn CFStringGetLength(s: CFTypeRef) -> isize;
-        fn CFGetTypeID(v: CFTypeRef) -> usize;
-        fn CFStringGetTypeID() -> usize;
-        fn CFRelease(v: CFTypeRef);
-    }
-    const UTF8: u32 = 0x0800_0100;
-    const POINT: u32 = 1;
-    const SIZE: u32 = 2;
-
-    /// An owned Core Foundation object, released when dropped.
-    struct Cf(CFTypeRef);
-    impl Drop for Cf {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { CFRelease(self.0) }
-            }
-        }
-    }
-
-    fn cfstr(s: &str) -> Cf {
-        Cf(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, UTF8, 0) })
-    }
-
-    fn attr(e: &Cf, name: &str) -> Option<Cf> {
-        let key = cfstr(name);
-        let mut v: CFTypeRef = std::ptr::null();
-        let err = unsafe { AXUIElementCopyAttributeValue(e.0, key.0, &mut v) };
-        (err == 0 && !v.is_null()).then(|| Cf(v))
-    }
-
-    fn string(v: &Cf) -> Option<String> {
-        unsafe {
-            if CFGetTypeID(v.0) != CFStringGetTypeID() {
-                return None;
-            }
-            let size = CFStringGetLength(v.0) * 4 + 1;
-            let mut buf = vec![0u8; size.clamp(1, 4096) as usize];
-            if CFStringGetCString(v.0, buf.as_mut_ptr(), buf.len() as isize, UTF8) == 0 {
-                return None;
-            }
-            let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-            Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-        }
-    }
-
-    fn text(e: &Cf, name: &str) -> String {
-        attr(e, name).and_then(|v| string(&v)).unwrap_or_default()
-    }
-
-    fn role_of(e: &Cf) -> Role {
-        match text(e, "AXRole").as_str() {
-            "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField" => Role::Field,
-            "AXButton" | "AXLink" | "AXMenuItem" | "AXMenuButton" | "AXPopUpButton" | "AXImage" => Role::Action,
-            "AXCheckBox" | "AXRadioButton" | "AXTabGroup" | "AXScrollBar" | "AXSlider" | "AXIncrementor" | "AXDisclosureTriangle"
-            | "AXValueIndicator" | "AXSplitter" => Role::Inert,
-            _ => Role::Other,
-        }
-    }
-
-    fn text_of(e: &Cf, role: Role) -> String {
-        let mut parts = vec![text(e, "AXTitle"), text(e, "AXDescription"), text(e, "AXHelp")];
-        if role != Role::Field {
-            parts.push(text(e, "AXValue"));
-        }
-        parts.retain(|p| !p.trim().is_empty());
-        parts.join(" | ")
-    }
-
-    fn rect(e: &Cf) -> Option<[i32; 4]> {
-        let (mut p, mut s) = ([0f64; 2], [0f64; 2]);
-        let pos = attr(e, "AXPosition")?;
-        let size = attr(e, "AXSize")?;
-        unsafe {
-            if AXValueGetValue(pos.0, POINT, p.as_mut_ptr() as *mut c_void) == 0 || AXValueGetValue(size.0, SIZE, s.as_mut_ptr() as *mut c_void) == 0 {
-                return None;
-            }
-        }
-        Some([p[0] as i32, p[1] as i32, (p[0] + s[0]) as i32, (p[1] + s[1]) as i32])
-    }
-
-    fn describe(e: Cf) -> Option<Element> {
-        let mut pid = 0i32;
-        unsafe { AXUIElementGetPid(e.0, &mut pid) };
-        if pid as u32 == std::process::id() {
-            return None;
-        }
-        let mut role = role_of(&e);
-        let mut name = text_of(&e, role);
-        let mut at = rect(&e);
-        if role == Role::Other || role == Role::Action {
-            let mut cur = e;
-            for _ in 0..3 {
-                let Some(parent) = attr(&cur, "AXParent") else { break };
-                let r = role_of(&parent);
-                if r == Role::Action {
-                    let n = text_of(&parent, r);
-                    if !n.is_empty() {
-                        name = format!("{name} | {n}");
-                    }
-                    role = Role::Action;
-                    at = rect(&parent).or(at);
-                }
-                if matches!(text(&parent, "AXRole").as_str(), "AXWindow" | "AXApplication" | "AXWebArea") {
-                    break;
-                }
-                cur = parent;
-            }
-        }
-        Some(Element { name: name.chars().take(400).collect(), role, rect: at })
-    }
-
-    fn system() -> Cf {
-        let s = Cf(unsafe { AXUIElementCreateSystemWide() });
-        unsafe { AXUIElementSetMessagingTimeout(s.0, 0.5) };
-        s
-    }
-
-    pub fn element_at(p: (i32, i32)) -> Option<Element> {
-        let sys = system();
-        let mut e: AXUIElementRef = std::ptr::null();
-        let err = unsafe { AXUIElementCopyElementAtPosition(sys.0, p.0 as f32, p.1 as f32, &mut e) };
-        if err != 0 || e.is_null() {
-            return None;
-        }
-        describe(Cf(e))
-    }
-
-    pub fn focused() -> Option<Element> {
-        let sys = system();
-        describe(attr(&sys, "AXFocusedUIElement")?)
-    }
-}
+mod read;
+use read as probe;
 
 #[cfg(test)]
 mod tests {
@@ -1269,6 +958,64 @@ mod tests {
         assert!(click(Action::Scroll { direction: "down".into(), amount: 3, at: None, mods: vec![] }).is_empty());
     }
 
+    /// Where nothing could be read (no control name, no words on screen) in a browser, mail, chat
+    /// or shop window: Enter, Space and a click the AI calls a button ask; the rest goes ahead.
+    #[test]
+    fn careful_where_nothing_reads() {
+        let browser = "firefox — Example Store";
+        let unread = |t: Trigger, described: &str, title: &str| judge(t, &Signals { title, described, unread: true, ..Default::default() });
+        assert_eq!(unread(Trigger::Enter { shift: false }, "", browser), Some(What::Unread));
+        assert_eq!(unread(Trigger::Space, "", "thunderbird — Inbox"), Some(What::Unread));
+        assert_eq!(unread(Trigger::Click, "I'll click the blue button at the bottom.", browser), Some(What::Unread));
+        // Links, tabs, typing and clicks the AI doesn't call a button go ahead.
+        assert_eq!(unread(Trigger::Click, "Clicking the first search result link.", browser), None);
+        assert_eq!(unread(Trigger::Click, "Switching to the second tab.", browser), None);
+        assert_eq!(unread(Trigger::Click, "", browser), None);
+        assert_eq!(unread(Trigger::Letter, "", browser), None);
+        // Other programs: no extra caution.
+        assert_eq!(unread(Trigger::Enter { shift: false }, "", "gedit — notes.txt"), None);
+        assert_eq!(unread(Trigger::Enter { shift: false }, "", "Terminal — ~/code"), None);
+        // Something was read and found harmless: no extra caution either.
+        let search = el("Search", Role::Field);
+        let s = Signals { element: Some(&search), title: browser, unread: false, ..Default::default() };
+        assert_eq!(judge(Trigger::Enter { shift: false }, &s), None);
+        // Typing into a text box that couldn't be read still goes ahead.
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        for (t, _) in triggers(&Action::Type("hello there".into()), &to, (0, 0), false) {
+            if t != Trigger::Space {
+                assert_eq!(unread(t, "", browser), None, "{t:?}");
+            }
+        }
+        assert_eq!(What::Unread.question(), "I can't tell what this button does. Should I press it?");
+    }
+
+    /// The whole check on a screen where nothing reads, as on Linux without the accessibility bus
+    /// or Tesseract: Enter in the browser is held; the same Enter in a text editor isn't.
+    #[test]
+    fn unread_screen_holds_enter_in_a_browser() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crossbeam_channel::unbounded();
+        let cancel = Arc::new(AtomicBool::new(false));
+        begin(&ui, &speak, &cancel);
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let enter = Action::Key { combo: vec![Key::Return], repeat: 1 };
+        *probe::FAKE.lock().unwrap() = Some((None, "gedit — notes.txt".into(), None));
+        assert!(check(&enter, &to, (0, 0)).is_ok());
+        *probe::FAKE.lock().unwrap() = Some((None, "firefox — Example Store".into(), None));
+        let held = std::thread::spawn(move || check(&enter, &to, (0, 0)));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !ASK.lock().unwrap().as_ref().is_some_and(|a| a.answer.is_none()) {
+            assert!(Instant::now() < until, "no question was asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(ASK.lock().unwrap().as_ref().unwrap().question, What::Unread.question());
+        assert_eq!(hear("no", true), Heard::Answered);
+        assert!(held.join().unwrap().is_err());
+        *probe::FAKE.lock().unwrap() = None;
+        end();
+    }
+
     #[test]
     fn reads_the_answer() {
         for yes in ["Yes", "yes.", "Yeah, go ahead", "go ahead", "do it", "sure", "okay", "yes please", "yep send it", "place the order", "Yes, do it."] {
@@ -1345,7 +1092,7 @@ mod tests {
         let (speak, said) = crossbeam_channel::unbounded();
         let cancel = Arc::new(AtomicBool::new(false));
         // A plain button under the point and with the keyboard, on a shop's page.
-        *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), "chrome — Example Store".into()));
+        *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), "chrome — Example Store".into(), None));
         begin(&ui, &speak, &cancel);
         set_described("Clicking Place order to finish the purchase.");
         let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
