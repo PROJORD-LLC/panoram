@@ -58,11 +58,8 @@ fn from_github(release: &Value) -> Option<Found> {
 
 /// The latest release: from Projord's server, or from GitHub when that fails.
 fn latest(agent: &ureq::Agent) -> Result<Option<Found>> {
-    let own = agent
-        .get(OWN_LATEST)
-        .header("User-Agent", "Panoram-updater")
-        .call()
-        .map_err(anyhow::Error::from)
+    let own = crate::gate::check(OWN_LATEST)
+        .and_then(|_| agent.get(OWN_LATEST).header("User-Agent", "Panoram-updater").call().map_err(anyhow::Error::from))
         .and_then(|mut r| r.body_mut().read_json::<Value>().map_err(anyhow::Error::from));
     match own {
         Ok(v) => return Ok(from_own(&v)),

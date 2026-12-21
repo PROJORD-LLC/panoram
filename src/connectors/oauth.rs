@@ -380,12 +380,12 @@ impl std::error::Error for NoRegistration {}
 /// Panoram's registration with the sign-in server: (client id, client secret if it gave one).
 fn register(plan: &Plan, redirect: &str) -> Result<(String, Option<String>)> {
     if plan.server.takes_documents && CLIENT_DOCUMENT_PUBLISHED {
-        return Ok((CLIENT_DOCUMENT.to_string(), None));
+        return Ok((CLIENT_DOCUMENT.to_string(), None)); // gate: an identifier, not a request
     }
     let Some(url) = &plan.server.register else { return Err(NoRegistration.into()) };
     let body = serde_json::json!({
         "client_name": "Panoram",
-        "client_uri": "https://projord.com/panoram",
+        "client_uri": "https://projord.com/panoram", // gate: an identifier, not a request
         "tos_uri": crate::config::TERMS_URL,
         "policy_uri": crate::config::PRIVACY_URL,
         "redirect_uris": [redirect],

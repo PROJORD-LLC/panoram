@@ -143,8 +143,10 @@ pub fn renew(agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
     if token.is_empty() {
         bail!("you're not in the Training Program");
     }
+    let url = format!("{SERVICE}/v1/terms");
+    crate::gate::check(&url)?;
     let res = agent(30)
-        .post(format!("{SERVICE}/v1/terms"))
+        .post(url)
         .header("Authorization", format!("Bearer {token}"))
         .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
@@ -287,8 +289,10 @@ pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::R
     if !cfg!(windows) {
         bail!("Tester recording works on Windows only for now.");
     }
+    let url = format!("{SERVICE}/v1/join");
+    crate::gate::check(&url)?;
     let res = agent(30)
-        .post(format!("{SERVICE}/v1/join"))
+        .post(url)
         .send_json(serde_json::json!({
             "adult": adult,
             "region_ok": region_ok,
@@ -322,8 +326,10 @@ pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::R
 pub fn leave() -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
     if !token.is_empty() {
+        let url = format!("{SERVICE}/v1/me");
+        crate::gate::check(&url)?;
         let res = agent(120)
-            .delete(format!("{SERVICE}/v1/me"))
+            .delete(url)
             .header("Authorization", format!("Bearer {token}"))
             .call()
             .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
@@ -493,8 +499,10 @@ pub fn delete(id: &str) -> Result<()> {
 /// Deletes a sent clip from Projord's storage.
 fn unsend(id: &str) -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    let url = format!("{SERVICE}/v1/recording/{id}");
+    crate::gate::check(&url)?;
     let res = agent(60)
-        .delete(format!("{SERVICE}/v1/recording/{id}"))
+        .delete(url)
         .header("Authorization", format!("Bearer {token}"))
         .call()
         .map_err(|e| anyhow!("couldn't reach Projord to delete it: {e}"))?;
@@ -554,8 +562,10 @@ pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
 /// `Panoram --tester-upload-check`.
 #[cfg(windows)]
 pub fn upload_check() -> Result<String> {
+    let url = format!("{SERVICE}/v1/join");
+    crate::gate::check(&url)?;
     let res = agent(30)
-        .post(format!("{SERVICE}/v1/join"))
+        .post(url)
         .send_json(serde_json::json!({ "adult": true, "region_ok": true, "terms": TERMS_VERSION, "app_version": "upload-check" }))?;
     let body = answer(res).map_err(|(s, m)| anyhow!("join: {s} {m}"))?;
     let token = body["token"].as_str().unwrap_or_default().to_string();
@@ -600,9 +610,11 @@ fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16,
         if file == "detail.h264" && !dir.join(file).exists() {
             continue;
         }
+        let url = format!("{SERVICE}/v1/upload/{}/{file}", p.id);
+        crate::gate::check(&url).map_err(|e| (0, format!("{e}")))?;
         let data = std::fs::read(dir.join(file)).map_err(|e| (0, format!("{e}")))?;
         let res = agent(600)
-            .put(format!("{SERVICE}/v1/upload/{}/{file}", p.id))
+            .put(url)
             .header("Authorization", format!("Bearer {token}"))
             .send(&data[..])
             .map_err(|e| (0, format!("{e}")))?;

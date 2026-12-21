@@ -26,7 +26,7 @@ pub const ALIAS: &str = "qwen3.5-4b";
 /// llama.cpp's server (MIT), the same release on Projord's server and on GitHub.
 const ENGINE: &str = "b13559";
 pub const ENGINE_SOURCES: [&str; 2] =
-    ["https://builds.projord.com/engines/llama.cpp/b13559", "https://github.com/ggml-org/llama.cpp/releases/download/b13559"];
+    ["https://builds.projord.com/engines/llama.cpp/b13559", "https://github.com/ggml-org/llama.cpp/releases/download/b13559"]; // gate: addresses; fetch::get checks each
 const ENGINE_LICENSE: (&str, &str) = ("LICENSE", "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d");
 
 /// This platform's llama.cpp archive: (name, SHA-256, size). `vulkan`: a graphics card can be
@@ -425,7 +425,7 @@ impl Setup {
                     }
                 };
                 install_engine(&c, &whole(0))?;
-                crate::fetch::get("the free model", &MODEL_SOURCES, &model_files(), &c, &whole(engine))?;
+                crate::fetch::get("the free model", &MODEL_SOURCES, &model_files(), &c, &whole(engine))?; // gate: fetch::get checks each source
                 if c.load(Ordering::Relaxed) {
                     return Err(crate::fetch::Cancelled.into());
                 }

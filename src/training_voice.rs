@@ -391,6 +391,8 @@ pub fn record(install_id: &str, said: &str, audio: &[f32], renewing: bool) -> cr
     rec.notice_version = NOTICE_VERSION;
     rec.notice_text = if renewing { RENEW.to_string() } else { notice() };
     rec.notice_sha256 = fingerprint(&rec.notice_text);
+    // Sealed again as it now is (agreement::Record::new sealed the terms version of it).
+    rec.seal();
     rec
 }
 

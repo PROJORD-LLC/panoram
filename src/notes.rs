@@ -85,6 +85,7 @@ pub fn refresh() {
 }
 
 fn download() -> anyhow::Result<()> {
+    crate::gate::check(URL)?;
     let have = current();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)

@@ -57,7 +57,7 @@ fn model_path() -> Result<PathBuf> {
         return if p.is_file() { Ok(p) } else { Err(anyhow!("{} isn't a file", p.display())) };
     }
     let f = release_file(&crate::config::models_dir()).ok_or_else(|| anyhow!("no setup model approved yet"))?;
-    crate::fetch::get("Pano's setup model", &SOURCES, std::slice::from_ref(&f), &AtomicBool::new(false), &|_| {})?;
+    crate::fetch::get("Pano's setup model", &SOURCES, std::slice::from_ref(&f), &AtomicBool::new(false), &|_| {})?; // gate: fetch::get checks each source
     Ok(f.to)
 }
 

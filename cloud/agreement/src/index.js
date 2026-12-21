@@ -4,8 +4,23 @@
 //
 // Before signing, it checks the record: the audio's fingerprint matches, the clip is a plausible
 // length, the notice is one Panoram really shows (its fingerprint is in NOTICES), the terms version
-// is the current one, and its own transcription of the clip (a different model from Panoram's)
-// also hears a clear agreement. It never compares voices: no voiceprints are made.
+// is the current one, it was said after that version was published and not in the future, its
+// seal checks out with the copy's first key, and its own transcription of the clip (a different
+// model from Panoram's) also hears a clear agreement. It never compares voices: no voiceprints
+// are made.
+//
+// Since agreeing works offline, a record can arrive long after it was said. It comes sealed: the
+// copy's own Ed25519 key (kept in the computer's credential store) signs its fields (sealedText),
+// and its recording comes locked to Projord's public key (../shared/lock.js), opened here. The
+// first key a copy uses is kept (agreements/<install_id>/seal-key.json); later records from that
+// copy must carry it. Older copies send no seal and a plain recording (audio_wav): accepted
+// while those copies exist, unless the copy already has a key. None of this proves a record is
+// real (anyone can make a key and lock a recording); the checks above do that.
+//
+// Everything in a request is treated as hostile: the body is capped while it's read, every field
+// is checked for type and size before use, base64 and the WAV header are parsed strictly, R2 keys
+// are built only from checked UUIDs and fingerprints, only known fields are stored, and nothing
+// is served back except JSON (and, to Projord's admin, stored objects as downloads).
 //
 // Two kinds of record: Panoram's terms (no "kind"), and joining the Training Program
 // ("kind": "training"). From notice version 3 the question says you must be 18 or older and the
@@ -31,11 +46,13 @@
 //   GET /v1/admin/agreements?install_id=   every agreement from one copy of Panoram
 //   GET /v1/admin/object?key=              read one stored object
 //
-// Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET.
-// Vars (wrangler.jsonc): TERMS_VERSION, NOTICES (allowed notice fingerprints, comma-separated),
-// TRAINING_TERMS_VERSION, TRAINING_NOTICES.
+// Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET,
+// AUDIO_KEYS (Projord's X25519 private keys for locked recordings, ../shared/lock.js).
+// Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
+// comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES.
 
 import { purge, report } from "./purge.js";
+import { open } from "../../shared/lock.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
@@ -46,15 +63,35 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 // Received more than this long after it was said (by the computer's clock): marked as sent late.
 const LATE_MS = 10 * 60 * 1000;
+// How far a computer's clock may be off: a record said more than this before its terms version
+// was published, or this far in the future, is refused.
+export const SKEW_MS = 24 * 3600 * 1000;
+// The longest recording: 40 seconds of 16 kHz 16-bit audio, and the WAV header.
+const MAX_WAV = 44 + 40 * 32000;
+const B64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff", "cache-control": "no-store" };
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
 const fail = (status, error) => json({ error }, status);
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes) => hex(await crypto.subtle.digest("SHA-256", bytes));
-const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+/** Strict base64 to bytes, or null. */
+export const fromB64 = (s) => {
+  if (typeof s !== "string" || !B64.test(s)) return null;
+  try {
+    return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+};
+// In pieces: a recording is too long to pass as one list of arguments.
+export const toB64 = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+};
 
 // --- The same check as Panoram's (agreement.rs is_clear_agreement) --------------------------------
 
@@ -131,17 +168,79 @@ export const clearFor = (rec, heard) =>
 
 // --- Checks ------------------------------------------------------------------------------------
 
-/** Seconds of sound in a 16 kHz mono 16-bit WAV, or null if it isn't one. */
+/** Seconds of sound in a 16 kHz mono 16-bit WAV exactly as Panoram writes it (agreement.rs
+ * wav_16k: a 44-byte header, then the samples and nothing else), or null if it isn't one. */
 export function wavSeconds(bytes) {
-  if (bytes.length < 44) return null;
+  if (!(bytes instanceof Uint8Array) || bytes.length < 44 || bytes.length > MAX_WAV) return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
   if (tag(0) !== "RIFF" || tag(8) !== "WAVE" || tag(12) !== "fmt " || tag(36) !== "data") return null;
-  if (v.getUint16(20, true) !== 1 || v.getUint16(22, true) !== 1) return null;
-  if (v.getUint32(24, true) !== 16000 || v.getUint16(34, true) !== 16) return null;
+  if (v.getUint32(16, true) !== 16 || v.getUint16(20, true) !== 1 || v.getUint16(22, true) !== 1) return null;
+  if (v.getUint32(24, true) !== 16000 || v.getUint32(28, true) !== 32000) return null;
+  if (v.getUint16(32, true) !== 2 || v.getUint16(34, true) !== 16) return null;
   const len = v.getUint32(40, true);
-  if (len > bytes.length - 44) return null;
+  if (len !== bytes.length - 44 || len % 2 !== 0 || v.getUint32(4, true) !== 36 + len) return null;
   return len / 32000;
+}
+
+// --- The seal (Panoram's sign.rs; agreement.rs Record::sealed_text) -------------------------------
+
+const sha256Text = (t) => sha256(enc.encode(t == null ? "" : String(t)));
+
+export async function sealedText(r) {
+  return [
+    "panoram-record-v1",
+    r.kind || "",
+    r.record_id,
+    r.install_id,
+    await sha256Text(r.account_id),
+    await sha256Text(r.app_version),
+    await sha256Text(r.os),
+    await sha256Text(r.arch),
+    await sha256Text(r.language),
+    r.terms_version,
+    r.notice_version,
+    r.notice_sha256,
+    await sha256Text(r.transcript),
+    r.said_at_ms,
+    r.audio_sha256,
+    r.audio_key_id || "",
+    await sha256Text(r.audio_locked),
+    await sha256Text(r.audio_wav),
+  ].join("|");
+}
+
+/** Whether the record's seal is its seal_key's signature of its fields. */
+export async function sealHolds(rec) {
+  const key = fromB64(rec.seal_key);
+  const sig = fromB64(rec.seal);
+  if (!key || key.length !== 32 || !sig || sig.length !== 64) return false;
+  try {
+    const k = await crypto.subtle.importKey("raw", key, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, k, sig, enc.encode(await sealedText(rec)));
+  } catch {
+    return false;
+  }
+}
+
+/** What the recording's lock is bound to (agreement.rs audio_aad). */
+export const audioAad = (kid, audioSha256) => `panoram-audio-v1|${kid}|${audioSha256}`;
+
+/** The plain recording, from a locked one (or an older copy's plain one), or null. */
+export async function recording(rec, env) {
+  if (rec.audio_locked) return open(rec.audio_locked, rec.audio_key_id, audioAad(rec.audio_key_id, rec.audio_sha256), env.AUDIO_KEYS, MAX_WAV);
+  const wav = fromB64(rec.audio_wav);
+  return wav && wav.length <= MAX_WAV ? wav : null;
+}
+
+/** Why `said_at_ms` can't be right for this record's terms, or null. */
+export function clockProblem(rec, env, now) {
+  if (rec.said_at_ms > now + SKEW_MS) return "said in the future";
+  const published = Date.parse((isTraining(rec) ? env.TRAINING_TERMS_PUBLISHED : env.TERMS_PUBLISHED) || "");
+  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
+  if (rec.terms_version === current && Number.isFinite(published) && rec.said_at_ms < published - SKEW_MS)
+    return "said before these terms were published";
+  return null;
 }
 
 /** Why a record can't be accepted as sent, or null. Doesn't look at the audio's words. */
@@ -155,7 +254,15 @@ export async function problem(rec, env) {
   if (![rec.app_version, rec.os, rec.arch, rec.language].every((v) => s(v, 32))) return "bad details";
   if (!n(rec.terms_version) || !n(rec.notice_version) || !n(rec.said_at_ms)) return "bad numbers";
   if (!HEX64.test(rec.notice_sha256 || "") || !HEX64.test(rec.audio_sha256 || "")) return "bad fingerprints";
-  if (!s(rec.notice_text, 4000) || !s(rec.transcript, 300) || !s(rec.audio_wav, MAX_BODY)) return "missing parts";
+  if (!s(rec.notice_text, 4000) || !s(rec.transcript, 300)) return "missing parts";
+  // The recording: locked to one of Projord's keys (from this version), or plain from older copies.
+  const locked = rec.audio_locked != null;
+  if (locked === (rec.audio_wav != null)) return "missing parts";
+  if (locked ? !s(rec.audio_locked, MAX_BODY) || !s(rec.audio_key_id, 32) || !/^[a-z0-9-]+$/.test(rec.audio_key_id) : !s(rec.audio_wav, MAX_BODY))
+    return "missing parts";
+  // The seal: both or neither, and the right shape.
+  if ((rec.seal != null) !== (rec.seal_key != null)) return "bad seal";
+  if (rec.seal != null && (!s(rec.seal, 100) || !s(rec.seal_key, 60))) return "bad seal";
   if ((await sha256(enc.encode(rec.notice_text))) !== rec.notice_sha256) return "notice doesn't match its fingerprint";
   const allowed = String((isTraining(rec) ? env.TRAINING_NOTICES : env.NOTICES) || "").split(",").map((x) => x.trim());
   if (!allowed.includes(rec.notice_sha256)) return "not a notice Panoram shows";
@@ -211,24 +318,66 @@ export function placeOf(request) {
   return { country: String(cf.country || ""), region: String(cf.regionCode || "") };
 }
 
-async function agree(request, env) {
+/** The request's body as text, read no further than `max` bytes; null if it's longer. */
+export async function readCapped(request, max) {
   const len = Number(request.headers.get("content-length") || 0);
-  if (len > MAX_BODY) return fail(413, "too large");
+  if (len > max) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(all);
+}
+
+/** Only these fields of a record are stored (with what the service adds). */
+const KEPT = [
+  "kind", "record_id", "install_id", "account_id", "app_version", "os", "arch", "language", "terms_version",
+  "notice_version", "notice_sha256", "transcript", "said_at_ms", "audio_sha256", "audio_key_id", "seal_key", "seal",
+];
+
+async function agree(request, env) {
+  const text = await readCapped(request, MAX_BODY);
+  if (text == null) return fail(413, "too large");
   let rec;
   try {
-    rec = JSON.parse(await request.text());
+    rec = JSON.parse(text);
   } catch {
     return fail(400, "not JSON");
   }
   const why = await problem(rec, env);
   if (why) return fail(422, why);
 
-  let audio;
-  try {
-    audio = fromB64(rec.audio_wav);
-  } catch {
-    return fail(422, "bad audio");
-  }
+  // The cheap checks first, before any audio is opened or heard.
+  const now = Date.now();
+  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
+  if (rec.terms_version > current) return fail(422, "unknown terms version");
+  const late = clockProblem(rec, env, now);
+  if (late) return fail(422, late);
+  if (rec.seal != null && !(await sealHolds(rec))) return fail(422, "seal doesn't check out");
+  // The copy's first key: later records from the copy must carry the same one.
+  const pinKey = `agreements/${rec.install_id}/seal-key.json`;
+  const pinned = await env.BUCKET.get(pinKey);
+  const pin = pinned ? await pinned.json() : null;
+  if (pin && pin.seal_key !== rec.seal_key) return fail(409, "seal key changed");
+
+  const audio = await recording(rec, env);
+  if (!audio) return fail(422, "bad audio");
   if ((await sha256(audio)) !== rec.audio_sha256) return fail(422, "audio doesn't match its fingerprint");
   const secs = wavSeconds(audio);
   // Three answers take a while to say; one "I agree" doesn't.
@@ -239,36 +388,37 @@ async function agree(request, env) {
   // Projord's own hearing of the clip, by a different model from Panoram's.
   let heard = "";
   try {
-    const out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", { audio: rec.audio_wav, language: "en" });
-    heard = (out && out.text) || "";
+    const out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", { audio: toB64(audio), language: "en" });
+    heard = (out && typeof out.text === "string" && out.text) || "";
   } catch (e) {
     return fail(503, "couldn't transcribe");
   }
   if (!clearFor(rec, heard)) return fail(422, "no clear agreement heard");
 
-  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
-  if (rec.terms_version > current) return fail(422, "unknown terms version");
-
-  const now = Date.now();
   const base = `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/${rec.record_id}`;
   // Sent again after a lost answer: the same receipt, if there was one.
   if (await env.BUCKET.head(`${base}.json`)) {
     const r = await env.BUCKET.get(`${base}.receipt.json`);
     return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
   }
+  if (rec.seal_key != null && !pin)
+    await env.BUCKET.put(pinKey, JSON.stringify({ seal_key: rec.seal_key, first_record_id: rec.record_id, at_ms: now }), {
+      httpMetadata: { contentType: "application/json" },
+    });
   const pages = rec.terms_version === current ? await keepPages(env, current, isTraining(rec)) : {};
   await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
-  const { audio_wav, notice_text, ...kept } = rec;
+  const kept = Object.fromEntries(KEPT.filter((k) => rec[k] != null).map((k) => [k, rec[k]]));
   const stored = {
     ...kept,
     ...pages,
+    audio_was_locked: rec.audio_locked != null,
     received_at_ms: now,
     sent_late: now - rec.said_at_ms > LATE_MS,
     clock_gap_ms: now - rec.said_at_ms,
     ip: request.headers.get("cf-connecting-ip") || "",
     country: (request.cf && request.cf.country) || "",
-    user_agent: request.headers.get("user-agent") || "",
-    projord_transcript: heard.trim(),
+    user_agent: (request.headers.get("user-agent") || "").slice(0, 200),
+    projord_transcript: heard.trim().slice(0, 1000),
     audio_seconds: secs,
     status: rec.terms_version === current ? "confirmed" : "outdated",
   };
@@ -315,10 +465,12 @@ async function adminRoute(request, env, url) {
   }
   if (url.pathname === "/v1/admin/object") {
     const key = url.searchParams.get("key") || "";
-    if (!key || key.includes("..") || key.startsWith("/")) return fail(400, "bad key");
+    if (!key || key.length > 300 || key.includes("..") || key.startsWith("/") || /[\\\0-\x1f]/.test(key)) return fail(400, "bad key");
     const o = await env.BUCKET.get(key);
     if (!o) return fail(404, "not found");
-    return new Response(o.body, { headers: { "content-type": o.httpMetadata?.contentType || "application/octet-stream" } });
+    // Always a download, never shown or run in the browser, whatever was stored.
+    const type = o.httpMetadata?.contentType === "audio/wav" ? "audio/wav" : o.httpMetadata?.contentType === "application/json" ? "application/json" : "application/octet-stream";
+    return new Response(o.body, { headers: { "content-type": type, "content-disposition": "attachment", "x-content-type-options": "nosniff" } });
   }
   return fail(404, "not found");
 }

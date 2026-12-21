@@ -39,6 +39,7 @@ mod desktop;
 mod device;
 mod ears;
 mod engine;
+mod gate;
 mod greet;
 mod neural;
 mod eyes;
@@ -53,6 +54,7 @@ mod link;
 mod llm;
 mod lessons;
 mod local;
+mod lock;
 mod logs;
 mod media;
 mod meter;
@@ -71,6 +73,7 @@ mod screen;
 mod screen_guard;
 mod selftest;
 mod shortcut;
+mod sign;
 mod sheets;
 mod skill;
 mod start;
@@ -660,8 +663,8 @@ impl App {
             cfg.install_id = uuid::Uuid::new_v4().to_string();
             cfg.save();
         }
+        // Agreed and confirmed, or agreed here with the record waiting to be sent (sent from now).
         let agreed = agreement::check_at_start(&mut cfg);
-        telemetry::set_accepted(agreed);
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();
@@ -1405,7 +1408,8 @@ impl App {
             return;
         }
         // Nothing more is sent under the old id, and anything sent later can't be tied to it.
-        if self.cfg.agreed_install_id.is_empty() && !self.cfg.terms_receipt.is_empty() {
+        // An agreement still waiting to be sent goes under the ID it was given under too.
+        if self.cfg.agreed_install_id.is_empty() && (!self.cfg.terms_receipt.is_empty() || agreement::agreed_here()) {
             self.cfg.agreed_install_id = self.cfg.install_id.clone();
         }
         let sent_any = !std::mem::take(&mut self.cfg.install_id).is_empty();
@@ -1591,7 +1595,26 @@ impl eframe::App for App {
         if let Some(r) = agreement::take_delivered() {
             if agreement::store_receipt(&mut self.cfg, &r).is_ok() {
                 self.cfg.save();
-                telemetry::set_accepted(true);
+                self.ui.log("Projord confirmed the agreement to the terms.");
+            }
+        }
+        // Projord turned down an agreement given here while offline, or the terms changed: Pano
+        // stops and asks again, as at the first start.
+        if let Some(why) = agreement::take_revoked() {
+            self.ui.log(format!("Projord didn't confirm the agreement given here ({why:?}): asking again."));
+            if why == agreement::Outcome::KeyChanged {
+                // Projord knows this copy's ID with another sealing key: agree again under a new one.
+                self.cfg.install_id = uuid::Uuid::new_v4().to_string();
+                self.cfg.save();
+            }
+            // Turned off, it asks the next time it's turned on.
+            let was_on = self.engine.is_some() || self.agreeing.is_some();
+            if let Some(e) = self.agreeing.take() {
+                e.stop();
+            }
+            self.stop();
+            if was_on {
+                self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
             }
         }
         // Asked for by voice (care.rs): sending the log, deleting your data.
