@@ -294,6 +294,9 @@ pub enum Outcome {
     Rejected,
     /// Kept, but the terms have changed since this copy of Panoram was made.
     Outdated,
+    /// Projord's service doesn't know this copy's terms or notice yet (it's older than the app):
+    /// nothing the person did, and nothing to ask them again now. Tried again later.
+    NotReady,
 }
 
 /// Sends the record and checks the receipt.
@@ -317,9 +320,16 @@ pub fn submit(rec: &Record) -> Outcome {
             _ => Outcome::Rejected,
         },
         409 if body["error"] == "outdated" => Outcome::Outdated,
+        422 if server_behind(body["error"].as_str().unwrap_or_default()) => Outcome::NotReady,
         400 | 403 | 409 | 422 => Outcome::Rejected,
         _ => Outcome::ProjordDown,
     }
+}
+
+/// The service's answers (cloud/agreement) that mean it hasn't been given this copy's terms
+/// version or notice yet: Projord's side is behind, not the person's answer.
+fn server_behind(error: &str) -> bool {
+    matches!(error, "unknown terms version" | "not a notice Panoram shows")
 }
 
 /// Whether anything on the internet answers, to tell "your internet is down" from "Projord's
@@ -454,7 +464,7 @@ pub fn store_receipt(cfg: &mut config::Config, r: &Receipt) -> Result<()> {
 pub fn waiting_line(o: &Outcome) -> &'static str {
     match o {
         Outcome::Offline => "I heard you agree, but this computer isn't connected to the internet, so Projord can't confirm it yet. Panoram can't be used until it does. I'll send it as soon as you're back online.",
-        Outcome::ProjordDown => "I heard you agree, but Projord's servers aren't answering, so it can't be confirmed yet. Panoram can't be used until it is. I'll keep trying.",
+        Outcome::ProjordDown | Outcome::NotReady => "I heard you agree, but Projord's servers aren't answering, so it can't be confirmed yet. Panoram can't be used until it is. I'll keep trying.",
         Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. To try again, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.",
         Outcome::Outdated => "The terms have changed since this copy of Panoram was made. Update Panoram, then I'll show you the new ones.",
         Outcome::Confirmed(_) => "",
