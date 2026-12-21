@@ -116,9 +116,11 @@ pub fn dir() -> PathBuf {
     crate::config::models_dir().join("voice")
 }
 
-/// Where the files come from: Projord's copy on Hugging Face (Kokoro-82M's weights with weight
-/// norm folded in, the four voices, and the pronunciation files).
-pub const REPO: &str = "https://huggingface.co/projord/kokoro-82m-panoram/resolve/main";
+/// Where the files come from: Projord's download server (Kokoro-82M's weights with weight norm
+/// folded in, the four voices, and the pronunciation files), with the same files on Hugging Face
+/// when it can't be reached. Each file is checked against its SHA-256 wherever it came from.
+pub const REPO: &str = "https://builds.projord.com/models/kokoro-82m-panoram";
+pub const BACKUP: &str = "https://huggingface.co/projord/kokoro-82m-panoram/resolve/main";
 
 /// Each file and its SHA-256.
 pub const FILES: &[(&str, &str)] = &[
@@ -137,7 +139,10 @@ pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     for (f, sha) in FILES {
         if !dir.join(f).exists() {
-            download(&format!("{REPO}/{f}"), &dir.join(f), sha, say)?;
+            if let Err(e) = download(&format!("{REPO}/{f}"), &dir.join(f), sha, say) {
+                crate::logs::append("note", &format!("Voice download from Projord failed ({e:#}); trying Hugging Face."));
+                download(&format!("{BACKUP}/{f}"), &dir.join(f), sha, say)?;
+            }
         }
     }
     Ok(())
