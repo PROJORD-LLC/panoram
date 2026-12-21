@@ -249,7 +249,7 @@ pub fn key_page_line(p: Provider) -> String {
         Provider::OpenAI => "Add a payment method under Billing first: ChatGPT Plus doesn't include it.",
         Provider::Gemini => "There's a free tier to start with.",
         Provider::OpenRouter => "Add credits for the best models.",
-        Provider::Local => "",
+        Provider::Local | Provider::Projord => "",
     };
     format!(
         "I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.",
@@ -265,6 +265,7 @@ pub fn name(p: Provider) -> &'static str {
         Provider::Gemini => "Google",
         Provider::OpenRouter => "OpenRouter",
         Provider::Local => "this computer",
+        Provider::Projord => "Projord",
     }
 }
 
@@ -279,7 +280,7 @@ pub fn looks_like_key(p: Provider, key: &str) -> bool {
         Provider::OpenRouter => k.starts_with("sk-or-"),
         Provider::OpenAI => k.starts_with("sk-") && !k.starts_with("sk-ant-") && !k.starts_with("sk-or-"),
         Provider::Gemini => k.starts_with("AIza"),
-        Provider::Local => false,
+        Provider::Local | Provider::Projord => false,
     }
 }
 

@@ -43,7 +43,7 @@ pub struct AgentCtx {
     pub free_limits: bool,
 }
 
-fn system_prompt(w: u32, h: u32) -> String {
+pub(crate) fn system_prompt(w: u32, h: u32) -> String {
     let (os, switch, launch) = os_hints();
     let launch_short = launch.split(" to launch").next().unwrap_or(launch);
     format!(

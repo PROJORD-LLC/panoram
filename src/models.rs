@@ -95,6 +95,8 @@ fn fetch(p: Provider, key: &str) -> Result<Vec<String>> {
             .call()?
             .body_mut()
             .read_json()?,
+        // Projord's own model is the only one on its route; nothing to ask.
+        Provider::Projord => return Ok(vec![crate::projord::OWN_MODEL.to_string()]),
         // `key` is the local server's address here.
         Provider::Local => agent
             .get(&format!("{}/models", key.trim_end_matches('/')))
@@ -148,7 +150,7 @@ fn parse(p: Provider, v: &Value) -> Vec<String> {
                 (id, ok, m["created"].as_i64().unwrap_or(0))
             }
             // Whatever the server has: it knows its own models. Its order is kept.
-            Provider::Local => {
+            Provider::Local | Provider::Projord => {
                 let id = m["id"].as_str().unwrap_or_default().to_string();
                 let ok = !id.is_empty() && !id.contains("embed");
                 (id, ok, -(i as i64))

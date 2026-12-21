@@ -20,6 +20,8 @@ pub fn entry_name(p: Provider) -> &'static str {
         Provider::Gemini => "api-key-gemini",
         Provider::OpenRouter => "api-key-openrouter",
         Provider::Local => "api-key-local",
+        // Projord's own model goes through the Projord sign-in, never a key of its own.
+        Provider::Projord => "api-key-projord",
     }
 }
 

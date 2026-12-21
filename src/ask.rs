@@ -122,7 +122,7 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
             let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
             stream_on(&chain, None, q, None, on_text)
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, None, &mut |_| {}) } else { answer_on(c, q) })?;
             on_text(&a);
             Ok((a, sources))
@@ -203,6 +203,16 @@ fn stream_on(
 }
 
 fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
+    answer_on_counted(s, q).map(|(a, sources, _)| (a, sources))
+}
+
+/// [`answer`] in one piece on the given service, plus how many web searches it ran and how many
+/// pages it cited (for the task set's cost and grading, taskset.rs).
+pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u64, usize)> {
+    answer_on_counted(s, q).map(|(a, sources, n)| (a, n, sources.len()))
+}
+
+fn answer_on_counted(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>, u64)> {
     let model = answer_model(s);
     // A model on this computer, signed in to Projord: Projord's search (part A2). Out of usage or
     // a failed search answers from what it knows, as before; out of usage says so first.
@@ -256,7 +266,17 @@ fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
     if let Some(line) = out_line {
         a = format!("{line} {a}");
     }
-    Ok((a, sources))
+    Ok((a, sources, searches(s.provider, &v)))
+}
+
+/// The web searches one reply ran, each billed by the service.
+fn searches(provider: Provider, v: &Value) -> u64 {
+    match provider {
+        Provider::Anthropic => v["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or(0),
+        Provider::OpenAI => v["output"].as_array().map_or(0, |o| o.iter().filter(|i| i["type"] == "web_search_call").count() as u64),
+        Provider::Gemini => v["candidates"][0]["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len() as u64),
+        Provider::OpenRouter | Provider::Local | Provider::Projord => 0,
+    }
 }
 
 /// The pages Projord's search found, as sources to name.
@@ -383,7 +403,7 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             let (url, headers) = llm::gemini_endpoint(s, model)?;
             Request { url, headers, body }
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             let mut body = json!({
                 "model": model,
                 "max_tokens": 1024,
@@ -396,7 +416,9 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search && s.provider == Provider::OpenRouter {
                 body["plugins"] = json!([{ "id": "web", "max_results": 3 }]);
             }
-            Request { url: llm::chat_url(&s.base_url), headers: llm::compat_headers(s), body }
+            // The service's address, or Projord's relay for Projord's own model.
+            let (url, headers) = llm::compat_endpoint(s)?;
+            Request { url, headers, body }
         }
     })
 }
@@ -413,7 +435,7 @@ fn send(provider: Provider, mut req: Request) -> Result<Value> {
         Provider::Anthropic => "output_config",
         Provider::OpenAI => "reasoning",
         Provider::Gemini => "generationConfig",
-        Provider::OpenRouter | Provider::Local => "",
+        Provider::OpenRouter | Provider::Local | Provider::Projord => "",
     };
     let mut v = match post(&req) {
         Err(e) if !field.is_empty() && e.to_string().starts_with("HTTP 400") && req.body.get(field).is_some() => {
@@ -486,7 +508,7 @@ fn read(provider: Provider, v: &Value) -> (String, Vec<Source>) {
             }
             llm::gemini_text(v)
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             for a in v["choices"][0]["message"]["annotations"].as_array().into_iter().flatten() {
                 add(&a["url_citation"]["url"], &a["url_citation"]["title"]);
             }
