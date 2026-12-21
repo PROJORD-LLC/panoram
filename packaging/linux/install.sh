@@ -6,6 +6,16 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/shar
 install -m 755 Panoram "$HOME/.local/bin/Panoram"
 install -m 644 panoram.png "$HOME/.local/share/icons/hicolor/256x256/apps/panoram.png"
 install -m 644 panoram.svg "$HOME/.local/share/icons/hicolor/scalable/apps/panoram.svg"
+# The full download carries the speech model and Pano's voice: into Panoram's data folder, so
+# they're ready at first start without downloading.
+if [ -d models ]; then
+  data="${XDG_DATA_HOME:-$HOME/.local/share}/Panoram/models"
+  mkdir -p "$data"
+  (cd models && find . -type f ! -name index.json | while read -r f; do
+    mkdir -p "$data/$(dirname "$f")"
+    cp "$f" "$data/$f"
+  done)
+fi
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 sed "s|^Exec=.*|Exec=$HOME/.local/bin/Panoram %u|" panoram.desktop > "$HOME/.local/share/applications/panoram.desktop"
 # panoram:// links open Panoram.

@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, Result};
 use candle_core::{Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::whisper::{self as m, audio, Config};
-use std::io::{Read, Write};
+
 use std::path::Path;
 use tokenizers::Tokenizer;
 
@@ -239,89 +239,59 @@ fn half_weights(dir: &Path) -> Result<std::path::PathBuf> {
     Ok(half)
 }
 
-/// Download any missing model files into `dir`: from Projord's half-precision copy (half the
-/// size, the same numbers) on builds.projord.com, then on Hugging Face, or from OpenAI's original
-/// there when neither can be reached. A cut-off or wrong file from one source moves on to the next. A copy from the original is narrowed to half precision when it first loads.
+/// The speech model's folder under Panoram's models folder.
+pub const DIR: &str = "whisper-base.en";
+/// Projord's half-precision copy, then the same on Hugging Face. The full build carries it
+/// (bundle.rs).
+pub const SOURCES: [&str; 2] = [OWN_REPO, HALF_REPO];
+const CONFIG_SHA256: &str = "160c1df40a60d4ef5a6014d536fd845c33aabfd1f318458ac7f87cfe91ebbe76";
+const TOKENIZER_SHA256: &str = "5eb60cec1e77aeeb6869a2bb5a8e01a84c3fe5d072d75369343021fe6f5310d0";
+
+/// The files, in `dir`: the half-precision weights are "model.safetensors" on the server.
+pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
+    use crate::fetch::File;
+    vec![
+        File::new("config.json", dir.join("config.json"), CONFIG_SHA256),
+        File::new("tokenizer.json", dir.join("tokenizer.json"), TOKENIZER_SHA256),
+        File::new("model.safetensors", dir.join(HALF_FILE), HALF_SHA256),
+    ]
+}
+
+/// Copies or downloads any missing model files into `dir` (fetch.rs): from Projord's
+/// half-precision copy (half the size, the same numbers) on builds.projord.com, then on Hugging
+/// Face, or from OpenAI's original there when neither can be reached. A cut-off or wrong file from
+/// one source moves on to the next. A copy from the original is narrowed to half precision when it
+/// first loads.
 pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    for f in ["config.json", "tokenizer.json"] {
-        if !dir.join(f).exists() {
-            download(&[OWN_REPO, HALF_REPO, REPO], f, &dir.join(f), None, ui)?;
-        }
-    }
-    if dir.join(HALF_FILE).exists() || dir.join("model.safetensors").exists() {
+    // An older Panoram's copy of the original: kept.
+    if dir.join("model.safetensors").exists() && !dir.join(HALF_FILE).exists() {
         return Ok(());
     }
-    match download(&[OWN_REPO, HALF_REPO], "model.safetensors", &dir.join(HALF_FILE), Some(HALF_SHA256), ui) {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let report = |p: &crate::fetch::Progress| {
+        if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
+            ui.status(format!("Downloading speech model\u{2026} {n}%"));
+        }
+    };
+    let all = files(dir);
+    if all.iter().all(crate::fetch::is_checked) {
+        return Ok(());
+    }
+    ui.log("Getting the speech model ready (one time only)\u{2026}".to_string());
+    match crate::fetch::get("the speech model", &SOURCES, &all, &stop, &report) {
         Ok(()) => Ok(()),
         Err(e) => {
             crate::logs::append("speech", &format!("half-precision model unavailable ({e:#}), downloading the original"));
-            download(&[REPO], "model.safetensors", &dir.join("model.safetensors"), None, ui)
+            let original = [
+                crate::fetch::File::new("config.json", dir.join("config.json"), CONFIG_SHA256),
+                crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), TOKENIZER_SHA256),
+                // OpenAI's file isn't Projord's to fix in the code; any complete copy is taken.
+                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ""),
+            ];
+            crate::fetch::get("the speech model", &[REPO], &original, &stop, &report)
         }
     }
-}
-
-/// Downloads `file` from the first of `repos` that has it, to `to`, checking its SHA-256 when
-/// one is given.
-fn download(repos: &[&str], file: &str, to: &Path, sha256: Option<&str>, ui: &UiHandle) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let mut last = anyhow!("no source for {file}");
-    for repo in repos {
-        let url = format!("{repo}/{file}");
-        let resp = match ureq::get(&url).call() {
-            Ok(r) => r,
-            Err(e) => {
-                last = anyhow!("download {url}: {e}");
-                continue;
-            }
-        };
-        ui.log(format!("Downloading the speech model ({file}, one time only)…"));
-        let total: u64 = resp
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let tmp = to.with_extension("part");
-        let fetched = (|| -> Result<()> {
-            let mut out = std::fs::File::create(&tmp)?;
-        let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
-        let mut buf = vec![0u8; 1 << 16];
-        let mut hash = Sha256::new();
-        let (mut done, mut next_report) = (0u64, 10u64);
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-            hash.update(&buf[..n]);
-            done += n as u64;
-            if total > 0 && done * 100 / total >= next_report {
-                ui.status(format!("Downloading speech model… {}%", done * 100 / total));
-                next_report += 10;
-            }
-        }
-        out.flush()?;
-        drop(out);
-        if let Some(want) = sha256 {
-            let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-            if got != want {
-                bail!("{url} isn't the expected file (SHA-256 {got})");
-            }
-        }
-        Ok(())
-        })();
-        if let Err(e) = fetched {
-            let _ = std::fs::remove_file(&tmp);
-            crate::logs::append("speech", &format!("{e:#}"));
-            last = e;
-            continue;
-        }
-        std::fs::rename(&tmp, to)?;
-        return Ok(());
-    }
-    Err(last)
 }
 
 impl Stt {
@@ -926,24 +896,6 @@ mod tests {
             println!("{} heard: {text:?}", stt.describe());
             assert!(text.to_lowercase().contains("chrome"), "{text:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Downloads from the first source that answers, and refuses a file whose hash is wrong
-    /// (network: `cargo test -- --ignored speech_download`).
-    #[test]
-    #[ignore]
-    fn speech_download_falls_back_and_checks() {
-        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
-        let dir = std::env::temp_dir().join(format!("panoram-speech-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let to = dir.join("config.json");
-        let missing = "https://huggingface.co/projord/no-such-model-here/resolve/main";
-        super::download(&[missing, super::REPO], "config.json", &to, None, &ui).unwrap();
-        assert!(std::fs::read_to_string(&to).unwrap().contains("d_model"));
-        let bad = dir.join("bad.json");
-        assert!(super::download(&[super::REPO], "config.json", &bad, Some("00"), &ui).is_err());
-        assert!(!bad.exists() && !bad.with_extension("part").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

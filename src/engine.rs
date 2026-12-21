@@ -706,7 +706,10 @@ fn connect_by_voice(
         /// Step 2: which of their own (a service's key, or this computer).
         Own,
         Key(Provider),
-        LocalProgram,
+        /// Asked whether to download the free model.
+        FreeModel,
+        /// Setting the free model up (free_model.rs).
+        Downloading,
     }
     let ask = |text: &str, tone: Tone| {
         ui.notice(text.to_string(), tone, &[]);
@@ -714,6 +717,31 @@ fn connect_by_voice(
     };
     let _hear = crate::whisper::hint(connect::HEAR);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
+    // The free model, when no model program is running: started if it's here, or offered.
+    let mut setup: Option<crate::free_model::Setup> = None;
+    let begin_free = || {
+        let ui = ui.clone();
+        crate::free_model::Setup::begin(move |p| {
+            if let Some(n) = p.percent() {
+                ui.status(format!("Downloading the free model\u{2026} {n}%"));
+            }
+        })
+    };
+    let offer_free = |setup: &mut Option<crate::free_model::Setup>| -> Wait {
+        if crate::free_model::installed() {
+            ask(crate::free_model::STARTING, Tone::Normal);
+            *setup = Some(begin_free());
+            return Wait::Downloading;
+        }
+        let fit = crate::free_model::fit();
+        let (line, question) = crate::free_model::offer_line(&fit, crate::free_model::download_size());
+        ask(&line, Tone::Normal);
+        if question {
+            Wait::FreeModel
+        } else {
+            Wait::Own
+        }
+    };
     let finish = |c: Connection| {
         ui.log(format!(
             "Connected by voice: {}",
@@ -737,11 +765,7 @@ fn connect_by_voice(
                 finish(c);
                 return true;
             }
-            None => {
-                connect::open_page(Provider::Local.key_url());
-                ask(connect::NO_LOCAL, Tone::Normal);
-                wait = Wait::LocalProgram;
-            }
+            None => wait = offer_free(&mut setup),
         },
         Some(Some(p)) if p != Provider::Local => {
             connect::open_page(p.key_url());
@@ -758,7 +782,24 @@ fn connect_by_voice(
     while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                // The free model, set up in the background: connected once it answers.
+                if let Some(r) = setup.as_ref().and_then(|s| s.result()) {
+                    setup = None;
+                    match r {
+                        Ok(url) => {
+                            finish(Connection::Local(url));
+                            return true;
+                        }
+                        Err(why) if why == "stopped" => {}
+                        Err(why) => {
+                            ask(&crate::free_model::failed_line(&why), Tone::Warning);
+                            wait = Wait::FreeModel;
+                        }
+                    }
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => return false,
         };
         if heard.over_pano {
@@ -770,6 +811,35 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
+        // While the free model downloads: stopping it, or how far along it is.
+        if matches!(wait, Wait::Downloading) {
+            if connect::is_cancel(&heard.text) || crate::free_model::answer(&heard.text) == Some(false) {
+                setup = None;
+                ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
+                wait = Wait::Own;
+            } else {
+                ask(&crate::free_model::busy_line(), Tone::Normal);
+            }
+            continue;
+        }
+        // Asked whether to download it: any yes or no. Anything else goes on below (another
+        // choice, or a question).
+        if matches!(wait, Wait::FreeModel) {
+            match crate::free_model::answer(&heard.text) {
+                Some(true) => {
+                    ask(crate::free_model::STARTED, Tone::Normal);
+                    setup = Some(begin_free());
+                    wait = Wait::Downloading;
+                    continue;
+                }
+                Some(false) => {
+                    ask(&format!("{} {}", crate::free_model::DECLINED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                    continue;
+                }
+                None => {}
+            }
+        }
         // "The first one" etc. in the order this step lists them, and signing in to Projord,
         // before the set phrases and the small model on this computer.
         let first = match wait {
@@ -813,7 +883,8 @@ fn connect_by_voice(
                 Wait::Choice => connect::NEXT_CHOICE.to_string(),
                 Wait::Own => connect::OWN.to_string(),
                 Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
-                Wait::LocalProgram => "When a model is loaded, say \u{201c}done\u{201d}.".to_string(),
+                Wait::FreeModel => "Should I download the free model?".to_string(),
+                Wait::Downloading => crate::free_model::busy_line(),
             }
         };
         let service = |label: &str| match label {
@@ -826,13 +897,9 @@ fn connect_by_voice(
         let mut done: Option<Connection> = None;
         // A choice can be (re)made at any point.
         match meant {
-            Some("local") => match find_local() {
+            Some("local") if !matches!(wait, Wait::FreeModel) => match find_local() {
                 Some(c) => done = Some(c),
-                None => {
-                    connect::open_page(Provider::Local.key_url());
-                    ask(connect::NO_LOCAL, Tone::Normal);
-                    wait = Wait::LocalProgram;
-                }
+                None => wait = offer_free(&mut setup),
             },
             Some(label) if service(label).is_some() => {
                 let p = service(label).unwrap();
@@ -869,16 +936,14 @@ fn connect_by_voice(
                         }
                     }
                 }
-                Wait::LocalProgram if matches!(meant, Some("done" | "copied")) => match find_local() {
-                    Some(c) => done = Some(c),
-                    None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
-                },
+
                 Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
                 Wait::Own => ask(connect::UNCLEAR_OWN, Tone::Warning),
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
-                Wait::LocalProgram => ask(connect::WAITING_LOCAL, Tone::Normal),
+                Wait::FreeModel => ask("Sorry, I didn't catch that. Should I download the free model?", Tone::Normal),
+                Wait::Downloading => ask(&crate::free_model::busy_line(), Tone::Normal),
             },
         }
         if let Some(c) = done {
