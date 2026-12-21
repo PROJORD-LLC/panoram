@@ -3,11 +3,12 @@
 //! words, for interrupting, interrupt.rs).
 
 use crate::neural::kokoro::{Kokoro, Trace, Weights, FRAME, MAX_IDS};
+use crate::pronounce::other::Other;
 use crate::pronounce::{Language, Pronouncer};
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The voice Pano uses until you pick another (chosen by the owner, Dec 20, 2026).
 pub const DEFAULT_VOICE: &str = "af_heart";
@@ -20,17 +21,102 @@ pub struct VoiceInfo {
     pub who: &'static str,
     pub british: bool,
     pub man: bool,
+    /// Its language (lang/*.rs `code`).
+    pub lang: &'static str,
 }
 
 pub const VOICES: &[VoiceInfo] = &[
-    VoiceInfo { id: "af_heart", name: "Heart", who: "an American woman", british: false, man: false },
-    VoiceInfo { id: "am_fenrir", name: "Fenrir", who: "an American man", british: false, man: true },
-    VoiceInfo { id: "bf_isabella", name: "Isabella", who: "a British woman", british: true, man: false },
-    VoiceInfo { id: "bm_fable", name: "Fable", who: "a British man", british: true, man: true },
+    VoiceInfo { id: "af_heart", name: "Heart", who: "an American woman", british: false, man: false, lang: "en" },
+    VoiceInfo { id: "am_fenrir", name: "Fenrir", who: "an American man", british: false, man: true, lang: "en" },
+    VoiceInfo { id: "bf_isabella", name: "Isabella", who: "a British woman", british: true, man: false, lang: "en" },
+    VoiceInfo { id: "bm_fable", name: "Fable", who: "a British man", british: true, man: true, lang: "en" },
+];
+
+/// The voices in Pano's other languages (plan part I), a woman and a man where Kokoro has both;
+/// each language's are downloaded only when it's picked ([`PACKS`]). Kokoro's own grades for
+/// these are lower than for the English voices (C and D against Heart's A).
+pub const OTHER_VOICES: &[VoiceInfo] = &[
+    VoiceInfo { id: "ef_dora", name: "Dora", who: "a woman", british: false, man: false, lang: "es" },
+    VoiceInfo { id: "em_alex", name: "Alex", who: "a man", british: false, man: true, lang: "es" },
+    VoiceInfo { id: "ff_siwis", name: "Siwis", who: "a woman", british: false, man: false, lang: "fr" },
+    VoiceInfo { id: "if_sara", name: "Sara", who: "a woman", british: false, man: false, lang: "it" },
+    VoiceInfo { id: "im_nicola", name: "Nicola", who: "a man", british: false, man: true, lang: "it" },
+    VoiceInfo { id: "pf_dora", name: "Dora", who: "a woman", british: false, man: false, lang: "pt-BR" },
+    VoiceInfo { id: "pm_alex", name: "Alex", who: "a man", british: false, man: true, lang: "pt-BR" },
+    VoiceInfo { id: "hf_alpha", name: "Alpha", who: "a woman", british: false, man: false, lang: "hi" },
+    VoiceInfo { id: "hm_omega", name: "Omega", who: "a man", british: false, man: true, lang: "hi" },
+    VoiceInfo { id: "jf_alpha", name: "Alpha", who: "a woman", british: false, man: false, lang: "ja" },
+    VoiceInfo { id: "jm_kumo", name: "Kumo", who: "a man", british: false, man: true, lang: "ja" },
+    VoiceInfo { id: "zf_xiaoxiao", name: "Xiaoxiao", who: "a woman", british: false, man: false, lang: "zh" },
+    VoiceInfo { id: "zm_yunxi", name: "Yunxi", who: "a man", british: false, man: true, lang: "zh" },
 ];
 
 pub fn info(id: &str) -> &'static VoiceInfo {
-    VOICES.iter().find(|v| v.id == id).unwrap_or(&VOICES[0])
+    VOICES.iter().chain(OTHER_VOICES).find(|v| v.id == id).unwrap_or(&VOICES[0])
+}
+
+/// The voices in the language Pano speaks now.
+pub fn here() -> impl Iterator<Item = &'static VoiceInfo> {
+    let code = crate::lang::current().code;
+    VOICES.iter().chain(OTHER_VOICES).filter(move |v| v.lang == code)
+}
+
+/// The voice to speak in: the chosen one when it's in the current language, else the language's
+/// first voice (a man's when the chosen one was a man's and the language has one).
+pub fn for_language(chosen: &str) -> &'static str {
+    let c = info(chosen);
+    let l = crate::lang::current();
+    if c.lang == l.code {
+        return c.id;
+    }
+    here().find(|v| v.man == c.man).or_else(|| here().next()).map(|v| v.id).unwrap_or(DEFAULT_VOICE)
+}
+
+/// Each other language's download: its voices, and for Japanese and Mandarin the files their
+/// pronunciation reads. On Projord's download server under [`REPO`]/<code>; checked by SHA-256.
+pub const PACKS: &[(&str, &[(&str, &str)])] = &[
+    ("es", &[("voices.safetensors", "0fd955418820adfbb53f61223b7875fa559c9729e8c81d96fee0396329a44731")]),
+    ("fr", &[("voices.safetensors", "40955aca9ebb5efbbd845ede43b90ef4e8c0b5967672c423b8a553cd5d47e3e3")]),
+    ("it", &[("voices.safetensors", "1607416d38d8d9160becf28094a1e35fa098f47dfa113c670c8c6bb455755a3f")]),
+    ("pt-BR", &[("voices.safetensors", "b1f21963ea5ed531c49d2d69462bea2bd16bd6c3eecdacf1dcddcaf057131324")]),
+    ("hi", &[("voices.safetensors", "5c805a9d4942f93ac181027a78814cfcceed86fd3b14932be55e261c1a995a31")]),
+    (
+        "ja",
+        &[
+            ("voices.safetensors", "26567a9547535a913ed9bf21b17f31e26d1d9bd02cf5bd5016e61e9748cbd92a"),
+            ("ja.dic", "bcc26a9b1fdfb096790f35591af6a6e69a515e7e5fea187535acc9ce55a9e1a5"),
+        ],
+    ),
+    (
+        "zh",
+        &[
+            ("voices.safetensors", "128c1a2599a5ea2ad82e38f2825330db660e2098b61a926ddd77674fc969b98e"),
+            ("chars.txt", "322dcf994a3e64a35dccd3b50602ab6f3fcb39ce04cf236901e1bd909d48c764"),
+            ("hmm.txt", "26274350e5a7d4b231fd9f6f19faa625cdf4fc4095f86f356fbf5dc45f803aaf"),
+            ("phrases.txt", "0545ba8422d1eac2d9cfc16c9779b0ec70302078c4bc248c5e51ee5b36b66c5d"),
+            ("words.txt", "3ce774d17c206ce27125b09f3de3eafc811aceca12db453c76509c8808bd461a"),
+        ],
+    ),
+];
+
+/// A language's folder inside the voice's.
+pub fn pack_dir(code: &str) -> PathBuf {
+    dir().join(code)
+}
+
+/// Downloads a language's voices and pronunciation files, when missing or changed.
+pub fn ensure_pack(code: &str, say: &dyn Fn(String)) -> Result<()> {
+    let Some((_, list)) = PACKS.iter().find(|(c, _)| *c == code) else { return Ok(()) };
+    let to = pack_dir(code);
+    std::fs::create_dir_all(&to)?;
+    let files: Vec<crate::fetch::File> = list.iter().map(|(f, sha)| crate::fetch::File::new(f, to.join(f), sha)).collect();
+    let source = format!("{REPO}/{code}"); // gate: fetch::get checks each source
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    crate::fetch::get("Pano's voice", &[source.as_str()], &files, &stop, &|p| {
+        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
+            say(format!("Downloading Pano's voice\u{2026} {n}%"));
+        }
+    })
 }
 
 /// The model's phoneme symbols and their ids (Kokoro v1.0's config.json).
@@ -101,9 +187,11 @@ pub fn stop_marks(chars: &[(char, usize)]) -> Vec<usize> {
 /// The model and the voices, loaded once.
 pub struct Model {
     kokoro: Kokoro,
-    styles: HashMap<String, Vec<f32>>,
+    styles: RwLock<HashMap<String, Arc<Vec<f32>>>>,
     us: OnceLock<Result<Pronouncer, String>>,
     gb: OnceLock<Result<Pronouncer, String>>,
+    /// The other languages' pronunciation, each loaded the first time it's needed.
+    others: Mutex<HashMap<&'static str, Arc<Other>>>,
 }
 
 /// A sentence turned into sound.
@@ -246,9 +334,33 @@ impl Model {
             if shape.iter().product::<usize>() != 510 * 256 {
                 bail!("voice {} has the wrong size", info.id);
             }
-            styles.insert(info.id.to_string(), s.clone());
+            styles.insert(info.id.to_string(), Arc::new(s.clone()));
         }
-        Ok(Model { kokoro, styles, us: OnceLock::new(), gb: OnceLock::new() })
+        Ok(Model { kokoro, styles: RwLock::new(styles), us: OnceLock::new(), gb: OnceLock::new(), others: Mutex::new(HashMap::new()) })
+    }
+
+    /// Loads another language's voices and pronunciation from its folder (after [`ensure_pack`]).
+    pub fn add_language(&self, code: &str) -> Result<Arc<Other>> {
+        let lang = crate::lang::by_code(code).ok_or_else(|| anyhow!("no language {code}"))?;
+        if let Some(o) = self.others.lock().map_err(|_| anyhow!("pronunciation lock"))?.get(lang.code) {
+            return Ok(o.clone());
+        }
+        let dir = pack_dir(lang.code);
+        let t = std::time::Instant::now();
+        let v = Weights::read(&dir.join("voices.safetensors"))?;
+        let mut styles = self.styles.write().map_err(|_| anyhow!("voices lock"))?;
+        for info in OTHER_VOICES.iter().filter(|v| v.lang == lang.code) {
+            let (shape, s) = v.get(info.id).with_context(|| format!("voice {}", info.id))?;
+            if shape.iter().product::<usize>() != 510 * 256 {
+                bail!("voice {} has the wrong size", info.id);
+            }
+            styles.insert(info.id.to_string(), Arc::new(s.clone()));
+        }
+        drop(styles);
+        let other = Arc::new(Other::load(lang.code, &dir).map_err(|e| anyhow!("pronunciation: {e}"))?);
+        self.others.lock().map_err(|_| anyhow!("pronunciation lock"))?.insert(lang.code, other.clone());
+        crate::logs::append("voice", &format!("{} voices and pronunciation loaded in {:.0} ms", lang.english_name, t.elapsed().as_secs_f32() * 1000.0));
+        Ok(other)
     }
 
     fn pronouncer(&self, british: bool) -> Result<&Pronouncer> {
@@ -260,11 +372,21 @@ impl Model {
 
     /// Loads the pronunciation for this voice now, so the first sentence doesn't wait for it.
     pub fn warm(&self, voice: &str) {
-        let _ = self.pronouncer(info(voice).british);
+        let v = info(voice);
+        if v.lang != "en" {
+            let _ = self.add_language(v.lang);
+        }
+        let _ = self.pronouncer(v.british);
     }
 
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {
-        Ok(self.pronouncer(info(voice).british)?.phonemes(text))
+        let v = info(voice);
+        if v.lang == "en" {
+            return Ok(self.pronouncer(v.british)?.phonemes(text));
+        }
+        let other = self.add_language(v.lang)?;
+        let english = self.pronouncer(false)?;
+        Ok(other.phonemes(text, &|t| english.phonemes(t)))
     }
 
     /// One sentence in a voice, with the pitch its words call for at the end (a yes/no question
@@ -287,7 +409,7 @@ impl Model {
 
     /// `seed` fixes the model's random numbers, so two runs can be compared by ear.
     fn make(&self, voice: &str, ps: &str, speed: f32, contour: crate::intonation::Contour, seed: Option<u64>) -> Result<Spoken> {
-        let style_pack = self.styles.get(info(voice).id).ok_or_else(|| anyhow!("no voice {voice}"))?;
+        let style_pack = self.styles.read().ok().and_then(|s| s.get(info(voice).id).cloned()).ok_or_else(|| anyhow!("no voice {voice}"))?;
         let chars: Vec<char> = ps.chars().filter(|&c| id_of(c).is_some()).collect();
         let mut out = Spoken { samples: vec![], marks: vec![], lead: 0, trail: 0 };
         let pieces = split_ids(&chars, MAX_IDS - 2);
@@ -386,7 +508,7 @@ pub fn asks_list(text: &str) -> bool {
 pub fn list_lines(current: &str) -> Vec<(&'static str, String)> {
     let me = info(current).id;
     let mut out = vec![(me, "Here they are.".to_string())];
-    out.extend(VOICES.iter().map(|v| (v.id, format!("Hi, I'm {}.", v.name))));
+    out.extend(here().map(|v| (v.id, format!("Hi, I'm {}.", v.name))));
     out.push((me, "Which one would you like?".to_string()));
     out
 }
@@ -399,7 +521,7 @@ pub fn sample_line(v: &VoiceInfo) -> String {
 /// The voice described by these (normalised) words: a name, or "British", "American", "man",
 /// "woman" in any mix.
 fn described(words: &[&str]) -> Option<&'static VoiceInfo> {
-    if let Some(v) = VOICES.iter().find(|v| words.contains(&v.name.to_lowercase().as_str())) {
+    if let Some(v) = here().find(|v| words.contains(&v.name.to_lowercase().as_str())) {
         return Some(v);
     }
     let british = ["british", "english", "uk"].iter().any(|w| words.contains(w));
@@ -409,7 +531,7 @@ fn described(words: &[&str]) -> Option<&'static VoiceInfo> {
     if !(british || american || man || woman) {
         return None;
     }
-    VOICES.iter().find(|v| (!british || v.british) && (!american || !v.british) && (!man || v.man) && (!woman || !v.man))
+    here().find(|v| (!british || v.british) && (!american || !v.british) && (!man || v.man) && (!woman || !v.man))
 }
 
 /// "Switch to the British man's voice", "use Fenrir", "talk like an American woman": the voice
@@ -421,7 +543,7 @@ pub fn asks_switch(text: &str) -> Option<&'static VoiceInfo> {
     if asks_try(text).is_some() || (!words.first().is_some_and(|w| VERBS.contains(w)) && !t.contains("voice")) {
         return None;
     }
-    let by_name = VOICES.iter().any(|v| words.contains(&v.name.to_lowercase().as_str()));
+    let by_name = here().any(|v| words.contains(&v.name.to_lowercase().as_str()));
     if !by_name && !t.contains("voice") && !t.contains("accent") && !matches!(words.first(), Some(&"talk") | Some(&"speak") | Some(&"sound")) {
         return None;
     }
@@ -446,7 +568,7 @@ pub fn asks_try(text: &str) -> Option<&'static VoiceInfo> {
     if !asks {
         return None;
     }
-    let by_name = VOICES.iter().any(|v| words.contains(&v.name.to_lowercase().as_str()));
+    let by_name = here().any(|v| words.contains(&v.name.to_lowercase().as_str()));
     if !by_name && !t.contains("voice") && !t.contains("accent") && !t.contains("sound") {
         return None;
     }
@@ -457,7 +579,7 @@ pub fn asks_try(text: &str) -> Option<&'static VoiceInfo> {
 pub fn named(text: &str) -> Option<&'static VoiceInfo> {
     let t = norm(text);
     let t = t.trim_end_matches(" voice").trim_end_matches(" one");
-    VOICES.iter().find(|v| t == v.name.to_lowercase())
+    here().find(|v| t == v.name.to_lowercase())
 }
 
 fn norm(text: &str) -> String {
@@ -639,7 +761,7 @@ mod tests {
             crate::neural::kokoro::write_wav(&out.join(format!("line{n}-whole.wav")), &whole.samples).unwrap();
             crate::neural::kokoro::write_wav(&out.join(format!("line{n}-pieced.wav")), &joined).unwrap();
         }
-        let style = &m.styles["af_heart"];
+        let style = m.styles.read().unwrap()["af_heart"].clone();
         // Inflection: the model's pitch over the last word, for the same words ending three ways.
         for text in ["It's on.", "It's on?", "It's on!", "Is it on?", "You want the British voice.", "You want the British voice?", "Do you want the British voice?", "That's amazing.", "That's amazing!"] {
             let ps = m.phonemes("af_heart", text).unwrap();
@@ -697,7 +819,8 @@ mod tests {
             let chars: Vec<char> = ps.chars().filter(|&ch| id_of(ch).is_some()).collect();
             let ids: Vec<usize> = chars.iter().filter_map(|&ch| id_of(ch)).collect();
             let row = (ids.len() - 1).min(509);
-            let style = &m.styles[info(v).id][row * 256..(row + 1) * 256];
+            let pack = m.styles.read().unwrap()[info(v).id].clone();
+            let style = &pack[row * 256..(row + 1) * 256];
             let run = |bent: bool| {
                 let mut tr = Trace { keep: true, seed: Some(7), ..Default::default() };
                 if bent {

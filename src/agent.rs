@@ -71,8 +71,9 @@ How to work:
 - Panoram also checks every click and key press itself: one that would place an order, pay, send, post, delete or give access waits while Panoram asks the user out loud, and goes ahead only on their spoken yes. If a result says the user said no or didn't answer, don't try it another way; tell the user it wasn't done.
 - Your final reply is read aloud by text-to-speech. Make it one or two short, plain sentences with no markdown: what you actually did (never a step that didn't happen), the answer to their question, or the confirmation you need. The user can say anything in their own words, so never tell them exact words to say.
 - <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.
-- When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}",
-        crate::profile::ai_hint()
+- When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}{}",
+        crate::profile::ai_hint(),
+        crate::lang::ai_line()
     )
 }
 

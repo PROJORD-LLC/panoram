@@ -356,6 +356,9 @@ impl Captions {
 
     fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
+        // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
+        // legal ones (the terms, the Training Program): those stay as written, in English.
+        let text = if links.is_empty() { crate::lang::tr(&text).into_owned() } else { text };
         let text = crate::profile::fill(&text);
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;

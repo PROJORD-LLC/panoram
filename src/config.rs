@@ -149,6 +149,10 @@ pub struct Config {
     /// by default for Windows' voice, and Pano's own voice starts on for everyone.
     #[serde(rename = "voice_replies", default = "yes")]
     pub speak_replies: bool,
+    /// The language Pano speaks and hears (lang/mod.rs code: "en", "es", "pt-BR"…). English
+    /// until another is picked by voice.
+    #[serde(default = "default_language")]
+    pub language: String,
     /// Which of Pano's voices it speaks in (voices.rs).
     #[serde(default = "default_voice")]
     pub voice: String,
@@ -446,6 +450,10 @@ mod tests {
         assert_eq!(without_own_ai(false), NoOwnAi::Connect, "no account, no Projord AI");
         assert_eq!(without_own_ai(true), NoOwnAi::Projord);
     }
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 fn yes() -> bool {
