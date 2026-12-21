@@ -693,15 +693,25 @@ fn log_line(text: String) {
 
 /// Asks out loud and waits for the user's own answer. Ok for a yes.
 fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
+    ask_with(what.question().to_string(), what.doing(), why)
+}
+
+/// The same question and wait for a connector's tool (connectors/mod.rs): `question` is what Pano
+/// says ("Should I make a refund in Stripe?"), `doing` what it would do, for the log and the AI.
+/// Only the user's own spoken yes lets it go ahead, as for a click.
+pub fn ask_spoken(question: &str, doing: &str) -> anyhow::Result<()> {
+    ask_with(question.to_string(), doing, "a connected service's tool")
+}
+
+fn ask_with(q: String, doing: &str, why: &str) -> anyhow::Result<()> {
     let Some((ui, speak, cancel)) = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| (t.ui.clone(), t.speak.clone(), t.cancel.clone()))) else {
         return Err(NotDone("Not done: there was no one to ask.".into()).into());
     };
-    let q = what.question().to_string();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut a) = ASK.lock() {
         *a = Some(Ask { id, question: q.clone(), answer: None });
     }
-    ui.log(format!("Held: {} ({why}).", what.doing()));
+    ui.log(format!("Held: {} ({why}).", doing));
     ui.assistant(q.clone());
     ui.confirm(q.clone());
     ui.status("Waiting for your yes");
@@ -729,7 +739,7 @@ fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
     drop(ask);
     match result {
         Some(true) => {
-            ui.log(format!("You said yes: going ahead to {}.", what.doing()));
+            ui.log(format!("You said yes: going ahead to {}.", doing));
             ui.message("Okay, going ahead.");
             ui.status("Acting");
             Ok(())
@@ -739,7 +749,7 @@ fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
             ui.message("No answer, so I didn't.");
             Err(NotDone(format!(
                 "Not done: this would {}. Panoram asked the user \u{201c}{q}\u{201d} and they didn't answer, which counts as no. Don't try it another way; tell the user it wasn't done.",
-                what.doing()
+                doing
             ))
             .into())
         }
@@ -748,7 +758,7 @@ fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
             ui.message("Okay, I won't.");
             Err(NotDone(format!(
                 "Not done: this would {}. Panoram asked the user \u{201c}{q}\u{201d} and they said no. Don't try it another way; tell the user it wasn't done.",
-                what.doing()
+                doing
             ))
             .into())
         }

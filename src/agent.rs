@@ -64,6 +64,7 @@ How to work:
 - Before anything consequential or hard to undo (sending a message or email, posting, buying or paying, deleting files, submitting forms, changing account, security or system settings, accepting terms), stop and ask the user to confirm, in one short sentence. Continue only if a later request confirms.
 - Panoram also checks every click and key press itself: one that would place an order, pay, send, post, delete or give access waits while Panoram asks the user out loud, and goes ahead only on their spoken yes. If a result says the user said no or didn't answer, don't try it another way; tell the user it wasn't done.
 - Your final reply is read aloud by text-to-speech. Make it one or two short, plain sentences with no markdown: what you did, the answer to their question, or the confirmation you need.
+- <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.
 - When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}",
         crate::profile::ai_hint()
     )
@@ -407,6 +408,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if let Some(state) = crate::claude_code::state_note() {
         text.push_str(&format!("<claude_code>{state}</claude_code>\n"));
     }
+    // Connected services, and the tools of one the request names (connectors/mod.rs).
+    text.push_str(&crate::connectors::request_note(&asked));
+    // Cards from an earlier task don't come up with this one's reply.
+    let _ = crate::connectors::builtin::take_stash();
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
     // Auto: quick commands go to the fast model, the rest to the strong one.
@@ -522,6 +527,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 None => summary,
             };
             ui.assistant(summary.clone());
+            // Cards a connector gave during the task come up with the reply (cards.rs).
+            if let Some(cards) = crate::connectors::builtin::take_stash() {
+                crate::cards::offer(cards);
+            }
             // Shown under the bubble, and spoken too if voice replies are on.
             ui.message(spoken(&summary));
             let _ = ctx.speak.send(spoken(&summary));
@@ -835,6 +844,18 @@ fn execute_batch(
                     Ok(note(&text))
                 }
                 // Not installed, no key, an unknown project: for the AI to tell the user.
+                Err(e) => {
+                    ctx.ui.trace(format!("{name}: {e:#}"));
+                    Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })
+                }
+            },
+            name if crate::connectors::TOOL_NAMES.contains(&name) => match crate::connectors::run_tool(name, &call.input, &ctx.ui, &ctx.speak) {
+                Ok(o) => {
+                    stats.actions += 1;
+                    Ok(ToolOut { text: o.text, images: vec![], is_error: o.is_error })
+                }
+                // Held for the user's yes and not done: handled below like a held click.
+                Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => Err(e),
                 Err(e) => {
                     ctx.ui.trace(format!("{name}: {e:#}"));
                     Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true })

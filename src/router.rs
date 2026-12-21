@@ -33,7 +33,7 @@ A microphone is always on, so you hear everything near the computer: the user ta
 The assistant is called Pano (speech recognition may write it as "Piano", "Pono", "Panno" or "Panorama").
 
 For the NEW utterance, decide:
-- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Asking to see or use a page is "command" too ("open the BBC", "show me that article", "pull up the source"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more". Questions about the user's own Projord account ("what's my email on Projord?", "which Projord apps do I use?") are "command" too: the assistant can look them up.
+- "command": the user is asking the assistant to do something on the computer, or asking a question about what is on the screen ("open Spotify", "scroll down", "what does this error say", "reply yes to that"). Asking to see or use a page is "command" too ("open the BBC", "show me that article", "pull up the source"). Also use it for a correction or follow-up to the current or most recent task ("no, the other tab", "yes, send it", "do that again", "a little more", "more", "keep going"). A short follow-up right after a task is almost always for the assistant: rewrite it as the full instruction, e.g. "scroll down a little more". Questions about the user's own Projord account ("what's my email on Projord?", "which Projord apps do I use?") are "command" too: the assistant can look them up. So are requests that use a service connected to the assistant (<connected_services>: "how much did we make today?" with Stripe, "what's on my task list?" with Todoist), and asking to connect or disconnect a service ("hook my Notion up to you", "I don't want Stripe connected anymore"), or to buy a Projord plan.
 - "stop": the user wants the assistant to stop or cancel what it is doing right now.
 - "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games so it gets better at them. Use it when they want to start ("you can learn from me now", "I changed my mind, go ahead and train"), stop ("stop learning from me", "I don't want to help train you anymore") or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "command".
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
@@ -107,6 +107,8 @@ fn prompt(
             "<most_recent_task>\nrequest: {req}\nassistant replied: {result}\n</most_recent_task>\n"
         ));
     }
+    let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
+    user.push_str(&format!("<connected_services>Projord{}</connected_services>\n", services.iter().map(|n| format!(", {n}")).collect::<String>()));
     user.push_str(&format!("<new_utterance>{utterance}</new_utterance>"));
     user
 }

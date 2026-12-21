@@ -1124,6 +1124,12 @@ fn controller(
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
+    // The audio player (media.rs): what's playing is turned down while the person or Pano talks.
+    {
+        let (meter, echo) = (voice_meter.clone(), echo.clone());
+        crate::media::duck_while_talking(running.clone(), move || meter.read().active, move || echo.speaking());
+    }
+    crate::checkout::set_voice(&ui, &speak);
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
     // Never asked what to call them (set up before this was asked): ask now, once.
     if !crate::profile::name_asked() && crate::agreement::accepted() {
@@ -1485,8 +1491,50 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
+        // A yes or no to "do you still want to connect it?" or the AI's offer to connect a
+        // service (connectors/mod.rs).
+        if let Some(said) = crate::connectors::hear_answer(&raw, &ui, &speak) {
+            ui.user(raw.clone());
+            ui.message(said.clone());
+            let _ = speak.send(said);
+            telemetry::utterance(&raw, "connectors", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // Connecting, disconnecting and listing services in the usual words; other wordings go to
+        // the AI, which has the same as tools.
+        if let Some(asked) = crate::connectors::ask(&raw) {
+            ui.user(raw.clone());
+            let said = crate::connectors::handle(asked, &ui, &speak);
+            ui.message(said.clone());
+            let _ = speak.send(said);
+            telemetry::utterance(&raw, "connectors", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Pause", "skip", "what's playing?" for whatever is playing (media.rs). With nothing
+        // playing, it goes to the AI as usual.
+        if let Some(asked) = crate::media::ask(&raw) {
+            if asked == crate::media::Ask::Close && crate::checkout::close() {
+                ui.user(raw.clone());
+                ui.message("Okay, the checkout's closed.");
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+            if let Some(said) = crate::media::answer(asked) {
+                ui.user(raw.clone());
+                if !said.is_empty() {
+                    ui.message(said.clone());
+                    let _ = speak.send(said);
+                }
+                telemetry::utterance(&raw, "media", None);
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+        }
         // "How much usage do I have left?", "what plans are there?", "how much is Pro?", "show
-        // me the plans" (projord.rs). Fetched live, so answered in the background.
+        // me the plans" (projord.rs), answered by Projord's connector with cards (connectors/
+        // builtin.rs). Fetched live, so answered in the background.
         if let Some(asked) = crate::projord::ask(&raw) {
             ui.user(raw.clone());
             telemetry::utterance(&raw, "plans", None);
@@ -1494,11 +1542,13 @@ fn controller(
             let (ui, speak, on_projord) = (ui.clone(), speak.clone(), settings.projord);
             let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
                 let _busy = ui.busy();
-                let said = match asked {
-                    crate::projord::Ask::UsageLeft => crate::projord::usage_answer(on_projord),
-                    a => crate::projord::answer(&a),
+                let (said, shown, cards) = match asked {
+                    crate::projord::Ask::UsageLeft if !on_projord => (crate::projord::usage_answer(false), None, vec![]),
+                    a => crate::connectors::builtin::plans_by_voice(&a),
                 };
-                ui.message(said.clone());
+                // The cards say the details; the bar's line is short, and Pano says it all.
+                crate::cards::offer(cards);
+                ui.message(shown.unwrap_or_else(|| said.clone()));
                 let _ = speak.send(said);
             });
             continue;
