@@ -49,6 +49,13 @@ import { isSealed, openBytes, openStream } from "../../shared/lock.js";
 // three years, and recordings of members who didn't agree to version 4 in time, then reports to
 // Panoram's database, with when the trainer last checked in (trainer/last-check.json).
 //
+// Projord AI's training loop (training/projord_ai/autoloop.py) runs only when called, never on a
+// timer: after every TRIGGER_UPLOADS new usable recordings (ones with a request in them), and when
+// recordings are deleted (a member leaves or deletes one, or the daily purge), so what earlier
+// rounds kept of them is deleted too. It's called at PROJORD_AI_TRIGGER_URL with the secret
+// PROJORD_AI_TRIGGER_SECRET; with either unset, nothing is called. A call that fails is tried
+// again: an upload count at the next upload, a deletion at the next daily purge.
+//
 // Models (models/, skills/) are kept apart from recordings: deleting recordings never touches them.
 // The bucket is private: nothing in it is reachable except through these routes, and members'
 // recordings can only be written, never read back, through the member routes.
@@ -286,6 +293,54 @@ export async function adminRoute(request, env, url, op) {
   return fail(404, "not found");
 }
 
+// Usable recordings between two calls to Projord AI's loop (autoloop.TRIGGER_UPLOADS).
+export const TRIGGER_UPLOADS = 20;
+const PENDING = "trainer/projord-ai-pending.json";
+
+/** Calls Projord AI's loop (its `trigger` on Modal). Returns whether it answered OK. */
+export async function notifyTrainer(env, reason) {
+  if (!env.PROJORD_AI_TRIGGER_URL || !env.PROJORD_AI_TRIGGER_SECRET) return false;
+  try {
+    const r = await fetch(env.PROJORD_AI_TRIGGER_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.PROJORD_AI_TRIGGER_SECRET}`, "content-type": "application/json" },
+      body: JSON.stringify({ reason }),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function pending(env) {
+  const o = await env.BUCKET.get(PENDING);
+  return (o && (await o.json())) || {};
+}
+
+/** Counts a finished recording with a request in it; every TRIGGER_UPLOADS, calls the loop. */
+export async function countForTrainer(env, meta) {
+  if (!(meta.tasks || []).some((t) => String(t?.request || "").trim())) return false;
+  const p = await pending(env);
+  const n = (p.uploads || 0) + 1;
+  if (n >= TRIGGER_UPLOADS && (await notifyTrainer(env, "uploads"))) {
+    await env.BUCKET.put(PENDING, JSON.stringify({ ...p, uploads: 0, called: new Date().toISOString() }));
+    return true;
+  }
+  await env.BUCKET.put(PENDING, JSON.stringify({ ...p, uploads: n }));
+  return false;
+}
+
+/** Recordings were deleted: calls the loop, or keeps the call for the next daily purge. */
+export async function deletedForTrainer(env) {
+  if (!env.PROJORD_AI_TRIGGER_URL || !env.PROJORD_AI_TRIGGER_SECRET) return false;
+  const ok = await notifyTrainer(env, "deleted");
+  const p = await pending(env);
+  if (ok === !p.deleted) return ok; // nothing to change
+  const { deleted, ...rest } = p;
+  await env.BUCKET.put(PENDING, JSON.stringify(ok ? rest : { ...rest, deleted: true }));
+  return ok;
+}
+
 /** The daily purge (purge.js), then reports: the purge, and when the trainer last checked in. */
 async function daily(env) {
   const released = env.TERMS_RELEASED ? Date.parse(env.TERMS_RELEASED) : null;
@@ -293,6 +348,8 @@ async function daily(env) {
     const counts = await purge(env.BUCKET, { termsVersion: TERMS_VERSION, released: Number.isNaN(released) ? null : released });
     console.log("purge", JSON.stringify(counts));
     await report(env, "training", true, JSON.stringify(counts));
+    // Recordings the trainer may have used were deleted, or an earlier deletion's call failed.
+    if (counts.three_years || counts.not_a_member || counts.not_agreed || (await pending(env)).deleted) await deletedForTrainer(env);
   } catch (e) {
     console.error("purge failed", e);
     await report(env, "training", false, `purge failed: ${e.message}`).catch(() => {});
@@ -308,7 +365,9 @@ export default {
     ctx.waitUntil(daily(env));
   },
 
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    // Work after the answer (calling the training loop) where the runtime allows it.
+    const later = (p) => (ctx?.waitUntil ? ctx.waitUntil(p) : p);
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts[0] !== "v1") return fail(404, "not found");
@@ -417,6 +476,8 @@ export default {
         await env.BUCKET.delete(`testers/${id}.json`);
         // The copy can join again later, with a new agreement (a used receipt stays used).
         if (install && UUID.test(install)) await env.BUCKET.delete(`installs/${install}.json`);
+        // What Projord AI's earlier rounds kept of their recordings goes too.
+        await later(deletedForTrainer(env));
         return json({ deleted: true });
       }
     }
@@ -426,6 +487,7 @@ export default {
       if (!SESSION.test(session)) return fail(400, "bad name");
       await deletePrefix(env, `recordings/${id}/${session}/`);
       await env.BUCKET.delete(`inbox/${id}/${session}.json`);
+      await later(deletedForTrainer(env));
       return json({ deleted: true });
     }
 
@@ -529,6 +591,7 @@ export default {
           ...actors(meta),
         };
         await env.BUCKET.put(`inbox/${id}/${session}.json`, JSON.stringify(entry));
+        await later(countForTrainer(env, meta));
       }
       return json({ stored: true, kept: true });
     }
