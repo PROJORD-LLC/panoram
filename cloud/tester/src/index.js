@@ -15,6 +15,11 @@ import { purge, report } from "./purge.js";
 // When a recording's meta.json arrives the recording is complete: it's checked for quality (junk
 // is deleted at once) and put in the trainer's inbox (inbox/<member>/<session>.json).
 //
+// Who did each step (actors(): the person, or Panoram for which AI model) is stored with the
+// meta.json object and in the inbox entry, so the trainer can leave out steps chosen by models
+// whose terms forbid training on them without downloading anything. Recordings from before
+// Panoram wrote it have no actor_version: the trainer leaves them out.
+//
 // Trainer only, with the ADMIN_SECRET as its bearer token:
 //   GET    /v1/admin/list?prefix=&cursor=   list objects
 //   GET    /v1/admin/object?key=            read one
@@ -146,6 +151,30 @@ function junk(meta) {
   if ((n(q.input_share) ?? 1) < 0.03) return "almost no keys or mouse";
   if ((n(q.changing_share) ?? 1) < 0.03) return "the picture hardly changes";
   return null;
+}
+
+/**
+ * The actor fields of a finished recording's meta.json, as object metadata (strings): the version
+ * of the actor fields (none: recorded before Panoram said who did each step), and how many frames
+ * training leaves out by default, were corrections, or were made by each actor.
+ */
+export function actors(meta) {
+  const v = Number(meta.actor_version);
+  if (!Number.isInteger(v) || v < 1) return {};
+  const n = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : 0);
+  const frames = meta.actor_frames && typeof meta.actor_frames === "object" ? meta.actor_frames : {};
+  const by = Object.entries(frames)
+    .filter(([a]) => /^[a-z0-9:._\/-]{1,120}$/i.test(a))
+    .slice(0, 20)
+    .map(([a, c]) => `${a}=${n(c)}`)
+    .join(";");
+  return {
+    actor_version: String(v),
+    restricted_frames: String(n(meta.restricted_frames)),
+    correction_frames: String(n(meta.correction_frames)),
+    tasks: String(Array.isArray(meta.tasks) ? meta.tasks.length : 0),
+    actor_frames: by.slice(0, 1000),
+  };
 }
 
 /** The trainer's bearer token is right (compared in constant time). */
@@ -345,7 +374,7 @@ export default {
         }
       }
       await env.BUCKET.put(`recordings/${id}/${session}/${file}`, body, {
-        customMetadata: { country: where },
+        customMetadata: { country: where, ...(meta ? actors(meta) : {}) },
       });
       if (meta) {
         const entry = {
@@ -354,6 +383,7 @@ export default {
           program: slug(meta.program),
           seconds: Number(meta.seconds_recorded) || 0,
           arrived: new Date().toISOString(),
+          ...actors(meta),
         };
         await env.BUCKET.put(`inbox/${id}/${session}.json`, JSON.stringify(entry));
       }

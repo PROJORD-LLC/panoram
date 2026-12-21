@@ -149,7 +149,7 @@ pub fn check(secs: u64) -> String {
     std::thread::sleep(std::time::Duration::from_millis(500));
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0x87, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0x87, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: crate::actor::STAMP as usize } },
     };
     let inputs = [key(0), key(KEYEVENTF_KEYUP)];
     unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };

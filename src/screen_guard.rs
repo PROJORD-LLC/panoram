@@ -793,6 +793,7 @@ fn ask_with(q: String, doing: &str, why: &str) -> anyhow::Result<()> {
             .into())
         }
         Some(false) => {
+            crate::actor::note_said_no();
             ui.log("You said no: it wasn't done.");
             ui.message("Okay, I won't.");
             Err(NotDone(format!(
