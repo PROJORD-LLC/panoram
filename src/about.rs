@@ -61,7 +61,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
-    ("When Pano asks before placing an order, sending or deleting something, say \u{201c}yes\u{201d} to let it go ahead, or \u{201c}no\u{201d} to cancel. Saying nothing for a minute cancels too.", "yes"),
+    ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,

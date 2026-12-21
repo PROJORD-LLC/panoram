@@ -455,12 +455,12 @@ pub fn answer(text: &str) -> Option<bool> {
     const STRONG: &[&str] = &[
         "yes", "yeah", "yep", "yup", "ya", "yea", "sure", "ok", "okay", "ahead", "confirm", "confirmed", "correct",
         "absolutely", "definitely", "course", "affirmative", "proceed", "alright", "fine", "send", "place", "buy",
-        "pay", "post", "delete", "submit", "share", "subscribe", "si", "sí", "oui", "ja", "go",
+        "pay", "post", "delete", "submit", "share", "subscribe", "continue", "press", "click", "hit", "certainly", "si", "sí", "oui", "ja", "go",
     ];
     const ALSO: &[&str] = &[
         "do", "it", "please", "for", "of", "that's", "that", "is", "i", "the", "order", "right", "all", "good", "great",
         "perfect", "pano", "panno", "um", "uh", "so", "go", "on", "now", "yes", "thanks", "thank", "you", "sounds", "and",
-        "this", "one", "money", "payment", "message", "email", "them", "they", "can", "be", "let's", "lets",
+        "this", "one", "money", "payment", "message", "email", "them", "they", "can", "be", "let's", "lets", "button", "just", "we", "will", "really", "totally", "think", "guess",
     ];
     let known = w.iter().all(|x| STRONG.contains(&x.as_str()) || ALSO.contains(&x.as_str()));
     let strong = w.iter().any(|x| STRONG.contains(&x.as_str())) || joined.contains(" do it ");
@@ -743,7 +743,7 @@ fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
     ui.log(format!("Held: {} ({why}).", what.doing()));
     ui.assistant(q.clone());
     ui.confirm(q.clone());
-    ui.status("Waiting for your yes");
+    ui.status("Waiting for your answer");
     // Said even with spoken replies off: the action waits on it.
     let _ = speak.send(format!("{}{}", crate::voice::ALWAYS, q));
 
@@ -1018,7 +1018,7 @@ mod tests {
 
     #[test]
     fn reads_the_answer() {
-        for yes in ["Yes", "yes.", "Yeah, go ahead", "go ahead", "do it", "sure", "okay", "yes please", "yep send it", "place the order", "Yes, do it."] {
+        for yes in ["Yes", "yes.", "Yeah, go ahead", "go ahead", "do it", "sure", "okay", "yes please", "yep send it", "place the order", "Yes, do it.", "yeah just press it", "sure, continue", "okay, click it"] {
             assert_eq!(answer(yes), Some(true), "{yes}");
         }
         for no in ["No", "no thanks", "don't", "do not send it", "cancel", "wait", "stop", "yes, but use the other card", "no, the blue one"] {
