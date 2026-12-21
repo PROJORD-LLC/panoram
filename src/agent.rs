@@ -412,6 +412,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     text.push_str(&crate::connectors::request_note(&asked));
     // Cards from an earlier task don't come up with this one's reply.
     let _ = crate::connectors::builtin::take_stash();
+    let _ = crate::connectors::take_used();
     text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
 
     // Auto: quick commands go to the fast model, the rest to the strong one.
@@ -531,8 +532,14 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             if let Some(cards) = crate::connectors::builtin::take_stash() {
                 crate::cards::offer(cards);
             }
-            // Shown under the bubble, and spoken too if voice replies are on.
-            ui.message(spoken(&summary));
+            // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
+            // connected service starts with its icon (part P's source icons).
+            let used = crate::connectors::take_used();
+            if used.is_empty() {
+                ui.message(spoken(&summary));
+            } else {
+                ui.message_from(spoken(&summary), used);
+            }
             let _ = ctx.speak.send(spoken(&summary));
             if let Some((actions, every)) = plan.repeat.take() {
                 run_repeat(ctx, &mut hands, shot.scale, &actions, every, stats);

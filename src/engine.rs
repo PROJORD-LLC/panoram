@@ -366,6 +366,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                     say(agreement::ABOUT_TERMS);
                 }
                 _ => {
+                    crate::orb::unclear();
                     ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
                     say(agreement::UNCLEAR);
                 }
@@ -498,7 +499,10 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     checks += 1;
                     checking = Some((n, false));
                 }
-                None => ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier."),
+                None => {
+                    crate::orb::unclear();
+                    ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.")
+                }
             },
         }
     }
@@ -875,8 +879,14 @@ fn connect_by_voice(
                     Some(c) => done = Some(c),
                     None => ask("I still don't see it. Let me know once a model is loaded in Ollama, LM Studio or llama.cpp.", Tone::Warning),
                 },
-                Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
-                Wait::Own => ask(connect::UNCLEAR_OWN, Tone::Warning),
+                Wait::Choice => {
+                    crate::orb::unclear();
+                    ask(connect::UNCLEAR, Tone::Warning)
+                }
+                Wait::Own => {
+                    crate::orb::unclear();
+                    ask(connect::UNCLEAR_OWN, Tone::Warning)
+                }
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
@@ -1554,8 +1564,10 @@ fn controller(
                     a => crate::connectors::builtin::plans_by_voice(&a),
                 };
                 // The cards say the details; the bar's line is short, and Pano says it all.
+                // From Projord's account service: its icon starts the line (part P).
+                let from = if cards.is_empty() { vec![] } else { vec![crate::icons::connection_key("projord")] };
                 crate::cards::offer(cards);
-                ui.message(shown.unwrap_or_else(|| said.clone()));
+                ui.message_from(shown.unwrap_or_else(|| said.clone()), from);
                 let _ = speak.send(said);
             });
             continue;
@@ -1931,14 +1943,18 @@ fn controller(
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
                     let _busy = ui.busy();
-                    match crate::ask::answer(&settings, &q) {
-                        Ok(a) => {
+                    if q.web && settings.provider != crate::config::Provider::Local {
+                        ui.caption("Searching the web");
+                    }
+                    match crate::ask::answer_with_sources(&settings, &q) {
+                        Ok((a, sources)) => {
                             // The first time it moved from their own key to Projord's AI: said once, first.
                             let a = match crate::projord::take_switch_line() {
                                 Some(line) => format!("{line} {a}"),
                                 None => a,
                             };
-                            ui.message(a.clone());
+                            // A searched answer starts with its sites' icons (part P).
+                            ui.message_from(a.clone(), sources);
                             let _ = speak.send(a);
                         }
                         Err(e) if crate::projord::is_out(&e) => {

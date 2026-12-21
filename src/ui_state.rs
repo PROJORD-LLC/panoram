@@ -63,6 +63,13 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// A message from a source (a website Pano searched, a connection): `sources` are icons.rs
+    /// keys, whose icons start the text.
+    pub fn message_from(&self, text: impl Into<String>, sources: Vec<String>) {
+        self.captions.set_message_from(text.into(), sources);
+        self.ctx.request_repaint();
+    }
+
     /// A warning or something needing attention (a retry, an error it got past): the orb turns
     /// orange while it shows. The words must say what the warning is.
     pub fn warning(&self, text: impl Into<String>) {
@@ -237,6 +244,9 @@ pub struct Shown {
     pub links: Links,
     /// Stays up until replaced, however long it takes to answer (the terms notice).
     pub pinned: bool,
+    /// Where a message came from (icons.rs keys: a website's or a connection's): their icons
+    /// start the text. Empty for Pano's own replies.
+    pub sources: Vec<String>,
 }
 
 /// Moves for the island bar, asked for by voice (router.rs `bar_command`).
@@ -331,7 +341,17 @@ impl Captions {
         self.put_full(text, message, tone, &[], false);
     }
 
+    /// A message that came from somewhere (a website searched, a connection): its sources'
+    /// icons start the text (icons.rs keys, at most three shown).
+    pub fn set_message_from(&self, text: String, sources: Vec<String>) {
+        self.put_sources(text, true, Tone::Normal, &[], false, sources);
+    }
+
     fn put_full(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool) {
+        self.put_sources(text, message, tone, links, pinned, Vec::new());
+    }
+
+    fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         let text = crate::profile::fill(&text);
         if let Ok(mut l) = self.latest.lock() {
@@ -341,6 +361,7 @@ impl Captions {
             l.tone = tone;
             l.links = links;
             l.pinned = pinned;
+            l.sources = sources;
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());

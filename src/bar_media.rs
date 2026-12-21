@@ -12,7 +12,8 @@
 //! - **The checkout's room**: left empty (clear), with the checkout's own window in it.
 
 use crate::cards::{Card, Fitted, Pic};
-use crate::overlay::{layout, mix, over, smoothstep, usage_colour, TextBlock};
+use crate::orb::usage_colour;
+use crate::overlay::{layout, mix, over, smoothstep, TextBlock};
 
 const PIC: f32 = 56.0;
 const PIC_GAP: f32 = 14.0;

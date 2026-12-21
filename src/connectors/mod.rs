@@ -358,7 +358,45 @@ fn connect_now(id: &str, name: &str, url: &str, checked: bool) -> Result<usize> 
     save_list(&list)?;
     let n = tools.len();
     keep_tools(id, tools);
+    // A checked service's own icon starts Pano's replies that use it (icons.rs). Others show the
+    // first letter of their name, since their brand rules haven't been checked.
+    if checked {
+        if let Some(src) = &c.icon {
+            if let Some(bytes) = icon_bytes(src) {
+                let _ = crate::icons::register(&crate::icons::connection_key(id), &bytes);
+            }
+        }
+    }
     Ok(n)
+}
+
+/// An icon's bytes from a data: address or https (at most 1 MB, 6 seconds).
+fn icon_bytes(src: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    if let Some(data) = src.strip_prefix("data:") {
+        let (_, b64) = data.split_once(";base64,")?;
+        return base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok();
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(6))).build().into();
+    let mut res = agent.get(src).call().ok()?;
+    res.body_mut().with_config().limit(1 << 20).read_to_vec().ok()
+}
+
+/// The services used since the last request started, as icon keys (icons.rs), first used first.
+static USED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn note_used(id: &str) {
+    if let Ok(mut u) = USED.lock() {
+        let key = crate::icons::connection_key(id);
+        if !u.contains(&key) && u.len() < 3 {
+            u.push(key);
+        }
+    }
+}
+
+/// The icon keys of the services the request used, emptying the list (also at a request's start).
+pub fn take_used() -> Vec<String> {
+    USED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
 }
 
 /// A yes or no said while a connect question is up (the unchecked-server warning, or the AI's
@@ -572,9 +610,15 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>
             let tool = input["tool"].as_str().unwrap_or("").trim();
             let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
             match find(service) {
-                Some(Err(k)) if k.id == "projord" => builtin::call(tool, &args, ui),
+                Some(Err(k)) if k.id == "projord" => {
+                    note_used("projord");
+                    builtin::call(tool, &args, ui)
+                }
                 Some(Err(k)) => bail!("{} isn't connected. Ask the user whether they want it connected.", k.name),
-                Some(Ok(s)) => call_remote(&s, tool, args, ui),
+                Some(Ok(s)) => {
+                    note_used(&s.id);
+                    call_remote(&s, tool, args, ui)
+                }
                 None => bail!("{service} isn't connected."),
             }
         }

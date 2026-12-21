@@ -323,7 +323,7 @@ pub fn submit(rec: &Record) -> Outcome {
 /// Whether anything on the internet answers, to tell "your internet is down" from "Projord's
 /// servers are down". Asks Cloudflare (which already runs Projord's services) for its tiny public
 /// page; sends nothing about you.
-fn internet_works() -> bool {
+pub(crate) fn internet_works() -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(6)))
         .http_status_as_error(false)
