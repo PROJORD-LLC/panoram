@@ -246,7 +246,7 @@ mod imp {
     /// SMAppService (macOS 13 and later), called through the Objective-C runtime.
     mod sm {
         use objc2::rc::Retained;
-        use objc2::runtime::{AnyClass, AnyObject};
+        use objc2::runtime::{AnyClass, AnyObject, Bool};
         use objc2::msg_send;
         use std::path::Path;
 
@@ -289,18 +289,32 @@ mod imp {
                 if matches!(self.status(), ENABLED | REQUIRES_APPROVAL) {
                     return Ok(());
                 }
-                // SAFETY: -[SMAppService registerAndReturnError:] returns NO and an NSError on failure.
-                let done: Result<(), Retained<AnyObject>> = unsafe { msg_send![&*self.0, registerAndReturnError: _] };
-                done.map_err(|e| anyhow::anyhow!("SMAppService couldn't register Panoram's login item: {}", describe(&e)))
+                let mut err: *mut AnyObject = std::ptr::null_mut();
+                // SAFETY: -[SMAppService registerAndReturnError:] returns NO and fills in an
+                // autoreleased NSError on failure.
+                let ok: Bool = unsafe { msg_send![&*self.0, registerAndReturnError: &mut err] };
+                if ok.as_bool() {
+                    return Ok(());
+                }
+                // SAFETY: on failure `err` is null or a valid NSError.
+                let why = unsafe { err.as_ref() }.map(describe).unwrap_or_default();
+                anyhow::bail!("SMAppService couldn't register Panoram's login item: {why}")
             }
 
             pub fn unregister(&self) -> anyhow::Result<()> {
                 if self.status() == NOT_REGISTERED {
                     return Ok(());
                 }
-                // SAFETY: -[SMAppService unregisterAndReturnError:] returns NO and an NSError on failure.
-                let done: Result<(), Retained<AnyObject>> = unsafe { msg_send![&*self.0, unregisterAndReturnError: _] };
-                done.map_err(|e| anyhow::anyhow!("SMAppService couldn't remove Panoram's login item: {}", describe(&e)))
+                let mut err: *mut AnyObject = std::ptr::null_mut();
+                // SAFETY: -[SMAppService unregisterAndReturnError:] returns NO and fills in an
+                // autoreleased NSError on failure.
+                let ok: Bool = unsafe { msg_send![&*self.0, unregisterAndReturnError: &mut err] };
+                if ok.as_bool() {
+                    return Ok(());
+                }
+                // SAFETY: on failure `err` is null or a valid NSError.
+                let why = unsafe { err.as_ref() }.map(describe).unwrap_or_default();
+                anyhow::bail!("SMAppService couldn't remove Panoram's login item: {why}")
             }
         }
 
