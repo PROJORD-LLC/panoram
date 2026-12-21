@@ -10,8 +10,15 @@
 //!
 //! Never recorded: password fields (keys and picture), password managers, private and incognito
 //! windows, Windows sign-in and security prompts, Panoram itself, programs the tester blocks, and
-//! anything while paused (Ctrl+Alt+P, or saying "pause recording"). Each program is recorded for
-//! at most two hours a day: more of the same teaches little.
+//! anything while paused (Ctrl+Alt+P, or saying "pause recording").
+//!
+//! Blacked out before anything is written (censor.rs): in mail and money programs and on webmail
+//! and banking sites, everything but the program's own controls, with typing there recorded as
+//! "typed"; in any window, text that looks like a card, account, ID or phone number, an email
+//! address or a one-time code, and typing into a field that asks for one. A mail or bank window
+//! isn't recorded at all while it can't be read, or until it's read again after it changes.
+//!
+//! Each program is recorded for at most two hours a day: more of the same teaches little.
 //!
 //! A clip's files are locked as they're written, with a key held only in memory. When the clip
 //! ends, it's thinned and every file is sealed for Projord (lock.rs): from then on nothing on this
@@ -36,6 +43,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::lock;
 
 // Used by the recorder, which runs on Windows only for now.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod censor;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keyframes;
 mod thin;
@@ -916,8 +925,8 @@ fn private_title(title: &str) -> bool {
 mod imp {
     use super::*;
     use crate::recorder::{
-        app_name, change, client_rect, cursor_in, exe_path, refresh_hz, take_inputs, title, touched, Clip, Grabber, RawInput, INPUTS_NOTE,
-        INPUT_OWNER, MANUAL_WANTS,
+        app_name, change, client_rect, cursor_in, exe_path, refresh_hz, shrink, take_inputs, title, touched, Clip, Grabber, RawInput,
+        INPUTS_NOTE, INPUT_OWNER, MANUAL_WANTS,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
     use windows_sys::Win32::Foundation::HWND;
@@ -965,9 +974,21 @@ mod imp {
         /// Full-size pictures at clicks and typing (keyframes.rs).
         keyframes: keyframes::Writer,
         policy: keyframes::Policy,
+        /// What censoring did (censor.rs).
+        censor: CensorCount,
     }
 
-    /// Where a clip's time goes, per frame: checking the window, grabbing it and encoding it.
+    /// Frames censored, held back and with typing hidden, and the kinds of private windows seen.
+    #[derive(Default)]
+    struct CensorCount {
+        masked: u64,
+        held_back: u64,
+        typing_hidden: u64,
+        places: Vec<&'static str>,
+    }
+
+    /// Where a clip's time goes, per frame: checking the window, grabbing it, censoring it and
+    /// encoding it.
     #[derive(Default)]
     struct Timing {
         frames: u64,
@@ -976,6 +997,7 @@ mod imp {
         new: u64,
         check_ms: f64,
         grab_ms: f64,
+        censor_ms: f64,
         encode_ms: f64,
         worst_ms: f64,
         /// The same since the last line in the log.
@@ -984,15 +1006,16 @@ mod imp {
     }
 
     impl Timing {
-        fn add(&mut self, check: f64, grab: f64, encode: f64, streamed: bool, new: bool) {
+        fn add(&mut self, check: f64, grab: f64, censor: f64, encode: f64, streamed: bool, new: bool) {
             self.frames += 1;
             self.new += new as u64;
             self.since_frames += 1;
             self.streamed += streamed as u64;
             self.check_ms += check;
             self.grab_ms += grab;
+            self.censor_ms += censor;
             self.encode_ms += encode;
-            self.worst_ms = self.worst_ms.max(check + grab + encode);
+            self.worst_ms = self.worst_ms.max(check + grab + censor + encode);
         }
 
         fn avg(&self, total: f64) -> f64 {
@@ -1003,6 +1026,7 @@ mod imp {
             serde_json::json!({
                 "check_ms": self.avg(self.check_ms),
                 "grab_ms": self.avg(self.grab_ms),
+                "censor_ms": self.avg(self.censor_ms),
                 "encode_ms": self.avg(self.encode_ms),
                 "worst_ms": self.worst_ms.round(),
                 "streamed_share": share(self.streamed, self.frames),
@@ -1178,6 +1202,14 @@ mod imp {
             "frames": frames,
             "fps": o.hz,
             "timing": o.timing.json(),
+            // Frames blacked out in part, moments left out until the window was read, frames
+            // whose typing was recorded as "typed", and the private windows seen (censor.rs).
+            "censored": {
+                "masked_frames": o.censor.masked,
+                "held_back_frames": o.censor.held_back,
+                "typing_hidden_frames": o.censor.typing_hidden,
+                "places": o.censor.places,
+            },
             "video": { "file": "video.h264", "codec": "h264", "width": WIDTH, "height": HEIGHT },
             "detail": { "file": "detail.h264", "codec": "h264", "size": DETAIL_SIZE, "share": DETAIL_SHARE },
             "captured_size": [o.capture_size.0, o.capture_size.1],
@@ -1369,6 +1401,12 @@ mod imp {
                 private,
                 ms(50, || watch.check(hwnd, true).is_ok()),
             ));
+            // What censoring would read in it, and how long that takes (censor.rs).
+            if let Some(rect) = client_rect(hwnd) {
+                let full_title = title(hwnd);
+                let program = app_name(exe_path(hwnd).as_deref(), &full_title);
+                out.push(format!("    censor {}", censor::live::bench(h, &full_title, rect, &stem, &program)));
+            }
         }
         out
     }
@@ -1394,6 +1432,13 @@ mod imp {
         // The last full-size picture that passed the checks, and when (ms on the clip's clock):
         // a keyframe shows it, the screen just before the event.
         let mut shown: Option<(std::sync::Arc<image::RgbaImage>, u64)> = None;
+        // Reads the window in front for what to black out (censor.rs), on its own thread.
+        let reader = censor::live::Censor::start();
+        // The last picture as grabbed, before censoring, and when it last changed.
+        let mut last_raw: Vec<u8> = vec![];
+        let mut changed_at = Instant::now();
+        // The last mask applied and the small picture it made, reused while nothing changes.
+        let mut censored: Option<(censor::Mask, Vec<u8>)> = None;
 
         loop {
             if SHUTDOWN.load(Ordering::Relaxed) {
@@ -1461,7 +1506,7 @@ mod imp {
                 set_paused(!paused());
             }
             hotkey_was = hotkey;
-            let inputs = take_inputs();
+            let mut inputs = take_inputs();
 
             let fg = unsafe { GetForegroundWindow() };
             let key = fg as isize;
@@ -1503,6 +1548,64 @@ mod imp {
                 continue;
             };
             let grab_ms = t_grab.elapsed().as_secs_f64() * 1000.0;
+
+            // What's private is blacked out of the full-size picture before anything is kept, and
+            // the small picture and close-up are made again from it (censor.rs). A mail or bank
+            // window that hasn't been read since it last changed isn't recorded at all.
+            let t_censor = Instant::now();
+            if rgb != last_raw || inputs.key_presses() > 0 || !inputs.clicked().is_empty() || inputs.wheel() != 0 {
+                changed_at = t_grab;
+                last_raw.clone_from(&rgb);
+            }
+            let front = censor::Front {
+                hwnd: key,
+                title: &s.title,
+                rect,
+                hint: censor::place_of_program(&s.stem, &s.program).or_else(|| censor::place_of_title(&s.title)),
+                browser: censor::is_browser(&s.stem),
+                changed_at,
+            };
+            let (mask, hide_typing, place, host) = match reader.decide(&front) {
+                censor::Decision::Record { mask, hide_typing, place, host } => (mask, hide_typing, place, host),
+                censor::Decision::Wait(why) => {
+                    shown = None;
+                    if let Some(o) = open.as_mut() {
+                        o.clip.gap();
+                        o.policy.gap();
+                        o.excluded_s += step.as_secs_f64();
+                        o.censor.held_back += 1;
+                    }
+                    set_live(None, Some(why.to_string()));
+                    continue;
+                }
+            };
+            let masked = mask.is_some();
+            let (rgb, square, square_at) = match mask {
+                None => {
+                    censored = None;
+                    (rgb, square, square_at)
+                }
+                Some(m) => {
+                    // A picture already blacked out with this mask needn't be again.
+                    if grab.fresh() || censored.as_ref().is_none_or(|(last, _)| *last != m) {
+                        let Some(img) = grab.edit_full(|img| {
+                            let (w, h) = img.dimensions();
+                            censor::apply(img, w, h, 4, &m);
+                        }) else {
+                            continue;
+                        };
+                        censored = Some((m, shrink(img, WIDTH, HEIGHT)));
+                    }
+                    let (Some(img), Some((_, small))) = (grab.full(), censored.as_ref()) else { continue };
+                    let (sq, at) = crate::recorder::square(img, pointer.unwrap_or([0.5, 0.5]), DETAIL_SHARE, DETAIL_SIZE);
+                    (small.clone(), sq, at)
+                }
+            };
+            if hide_typing {
+                inputs.hide_typing();
+            }
+            let censor_ms = t_censor.elapsed().as_secs_f64() * 1000.0;
+
             let active = touched(&inputs);
             if active {
                 last_input = Instant::now();
@@ -1540,7 +1643,8 @@ mod imp {
                             hwnd: key,
                             program: s.program.clone(),
                             exe: s.exe.clone(),
-                            window_title: s.title.clone(),
+                            // On a mail or bank page, only the kind of page and its site.
+                            window_title: censor::title_for_record(&s.title, place, host.as_deref()),
                             started,
                             opened: Instant::now(),
                             capture_size: size,
@@ -1555,6 +1659,7 @@ mod imp {
                             goals: Vec::new(),
                             keyframes,
                             policy: keyframes::Policy::default(),
+                            censor: CensorCount::default(),
                         });
                     }
                     Err(e) => {
@@ -1566,6 +1671,11 @@ mod imp {
             }
             let Some(o) = open.as_mut() else { continue };
             o.capture_size = size;
+            o.censor.masked += masked as u64;
+            o.censor.typing_hidden += (hide_typing && inputs.key_presses() > 0) as u64;
+            if let Some(p) = place.map(censor::Place::name).filter(|p| !o.censor.places.contains(p)) {
+                o.censor.places.push(p);
+            }
             let t_encode = Instant::now();
             let auto = crate::skill::playing();
             let goal = match &auto {
@@ -1623,7 +1733,7 @@ mod imp {
                 }
             }
             shown = now_full.map(|f| (f, line_t));
-            o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
+            o.timing.add(check_ms, grab_ms, censor_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
             o.timing.report(&o.program);
             // Pano's own presses (its learned model's, or an AI's) aren't someone using the program.
             let persons = inputs.step_actors(crate::actor::current()) == [crate::actor::PERSON];
