@@ -48,25 +48,27 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     ),
 ];
 
-/// What can be said that Panoram handles on this computer, without the AI. Each comes with a phrase
-/// that its matcher must recognise (tested), so a sentence can't outlive the command it describes.
+/// What Panoram handles on this computer, without the AI, described the way Pano would tell
+/// someone (never as words to say: any wording works, see router.rs `CONTROLS`). Each comes with
+/// a phrase its matcher must recognise (tested), so a sentence can't outlive the command it
+/// describes.
 const VOICE: &[(&str, &str)] = &[
-    ("Say \u{201c}stop\u{201d} to stop what Pano is doing right away. Talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
-    ("Press Esc, or say \u{201c}stop listening\u{201d} or \u{201c}go to sleep\u{201d}, to turn Panoram off.", "stop listening"),
-    ("Say \u{201c}talk to me\u{201d} or \u{201c}stop talking\u{201d} to turn spoken replies on or off. They start on.", "stop talking"),
-    ("Ask \u{201c}what voices are there?\u{201d} and each of Pano's four voices (two American, two British) says hello in its own voice; say its name to pick it.", "what voices are there"),
-    ("Say \u{201c}let me hear Fenrir\u{201d} to hear a voice without switching, and \u{201c}switch to the British man's voice\u{201d} or \u{201c}use Fenrir\u{201d} to change it.", "let me hear fenrir"),
-    ("Ask \u{201c}sing me a song\u{201d} to hear Daisy Bell, or \u{201c}talk like an old computer\u{201d} until the conversation ends.", "talk like an old computer"),
-    ("Say \u{201c}Pano, clear\u{201d} to hide its message, or \u{201c}Pano, move to the bottom right\u{201d} or \u{201c}you're in the way\u{201d} to move it.", "pano clear"),
-    ("Say \u{201c}settings\u{201d} to hear the settings, and change them by voice.", "settings"),
-    ("Say \u{201c}connect another AI service\u{201d} to add one.", "connect another ai service"),
-    ("Say \u{201c}don't start with my computer\u{201d} or \u{201c}start with my computer\u{201d} to choose whether Panoram opens when you sign in.", "don't start with my computer"),
-    ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
-    ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
-    ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
-    ("On Projord's AI, ask \u{201c}how much usage do I have left?\u{201d} for what's left of today's usage and when it resets.", "how much usage do i have left"),
-    ("Say \u{201c}sign in to Projord\u{201d} to sign in to a Projord account: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
-    ("Ask \u{201c}what plans are there?\u{201d} or \u{201c}how much is Pro?\u{201d} about Projord's plans, and say \u{201c}show me the plans\u{201d} to open the plans page.", "what plans are there"),
+    ("Pano stops what it's doing as soon as it's asked to, and talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
+    ("Pressing Esc, or asking Pano to stop listening or go to sleep, turns Panoram off.", "stop listening"),
+    ("Spoken replies start on, and Pano turns them off or back on when asked.", "stop talking"),
+    ("Pano has four voices, two American and two British. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
+    ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
+    ("Asked for a song, Pano sings Daisy Bell, and it can talk like an old computer until the conversation ends.", "talk like an old computer"),
+    ("Pano hides its message when asked, and moves it, to a corner or out of the way.", "pano clear"),
+    ("Pano reads out its settings and changes any of them when asked.", "settings"),
+    ("Pano connects another AI service when asked.", "connect another ai service"),
+    ("Pano starts with the computer, or stops doing so, when asked.", "don't start with my computer"),
+    ("Pano shows the chat so far in its bar, and goes further back when asked.", "show the chat"),
+    ("Pano records a game being played when asked, and stops when told.", "stop recording"),
+    ("Pano says how the Training Program is going, and people can join or leave it by voice.", "how's training going"),
+    ("On Projord's AI, Pano says what's left of today's usage and when it resets.", "how much usage do i have left"),
+    ("Pano signs in to a Projord account when asked: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
+    ("Pano tells people about Projord's plans and prices, and opens the plans page when asked.", "what plans are there"),
     ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
 
@@ -85,7 +87,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "4ac7bbfd375b1305";
+const CHECKED_TOOLS: &str = "119cc49e7acb7879";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
@@ -158,7 +160,7 @@ pub fn facts() -> String {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
         let mut ai = if s.projord {
-            "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage (ask \u{201c}how much usage do I have left?\u{201d}). The user's own AI key or a chosen model on this computer would be used instead.".to_string()
+            "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left. The user's own AI key or a chosen model on this computer would be used instead.".to_string()
         } else {
             format!("AI service: {}. ", cfg.provider.label())
         };
@@ -204,7 +206,7 @@ pub fn facts() -> String {
             out.push_str(&format!("- {sentence}\n"));
         }
     }
-    out.push_str("Voice commands handled on this computer, with no AI:\n");
+    out.push_str("Things Pano handles on this computer, with no AI, in whatever words people use:\n");
     for (sentence, _) in VOICE {
         out.push_str(&format!("- {sentence}\n"));
     }
@@ -219,6 +221,36 @@ pub fn facts() -> String {
         crate::tester::TERMS_URL
     ));
     out
+}
+
+/// Whether one of the phrases engine.rs checks before the router takes this, with `models` as
+/// the service's models. For tests: the voice commands above and the router's controls
+/// (router.rs `CONTROLS`) must all be handled here.
+#[cfg(test)]
+pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
+    crate::router::is_stop_phrase(p)
+        || crate::router::is_turn_off(p)
+        || crate::router::voice_toggle(p).is_some()
+        || crate::voices::asks_list(p)
+        || crate::voices::asks_switch(p).is_some()
+        || crate::voices::asks_try(p).is_some()
+        || crate::daisy::asks_song(p)
+        || crate::daisy::asks_old_voice(p).is_some()
+        || crate::router::bar_command(p, false).is_some()
+        || crate::profile::ask(p).is_some()
+        || crate::training_voice::ask(p).is_some()
+        || crate::projord::ask(p).is_some()
+        || crate::care::ask(p).is_some()
+        || crate::history::wants_chat(p)
+        || crate::settings::wants_list(p)
+        || crate::settings::wants_advanced(p)
+        || crate::connect::wants_projord_sign_in(p)
+        || crate::settings::wants_connect(p).is_some()
+        || crate::settings::wants_models(p)
+        || crate::settings::change(p).is_some()
+        || crate::settings::model_change(p, Some(models)).is_some()
+        || crate::recorder::voice(p, &[]).is_some()
+        || crate::screen_guard::answer(p).is_some()
 }
 
 // ─────────────────────────────── Instant answers ───────────────────────────────
@@ -330,7 +362,7 @@ pub fn instant(heard: &str) -> Option<String> {
         ),
         Asked::Maker => "I was made by Projord.".to_string(),
         Asked::Name => "I'm Pano, the voice of Panoram.".to_string(),
-        Asked::Listening => "Yes, I'm listening. I turn what you say into text right here on this computer. Say \u{201c}stop listening\u{201d} whenever you'd like me off.".to_string(),
+        Asked::Listening => "Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.".to_string(),
         Asked::Recording => recording_answer(),
     })
 }
@@ -340,10 +372,10 @@ pub fn instant(heard: &str) -> Option<String> {
 fn recording_answer() -> String {
     if let Some(s) = crate::recorder::status().filter(|s| s.active) {
         return if s.live {
-            format!("Yes, I'm recording you playing {}. Say \u{201c}stop recording\u{201d} when you're done.", s.game)
+            format!("Yes, I'm recording you playing {}. Tell me when you're done.", s.game)
         } else {
             format!(
-                "I'm set to record {}, and I'll start once it's in front and something's happening. Say \u{201c}stop recording\u{201d} to call it off.",
+                "I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.",
                 s.game
             )
         };
@@ -351,9 +383,9 @@ fn recording_answer() -> String {
     let training = crate::tester::joined() && crate::tester::terms_current() && !crate::tester::paused();
     if training {
         if let Some(p) = crate::tester::live().recording {
-            return format!("Yes, I'm recording {p} to help train me. Say \u{201c}pause recording\u{201d} anytime.");
+            return format!("Yes, I'm recording {p} to help train me. You can pause me anytime.");
         }
-        return "Not this moment. You're helping train me, though, so I record the program you're using when I can. Say \u{201c}pause recording\u{201d} anytime.".to_string();
+        return "Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.".to_string();
     }
     let mut s = "No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.".to_string();
     if Config::load().share_usage {
@@ -462,26 +494,7 @@ mod tests {
     /// Every voice command described is one its matcher recognises.
     #[test]
     fn voice_commands_are_real() {
-        let recognised = |p: &str| {
-            crate::router::is_stop_phrase(p)
-                || crate::router::is_turn_off(p)
-                || crate::router::voice_toggle(p).is_some()
-                || crate::voices::asks_list(p)
-                || crate::voices::asks_switch(p).is_some()
-                || crate::voices::asks_try(p).is_some()
-                || crate::daisy::asks_song(p)
-                || crate::daisy::asks_old_voice(p).is_some()
-                || crate::router::bar_command(p, false).is_some()
-                || crate::settings::wants_list(p)
-                || crate::settings::wants_connect(p).is_some()
-                || crate::settings::change(p).is_some()
-                || crate::history::wants_chat(p)
-                || crate::recorder::voice(p, &[]).is_some()
-                || crate::training_voice::ask(p).is_some()
-                || crate::projord::ask(p).is_some()
-                || crate::connect::wants_projord_sign_in(p)
-                || crate::screen_guard::answer(p).is_some()
-        };
+        let recognised = |p: &str| handled_here(p, &[]);
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
         }
@@ -499,6 +512,44 @@ mod tests {
         assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
         assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
         assert_eq!(crate::screen_guard::answer("no"), Some(false));
+    }
+
+    /// Pano's lines say what's possible and never give the words to say ("Say \u{201c}stop\u{201d}"):
+    /// any wording works. The one exception is the phrase agreeing needs word for word, "I agree"
+    /// (WRITING.md, "Don't script what people say").
+    #[test]
+    fn lines_never_script_what_to_say() {
+        for (sentence, _) in VOICE {
+            assert!(!sentence.contains('\u{201c}') && !sentence.starts_with("Say ") && !sentence.starts_with("Ask "), "{sentence}");
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") || code.contains("assert") {
+                    continue;
+                }
+                let lower = line.to_lowercase();
+                // Built from parts, so this line doesn't match itself.
+                let (bs, cq) = ('\\', '\u{201c}');
+                let opens = [format!("say {bs}u{{201c}}"), format!("say {cq}"), format!("say {bs}\""), format!("ask {bs}u{{201c}}"), format!("ask {cq}")];
+                for open in &opens {
+                    for (at, _) in lower.match_indices(open) {
+                        let rest = &line[at + open.len()..];
+                        if !rest.starts_with("I agree") {
+                            found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), i + 1, line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "lines that tell people the exact words to say:\n{}", found.join("\n"));
     }
 
     #[test]

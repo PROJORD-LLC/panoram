@@ -69,7 +69,7 @@ pub fn page(log: &[Entry], page: usize) -> Option<String> {
         })
         .collect();
     if start > 0 {
-        lines.push("Say \u{201c}earlier\u{201d} for more.".to_string());
+        lines.push("I can go further back if you'd like.".to_string());
     }
     Some(lines.join("\n"))
 }
@@ -95,9 +95,9 @@ mod tests {
         }
         let first = page(&log, 0).unwrap();
         assert!(first.contains("question 4") && first.contains("answer 5") && !first.contains("question 3"), "{first}");
-        assert!(first.contains("earlier"));
+        assert!(first.contains("further back"));
         let third = page(&log, 2).unwrap();
-        assert!(third.contains("question 0") && !third.contains("earlier"), "{third}");
+        assert!(third.contains("question 0") && !third.contains("further back"), "{third}");
         assert!(page(&log, 3).is_none());
         assert_eq!(page(&[], 0).as_deref(), Some("Nothing's been said yet."));
         assert!(cut(&"word ".repeat(80)).ends_with('\u{2026}'));
