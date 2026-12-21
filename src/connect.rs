@@ -5,7 +5,7 @@
 //! Projord's AI then answers, counted against the account's usage. For your own key, Pano opens the service's page for
 //! making one in your browser; you copy it and say "I've copied my key", and Pano reads it from
 //! the clipboard once, checks it with the service, and keeps it. For a model on this computer,
-//! Pano finds the program running it, or opens Ollama's download page. Nothing is typed or
+//! Pano finds the program running it, or offers to download the free model (free_model.rs). Nothing is typed or
 //! clicked in Panoram.
 
 use crate::config::Provider;
@@ -149,7 +149,7 @@ pub fn meant(heard: &str) -> Option<&'static str> {
 pub const ABOUT_KEYS: &str = "A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.";
 
 /// "What's Ollama?", "is the free one any good?".
-pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, with a program like Ollama, so nothing you say or show leaves it. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
+pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
 
 /// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
 pub fn wants_other(heard: &str) -> bool {
@@ -164,7 +164,6 @@ pub fn wants_other(heard: &str) -> bool {
 
 pub const OTHER: &str = "Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?";
 
-pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
 
 /// Said to anything else while waiting for a copied key: no AI is connected yet to answer it.
 pub fn waiting_key_line(p: Provider) -> String {
@@ -174,8 +173,6 @@ pub fn waiting_key_line(p: Provider) -> String {
     )
 }
 
-/// Said to anything else while waiting for a model program on this computer.
-pub const WAITING_LOCAL: &str = "I can answer once an AI is connected. When a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.";
 
 pub const CANCELLED: &str = "Okay, I'll leave the AI service as it is.";
 
@@ -305,6 +302,8 @@ pub fn apply(cfg: &mut crate::config::Config, c: &Connection) {
         Connection::Local(url) => {
             cfg.local_url = url.clone();
             cfg.provider = Provider::Local;
+            // Panoram's own server for the free model: started again each time Panoram opens.
+            cfg.free_model = crate::free_model::is_ours(url);
         }
         // Projord's AI follows from being signed in with no AI of your own (config.rs).
         Connection::Projord => {}

@@ -53,6 +53,26 @@ pub fn json() -> Value {
     v
 }
 
+/// The computer's memory in MB, for checking it can run the free model (free_model.rs).
+pub fn memory_total_mb() -> Option<u64> {
+    sys::memory()?["total_mb"].as_u64()
+}
+
+/// Free space where `path` is (or would be), in bytes.
+pub fn disk_free(path: &std::path::Path) -> Option<u64> {
+    path.ancestors().find(|d| d.exists()).and_then(sys::disk_free)
+}
+
+/// The graphics cards: whether one is a card of its own (not built into the processor), and
+/// whether any can be used through Vulkan.
+pub fn cards() -> (bool, bool) {
+    let list = gpus().unwrap_or_default();
+    let cards = list.as_array().cloned().unwrap_or_default();
+    let own = cards.iter().any(|c| c["type"] == "discrete");
+    let vulkan = cards.iter().any(|c| c["apis"].as_array().is_some_and(|a| a.iter().any(|x| x == "Vulkan")));
+    (own, vulkan)
+}
+
 fn collect() -> Value {
     let deadline = Instant::now() + LIMIT;
     let parts: [(&str, fn() -> Option<Value>); 7] = [
