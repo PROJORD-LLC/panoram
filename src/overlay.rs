@@ -70,6 +70,43 @@ pub fn wait_for_intro() {
 
 static INTRO: std::sync::Mutex<Option<(f32, bool)>> = std::sync::Mutex::new(None);
 
+/// Where the bar is on screen while it shows (pixels: left, top, right, bottom), for the watch
+/// that moves it off what matters (uncover.rs).
+static BAR_RECT: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+/// Something that matters which the bar covers (pixels), for the bar to move off.
+static UNCOVER: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+pub fn bar_rect() -> Option<[i32; 4]> {
+    BAR_RECT.lock().ok().and_then(|r| *r)
+}
+
+fn publish(bar: &Bar) {
+    crate::uncover::start();
+    let r =(bar.shown() && !bar.closing).then(|| {
+        let (x, y, w, h) = bar.outline();
+        [x as i32, y as i32, (x + w) as i32, (y + h) as i32]
+    });
+    if let Ok(mut s) = BAR_RECT.lock() {
+        *s = r;
+    }
+}
+
+/// Asks the bar to move off this place (pixels). It stays if the user has it in hand.
+pub fn uncover(r: [i32; 4]) {
+    if let Ok(mut s) = UNCOVER.lock() {
+        *s = Some(r);
+    }
+    wake();
+}
+
+fn take_uncover() -> Option<[i32; 4]> {
+    UNCOVER.lock().ok()?.take()
+}
+
+/// How long after the user puts the bar somewhere it isn't moved off things (seconds).
+const PLACED_HOLD: f32 = 15.0;
+
 fn take_intro() -> Option<(f32, bool)> {
     INTRO.lock().ok()?.take()
 }
@@ -695,6 +732,11 @@ pub(crate) struct Bar {
     colors: [[f32; 3]; 3],
     drag: Option<Drag>,
     hovered: bool,
+    /// When the user last put the bar somewhere (dragged it, or moved it by voice): it isn't
+    /// moved off things for a while after.
+    placed_at: Option<f32>,
+    /// When the bar last moved off something on its own, and what.
+    uncovered: Option<(f32, [f32; 4])>,
     pub reduce: bool,
     /// The spot changed (dropped or moved by voice): save it.
     spot_changed: bool,
@@ -757,6 +799,8 @@ impl Bar {
             colors: BLUE,
             drag: None,
             hovered: false,
+            placed_at: None,
+            uncovered: None,
             reduce: false,
             spot_changed: false,
         };
@@ -897,7 +941,43 @@ impl Bar {
         let x = (d.px - d.ox).clamp(a.l, (a.r - self.w.p).max(a.l));
         let y = (d.py - d.oy).clamp(a.t, (a.b - self.h.p).max(a.t));
         self.snap(x, y);
+        self.placed_at = Some(self.t);
         false
+    }
+
+    /// The user moved the bar by voice.
+    pub fn placed(&mut self) {
+        self.placed_at = Some(self.t);
+    }
+
+    /// Off something that matters (screen pixels) when the bar covers it, unless the user has the
+    /// bar in hand: holding or dragging it, the pointer on it (`pointer_over`), or put it there in
+    /// the last [`PLACED_HOLD`] seconds. Not during the start's intro. True when it moved.
+    pub fn uncover(&mut self, avoid: [f32; 4], pointer_over: bool) -> bool {
+        if self.drag.is_some() || pointer_over || self.hovered || self.closing || !self.shown || self.intro_until.is_some() {
+            return false;
+        }
+        if self.placed_at.is_some_and(|t| self.t - t < PLACED_HOLD) {
+            return false;
+        }
+        let cover = |a: [f32; 4], b: [f32; 4]| {
+            (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+        };
+        let r = [self.x.p, self.y.p, self.x.p + self.w.p, self.y.p + self.h.p];
+        if cover(r, avoid) <= 0.0 {
+            return false;
+        }
+        // Moved off this before, and the user put it back: they want it there.
+        if let (Some((at, last)), Some(placed)) = (self.uncovered, self.placed_at) {
+            if placed > at && cover(last, avoid) > 0.0 {
+                return false;
+            }
+        }
+        self.uncovered = Some((self.t, avoid));
+        let moved = self.away(Some(avoid), None);
+        // The spot the user chose stays the one saved.
+        self.spot_changed = false;
+        moved
     }
 
     /// The address of the link under a point on the screen, if any.
@@ -1042,6 +1122,11 @@ impl Bar {
                     }
                     let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
                     cost += 2.0 * (1.0 - ((c.0 - p.0).powi(2) + (c.1 - p.1).powi(2)).sqrt() / diag);
+                }
+                // Otherwise the nearest spot.
+                if pointer.is_none() {
+                    let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                    cost += ((c.0 - now.0).powi(2) + (c.1 - now.1).powi(2)).sqrt() / diag;
                 }
                 // A move: not where it is now.
                 if ((r[0] + r[2]) / 2.0 - now.0).abs() < w / 2.0 && ((r[1] + r[3]) / 2.0 - now.1).abs() < h {
@@ -2088,6 +2173,12 @@ mod imp {
             }
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
+                if cmd != crate::ui_state::BarCommand::Clear {
+                    bar.placed();
+                }
+            }
+            if let Some(r) = super::take_uncover() {
+                bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
             }
             if let Some((hold, first)) = super::take_intro() {
                 bar.intro(hold, first);
@@ -2109,6 +2200,7 @@ mod imp {
             if crate::checkout::is_open() {
                 crate::checkout::place(bar.checkout_rect());
             }
+            super::publish(&bar);
             if bar.take_spot_changed() {
                 let _ = std::fs::write(spot_path(), bar.saved_spot());
             }
@@ -2436,6 +2528,12 @@ mod other {
             }
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
+                if cmd != crate::ui_state::BarCommand::Clear {
+                    bar.placed();
+                }
+            }
+            if let Some(r) = super::take_uncover() {
+                bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
             }
             if let Some((hold, first)) = super::take_intro() {
                 bar.intro(hold, first);
@@ -2453,6 +2551,7 @@ mod other {
                 }
                 bar.reduce = win.reduce_motion();
             }
+            super::publish(&bar);
             if bar.take_spot_changed() {
                 let _ = std::fs::write(spot_path(), bar.saved_spot());
             }
@@ -2915,6 +3014,47 @@ mod tests {
 
     /// "Move out of the way": the spot that covers least of the window in front, clear of the
     /// pointer, and somewhere new. With nothing to go by, the old nudge.
+    #[test]
+    fn moves_off_what_matters_unless_the_user_has_it() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Sign in, and if it shows this code, press Approve.", true, Tone::Normal);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let here = |b: &Bar| [b.x.p, b.y.p, b.x.p + b.w.p, b.y.p + b.h.p];
+        let covered = here(&bar);
+        // Something it doesn't cover: it stays.
+        assert!(!bar.uncover([0.0, 900.0, 50.0, 950.0], false));
+        // The pointer on it, or held: it stays.
+        assert!(!bar.uncover(covered, true));
+        assert!(bar.press(covered[0] + 20.0, covered[1] + 10.0));
+        assert!(!bar.uncover(covered, false), "held");
+        bar.release();
+        // Just put there by the user: it stays.
+        bar.placed();
+        assert!(!bar.uncover(covered, false), "just placed");
+        bar.placed_at = Some(bar.t - PLACED_HOLD - 0.5);
+        // Later: it moves, to a spot clear of what it covered.
+        assert!(bar.uncover(covered, false));
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let now = here(&bar);
+        let clear = now[2] <= covered[0] || now[0] >= covered[2] || now[3] <= covered[1] || now[1] >= covered[3];
+        assert!(clear, "still over it: {now:?} vs {covered:?}");
+        // The user puts it back over the same thing: it's left there.
+        let (gx, gy) = (now[0] + 20.0, now[1] + 10.0);
+        assert!(bar.press(gx, gy));
+        bar.drag_to(covered[0] + 20.0, covered[1] + 10.0);
+        bar.release();
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let back = here(&bar);
+        assert!(back[0] < covered[2] && covered[0] < back[2] && back[1] < covered[3] && covered[1] < back[3], "dragged back: {back:?}");
+        // Long after the drop, still left there.
+        bar.uncovered = bar.uncovered.map(|(at, r)| (at - 60.0, r));
+        bar.placed_at = bar.placed_at.map(|p| p - 30.0);
+        assert!(!bar.uncover(covered, false), "put back on purpose");
+        // Something else it covers later still moves it.
+        bar.uncovered = None;
+        assert!(bar.uncover(here(&bar), false));
+    }
+
     #[test]
     fn moves_out_of_the_way_of_the_window_and_pointer() {
         let mut bar = Bar::new(1.0, AREA);
