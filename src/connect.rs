@@ -384,7 +384,22 @@ fn bring_browser_forward(before: Vec<(u32, String)>, title: Option<&'static str>
 
 /// The text on the clipboard, once. Not logged anywhere.
 pub fn clipboard_text() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())
+    let t = arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())?;
+    // Whatever it is, it never reaches the log if it's a key.
+    if looks_like_key(Provider::Anthropic, &t) || looks_like_key(Provider::OpenAI, &t) || looks_like_key(Provider::Gemini, &t) || looks_like_key(Provider::OpenRouter, &t) {
+        crate::logs::hide(&t);
+    }
+    Some(t)
+}
+
+/// The key is saved: it comes off the clipboard, where any program could read it. Only if the
+/// clipboard still holds that key (something copied since is left alone).
+pub fn forget_copied_key(key: &str) {
+    crate::logs::hide(key);
+    let Ok(mut c) = arboard::Clipboard::new() else { return };
+    if c.get_text().is_ok_and(|t| t.trim() == key.trim()) {
+        let _ = c.clear();
+    }
 }
 
 /// Asks the service whether the key works (by listing its models; OpenRouter: its key page).
