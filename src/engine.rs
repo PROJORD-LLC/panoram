@@ -1008,6 +1008,42 @@ impl ChatterCount {
     }
 }
 
+/// Asks a yes-or-no question out loud (`ask` shows and says it) and waits up to a minute for the
+/// answer. Only a clear yes in the person's own voice counts; a no, two unclear answers or no
+/// answer is a no. Turning off by voice turns off.
+fn yes_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, ask: &dyn Fn(&str), running: &Arc<AtomicBool>, question: &str) -> bool {
+    ask(question);
+    let t = Instant::now();
+    let mut unclear = 0;
+    while running.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(60) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        };
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off_in_setup(&heard.text) {
+            crate::chime::play(crate::chime::Sound::Quit);
+            running.store(false, Ordering::Relaxed);
+            return false;
+        }
+        ui.user(heard.text.clone());
+        match crate::screen_guard::answer(&heard.text) {
+            Some(yes) => return yes,
+            None if unclear == 0 => {
+                unclear += 1;
+                crate::orb::unclear();
+                ask("Sorry, was that a yes or a no?");
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
 fn connect_by_voice(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -1070,7 +1106,13 @@ fn connect_by_voice(
     };
     // A model already on this computer (local.rs): a server running, then Ollama or LM Studio
     // installed, then a model file; started if needed, saying so. Before the terms, running only.
-    let find_local = || crate::local::connect_best(&|line: &str| ask(line, Tone::Normal)).map(Connection::Local);
+    // A server Panoram didn't start is used only after a yes (local_trust.rs).
+    let find_local = || {
+        crate::local::connect_best(&|line: &str| ask(line, Tone::Normal), &|q: &str| {
+            yes_by_voice(ui, rx, &|t: &str| ask(t, Tone::Normal), running, q)
+        })
+        .map(Connection::Local)
+    };
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
     let begin_free = || {
@@ -1796,6 +1838,21 @@ fn controller(
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
+    // The model server on this computer, when Panoram didn't start it and the person hasn't said
+    // yes to the program listening there (local_trust.rs): asked once, before anything is sent.
+    if settings.provider == crate::config::Provider::Local && !settings.projord {
+        if let crate::local_trust::Trust::Ask(owner) = crate::local_trust::check(&settings.base_url) {
+            let ask = |text: &str| {
+                ui.notice(text.to_string(), Tone::Normal, &[]);
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            };
+            if yes_by_voice(&ui, &utt_rx, &ask, &running, &crate::local_trust::question(&owner)) {
+                crate::local_trust::allow(&owner);
+            } else if running.load(Ordering::Relaxed) {
+                ask(crate::local_trust::refused_line());
+            }
+        }
+    }
     // Never asked what to call them (set up before this was asked): ask now, once.
     if !crate::profile::name_asked() && crate::agreement::accepted() {
         let say = |text: &str| {
