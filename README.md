@@ -46,7 +46,9 @@ only when they change.
 
 Talk to it the way you'd talk to someone sitting at your desk: "open Spotify", "go to YouTube",
 "scroll down", "click the first result", "type hello", "what does this error say?". "Hey Panoram",
-"please" and "can you" are all optional. Follow-ups work too: "a little more", "again".
+"please" and "can you" are all optional. Follow-ups work for as long as you stay on the same
+topic: "a little more", "and what about tomorrow?", "do the same for the other window". One request
+can mix asking and doing: "open Spotify and tell me what's playing".
 
 Replies show as short captions. To hear them out loud, tick **Speak replies** in settings (the
 gear) or say "turn on voice replies"; say "be quiet" to switch them off again. The chat button next
