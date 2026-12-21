@@ -1127,7 +1127,13 @@ fn execute_batch(
             },
         };
         match out {
-            Ok(o) => outs.push(o),
+            Ok(o) => {
+                if !o.is_error {
+                    // A name it acted on that was heard a little differently (heard_fixes.rs).
+                    crate::heard_fixes::noticed_in_action(asked, &crate::actor::current().unwrap_or_default(), &call.input);
+                }
+                outs.push(o)
+            }
             // Held for the user's yes and not done (screen_guard.rs): the rest of the turn
             // doesn't run either, and the AI is told why. Not a failure of the AI's.
             Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => {
