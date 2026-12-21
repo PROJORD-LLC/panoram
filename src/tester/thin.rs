@@ -312,6 +312,7 @@ pub fn finish(dir: &Path) -> Result<()> {
         ("video.thin.h264", "video.h264"),
         ("detail.thin.h264", "detail.h264"),
         ("frames.thin.jsonl", "frames.jsonl"),
+        ("keyframes.thin.bin", "keyframes.bin"),
         ("meta.thin.json", "meta.json"),
     ] {
         if dir.join(from).exists() {

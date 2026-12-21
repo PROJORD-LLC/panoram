@@ -4,7 +4,9 @@
 //! While a tester has Panoram open, the window in front is recorded the same way as the training
 //! recorder does it (frames and the keys, mouse and wheel that go with them), only smaller:
 //! 256x144, about 60 MB an hour while something is happening. Each program gets its own clips of
-//! up to ten minutes.
+//! up to ten minutes. At each click, and where scrolling or typing starts and typing ends, a
+//! full-size picture of the window goes with it (keyframes.rs), so the trainer can read what was
+//! clicked.
 //!
 //! Never recorded: password fields (keys and picture), password managers, private and incognito
 //! windows, Windows sign-in and security prompts, Panoram itself, programs the tester blocks, and
@@ -33,6 +35,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::lock;
 
+// Used by the recorder, which runs on Windows only for now.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod keyframes;
 mod thin;
 
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
@@ -159,7 +164,7 @@ fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
 }
 
 /// The files sent for a clip, in the order they're sent (meta.json last).
-const FILES: [&str; 4] = ["video.h264", "detail.h264", "frames.jsonl", "meta.json"];
+const FILES: [&str; 5] = ["video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", "meta.json"];
 
 /// Turns a finished clip into what's sent: thinned (unless Panoram is closing), every file sealed
 /// as `to` says (Projord's key), meta.json last, then its picture and description kept here.
@@ -202,6 +207,13 @@ fn prepare(dir: &std::path::Path, meta: serde_json::Value, key: Option<&[u8; 32]
             meta
         }
     };
+    // The full-size keyframes aren't thinned: sealed as they are.
+    let from = dir.join(keyframes::FILE);
+    if from.exists() {
+        let mut out = lock::FileOut::create(&dir.join(keyframes::FILE.replace('.', ".thin.")), to)?;
+        std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
+        out.finish()?;
+    }
     lock::write_file(&dir.join("meta.thin.json"), to, serde_json::to_string_pretty(&meta)?.as_bytes())?;
     if key.is_none() {
         // From before locking: the open originals are overwritten, not just replaced.
@@ -745,8 +757,9 @@ fn ascii_slug(s: &str) -> String {
 fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16, String)> {
     let dir = folder().join(&p.id);
     for file in FILES {
-        // Clips recorded before detail squares have none.
-        if file == "detail.h264" && !dir.join(file).exists() {
+        // Clips recorded before detail squares have none, and a clip without clicks or typing has
+        // no keyframes.
+        if (file == "detail.h264" || file == keyframes::FILE) && !dir.join(file).exists() {
             continue;
         }
         let url = format!("{SERVICE}/v1/upload/{}/{file}", p.id);
@@ -757,7 +770,14 @@ fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16,
             .header("Authorization", format!("Bearer {token}"))
             .send(&data[..])
             .map_err(|e| (0, format!("{e}")))?;
-        let body = answer(res)?;
+        let body = match answer(res) {
+            // A service from before keyframes doesn't take the file: the clip goes without it.
+            Err((400, m)) if file == keyframes::FILE => {
+                crate::logs::append("train", &format!("keyframes of {} not taken: {m}", p.id));
+                continue;
+            }
+            r => r?,
+        };
         if file == "meta.json" && body["kept"] == false {
             return Ok(Some(body["reason"].as_str().unwrap_or("not useful").to_string()));
         }
@@ -826,6 +846,7 @@ fn upload_loop() {
                         None => {
                             let _ = std::fs::remove_file(dir.join("video.h264"));
                             let _ = std::fs::remove_file(dir.join("detail.h264"));
+                            let _ = std::fs::remove_file(dir.join(keyframes::FILE));
                             let _ = std::fs::remove_file(dir.join("frames.jsonl"));
                             let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
                             let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
@@ -945,6 +966,9 @@ mod imp {
         autoplay_frames: u64,
         takeover_frames: u64,
         goals: Vec<String>,
+        /// Full-size pictures at clicks and typing (keyframes.rs).
+        keyframes: keyframes::Writer,
+        policy: keyframes::Policy,
     }
 
     /// Where a clip's time goes, per frame: checking the window, grabbing it and encoding it.
@@ -1133,6 +1157,7 @@ mod imp {
         // Who did each step, and the requests made meanwhile (crate::actor).
         let actors = o.clip.actor_meta(o.started.timestamp_millis(), chrono::Local::now().timestamp_millis());
         let key = o.clip.local_key();
+        let keys = o.keyframes.finish();
         if o.clip.finish().is_err() || seconds < CLIP_MIN_S {
             let _ = std::fs::remove_dir_all(&dir);
             return;
@@ -1167,6 +1192,10 @@ mod imp {
         let mut meta = meta;
         if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
             m.extend(a.clone());
+        }
+        if let Some(k) = keys.meta() {
+            meta["keyframes"] = k;
+            meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
         }
         if o.autoplay_frames + o.takeover_frames > 0 {
             meta["autoplay"] = serde_json::json!({
@@ -1366,6 +1395,9 @@ mod imp {
         let mut last = Instant::now();
         let mut last_input = Instant::now();
         let mut last_kept: Vec<u8> = vec![];
+        // The last full-size picture that passed the checks, and when (ms on the clip's clock):
+        // a keyframe shows it, the screen just before the event.
+        let mut shown: Option<(std::sync::Arc<image::RgbaImage>, u64)> = None;
 
         loop {
             if SHUTDOWN.load(Ordering::Relaxed) {
@@ -1447,8 +1479,10 @@ mod imp {
             let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
+                    shown = None;
                     if let Some(o) = open.as_mut() {
                         o.clip.gap();
+                        o.policy.gap();
                         o.excluded_s += step.as_secs_f64();
                     }
                     set_live(None, Some(why));
@@ -1457,6 +1491,7 @@ mod imp {
             };            // A different window or program (a browser tab), or a long clip: start a new one.
             if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
                 close(open.take());
+                shown = None;
             }
             let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
             let Some(rect) = client_rect(fg) else { continue };
@@ -1481,11 +1516,15 @@ mod imp {
                 if let Some(o) = open.as_mut() {
                     o.clip.gap();
                     o.idle_skipped += 1;
+                    // Left out of the video only for being still: the picture passed the checks.
+                    shown = grab.full_shared().map(|f| (f, o.clip.now_ms()));
                 }
                 set_live(None, Some("idle".into()));
                 continue;
             }
             if open.is_none() {
+                // A picture from before this clip never shows in its keyframes.
+                shown = None;
                 let started = chrono::Local::now();
                 let id = format!("{}-{}", started.format("%Y%m%d-%H%M%S"), ascii_slug(&s.program));
                 // The bitrate grows with the frame rate (it's sent at about 20 a second), so
@@ -1497,6 +1536,8 @@ mod imp {
                 let made = lock::new_key().and_then(|k| Clip::create_to(&dir, WIDTH, HEIGHT, video_bps, hz as f64, lock::To::Local(k)));
                 match made.and_then(|c| c.with_detail(&dir, DETAIL_SIZE, detail_bps)) {
                     Ok(clip) => {
+                        // Locked with the clip's key, like its other files.
+                        let keyframes = keyframes::Writer::new(&dir, clip.local_key());
                         open = Some(Open {
                             id,
                             clip,
@@ -1516,6 +1557,8 @@ mod imp {
                             autoplay_frames: 0,
                             takeover_frames: 0,
                             goals: Vec::new(),
+                            keyframes,
+                            policy: keyframes::Policy::default(),
                         });
                     }
                     Err(e) => {
@@ -1543,12 +1586,47 @@ mod imp {
             if let Some(g) = goal.filter(|g| !o.goals.contains(g)) {
                 o.goals.push(g);
             }
+            let clicked = inputs.clicked();
+            let keyframe = o.policy.decide(o.clip.now_ms(), !clicked.is_empty(), inputs.key_presses(), inputs.wheel() != 0);
             if let Err(e) = o.clip.add_with(&rgb, Some((&square, square_at)), &inputs, pointer) {
                 crate::logs::append("train", &format!("recording failed: {e:#}"));
-                let _ = std::fs::remove_dir_all(folder().join(&o.id));
+                let id = o.id.clone();
                 open = None;
+                let _ = std::fs::remove_dir_all(folder().join(id));
                 continue;
             }
+            let line_t = o.clip.last_line_t;
+            let now_full = grab.full_shared();
+            if let Some(kind) = keyframe {
+                // Training can't use steps by models whose makers don't allow it: no keyframe.
+                let who = inputs.step_actors(crate::actor::current());
+                let picture = if kind.after() { None } else { shown.clone() };
+                let picture = picture.or_else(|| now_full.clone().map(|f| (f, line_t)));
+                if let Some((img, shown_t)) = picture.filter(|_| !who.iter().any(|a| crate::actor::restricted(a))) {
+                    let mut entry = serde_json::json!({
+                        "t": line_t,
+                        "shown_t": shown_t,
+                        "picture": if shown_t < line_t { "before" } else { "after" },
+                        "kind": kind.name(),
+                        "cursor": pointer,
+                        "at": pointer.map(|p| [(p[0] * img.width() as f64).round(), (p[1] * img.height() as f64).round()]),
+                    });
+                    if kind == keyframes::Kind::Click {
+                        entry["buttons"] = serde_json::json!(clicked);
+                    }
+                    if let [one] = who.as_slice() {
+                        entry["actor"] = serde_json::json!(one);
+                    } else {
+                        entry["actor"] = serde_json::json!("mixed");
+                        entry["actors"] = serde_json::json!(who);
+                    }
+                    if let Some(t) = crate::actor::running_task() {
+                        entry["task"] = serde_json::json!(t);
+                    }
+                    o.keyframes.add(img, entry);
+                }
+            }
+            shown = now_full.map(|f| (f, line_t));
             o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
             o.timing.report(&o.program);
             // Pano's own presses (its learned model's, or an AI's) aren't someone using the program.
@@ -1680,9 +1758,11 @@ mod tests {
         lock::write_file(&dir.join("video.h264"), &local, &video).unwrap();
         lock::write_file(&dir.join("detail.h264"), &local, &video).unwrap();
         lock::write_file(&dir.join("frames.jsonl"), &local, lines.as_bytes()).unwrap();
+        lock::write_file(&dir.join(keyframes::FILE), &local, b"SECRET-KEYFRAME").unwrap();
         nothing_readable_before(&dir);
         prepare(&dir, meta(), Some(&key), &to, &AtomicBool::new(false)).unwrap();
-        nothing_readable(&dir, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META"]);
+        nothing_readable(&dir, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
+        assert!(dir.join(keyframes::FILE).exists(), "the keyframes are sent too");
         let listing: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("list.json")).unwrap()).unwrap();
         assert_eq!(listing["program"], "Notes");
         assert!(listing.get("secret_field").is_none());
@@ -1691,9 +1771,10 @@ mod tests {
         let old = temp("old");
         std::fs::write(old.join("video.h264"), &video).unwrap();
         std::fs::write(old.join("frames.jsonl"), lines).unwrap();
+        std::fs::write(old.join(keyframes::FILE), "SECRET-KEYFRAME").unwrap();
         std::fs::write(old.join("meta.json"), meta().to_string()).unwrap();
         prepare(&old, meta(), None, &to, &AtomicBool::new(true)).unwrap();
-        nothing_readable(&old, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META"]);
+        nothing_readable(&old, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
         assert!(!old.join("detail.h264").exists());
 
         // The wrong key: nothing is sealed, and the caller deletes the clip.
