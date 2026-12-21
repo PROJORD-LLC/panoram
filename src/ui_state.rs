@@ -375,7 +375,7 @@ impl Captions {
     /// The latest caption's id and text (the main window shows it on macOS and Linux).
     #[cfg_attr(windows, allow(dead_code))]
     pub fn get(&self) -> (u64, String) {
-        self.latest.lock().map(|l| (l.id, l.text.clone())).unwrap_or_default()
+        self.latest.lock().map(|l| (l.id, crate::overlay::plain(&l.text))).unwrap_or_default()
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
