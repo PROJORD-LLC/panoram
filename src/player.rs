@@ -212,7 +212,15 @@ impl Orders {
                     bail!("play: {label} uses `{n}`, which isn't in objects");
                 }
             }
-            let keys = |field: &str| -> Result<Vec<Key>> { parse_combo(r[field].as_str().unwrap_or("")) };
+            let keys = |field: &str| -> Result<Vec<Key>> {
+                let combo = parse_combo(r[field].as_str().unwrap_or(""))?;
+                // Keys that close, quit or minimize act on the window, not the game: the player
+                // presses too fast to ask, so it never presses them (screen_guard.rs asks).
+                if let Some(w) = crate::screen_guard::window_shortcut(&combo, cfg!(target_os = "macos")) {
+                    bail!("play: {label} would {}; the player only presses game keys", w.doing());
+                }
+                Ok(combo)
+            };
             let act = if r["hold"].is_string() {
                 Act::Hold(keys("hold")?)
             } else if r["press"].is_string() {

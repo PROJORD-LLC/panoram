@@ -73,6 +73,8 @@ fn mcp_tool(name: &str) -> Option<String> {
         // Added for connectors (part O): spending and ending things in a service.
         ("cancel", "cancel something"), ("charge", "charge someone"), ("subscribe", "start a subscription"),
         ("checkout", "check out"), ("order", "place an order"), ("withdraw", "move money"), ("payout", "move money"),
+        // Closing a tab or window can lose unsaved work (owner, 2026-12-21).
+        ("close", "close something"), ("quit", "quit something"),
     ];
     RISKY.iter().find(|(w, _)| tool.contains(w)).map(|(_, why)| why.to_string())
 }
@@ -219,6 +221,8 @@ mod tests {
         assert!(needs_yes("mcp__github__delete_repository", &json!({})).is_some());
         assert!(needs_yes("mcp__slack__send_message", &json!({})).is_some());
         assert_eq!(needs_yes("mcp__github__list_issues", &json!({})), None);
+        assert!(needs_yes("mcp__browser__close_tab", &json!({})).is_some());
+        assert!(needs_yes("mcp__playwright__browser_close", &json!({})).is_some());
         assert!(needs_yes("SomeNewTool", &json!({})).is_some());
     }
 }
