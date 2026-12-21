@@ -505,11 +505,15 @@ fn tools_of(s: &Saved) -> Result<Vec<mcp::Tool>> {
 /// What the AI is told about connectors with each request: what's connected, and, for a service
 /// the request names, its tools (saving a step).
 pub fn request_note(request: &str) -> String {
-    let on = connected();
+    request_note_with(request, &connected())
+}
+
+/// [`request_note`] with `on` as the connected services (none for `--dump-request`).
+pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
     let mut s = String::from("<connectors>\nConnected: Projord (built in: Projord's plans, the user's usage and credit packs; tools: ");
     s.push_str(&builtin::tools().iter().map(|t| t.name.clone()).collect::<Vec<_>>().join(", "));
     s.push(')');
-    for c in &on {
+    for c in on {
         let about = known(&c.id).map(|k| k.about).unwrap_or("not checked by Projord");
         s.push_str(&format!("; {} ({about})", c.name));
     }
@@ -519,7 +523,7 @@ pub fn request_note(request: &str) -> String {
     }
     s.push_str(".\n");
     let lower = format!(" {} ", norm(request));
-    for c in &on {
+    for c in on {
         if lower.contains(&format!(" {} ", c.name.to_lowercase())) || known(&c.id).is_some_and(|k| k.heard.iter().any(|h| lower.contains(&format!(" {h} ")))) {
             if let Ok(t) = tools_of(c) {
                 s.push_str(&format!("{}'s tools:\n{}", c.name, describe(&t)));

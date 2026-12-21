@@ -509,7 +509,7 @@ impl Session for OpenAi {
         let mut input = vec![];
         let mut images = vec![];
         for (c, o) in calls.iter().zip(outs) {
-            let mut text = if o.text.is_empty() { "OK".to_string() } else { o.text.clone() };
+            let mut text = if o.text.is_empty() { TOOL_OK.to_string() } else { o.text.clone() };
             if o.is_error {
                 text = format!("ERROR: {text}");
             }
@@ -627,12 +627,87 @@ fn prune_images(messages: &mut [Value]) {
         let Some(parts) = m["content"].as_array_mut() else { continue };
         for p in parts.iter_mut() {
             if to_drop > 0 && is_image(p) {
-                *p = json!({ "type": "text", "text": "(an older screenshot, removed to save space)" });
+                *p = json!({ "type": "text", "text": OLDER_SCREENSHOT });
                 to_drop -= 1;
             }
         }
     }
 }
+
+/// What a pruned screenshot becomes, and the words around a tool's images (Chat Completions).
+pub(crate) const OLDER_SCREENSHOT: &str = "(an older screenshot, removed to save space)";
+pub(crate) const TOOL_OK: &str = "OK";
+pub(crate) const IMAGES_ATTACHED: &str = " (images attached in the next message)";
+
+pub(crate) fn images_for_call(id: &str) -> String {
+    format!("Images for call {id}:")
+}
+
+/// The tools as a Chat Completions request lists them (OpenRouter, local servers, Projord's model).
+pub(crate) fn openai_tools() -> Vec<Value> {
+    std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
+        .chain(extra_tools())
+        .map(|(n, d, s)| json!({ "type": "function", "function": { "name": n, "description": d, "parameters": s } }))
+        .collect()
+}
+
+/// The request Panoram sends a Chat Completions model, as templates (`Panoram --dump-request`):
+/// Projord's AI is trained on exactly this (training/projord_ai/prompt.py), so the served model
+/// sees what it learned. Placeholders in braces are filled per step.
+pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
+    use crate::agent;
+    json!({
+        "panoram": env!("CARGO_PKG_VERSION"),
+        "os": format!("{os:?}").to_lowercase(),
+        "width": w,
+        "height": h,
+        "system": agent::system_prompt_for(w, h, os),
+        "tools": openai_tools(),
+        "max_tokens": MAX_TOKENS,
+        "trigger": agent::TRIGGER_AUDIO,
+        "transcript": agent::voice_transcript(&["{said}".to_string()]),
+        "previous_task": agent::previous_task_note("{previous_request}", "{previous_reply}"),
+        "open_windows": agent::open_windows_note("{open_windows}"),
+        "request": agent::request_line("{request}"),
+        "tool_ok": TOOL_OK,
+        "images_attached": IMAGES_ATTACHED,
+        "images_for_call": images_for_call("{id}"),
+        "older_screenshot": OLDER_SCREENSHOT,
+        "keep_images": KEEP_IMAGES,
+        "prune_above": PRUNE_ABOVE,
+        "grid": 1000,
+        // What a look returns after an action (agent.rs View::look): the whole screen, or only
+        // the areas that changed (screen.rs changed_areas), with these notes.
+        "look": {
+            "nothing_changed": agent::NOTHING_CHANGED,
+            "changed": agent::changed_note("{areas}"),
+            "area": AREA_TEMPLATE,
+            "area_join": "; ",
+            "focused": agent::FOCUSED,
+            "screen_changed": agent::SCREEN_CHANGED,
+            "no_change": agent::NO_CHANGE,
+            "full_every": agent::FULL_EVERY,
+            "tile": crate::screen::TILE,
+            "pix_delta": crate::screen::PIX_DELTA,
+            "tile_min": crate::screen::TILE_MIN,
+            "max_changed": crate::screen::MAX_CHANGED,
+            "max_areas": crate::screen::MAX_AREAS,
+        },
+        // The screenshot's size: the screen scaled to fit these (screen.rs scale_for).
+        "max_edge": crate::screen::MAX_EDGE,
+        "max_pixels": crate::screen::MAX_PIXELS,
+        // Topic notes, added when the request or the app in front names their topic
+        // (knowledge.rs notes_for), and the connectors line with nothing connected.
+        "knowledge": crate::knowledge::dump(),
+        "connectors": crate::connectors::request_note_with("", &[]),
+    })
+}
+
+/// `agent::area_item` with placeholders (a test keeps them the same).
+const AREA_TEMPLATE: &str = "image {n}: [{x0}, {y0}, {x1}, {y1}]";
+
+/// Output tokens a Chat Completions request allows.
+const MAX_TOKENS: u32 = 4096;
 
 fn image_part(b64: &str) -> Value {
     json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{b64}", mime_of(b64)) } })
@@ -664,12 +739,9 @@ impl Compat {
             // Enough for a step's tool calls and a short reply. OpenRouter checks that the account
             // could pay for this many tokens before it starts, so a larger number would refuse
             // accounts with little credit left.
-            "max_tokens": 4096,
+            "max_tokens": MAX_TOKENS,
             "messages": self.messages,
-            "tools": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
-                .chain(extra_tools())
-                .map(|(n, d, s)| json!({ "type": "function", "function": { "name": n, "description": d, "parameters": s } }))
-                .collect::<Vec<_>>(),
+            "tools": openai_tools(),
         });
         llm::local_extras(&self.s, &mut body);
         if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
@@ -761,8 +833,8 @@ impl Session for Compat {
                 text = format!("ERROR: {text}");
             }
             if !o.images.is_empty() {
-                text.push_str(" (images attached in the next message)");
-                images.push(json!({ "type": "text", "text": format!("Images for call {}:", c.id) }));
+                text.push_str(IMAGES_ATTACHED);
+                images.push(json!({ "type": "text", "text": images_for_call(&c.id) }));
                 images.extend(o.images.iter().map(|img| image_part(img)));
             }
             self.messages.push(json!({ "role": "tool", "tool_call_id": c.id, "content": text }));
@@ -918,6 +990,23 @@ mod tests {
         // Once its own answer is back, the chain points at that one.
         o.previous = Some("resp_winner".into());
         assert_eq!(o.body(json!([]))["previous_response_id"], "resp_winner");
+    }
+
+    /// `--dump-request` (what Projord's AI is trained on) fills to exactly what a run sends.
+    #[test]
+    fn request_template_fills_to_what_panoram_sends() {
+        use crate::agent;
+        let t = request_template(agent::Os::Linux, 1366, 768);
+        assert_eq!(t["system"], agent::system_prompt_for(1366, 768, agent::Os::Linux));
+        assert_eq!(t["tools"].as_array().unwrap().len(), openai_tools().len());
+        let fill = |k: &str, from: &str, to: &str| t[k].as_str().unwrap().replace(from, to);
+        assert_eq!(fill("request", "{request}", "open notes"), agent::request_line("open notes"));
+        assert_eq!(fill("open_windows", "{open_windows}", "1 | a | b"), agent::open_windows_note("1 | a | b"));
+        assert_eq!(fill("transcript", "{said}", "open notes"), agent::voice_transcript(&["open notes".to_string()]));
+        assert_eq!(fill("images_for_call", "{id}", "call_7"), images_for_call("call_7"));
+        let area = t["look"]["area"].as_str().unwrap().replace("{n}", "2").replace("{x0}", "0").replace("{y0}", "24").replace("{x1}", "48").replace("{y1}", "72");
+        assert_eq!(area, agent::area_item(2, [0, 24, 48, 72]));
+        assert_eq!(t["look"]["changed"].as_str().unwrap().replace("{areas}", &area), agent::changed_note(&area));
     }
 
     #[test]
