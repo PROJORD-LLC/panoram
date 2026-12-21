@@ -488,6 +488,7 @@ pub fn me() -> Result<Option<User>> {
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
     match read(res) {
         Ok((_, body)) => {
+            crate::voiceprint::note_place(&body);
             match body.get("agreement_needed").filter(|a| a.is_object()) {
                 Some(a) => note_agreement(a),
                 None => set_agreement(None),

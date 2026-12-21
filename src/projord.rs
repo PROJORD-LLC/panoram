@@ -686,6 +686,7 @@ fn parse_usage(v: &Value) -> Option<Usage> {
 /// Asks Projord what's left (and keeps it for the ring).
 pub fn fetch_usage() -> Result<Usage> {
     let v = get("/api/usage", true)?;
+    crate::voiceprint::note_place(&v);
     let u = parse_usage(&v).ok_or_else(|| anyhow!("Projord sent a usage answer Panoram doesn't understand"))?;
     set_left(u.left, u.resets_at);
     if u.left > 0.0 || u.pack_credits > 0 {

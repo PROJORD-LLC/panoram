@@ -67,6 +67,7 @@ const VOICE: &[(&str, &str)] = &[
     ("On Projord's AI, ask \u{201c}how much usage do I have left?\u{201d} for what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Say \u{201c}sign in to Projord\u{201d} to sign in to a Projord account: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Ask \u{201c}what plans are there?\u{201d} or \u{201c}how much is Pro?\u{201d} about Projord's plans, and say \u{201c}show me the plans\u{201d} to open the plans page.", "what plans are there"),
+    ("Ask Pano to only answer your voice and, where the law allows it, it makes a voice print from four sentences you read, kept on this computer and never sent anywhere; other voices are then ignored unless they say Pano's name. Ask it to forget your voice to delete the print at once.", "only answer my voice"),
     ("When Pano asks before placing an order, sending or deleting something, say \u{201c}yes\u{201d} to let it go ahead, or \u{201c}no\u{201d} to cancel. Saying nothing for a minute cancels too.", "yes"),
 ];
 
@@ -481,6 +482,7 @@ mod tests {
                 || crate::projord::ask(p).is_some()
                 || crate::connect::wants_projord_sign_in(p)
                 || crate::screen_guard::answer(p).is_some()
+                || crate::voiceprint::ask(p).is_some()
         };
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
@@ -499,6 +501,7 @@ mod tests {
         assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
         assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
         assert_eq!(crate::screen_guard::answer("no"), Some(false));
+        assert_eq!(crate::voiceprint::ask("forget my voice"), Some(crate::voiceprint::Ask::Off));
     }
 
     #[test]

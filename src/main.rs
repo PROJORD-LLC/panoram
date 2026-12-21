@@ -77,6 +77,7 @@ mod pronounce;
 mod profile;
 mod projord;
 mod voice_check;
+mod voiceprint;
 
 use config::{Config, Provider};
 use eframe::egui;
