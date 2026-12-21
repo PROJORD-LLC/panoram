@@ -235,20 +235,13 @@ impl Config {
 
     pub fn run_settings(&self) -> RunSettings {
         if self.uses_projord() {
-            // Projord's AI picks the model for each request by level (projord.rs `chain`); these
-            // are what the settings show. The model on this computer for simple requests is
-            // added when the engine starts, if one is installed (`simple_local`).
-            use crate::projord::{route, Level};
-            return RunSettings {
-                provider: crate::projord::PROVIDER,
-                api_key: String::new(),
-                base_url: String::new(),
-                agent_model: route(Level::Hard).model.to_string(),
-                fast_model: Some(route(Level::Everyday).model.to_string()),
-                router_model: route(Level::Simple).model.to_string(),
-                projord: true,
-                simple_local: None,
-            };
+            // Projord's AI picks the model for each request by level (projord.rs `chain`). These
+            // name one model at one company, the everyday level's first, so anything that uses
+            // them directly sends a request the relay understands. The model on this computer
+            // for simple requests is added when the engine starts, if one is installed
+            // (`simple_local`).
+            use crate::projord::{route, settings_for, Level};
+            return settings_for(route(Level::Everyday));
         }
         let p = self.provider;
         let pick = |m: &HashMap<Provider, String>, d: &str| {

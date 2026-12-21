@@ -1566,7 +1566,7 @@ impl eframe::App for App {
                         }
 
                         // Back to the first screen, while nothing is connected yet.
-                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() && start::offered() {
+                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() {
                             ui.vertical_centered(|ui| {
                                 if link(ui, egui::RichText::new("Other ways to start").small()).clicked() {
                                     self.cfg.chose_start = false;

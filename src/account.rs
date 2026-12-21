@@ -1,7 +1,8 @@
 //! Signing in with a Projord account: one email and password for every Projord product, through
 //! Projord's sign-in service at accounts.projord.com (design: projord-accounts repo,
-//! docs/DESIGN.md). Panoram uses its own form and calls the service's API; nobody is sent to a
-//! web page to sign in.
+//! docs/DESIGN.md). Two ways: by voice, "sign in to Projord" opens the sign-in page in the browser
+//! and the account comes back to Panoram ([`device_start`]); or the window's own form, which calls
+//! the service's API.
 //!
 //! The refresh token is kept in the system's credential store (Windows Credential Manager, the
 //! macOS Keychain, the Secret Service on Linux), never in config.json. The access token lasts 15
@@ -214,6 +215,89 @@ pub fn verify(account_id: &str, code: &str) -> Result<User> {
     keep(&body, &mut access)
 }
 
+// --- Signing in in the browser (by voice) ---------------------------------------------------------
+//
+// "Sign in to Projord" opens accounts.projord.com in the browser, where the person signs in (or
+// makes an account) and approves Panoram, checking the page shows the same short code Pano says.
+// Panoram meanwhile asks the service, every few seconds, with a long device code that never leaves
+// this computer, until the account comes back (the device sign-in of RFC 8628). Nothing comes back
+// through a panoram:// link (they carry nothing, link.rs), and the page's address holds only the
+// short code, which can't sign anyone in on its own.
+
+/// A browser sign-in in progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceSignIn {
+    /// Kept on this computer; sent only to accounts.projord.com to collect the sign-in.
+    device_code: String,
+    /// The short code the page shows, such as "WDJB-MJHT".
+    pub user_code: String,
+    /// The page to open: always on accounts.projord.com.
+    pub verify_url: String,
+    /// How long to wait between asks.
+    pub interval: Duration,
+    /// How long the code lasts.
+    pub expires_in: Duration,
+}
+
+/// Where a browser sign-in is.
+#[derive(Debug, PartialEq)]
+pub enum DevicePoll {
+    /// Not approved yet.
+    Pending,
+    /// Asked too often: wait longer between asks.
+    SlowDown,
+    Done(User),
+    /// The code ran out before it was approved.
+    Expired,
+    /// Turned down on the page.
+    Denied,
+}
+
+fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
+    let verify_url = v["verify_url"].as_str()?.to_string();
+    // Only ever opens Projord's own sign-in page.
+    if !verify_url.starts_with(&format!("{ACCOUNTS_URL}/")) {
+        return None;
+    }
+    Some(DeviceSignIn {
+        device_code: v["device_code"].as_str().filter(|c| c.len() >= 20)?.to_string(),
+        user_code: v["user_code"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        verify_url,
+        interval: Duration::from_secs(v["interval"].as_u64().unwrap_or(5).clamp(2, 30)),
+        expires_in: Duration::from_secs(v["expires_in"].as_u64().unwrap_or(600).clamp(60, 1800)),
+    })
+}
+
+/// Starts a browser sign-in: `POST /api/device/start`.
+pub fn device_start() -> Result<DeviceSignIn> {
+    let (_, body) = post("/api/device/start", serde_json::json!({}))?;
+    parse_device_start(&body).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))
+}
+
+/// Asks whether the browser sign-in was approved: `POST /api/device/token`. When it was, the
+/// sign-in is kept as `sign_in` keeps one.
+pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
+    match post("/api/device/token", serde_json::json!({ "device_code": d.device_code })) {
+        Ok((_, body)) => Ok(DevicePoll::Done(keep(&body, &mut lock())?)),
+        Err(e) => match e.downcast_ref::<ApiError>().map(|a| a.code.as_str()) {
+            Some("authorization_pending") => Ok(DevicePoll::Pending),
+            Some("slow_down") => Ok(DevicePoll::SlowDown),
+            Some("expired_token") => Ok(DevicePoll::Expired),
+            Some("access_denied") => Ok(DevicePoll::Denied),
+            _ => Err(e),
+        },
+    }
+}
+
+/// The short code as Pano says it: "W D J B, M J H T".
+pub fn spoken_code(code: &str) -> String {
+    code.split(['-', ' '])
+        .filter(|p| !p.is_empty())
+        .map(|p| p.chars().map(String::from).collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A current access token for Projord's services, refreshing it when it's about to run out.
 /// Ok(None) when nobody is signed in, or the session ended (signed out elsewhere, password
 /// changed, or 60 days unused); the sign-in on this computer is then forgotten.
@@ -416,5 +500,27 @@ mod tests {
         let api = err.downcast_ref::<ApiError>().unwrap();
         assert_eq!((api.status, api.code.as_str()), (400, "invalid_credentials"));
         assert_eq!(err.to_string(), "That email and password don't match.");
+    }
+
+    #[test]
+    fn starts_a_browser_sign_in_only_on_projord() {
+        let ok = serde_json::json!({
+            "device_code": "d3v1c3-c0de-that-stays-here-0123456789",
+            "user_code": "WDJB-MJHT",
+            "verify_url": "https://accounts.projord.com/device?code=WDJB-MJHT",
+            "interval": 5,
+            "expires_in": 600
+        });
+        let d = parse_device_start(&ok).unwrap();
+        assert_eq!((d.user_code.as_str(), d.interval, d.expires_in), ("WDJB-MJHT", Duration::from_secs(5), Duration::from_secs(600)));
+        for url in ["https://accounts.projord.com.evil.example/device", "http://accounts.projord.com/device", "panoram://signed-in"] {
+            let mut bad = ok.clone();
+            bad["verify_url"] = url.into();
+            assert!(parse_device_start(&bad).is_none(), "{url}");
+        }
+        let mut short = ok.clone();
+        short["device_code"] = "short".into();
+        assert!(parse_device_start(&short).is_none());
+        assert_eq!(spoken_code("WDJB-MJHT"), "W D J B, M J H T");
     }
 }

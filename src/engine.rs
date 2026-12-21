@@ -673,7 +673,14 @@ fn connect_by_voice(
     let _hear = crate::whisper::hint(connect::HEAR);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
     let finish = |c: Connection| {
-        ui.log(format!("Connected by voice: {}", match &c { Connection::Key(p, _) => p.label(), Connection::Local(_) => "this computer" }));
+        ui.log(format!(
+            "Connected by voice: {}",
+            match &c {
+                Connection::Key(p, _) => p.label(),
+                Connection::Local(_) => "this computer",
+                Connection::Projord => "Projord's AI",
+            }
+        ));
         let line = connect::connected_line(&c);
         connect::deliver(c);
         ui.success(line.clone());
@@ -716,8 +723,36 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
+        // Signing in to Projord, and "the first one" etc. in the order listed, before the small
+        // model on this computer, which doesn't know signing in yet.
+        let first = matches!(wait, Wait::Choice)
+            .then(|| connect::ordinal(&heard.text))
+            .flatten()
+            .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
+        if first == Some("sign_in") {
+            if crate::account::is_signed_in() {
+                finish(Connection::Projord);
+                return true;
+            }
+            match sign_in_by_voice(ui, rx, say, running) {
+                SignedIn::Yes => {
+                    finish(Connection::Projord);
+                    return true;
+                }
+                SignedIn::Off => return false,
+                SignedIn::No => {
+                    wait = Wait::Choice;
+                    continue;
+                }
+                SignedIn::Cancelled => {
+                    ask(connect::NEXT_CHOICE, Tone::Normal);
+                    wait = Wait::Choice;
+                    continue;
+                }
+            }
+        }
         // What was meant: the set phrases, with the small model on this computer behind them.
-        let meant = connect::meant(&heard.text);
+        let meant = first.or_else(|| connect::meant(&heard.text));
         if from_settings.is_some() && meant == Some("cancel") {
             ui.message(connect::CANCELLED);
             say(connect::CANCELLED);
@@ -726,7 +761,7 @@ fn connect_by_voice(
         // After answering a question, what's needed next.
         let next = |wait: &Wait| -> String {
             match wait {
-                Wait::Choice => "Which would you like: a free model on this computer, or your own key?".to_string(),
+                Wait::Choice => connect::NEXT_CHOICE.to_string(),
                 Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
                 Wait::LocalProgram => "When a model is loaded, say \u{201c}done\u{201d}.".to_string(),
             }
@@ -800,6 +835,107 @@ fn connect_by_voice(
         }
     }
     false
+}
+
+enum SignedIn {
+    Yes,
+    /// Not signed in: turned down, timed out or Projord out of reach (already said).
+    No,
+    /// "Never mind" (already said).
+    Cancelled,
+    /// Panoram was turned off (by voice or Esc).
+    Off,
+}
+
+/// Signing in to Projord by voice: opens Projord's sign-in page in the browser, says the code the
+/// page shows, and waits for the account to come back (account.rs `device_start`), listening the
+/// whole time. Esc and "turn off" stop it as everywhere; "never mind" goes back.
+fn sign_in_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+) -> SignedIn {
+    use crate::account::{self, DevicePoll};
+    use crate::connect;
+    let tell = |(shown, said): (String, String), tone: Tone| {
+        ui.notice(shown, tone, &[]);
+        say(&said);
+    };
+    let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
+    let started = {
+        let _busy = ui.busy();
+        ui.status("Opening Projord's sign-in page");
+        account::device_start()
+    };
+    let d = match started {
+        Ok(d) => d,
+        Err(e) => {
+            ui.log(format!("Couldn't start signing in: {e:#}"));
+            warn(connect::SIGN_IN_FAILED);
+            return SignedIn::No;
+        }
+    };
+    connect::open_page(&d.verify_url);
+    tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    let until = Instant::now() + d.expires_in;
+    let mut gap = d.interval;
+    let mut next = Instant::now() + gap;
+    let mut failures = 0u32;
+    while running.load(Ordering::Relaxed) {
+        if Instant::now() >= until {
+            warn(connect::SIGN_IN_EXPIRED);
+            return SignedIn::No;
+        }
+        if Instant::now() >= next {
+            match account::device_poll(&d) {
+                Ok(DevicePoll::Done(_)) => {
+                    ui.log("Signed in to Projord by voice.");
+                    return SignedIn::Yes;
+                }
+                Ok(DevicePoll::Pending) => failures = 0,
+                Ok(DevicePoll::SlowDown) => gap += Duration::from_secs(5),
+                Ok(DevicePoll::Expired) => {
+                    warn(connect::SIGN_IN_EXPIRED);
+                    return SignedIn::No;
+                }
+                Ok(DevicePoll::Denied) => {
+                    warn(connect::SIGN_IN_DENIED);
+                    return SignedIn::No;
+                }
+                // A dropped connection: keep asking, and give up after a minute of them.
+                Err(e) => {
+                    failures += 1;
+                    ui.log(format!("Asking about the sign-in: {e:#}"));
+                    if failures * gap.as_secs() as u32 >= 60 {
+                        warn(connect::SIGN_IN_FAILED);
+                        return SignedIn::No;
+                    }
+                }
+            }
+            next = Instant::now() + gap;
+        }
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return SignedIn::Off,
+        };
+        if heard.over_pano {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            return SignedIn::Off;
+        }
+        ui.user(heard.text.clone());
+        if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
+            tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
+            return SignedIn::Cancelled;
+        }
+        tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
+    }
+    SignedIn::Off
 }
 
 fn controller(
@@ -1184,6 +1320,24 @@ fn controller(
             let _ = speak.send(text.replace('\u{2022}', ""));
             telemetry::utterance(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Sign in to Projord": the sign-in page in the browser, here in the bar. With an AI of
+        // your own connected, it keeps answering; without one, Pano is already on Projord's.
+        if crate::connect::wants_projord_sign_in(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "settings", None);
+            push_transcript(&mut transcript, raw);
+            let say = |text: &str| {
+                let _ = speak.send(text.to_string());
+            };
+            if crate::account::is_signed_in() {
+                ui.message(crate::connect::ALREADY_SIGNED_IN);
+                say(crate::connect::ALREADY_SIGNED_IN);
+            } else if let SignedIn::Yes = sign_in_by_voice(&ui, &utt_rx, &say, &running) {
+                ui.success(crate::connect::SIGNED_IN_OWN_AI);
+                say(crate::connect::SIGNED_IN_OWN_AI);
+            }
             continue;
         }
         // "Connect OpenAI", "add a key", or switching to a service that isn't connected yet:
