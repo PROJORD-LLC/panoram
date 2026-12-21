@@ -72,7 +72,7 @@ pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> 
 
 /// One shared HTTP client for the whole app. It keeps finished connections open, so later
 /// requests skip the DNS lookup and TLS handshake (~100-300 ms each).
-fn agent() -> &'static ureq::Agent {
+pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
         let cfg = ureq::Agent::config_builder()
@@ -128,14 +128,23 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
     crate::agreement::require()?;
     let agent = agent();
     let mut delay = Duration::from_millis(800);
+    let relay = crate::projord::is_relay(url);
+    // A task step through the relay that hangs moves to another company instead of waiting.
+    let deadline = relay.then(crate::projord::step_deadline).flatten();
     for attempt in 0..4 {
         let mut req = agent.post(url);
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
+        if let Some(d) = deadline {
+            req = req.config().timeout_recv_response(Some(d)).build();
+        }
         let result = req.send_json(body);
         let mut resp = match result {
             Ok(r) => r,
+            Err(e) if deadline.is_some() && matches!(e, ureq::Error::Timeout(_)) => {
+                return Err(anyhow!("no answer within {}s: {e}", deadline.unwrap_or_default().as_secs()));
+            }
             Err(e) if attempt < 3 => {
                 std::thread::sleep(delay);
                 delay *= 2;
@@ -145,7 +154,6 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             Err(e) => return Err(anyhow!("network error: {e}")),
         };
         let status = resp.status().as_u16();
-        let relay = crate::projord::is_relay(url);
         if relay && status == 401 {
             // The sign-in was refused: the next request refreshes it.
             crate::account::drop_access_token();
@@ -164,6 +172,10 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"))?;
             crate::usage::record(&v);
             return Ok(v);
+        }
+        // Projord's relay: updated terms to agree to first, for every model.
+        if relay && status == 403 && crate::account::note_agreement_body(&text) {
+            return Err(crate::account::NeedsAgreement.into());
         }
         // Projord's relay: out of usage isn't retried.
         if relay && status == 429 {
@@ -247,6 +259,11 @@ pub fn local_extras(s: &RunSettings, body: &mut Value) {
 /// this computer when one is installed, stepping up to the relay if it fails; otherwise
 /// [`complete_text`] with the router model.
 pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<String> {
+    // Their own AI first; Projord's behind it when they're signed in (projord.rs `own_first`).
+    crate::projord::own_first(s, |c| complete_simple_on(c, system, user))
+}
+
+fn complete_simple_on(s: &RunSettings, system: &str, user: &str) -> Result<String> {
     if let Some(local) = &s.simple_local {
         match complete_text(local, &local.router_model, system, user) {
             Ok(t) if !t.trim().is_empty() => return Ok(t),
@@ -255,8 +272,10 @@ pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<Stri
         }
     }
     if s.projord {
-        let chain = crate::projord::chain(crate::projord::Level::Simple);
-        return crate::projord::failover(&chain, |c| complete_text(c, &c.router_model, system, user)).map(|(_, t)| t);
+        use crate::projord::{chain, first_word_wait, race, Level};
+        let (system, user) = (system.to_string(), user.to_string());
+        let ask = std::sync::Arc::new(move |c: &crate::config::RunSettings| complete_text(c, &c.router_model, &system, &user));
+        return race(&chain(Level::Simple), first_word_wait(Level::Simple), ask).map(|(_, t)| t);
     }
     complete_text(s, &s.router_model, system, user)
 }

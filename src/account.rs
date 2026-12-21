@@ -115,6 +115,9 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
         return Ok((status, body));
     }
     let err = &body["error"];
+    if err["code"] == "agreement_needed" {
+        note_agreement(err);
+    }
     Err(ApiError {
         status,
         code: err["code"].as_str().unwrap_or("server_error").to_string(),
@@ -170,6 +173,10 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
     let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| now_s() + session["expires_in"].as_i64().unwrap_or(0));
     store(&Stored { refresh_token, user: user.clone() })?;
     set_signed_in(true);
+    match session.get("agreement_needed").filter(|a| a.is_object()) {
+        Some(a) => note_agreement(a),
+        None => set_agreement(None),
+    }
     *access = Some(Access { token, expires_at });
     Ok(user)
 }
@@ -215,6 +222,140 @@ pub fn verify(account_id: &str, code: &str) -> Result<User> {
     keep(&body, &mut access)
 }
 
+// --- Agreeing again --------------------------------------------------------------------------------
+//
+// When projord.com's Terms of Service or Privacy Policy change in a way that matters, every
+// account is asked to agree again (projord-accounts docs/DESIGN.md, "Agreeing again"). The
+// service says so with `agreement_needed`: a 403 from signing in and from its signed-in routes
+// (Projord's AI among them), and a field in a refresh or `/api/me`. Panoram keeps the newest
+// ask here; Pano asks by voice (engine.rs `agree_again_by_voice`), and Projord's AI isn't used until
+// it's agreed.
+
+/// One page to agree to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub version: String,
+}
+
+/// What Projord asks to be agreed to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agreement {
+    pub documents: Vec<Document>,
+    pub agree_url: Option<String>,
+}
+
+static AGREEMENT: Mutex<Option<Agreement>> = Mutex::new(None);
+
+fn set_agreement(a: Option<Agreement>) {
+    if let Ok(mut g) = AGREEMENT.lock() {
+        *g = a;
+    }
+}
+
+/// Reads an `agreement_needed` answer. Only Projord's own pages count as links.
+pub fn parse_agreement(v: &serde_json::Value) -> Option<Agreement> {
+    let ours = |u: &str| u.starts_with("https://projord.com/") || u.starts_with(&format!("{ACCOUNTS_URL}/"));
+    let documents: Vec<Document> = v["documents"]
+        .as_array()?
+        .iter()
+        .filter_map(|d| {
+            let url = d["url"].as_str().filter(|u| ours(u))?.to_string();
+            Some(Document {
+                id: d["id"].as_str()?.to_string(),
+                name: d["name"].as_str().unwrap_or("the terms").to_string(),
+                version: match &d["version"] {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    _ => return None,
+                },
+                url,
+            })
+        })
+        .collect();
+    if documents.is_empty() {
+        return None;
+    }
+    Some(Agreement { documents, agree_url: v["agree_url"].as_str().filter(|u| ours(u)).map(str::to_string) })
+}
+
+fn note_agreement(v: &serde_json::Value) {
+    if let Some(a) = parse_agreement(v) {
+        set_agreement(Some(a));
+    }
+}
+
+/// What Projord is waiting for the person to agree to, if anything.
+pub fn agreement_needed() -> Option<Agreement> {
+    AGREEMENT.lock().ok().and_then(|g| g.clone())
+}
+
+/// Whether an error is Projord asking to agree again first.
+pub fn is_agreement_needed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<ApiError>().is_some_and(|a| a.code == "agreement_needed") || c.is::<NeedsAgreement>())
+}
+
+/// Projord's AI refused a request until the updated terms are agreed to.
+#[derive(Debug)]
+pub struct NeedsAgreement;
+
+impl std::fmt::Display for NeedsAgreement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Projord has updated its terms, and they need agreeing to first.")
+    }
+}
+
+impl std::error::Error for NeedsAgreement {}
+
+/// Notes an `agreement_needed` in an answer's raw body (Projord's AI relay). True when it was one.
+pub fn note_agreement_body(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return false };
+    if v["error"]["code"] != "agreement_needed" {
+        return false;
+    }
+    note_agreement(&v["error"]);
+    true
+}
+
+/// How agreeing went.
+#[derive(Debug, PartialEq)]
+pub enum Accepted {
+    Yes,
+    /// The pages changed again since they were shown: these are the new ones, to show instead.
+    Changed(Agreement),
+}
+
+fn versions(a: &Agreement) -> serde_json::Value {
+    serde_json::Value::Object(a.documents.iter().map(|d| (d.id.clone(), serde_json::Value::from(d.version.clone()))).collect())
+}
+
+/// Agrees to the pages as shown: `POST /api/agreements/accept` with their versions, signed in
+/// with the Bearer token or, mid browser sign-in, its device code.
+pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Result<Accepted> {
+    let mut body = serde_json::json!({ "versions": versions(a), "product": PRODUCT });
+    let mut req = agent().post(format!("{ACCOUNTS_URL}/api/agreements/accept"));
+    match signing_in {
+        Some(d) => body["device_code"] = d.device_code.clone().into(),
+        None => {
+            let token = access_token()?.ok_or_else(|| anyhow!("You're no longer signed in to your Projord account."))?;
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+    }
+    let res = req.send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+    match read(res) {
+        Ok(_) => {
+            set_agreement(None);
+            Ok(Accepted::Yes)
+        }
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|x| x.status == 409) => {
+            Ok(Accepted::Changed(agreement_needed().filter(|n| n != a).ok_or(e)?))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 // --- Signing in in the browser (by voice) ---------------------------------------------------------
 //
 // "Sign in to Projord" opens accounts.projord.com in the browser, where the person signs in (or
@@ -251,6 +392,9 @@ pub enum DevicePoll {
     Expired,
     /// Turned down on the page.
     Denied,
+    /// Signed in, but Projord's updated terms must be agreed to first ([`accept_agreement`]
+    /// with this sign-in, then ask again).
+    AgreementNeeded(Agreement),
 }
 
 fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
@@ -284,6 +428,7 @@ pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
             Some("slow_down") => Ok(DevicePoll::SlowDown),
             Some("expired_token") => Ok(DevicePoll::Expired),
             Some("access_denied") => Ok(DevicePoll::Denied),
+            Some("agreement_needed") => agreement_needed().map(DevicePoll::AgreementNeeded).ok_or(e),
             _ => Err(e),
         },
     }
@@ -342,7 +487,14 @@ pub fn me() -> Result<Option<User>> {
         .call()
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
     match read(res) {
-        Ok((_, body)) => Ok(serde_json::from_value(body).ok()),
+        Ok((_, body)) => {
+            match body.get("agreement_needed").filter(|a| a.is_object()) {
+                Some(a) => note_agreement(a),
+                None => set_agreement(None),
+            }
+            Ok(serde_json::from_value(body).ok())
+        }
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 403 && a.code == "agreement_needed") => Ok(signed_in()),
         Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401 || a.status == 403) => {
             forget();
             *lock() = None;
@@ -500,6 +652,30 @@ mod tests {
         let api = err.downcast_ref::<ApiError>().unwrap();
         assert_eq!((api.status, api.code.as_str()), (400, "invalid_credentials"));
         assert_eq!(err.to_string(), "That email and password don't match.");
+    }
+
+    #[test]
+    fn reads_an_agreement_to_ask_for() {
+        let res = ureq::http::Response::builder()
+            .status(403)
+            .body(ureq::Body::builder().data(
+                r#"{"error":{"code":"agreement_needed","message":"We've updated our Terms and Privacy Policy","documents":[
+                    {"id":"terms","name":"Terms of Service","url":"https://projord.com/terms","version":"2"},
+                    {"id":"privacy","name":"Privacy Policy","url":"https://projord.com/privacy","version":3},
+                    {"id":"other","name":"Elsewhere","url":"https://example.com/x","version":"1"}],
+                    "agree_url":"https://accounts.projord.com/sign-in?product=panoram"}}"#,
+            ))
+            .unwrap();
+        let err = read(res).unwrap_err();
+        assert!(is_agreement_needed(&err));
+        assert!(!crate::projord::fails_over(&err), "every model would say the same");
+        assert!(is_agreement_needed(&anyhow::Error::new(NeedsAgreement).context("asking")));
+        let a = agreement_needed().expect("kept to ask by voice");
+        // Only Projord's own pages are shown as links.
+        assert_eq!(a.documents.iter().map(|d| (d.id.as_str(), d.version.as_str())).collect::<Vec<_>>(), [("terms", "2"), ("privacy", "3")]);
+        assert_eq!(versions(&a), serde_json::json!({ "terms": "2", "privacy": "3" }));
+        assert!(parse_agreement(&serde_json::json!({ "documents": [] })).is_none());
+        set_agreement(None);
     }
 
     #[test]

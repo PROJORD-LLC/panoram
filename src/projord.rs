@@ -64,15 +64,31 @@ const fn r(provider: Provider, model: &'static str) -> Route {
     Route { provider, model }
 }
 
-/// Each level's models, best first, each at a different company so one being down never stops
-/// Pano: the one table to change once the models are measured (a comparison of quality and cost
-/// is running). Only the five models the relay carries (projord-accounts shared/usage-prices.js
-/// `AI_MODELS`): no Opus or GPT-6.3 Astra until the measurements say they're worth it.
+/// Each level's models, best first, at more than one company so one being down never stops
+/// Pano: the one table to change as the models are measured. From 80 offline tasks (branch
+/// task-set, Dec 2026): GPT-6 Luna was best or tied at every level and the cheapest (78/80).
+/// Sonnet 5.5 was best only on simple tasks (33/33 to Luna's 31/33, both misses Luna stopping to
+/// ask before a harmless action, retried on Sonnet: agent.rs), but broke the confirm rule on
+/// hard ones, so Haiku 5.5 is hard's second. Gemini is last everywhere until its clicks, on a
+/// 0-1000 grid, are read as such, and its key stops getting HTTP 429.
 pub const ROUTES: [(Level, &[Route]); 3] = [
-    (Level::Simple, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-haiku-5-5"), r(Provider::OpenAI, "gpt-6-luna")]),
-    (Level::Everyday, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-sonnet-5-5"), r(Provider::OpenAI, "gpt-6.1-terra")]),
-    (Level::Hard, &[r(Provider::Anthropic, "claude-sonnet-5-5"), r(Provider::OpenAI, "gpt-6.1-terra"), r(Provider::Gemini, "gemini-3.8-flash")]),
+    (Level::Simple, &[r(Provider::OpenAI, LUNA), r(Provider::Anthropic, SONNET), r(Provider::Gemini, "gemini-3.8-flash")]),
+    (Level::Everyday, &[r(Provider::OpenAI, LUNA), r(Provider::Anthropic, SONNET), r(Provider::Gemini, "gemini-3.8-flash")]),
+    (Level::Hard, &[r(Provider::OpenAI, LUNA), r(Provider::Anthropic, "claude-haiku-5-5"), r(Provider::Gemini, "gemini-3.8-flash")]),
 ];
+
+pub const LUNA: &str = "gpt-6-luna";
+pub const SONNET: &str = "claude-sonnet-5-5";
+
+/// Questions: everyday ones on the everyday models, and those that search the web on the hard
+/// level's (measured the same way).
+pub fn question_level(web: bool) -> Level {
+    if web {
+        Level::Hard
+    } else {
+        Level::Everyday
+    }
+}
 
 /// A level's models, best first.
 pub fn routes(level: Level) -> &'static [Route] {
@@ -135,10 +151,224 @@ pub fn chain(level: Level) -> Vec<RunSettings> {
 /// rate-limited, an error, a model the relay doesn't carry) does; running out of usage or being
 /// signed out doesn't, as every model would say the same.
 pub fn fails_over(e: &anyhow::Error) -> bool {
-    !is_out(e) && !e.chain().any(|c| c.to_string().starts_with(NOT_SIGNED_IN))
+    !is_out(e) && !crate::account::is_agreement_needed(e) && !e.chain().any(|c| c.to_string().starts_with(NOT_SIGNED_IN))
 }
 
 const NOT_SIGNED_IN: &str = "You're no longer signed in to your Projord account.";
+
+/// How long a model may take to start answering (its first word, or for a reply that isn't
+/// streamed, its answer) before the next model in the chain starts as well and whichever answers
+/// first is kept: the one place to change these once the models' times are measured. Only for
+/// producing text, never for a task step that acts on the computer.
+pub const FIRST_WORD_SIMPLE: Duration = Duration::from_secs(3);
+pub const FIRST_WORD_EVERYDAY: Duration = Duration::from_secs(4);
+pub const FIRST_WORD_HARD: Duration = Duration::from_secs(8);
+
+pub fn first_word_wait(level: Level) -> Duration {
+    match level {
+        Level::Simple => FIRST_WORD_SIMPLE,
+        Level::Everyday => FIRST_WORD_EVERYDAY,
+        Level::Hard => FIRST_WORD_HARD,
+    }
+}
+
+// --- Their own AI first, Projord's behind it ---------------------------------------------------------
+//
+// Someone with their own AI key (or a model on this computer they chose) who is also signed in
+// uses their own first, for everything: understanding, questions and tasks. Only when that
+// service says the key is out of credit, quota or billing, or it's rate-limiting or not answering,
+// do requests move to Projord's AI and its usage (owner, Dec 21, 2026). Pano says so once. Their
+// own is tried again after [`KEY_RETRY`], and at the next start. Not signed in: nothing changes.
+
+/// Why their own key stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyTrouble {
+    /// Out of credit, quota or billing.
+    OutOfCredit,
+    /// Rate-limited, down, or not answering.
+    NotAnswering,
+}
+
+/// Reads an error from their own service. None for anything else (a bad request, a wrong key).
+pub fn key_trouble(e: &anyhow::Error) -> Option<KeyTrouble> {
+    let text = format!("{e:#}");
+    let lower = text.to_lowercase();
+    let status = text.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
+    if lower.contains("insufficient_quota")
+        || lower.contains("credit balance is too low")
+        || lower.contains("resource_exhausted")
+        || lower.contains("billing")
+        || lower.contains("exceeded your current quota")
+        || status == Some(402)
+    {
+        return Some(KeyTrouble::OutOfCredit);
+    }
+    match status {
+        Some(429 | 500..=599) => Some(KeyTrouble::NotAnswering),
+        None if lower.contains("network error") || lower.contains("timed out") || lower.contains("timeout") || lower.contains("stream") => {
+            Some(KeyTrouble::NotAnswering)
+        }
+        _ => None,
+    }
+}
+
+/// How long requests stay on Projord's AI before their own key is tried again.
+pub const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
+
+static FALLBACK_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static SWITCH_LINE: Mutex<Option<String>> = Mutex::new(None);
+static SWITCH_SAID: AtomicBool = AtomicBool::new(false);
+
+/// Whether these (their own) settings have Projord's AI behind them: they're signed in.
+pub fn can_fall_back(s: &RunSettings) -> bool {
+    !s.projord && crate::account::is_signed_in()
+}
+
+/// Whether requests on their own settings go to Projord's AI for now.
+pub fn falling_back(s: &RunSettings) -> bool {
+    can_fall_back(s) && FALLBACK_UNTIL.lock().ok().and_then(|g| *g).is_some_and(|t| std::time::Instant::now() < t)
+}
+
+/// At each start: their own AI first again, and the line may be said again.
+pub fn reset_fallback() {
+    if let Ok(mut g) = FALLBACK_UNTIL.lock() {
+        *g = None;
+    }
+    SWITCH_SAID.store(false, Ordering::Relaxed);
+}
+
+/// Projord's AI in place of their own: the everyday model, keeping the model on this computer
+/// for simple requests.
+pub fn fallback_settings(s: &RunSettings) -> RunSettings {
+    RunSettings { simple_local: s.simple_local.clone(), ..settings_for(route(Level::Everyday)) }
+}
+
+/// Said once, the first time requests move.
+pub fn switch_line(p: Provider, t: KeyTrouble) -> String {
+    let name = match p {
+        Provider::Local => return "The model on this computer isn't answering, so I'm using your Projord usage for now.".to_string(),
+        Provider::Gemini => "Google Gemini",
+        p => p.label(),
+    };
+    match t {
+        KeyTrouble::OutOfCredit => format!("Your {name} key is out of credit, so I'm using your Projord usage now."),
+        KeyTrouble::NotAnswering => format!("{name} isn't answering right now, so I'm using your Projord usage for now."),
+    }
+}
+
+/// When their own service's error means moving to Projord's AI (signed in, and the key is out or
+/// not answering): notes it and returns true.
+pub fn switch_to_projord(s: &RunSettings, e: &anyhow::Error) -> bool {
+    let Some(t) = key_trouble(e).filter(|_| can_fall_back(s)) else { return false };
+    crate::logs::append("projord", &format!("their own {} key: {t:?} ({e:#}); Projord's AI takes over", s.provider.label()));
+    if let Ok(mut g) = FALLBACK_UNTIL.lock() {
+        *g = Some(std::time::Instant::now() + KEY_RETRY);
+    }
+    if !SWITCH_SAID.swap(true, Ordering::Relaxed) {
+        if let Ok(mut l) = SWITCH_LINE.lock() {
+            *l = Some(switch_line(s.provider, t));
+        }
+    }
+    true
+}
+
+/// The line about moving to Projord's AI, once, to say before the next answer.
+pub fn take_switch_line() -> Option<String> {
+    SWITCH_LINE.lock().ok().and_then(|mut l| l.take())
+}
+
+/// Runs `f` on their own settings, or on Projord's AI when their own is out or not answering and
+/// they're signed in. A request that moves is sent again from the start; nothing from the
+/// failed one was shown, said or kept (it failed before answering).
+pub fn own_first<T>(s: &RunSettings, f: impl Fn(&RunSettings) -> Result<T>) -> Result<T> {
+    if !can_fall_back(s) {
+        return f(s);
+    }
+    if falling_back(s) {
+        return f(&fallback_settings(s));
+    }
+    match f(s) {
+        Err(e) if switch_to_projord(s, &e) => f(&fallback_settings(s)),
+        r => r,
+    }
+}
+
+/// How long a task step through the relay may take to answer before it counts as hung and the
+/// next model at another company carries on from the screen (about 2 in 100 OpenAI requests hung
+/// until the 240 s limit in the measurements). Safe in a task: nothing is done on the computer
+/// until an answer is back, and the hung one's answer is never used.
+pub const STEP_DEADLINE_EVERYDAY: Duration = Duration::from_secs(30);
+pub const STEP_DEADLINE_HARD: Duration = Duration::from_secs(60);
+
+thread_local! {
+    static STEP_DEADLINE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the deadline for this thread's relay requests (a task's steps), or None.
+pub fn set_step_deadline(level: Option<Level>) {
+    let d = level.map(|l| if l == Level::Hard { STEP_DEADLINE_HARD } else { STEP_DEADLINE_EVERYDAY });
+    STEP_DEADLINE.with(|c| c.set(d));
+}
+
+/// This thread's deadline for a relay request's answer to start, if any.
+pub fn step_deadline() -> Option<Duration> {
+    STEP_DEADLINE.with(|c| c.get())
+}
+
+/// [`failover`] for a text reply that isn't streamed, without long waits: when a model hasn't
+/// answered within `wait`, the next starts as well and the first answer is kept (the other is
+/// left to finish unheard). Never for anything that acts on the computer.
+pub fn race<T: Send + 'static>(
+    chain: &[RunSettings],
+    wait: Duration,
+    f: std::sync::Arc<dyn Fn(&RunSettings) -> Result<T> + Send + Sync>,
+) -> Result<(usize, T)> {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let start = |i: usize| {
+        let (tx, f, s) = (tx.clone(), f.clone(), chain[i].clone());
+        let _ = std::thread::Builder::new().name("ai race".into()).spawn(move || {
+            let _ = tx.send((i, f(&s)));
+        });
+    };
+    let mut last = anyhow!("Projord's AI has no model for this");
+    if chain.is_empty() {
+        return Err(last);
+    }
+    start(0);
+    let (mut next, mut running) = (1usize, 1usize);
+    let mut hedge_at = std::time::Instant::now() + wait;
+    loop {
+        let timeout = if next < chain.len() { hedge_at.saturating_duration_since(std::time::Instant::now()) } else { Duration::from_secs(300) };
+        match rx.recv_timeout(timeout) {
+            Ok((i, Ok(v))) => return Ok((i, v)),
+            Ok((i, Err(e))) => {
+                running -= 1;
+                if !fails_over(&e) {
+                    return Err(e);
+                }
+                crate::logs::append("projord", &format!("{} didn't answer ({e:#}); trying the next model", chain[i].agent_model));
+                last = e;
+                if running == 0 {
+                    if next >= chain.len() {
+                        return Err(last);
+                    }
+                    start(next);
+                    next += 1;
+                    running += 1;
+                    hedge_at = std::time::Instant::now() + wait;
+                }
+            }
+            Err(_) if next < chain.len() => {
+                crate::logs::append("projord", &format!("{} is slow to answer; starting {} as well", chain[next - 1].agent_model, chain[next].agent_model));
+                start(next);
+                next += 1;
+                running += 1;
+                hedge_at = std::time::Instant::now() + wait;
+            }
+            Err(_) => return Err(last),
+        }
+    }
+}
 
 /// Runs `f` on each of `chain`'s models in turn until one answers (see [`fails_over`]). Returns
 /// which one answered, so a task keeps to it and its prompt cache holds. Says nothing about
@@ -202,6 +432,7 @@ pub struct TaskScope(());
 impl Drop for TaskScope {
     fn drop(&mut self) {
         TASK.with(|t| *t.borrow_mut() = None);
+        set_step_deadline(None);
     }
 }
 
@@ -426,6 +657,10 @@ fn get(path: &str, signed_in: bool) -> Result<Value> {
         crate::account::drop_access_token();
     }
     if !(200..300).contains(&status) {
+        let text = res.body_mut().read_to_string().unwrap_or_default();
+        if status == 403 && crate::account::note_agreement_body(&text) {
+            return Err(crate::account::NeedsAgreement.into());
+        }
         return Err(anyhow!("Projord answered HTTP {status}"));
     }
     Ok(res.body_mut().read_json()?)
@@ -906,7 +1141,9 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
         }
         let everyday = chain(Level::Everyday);
         assert!(everyday.iter().all(|s| s.projord && s.fast_model.as_deref() == Some(s.agent_model.as_str())));
-        assert!(everyday.iter().any(|s| s.agent_model == route(Level::Hard).model), "steps up to the hard models");
+        assert!(chain(Level::Everyday).iter().any(|s| s.agent_model == "claude-haiku-5-5"), "steps up to the hard models");
+        assert_eq!(route(Level::Hard).model, LUNA);
+        assert!(ROUTES.iter().all(|(_, l)| l.last().unwrap().provider == Provider::Gemini), "Gemini last until its grid is read");
         let models: Vec<&str> = everyday.iter().map(|s| s.agent_model.as_str()).collect();
         assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len(), "each model once");
     }
@@ -930,6 +1167,48 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
             Err(anyhow!("{NOT_SIGNED_IN} Sign in again."))
         });
         assert!(signed_out.is_err() && n == 1, "signed out isn't moved on");
+    }
+
+    #[test]
+    fn races_a_slow_model() {
+        let chain = chain(Level::Everyday);
+        let slow = chain[0].agent_model.clone();
+        let f = std::sync::Arc::new(move |s: &RunSettings| -> Result<String> {
+            if s.agent_model == slow {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            Ok(s.agent_model.clone())
+        });
+        let t = std::time::Instant::now();
+        let (i, got) = race(&chain, Duration::from_millis(100), f).unwrap();
+        assert_eq!((i, got), (1, chain[1].agent_model.clone()));
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // A model that fails moves on at once, without waiting.
+        let failing = chain[0].agent_model.clone();
+        let f = std::sync::Arc::new(move |s: &RunSettings| -> Result<String> {
+            if s.agent_model == failing {
+                anyhow::bail!("HTTP 503: down");
+            }
+            Ok(s.agent_model.clone())
+        });
+        assert_eq!(race(&chain, Duration::from_secs(30), f).unwrap().0, 1);
+    }
+
+    #[test]
+    fn tells_when_their_own_key_is_out() {
+        let out = |t: &str| key_trouble(&anyhow!("{t}"));
+        assert_eq!(out(r#"HTTP 429: {"error":{"type":"insufficient_quota"}}"#), Some(KeyTrouble::OutOfCredit));
+        assert_eq!(out("HTTP 400: Your credit balance is too low to access the Anthropic API."), Some(KeyTrouble::OutOfCredit));
+        assert_eq!(out(r#"HTTP 429: {"error":{"status":"RESOURCE_EXHAUSTED"}}"#), Some(KeyTrouble::OutOfCredit));
+        assert_eq!(out("HTTP 402: Insufficient credits"), Some(KeyTrouble::OutOfCredit));
+        assert_eq!(out("HTTP 429: rate limited"), Some(KeyTrouble::NotAnswering));
+        assert_eq!(out("HTTP 529: overloaded"), Some(KeyTrouble::NotAnswering));
+        assert_eq!(out("network error: connection refused"), Some(KeyTrouble::NotAnswering));
+        assert_eq!(out("HTTP 400: bad request"), None);
+        assert_eq!(out("HTTP 401: invalid x-api-key"), None);
+        assert_eq!(switch_line(Provider::OpenAI, KeyTrouble::OutOfCredit), "Your OpenAI key is out of credit, so I'm using your Projord usage now.");
+        let f = fallback_settings(&settings_for(route(Level::Simple)));
+        assert!(f.projord && !can_fall_back(&f), "Projord's AI has nothing behind it");
     }
 
     #[test]

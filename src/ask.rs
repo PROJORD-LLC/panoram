@@ -24,14 +24,109 @@ pub struct Question {
 /// Added to a local model's answer when the question needed the web.
 const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
 
-/// The answer to show and say, or an error to show. On Projord's AI, an everyday request: the
-/// first of its models that answers (projord.rs `failover`).
+/// The answer to show and say, or an error to show. See [`answer_stream`].
 pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
+    answer_stream(s, q, &mut |_| {})
+}
+
+/// The answer, streamed: `on_text` gets each new piece of it as it's written, in order (raw:
+/// [`speakable`] turns a finished sentence into plain words to say). Returns the whole answer,
+/// tidied, once it's done. This is where the voice (part N) plugs in, to start speaking the first
+/// sentence while the rest is still coming.
+///
+/// On Projord's AI an everyday request (a hard one when it searches the web), from the first of its models to start answering; a slow
+/// one has the next started beside it, and one that breaks partway is carried on by the next
+/// without a break (stream.rs). With today's usage gone and a model on this computer loaded,
+/// that model answers instead (it isn't counted). With the person's own key, the same streaming
+/// from their service; OpenRouter and a model on this computer answer in one piece.
+pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    // Their own AI out or not answering for now, and signed in: Projord's AI answers.
+    let fallback;
+    let s = if crate::projord::falling_back(s) {
+        fallback = crate::projord::fallback_settings(s);
+        &fallback
+    } else {
+        s
+    };
     if s.projord {
-        let chain = crate::projord::chain(crate::projord::Level::Everyday);
-        return crate::projord::failover(&chain, |c| answer_on(c, q)).map(|(_, a)| a);
+        if let (Some(_), Some(local)) = (crate::projord::out_now(), s.simple_local.as_deref()) {
+            crate::logs::append("projord", "today's usage is out; the model on this computer answers");
+            let a = answer_on(local, q)?;
+            on_text(&a);
+            return Ok(a);
+        }
+        let level = crate::projord::question_level(q.web);
+        return stream_on(&crate::projord::chain(level), Some(crate::projord::first_word_wait(level)), q, on_text);
     }
-    answer_on(s, q)
+    // Signed in: Projord's AI behind their own, carrying on mid-answer if their key's service runs
+    // out or stops answering (stream.rs); not signed in, their own twice.
+    let behind = if crate::projord::can_fall_back(s) { crate::projord::chain(crate::projord::question_level(q.web)) } else { vec![s.clone()] };
+    match s.provider {
+        Provider::Anthropic | Provider::OpenAI | Provider::Gemini => {
+            let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
+            stream_on(&chain, None, q, on_text)
+        }
+        Provider::OpenRouter | Provider::Local => {
+            let a = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, &mut |_| {}) } else { answer_on(c, q) })?;
+            on_text(&a);
+            Ok(a)
+        }
+    }
+}
+
+/// Plain words to say for a piece of a streamed answer (no markdown, links or citation marks).
+#[allow(dead_code)] // For the voice (part N).
+pub fn speakable(text: &str) -> String {
+    tidy(text)
+}
+
+/// Told to a model carrying on from another's answer that broke partway.
+fn carry_on(question: &str, so_far: &str) -> String {
+    format!(
+        "{question}\n\nYou already started answering this, and your answer so far is below. Carry on from exactly \
+where it stops, mid-word if it stops mid-word. Don't repeat any of it: write only the rest.\n<answer_so_far>\n{so_far}\n</answer_so_far>"
+    )
+}
+
+fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    let facts = if q.about_pano { crate::about::facts() } else { String::new() };
+    let start = |i: usize, so_far: &str| -> crate::stream::Attempt {
+        let s = &chain[i];
+        let search = q.web;
+        let system = system_prompt(&today(), q, search, &facts);
+        let question = if so_far.is_empty() { q.text.clone() } else { carry_on(&q.text, so_far) };
+        match request(s, &answer_model(s), &system, &question, search) {
+            Ok(mut req) => {
+                let url = crate::stream::streaming(s.provider, &req.url, &mut req.body);
+                crate::stream::start(s.provider, url, req.headers, req.body)
+            }
+            Err(e) => {
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                let _ = tx.send(crate::stream::Piece::Failed(e));
+                crate::stream::Attempt { rx, cancel: Default::default() }
+            }
+        }
+    };
+    // From their own key to Projord's AI behind it (noted, and said once when it's out or not
+    // answering); between Projord's models, as failover does.
+    let can_switch = |i: usize, e: &anyhow::Error| {
+        if i == 0 && !chain[0].projord && chain.len() > 1 && chain[1].projord {
+            crate::projord::switch_to_projord(&chain[0], e);
+        }
+        crate::projord::fails_over(e)
+    };
+    let (i, done, text) = crate::stream::run(chain.len(), wait, crate::stream::STALL, &start, &can_switch, on_text)?;
+    let (_, sources) = read(chain[i].provider, &done);
+    let mut a = tidy(&text);
+    if a.is_empty() {
+        bail!("the AI service sent back no answer");
+    }
+    if q.web {
+        if let Some(name) = unnamed_source(&a, &sources) {
+            a.push_str(&format!(" That's from {name}."));
+        }
+    }
+    Ok(a)
 }
 
 fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
