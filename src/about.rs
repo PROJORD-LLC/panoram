@@ -61,7 +61,8 @@ const VOICE: &[(&str, &str)] = &[
     ("Pressing Esc, or asking Pano to stop listening or turn off, turns Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on.", "stop listening"),
     ("Asked to go to sleep, Pano closes its bar and listens only for its name, on this computer. Saying its name wakes it, and a request said with its name wakes it and does the task in one go. It never falls asleep on its own.", "go to sleep"),
     ("Spoken replies start on, and Pano turns them off or back on when asked.", "stop talking"),
-    ("Pano has four voices, two American and two British. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
+    ("In English, Pano has four voices, two American and two British, and in each of its other languages one or two. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
+    ("Pano speaks English, Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin Chinese: it hears, replies and speaks in the one picked, and switches when asked. At setup it offers the computer's language when it's one of these. The first switch away from English downloads a speech model for other languages and that language's voice.", "speak spanish"),
     ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
     ("Asked for a song, Pano sings Daisy Bell, and it can talk like an old computer until the conversation ends.", "talk like an old computer"),
     ("Pano hides its message when asked, and moves it, to a corner or out of the way.", "pano clear"),
@@ -88,7 +89,7 @@ const ORB: &str = "The orb in the bar: blue normally, orange for a warning, red 
 
 fn limits() -> Vec<String> {
     vec![
-        format!("Understand languages other than English: the speech model ({}) is English-only.", speech_model()),
+        "Talk in languages other than its eight, or agree to the terms in any language but English, which is the version that counts.".to_string(),
         "See more than the main screen: screenshots are of the primary display only.".to_string(),
         "Carry out commands without an AI service connected or a signed-in Projord account (only the voice commands above work without one).".to_string(),
         "Remember the chat after Panoram closes: it's kept in memory only while Panoram runs. Lessons about apps are kept.".to_string(),
@@ -115,6 +116,9 @@ pub fn set_speech(place: String) {
 
 /// "Whisper base.en", from where the model is downloaded.
 fn speech_model() -> String {
+    if !crate::lang::is_english() {
+        return "OpenAI's Whisper base (multilingual)".to_string();
+    }
     let name = crate::whisper::REPO.split('/').find(|s| s.starts_with("whisper-")).unwrap_or("whisper");
     format!("OpenAI's Whisper {}", name.trim_start_matches("whisper-"))
 }
