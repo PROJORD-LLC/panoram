@@ -572,7 +572,7 @@ pub fn change(new: &str, part: Part, meeting: bool) -> String {
             call(&n)
         }
         (_, None) if signed_in => {
-            "I'll need your first name too. Say \u{201c}my name is\u{201d} and your first and last name.".to_string()
+            "I'll need your first name too. Just tell me your first and last name.".to_string()
         }
         (_, None) => match local {
             Some(n) => format!("Got it. I only use first names, so I'll keep calling you {n}."),

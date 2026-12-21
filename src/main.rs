@@ -747,7 +747,7 @@ impl App {
                 (None, Some(w)) => note(ui, &format!("Not recording: {w}"), pal.muted),
                 (None, None) => note(ui, "Starting\u{2026}", pal.muted),
             }
-            if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or say \"pause recording\"").clicked() {
+            if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or ask Pano").clicked() {
                 tester::set_paused(!paused);
             }
         }
@@ -1097,7 +1097,7 @@ impl App {
         let mut speak = self.cfg.speak_replies;
         if ui
             .checkbox(&mut speak, "Speak replies")
-            .on_hover_text("Read Panoram's replies and questions aloud. They always show as text too. You can also say \"turn on voice replies\" or \"be quiet\".")
+            .on_hover_text("Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.")
             .changed()
         {
             voice::set_enabled(speak);
@@ -1107,7 +1107,7 @@ impl App {
         let mut takeover = !self.cfg.no_takeover;
         if ui
             .checkbox(&mut takeover, "Stop when I use the keyboard or mouse")
-            .on_hover_text("Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on: say \"keep going\" to let it continue. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.")
+            .on_hover_text("Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.")
             .changed()
         {
             takeover::set_enabled(takeover);
@@ -1767,7 +1767,7 @@ impl eframe::App for App {
                     }
                     if running {
                         ui.label(
-                            egui::RichText::new("Say what you want done. Say \"stop\" to halt an action.")
+                            egui::RichText::new("Say what you want done. You can stop an action anytime.")
                                 .small()
                                 .color(pal.muted),
                         );

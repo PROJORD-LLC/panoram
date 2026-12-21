@@ -210,7 +210,7 @@ fn xml_escape(s: &str) -> String {
 
 /// The agent Panoram.app carries for SMAppService, in Contents/Library/LaunchAgents (written by
 /// the release workflow from packaging/macos/com.projord.panoram.agent.plist).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const BUNDLED_AGENT: &str = "com.projord.panoram.agent.plist";
 
 #[cfg(target_os = "macos")]

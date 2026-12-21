@@ -24,6 +24,10 @@ pub enum Intent {
     Name(String, crate::profile::Part),
     /// A question to answer in words, not on the screen (plan part A1): facts, news, about Pano.
     Question(crate::ask::Question),
+    /// One of Pano's own controls (spoken replies, voices, settings, the chat, usage and plans,
+    /// recording...) asked for in words the phrases on this computer didn't catch. Holds the
+    /// matching phrase from [`CONTROLS`], which the engine hands back to those phrases.
+    Pano(String),
     /// Background speech, talking to someone else, filler, TV, etc.
     Ignore,
 }
@@ -38,7 +42,8 @@ For the NEW utterance, decide:
 - "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games so it gets better at them. Use it when they want to start ("you can learn from me now", "I changed my mind, go ahead and train"), stop ("stop learning from me", "I don't want to help train you anymore") or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "command".
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
-- "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
+- "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, clearing or moving Pano's message, putting Pano to sleep until its name is said, or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -55,7 +60,29 @@ The transcript comes from speech recognition and may contain mistakes. Infer the
 For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding something on a website to look at or use, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for question: the question on its own, with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+
+/// Pano's own controls, as the phrases Panoram matches on this computer (engine.rs, before the
+/// router). The router turns other wordings into one of these ("pano"), so any wording works.
+/// A word in capitals is filled in by the router. Every one must be matched here (tested).
+pub const CONTROLS: &[&str] = &[
+    "stop listening", "go to sleep", "turn off spoken replies", "turn on spoken replies", "what voices are there", "let me hear VOICE",
+    "switch to the voice VOICE", "sing me a song", "talk like an old computer", "talk normally", "pano clear",
+    "pano you're in the way", "pano move to the PLACE", "what are my settings", "advanced settings", "turn off taking over",
+    "turn on taking over", "turn off share usage data", "turn on share usage data", "start with my computer",
+    "don't start with my computer", "connect another ai service", "connect SERVICE", "use SERVICE", "what models are there",
+    "use MODEL", "use MODEL for understanding", "use the usual models", "sign in to projord", "show the chat",
+    "how much usage do i have left", "what plans are there", "how much is PLAN", "credit packs", "show me the plans",
+    "how much have i spent", "send my log", "delete my data", "show my lessons", "what's my name", "forget my name",
+    "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
+    "record PROGRAM again", "delete the last recording",
+];
+
+/// The router's instructions, with [`CONTROLS`] in them.
+fn system() -> String {
+    let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
+    SYSTEM.replace("CONTROL_LIST", &list.join(", "))
+}
 
 pub fn classify(
     s: &RunSettings,
@@ -66,7 +93,7 @@ pub fn classify(
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
-    let system = format!("{SYSTEM}{}", crate::profile::ai_hint());
+    let system = format!("{}{}", system(), crate::profile::ai_hint());
     let reply = llm::complete_simple(s, &system, &user)?;
     Ok(parse(&reply, utterance))
 }
@@ -142,6 +169,14 @@ fn parse(reply: &str, utterance: &str) -> Intent {
                 about_pano: flag("about_pano"),
             })
         }
+        "pano" => {
+            let phrase = request.trim_end_matches(['.', '!', '?']).trim().to_lowercase();
+            if phrase.is_empty() {
+                Intent::Command(utterance.to_string(), quick)
+            } else {
+                Intent::Pano(phrase)
+            }
+        }
         "chat" => match v["reply"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
             Some(r) => Intent::Chat(r.to_string()),
             None => Intent::Ignore,
@@ -192,6 +227,17 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
         (&[], &[], "Pano, what version are you?", None, "question"),
         (&[], &[], "hey Sam, what time does your flight land?", None, "ignore"),
+        (&[], &[], "could you quit talking out loud", None, "pano"),
+        (&[], &[], "you can rest for now, I'll call you when I need you", None, "pano"),
+        (&[], &[], "I'd like a British voice, a guy", None, "pano"),
+        (&[], &[], "how much have I used up on Projord today?", None, "pano"),
+        (&[], &[], "pull up what we were talking about", None, "pano"),
+        (&[], &[], "I don't want you sharing my usage stuff anymore", None, "pano"),
+        (&[], &[], "something broke, send your logs over to Projord", None, "pano"),
+        (&[], &[], "make yourself sound like a robot", None, "pano"),
+        (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
+        (&[], &[], "what kind of plans do you guys have", None, "pano"),
+        (&[], &[], "turn off voice chat in Discord", None, "command"),
     ];
     fn label(i: &Intent) -> &'static str {
         match i {
@@ -202,6 +248,7 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
             Intent::Training(_) => "training",
             Intent::Name(..) => "name",
             Intent::Question(_) => "question",
+            Intent::Pano(_) => "pano",
             Intent::Ignore => "ignore",
         }
     }
@@ -253,7 +300,7 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                         std::thread::sleep(std::time::Duration::from_millis(g));
                     }
                     let t = std::time::Instant::now();
-                    let r = llm::complete_text_usage(&s, &s.router_model, SYSTEM, &user);
+                    let r = llm::complete_text_usage(&s, &s.router_model, &system(), &user);
                     let ms = t.elapsed().as_secs_f64() * 1000.0;
                     match r {
                         Ok((text, usage)) => {
@@ -340,6 +387,15 @@ pub fn obvious_command(text: &str) -> Option<String> {
         "exit", "quit", "visit", "google",
     ];
     if !VERBS.contains(&verb) {
+        return None;
+    }
+    // About Pano's own voice, settings, chat or recording ("switch off your voice", "send the
+    // logs"): the router decides, as it may be one of Pano's own controls ("pano").
+    const PANO_WORDS: &[&str] = &[
+        "voice", "voices", "talking", "speaking", "settings", "replies", "log", "logs", "plans", "usage", "projord", "lessons",
+        "recording", "training", "yourself", "song",
+    ];
+    if words.iter().any(|w| PANO_WORDS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()))) {
         return None;
     }
     // "Find out who won", "search up the weather": a question to answer in words (the router).
@@ -652,6 +708,39 @@ mod tests {
         }
     }
 
+    /// Pano's own controls: the router's phrase comes back as it is, ready to hand to the phrases
+    /// on this computer, and every phrase in the list is one they match.
+    #[test]
+    fn controls_come_back_as_phrases() {
+        use super::{parse, system, Intent, CONTROLS};
+        match parse(r#"{"intent": "pano", "request": "Turn off spoken replies."}"#, "could you quit talking out loud") {
+            Intent::Pano(p) => assert_eq!(p, "turn off spoken replies"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(parse(r#"{"intent": "pano", "request": ""}"#, "x"), Intent::Command(..)));
+        let prompt = system();
+        assert!(!prompt.contains("CONTROL_LIST"));
+        let models = ["claude-sonnet-5-5".to_string(), "claude-haiku-5-5".to_string()];
+        for c in CONTROLS {
+            assert!(prompt.contains(&format!("\"{c}\"")), "{c}");
+            let filled = c
+                .replace("VOICE", "Fenrir")
+                .replace("SERVICE", "Gemini")
+                .replace("MODEL", "Claude Haiku 5.5")
+                .replace("PLAN", "Pro")
+                .replace("PLACE", "bottom right")
+                .replace("GAME", "Minecraft")
+                .replace("PROGRAM", "Excel");
+            assert!(crate::about::handled_here(&filled, &models), "{filled} isn't handled on this computer");
+        }
+        // Described voices too.
+        assert!(crate::voices::asks_switch("switch to the voice British man").is_some_and(|v| v.id == "bm_fable"));
+        // Plain commands about Pano's own things wait for the router.
+        for t in ["Switch off your voice", "Send the logs to Projord", "Open my settings", "Play me a song"] {
+            assert_eq!(obvious_command(t), None, "{t}");
+        }
+    }
+
     #[test]
     fn questions_carry_their_flags() {
         use super::{parse, Intent};
@@ -791,6 +880,7 @@ mod question_set_tests {
                     Ok(Intent::Stop) => ("stop", None),
                     Ok(Intent::Training(_)) => ("training", None),
                     Ok(Intent::Name(..)) => ("name", None),
+                    Ok(Intent::Pano(_)) => ("pano", None),
                     Err(_) => ("error", None),
                 };
                 let ok = label == c.want;
