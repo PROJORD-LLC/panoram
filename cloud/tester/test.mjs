@@ -1,7 +1,7 @@
 // Checks the daily purge (node test.mjs).
 import assert from "node:assert/strict";
 import { purge, recordedAt, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess } from "./src/index.js";
+import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
@@ -178,6 +178,46 @@ assert.deepEqual(
   assert.equal(await trainerAccess(as("GET", "w".repeat(40)), tenv), null);
   assert.equal(await trainerAccess(as("GET", ""), { TRAINER_READ_SECRET: "" }), null, "an unset token opens nothing");
   delete RECEIPT_KEYS.t1;
+}
+
+// Projord AI's loop is called every TRIGGER_UPLOADS usable recordings, with its secret; a failed
+// call is tried again at the next upload; unset, nothing is called.
+{
+  const store = new Map();
+  const BUCKET = {
+    async get(key) { const o = store.get(key); return o ? { json: async () => JSON.parse(o) } : null; },
+    async put(key, body) { store.set(key, body); },
+  };
+  const sent = [];
+  let up = false;
+  globalThis.fetch = async (url, init) => { sent.push({ url, auth: init.headers.authorization, body: JSON.parse(init.body) }); return { ok: up }; };
+  const env = { BUCKET, PROJORD_AI_TRIGGER_URL: "https://loop.example/trigger", PROJORD_AI_TRIGGER_SECRET: "k".repeat(40) };
+  const usable = { tasks: [{ request: "save the file" }] };
+  assert.equal(await countForTrainer(env, { tasks: [{ request: " " }] }), false, "no request: not counted");
+  for (let i = 1; i < TRIGGER_UPLOADS; i++) assert.equal(await countForTrainer(env, usable), false);
+  assert.equal(sent.length, 0);
+  assert.equal(await countForTrainer(env, usable), false, "the service didn't answer: kept for next time");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], { url: "https://loop.example/trigger", auth: `Bearer ${"k".repeat(40)}`, body: { reason: "uploads" } });
+  up = true;
+  assert.equal(await countForTrainer(env, usable), true);
+  assert.equal(JSON.parse(store.get("trainer/projord-ai-pending.json")).uploads, 0);
+  assert.equal(await notifyTrainer({ BUCKET }, "deleted"), false, "unset: nothing called");
+  assert.equal(sent.length, 2);
+  // A deletion whose call fails is kept for the daily purge to send again; the count is untouched.
+  up = false;
+  assert.equal(await deletedForTrainer(env), false);
+  assert.deepEqual(sent.at(-1).body, { reason: "deleted" });
+  let p = JSON.parse(store.get("trainer/projord-ai-pending.json"));
+  assert.equal(p.deleted, true);
+  assert.equal(p.uploads, 0);
+  await countForTrainer(env, usable);
+  assert.equal(JSON.parse(store.get("trainer/projord-ai-pending.json")).deleted, true, "an upload keeps the deletion waiting");
+  up = true;
+  assert.equal(await deletedForTrainer(env), true);
+  p = JSON.parse(store.get("trainer/projord-ai-pending.json"));
+  assert.equal(p.deleted, undefined);
+  assert.equal(p.uploads, 1);
 }
 
 console.log("tester checks pass");

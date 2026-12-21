@@ -88,6 +88,9 @@ fn settings(provider: &str, model: &str) -> Result<RunSettings> {
     };
     if p == Provider::Projord {
         let url = std::env::var("PANORAM_TASK_URL").map_err(|_| anyhow!("set PANORAM_TASK_URL to the server's address plus /v1"))?;
+        // Named in the command itself (the switching rule's model server next to it on Modal):
+        // trusted for this run, not saved.
+        crate::local_trust::named_for_run(&url);
         return Ok(RunSettings {
             provider: p,
             api_key: std::env::var("PANORAM_TASK_KEY").unwrap_or_default(),
@@ -155,26 +158,44 @@ fn windows(set: &Set, task: &Value) -> String {
 /// The request text exactly as agent.rs builds it, with the task's made-up windows.
 fn request_text(set: &Set, task: &Value) -> String {
     let say = task["say"].as_str().unwrap_or("");
-    let mut text = String::from("<trigger_source>audio_command</trigger_source>\n<recent_voice_transcript>\n");
+    let mut text = String::from(crate::agent::TRIGGER_AUDIO);
     let prev = task["previous"].as_array();
+    let mut said: Vec<String> = prev.map(|p| vec![p[0].as_str().unwrap_or("").to_string()]).unwrap_or_default();
+    said.push(say.to_string());
+    text.push_str(&crate::agent::voice_transcript(&said));
     if let Some(p) = prev {
-        text.push_str(&format!("- {}\n", p[0].as_str().unwrap_or("")));
-    }
-    text.push_str(&format!("- {say}\n</recent_voice_transcript>\n"));
-    if let Some(p) = prev {
-        text.push_str(&format!(
-            "<previous_task>\nrequest: {}\nyour reply: {}\n</previous_task>\n",
-            p[0].as_str().unwrap_or(""),
-            p[1].as_str().unwrap_or("")
-        ));
+        text.push_str(&crate::agent::previous_task_note(p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or("")));
     }
     let wins = windows(set, task);
     let front = wins.lines().find(|l| l.ends_with("[focused]")).and_then(|l| l.split(" | ").nth(1)).unwrap_or("").to_string();
     let request = task["request"].as_str().unwrap_or(say);
     let asked = format!("{request} {say}");
     text.push_str(&crate::knowledge::notes_with(&asked, &front, &|a| (a == "open_windows").then(|| wins.clone())));
-    text.push_str(&format!("<request>{request}</request>\nThe current screenshot is attached."));
+    // agent.rs adds the open windows after the notes when no note attached them.
+    if !text.contains("<open_windows>") {
+        text.push_str(&crate::agent::open_windows_note(&wins));
+    }
+    text.push_str(&crate::connectors::request_note(&asked));
+    text.push_str(&crate::agent::request_line(request));
     text
+}
+
+/// `Panoram --dump-request [--os windows|mac|linux] [--width W] [--height H]`: the request Panoram
+/// sends a Chat Completions model, as templates (brain::request_template), for training Projord's
+/// AI on exactly what it will be sent. Prints JSON.
+pub fn dump_request(args: &[String]) -> Result<()> {
+    use crate::agent::Os;
+    let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let os = match opt("--os").as_deref() {
+        None => Os::current(),
+        Some("windows") => Os::Windows,
+        Some("mac" | "macos") => Os::Mac,
+        Some("linux") => Os::Linux,
+        Some(o) => bail!("unknown --os {o}: windows, mac or linux"),
+    };
+    let n = |name: &str, d: u32| opt(name).and_then(|v| v.parse().ok()).unwrap_or(d);
+    println!("{}", serde_json::to_string_pretty(&brain::request_template(os, n("--width", 1366), n("--height", 768)))?);
+    Ok(())
 }
 
 // ───────────── grading ─────────────

@@ -242,6 +242,16 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // What Projord's AI is trained on: the request Panoram sends, as templates.
+    if std::env::args().nth(1).as_deref() == Some("--dump-request") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        if let Err(e) = taskset::dump_request(&args) {
+            eprintln!("dump request failed: {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     // The task set (tests/tasks): `Panoram --task-check <service> <model>`, `--route-check`.
     if matches!(std::env::args().nth(1).as_deref(), Some("--task-check" | "--route-check")) {
         let args: Vec<String> = std::env::args().skip(2).collect();

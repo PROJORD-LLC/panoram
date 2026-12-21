@@ -7,8 +7,8 @@ use std::io::Cursor;
 
 /// Longest edge we send to the model. 1366x768 sits inside every provider's image limits and the
 /// recommended computer-use resolutions, which keeps click accuracy high and token cost low.
-const MAX_EDGE: f64 = 1366.0;
-const MAX_PIXELS: f64 = 1_150_000.0;
+pub(crate) const MAX_EDGE: f64 = 1366.0;
+pub(crate) const MAX_PIXELS: f64 = 1_150_000.0;
 
 pub struct Shot {
     /// Full-resolution capture (physical pixels).
@@ -135,15 +135,15 @@ pub fn mime_of(b64: &str) -> &'static str {
 }
 
 /// Side of the squares the screen is split into to find what changed, in model pixels.
-const TILE: u32 = 24;
+pub(crate) const TILE: u32 = 24;
 /// A pixel counts as changed when a color channel moves by more than this; a tile counts as
 /// changed when at least `TILE_MIN` of its pixels did (ignores dithering and noise).
-const PIX_DELTA: i16 = 24;
-const TILE_MIN: u32 = 4;
+pub(crate) const PIX_DELTA: i16 = 24;
+pub(crate) const TILE_MIN: u32 = 4;
 /// Above this share of the screen changed, sending the whole screen is simpler and about as cheap.
-const MAX_CHANGED: f64 = 0.45;
+pub(crate) const MAX_CHANGED: f64 = 0.45;
 /// At most this many separate areas; more than that and the whole screen goes.
-const MAX_AREAS: usize = 4;
+pub(crate) const MAX_AREAS: usize = 4;
 
 /// What changed between two model-size frames: `None` when the whole screen should be sent
 /// (different size, or too much changed), otherwise the changed areas as [x0, y0, x1, y1] in
