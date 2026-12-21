@@ -41,7 +41,10 @@ impl Step {
 /// How sure the model must be before its pick is used.
 const SURE: f32 = 0.6;
 
-struct Model {
+/// The sorter's kind of model; Pano's setup model (setup_model.rs) is one too, with more heads.
+pub(crate) struct Model {
+    /// Version 2 features ("PQU2", the setup model): the last clause's letters too.
+    v2: bool,
     buckets: usize,
     dim: usize,
     hidden: usize,
@@ -64,10 +67,12 @@ fn f16_to_f32(h: u16) -> f32 {
 }
 
 impl Model {
-    fn parse(b: &[u8]) -> Option<Model> {
-        if b.get(..4)? != b"PQU1" {
-            return None;
-        }
+    pub(crate) fn parse(b: &[u8]) -> Option<Model> {
+        let v2 = match b.get(..4)? {
+            b"PQU1" => false,
+            b"PQU2" => true,
+            _ => return None,
+        };
         let mut at = 4usize;
         let rd_u32 = |at: &mut usize| -> Option<usize> {
             let s = b.get(*at..*at + 4)?;
@@ -101,13 +106,19 @@ impl Model {
             let bias = floats(list.len(), &mut at)?;
             heads.push((step, list, w, bias));
         }
-        (at == b.len()).then_some(Model { buckets, dim, hidden, emb, hid_w, hid_b, heads })
+        (at == b.len()).then_some(Model { v2, buckets, dim, hidden, emb, hid_w, hid_b, heads })
     }
 
     /// Each label of the step with its probability.
     fn scores(&self, step: Step, text: &str) -> Vec<(String, f32)> {
-        let Some((_, labels, w, bias)) = self.heads.iter().find(|h| h.0 == step.name()) else { return Vec::new() };
-        let feats = features(text);
+        self.head_scores(step.name(), text, None)
+    }
+
+    /// Each label of `head` with its probability, among `allowed` only when given (the others
+    /// get 0), as training/setup/train.py masks them.
+    pub(crate) fn head_scores(&self, head: &str, text: &str, allowed: Option<&[&str]>) -> Vec<(String, f32)> {
+        let Some((_, labels, w, bias)) = self.heads.iter().find(|h| h.0 == head) else { return Vec::new() };
+        let feats = features(text, self.v2);
         let mut mean = vec![0f32; self.dim];
         for f in &feats {
             let row = (fnv1a(f) as usize % self.buckets) * self.dim;
@@ -120,12 +131,27 @@ impl Model {
         let h: Vec<f32> = (0..self.hidden)
             .map(|i| (self.hid_b[i] + self.hid_w[i * self.dim..(i + 1) * self.dim].iter().zip(&mean).map(|(a, b)| a * b).sum::<f32>()).max(0.0))
             .collect();
-        let logits: Vec<f32> =
-            (0..labels.len()).map(|j| bias[j] + w[j * self.hidden..(j + 1) * self.hidden].iter().zip(&h).map(|(a, b)| a * b).sum::<f32>()).collect();
+        let logits: Vec<f32> = (0..labels.len())
+            .map(|j| match allowed {
+                Some(ok) if !ok.contains(&labels[j].as_str()) => f32::MIN,
+                _ => bias[j] + w[j * self.hidden..(j + 1) * self.hidden].iter().zip(&h).map(|(a, b)| a * b).sum::<f32>(),
+            })
+            .collect();
         let top = logits.iter().cloned().fold(f32::MIN, f32::max);
-        let exp: Vec<f32> = logits.iter().map(|l| (l - top).exp()).collect();
+        let exp: Vec<f32> = logits.iter().map(|l| if *l == f32::MIN { 0.0 } else { (l - top).exp() }).collect();
         let sum: f32 = exp.iter().sum();
         labels.iter().cloned().zip(exp.iter().map(|e| e / sum)).collect()
+    }
+
+    /// The likeliest of `allowed` labels of `head` and its probability.
+    pub(crate) fn best(&self, head: &str, text: &str, allowed: &[&str]) -> Option<(String, f32)> {
+        self.head_scores(head, text, Some(allowed)).into_iter().filter(|(l, _)| allowed.contains(&l.as_str())).max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The labels of `head`, in order.
+    #[cfg(test)]
+    pub(crate) fn labels(&self, head: &str) -> Option<&[String]> {
+        self.heads.iter().find(|h| h.0 == head).map(|h| h.1.as_slice())
     }
 }
 
@@ -176,7 +202,8 @@ fn fnv1a(s: &str) -> u32 {
     h
 }
 
-fn features(text: &str) -> Vec<String> {
+/// `v2`: also the letters of the last clause after a change of mind (training/setup/train.py).
+fn features(text: &str, v2: bool) -> Vec<String> {
     let ws = words(text);
     let mut out = Vec::new();
     for w in &ws {
@@ -203,6 +230,16 @@ fn features(text: &str) -> Vec<String> {
     for w in &ws[last..] {
         out.push(format!("t:{w}"));
     }
+    if v2 && last > 0 {
+        for w in &ws[last..] {
+            let p: Vec<char> = format!(" {w} ").chars().collect();
+            for n in [3, 4, 5] {
+                for i in 0..(p.len() + 1).saturating_sub(n) {
+                    out.push(format!("tc:{}", p[i..i + n].iter().collect::<String>()));
+                }
+            }
+        }
+    }
     if ws.is_empty() {
         out.push("e:empty".to_string());
     }
@@ -216,11 +253,17 @@ mod tests {
     #[test]
     fn features_match_python() {
         // From train.py: features("Uh, Claude... no, OpenAI.")
-        let f = features("Uh, Claude... no, OpenAI.");
+        let f = features("Uh, Claude... no, OpenAI.", false);
         assert!(f.contains(&"w:claude".to_string()));
         assert!(f.contains(&"b:no openai".to_string()));
         assert!(f.contains(&"t:openai".to_string()) && !f.contains(&"t:claude".to_string()));
         assert!(f.contains(&"c: op".to_string()));
+        assert!(!f.iter().any(|x| x.starts_with("tc:")));
+        // Version 2 (training/setup/train.py): the last clause's letters too, in the same order.
+        let f2 = features("Uh, Claude... no, OpenAI.", true);
+        assert_eq!(&f2[..f.len()], &f[..]);
+        assert!(f2.contains(&"tc: op".to_string()) && !f2.contains(&"tc: cl".to_string()));
+        assert!(!features("Anthropic.", true).iter().any(|x| x.starts_with("tc:")));
         // FNV-1a's published value for "a".
         assert_eq!(fnv1a("a"), 0xe40c292c);
     }

@@ -1,213 +1,130 @@
-//! Pano's setup model (owner, Dec 21, 2026): a small part of Projord AI that ships with Panoram and
-//! runs on this computer, so setup is understood offline and before the terms, with nothing sent
-//! anywhere. It only understands setup (setup_ai.rs): which way to connect an AI, the names,
-//! Pano's own controls and questions about the choices. Its job is to get the person onto an AI
-//! other than itself, so it isn't a general assistant.
+//! Pano's setup model (owner, Dec 21, 2026): a small part of Projord AI that ships inside Panoram
+//! and runs on this computer, so setup is understood offline and before the terms, with nothing
+//! sent anywhere. It's the sorter (understand.rs) grown to all of setup: the same kind of model,
+//! about 2 MB, read in-process in well under a millisecond per line, with no server and no
+//! download. It has one head per setup step, which picks one of the tools that step allows
+//! (setup_ai.rs).
 //!
-//! It runs the way the free model does (free_model.rs): llama.cpp's server on this computer,
-//! asked in the OpenAI format through llm.rs as `Provider::Local`. On the processor only, with a
-//! few threads, so it starts fast and leaves the graphics card alone. It starts when setup does
-//! ([`Session`]) and stops when setup ends or Panoram quits.
+//! Its only job is getting the person set up with another AI: Projord's, their own key, or a
+//! model on this computer. It never writes what Pano says.
 //!
-//! It's never trained on what people say: Projord trains it on examples it writes and records
-//! itself, and each version is reviewed before it ships (docs/setup-model-plan.md). Until a
-//! version is approved, [`RELEASE`] is None and setup uses its set phrases and the sorter
-//! (understand.rs), as it does whenever this model can't load. `PANORAM_SETUP_MODEL` (a .gguf
-//! path) runs a candidate for evaluation.
+//! It's never trained on what people say, or on any AI service's answers. Projord trains it on its
+//! own examples (training/setup), and each version is reviewed and approved by the owner before it
+//! ships (docs/setup-model-plan.md). A version is used only when its SHA-256 is [`RELEASE`]'s;
+//! until then setup uses its set phrases and the sorter, as before. `PANORAM_SETUP_MODEL` (a file
+//! from training/setup/train.py) runs a candidate for evaluation, and `PANORAM_SETUP_AI=0` turns
+//! it off.
 
-use crate::config::{Provider, RunSettings};
-use anyhow::{anyhow, bail, Context, Result};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::AtomicBool;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use crate::understand::Model;
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
-/// An approved version: its file and SHA-256.
+/// The version built into this copy: approved only if [`RELEASE`] names its SHA-256.
+static BYTES: &[u8] = include_bytes!("../assets/setup.bin");
+
+/// An approved version: its name and the SHA-256 of `assets/setup.bin`.
 pub struct Release {
-    pub file: &'static str,
+    pub version: &'static str,
     pub sha256: &'static str,
 }
 
-/// The approved version that ships, carried in the full build and downloaded with updates when it
-/// changes. None until the first one is approved (docs/setup-model-plan.md).
+/// The approved version, set by the owner's approval (docs/setup-model-plan.md). None: no version
+/// is approved yet, so setup runs on the set phrases and the sorter.
 pub const RELEASE: Option<Release> = None;
-pub const SOURCES: [&str; 1] = ["https://builds.projord.com/models/projord-setup"];
-const DIR: &str = "projord-setup";
-/// The name the server gives the model.
-pub const ALIAS: &str = "projord-setup";
-const PORT: u16 = 41781;
-/// Room for the instructions, the step and the conversation so far.
-const CONTEXT: u32 = 4096;
 
-fn release_file(models: &std::path::Path) -> Option<crate::fetch::File> {
-    let r = RELEASE?;
-    Some(crate::fetch::File::new(r.file, models.join(DIR).join(r.file), r.sha256))
+fn sha256(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// What the full build carries for it (bundle.rs), once a version is approved.
-pub fn files_for_bundle(models: &std::path::Path) -> Option<Vec<crate::fetch::File>> {
-    release_file(models).map(|f| vec![f])
+/// The built-in version, whether or not it's approved (for measuring it).
+pub fn candidate() -> Option<&'static Model> {
+    static M: OnceLock<Option<Model>> = OnceLock::new();
+    M.get_or_init(|| Model::parse(BYTES)).as_ref()
 }
 
-/// The model file: a candidate named by `PANORAM_SETUP_MODEL`, or the approved version, copied out
-/// of this copy of Panoram (or downloaded with an update) and checked.
-fn model_path() -> Result<PathBuf> {
-    if let Some(p) = std::env::var_os("PANORAM_SETUP_MODEL").map(PathBuf::from) {
-        return if p.is_file() { Ok(p) } else { Err(anyhow!("{} isn't a file", p.display())) };
-    }
-    let f = release_file(&crate::config::models_dir()).ok_or_else(|| anyhow!("no setup model approved yet"))?;
-    crate::fetch::get("Pano's setup model", &SOURCES, std::slice::from_ref(&f), &AtomicBool::new(false), &|_| {})?; // gate: fetch::get checks each source
-    Ok(f.to)
+/// A candidate file named by `PANORAM_SETUP_MODEL`.
+fn from_file() -> Option<&'static Model> {
+    static M: OnceLock<Option<Model>> = OnceLock::new();
+    M.get_or_init(|| {
+        let path = std::env::var_os("PANORAM_SETUP_MODEL")?;
+        let m = std::fs::read(&path).ok().and_then(|b| Model::parse(&b));
+        if m.is_none() {
+            crate::logs::append("setup model", &format!("couldn't read {}", std::path::Path::new(&path).display()));
+        }
+        m
+    })
+    .as_ref()
 }
 
-/// Whether this copy has a setup model to run (and it isn't turned off with
-/// `PANORAM_SETUP_AI=0`).
-pub fn exists() -> bool {
-    !std::env::var("PANORAM_SETUP_AI").is_ok_and(|v| v == "0") && (std::env::var_os("PANORAM_SETUP_MODEL").is_some() || RELEASE.is_some())
-}
-
-enum State {
-    Off,
-    Loading,
-    Ready(Child, String),
-    Failed,
-}
-
-static STATE: Mutex<State> = Mutex::new(State::Off);
-
-/// The settings to ask it with, once it's running.
-pub fn settings() -> Option<RunSettings> {
-    let mut s = STATE.lock().ok()?;
-    let url = match &mut *s {
-        State::Ready(child, url) => match child.try_wait() {
-            Ok(None) => url.clone(),
-            _ => {
-                crate::logs::append("setup model", "the server stopped");
-                *s = State::Failed;
-                return None;
-            }
-        },
-        _ => return None,
-    };
-    Some(RunSettings {
-        provider: Provider::Local,
-        api_key: String::new(),
-        base_url: url,
-        agent_model: ALIAS.into(),
-        fast_model: None,
-        router_model: ALIAS.into(),
-        projord: false,
-        simple_local: None,
+/// Whether the built-in version is the approved one.
+pub fn approved() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| match RELEASE {
+        Some(r) if r.sha256 == sha256(BYTES) => {
+            crate::logs::append("setup model", &format!("using Pano's setup model, version {}", r.version));
+            true
+        }
+        Some(r) => {
+            crate::logs::append("setup model", &format!("version {} isn't the file built in; set phrases instead", r.version));
+            false
+        }
+        None => false,
     })
 }
 
-/// Whether `url` is the setup model's server, the one Panoram started on this computer.
-pub fn is_ours(url: &str) -> bool {
-    STATE.lock().is_ok_and(|s| matches!(&*s, State::Ready(_, u) if u == url && u.starts_with("http://127.0.0.1:")))
-}
-
-/// Whether it's still starting.
-pub fn loading() -> bool {
-    STATE.lock().is_ok_and(|s| matches!(*s, State::Loading))
-}
-
-/// Starts it in the background (once), then asks it something short so the instructions are
-/// read before the first thing said (`warm`, from setup_ai.rs).
-pub fn start(warm: fn()) {
-    if !exists() {
-        return;
+/// The setup model to use: a candidate named for evaluation, or the approved version. None when
+/// no version is approved (or it's turned off).
+pub fn model() -> Option<&'static Model> {
+    if std::env::var("PANORAM_SETUP_AI").is_ok_and(|v| v == "0") {
+        return None;
     }
-    {
-        let Ok(mut s) = STATE.lock() else { return };
-        if !matches!(*s, State::Off | State::Failed) {
-            return;
+    if std::env::var_os("PANORAM_SETUP_MODEL").is_some() {
+        return from_file();
+    }
+    approved().then(candidate).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The built-in version loads, has a head for each setup step with exactly that step's tools,
+    /// and an approval names exactly this file.
+    #[test]
+    fn built_in_version_loads() {
+        let m = candidate().expect("assets/setup.bin didn't load");
+        for step in crate::setup_ai::every_step() {
+            let head = crate::setup_ai::head(&step);
+            let labels = m.labels(head).unwrap_or_else(|| panic!("no {head} head"));
+            assert_eq!(labels, crate::setup_ai::allowed(&step), "{head}");
+            assert!(labels.iter().all(|l| crate::setup_ai::LABELS.contains(&l.as_str())), "{head}");
         }
-        *s = State::Loading;
+        // It's the sorter grown: the sorter's heads are there too.
+        for h in ["connect", "name_check", "terms", "training"] {
+            assert!(m.labels(h).is_some(), "{h}");
+        }
+        if let Some(r) = RELEASE {
+            assert_eq!(r.sha256, sha256(BYTES), "RELEASE names a different file than assets/setup.bin");
+        }
+        println!("assets/setup.bin: {} bytes, SHA-256 {}", BYTES.len(), sha256(BYTES));
     }
-    let _ = std::thread::Builder::new().name("setup model".into()).spawn(move || {
-        let t = Instant::now();
-        match launch() {
-            Ok((child, url)) => {
-                if let Ok(mut s) = STATE.lock() {
-                    *s = State::Ready(child, url);
-                }
-                warm();
-                crate::logs::append("setup model", &format!("ready in {:.1} s", t.elapsed().as_secs_f32()));
+
+    /// Panoram's copy gives PyTorch's probabilities: PANORAM_SETUP_REF=<ref.json from
+    /// `python train.py out --eval-only out/setup.pt --ref out/ref.json` in training/setup>.
+    #[test]
+    #[ignore]
+    fn matches_pytorch() {
+        let path = std::env::var("PANORAM_SETUP_REF").unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let m = model().or_else(candidate).unwrap();
+        let mut worst = 0f32;
+        for r in &rows {
+            let ours = m.head_scores(r["head"].as_str().unwrap(), r["text"].as_str().unwrap(), None);
+            for (i, (_, p)) in ours.iter().enumerate() {
+                worst = worst.max((p - r["probs"][i].as_f64().unwrap() as f32).abs());
             }
-            Err(e) => {
-                crate::logs::append("setup model", &format!("couldn't start ({e:#}); set phrases instead"));
-                if let Ok(mut s) = STATE.lock() {
-                    *s = State::Failed;
-                }
-            }
         }
-    });
-}
-
-fn launch() -> Result<(Child, String)> {
-    let model = model_path()?;
-    crate::free_model::install_engine(&AtomicBool::new(false), &|_| {})?;
-    let server = crate::free_model::server_path().ok_or_else(|| anyhow!("llama.cpp isn't installed"))?;
-    let port = if std::net::TcpListener::bind(("127.0.0.1", PORT)).is_ok() {
-        PORT
-    } else {
-        std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port()
-    };
-    let url = format!("http://127.0.0.1:{port}/v1");
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 4);
-    std::fs::create_dir_all(crate::free_model::engine_dir())?;
-    let log = std::fs::File::create(crate::free_model::engine_dir().join("setup-server.log"))?;
-    let mut cmd = Command::new(&server);
-    cmd.arg("-m")
-        .arg(&model)
-        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--alias", ALIAS, "-c", &CONTEXT.to_string()])
-        .args(["-ngl", "0", "-t", &threads.to_string(), "-np", "1", "--jinja"])
-        .current_dir(server.parent().unwrap_or(std::path::Path::new(".")))
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log);
-    crate::free_model::no_window(&mut cmd);
-    let mut child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(800))).http_status_as_error(false).build().into();
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(60) {
-        if agent.get(&format!("{url}/models")).call().is_ok_and(|r| r.status().is_success()) {
-            return Ok((child, url));
-        }
-        if !matches!(child.try_wait(), Ok(None)) {
-            bail!("llama-server stopped while loading the setup model");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    bail!("the setup model didn't load within a minute")
-}
-
-/// Stops it (setup is over, or Panoram is quitting).
-pub fn stop() {
-    let Ok(mut s) = STATE.lock() else { return };
-    if let State::Ready(child, _) = &mut *s {
-        let _ = child.kill();
-        let _ = child.wait();
-        crate::logs::append("setup model", "stopped");
-    }
-    *s = State::Off;
-}
-
-/// Held while setup runs: starts the setup model, and stops it when setup ends.
-pub struct Session;
-
-impl Session {
-    pub fn begin() -> Session {
-        start(crate::setup_ai::warm);
-        Session
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        stop();
+        println!("{} lines, largest difference {worst}", rows.len());
+        assert!(worst < 2e-3);
     }
 }
