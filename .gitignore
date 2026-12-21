@@ -17,3 +17,6 @@ supabase/.temp
 
 # eval_served.py results and saved requests (cloud/projord-model/COST.md)
 /eval/
+
+# Setup model training output (the approved file goes in assets/)
+training/setup/out/
