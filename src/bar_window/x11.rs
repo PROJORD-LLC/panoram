@@ -36,7 +36,7 @@ pub struct Window {
     front: bool,
     /// The most bytes one request may carry (images are sent in strips under it).
     max_request: usize,
-    /// "Reduce motion", looked up at most this often (it runs a small program).
+    /// "Reduce motion", as last looked up.
     reduce: Option<(bool, Instant)>,
 }
 
@@ -168,19 +168,8 @@ impl Window {
         (v.len() >= 4 && v[2] > 0 && v[3] > 0).then(|| (v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32))
     }
 
-    /// The desktop's "reduce animation" setting (GNOME's, which Ubuntu and most desktops follow).
     pub fn reduce_motion(&mut self) -> bool {
-        if let Some((on, at)) = self.reduce {
-            if at.elapsed() < Duration::from_secs(60) {
-                return on;
-            }
-        }
-        let on = std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
-            .output()
-            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "false");
-        self.reduce = Some((on, Instant::now()));
-        on
+        super::reduce_motion(&mut self.reduce)
     }
 
     /// Where the pointer is, and whether the left button is down. On XWayland the position is
@@ -367,6 +356,7 @@ pub fn pump(secs: f64) {
 
 /// For `--bar-check`: where a shown bar window is, if one is (found by its name).
 pub fn shown_now() -> Option<String> {
+    std::env::var_os("DISPLAY")?;
     let (conn, n) = RustConnection::connect(None).ok()?;
     let root = conn.setup().roots.get(n)?.root;
     let tree = conn.query_tree(root).ok()?.reply().ok()?;
