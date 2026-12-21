@@ -63,6 +63,8 @@ async function readAll(stream) {
 const fromRust = new Uint8Array(readFileSync(new URL("./lock.sample.bin", import.meta.url)));
 assert.ok(isSealed(fromRust));
 assert.deepEqual(await openBytes(env, fromRust), sample(CHUNK + 100));
+// The key under its new name opens it too, and wins over a wrong one under the old name.
+assert.deepEqual(await openBytes({ PROJORD_LOCK_KEY_T9: TEST_PRIVATE, LOCK_KEY_T9: TEST_PUBLIC }, fromRust), sample(CHUNK + 100));
 const streamed = await openStream(env, streamOf(fromRust), fromRust.length);
 assert.equal(streamed.size, CHUNK + 100);
 assert.deepEqual(await readAll(streamed.body), sample(CHUNK + 100));

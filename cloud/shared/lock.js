@@ -2,7 +2,7 @@
 // an ephemeral X25519 key, HKDF-SHA256, then AES-256-GCM in 64 KiB chunks. Shared by the tester and
 // agreement services; each opens a file as it arrives, so what's stored is what Panoram recorded.
 //
-// The private keys are worker secrets, one per key id: LOCK_KEY_P1 for "p1" (base64, the 32-byte
+// The private keys are worker secrets, one per key id: PROJORD_LOCK_KEY_P1 for "p1" (base64, the 32-byte
 // X25519 private key). Keep an old key while copies of Panoram that seal to it are still in use.
 // Make a key pair with make-lock-key.mjs (next to this file).
 //
@@ -12,6 +12,8 @@
 //                                   for large files; it errors if anything was changed or cut short
 //
 // Each throws (or the stream errors) on a changed, cut-short or unknown file.
+
+import { envFirst } from "./env.js";
 
 const MAGIC = [0x50, 0x4c, 0x4b, 0x31]; // "PLK1"
 const KIND_PROJORD = 1;
@@ -55,10 +57,10 @@ async function keyFor(env, header) {
   const eph = header.slice(6 + idLen, 6 + idLen + 32);
   const chunk = new DataView(header.buffer, header.byteOffset + 6 + idLen + 32, 4).getUint32(0);
   if (chunk !== CHUNK) throw new Error("unknown chunk size");
-  const secret = env[`LOCK_KEY_${id.toUpperCase()}`];
+  const secret = envFirst(env, `PROJORD_LOCK_KEY_${id.toUpperCase()}`, `LOCK_KEY_${id.toUpperCase()}`);
   if (!secret) throw new Error(`no private key for ${id}`);
   const raw = unb64(secret);
-  if (raw.length !== 32) throw new Error(`LOCK_KEY_${id.toUpperCase()} isn't 32 bytes`);
+  if (raw.length !== 32) throw new Error(`PROJORD_LOCK_KEY_${id.toUpperCase()} isn't 32 bytes`);
   const priv = await crypto.subtle.importKey("pkcs8", concat(PKCS8_X25519, raw), { name: "X25519" }, true, ["deriveBits"]);
   const pub = unb64url((await crypto.subtle.exportKey("jwk", priv)).x);
   const ephKey = await crypto.subtle.importKey("raw", eph, { name: "X25519" }, false, []);
