@@ -5,10 +5,11 @@ accounts.projord.com/api/ai/projord/ forwards to with PROJORD_MODEL_URL (this ap
 and PROJORD_MODEL_KEY. Nothing else should call it, except eval_served.py while measuring.
 
     modal run serve.py::download                      weights into the volume, once per model
-    PROJORD_SETUP=int4-l40s modal serve serve.py      a temporary copy for measuring
-    PROJORD_SETUP=int4-l40s modal deploy serve.py     put it live (scales to zero when idle)
+    modal serve serve.py                              a temporary copy for measuring
+    modal deploy serve.py                             put it live (scales to zero when idle)
 
-PROJORD_SETUP picks the model, its quantization and the card (SETUPS below). COST.md (this
+PROJORD_SETUP picks the model, its quantization and the card (SETUPS below); without it, the
+live setup, int4-l40s (the owner's choice, Dec 21, 2026). COST.md (this
 folder) says which to measure, what the measuring costs and the rule for switching. Swapping is a
 redeploy with a new setup; the relay and Panoram don't change, and the name served stays
 "projord-1".
@@ -33,9 +34,10 @@ import modal
 # What can be served. Each is a model (a Hugging Face id, or a folder in the volume for a
 # fine-tuned copy), how vLLM loads it, the card, and how many requests one card answers at once.
 SETUPS = {
-    # The first choice (December 2026): the 35B MoE in FP8 on an H100.
+    # The 35B MoE in FP8 on an H100: the first plan, now the baseline to measure against.
     "fp8-h100": {"model": "Qwen/Qwen3.5-35B-A3B-FP8", "gpu": "H100", "max_seqs": 32},
-    # The same model, Qwen's own 4-bit (GPTQ-Int4, about 20 GB) on a card at under half the price.
+    # The live setup (owner, Dec 21, 2026): the same model, Qwen's own 4-bit (GPTQ-Int4, about
+    # 20 GB) on a card at under half the price.
     "int4-l40s": {"model": "Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", "gpu": "L40S", "max_seqs": 24},
     # The 4-bit model on an H100: more steps an hour than FP8, for when the card is busy.
     "int4-h100": {"model": "Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", "gpu": "H100", "max_seqs": 48},
@@ -46,7 +48,7 @@ SETUPS = {
     # adapter saved in the volume as "projord-1-ft1", served under the same name.
     "9b-ft-l40s": {"model": "Qwen/Qwen3.5-9B", "quant": "fp8", "adapter": "projord-1-ft1", "gpu": "L40S", "max_seqs": 24},
 }
-SETUP = os.environ.get("PROJORD_SETUP", "fp8-h100")
+SETUP = os.environ.get("PROJORD_SETUP", "int4-l40s")
 CHOSEN = dict(SETUPS[SETUP])
 # A fine-tuned folder in the volume instead of the setup's model (merged weights).
 if os.environ.get("PROJORD_WEIGHTS"):
