@@ -2,7 +2,7 @@
 
 Not deployed yet. An OpenAI-compatible API (vLLM), which the relay at
 accounts.projord.com/api/ai/projord/ forwards to with PROJORD_MODEL_URL (this app's URL plus /v1)
-and PROJORD_MODEL_KEY. Nothing else should call it, except eval_served.py while measuring.
+and PROJORD_MODEL_API_KEY. Nothing else should call it, except eval_served.py while measuring.
 
     modal run serve.py::download                      weights into the volume, once per model
     modal serve serve.py                              a temporary copy for measuring
@@ -17,7 +17,8 @@ folder) says which to measure, what the measuring costs and the rule for switchi
 redeploy with a new setup; the relay and Panoram don't change, and the name served stays
 "projord-1".
 
-The key is the Modal secret "projord-model" (PROJORD_MODEL_KEY, the same value as the Worker's).
+The key is the Modal secret "projord-model" (PROJORD_MODEL_API_KEY, the same value as the Worker's;
+until it's retired, the old name PROJORD_MODEL_KEY works too).
 
 Privacy: recent vLLM logs prompts and replies only when started with --enable-log-requests, which
 this never passes; check the container's log on the version measured before switching it on.
@@ -96,9 +97,17 @@ image = (
     .add_local_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.py"), "/root/live.py")
 )
 weights = modal.Volume.from_name("projord-model-weights", create_if_missing=True)
-# PROJORD_SECRET: another secret with the same PROJORD_MODEL_KEY, for a measuring copy whose key
+# PROJORD_SECRET: another secret with the same PROJORD_MODEL_API_KEY, for a measuring copy whose key
 # is thrown away afterwards (COST.md's measured runs used "projord-model-eval").
 secret = modal.Secret.from_name(os.environ.get("PROJORD_SECRET", "projord-model"))
+
+
+def model_key() -> str:
+    """The server's key: its new name, else its old one until that's retired (projord-ops keys.json)."""
+    key = os.environ.get("PROJORD_MODEL_API_KEY") or os.environ.get("PROJORD_MODEL_KEY")
+    if not key:
+        raise KeyError("PROJORD_MODEL_API_KEY")
+    return key
 
 
 @app.function(image=image, volumes={"/weights": weights}, timeout=3600, env={"HF_HUB_OFFLINE": "0"})
@@ -119,7 +128,7 @@ def _args(chosen: dict | None = None, key: str | None = None) -> list:
     args = [
         "vllm", "serve", path,
         "--host", "0.0.0.0", "--port", "8000",
-        "--api-key", key or os.environ["PROJORD_MODEL_KEY"],
+        "--api-key", key or model_key(),
         "--max-model-len", str(MAX_LEN),
         # The instructions and tools are the same for every task, and each step resends the task
         # so far: both are read once and reused while they stay in the cache.
@@ -152,7 +161,7 @@ def _args(chosen: dict | None = None, key: str | None = None) -> list:
 def _warm_up():
     """One small request once the server answers, so the first person's step doesn't pay for
     loading kernels and filling the cache with the instructions."""
-    key = os.environ["PROJORD_MODEL_KEY"]
+    key = model_key()
     body = json.dumps({"model": SERVED, "max_tokens": 1, "messages": [{"role": "user", "content": "Hi"}]}).encode()
     for _ in range(900):
         try:

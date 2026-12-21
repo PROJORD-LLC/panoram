@@ -10,6 +10,8 @@
 //     they agree, the trainer doesn't use them either (training/pano_train/loop.py).
 // Each deletes the recording's inbox entry too.
 
+import { envFirst } from "../../shared/env.js";
+
 const DAY = 24 * 3600 * 1000;
 export const UNFINISHED_MS = 7 * DAY;
 export const KEEP_MS = (3 * 365 + 1) * DAY; // three years, a leap day included
@@ -87,15 +89,16 @@ export async function purge(bucket, { now = Date.now(), termsVersion, released =
 }
 
 /** Reports a run to Panoram's database (panoram_job_report). Needs SUPABASE_URL,
- * SUPABASE_PUBLISHABLE_KEY and the REPORT_KEY secret; does nothing without the key. */
+ * SUPABASE_PUBLISHABLE_KEY and the PROJORD_TESTER_REPORT_KEY secret (old name: REPORT_KEY); does nothing without the key. */
 export async function report(env, job, ok, detail, overdue = 0, ranAt = new Date()) {
-  if (!env.REPORT_KEY || !env.SUPABASE_URL) return;
+  const key = envFirst(env, "PROJORD_TESTER_REPORT_KEY", "REPORT_KEY");
+  if (!key || !env.SUPABASE_URL) return;
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_job_report`, {
     method: "POST",
     headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, "content-type": "application/json" },
     body: JSON.stringify({
       p_job: job,
-      p_key: env.REPORT_KEY,
+      p_key: key,
       p_ok: ok,
       p_detail: String(detail).slice(0, 2000),
       p_overdue: overdue,
