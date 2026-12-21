@@ -100,6 +100,9 @@ pub struct Heard {
     pub audio: Vec<f32>,
     /// It started while Panoram was speaking (or just after), so Panoram's own voice may be in it.
     pub over_pano: bool,
+    /// Over Pano, but the person stopped it by talking over it (interrupt.rs): their words, with
+    /// Pano's own taken out. Agreeing to anything still never counts over Pano.
+    pub talked_over: bool,
     /// Whisper wasn't sure it was words at all (see [`take_doubtful`]). Never an answer that
     /// changes anything.
     pub doubtful: bool,
@@ -211,6 +214,8 @@ fn run(
     };
     // Stopping Pano when someone talks over it (interrupt.rs).
     let mut watch = crate::interrupt::Watch::default();
+    // When someone last talked over Pano and stopped it: what they said is theirs, not its echo.
+    let talked_over_at: std::cell::Cell<Option<std::time::Instant>> = std::cell::Cell::new(None);
     let on_frame = |rms: f32, voiced: bool, pitched: bool| {
         if !echo.speaking() {
             // Faded down for a sound when a piece of speech ended: the next one plays at full
@@ -231,6 +236,7 @@ fn run(
             crate::interrupt::Act::Resume => ui.trace("Only a noise: Pano carries on"),
             crate::interrupt::Act::Stop(left) => {
                 echo.cut();
+                talked_over_at.set(Some(now));
                 let from = watch.onset.map(|o| o.elapsed() + left).unwrap_or(left);
                 ui.log(format!("Interrupted: Pano stops ({:.0} ms from your first sound to silence)", from.as_secs_f32() * 1000.0));
             }
@@ -246,9 +252,12 @@ fn run(
     };
     vad_loop(&rx, rate, running, voice, wake, on_frame, on_early, |utterance, last_chance| {
         let early_check = early.borrow_mut().take();
-        // When this audio began (it ended just now), to tell whether Panoram was talking over it.
+        // When the words began (the audio ended just now and opens with PREROLL_MS kept from
+        // before them), to tell whether Panoram was talking over them. Counting from the
+        // pre-roll meant an answer given right after Pano finished was taken as its echo.
         let started = std::time::Instant::now()
-            - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
+            - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32)
+            + std::time::Duration::from_millis(PREROLL_MS as u64);
         let pcm16 = resample_to_16k(utterance, rate);
         // Whose voice it is: already under way for a longer stretch, else worked out beside the
         // transcription (nothing when it's off).
@@ -306,12 +315,15 @@ fn run(
                     false
                 } else {
                     let over_pano = echo.overlapped(started);
+                    // They stopped Pano by talking over it during these words.
+                    let talked_over = over_pano
+                        && talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started);
                     let (mine, waited) = voice_check.verdict();
                     if mine.is_some() {
                         // Only how long it held things up: never the score or anything of the voice.
                         ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
                     }
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, doubtful, mine });
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine });
                     true
                 }
             }

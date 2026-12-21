@@ -118,8 +118,10 @@ impl Echo {
                 .lock()
                 .ok()
                 .and_then(|q| *q)
-                // Allow for room echo and audio latency just after it stopped.
-                .is_some_and(|q| q + Duration::from_millis(400) > started)
+                // Allow for room echo and audio latency just after it stopped. `started` is when
+                // the words began (not the sound kept from before them), so this is only the
+                // echo's tail: longer and quick answers were taken as Pano's own voice.
+                .is_some_and(|q| q + Duration::from_millis(250) > started)
     }
 }
 
@@ -278,7 +280,9 @@ static STARTING: Mutex<Option<Starting>> = Mutex::new(None);
 
 /// What's compared to tell that a caption and a spoken line are the same words.
 fn key(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).take(48).collect()
+    // A code shown in the bubble isn't spoken (overlay::code).
+    crate::overlay::without_codes(text)
+        .chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).take(48).collect()
 }
 
 fn same_words(a: &str, b: &str) -> bool {

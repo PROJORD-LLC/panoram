@@ -483,7 +483,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if heard.over_pano || heard.doubtful {
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
             ui.clear_caption();
             continue;
         }
@@ -1032,7 +1032,7 @@ fn connect_by_voice(
             }
             Err(RecvTimeoutError::Disconnected) => return false,
         };
-        if heard.over_pano {
+        if heard.over_pano && !heard.talked_over {
             ui.clear_caption();
             continue;
         }
@@ -1367,7 +1367,7 @@ fn sign_in_by_voice(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return SignedIn::Off,
         };
-        if heard.over_pano {
+        if heard.over_pano && !heard.talked_over {
             ui.clear_caption();
             continue;
         }
@@ -1565,7 +1565,7 @@ fn controller(
                     ui.status("Listening");
                     continue;
                 }
-                let sure = !h.over_pano && !h.doubtful && h.mine != Some(false);
+                let sure = !(h.over_pano && !h.talked_over) && !h.doubtful && h.mine != Some(false);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -2427,7 +2427,7 @@ fn controller(
                 ui.log(format!("Understood as \"{phrase}\"."));
                 settle(&ui, &current);
                 replay = Some(text.clone());
-                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, doubtful: false, mine: None });
+                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
