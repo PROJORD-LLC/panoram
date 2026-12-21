@@ -111,6 +111,9 @@ jobs:
             target/aarch64-apple-darwin/release/Panoram target/x86_64-apple-darwin/release/Panoram
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > $APP/Contents/Info.plist
+          # The login item SMAppService registers (src/autostart.rs), signed with the app.
+          mkdir -p $APP/Contents/Library/LaunchAgents
+          cp packaging/macos/com.projord.panoram.agent.plist $APP/Contents/Library/LaunchAgents/
           # Every size macOS asks for, down from the 1024 px picture.
           mkdir panoram.iconset
           for s in 16 32 128 256 512; do

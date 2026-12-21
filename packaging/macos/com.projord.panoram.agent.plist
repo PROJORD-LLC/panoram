@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Panoram's login item (part K, src/autostart.rs): SMAppService registers it from
+     Panoram.app/Contents/Library/LaunchAgents on macOS 13 and later. It starts Panoram asleep
+     (the argument), listening only for its name. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.projord.panoram.agent</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/Panoram</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Contents/MacOS/Panoram</string>
+		<string>--asleep</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

@@ -37,6 +37,8 @@ pub struct Engine {
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// Why it turned itself off: "Escape pressed", or the words that turned it off.
     off_reason: Arc<Mutex<String>>,
+    /// It stopped because "go to sleep" was said (part K, sleep.rs), not to turn off.
+    asleep: Arc<AtomicBool>,
 }
 
 struct Task {
@@ -56,6 +58,18 @@ impl Engine {
         bar: Option<(Arc<Overlay>, Arc<VoiceMeter>)>,
         greeting: Option<String>,
     ) -> Engine {
+        Self::start_woken(settings, ui, bar, greeting, None)
+    }
+
+    /// Like [`Engine::start_with`], with `first` (what was asked with Pano's name while asleep)
+    /// handled as soon as it starts.
+    pub fn start_woken(
+        settings: RunSettings,
+        ui: UiHandle,
+        bar: Option<(Arc<Overlay>, Arc<VoiceMeter>)>,
+        greeting: Option<String>,
+        first: Option<ears::Heard>,
+    ) -> Engine {
         let (overlay, voice_meter) = match bar {
             Some(b) => b,
             None => {
@@ -74,8 +88,10 @@ impl Engine {
             running: running.clone(),
             current_cancel: current_cancel.clone(),
             off_reason: Arc::new(Mutex::new("Escape pressed".into())),
+            asleep: Arc::new(AtomicBool::new(false)),
         };
         let off_reason = engine.off_reason.clone();
+        let asleep = engine.asleep.clone();
 
         // Escape, pressed anywhere, turns Panoram off at once: the task stops mid-action and the
         // window catches up on its next frame (see `is_running`).
@@ -98,7 +114,7 @@ impl Engine {
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting, first, asleep))
             .expect("spawn controller");
         engine
     }
@@ -125,6 +141,7 @@ impl Engine {
             running: running.clone(),
             current_cancel: Arc::new(Mutex::new(None)),
             off_reason: Arc::new(Mutex::new(String::new())),
+            asleep: Arc::new(AtomicBool::new(false)),
         };
         // Escape turns Panoram off here too, as everywhere.
         {
@@ -149,6 +166,11 @@ impl Engine {
     /// False once stopped, including by the Escape key or by voice.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
+    }
+
+    /// Whether it stopped to go to sleep ("Pano, go to sleep"), rather than to turn off.
+    pub fn went_to_sleep(&self) -> bool {
+        self.asleep.load(Ordering::Relaxed)
     }
 
     /// Why it turned itself off, once `is_running` is false.
@@ -1161,6 +1183,8 @@ fn controller(
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
     greeting: Option<String>,
+    first: Option<ears::Heard>,
+    asleep: Arc<AtomicBool>,
 ) {
     let action = match &settings.fast_model {
         Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
@@ -1247,7 +1271,8 @@ fn controller(
     let mut training_check = Instant::now();
     let mut last_heard = Instant::now();
     // Something said while the training question was up that wasn't an answer: handled next.
-    let mut handed_back: Option<ears::Heard> = None;
+    // Woken by name with a request ("Pano, open Chrome", part K): handled first.
+    let mut handed_back: Option<ears::Heard> = first;
     // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
@@ -1342,6 +1367,26 @@ fn controller(
         let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
         if !busy {
             current = None;
+        }
+
+        // "Pano, go to sleep" (part K): the bar closes and Panoram listens for its name only
+        // (sleep.rs, main.rs). Checked before turning off, which shares some of the words.
+        if crate::sleep::asks_sleep(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            if let Some(t) = &current {
+                t.cancel.store(true, Ordering::Relaxed);
+            }
+            asleep.store(true, Ordering::Relaxed);
+            if let Ok(mut r) = off_reason.lock() {
+                *r = "asleep".into();
+            }
+            ui.log("Going to sleep by voice: listening for Pano's name only.");
+            ui.clear_caption();
+            telemetry::utterance(&raw, "sleep", None);
+            running.store(false, Ordering::Relaxed);
+            ui.status("Asleep");
+            break;
         }
 
         // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before

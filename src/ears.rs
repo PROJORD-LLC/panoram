@@ -326,7 +326,7 @@ pub(crate) fn to_mono(samples: impl Iterator<Item = f32>, channels: usize) -> Ve
 }
 
 /// Energy-based voice activity detection with an adaptive noise floor.
-fn vad_loop(
+pub(crate) fn vad_loop(
     rx: &Receiver<Vec<f32>>,
     rate: usize,
     running: &AtomicBool,
