@@ -86,6 +86,7 @@ mod voice;
 mod voices;
 mod speaker;
 mod daisy;
+mod uncover;
 mod interrupt;
 mod whisper;
 mod pronounce;
@@ -501,6 +502,13 @@ fn window_wanted() -> bool {
     std::env::var_os("PANORAM_WINDOW").is_some_and(|v| v == "1")
 }
 
+/// Whether Panoram gets a taskbar button: opened by the user (not by the computer at sign-in), so it
+/// can be pinned. The button shows nothing; clicking it turns Pano on, and closing it leaves Panoram
+/// running by the clock. Not on a Mac, where the Dock already has Panoram's icon.
+fn taskbar_button_wanted() -> bool {
+    !window_wanted() && !cfg!(target_os = "macos") && !std::env::args().any(|a| a == autostart::AT_SIGN_IN)
+}
+
 /// Opens Panoram's window, unless a copy is already running: then that copy comes to the front
 /// and this one exits.
 fn gui() -> eframe::Result {
@@ -523,8 +531,8 @@ fn gui() -> eframe::Result {
         viewport: viewport
             // No window (plan part M): everything is in the bar, by voice, and the tray icon.
             // The old window stays reachable with PANORAM_WINDOW=1 until the bar is confirmed.
-            .with_visible(window_wanted())
-            .with_taskbar(window_wanted())
+            .with_visible(window_wanted() || taskbar_button_wanted())
+            .with_taskbar(window_wanted() || taskbar_button_wanted())
             // A first guess: from the first frame on, the window sizes itself to its content.
             .with_inner_size([440.0, 400.0])
             .with_resizable(false)
@@ -570,6 +578,12 @@ struct App {
     turned_on_at_start: bool,
     /// Started by the computer at sign-in, with setup done: it starts asleep (part K).
     start_asleep: bool,
+    /// The taskbar button is showing (see [	askbar_button_wanted]), and it has been minimized
+    /// once (so a restore after that is the user clicking it).
+    taskbar_button: bool,
+    taskbar_armed: bool,
+    /// Quit was chosen: the window really closes.
+    quitting: bool,
     /// Asleep: listening for Pano's name only (sleep.rs).
     sleeper: Option<sleep::Sleeper>,
     /// What the last "Delete my data" said, if it was used.
@@ -727,6 +741,9 @@ impl App {
             update_said: false,
             turned_on_at_start: false,
             start_asleep,
+            taskbar_button: taskbar_button_wanted(),
+            taskbar_armed: false,
+            quitting: false,
             sleeper: None,
             forget_msg: Default::default(),
             tester_adult: false,
@@ -1453,6 +1470,31 @@ impl App {
         self.stop();
     }
 
+    /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
+    /// off screen: clicking the button restores it, which turns Pano on and minimizes it again.
+    /// Closing it takes the button away; Panoram keeps running by the clock.
+    fn taskbar_button(&mut self, ctx: &egui::Context) {
+        let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
+        if close && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.taskbar_button = false;
+            self.ui.log("Taskbar button closed: Panoram keeps running by the clock.");
+            return;
+        }
+        match minimized {
+            Some(true) => self.taskbar_armed = true,
+            Some(false) => {
+                if std::mem::take(&mut self.taskbar_armed) {
+                    self.ui.log("Taskbar button clicked: turning on.");
+                    self.turn_on();
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            None => {}
+        }
+    }
+
     fn turn_on(&mut self) {
         // Asleep: waking up (the tray icon, starting Panoram again, a panoram:// link).
         tester::set_asleep(false);
@@ -1540,10 +1582,16 @@ impl eframe::App for App {
                 self.ui.success(format!("Panoram {v} is installed. It starts the next time Panoram starts."));
             }
         }
+        if self.taskbar_button {
+            self.taskbar_button(ctx);
+        }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
         for action in tray::take_actions() {
             match action {
-                tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                tray::Action::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 tray::Action::TurnOff => {
                     self.turn_off();
                     chime::play(chime::Sound::Quit);
@@ -1655,7 +1703,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // No window (plan part M): eframe showed it after the first frame; hide it again.
         if !window_wanted() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            if !self.taskbar_button {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
             return;
         }
         pointer_on_clickables(ui.ctx());

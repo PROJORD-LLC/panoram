@@ -1374,6 +1374,8 @@ fn sign_in_by_voice(
             return SignedIn::No;
         }
     };
+    // The bar moves off the code on the page if it covers it (uncover.rs).
+    let _keep_code_in_view = crate::uncover::watch_code(&d.user_code);
     if connect::open_sign_in_page(&d.verify_url) {
         tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
     } else {
