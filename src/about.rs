@@ -177,9 +177,9 @@ pub fn facts() -> String {
     });
     line("Names it mishears: when Pano acts on a name it heard a little differently (\"antheropic\" for Anthropic) and the user doesn't say no, the pair is kept on this computer (heard-fixes.json) so the name is heard right next time. It learns only from the user's own choices, Panoram's rules and Projord's or this computer's own models, never from another company's model.".into());
     line(format!(
-        "Setup: until an AI is connected, what's said is understood on this computer, so setup works offline and nothing said leaves the computer. {}",
-        if crate::setup_model::exists() {
-            "This copy has Pano's setup model for it: a small part of Projord AI that ships with Panoram, knows only setup, and is trained only on examples Projord writes, never on what people say."
+        "Setup: until an AI is connected, what's said is understood on this computer, so setup works offline and nothing said leaves the computer. Until then Pano does only setup: it answers questions about the choices, and anything else, such as opening a program, waits until an AI is connected. {}",
+        if crate::setup_model::model().is_some() {
+            "This copy has Pano's setup model for it: a small part of Projord AI built into Panoram, which knows only setup and is trained only on examples Projord writes, never on what people say."
         } else {
             "This copy uses set phrases and a small sorter for it."
         }
