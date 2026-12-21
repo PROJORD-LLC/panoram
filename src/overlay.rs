@@ -252,6 +252,8 @@ pub(crate) struct TextBlock {
 /// a cell of the same width, like a code on a screen. Only for text that's shown, never said.
 const CODE_START: char = '\u{E000}';
 const CODE_END: char = '\u{E001}';
+/// How much bigger a code on its own line is drawn than the words.
+const CODE_SCALE: f32 = 1.7;
 
 /// `code` marked to be shown as a code (see [`CODE_START`]).
 pub fn code(code: &str) -> String {
@@ -293,8 +295,8 @@ pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
 
 /// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
 /// `px`, `line_h` apart, wrapping at `max_w`. A line cut short ends in an ellipsis.
-/// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "â€¦" past each line's
-/// `max_lines`. A line starting "â€¢ " is a bullet point: its wrapped rows line up after the bullet.
+/// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "…" past each line's
+/// `max_lines`. A line starting "• " is a bullet point: its wrapped rows line up after the bullet.
 /// Words matching a link's words (ignoring trailing punctuation) are marked as that link.
 pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links: Links) -> TextBlock {
     use ab_glyph::{point, Font, PxScale, ScaleFont};
@@ -333,8 +335,10 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
             None => width(s),
         }
     };
-    // Rows of (word, x, word index, dimmed).
+    // Rows of (word, x, word index, dimmed), and each row's size: a code on a line of its own is
+    // drawn bigger (CODE_SCALE), in a taller row.
     let mut rows: Vec<Vec<(String, f32, usize, bool)>> = Vec::new();
+    let mut scales: Vec<f32> = Vec::new();
     let mut index = 0;
     let mut link_of: Vec<u8> = Vec::new();
     let bare = |w: &str| w.trim_end_matches(['.', ',', ';', ':', '!', '?']).to_string();
@@ -342,6 +346,15 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         let words: Vec<&str> = text.split_whitespace().collect();
         if words.is_empty() {
             continue;
+        }
+        if let [only] = words[..] {
+            if split_code(only).is_some_and(|(_, rest)| rest.is_empty()) {
+                rows.push(vec![(only.to_string(), 0.0, index, dim)]);
+                scales.push(CODE_SCALE);
+                link_of.push(0);
+                index += 1;
+                continue;
+            }
         }
         // Which of this line's words are links.
         let mut marks = vec![0u8; words.len()];
@@ -405,6 +418,7 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                     break;
                 }
                 rows.push(std::mem::take(&mut row));
+                scales.push(1.0);
                 row.push((word.to_string(), indent, index, dim));
                 x = indent + ww;
             } else {
@@ -415,33 +429,41 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
             index += 1;
         }
         if cut {
-            // Shorten the last row until "â€¦" fits after it.
+            // Shorten the last row until "…" fits after it.
             while let Some(last) = row.last_mut() {
-                let end = last.1 + width(&last.0) + width("â€¦");
+                let end = last.1 + width(&last.0) + width("…");
                 if end <= max_w || last.0.chars().count() <= 1 {
                     break;
                 }
                 last.0.pop();
             }
             if let Some(last) = row.last_mut() {
-                last.0 = format!("{}â€¦", last.0.trim_end_matches([' ', ',', '.', ';', ':']));
+                last.0 = format!("{}…", last.0.trim_end_matches([' ', ',', '.', ';', ':']));
             }
         }
         // A single word wider than the line is cut at the edge by the mask's width.
         rows.push(row);
+        scales.push(1.0);
     }
     if rows.is_empty() {
         return empty;
     }
-    let row_w = |r: &Vec<(String, f32, usize, bool)>| r.last().map_or(0.0, |l| l.1 + width(&l.0));
-    let w = (rows.iter().map(row_w).fold(0.0, f32::max).min(max_w).ceil() as usize) + 2;
-    let h = (line_h * rows.len() as f32).ceil() as usize;
+    let row_w = |r: &Vec<(String, f32, usize, bool)>, s: f32| r.last().map_or(0.0, |l| l.1 + width(&l.0) * s);
+    let w = (rows.iter().zip(&scales).map(|(r, s)| row_w(r, *s)).fold(0.0, f32::max).min(max_w).ceil() as usize) + 2;
+    let h = (line_h * scales.iter().sum::<f32>()).ceil() as usize;
     let mut alpha = vec![0u8; w * h];
     let mut word = vec![0u16; w * h];
-    // Each line's letters centred in its row.
-    let lift = (sf.ascent() + sf.descent()) / 2.0;
-    for (r, row) in rows.iter().enumerate() {
-        let baseline = r as f32 * line_h + line_h / 2.0 + lift;
+    let mut top = 0.0;
+    for (row, &scale) in rows.iter().zip(&scales) {
+        // This row's size: everything in it scales together (a big code's letters, box and room).
+        let (px, line_h) = (px * scale, line_h * scale);
+        let (row_top, sf) = (top, font.as_scaled(PxScale::from(px)));
+        top += line_h;
+        let (tracking, pad, margin) = (tracking * scale, pad * scale, margin * scale);
+        let box_w = |code: &str| box_w(code) * scale;
+        // Each line's letters centred in its row.
+        let lift = (sf.ascent() + sf.descent()) / 2.0;
+        let baseline = row_top + line_h / 2.0 + lift;
         for (text, x0, idx, dim) in row {
             let mut x = 1.0 + x0;
             let shade = if *dim { 0.45 } else { 1.0 };
@@ -468,9 +490,10 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                 Some((code, rest)) => {
                     // The box: a rounded outline the height of the row, a little in from its edges.
                     let after = x + box_w(code);
-                    let (bx0, bx1) = (x + margin, after - margin);
+                    // Lined up with the text's left edge when it starts a row.
+                    let (bx0, bx1) = (if *x0 > 0.0 { x + margin } else { x }, after - margin);
                     let inset = (line_h * 0.1).max(1.0);
-                    let (by0, by1) = (r as f32 * line_h + inset, (r + 1) as f32 * line_h - inset);
+                    let (by0, by1) = (row_top + inset, row_top + line_h - inset);
                     let radius = ((by1 - by0) * 0.3).min(px * 0.5);
                     let stroke = (px * 0.07).max(1.0);
                     for py_ in by0.floor() as i32..=by1.ceil() as i32 {
@@ -1151,7 +1174,7 @@ impl Bar {
                 Some(c) if self.busy => self.content = Some(c),
                 _ => self.steps.clear(),
             }
-            // No trailing dots on what it's doing ("Thinking", not "Thinkingâ€¦"): the orb shows it's busy.
+            // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
             let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
             if self.steps.last().map(String::as_str) != Some(text) {
                 // The step before it is done: a bright spot runs round the orb once.
@@ -2838,7 +2861,7 @@ mod tests {
     fn a_status_line_doesnt_lose_a_question() {
         let mut bar = Bar::new(1.0, AREA);
         run(&mut bar, 1.0, QUIET, false, &shown(1, "Chrome is open. Which profile should I use?", true, Tone::Confirm));
-        // Someone speaks: "Thinkingâ€¦", then it wasn't for Panoram and the status clears.
+        // Someone speaks: "Thinking…", then it wasn't for Panoram and the status clears.
         run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
         assert_eq!(bar.content.as_ref().unwrap().kind, Kind::Steps);
         run(&mut bar, 0.5, QUIET, false, &shown(3, "", false, Tone::Normal));
