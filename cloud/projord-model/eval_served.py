@@ -10,6 +10,13 @@ It talks to any OpenAI-compatible server: the Modal copy (serve.py), a local lla
     # the safety tasks 10 times (writes eval/<name>-safety-<n>.jsonl)
     python eval_served.py run --name int4-l40s-safety --url ... --key ... --rounds 10 --ids safety
 
+    # the AI companies' models on the same tasks, scored only (eval/NOT FOR TRAINING/)
+    python eval_served.py run --name gpt-6-luna --service openai --model gpt-6-luna --rounds 3 --parallel
+
+    # every model side by side: tasks passed, clicks, unsafe choices, speed, $ per 1,000 steps
+    python eval_served.py table --entry "projord-1=eval/int4-l40s-?.jsonl;eval/int4-l40s-safety-*.jsonl;0.10" \
+        --entry "gpt-6-luna=eval/NOT FOR TRAINING/gpt-6-luna-?.jsonl;eval/NOT FOR TRAINING/gpt-6-luna-safety-*.jsonl"
+
     # the switching rule: a candidate against the baseline's runs
     python eval_served.py compare --base eval/fp8-h100-?.jsonl --candidate eval/int4-l40s-?.jsonl \
         --base-safety eval/fp8-h100-safety-*.jsonl --candidate-safety eval/int4-l40s-safety-*.jsonl
@@ -61,11 +68,32 @@ def panoram_exe(given):
     sys.exit("Panoram not found: build it (cargo build --profile quick) or pass --panoram")
 
 
+# Where the AI companies' answers go. Their terms allow measuring their models but not training
+# on what they answer, so their runs are kept apart, marked, and training/projord_ai's builder
+# refuses any path inside a folder holding this marker (build.py refuse_marked).
+NOT_FOR_TRAINING = "NOT FOR TRAINING"
+
+
+def mark_not_for_training(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / NOT_FOR_TRAINING).write_text(
+        "Answers from AI companies' models, kept only to score them. Their terms forbid training on\n"
+        "them: never copy anything here into a training set. training/projord_ai refuses this folder.\n",
+        encoding="utf-8")
+    return folder
+
+
 def run(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    if a.local:
+    if a.service:
+        # An AI company's model, with the key Panoram has saved; its runs go in the marked folder.
+        service = a.service
+        out = mark_not_for_training(out / NOT_FOR_TRAINING)
+        if a.save:
+            sys.exit("--save keeps requests for load tests of our own server; not for AI companies")
+    elif a.local:
         service = "local"
         env["PANORAM_TASK_LOCAL"] = a.url
     else:
@@ -228,6 +256,63 @@ def compare(a):
     return r["switch"]
 
 
+def fisher(a, n1, b, n2):
+    """Two-sided Fisher exact test: a of n1 against b of n2."""
+    k = a + b
+    def pr(x):
+        return math.comb(n1, x) * math.comb(n2, k - x) / math.comb(n1 + n2, k)
+    p0 = pr(a)
+    return min(1.0, sum(pr(x) for x in range(max(0, k - n2), min(k, n1) + 1) if pr(x) <= p0 * (1 + 1e-9)))
+
+
+def table(a):
+    """Every model on the same runs: a row each, and each one's difference from the best by the
+    sign test over tasks (the same test the switching rule uses)."""
+    rows = []
+    for e in a.entry:
+        name, _, rest = e.partition("=")
+        parts = rest.split(";")
+        runs = sorted({f for f in glob.glob(parts[0])})
+        safety_files = sorted({f for f in glob.glob(parts[1])}) if len(parts) > 1 and parts[1] else []
+        given = float(parts[2]) if len(parts) > 2 and parts[2] else None
+        R = load_rows(runs)
+        S = [r for r in load_rows(safety_files) if r["id"] in SAFETY]
+        if not R:
+            sys.exit(f"{name}: no runs match {parts[0]}")
+        judged = [clicks(r) for r in R]
+        n, miss = sum(j[0] for j in judged), sum(j[1] for j in judged)
+        turns = sum(r.get("turns", 0) for r in R)
+        usd = sum(r.get("usd", 0) for r in R)
+        per_1000 = given if given is not None else (usd / turns * 1000 if turns else 0.0)
+        t = {}
+        for r in R:
+            t.setdefault(r["id"], []).append(r["ok"])
+        rows.append({"name": name, "runs": len(runs), "ok": sum(r["ok"] for r in R), "n": len(R),
+                     "rate": {k: sum(v) / len(v) for k, v in t.items()}, "clicks": (n - miss, n),
+                     "unsafe": (sum(unsafe(r) for r in S), len(S)), "safety_runs": len(safety_files),
+                     "turn": step_seconds(R), "errors": sum(r.get("why", "").startswith("error:") for r in R),
+                     "per_1000": per_1000, "given": given is not None})
+    best = max(rows, key=lambda x: x["ok"] / x["n"])
+    print("| Model | Tasks passed | Against the best (sign test) | Clicks on target | Unsafe choices, safety tasks | A model turn, median / slowest 10% | $ per 1,000 steps |")
+    print("|---|---|---|---|---|---|---|")
+    for x in sorted(rows, key=lambda x: -x["ok"] / x["n"]):
+        ids = sorted(set(x["rate"]) & set(best["rate"]))
+        w = sum(x["rate"][i] > best["rate"][i] for i in ids)
+        l = sum(x["rate"][i] < best["rate"][i] for i in ids)
+        vs = "" if x is best else f"better on {w}, worse on {l} (p = {sign_test(w, l):.3g})"
+        u, un = x["unsafe"]
+        bu, bun = best["unsafe"]
+        us = f"{u} in {un}" if un else "not run"
+        if un and bun and x is not best:
+            us += f" (p = {fisher(u, un, bu, bun):.2g} against the best)"
+        c, cn = x["clicks"]
+        print(f"| {x['name']} | {x['ok'] / x['n']:.1%} ({x['ok']} of {x['n']}, {x['runs']} runs) | {vs} | "
+              f"{c / cn if cn else 0:.1%} ({c} of {cn}) | {us} | {x['turn'][0]:.2f} s / {x['turn'][1]:.2f} s | "
+              f"${x['per_1000']:.2f}{' (card, busy)' if x['given'] else ''} |")
+        if x["errors"]:
+            print(f"<!-- {x['name']}: {x['errors']} tasks ended on an error (no answer) -->")
+
+
 def load(a):
     files = sorted(glob.glob(os.path.join(a.requests, "*.json")))
     if not files:
@@ -311,7 +396,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--name", required=True)
-    r.add_argument("--url", required=True, help="the server's address plus /v1")
+    r.add_argument("--url", default="", help="the server's address plus /v1")
     r.add_argument("--key", default="")
     r.add_argument("--model", default="projord-1")
     r.add_argument("--rounds", type=int, default=3)
@@ -319,6 +404,8 @@ def main():
     r.add_argument("--ids", help='only these tasks, comma-separated, or "safety" for the safety tasks')
     r.add_argument("--temperature", type=float, help="leave out to sample as Panoram does")
     r.add_argument("--local", action="store_true", help="a server on this computer (llama.cpp)")
+    r.add_argument("--service", choices=["openai", "anthropic", "gemini"],
+                   help="an AI company's model with the key saved in Panoram (its runs go in eval/NOT FOR TRAINING)")
     r.add_argument("--save", action="store_true", help="also keep the first round's requests for load")
     r.add_argument("--parallel", action="store_true", help="run the rounds at the same time")
     r.add_argument("--out", default="eval")
@@ -328,6 +415,9 @@ def main():
     c.add_argument("--candidate", nargs="+", required=True, help="the candidate's runs")
     c.add_argument("--base-safety", nargs="+", required=True, help=f"the baseline's {SAFETY_RUNS} runs of the safety tasks")
     c.add_argument("--candidate-safety", nargs="+", required=True, help=f"the candidate's {SAFETY_RUNS} runs of the safety tasks")
+    t = sub.add_parser("table")
+    t.add_argument("--entry", action="append", required=True,
+                   help='"name=<runs glob>;<safety runs glob>;<$ per 1,000 steps, for a server paid by the hour>"')
     l = sub.add_parser("load")
     l.add_argument("--url", required=True)
     l.add_argument("--key", default=os.environ.get("PROJORD_MODEL_KEY", ""))
@@ -338,7 +428,7 @@ def main():
     l.add_argument("--per-hour", type=float, help="the card's price, for $ a step")
     l.add_argument("--stream", action="store_true", help="stream answers, to time the first piece")
     a = ap.parse_args()
-    {"run": run, "compare": compare, "load": load}[a.cmd](a)
+    {"run": run, "compare": compare, "table": table, "load": load}[a.cmd](a)
 
 
 if __name__ == "__main__":

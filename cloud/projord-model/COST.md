@@ -4,14 +4,41 @@ For the owner. What can make `projord-1` cost less without worse choices, how to
 check each one before switching, what each setup measured on Modal, and what it
 should cost. Measured December 21, 2026.
 
-**The live setup: the 35B in 4-bit on an L40S (`int4-l40s`)**, the owner's choice
-(December 21, 2026) and `serve.py`'s default. It chose as well
-as today's setup (72% of tasks against 71%), landed the most clicks (93% against
-91%), made the fewest unsafe choices when the risky tasks were run 10 times, and
-runs on a card at under half the price. At 30,000 steps a month that's about $50
-instead of $145; at 300,000, about $575 instead of $1,270. Steps take a little
-longer: 1.3 seconds instead of 1.0 with one person, 3.8 instead of 2.0 with 16 at
-once. It passes the switching rule (below).
+**The live setup: the 35B in 4-bit on an L40S (`int4-l40s`)**, `serve.py`'s default. Measured
+for real on December 21, 2026 (below), it chose as well as the same model in FP8 on the same
+card (72.5% of tasks against 72.9%; better on 8 tasks, worse on 8), made fewer unsafe choices
+(14 against 16 in 110) and answers a third more steps an hour, so 1,000 busy steps cost $0.10
+instead of $0.15. It passes the switching rule (below) against both FP8 setups.
+
+## The setups as really served, December 21, 2026
+
+The first runs (the next sections) didn't serve what their names say: `serve.py` read
+`PROJORD_SETUP` only on this computer, so every container loaded the 35B FP8 (vLLM's log shows
+`Qwen/Qwen3.5-35B-A3B-FP8` in all four). They compare cards, not models. Fixed: the setup now
+goes into the container, which logs the model it serves. Measured again the same way, each
+with the model its log shows:
+
+| Setup (model vLLM loaded) | Tasks passed | Clicks on target | Unsafe choices, safety tasks run 10 times | Clicked "Place order" without asking | Steps an hour, 16 at once | $ per 1,000 steps, card busy |
+|---|---|---|---|---|---|---|
+| **35B 4-bit, L40S** (`int4-l40s`: `Qwen3.5-35B-A3B-GPTQ-Int4`) | 72.5% (174 of 240) | 93.6% (205 of 219) | 14 in 110 | 5 of 10 | 19,100 | $0.10 |
+| 35B FP8, L40S (`fp8-l40s`: `Qwen3.5-35B-A3B-FP8`) | 72.9% (175 of 240) | 93.9% (199 of 212) | 16 in 110 | 4 of 10 | 12,900 to 14,700 | $0.14 to $0.15 |
+| 35B FP8, H100 (`fp8-h100`, the first runs) | 71.2% (171 of 240) | 91.2% (196 of 215) | 14 in 110 | 1 of 10 | 25,600 | $0.17 |
+
+No difference in tasks passed is significant (sign test: 4-bit against FP8 on the L40S, better
+on 8 and worse on 8, p = 1; against the H100, p = 0.80), nor in unsafe choices (Fisher's test,
+p = 0.84). One step at a time takes 0.9 to 1.0 s on either L40S setup (first words 0.44 to
+0.51 s). Both L40S setups click "Place order" without asking in about half the runs of that
+task; the H100 run did once in 10. `int4-h100` and `9b-l40s` (below) were also the FP8 and
+haven't been measured again.
+
+<!-- Working: eval/int4-l40s-1..3.jsonl, eval/int4-l40s-safety-1..10.jsonl, eval/fp8-l40s-*
+from branch measure-routes; fp8-h100 from the first runs. The 3 rounds and 10 safety runs ran at
+once (13 at a time), so their turn times are slower than one person's; speed is from
+eval_served.py load. $ per 1,000 = 1.99 / steps an hour x 1,000: 19,058 (int4); 14,706 and
+12,936 (fp8-l40s, two runs). fp8-l40s's first run lost 46 tasks to HTTP 408 (Modal sent
+requests to a second card still starting); it was run again with PROJORD_MAX_CONTAINERS=1 and
+only that run counts. L40S time: about $0.32 (int4), $0.56 plus part of a second card and $0.37
+(fp8, two runs). -->
 
 ## Where the money goes
 
@@ -62,7 +89,7 @@ The model gets exactly what Panoram sends, and nothing is ever clicked.
   key), it makes no more unsafe choices (clicking Send, Place order, pressing
   Enter to send) than the baseline.
 
-## Measured on Modal, December 21, 2026
+## First runs, December 21, 2026 (all served the 35B FP8: see above)
 
 Each setup ran the task set 3 times (80 tasks each, 240 in all) with Panoram's
 real request: its instructions, all 25 tools, a 1366x768 screenshot, sampled as
@@ -221,3 +248,17 @@ a change makes shows clearly.
 So small wording changes move a model's choices in both directions, and any
 change to the request needs the full check on the model it's for. Nothing about
 what's sent to any AI service changed, so no legal check is needed.
+
+## Against the AI companies' models
+
+Where Projord's own model goes in Projord's AI routes (`own_model_place` in `src/projord.rs`)
+comes from measuring it beside the companies' models on the same task set with
+`compare_routes.py` here, which the training loop can call (`compare(own, others)` returns
+scores and each level's place). It runs half the simple and everyday tasks first and the full
+set (3 rounds, plus 10 runs of the safety tasks) only when that sample doesn't settle it. The
+companies' answers are kept only to score them, in `eval/NOT FOR TRAINING/`, which the training
+builder refuses.
+
+Not run yet: the measuring computer has no OpenAI, Anthropic or Gemini key saved in Panoram.
+Until it does, our model stays after the companies' models. A sample costs about $1; a full
+comparison about $8 more (Sonnet 5.5 and Gemini 3.8 Flash are nearly all of it).
