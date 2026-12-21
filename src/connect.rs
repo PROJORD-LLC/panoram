@@ -358,15 +358,27 @@ pub fn connected_line(c: &Connection) -> String {
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
     let line = |c: &str| {
-        format!("I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.")
+        format!("I've opened Projord's sign-in page in your browser. Once you've signed in, it'll show the code {c}. If it matches, approve it, and I'll carry on.")
     };
     (line(code), line(&crate::account::spoken_code(code)))
 }
 
+/// "Open it again", "I closed the page", "where's the page": the sign-in page is opened again.
+pub fn wants_page_again(heard: &str) -> bool {
+    let w = words(heard);
+    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
+    // words() splits at apostrophes: "can't" is "can t".
+    has(&["again", "reopen", "re open", "closed it", "closed the", "lost it", "lost the", "can t find", "cannot find", "didn t open", "did not open", "where is", "where s"])
+        && has(&["open", "page", "it", "tab", "browser", "sign in", "website", "site", "link"])
+        && !has(&["code", "say", "repeat"])
+}
+
+pub const SIGN_IN_PAGE_AGAIN: &str = "I've opened the sign-in page again.";
+
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
     let line = |c: &str| {
-        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.")
+        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. I can open the page again, or if you'd rather choose another way, just tell me.")
     };
     (line(code), line(&crate::account::spoken_code(code)))
 }
@@ -382,6 +394,16 @@ pub const SIGNED_IN_OWN_AI: &str = "You're signed in to Projord. I'll keep using
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_the_sign_in_page_again() {
+        for s in ["Can you open it again?", "Open the page again", "I closed the tab", "Where's the page?", "It didn't open.", "Reopen it"] {
+            assert!(wants_page_again(s), "{s}");
+        }
+        for s in ["What's the code again?", "Say it again", "Never mind", "Okay", "I'm signing in now"] {
+            assert!(!wants_page_again(s), "{s}");
+        }
+    }
 
     #[test]
     fn understands_the_choices() {

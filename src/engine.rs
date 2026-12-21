@@ -1379,6 +1379,11 @@ fn sign_in_by_voice(
             tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
             return SignedIn::Cancelled;
         }
+        if connect::wants_page_again(&heard.text) {
+            connect::open_page(&d.verify_url);
+            tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+            continue;
+        }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
     }
     SignedIn::Off
