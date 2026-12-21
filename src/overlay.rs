@@ -42,10 +42,11 @@ pub fn wake() {
 }
 
 /// Panoram's start: the bar opens big in the middle of the screen, waits `hold` seconds (the
-/// first start's intro sound), then springs to its spot and size like any other move.
-pub fn intro(hold: f32) {
+/// first start's intro sound), then springs to its spot and size like any other move. The very
+/// first start (`first`) shows the orb alone at first, its dark circle growing in on the way.
+pub fn intro(hold: f32, first: bool) {
     if let Ok(mut i) = INTRO.lock() {
-        *i = Some(hold);
+        *i = Some((hold, first));
     }
     if let Ok(mut e) = INTRO_ENDS.lock() {
         // Held, then about this long on the spring to its spot.
@@ -67,9 +68,9 @@ pub fn wait_for_intro() {
     }
 }
 
-static INTRO: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+static INTRO: std::sync::Mutex<Option<(f32, bool)>> = std::sync::Mutex::new(None);
 
-fn take_intro() -> Option<f32> {
+fn take_intro() -> Option<(f32, bool)> {
     INTRO.lock().ok()?.take()
 }
 
@@ -561,6 +562,9 @@ pub(crate) struct Bar {
     /// middle of the screen (None once it has settled).
     zoom: Spring,
     intro_until: Option<f32>,
+    /// How far the dark circle behind the orb has grown in (0 to 1). The very first start opens
+    /// with the orb alone, and the circle grows in on its way to its spot; else always 1.
+    hole: f32,
     /// The orb's states (part P): its motion, the usage ring, and what Panoram reports.
     pub(crate) orb: crate::orb::Orb,
     /// The icons of where a message came from (part P).
@@ -600,6 +604,7 @@ impl Bar {
             seen: 0,
             zoom: Spring::at(1.0),
             intro_until: None,
+            hole: 1.0,
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
             media: crate::bar_media::Media::default(),
@@ -652,12 +657,16 @@ impl Bar {
         ease_out(self.grow_in) * (1.0 - self.shrink.powi(3)) * self.zoom.p
     }
 
-    /// Opens big in the middle of the screen, then after `hold` seconds springs to its spot.
-    pub fn intro(&mut self, hold: f32) {
+    /// Opens big in the middle of the screen, then after `hold` seconds springs to its spot. The
+    /// very first start (`first`) opens with the orb alone; its dark circle grows in on the way.
+    pub fn intro(&mut self, hold: f32, first: bool) {
         self.intro_until = Some(self.t + hold);
         self.open();
         if self.reduce {
             return;
+        }
+        if first {
+            self.hole = 0.0;
         }
         let circle = CIRCLE * self.dpi;
         let a = self.area;
@@ -1137,9 +1146,17 @@ impl Bar {
         let (k, z) = if self.reduce { (600.0, 1.0) } else { (SPRING_K, SPRING_Z) };
         if self.intro_until.is_some() {
             self.zoom.step(if holding { INTRO_ZOOM } else { 1.0 }, dt, k, z);
+            // The dark circle grows with the way travelled: the size and the place share one
+            // spring, so it's full just as the bar first reaches its spot. Eased at both ends, and
+            // it never shrinks back on the spring's small bounce.
+            if !holding && self.hole < 1.0 {
+                let way = ((INTRO_ZOOM - self.zoom.p) / (INTRO_ZOOM - 1.0)).clamp(0.0, 1.0);
+                self.hole = self.hole.max(smoothstep(0.0, 1.0, way));
+            }
             if !holding && (self.zoom.p - 1.0).abs() < 0.005 && self.zoom.v.abs() < 0.05 && self.x.resting(tx, dpi) && self.y.resting(ty, dpi) {
                 self.zoom = Spring::at(1.0);
                 self.intro_until = None;
+                self.hole = 1.0;
             }
         }
         // Closing, position and size share the no-bounce spring, so the anchored side stays put.
@@ -1215,6 +1232,7 @@ impl Bar {
         self.shown = true;
         self.closing = false;
         self.shrink = 0.0;
+        self.hole = 1.0;
         self.w = Spring::at(circle);
         self.h = Spring::at(circle);
         let (a, g) = (self.area, EDGE_GAP * self.dpi);
@@ -1365,6 +1383,8 @@ impl Bar {
         let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
         let col = self.colors[1];
         let fade = self.fade.clamp(0.0, 1.0);
+        // The very first start: the dark circle behind the orb, still growing in (None: full).
+        let hole = (self.hole < 1.0).then_some(rad * self.hole);
 
         // The orb and its states (orb.rs), worked out once for this frame.
         let confirm = self.content.as_ref().is_some_and(|c| c.tone == Tone::Confirm);
@@ -1436,9 +1456,13 @@ impl Bar {
                 let mut c = col;
                 if cover > 0.0 {
                     // Frosted: what's behind, blurred and darkened; plain dark without a picture.
+                    let fill = match hole {
+                        Some(r) => cover.min(0.5 - (lx.hypot(ly) - r) * sc),
+                        None => cover,
+                    };
                     match &self.backdrop {
-                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), cover),
-                        None => over(&mut c, &mut a, BAR_FILL, cover * 0.95),
+                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), fill),
+                        None => over(&mut c, &mut a, BAR_FILL, fill * 0.95),
                     }
                     let (bx, by) = (cx + lx, cy + ly);
                     orb.paint(bx, by, cover, &mut c, &mut a);
@@ -1835,8 +1859,8 @@ mod imp {
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
             }
-            if let Some(hold) = super::take_intro() {
-                bar.intro(hold);
+            if let Some((hold, first)) = super::take_intro() {
+                bar.intro(hold, first);
             }
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
@@ -2183,8 +2207,8 @@ mod other {
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
             }
-            if let Some(hold) = super::take_intro() {
-                bar.intro(hold);
+            if let Some((hold, first)) = super::take_intro() {
+                bar.intro(hold, first);
             }
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
@@ -2361,7 +2385,7 @@ mod tests {
     fn intro_holds_in_the_middle_then_glides_to_its_spot() {
         let none = Shown::default();
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(3.0);
+        bar.intro(3.0, true);
         run(&mut bar, 2.5, QUIET, false, &none);
         let (x, y, w, h) = bar.frame_rect().unwrap();
         let (cx, cy) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
@@ -2390,11 +2414,89 @@ mod tests {
         assert!(!bar.shown());
     }
 
+    /// The very first start: the orb alone while held, then its dark circle grows in on the way,
+    /// smoothly, and is full just as the bar first reaches its spot. Later starts have it all along.
+    #[test]
+    fn first_start_grows_the_dark_circle_on_the_way() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(1.0, true);
+        run(&mut bar, 0.9, QUIET, false, &none);
+        assert_eq!(bar.hole, 0.0, "only the orb while held");
+        // No dark fill: inside the circle, away from the orb, far less is drawn than with it.
+        let (x0, y0, w, h) = bar.frame_rect().unwrap();
+        let alpha_near_rim = |bar: &Bar| {
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            bar.render(&mut buf, w as usize, h as usize, x0 as f32, y0 as f32);
+            let (i, j) = (w as usize / 2 + (bar.w.p * bar.scale() * 0.45) as usize, h as usize / 2);
+            buf[(j * w as usize + i) * 4 + 3]
+        };
+        let without = alpha_near_rim(&bar);
+        bar.hole = 1.0;
+        let with = alpha_near_rim(&bar);
+        bar.hole = 0.0;
+        assert!(with > 200 && without < 60, "no dark circle while held: {without} without, {with} with");
+        save(&bar, "intro-held");
+        let start_y = bar.y.p;
+        let goal_y = bar.dock().ay;
+        let (mut last, mut biggest, mut arrived_at) = (0f32, 0f32, None);
+        let mut n = 0;
+        while bar.intro_until.is_some() && n < (3.0 / DT) as usize {
+            bar.step(DT, QUIET, false, &none);
+            biggest = biggest.max(bar.hole - last);
+            assert!(bar.hole >= last, "never shrinks back");
+            last = bar.hole;
+            let travelled = (start_y - bar.y.p) / (start_y - goal_y);
+            if arrived_at.is_none() && travelled >= 1.0 {
+                arrived_at = Some(bar.hole);
+            }
+            if n % 2 == 0 {
+                save(&bar, &format!("intro-{n:03}"));
+            }
+            n += 1;
+        }
+        assert_eq!(arrived_at, Some(1.0), "full just as it reaches its spot");
+        // The glide takes about a dozen frames; the circle's growth eases along it, no jump.
+        assert!(biggest < 0.2, "grows smoothly: the biggest step was {biggest}");
+        assert_eq!(bar.hole, 1.0);
+        // Later starts: the circle is there all along.
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(0.0, false);
+        bar.step(DT, QUIET, false, &none);
+        assert_eq!(bar.hole, 1.0);
+    }
+
+    /// Cost, for the speed rule: a big first-start frame with the circle growing in, against the
+    /// same frame with the circle full (as it was drawn before).
+    #[test]
+    fn first_start_frame_cost() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(0.0, true);
+        run(&mut bar, 0.12, QUIET, false, &none);
+        assert!(bar.hole > 0.0 && bar.hole < 1.0, "{}", bar.hole);
+        let (x0, y0, w, h) = bar.frame_rect().unwrap();
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        let mut time = |bar: &Bar| {
+            let t0 = std::time::Instant::now();
+            for _ in 0..50 {
+                buf.fill(0);
+                bar.render(&mut buf, w as usize, h as usize, x0 as f32, y0 as f32);
+            }
+            t0.elapsed().as_secs_f64() * 20.0
+        };
+        let growing = time(&bar);
+        let hole = bar.hole;
+        bar.hole = 1.0;
+        let full = time(&bar);
+        println!("first-start frame {w}x{h}: {growing:.2} ms growing (hole {hole:.2}), {full:.2} ms full");
+    }
+
     /// Something to say during the start waits: the big bar never shows text.
     #[test]
     fn no_text_while_big() {
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(1.0);
+        bar.intro(1.0, true);
         let msg = shown(1, "Hi, I'm Pano.", true, Tone::Normal);
         let mut widest_while_big = 0f32;
         for _ in 0..(3.0 / DT) as usize {
@@ -2412,7 +2514,7 @@ mod tests {
     fn later_starts_leave_the_middle_at_once() {
         let none = Shown::default();
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(0.0);
+        bar.intro(0.0, false);
         run(&mut bar, 0.5, QUIET, false, &none);
         let (_, y, _, _) = bar.frame_rect().unwrap();
         assert!(y < 400, "already on its way up: y {y}");
