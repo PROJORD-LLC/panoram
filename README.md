@@ -238,3 +238,9 @@ the files are there.
 
 The app embeds the [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors,
 used under the SIL Open Font License 1.1 (see [assets/fonts/Inter-LICENSE.txt](assets/fonts/Inter-LICENSE.txt)).
+
+Pano's voice runs the Kokoro-82M model, and `src/neural/kokoro.rs` is a port of its code, both by
+hexgrad under the Apache License 2.0 (see [src/neural/LICENSE-kokoro](src/neural/LICENSE-kokoro)).
+Pronunciation (`src/pronounce`) is a fork of misaki-rs by Michele Yin (MIT, see
+[src/pronounce/LICENSE-misaki-rs](src/pronounce/LICENSE-misaki-rs)), with misaki's dictionaries by
+hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).
