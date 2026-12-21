@@ -208,6 +208,19 @@ pub fn paused() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.paused))
 }
 
+/// Panoram is asleep (part K): recording holds until it wakes, so nothing is recorded while the
+/// bar is hidden (owner, Dec 21, 2026). Separate from the person's own pause, which waking
+/// doesn't undo.
+static ASLEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_asleep(on: bool) {
+    ASLEEP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn asleep() -> bool {
+    ASLEEP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn set_paused(on: bool) {
     with(true, |s| {
         if let Some(s) = s.as_mut() {
@@ -1261,13 +1274,14 @@ mod imp {
 
             let fg = unsafe { GetForegroundWindow() };
             let key = fg as isize;
-            let paused_now = paused() && test_only().is_none();
+            let sleeping = asleep() && test_only().is_none();
+            let paused_now = (paused() || sleeping) && test_only().is_none();
             if paused_now && open.is_some() {
                 // Pausing finishes the clip, so it shows up right away to look at or delete.
                 close(open.take());
             }
             let t_check = Instant::now();
-            let s = match if paused_now { Err("paused (Ctrl+Alt+P, or ask Pano to go on)".to_string()) } else { watch.check(fg, true) } {
+            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
                     if let Some(o) = open.as_mut() {
