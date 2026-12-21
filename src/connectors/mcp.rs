@@ -143,6 +143,8 @@ pub struct Client {
     token: Option<String>,
     mode: Mode,
     next: u64,
+    /// The service's own icon (an https or data: address), from its handshake or its tools.
+    pub icon: Option<String>,
 }
 
 fn agent() -> &'static ureq::Agent {
@@ -172,9 +174,19 @@ struct Reply {
     body: String,
 }
 
+/// The first PNG or JPEG in an MCP `icons` list (on server info or a tool).
+fn icon_of(v: &Value) -> Option<String> {
+    v["icons"].as_array()?.iter().find_map(|i| {
+        let src = i["src"].as_str()?;
+        let mime = i["mimeType"].as_str().unwrap_or("");
+        let pic = matches!(mime, "image/png" | "image/jpeg") || src.starts_with("data:image/png") || src.starts_with("data:image/jpeg") || src.ends_with(".png") || src.ends_with(".jpg");
+        (pic && (src.starts_with("https://") || src.starts_with("data:"))).then(|| src.to_string())
+    })
+}
+
 impl Client {
     pub fn new(url: &str, token: Option<String>) -> Client {
-        Client { url: url.to_string(), token, mode: Mode::Unknown, next: 1 }
+        Client { url: url.to_string(), token, mode: Mode::Unknown, next: 1, icon: None }
     }
 
     pub fn set_token(&mut self, token: Option<String>) {
@@ -270,6 +282,7 @@ impl Client {
         }
         // The version the server chose (it may be older than the one asked for).
         let version = m["result"]["protocolVersion"].as_str().unwrap_or(LEGACY).to_string();
+        self.icon = icon_of(&m["result"]["serverInfo"]);
         self.mode = Mode::Legacy { version: version.clone(), session: r.session.clone(), ready: true };
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         let _ = self.post(&note, "notifications/initialized", None, &version, r.session.as_deref(), None);
@@ -396,6 +409,11 @@ impl Client {
                 None => json!({}),
             };
             let r = self.request("tools/list", params)?;
+            for t in r["tools"].as_array().into_iter().flatten() {
+                if self.icon.is_none() {
+                    self.icon = icon_of(t);
+                }
+            }
             tools.extend(r["tools"].as_array().into_iter().flatten().filter_map(Tool::from));
             cursor = r["nextCursor"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
             if cursor.is_none() {
@@ -418,6 +436,17 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_picture_icon() {
+        let v = json!({ "icons": [
+            { "src": "https://example.com/i.svg", "mimeType": "image/svg+xml" },
+            { "src": "https://example.com/i.png", "mimeType": "image/png" }
+        ]});
+        assert_eq!(icon_of(&v).as_deref(), Some("https://example.com/i.png"));
+        assert_eq!(icon_of(&json!({ "icons": [{ "src": "http://example.com/i.png" }] })), None, "https only");
+        assert_eq!(icon_of(&json!({})), None);
+    }
 
     #[test]
     fn reads_challenges() {
