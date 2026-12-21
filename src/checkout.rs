@@ -1,5 +1,7 @@
-//! A service's own checkout shown inside the bubble (plan part O): for now Stripe's, opened for a
-//! Projord plan or credit pack. It's the one part of the bar that can be clicked and typed in,
+//! A service's own checkout shown inside the bubble (plan part O): for now Projord's, for a plan or
+//! credit pack. It's accounts.projord.com/checkout, a small page holding Stripe's embedded payment
+//! form (projord-accounts, worker/billing.js and site/src/plans.js); the same page opens in the
+//! browser where there's no web view. It's the one part of the bar that can be clicked and typed in,
 //! because a card number can't safely be said aloud (approved by the owner, Dec 21, 2026).
 //!
 //! The bubble grows to make room (bar_media.rs) and the checkout page sits in that room, in the
@@ -19,7 +21,9 @@ use std::sync::{Arc, Mutex};
 pub const WIDTH: f32 = 440.0;
 pub const HEIGHT: f32 = 600.0;
 
-/// Where Projord's checkout sends the browser when it's done (projord-accounts, billing.js).
+/// Where Projord's checkout page goes when it's done: paid (the form finished, or the bank's page
+/// came back and Stripe says it's complete), or cancelled (Cancel on the page, or leaving Stripe's
+/// confirm page for a plan switch). projord-accounts, site/src/plans.js `checkoutPageView`.
 const DONE: &str = "https://accounts.projord.com/plans?checkout=success";
 const CANCELLED: &str = "https://accounts.projord.com/plans?checkout=cancelled";
 
@@ -78,7 +82,7 @@ pub fn close() -> bool {
     was.is_some()
 }
 
-/// Opens `url` (a Stripe checkout page) in the bubble.
+/// Opens `url` (Projord's checkout page, or Stripe's confirm page for a plan switch) in the bubble.
 pub fn open(url: &str) {
     close();
     if !cfg!(windows) {
@@ -187,7 +191,8 @@ mod imp {
             let view = wry::WebViewBuilder::new()
                 .with_url(url)
                 .with_bounds(wry::Rect { position: wry::dpi::PhysicalPosition::new(0, 0).into(), size: wry::dpi::PhysicalSize::new(10u32, 10u32).into() })
-                // Leaving the checkout's own pages for Projord's "done" page closes it.
+                // Leaving the checkout for Projord's "done" page closes it. A bank's own page
+                // (some payment methods) loads here too and comes back to the checkout page.
                 .with_navigation_handler(move |to| match super::finished(&to) {
                     Some(paid) => {
                         if let Ok(mut s) = seen.lock() {
@@ -262,5 +267,8 @@ mod tests {
         assert_eq!(finished("https://accounts.projord.com/plans?checkout=success"), Some(true));
         assert_eq!(finished("https://accounts.projord.com/plans?checkout=cancelled"), Some(false));
         assert_eq!(finished("https://checkout.stripe.com/c/pay/cs_123"), None);
+        // The checkout page itself, before and after a bank's page: still open.
+        assert_eq!(finished("https://accounts.projord.com/checkout#key=pk_test_1&secret=cs_test_1_secret_2"), None);
+        assert_eq!(finished("https://accounts.projord.com/checkout?session_id=cs_test_1"), None);
     }
 }
