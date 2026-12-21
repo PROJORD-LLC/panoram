@@ -55,6 +55,18 @@ pub fn patch_around(x: i32, y: i32, half: u32) -> Option<Vec<u8>> {
     m.capture_region(left, top, cw, ch).ok().map(|img| img.into_raw())
 }
 
+/// A box of the primary screen, [left, top, right, bottom] in screen pixels, cut to the screen.
+pub fn region(r: [i32; 4]) -> Option<RgbaImage> {
+    let m = primary_monitor().ok()?;
+    let (w, h) = (m.width().ok()? as i32, m.height().ok()? as i32);
+    let (mx, my) = (m.x().ok()?, m.y().ok()?);
+    let left = (r[0] - mx).clamp(0, w - 1);
+    let top = (r[1] - my).clamp(0, h - 1);
+    let right = (r[2] - mx).clamp(left + 1, w);
+    let bottom = (r[3] - my).clamp(top + 1, h);
+    m.capture_region(left as u32, top as u32, (right - left) as u32, (bottom - top) as u32).ok()
+}
+
 pub fn scale_for(w: u32, h: u32) -> f64 {
     let (w, h) = (w as f64, h as f64);
     (MAX_EDGE / w.max(h)).min((MAX_PIXELS / (w * h)).sqrt()).min(1.0)

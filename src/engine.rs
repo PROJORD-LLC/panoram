@@ -955,8 +955,13 @@ fn controller(
             Some(h) => Ok(h),
             None => utt_rx.recv_timeout(Duration::from_millis(200)),
         };
-        let raw = match next {
-            Ok(h) => h.text,
+        // Whisper was sure these were words, and they didn't start while Pano was talking: the
+        // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
+        let (raw, sure) = match next {
+            Ok(h) => {
+                let sure = !h.over_pano && !h.doubtful;
+                (h.text, sure)
+            }
             Err(RecvTimeoutError::Timeout) => {
                 if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
                     current = None;
@@ -1016,6 +1021,14 @@ fn controller(
             running.store(false, Ordering::Relaxed);
             ui.status("Off");
             break;
+        }
+
+        // The answer to a click or key press Pano held to ask about (screen_guard.rs): a yes lets
+        // it go ahead; anything else cancels it, and what isn't a plain yes or no is handled below.
+        if crate::screen_guard::hear(&raw, sure) == crate::screen_guard::Heard::Answered {
+            ui.user(raw.clone());
+            push_transcript(&mut transcript, raw);
+            continue;
         }
 
         // "Turn on voice replies" / "be quiet": a setting, handled here (before "stop talking"

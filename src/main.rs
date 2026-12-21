@@ -50,6 +50,7 @@ mod popup;
 mod recorder;
 mod router;
 mod screen;
+mod screen_guard;
 mod selftest;
 mod shortcut;
 mod sheets;
