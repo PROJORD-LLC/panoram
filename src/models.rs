@@ -98,8 +98,11 @@ fn fetch(p: Provider, key: &str) -> Result<Vec<String>> {
         // Projord's own model is the only one on its route; nothing to ask.
         Provider::Projord => return Ok(vec![crate::projord::OWN_MODEL.to_string()]),
         // `key` is the local server's address here.
-        Provider::Local => agent
-            .get(&format!("{}/models", key.trim_end_matches('/')))
+        // A server Panoram started wants the key Panoram gave it (local_trust.rs).
+        Provider::Local => match crate::local_trust::key_for(key) {
+            Some(k) => agent.get(&format!("{}/models", key.trim_end_matches('/'))).header("authorization", &format!("Bearer {k}")),
+            None => agent.get(&format!("{}/models", key.trim_end_matches('/'))),
+        }
             .call()?
             .body_mut()
             .read_json()?,

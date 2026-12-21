@@ -50,7 +50,11 @@ When you rewrite a command, add only the context needed to understand it on its 
 
 The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job"); a question about why Pano did something isn't an undo and don't turn them into steps in an app, such as Ctrl+Z or Save As.
 
-<recent_transcript> is the conversation so far, oldest first: lines starting "(Pano replied)" are what Pano just said back. A short follow-up ("what type?", "why?", "which one?", "and the other one?", "tell me more") is about what was just said, most often Pano's last reply. When it asks to be told more about something Pano said in words, it's a "question", not a "command": right after Pano said it plays games, "what type of games?" asks which games Pano can play (about Pano), not about a game the user is playing. A follow-up to a task stays a "command".
+<recent_transcript> is the conversation so far, oldest first: lines starting "(Pano replied)" are what Pano just said back. A short follow-up ("what type?", "why?", "which one?", "and the other one?", "tell me more") is about what was just said, most often Pano's last reply. When it asks to be told more about something Pano said in words, it's a "question", not a "command": right after Pano said it plays games, "what type of games?" asks which games Pano can play (about Pano), not about a game the user is playing. A follow-up to a task stays a "command". A "(new topic)" line marks where an earlier request started a new topic.
+
+Also judge the topic. "same": the new utterance carries on the conversation since the last "(new topic)" line: it refers back to it ("that one", "do the same for the other window", "and what about tomorrow?"), answers Pano, or stays on the same subject, task, app or document. "new": it starts something unrelated to that, so what came before doesn't help with it. Going back to a subject from before a "(new topic)" line is "new" too. With no recent transcript, it's "new".
+
+One utterance can mix talk and actions ("open Spotify and tell me what's playing", "what's the weather, and open my calendar"). When any part needs the computer, it's one "command" with the whole request, in the order said: the assistant does the steps and answers the questions in its reply.
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
@@ -62,7 +66,7 @@ The transcript comes from speech recognition and may contain mistakes. Infer the
 For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding something on a website to look at or use, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, complete enough to understand without the transcript (a follow-up spelled out: \"what type of games?\" after Pano said it plays games is \"What types of games can you play?\"), with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "topic": "same" | "new" (empty for ignore), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, complete enough to understand without the transcript (a follow-up spelled out: \"what type of games?\" after Pano said it plays games is \"What types of games can you play?\"), with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences that follow on from the recent transcript like the next line of one conversation: no new greeting mid-conversation, and nothing Pano just said said again; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
 
 /// Pano's own controls, as the phrases Panoram matches on this computer (engine.rs, before the
 /// router). The router turns other wordings into one of these ("pano"), so any wording works.
@@ -83,7 +87,7 @@ pub const CONTROLS: &[&str] = &[
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them.
-fn system() -> String {
+pub(crate) fn system() -> String {
     let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
     let or_list = |v: Vec<&str>| match v.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -102,13 +106,25 @@ pub fn classify(
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
+    classify_routed(s, recent, unfinished, utterance, running_task, last_task).map(|r| r.intent)
+}
+
+/// [`classify`], with whether the utterance starts a new topic (judged in the same call).
+pub fn classify_routed(
+    s: &RunSettings,
+    recent: &[String],
+    unfinished: &[String],
+    utterance: &str,
+    running_task: Option<&str>,
+    last_task: Option<&(String, String)>,
+) -> Result<Routed> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
     let system = format!("{}{}{}", system(), crate::profile::ai_hint(), crate::lang::router_line());
     let reply = llm::complete_simple(s, &system, &user)?;
-    Ok(parse(&reply, utterance))
+    Ok(parse_routed(&reply, utterance))
 }
 
-fn prompt(
+pub(crate) fn prompt(
     recent: &[String],
     unfinished: &[String],
     utterance: &str,
@@ -150,7 +166,21 @@ fn prompt(
     user
 }
 
-fn parse(reply: &str, utterance: &str) -> Intent {
+/// What the router made of an utterance, and whether it starts a new topic.
+#[derive(Debug, Clone)]
+pub struct Routed {
+    pub intent: Intent,
+    /// The utterance starts a new topic: the conversation before it is left behind
+    /// (conversation.rs). False when it carries on the same one, or the router didn't say.
+    pub new_topic: bool,
+}
+
+pub(crate) fn parse_routed(reply: &str, utterance: &str) -> Routed {
+    let new_topic = llm::extract_json_object(reply).is_some_and(|v| v["topic"].as_str() == Some("new"));
+    Routed { intent: parse(reply, utterance), new_topic }
+}
+
+pub(crate) fn parse(reply: &str, utterance: &str) -> Intent {
     let Some(v) = llm::extract_json_object(reply) else {
         return Intent::Ignore;
     };
@@ -784,6 +814,24 @@ mod tests {
         let sys = super::system();
         assert!(sys.contains("\"what type of games?\" asks which games Pano can play"));
         assert!(sys.contains("not about a game the user is playing"));
+    }
+
+    /// The owner (Dec 21): the router judges whether the conversation carries on, in the call it
+    /// already makes, and one utterance can mix talk and actions.
+    #[test]
+    fn judges_the_topic_in_the_same_call() {
+        let r = super::parse_routed(r#"{"intent": "question", "topic": "new", "request": "How many ounces in a pound?"}"#, "ounces?");
+        assert!(r.new_topic && matches!(r.intent, super::Intent::Question(_)));
+        let r = super::parse_routed(r#"{"intent": "question", "topic": "same", "request": "What about tomorrow?"}"#, "and tomorrow?");
+        assert!(!r.new_topic);
+        // A model that leaves it out carries the topic on.
+        assert!(!super::parse_routed(r#"{"intent": "command", "request": "Open Spotify"}"#, "open Spotify").new_topic);
+        let sys = super::system();
+        assert!(sys.contains("\"topic\": \"same\" | \"new\""));
+        assert!(sys.contains("open Spotify and tell me what's playing"));
+        // The earlier topic's lines reach the router with the change marked.
+        let recent = vec!["What's 15% of 80?".to_string(), crate::conversation::NEW_TOPIC.to_string(), "Open Spotify".to_string()];
+        assert!(super::prompt(&recent, &[], "what's playing?", None, None).contains("- (new topic)\n- Open Spotify\n"));
     }
 
     #[test]

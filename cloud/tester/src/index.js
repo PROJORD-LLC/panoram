@@ -5,32 +5,45 @@ import { isSealed, openBytes, openStream } from "../../shared/lock.js";
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
 // trained skills for Panoram to download, and gives the trainer (training/) its work.
 //
-//   POST   /v1/join                      join -> { tester, token }
+//   POST   /v1/join                      join with Projord's receipt -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
 //   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, detail.h264 and keyframes.bin if any, frames.jsonl, then meta.json)
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   POST   /v1/terms                     a member agrees to the current Training Terms
-//   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates)
+//   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates),
+//                                         with Projord's offline signature in x-panoram-skill-signature
+//
+// Joining needs the agreement service's signed receipt for joining (kind "training"), made in the
+// last day. Each receipt joins one member once (receipts/<record_id>.json), and each copy of
+// Panoram (the receipt's install_id) is one member at a time (installs/<install_id>.json, deleted
+// when the member leaves). Joins are rate-limited per connecting IP (JOIN_LIMIT). Agreeing to new
+// Training Terms needs a receipt too, from the same copy.
 //
 // Panoram seals each file to Projord's public key before it's sent (src/lock.rs): it's opened here as
 // it arrives (cloud/shared/lock.js, with the LOCK_KEY_<id> secret), so what's stored, and what the
-// trainer reads, is the recording as made. Files from copies of Panoram that didn't seal yet arrive
-// in the open and are stored as they come; once no such copy is in use, refuse them.
+// trainer reads, is the recording as made. Files that aren't sealed are refused.
 //
-// When a recording's meta.json arrives the recording is complete: it's checked for quality (junk
-// is deleted at once) and put in the trainer's inbox (inbox/<member>/<session>.json).
+// When a recording's meta.json arrives the recording is complete: its video and inputs must be
+// here already; it's checked for quality by the numbers Panoram sent (junk is deleted at once) and
+// put in the trainer's inbox (inbox/<member>/<session>.json). The trainer measures each recording
+// again itself (training/pano_train/quality.py): these numbers are only a first sieve.
 //
 // Who did each step (actors(): the person, or Panoram for which AI model) is stored with the
 // meta.json object and in the inbox entry, so the trainer can leave out steps chosen by models
 // whose terms forbid training on them without downloading anything. Recordings from before
 // Panoram wrote it have no actor_version: the trainer leaves them out.
 //
-// Trainer only, with the ADMIN_SECRET as its bearer token:
+// Trainer only, with one of two bearer tokens (docs/keys.md):
+//   TRAINER_READ_SECRET:
 //   GET    /v1/admin/list?prefix=&cursor=   list objects
 //   GET    /v1/admin/object?key=            read one
+//   TRAINER_WRITE_SECRET:
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
+// Neither can make Panoram run a skill: Panoram runs only a model.bin whose skills/<program>/
+// model.sig carries a signature by Projord's offline skill key (training/sign_skill.mjs), which
+// never leaves the owner's computer.
 //
 // Once a day (the cron trigger) the purge in purge.js deletes unfinished uploads, recordings past
 // three years, and recordings of members who didn't agree to version 4 in time, then reports to
@@ -55,19 +68,50 @@ const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
 const TERMS_VERSION = 4;
-// The agreement service's public key (RECEIPT_KEY in Panoram's agreement.rs): joining by voice
-// comes with its signed receipt, checked here.
-const RECEIPT_KEY = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
+// The agreement service's public keys by key id (RECEIPT_KEYS in Panoram's agreement.rs; the
+// service signs with RECEIPT_KEY_ID). Add a new key here before the service starts using it;
+// remove one only if it leaked (docs/keys.md).
+export const RECEIPT_KEYS = {
+  r1: "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=",
+};
+// A receipt joins (or renews) only this soon after Projord confirmed it.
+export const RECEIPT_FRESH_MS = 24 * 3600 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Whether `r` is the agreement service's receipt for joining under the current terms. */
-async function joiningReceiptOk(r) {
+/** Whether `r` is the agreement service's receipt for joining under the current terms, signed by
+ * one of `keys`, and fresh. */
+export async function joiningReceiptOk(r, now = Date.now(), keys = RECEIPT_KEYS) {
   if (!r || typeof r !== "object" || r.kind !== "training" || r.terms_version !== TERMS_VERSION) return false;
-  const text = `panoram-training-v1|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+  if (!UUID.test(String(r.record_id)) || !UUID.test(String(r.install_id))) return false;
+  if (!Number.isInteger(r.confirmed_at_ms) || r.confirmed_at_ms > now + 5 * 60 * 1000 || now - r.confirmed_at_ms > RECEIPT_FRESH_MS) return false;
+  const pub = Object.hasOwn(keys, String(r.key_id)) ? keys[r.key_id] : null;
+  if (!pub) return false;
+  const text = `panoram-training-v2|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
   try {
-    const raw = Uint8Array.from(atob(RECEIPT_KEY), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(pub), (c) => c.charCodeAt(0));
     const sig = Uint8Array.from(atob(String(r.signature || "")), (c) => c.charCodeAt(0));
     const key = await crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, enc.encode(text));
+  } catch {
+    return false;
+  }
+}
+
+/** Marks a receipt used; false if it was used already. (R2 has no compare-and-set:
+ * two joins with one receipt in the same instant could both pass; the join rate limit and the
+ * one-member-per-copy check below keep that to a copy's own retry.) */
+async function useReceipt(env, r) {
+  const key = `receipts/${r.record_id}.json`;
+  if (await env.BUCKET.head(key)) return false;
+  await env.BUCKET.put(key, JSON.stringify({ at: new Date().toISOString() }));
+  return true;
+}
+
+/** Whether `limiter` lets `key` through now; a missing binding refuses. */
+async function allowed(limiter, key) {
+  if (!limiter) return false;
+  try {
+    return (await limiter.limit({ key })).success === true;
   } catch {
     return false;
   }
@@ -183,19 +227,27 @@ export function actors(meta) {
   };
 }
 
-/** The trainer's bearer token is right (compared in constant time). */
-async function admin(request, env) {
-  if (!env.ADMIN_SECRET) return false;
+/** Whether the request's bearer token is `secret` (compared in constant time). */
+async function bearerIs(request, secret) {
+  if (!secret || secret.length < 32) return false;
   const got = enc.encode((request.headers.get("authorization") || "").replace(/^Bearer /, ""));
-  const want = enc.encode(env.ADMIN_SECRET);
   const a = await crypto.subtle.digest("SHA-256", got);
-  const b = await crypto.subtle.digest("SHA-256", want);
+  const b = await crypto.subtle.digest("SHA-256", enc.encode(secret));
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
-async function adminRoute(request, env, url, op) {
+/** Which trainer token the request carries: "read", "write" or null. Reading takes the read
+ * token; writing and deleting take the write token. */
+export async function trainerAccess(request, env) {
+  const write = request.method === "PUT" || request.method === "DELETE";
+  if (write) return (await bearerIs(request, env.TRAINER_WRITE_SECRET)) ? "write" : null;
+  if (request.method === "GET") return (await bearerIs(request, env.TRAINER_READ_SECRET)) ? "read" : null;
+  return null;
+}
+
+export async function adminRoute(request, env, url, op) {
   const key = url.searchParams.get("key") || "";
-  if (key.includes("..") || key.startsWith("/")) return fail(400, "bad key");
+  if (key.includes("..") || key.startsWith("/") || /[\\\0-\x1f]/.test(key)) return fail(400, "bad key");
   if (op === "list" && request.method === "GET") {
     const meta = url.searchParams.get("meta") === "1";
     const list = await env.BUCKET.list({
@@ -221,6 +273,8 @@ async function adminRoute(request, env, url, op) {
   }
   if (request.method === "PUT") {
     if (!/^(models|skills|trainer)\//.test(key)) return fail(403, "the trainer only writes models, skills and its own state");
+    // The skill signature is checked by Panoram against Projord's offline key: anyone with the
+    // write token can store one, but only the offline key can make one Panoram accepts.
     await env.BUCKET.put(key, request.body);
     return json({ stored: true });
   }
@@ -261,35 +315,44 @@ export default {
     const where = country(request);
 
     if (parts[1] === "admin" && parts.length === 3) {
-      if (!(await admin(request, env))) return fail(404, "not found");
+      if (!(await trainerAccess(request, env))) return fail(404, "not found");
       return adminRoute(request, env, url, parts[2]);
     }
 
     if (parts[1] === "join" && request.method === "POST" && parts.length === 2) {
+      if (!(await allowed(env.JOIN_LIMIT, request.headers.get("cf-connecting-ip") || "unknown")))
+        return fail(429, "Too many tries to join from here; try again in a minute.");
       let body;
       try {
         body = await request.json();
       } catch {
         return fail(400, "bad request");
       }
-      if (body.adult !== true) return fail(403, "Testers must be 18 or older.");
-      if (body.region_ok !== true || BLOCKED.has(where))
+      if (!body || typeof body !== "object") return fail(400, "bad request");
+      if (BLOCKED.has(where))
         return fail(451, "Testing isn't offered in the EU, UK or Switzerland, or when your location can't be told (Tor).");
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
-      // Joined by voice: the receipt must check out. (Older copies join from the window without
-      // one; once they're gone, require it.)
-      const agreed = body.agreement != null;
-      if (agreed && !(await joiningReceiptOk(body.agreement)))
-        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      // Joined by voice: Projord's receipt (18 or older, agreeing to the Training Terms) is required.
+      const r = body.agreement;
+      if (!(await joiningReceiptOk(r))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      // One member per copy of Panoram at a time.
+      const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
+      if (bound) {
+        const was = (await bound.json()).member;
+        if (await env.BUCKET.head(`testers/${was}.json`)) return fail(409, "This copy of Panoram is already a member.");
+      }
       const id = crypto.randomUUID();
+      if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used to join.");
       const record = {
         joined: new Date().toISOString(),
         country: where,
         terms: TERMS_VERSION,
         app_version: String(body.app_version || "").slice(0, 32),
-        ...(agreed ? { agreement: { record_id: body.agreement.record_id, install_id: body.agreement.install_id } } : {}),
+        agreement: { record_id: r.record_id, install_id: r.install_id },
+        receipts: [r.record_id],
       };
       await putMember(env, id, record);
+      await env.BUCKET.put(`installs/${r.install_id}.json`, JSON.stringify({ member: id }));
       return json({ tester: id, token: await sign(env, id) });
     }
 
@@ -299,7 +362,11 @@ export default {
       const etag = request.headers.get("if-none-match");
       const o = request.method === "HEAD" ? await env.BUCKET.head(k) : await env.BUCKET.get(k);
       if (!o) return fail(404, "no skill");
+      // Projord's offline signature over the model (training/sign_skill.mjs): Panoram checks it.
+      const sig = await env.BUCKET.get(`skills/${parts[2]}/model.sig`);
+      const signature = sig ? (await sig.text()).trim().slice(0, 200) : "";
       const headers = { etag: o.httpEtag, "content-length": String(o.size), "cache-control": "no-cache" };
+      if (/^[a-z0-9]{1,16}:[A-Za-z0-9+/=]{80,100}$/.test(signature)) headers["x-panoram-skill-signature"] = signature;
       if (etag && etag === o.httpEtag) return new Response(null, { status: 304, headers });
       return new Response(request.method === "HEAD" ? null : o.body, { headers });
     }
@@ -316,15 +383,19 @@ export default {
         return fail(400, "bad request");
       }
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
-      const agreed = body.agreement != null;
-      if (agreed && !(await joiningReceiptOk(body.agreement)))
-        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      const r = body.agreement;
+      if (!(await joiningReceiptOk(r))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const o = await env.BUCKET.get(`testers/${id}.json`);
       const record = o ? await o.json() : {};
+      // The same copy that joined.
+      if (record.agreement && record.agreement.install_id !== r.install_id)
+        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used.");
+      record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
       const now = new Date().toISOString();
       record.agreed = [...(record.agreed || []), { terms: TERMS_VERSION, at: now, country: where }];
       record.terms = TERMS_VERSION;
-      if (agreed) record.agreement = { record_id: body.agreement.record_id, install_id: body.agreement.install_id };
+      record.agreement = { record_id: r.record_id, install_id: r.install_id };
       await putMember(env, id, record);
       return json({ terms: TERMS_VERSION });
     }
@@ -333,10 +404,19 @@ export default {
       if (request.method === "GET")
         return json({ allowed_here: !BLOCKED.has(where), sent_today: await sentToday(env, id), max_day: MAX_DAY });
       if (request.method === "DELETE") {
+        const o = await env.BUCKET.get(`testers/${id}.json`);
+        const rec = o ? await o.json() : {};
+        const install = rec.agreement?.install_id;
+        // Nothing about the member stays: the used-receipt marks go too (a receipt is good for a
+        // day only, so it can't be reused to make more members).
+        const used = (rec.receipts || []).filter((x) => UUID.test(String(x))).map((x) => `receipts/${x}.json`);
+        if (used.length) await env.BUCKET.delete(used);
         await deletePrefix(env, `recordings/${id}/`);
         await deletePrefix(env, `inbox/${id}/`);
         await deletePrefix(env, `usage/${id}/`);
         await env.BUCKET.delete(`testers/${id}.json`);
+        // The copy can join again later, with a new agreement (a used receipt stays used).
+        if (install && UUID.test(install)) await env.BUCKET.delete(`installs/${install}.json`);
         return json({ deleted: true });
       }
     }
@@ -364,13 +444,18 @@ export default {
       let opening = null;
       let meta = null;
       if (file === "meta.json") {
+        // The recording comes before its description: a meta.json alone is refused.
+        const [video, frames] = await Promise.all([
+          env.BUCKET.head(`recordings/${id}/${session}/video.h264`),
+          env.BUCKET.head(`recordings/${id}/${session}/frames.jsonl`),
+        ]);
+        if (!video || !frames) return fail(409, "send the recording before its meta.json");
         let bytes = new Uint8Array(await request.arrayBuffer());
-        if (isSealed(bytes)) {
-          try {
-            bytes = await openBytes(env, bytes);
-          } catch (e) {
-            return fail(400, `couldn't open meta.json: ${e.message}`);
-          }
+        if (!isSealed(bytes)) return fail(400, "meta.json isn't sealed");
+        try {
+          bytes = await openBytes(env, bytes);
+        } catch (e) {
+          return fail(400, `couldn't open meta.json: ${e.message}`);
         }
         const text = new TextDecoder().decode(bytes);
         try {
@@ -395,16 +480,18 @@ export default {
           },
           cancel: (r) => reader.cancel(r),
         });
-        let length = size;
-        let from = whole;
-        if (first.value && isSealed(first.value)) {
-          try {
-            const opened = await openStream(env, whole, size);
-            from = opened.body;
-            length = opened.size;
-          } catch (e) {
-            return fail(400, `couldn't open ${file}: ${e.message}`);
-          }
+        if (!first.value || !isSealed(first.value)) {
+          await whole.cancel().catch(() => {});
+          return fail(400, `${file} isn't sealed`);
+        }
+        let length;
+        let from;
+        try {
+          const opened = await openStream(env, whole, size);
+          from = opened.body;
+          length = opened.size;
+        } catch (e) {
+          return fail(400, `couldn't open ${file}: ${e.message}`);
         }
         // R2 stores a stream only when its length is known.
         const fixed = new FixedLengthStream(length);

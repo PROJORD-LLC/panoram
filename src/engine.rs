@@ -817,9 +817,9 @@ fn offer_training(
         ui.log(format!("Training answer sent to Projord: {outcome:?}"));
         let line = match outcome {
             Outcome::Confirmed(receipt) => match if renewing {
-                crate::tester::renew(Some(&receipt))
+                crate::tester::renew(&receipt)
             } else {
-                crate::tester::join(true, true, Some(&receipt))
+                crate::tester::join(&receipt)
             } {
                 Ok(()) => {
                     answered();
@@ -1068,6 +1068,42 @@ impl ChatterCount {
     }
 }
 
+/// Asks a yes-or-no question out loud (`ask` shows and says it) and waits up to a minute for the
+/// answer. Only a clear yes in the person's own voice counts; a no, two unclear answers or no
+/// answer is a no. Turning off by voice turns off.
+fn yes_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, ask: &dyn Fn(&str), running: &Arc<AtomicBool>, question: &str) -> bool {
+    ask(question);
+    let t = Instant::now();
+    let mut unclear = 0;
+    while running.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(60) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        };
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off_in_setup(&heard.text) {
+            crate::chime::play(crate::chime::Sound::Quit);
+            running.store(false, Ordering::Relaxed);
+            return false;
+        }
+        ui.user(heard.text.clone());
+        match crate::screen_guard::answer(&heard.text) {
+            Some(yes) => return yes,
+            None if unclear == 0 => {
+                unclear += 1;
+                crate::orb::unclear();
+                ask("Sorry, was that a yes or a no?");
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
 fn connect_by_voice(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -1130,7 +1166,13 @@ fn connect_by_voice(
     };
     // A model already on this computer (local.rs): a server running, then Ollama or LM Studio
     // installed, then a model file; started if needed, saying so. Before the terms, running only.
-    let find_local = || crate::local::connect_best(&|line: &str| ask(line, Tone::Normal)).map(Connection::Local);
+    // A server Panoram didn't start is used only after a yes (local_trust.rs).
+    let find_local = || {
+        crate::local::connect_best(&|line: &str| ask(line, Tone::Normal), &|q: &str| {
+            yes_by_voice(ui, rx, &|t: &str| ask(t, Tone::Normal), running, q)
+        })
+        .map(Connection::Local)
+    };
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
     let begin_free = || {
@@ -1864,6 +1906,21 @@ fn controller(
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
+    // The model server on this computer, when Panoram didn't start it and the person hasn't said
+    // yes to the program listening there (local_trust.rs): asked once, before anything is sent.
+    if settings.provider == crate::config::Provider::Local && !settings.projord {
+        if let crate::local_trust::Trust::Ask(owner) = crate::local_trust::check(&settings.base_url) {
+            let ask = |text: &str| {
+                ui.notice(text.to_string(), Tone::Normal, &[]);
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            };
+            if yes_by_voice(&ui, &utt_rx, &ask, &running, &crate::local_trust::question(&owner)) {
+                crate::local_trust::allow(&owner);
+            } else if running.load(Ordering::Relaxed) {
+                ask(crate::local_trust::refused_line());
+            }
+        }
+    }
     // Never asked what to call them (set up before this was asked): ask now, once.
     if !crate::profile::name_asked() && crate::agreement::accepted() {
         let say = |text: &str| {
@@ -2727,24 +2784,37 @@ fn controller(
         // Not counted as something new while the router decides: it may not be for Pano.
         ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
+        let mut new_topic = false;
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
             _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
-            None => router::classify(
+            None => router::classify_routed(
                 &settings,
                 &recent,
                 &unfinished,
                 &text,
                 current.as_ref().map(|t| t.request.as_str()),
                 previous.as_ref(),
-            ),
+            )
+            .map(|r| {
+                new_topic = r.new_topic && !matches!(r.intent, Intent::Ignore | Intent::Stop);
+                r.intent
+            }),
         };
         if !obvious && route != "follow_up" {
-            ui.trace(format!("router decided in {:.2}s", routed.elapsed().as_secs_f32()));
+            ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
+        // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
+        // what came before behind for questions and tasks. Plain commands and follow-ups, which
+        // skip the router, carry on the topic.
+        if new_topic {
+            transcript.new_topic();
+        }
+        // The conversation on this topic before this utterance, for a question's answer.
+        let earlier = transcript.thread();
         push_transcript(&mut transcript, text.clone());
 
         // Back to what was showing before this utterance, when it didn't start anything new.
@@ -2825,7 +2895,7 @@ fn controller(
                 fragments.clear();
                 settle(&ui, &current);
                 // What was said just before, so a follow-up ("what type?") is about it.
-                q.context = crate::conversation::for_answer(&recent);
+                q.context = crate::conversation::for_answer(&earlier);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
                 let said = transcript.clone();
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
@@ -2978,9 +3048,12 @@ fn controller(
                     source: TriggerSource::AudioCommand,
                     request: request.clone(),
                     quick,
-                    transcript: transcript.lines(),
-                    previous_task: previous,
+                    transcript: transcript.thread(),
+                    // A new topic doesn't follow on from the last task either.
+                    previous_task: previous.filter(|_| !new_topic),
                 };
+                // The task's reply joins the conversation, so what's said next can follow on from it.
+                let said = transcript.clone();
                 let last = last_task.clone();
                 let ui2 = ui.clone();
                 let req2 = request.clone();
@@ -3026,6 +3099,9 @@ fn controller(
                             report.actions,
                             report.failed_actions,
                         );
+                        if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
+                            said.pano(&report.summary);
+                        }
                         if let Ok(mut l) = last.lock() {
                             *l = Some((req2, report.summary));
                         }
