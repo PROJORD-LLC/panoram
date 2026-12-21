@@ -245,6 +245,7 @@ impl Window {
         }
         out.clear();
         out.extend_from_slice(&img.data);
+        super::set_behind(x, y, w, h, out);
         Some(w * 4)
     }
 
@@ -274,6 +275,7 @@ impl Window {
             self.conn.map_window(self.win)?;
             self.mapped = true;
         }
+        super::set_shown(Some((x, y, w as i32, h as i32)));
         // In strips small enough for one request each.
         let row = w * 4;
         let rows = ((self.max_request.saturating_sub(64)) / row.max(1)).max(1);
@@ -299,6 +301,7 @@ impl Window {
     }
 
     pub fn hide(&mut self) {
+        super::set_shown(None);
         if self.mapped {
             let _ = self.conn.unmap_window(self.win);
             let _ = self.conn.flush();
@@ -306,10 +309,75 @@ impl Window {
         }
     }
 
+    /// For `--bar-check`: the window is shown where asked, above the others, lets clicks
+    /// through until told otherwise, and the screen shows the bar.
+    pub fn verify(&mut self, frame: &[u8], w: usize, h: usize, x: i32, y: i32, notes: &mut Vec<String>) -> Result<(), String> {
+        let e = |e: &dyn std::fmt::Display| e.to_string();
+        let attrs = self.conn.get_window_attributes(self.win).map_err(|x| e(&x))?.reply().map_err(|x| e(&x))?;
+        if attrs.map_state != MapState::VIEWABLE || !attrs.override_redirect {
+            return Err(format!("not shown as an override-redirect window: {:?}, {}", attrs.map_state, attrs.override_redirect));
+        }
+        let g = self.conn.get_geometry(self.win).map_err(|x| e(&x))?.reply().map_err(|x| e(&x))?;
+        if (g.x as i32, g.y as i32, g.width as usize, g.height as usize) != (x, y, w, h) {
+            return Err(format!("at {},{} {}x{}, not where asked", g.x, g.y, g.width, g.height));
+        }
+        notes.push(format!("shown at {x},{y} {w}x{h}, override-redirect, depth {}", self.depth));
+        let tree = self.conn.query_tree(self.root).map_err(|x| e(&x))?.reply().map_err(|x| e(&x))?;
+        if tree.children.last() != Some(&self.win) {
+            return Err("another window is above the bar".into());
+        }
+        notes.push("above every other window".into());
+        let input = |s: &Self| -> Result<usize, String> {
+            Ok(s.conn.shape_get_rectangles(s.win, shape::SK::INPUT).map_err(|x| e(&x))?.reply().map_err(|x| e(&x))?.rectangles.len())
+        };
+        if input(self)? != 0 {
+            return Err("it takes clicks while it should let them through".into());
+        }
+        self.take_mouse(Some((x, y, w as i32, h as i32)), true);
+        if input(self)? == 0 {
+            return Err("it doesn't take clicks over the bar".into());
+        }
+        self.take_mouse(None, false);
+        notes.push("lets clicks through, and takes them over the bar when asked".into());
+        let shot = self
+            .conn
+            .get_image(ImageFormat::Z_PIXMAP, self.root, x as i16, y as i16, w as u16, h as u16, !0)
+            .map_err(|x| e(&x))?
+            .reply()
+            .map_err(|x| e(&x))?;
+        let d = super::distance(frame, w, h, &shot.data, w * 4).ok_or("nothing to compare")?;
+        notes.push(format!("the screen shows the bar (average difference {d:.1} of 255; X11 can't leave it out of screen pictures)"));
+        if d > 12.0 {
+            return Err(format!("the screen doesn't show the bar (average difference {d:.1})"));
+        }
+        Ok(())
+    }
+
     pub fn close(self) {
+        super::set_shown(None);
         let _ = self.conn.destroy_window(self.win);
         let _ = self.conn.flush();
     }
+}
+
+/// For `--bar-check`: waits while the bar's own thread works.
+pub fn pump(secs: f64) {
+    std::thread::sleep(Duration::from_secs_f64(secs));
+}
+
+/// For `--bar-check`: where a shown bar window is, if one is (found by its name).
+pub fn shown_now() -> Option<String> {
+    let (conn, n) = RustConnection::connect(None).ok()?;
+    let root = conn.setup().roots.get(n)?.root;
+    let tree = conn.query_tree(root).ok()?.reply().ok()?;
+    tree.children.iter().rev().find_map(|&w| {
+        let a = conn.get_window_attributes(w).ok()?.reply().ok()?;
+        let name = conn.get_property(false, w, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 64).ok()?.reply().ok()?;
+        (a.map_state == MapState::VIEWABLE && a.override_redirect && name.value == b"Panoram").then(|| {
+            let g = conn.get_geometry(w).ok().and_then(|c| c.reply().ok());
+            g.map_or_else(String::new, |g| format!("{},{} {}x{}", g.x, g.y, g.width, g.height))
+        })
+    })
 }
 
 /// Xft.dpi from the root window's resources, as a scale (96 is 1).

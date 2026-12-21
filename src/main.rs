@@ -133,6 +133,20 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // Opens the island bar's window and checks it (macOS and Linux; CI runs it on both).
+    #[cfg(not(windows))]
+    if std::env::args().nth(1).as_deref() == Some("--bar-check") {
+        #[cfg(target_os = "macos")]
+        bar_window::prepare();
+        match overlay::check() {
+            Ok(notes) => println!("{notes}\nthe bar's window: all checks passed"),
+            Err(e) => {
+                eprintln!("--bar-check failed:\n{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--bundle-check") {
         let dir = std::env::args().nth(2).unwrap_or_else(|| "bundle-check".into());
         match bundle::check(std::path::Path::new(&dir)) {
