@@ -3,6 +3,11 @@
 //! model picks what was meant from the step's few options, or nothing. It runs on this computer and
 //! sends nothing anywhere.
 //!
+//! It knows English only: in Pano's other languages (lang/), a short answer is first turned into
+//! the English phrase it means, and anything longer is left to the set phrases. Doing better
+//! needs training lines in each language for the same model (train.py's features are ASCII words
+//! and letters, so they would also need to take other scripts).
+//!
 //! It never decides that someone agreed: the terms and the training question have no "agree"
 //! option here, and agreeing stays the exact phrase.
 //!
@@ -144,7 +149,13 @@ pub fn model_scores(step: Step, text: &str) -> Option<(String, f32)> {
 /// is right 95.7% of the time, against 83.3% with the phrases first: their keywords are greedy
 /// ("is the key free?" has "key"). Agreeing is never decided here: callers check it first.
 pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'static str> {
-    match model_scores(step, text) {
+    // The model learned English only. In another of Pano's languages it sees the English phrase a
+    // short answer means (lang/mod.rs), and anything else is left to the set phrases.
+    let english = crate::lang::canonical(text);
+    if !crate::lang::is_english() && english == text {
+        return rules.filter(|l| *l != "none");
+    }
+    match model_scores(step, &english) {
         Some((label, p)) if p >= SURE && label != "none" => LABELS.iter().copied().find(|l| *l == label),
         _ => rules.filter(|l| *l != "none"),
     }

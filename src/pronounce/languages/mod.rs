@@ -5,4 +5,13 @@ pub trait LanguageRules: Send + Sync {
 }
 
 pub mod english;
-// pub mod italian;
+
+// Pano's other languages (plan part I): each a standalone step, measured against misaki in
+// training/pronounce/<code>.
+pub mod french;
+pub mod hindi;
+pub mod italian;
+pub mod japanese;
+pub mod mandarin;
+pub mod portuguese;
+pub mod spanish;

@@ -42,17 +42,28 @@ const PROMPT: &str = " Open Chrome. Click the search bar, type YouTube and press
 /// The words the current step expects ("I agree. I don't agree."), given to the decoder in place
 /// of PROMPT while Pano waits for that answer, so short answers are heard as those words rather
 /// than something that merely sounds alike ("My unkey" for "My own key"). None: PROMPT.
-static HINT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The flag: the hint is English words to hear in English whatever language Pano speaks (the
+/// legal "I agree", plan part I). Other English hints are left out in another language, where
+/// they would only pull the words towards English.
+static HINT: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
 
 /// Sets the hint until the returned guard is dropped (the step ends), then puts back what was
 /// there before.
 pub fn hint(words: impl Into<String>) -> HintGuard {
     let mut h = HINT.lock().unwrap_or_else(|e| e.into_inner());
-    let before = h.replace(words.into());
+    let before = h.replace((words.into(), false));
     HintGuard(before)
 }
 
-pub struct HintGuard(Option<String>);
+/// A hint heard in English in every language: the steps agreed to in English (the terms, the
+/// Training Program, the voice print), whose "I agree" is the English phrase.
+pub fn hint_english(words: impl Into<String>) -> HintGuard {
+    let mut h = HINT.lock().unwrap_or_else(|e| e.into_inner());
+    let before = h.replace((words.into(), true));
+    HintGuard(before)
+}
+
+pub struct HintGuard(Option<(String, bool)>);
 
 impl Drop for HintGuard {
     fn drop(&mut self) {
@@ -60,7 +71,7 @@ impl Drop for HintGuard {
     }
 }
 
-fn current_hint() -> Option<String> {
+fn current_hint() -> Option<(String, bool)> {
     HINT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
@@ -226,6 +237,67 @@ pub struct Stt {
     pub last_cut: Vec<u32>,
     /// Transcribing with no "previous text" at all ([`Stt::transcribe_plain`]).
     plain: bool,
+    /// The multilingual model only (plan part I): the language's token and `<|transcribe|>`,
+    /// put after the start of the transcript; `<|en|>` for English hints. Empty for base.en.
+    lang_tokens: Vec<u32>,
+    english_tokens: Vec<u32>,
+}
+
+/// The multilingual speech model of the same size, downloaded only when another language is
+/// picked (plan part I): Projord's half-precision copy, then OpenAI's original on Hugging Face.
+pub const DIR_MULTI: &str = "whisper-base";
+pub const OWN_REPO_MULTI: &str = "https://builds.projord.com/models/whisper-base-f16";
+const REPO_MULTI: &str = "https://huggingface.co/openai/whisper-base/resolve/main";
+const MULTI_CONFIG_SHA256: &str = "a153c53883a6799b6f056b4a8d1a515c9926d03994682ba88a7616618d7da0c1";
+const MULTI_TOKENIZER_SHA256: &str = "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566";
+const MULTI_HALF_SHA256: &str = "dd98897b7d211ba50bbe53a476f5bf8ff5f8cdc32b91641d341accb40d52f334";
+
+/// The speech model's folder for a language: base.en for English, the multilingual one for the rest.
+pub fn dir_for(lang: &crate::lang::Language) -> std::path::PathBuf {
+    crate::config::models_dir().join(if lang.code == "en" { DIR } else { DIR_MULTI })
+}
+
+/// The multilingual model's files in `dir`; the half-precision weights are "model.safetensors"
+/// on the server.
+pub fn multi_files(dir: &Path) -> Vec<crate::fetch::File> {
+    vec![
+        crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
+        crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
+        crate::fetch::File::new("model.safetensors", dir.join(HALF_FILE), MULTI_HALF_SHA256),
+    ]
+}
+
+/// Downloads the speech model for a language, when it's missing or changed.
+pub fn ensure_for(lang: &crate::lang::Language, ui: &UiHandle) -> Result<()> {
+    let dir = dir_for(lang);
+    if lang.code == "en" {
+        return ensure_model(&dir, ui);
+    }
+    std::fs::create_dir_all(&dir)?;
+    let all = multi_files(&dir);
+    // OpenAI's original, from the fallback below, is narrowed to half precision when it loads.
+    if all.iter().all(crate::fetch::is_checked) || dir.join("model.safetensors").exists() {
+        return Ok(());
+    }
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let report = |p: &crate::fetch::Progress| {
+        if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
+            ui.status(format!("Downloading speech model\u{2026} {n}%"));
+        }
+    };
+    ui.log("Getting the speech model for another language ready (one time only)\u{2026}".to_string());
+    match crate::fetch::get("the speech model", &[OWN_REPO_MULTI], &all, &stop, &report) { // gate: fetch::get checks each source
+        Ok(()) => Ok(()),
+        Err(e) => {
+            crate::logs::append("speech", &format!("half-precision multilingual model unavailable ({e:#}), downloading the original"));
+            let original = [
+                crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
+                crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
+                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ""),
+            ];
+            crate::fetch::get("the speech model", &[REPO_MULTI], &original, &stop, &report)
+        }
+    }
 }
 
 /// The weights at half precision, which is Whisper's own precision: made from Hugging Face's
@@ -409,7 +481,29 @@ impl Stt {
             full_runs: 0,
             last_cut: vec![],
             plain: false,
+            lang_tokens: vec![],
+            english_tokens: vec![],
         })
+    }
+
+    /// Hears `lang` (the multilingual model only; base.en hears English and nothing else): its
+    /// token after the start of the transcript, and its own hint as the "previous text".
+    pub fn set_language(&mut self, lang: &crate::lang::Language) -> Result<()> {
+        let tok = |s: &str| self.tokenizer.token_to_id(s).ok_or_else(|| anyhow!("token {s} missing from tokenizer"));
+        let Ok(own) = tok(&format!("<|{}|>", lang.whisper)) else {
+            if lang.code == "en" {
+                return Ok(());
+            }
+            bail!("this speech model doesn't hear {}", lang.english_name);
+        };
+        let transcribe = tok("<|transcribe|>")?;
+        self.lang_tokens = vec![own, transcribe];
+        self.english_tokens = vec![tok("<|en|>")?, transcribe];
+        if !self.prompt.is_empty() && !lang.hint.is_empty() {
+            let enc = self.tokenizer.encode(lang.hint, false).map_err(|e| anyhow!("tokenizer: {e}"))?;
+            self.prompt = std::iter::once(self.prompt[0]).chain(enc.get_ids().iter().copied()).collect();
+        }
+        Ok(())
     }
 
     /// How likely the last transcribed audio had no speech in it (0 to 1), as Whisper judges it.
@@ -490,9 +584,13 @@ impl Stt {
             return Vec::new();
         }
         let learned = crate::heard_fixes::hint_words();
+        // In another language (the multilingual model), an English hint only for the steps agreed
+        // to in English; otherwise the language's own prompt.
+        let other = !self.lang_tokens.is_empty();
         let hint = match current_hint() {
-            Some(h) => format!(" {}{learned}", h.trim()),
-            None if learned.is_empty() => return self.prompt.clone(),
+            Some((_, false)) if other => return self.prompt.clone(),
+            Some((h, _)) => format!(" {}{learned}", h.trim()),
+            None if learned.is_empty() || other => return self.prompt.clone(),
             None => format!("{PROMPT}{learned}"),
         };
         if self.hinted.as_ref().is_none_or(|(h, _)| *h != hint) {
@@ -551,11 +649,19 @@ impl Stt {
         self.model.encode(mel, stride, window)?;
         // A short "previous text" of typical commands nudges the decoder towards command words.
         let mut tokens: Vec<u32> = self.prompt_tokens();
-        let start = tokens.len() + 2;
-        tokens.extend([self.sot, self.no_timestamps]);
-        let limit = MAX_TOKENS.min(self.config.max_target_positions.saturating_sub(4));
+        // The multilingual model: the language (English for the steps agreed to in English).
+        let lang: Vec<u32> = match current_hint() {
+            Some((_, true)) if !self.english_tokens.is_empty() => self.english_tokens.clone(),
+            _ => self.lang_tokens.clone(),
+        };
+        let start = tokens.len() + 2 + lang.len();
+        let sot_at = tokens.len();
+        tokens.push(self.sot);
+        tokens.extend(&lang);
+        tokens.push(self.no_timestamps);
+        let limit = MAX_TOKENS.min(self.config.max_target_positions.saturating_sub(4 + lang.len()));
         for i in 0..limit {
-            let next = if i == 0 {
+            let next = if i == 0 && lang.is_empty() {
                 let scores = self.model.step(&tokens, 0, 2)?;
                 // At the start-of-transcript position Whisper also predicts "no speech here".
                 self.last_no_speech = match self.no_speech {
@@ -564,6 +670,17 @@ impl Stt {
                 };
                 self.last_first_scores = scores[1].clone();
                 best_token(&scores[1], &self.suppress)
+            } else if i == 0 {
+                // The same, with the language between: the start of the transcript first (its
+                // "no speech here"), then the rest from there.
+                let at_sot = self.model.step(&tokens[..=sot_at], 0, 1)?;
+                self.last_no_speech = match self.no_speech {
+                    Some(ns) => softmax_at(&at_sot[0], ns as usize),
+                    None => 0.0,
+                };
+                let scores = self.model.step(&tokens, sot_at + 1, 1)?;
+                self.last_first_scores = scores[0].clone();
+                best_token(&scores[0], &self.suppress)
             } else {
                 self.model.next(&tokens, tokens.len() - 1, &self.suppress)?
             };
@@ -1189,7 +1306,7 @@ pub fn from_prompt(text: &str) -> bool {
     if said.is_empty() {
         return false;
     }
-    let hint = current_hint().unwrap_or_default();
+    let hint = current_hint().map(|(h, _)| h).unwrap_or_default();
     PROMPT.split(['.', ',']).chain(hint.split(['.', ','])).any(|sentence| {
         let w = words(sentence);
         w.len() >= said.len() && w[..said.len()] == said[..]

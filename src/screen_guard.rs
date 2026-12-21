@@ -652,6 +652,8 @@ fn words_of(text: &str) -> Vec<String> {
 /// yes ("yes", "go ahead", "yeah, send it"); anything with a no, a "but" or another request in
 /// it isn't one.
 pub fn answer(text: &str) -> Option<bool> {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let w = words_of(text);
     if w.is_empty() {
         return None;

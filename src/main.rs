@@ -4,6 +4,9 @@
 
 mod about;
 mod actor;
+#[cfg(test)]
+mod reply_speed;
+mod lang;
 mod account;
 mod agreement;
 mod ask;
@@ -659,6 +662,7 @@ impl App {
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
         voice::set_enabled(cfg.speak_replies);
+        lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
         // The agreement record names this copy, so it has an ID from the start.

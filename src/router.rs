@@ -43,7 +43,7 @@ For the NEW utterance, decide:
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies, voice and language, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right"; LANGUAGE is LANGUAGE_LIST. Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -79,13 +79,19 @@ pub const CONTROLS: &[&str] = &[
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
-    "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on",
+    "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on", "speak LANGUAGE",
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them.
 fn system() -> String {
     let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
-    SYSTEM.replace("CONTROL_LIST", &list.join(", "))
+    let or_list = |v: Vec<&str>| match v.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => v.join(""),
+    };
+    let langs = or_list(crate::lang::LANGUAGES.iter().map(|l| l.english_name).collect());
+    let voices = or_list(crate::voices::here().map(|v| v.name).collect());
+    SYSTEM.replace("CONTROL_LIST", &list.join(", ")).replace("LANGUAGE_LIST", &langs).replace("VOICE_LIST", &voices)
 }
 
 pub fn classify(
@@ -97,7 +103,7 @@ pub fn classify(
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
-    let system = format!("{}{}", system(), crate::profile::ai_hint());
+    let system = format!("{}{}{}", system(), crate::profile::ai_hint(), crate::lang::router_line());
     let reply = llm::complete_simple(s, &system, &user)?;
     Ok(parse(&reply, utterance))
 }
@@ -380,7 +386,11 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
 /// click the first result"). Those skip the router's network call entirely; anything less
 /// obvious still goes to the router. Returns the command without any polite lead-in.
 pub fn obvious_command(text: &str) -> Option<String> {
-    let t = text.trim().trim_end_matches(['.', '!']).trim();
+    let t = text.trim().trim_end_matches(['.', '!', '。', '！', '।']).trim();
+    // In another of Pano's languages: its own list of command verbs (lang/*.rs).
+    if !crate::lang::is_english() {
+        return (crate::lang::is_obvious_command(t) && !t.ends_with(['?', '？'])).then(|| t.to_string());
+    }
     if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || crate::ears::sounds_unfinished(t) {
         return None;
     }
@@ -462,6 +472,14 @@ pub fn is_follow_up(text: &str) -> bool {
 /// Pano or its message, or right after Pano put something on screen (`spoke_recently`):
 /// otherwise "clear" or "move left" may be about a text box or a window, and go to the router.
 pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::BarCommand> {
+    // Said in another of Pano's languages: the English phrase or move words it means
+    // (lang/mod.rs), with Pano's name kept when it was said.
+    let named_here = ["pano", "パノ", "帕诺", "पानो"].iter().any(|n| text.to_lowercase().contains(n));
+    let moved = crate::lang::moves_in_english(text).map(|m| if named_here { format!("pano {m}") } else { m });
+    let text: &str = match &moved {
+        Some(m) => m,
+        None => &crate::lang::canonical(text),
+    };
     use crate::ui_state::{BarCommand, Col};
     let norm: String = text
         .to_lowercase()
@@ -577,6 +595,8 @@ pub fn asks_what_pano_did(text: &str) -> bool {
 }
 
 pub fn voice_toggle(text: &str) -> Option<bool> {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -615,6 +635,8 @@ pub fn voice_toggle(text: &str) -> Option<bool> {
 /// off, as if they pressed Disable. Matched exactly (after filler words) so "turn off dark mode"
 /// is still a command.
 pub fn is_turn_off(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -652,6 +674,8 @@ pub fn is_turn_off_in_setup(text: &str) -> bool {
 
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .chars()
@@ -815,7 +839,8 @@ mod tests {
                 .replace("PLAN", "Pro")
                 .replace("PLACE", "bottom right")
                 .replace("GAME", "Minecraft")
-                .replace("PROGRAM", "Excel");
+                .replace("PROGRAM", "Excel")
+                .replace("LANGUAGE", "Spanish");
             assert!(crate::about::handled_here(&filled, &models), "{filled} isn't handled on this computer");
         }
         // Described voices too.

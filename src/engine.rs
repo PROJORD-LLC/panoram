@@ -220,6 +220,52 @@ impl Drop for Engine {
     }
 }
 
+/// At the first setup, on a computer set to one of Pano's other languages: Pano asks, in that
+/// language and its voice, whether to carry on in it. Heard by the English speech model (the
+/// other language's is downloaded only once it's picked), so a yes is taken in English, as the
+/// English model writes the language's own yes ("sí" comes out "See"), or as the language's name.
+/// Anything else, or nothing for 20 seconds, stays in English; the language can be changed
+/// anytime by asking.
+fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &crossbeam_channel::Sender<String>, voice_meter: Arc<VoiceMeter>) {
+    crate::profile::set_language_offered();
+    if crate::voices::ensure_pack(l.code, &|s| ui.caption(s)).is_err() {
+        return;
+    }
+    let ask = crate::lang::tr_in(l, &format!("I can speak {} too. Shall we carry on in {}?", l.own_name, l.own_name));
+    ui.message(ask.clone());
+    let _ = speak.send(voice::in_voices(&[(l.voices[0], ask)]));
+    let listening = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
+    ears::spawn(listening.clone(), echo.clone(), tx, ui.clone(), voice_meter);
+    let started = Instant::now();
+    let mut yes = false;
+    while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(20) {
+        let Ok(heard) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+        if heard.doubtful || heard.over_pano {
+            continue;
+        }
+        ui.user(heard.text.clone());
+        yes = crate::lang::is_offer_yes(l, &heard.text);
+        break;
+    }
+    listening.store(false, Ordering::Relaxed);
+    if yes {
+        crate::lang::set(l.code);
+        crate::settings::save_language(l.code);
+        let line = crate::lang::tr_in(l, &format!("Okay, I'll speak {} from now on.", l.own_name));
+        ui.message(line.clone());
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, line));
+    } else {
+        ui.message("Okay, English it is. You can ask me to speak another language anytime.");
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, "Okay, English it is. You can ask me to speak another language anytime."));
+    }
+    // The answer's ears stop before the next ones start.
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+/// Said before the terms in another language (translated when shown and said, lang/mod.rs).
+const TERMS_IN_ENGLISH: &str = "The terms come next, in English: that's the version that counts. When you're ready, agree by saying \u{201c}I agree\u{201d} in English.";
+
 /// Shows and reads the terms notice and waits for a clear "I agree": the record is kept here
 /// (agreement::agree_here) and sent to Projord; if it can't be confirmed yet, setup carries on and
 /// it's sent in the background. A clear "I don't agree" closes Panoram, with nothing more said. Asking to hear it again repeats the terms (without the hello).
@@ -229,10 +275,16 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     crate::overlay::wait_for_intro();
     let echo = Arc::new(voice::Echo::default());
     let speak = voice::spawn(running.clone(), echo.clone());
+    // The computer's language, offered once before anything else (plan part I).
+    if !agreement::accepted() && crate::lang::is_english() && !crate::profile::language_offered() {
+        if let Some(l) = crate::lang::computer() {
+            offer_language(l, ui, running, &echo, &speak, voice_meter.clone());
+        }
+    }
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(running.clone(), echo.clone(), tx, ui.clone(), voice_meter);
     // Expected answers for the speech model; the name and AI steps inside set their own.
-    let _hear = crate::whisper::hint(agreement::HEAR);
+    let _hear = crate::whisper::hint_english(agreement::HEAR);
     let say = |text: &str| {
         let _ = speak.send(format!("{}{}", voice::ALWAYS, text.replace('\u{2022}', "")));
     };
@@ -240,6 +292,14 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
     // answer only counts once the whole notice has been given.
     let show_notice = |steps: Vec<String>| {
+        // In another language: the terms are agreed to in English (plan part I, until the legal
+        // side has agreed each language's own "I agree"), and Pano says so in that language.
+        if !crate::lang::is_english() {
+            let note = TERMS_IN_ENGLISH;
+            ui.message(note);
+            say(note);
+            std::thread::sleep(Duration::from_millis(1500 + note.split_whitespace().count() as u64 * 300));
+        }
         for step in steps {
             if !running.load(Ordering::Relaxed) {
                 return;
@@ -638,7 +698,7 @@ fn offer_training(
             crate::profile::set_training_asked();
         }
     };
-    let _hear = crate::whisper::hint(tv::HEAR);
+    let _hear = crate::whisper::hint_english(tv::HEAR);
     // A no to the new terms: stop now and delete what was sent ("not now" only waits).
     let declined = |soft: bool| {
         if renewing && soft {
@@ -849,7 +909,7 @@ fn voice_print_by_voice(
         }
     };
     let agreed = {
-        let _hear = crate::whisper::hint("I agree.");
+        let _hear = crate::whisper::hint_english("I agree.");
         let mut asked_again = false;
         loop {
             let Some(h) = next(Duration::from_secs(120)) else {
@@ -1472,6 +1532,12 @@ fn agree_again_by_voice(
         say(line);
     };
     ui.log("Projord asks to agree to its updated pages.");
+    // Agreed in English in every language (plan part I).
+    let _hear = crate::whisper::hint_english("I agree.");
+    if !crate::lang::is_english() {
+        ui.message(TERMS_IN_ENGLISH);
+        say(TERMS_IN_ENGLISH);
+    }
     ask(&a, &connect::agreement_line(&a), Tone::Normal);
     while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
@@ -2054,6 +2120,34 @@ fn controller(
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // Another language, asked for in any of Pano's languages (lang/mod.rs; the router hands
+        // other wordings back as "speak LANGUAGE"): its voice is fetched now, then the engine
+        // starts again on its speech model (main.rs), which says so in the new language.
+        if let Some(l) = crate::lang::asks_switch(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "language", None);
+            push_transcript(&mut transcript, raw);
+            if l.code == crate::lang::current().code {
+                ui.message(format!("I'm already speaking {}.", l.own_name));
+                continue;
+            }
+            if l.code != "en" {
+                ui.message(format!("Getting my {} voice ready\u{2026}", l.own_name));
+                let status = |s: String| ui.caption(s);
+                let ready = crate::voices::ensure_pack(l.code, &status)
+                    .map_err(|e| format!("{e:#}"))
+                    .and_then(|_| voice::model(&status).and_then(|m| m.add_language(l.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
+                if let Err(e) = ready {
+                    ui.error(format!("Couldn't get the {} voice: {e}", l.english_name));
+                    ui.warning("I couldn't download that voice. Check the internet connection and ask me again.");
+                    continue;
+                }
+            }
+            crate::settings::ask(crate::settings::Change::Language(l.code));
+            ui.log(format!("Language changed by voice to {}.", l.english_name));
             continue;
         }
 

@@ -1,0 +1,380 @@
+I'm Panoram version {}, built on {}.	Panoramのバージョン{}です。ビルド日は{}です。
+I was made by Projord.	Projordが作りました。
+I'm Pano, the voice of Panoram.	Panoramの声、Panoです。
+Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	はい、聞いています。話した言葉は、このパソコンの中で文字にしています。オフにしてほしいときは、いつでも言ってください。
+Yes, I'm recording you playing {}. Tell me when you're done.	はい、{}のプレイを録画しています。終わったら教えてください。
+I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	{}を録画する設定になっています。いちばん前に表示されて、何か動きがあったら録画を始めます。いつでも取りやめられます。
+Yes, I'm recording {p} to help train me. You can pause me anytime.	はい、私のトレーニングのために{p}を録画しています。いつでも一時停止できます。
+Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	今は録画していません。でもトレーニングに協力してもらっているので、できるときは使っているプログラムを録画します。いつでも一時停止できます。
+No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	いいえ、今は何も録画していません。話した言葉はこのパソコンの中で文字にして、その記録を残しています。
+Couldn't reach Projord's sign-in service. Try again in a moment.	Projordのサインインサービスにつながりませんでした。少ししてから、もう一度試してください。
+Projord has updated its terms, and they need agreeing to first.	Projordの利用規約が更新されました。先に同意が必要です。
+Changes are made at accounts.projord.com (name, username, picture, emails, password).	変更はaccounts.projord.comでできます（名前、ユーザー名、写真、メールアドレス、パスワード）。
+No change seen before the timeout.	時間内に変化はありませんでした。
+Nothing on screen changed since the last image you saw.	前回の画像から、画面は何も変わっていません。
+The terms haven't been agreed to yet.	利用規約にまだ同意していません。
+Stopped: out of today's Projord usage.	停止しました：今日のProjordの利用枠を使い切りました。
+Something went wrong talking to the AI service.	AIサービスとのやり取りで問題が起きました。
+Sorry, something went wrong talking to the AI service.	すみません、AIサービスとのやり取りで問題が起きました。
+{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nこのタスクは別のモデルが始めたものです。添付のスクリーンショットは今の画面です。すでに済んだことを確認してから、依頼を最後まで終わらせてください。
+I stopped because the task was taking too many steps.	手順が多くなりすぎたので、止めました。
+There's no learned model for the program in front. Use play or keep_going instead.	前面のプログラムには学習済みのモデルがありません。代わりにplayかkeep_goingを使ってください。
+The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	ここでは高速プレイヤーは使えません。前面のウィンドウが購入、支払い、メール、チャットのウィンドウなので、すばやい操作で何かを買ったり送ったりしてしまうおそれがあります。高速プレイヤーはゲーム用です。
+Window focused.	ウィンドウを前面にしました。
+Watching the screen…	画面を見ています…
+Reuters says" or "according to Wikipedia".	ロイターによると"や"ウィキペディアによれば"のように。
+I couldn't check the web, so this may be out of date.	ウェブを確認できなかったので、情報が古いかもしれません。
+Nothing yet this session.	このセッションではまだ何もありません。
+This session: {asks}, free (a model on this computer).	このセッション：{asks}、無料（このパソコンのモデル）。
+This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	このセッション：{asks}、約{}。これは見積もりで、実際の金額はサービスからの請求額です。
+This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	このセッション：{asks}。このモデルの料金がわからないので、費用は計算できません。
+I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	レッスンのフォルダーを開きました。アプリごとに1つのファイルで、あなたの訂正から学んだことが入っています。ファイルを削除すると、そのアプリで学んだことを忘れます。
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	このパソコンからProjordに送ったものを削除します。聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用データの共有もオフになります。利用規約への同意は残り、トレーニングプログラムの録画は別扱いです。削除しますか？
+Okay, nothing was deleted.	わかりました。何も削除していません。
+Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	このセッションのログをProjordに送っています。聞き取った内容、私がしたこと、作業したウィンドウの名前です。スクリーンショット、音声、キーは送りません。
+Payment done. Thank you! It can take a minute to show on your account.	お支払いが完了しました。ありがとうございます！アカウントに反映されるまで1分ほどかかることがあります。
+Okay, the checkout's closed and nothing was bought.	わかりました。購入画面を閉じました。何も購入していません。
+Claude Code wants to {why}. Should it?	Claude Codeが次のことをしようとしています：{why}。許可しますか？
+Claude Code wants to {why}: {detail}. Should it?	Claude Codeが次のことをしようとしています：{why}（{detail}）。許可しますか？
+Claude Code stopped working in {name}.	Claude Codeは{name}での作業を止めました。
+Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	このパソコンでモデルを動かします。無料で、データは外に出ません。\n1. Ollama、LM Studio、llama.cppのどれかをインストールします。\n2. 画像を見てツールを使えるモデル（Qwen3.5 9Bなど）を読み込みます。\n3. Panoramが自動で見つけます。見つからなければ、ここにアドレスを貼り付けてください。\n\n約8 GBのグラフィックカードが必要です。オンラインのサービスより遅く、正確さも劣ります。
+A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.	キーは、あなたのアカウントでAIサービスを使うためのパスワードのようなものです。サービスのウェブサイトで作り、私が使った分をそのサービスに支払います。たいてい数セントずつです。Google Geminiには、最初に使える無料枠があります。キーはこのパソコンに保存され、そのサービスにだけ送られます。
+The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.	無料の方法では、モデルをこのパソコンで直接動かすので、話したことも画面も外に出ません。私がダウンロードすることも、OllamaやLM Studioですでに動かしているものを使うこともできます。オンラインのサービスより遅く、間違いも多めです。グラフィックカードのある高性能なパソコンでいちばんよく動きます。
+Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?	いいですよ。Projordのアカウントにサインインするか、ご自分のAIをつなぐことができます。どちらにしますか？
+I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.	AIがつながれば答えられます。開いたページから{}のキーをコピーして、できたら教えてください。
+Okay, I'll leave the AI service as it is.	わかりました。AIサービスはそのままにしておきます。
+Add credits under Billing first: a Claude subscription doesn't include it.	先にBillingでクレジットを追加してください。Claudeのサブスクリプションには含まれていません。
+Add a payment method under Billing first: ChatGPT Plus doesn't include it.	先にBillingで支払い方法を追加してください。ChatGPT Plusには含まれていません。
+There's a free tier to start with.	最初に使える無料枠があります。
+Add credits for the best models.	いちばん良いモデルを使うには、クレジットを追加してください。
+I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	ブラウザで{}のキー作成ページを開きました。{tip} キーをコピーして、できたら教えてください。
+To get started, sign in to your Projord account, or connect your own AI. Which would you like?	まずはProjordのアカウントにサインインするか、ご自分のAIをつないでください。どちらにしますか？
+You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	Anthropic、OpenAI、Google Gemini、OpenRouterのキーをつなぐか、このパソコンで無料のモデルを使えます。どれにしますか？
+Connected to {}.	{}につながりました。
+Connected to the model on this computer.	このパソコンのモデルにつながりました。
+You're signed in, so I'll use Projord's AI.	サインインしているので、ProjordのAIを使います。
+Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.	Projordにサインイン。自分のAI。自分のキー。このパソコン。OpenAI。Anthropic。Claude。Google Gemini。OpenRouter。キーをコピーしました。できました。やっぱりいいです。やっぱり別のにします。
+I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.	ブラウザでProjordのサインインページを開きました。そこでサインインして、コード{c}が表示されていることを確認してください。サインインできたら続けます。
+I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.	開いたページでサインインしてもらうのを待っています。コードは{c}です。別の方法にしたいときは、言ってください。
+The sign-in page timed out. We can try again, or you can choose another way.	サインインページが時間切れになりました。もう一度試すことも、別の方法を選ぶこともできます。
+The sign-in was turned down on the page. We can try again, or you can choose another way.	ページでサインインが拒否されました。もう一度試すことも、別の方法を選ぶこともできます。
+I can't reach Projord to sign in right now. Try again in a moment, or choose another way.	今はProjordにつながらないので、サインインできません。少ししてからもう一度試すか、別の方法を選んでください。
+Okay, I won't sign in.	わかりました。サインインはしません。
+You're already signed in to Projord.	もうProjordにサインインしています。
+You're signed in to Projord. I'll keep using your own AI.	Projordにサインインしました。引き続きご自分のAIを使います。
+Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?	すみません、聞き取れませんでした。Projordのアカウントにサインインしますか？それとも、ご自分のAIをつなぎますか？
+Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.	すみません、どれか聞き取れませんでした。Anthropic、OpenAI、Google Gemini、OpenRouter、またはこのパソコンの無料モデルから選べます。
+Would you like to sign in to your Projord account, or connect your own AI?	Projordのアカウントにサインインしますか？それとも、ご自分のAIをつなぎますか？
+Should I open the checkout for {} by the {per}?	{}（{per}払い）の購入画面を開きますか？
+Should I open the checkout for the ${d} credit pack?	${d}のクレジットパックの購入画面を開きますか？
+Nothing's connected yet, apart from Projord, which is built in.	まだ何もつながっていません。Projordだけは最初から組み込まれています。
+You've connected {}, and Projord is built in.	{}をつないでいます。Projordは最初から組み込まれています。
+Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.	Projordは組み込まれているので、切断できません。Projordのアカウントからサインアウトすると、Projordが必要な機能は止まります。
+That isn't connected.	それはつながっていません。
+{name} isn't connected.	{name}はつながっていません。
+Okay, {} is disconnected, and its sign-in is gone from this computer.	わかりました。{}を切断して、このパソコンからサインイン情報も消しました。
+Projord hasn't checked {host}, so I can't vouch for what it does with what you share or what it asks me to do. I'll check with you before anything it does that changes something. Do you still want to connect it?	Projordは{host}を確認していないので、共有した内容をどう扱うか、私に何を頼んでくるかは保証できません。何かを変える操作の前には、あなたに確認します。それでもつなぎますか？
+Projord is built in, so it's always connected. Your plans and usage come from your Projord account.	Projordは組み込まれているので、いつもつながっています。プランと利用枠は、Projordのアカウントのものです。
+{name} is connected.	{name}につながりました。
+{name} is connected. I can use it for you now.	{name}につながりました。これからあなたの代わりに使えます。
+{name} only lets in apps it has approved one by one, so I can't connect it yet.	{name}は一つずつ承認したアプリしか受け付けないので、まだつなげません。
+Okay, {name} isn't connected.	わかりました。{name}はつないでいません。
+The sign-in for {name} timed out, so it isn't connected. We can try again whenever you like.	{name}のサインインが時間切れになったので、つながっていません。いつでもまた試せます。
+I couldn't connect {name}: {}.	{name}につなげませんでした：{}。
+Opening {n}'s sign-in in your browser.	ブラウザで{n}のサインインを開いています。
+Okay, I won't connect it.	わかりました。つなぎません。
+{service} isn't connected.	{service}はつながっていません。
+Should I {why} in {}?	{}で「{why}」をしてもいいですか？
+Spotify doesn't allow assistants to control it through its own connection, so I can't connect it. I can still pause, skip and tell you what's playing in the Spotify app.	Spotifyは、アシスタントが専用の接続から操作することを認めていないので、つなげません。それでも、Spotifyアプリの一時停止やスキップ、今流れている曲を伝えることはできます。
+Google only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Googleは一つずつ承認したアプリしか受け付けず、Panoramはまだその中に入っていません。
+Zoom only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Zoomは一つずつ承認したアプリしか受け付けず、Panoramはまだその中に入っていません。
+Slack only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Slackは一つずつ承認したアプリしか受け付けず、Panoramはまだその中に入っていません。
+You're connected. You can close this tab.	つながりました。このタブは閉じてかまいません。
+That sign-in didn't go through. You can close this tab.	サインインできませんでした。このタブは閉じてかまいません。
+Daisy, Daisy, give me your answer, do.	デイジー、デイジー、答えておくれ。
+I'm half crazy, all for the love of you.	君が好きで、気が変になりそう。
+But you'll look sweet upon the seat of a bicycle built for two.	でも二人乗りの自転車に乗れば、君はきっとすてきだよ。
+Loading speech model…	音声モデルを読み込んでいます…
+When you're ready, copy your {} key and let me know.	準備ができたら、{}のキーをコピーして教えてください。
+Should I download the free model?	無料のモデルをダウンロードしますか？
+The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	クリップボードに{}のキーがありません。ページからキーをコピーして、教えてください。
+{} didn't accept that key. Copy it again, then let me know.	{}がそのキーを受け付けませんでした。もう一度コピーして、教えてください。
+Sorry, I didn't catch that. Should I download the free model?	すみません、聞き取れませんでした。無料のモデルをダウンロードしますか？
+Voice replies are on.	音声での返事はオンです。
+I'm already speaking {}.	もう{}で話しています。
+Getting my {} voice ready…	{}の声を準備しています…
+I couldn't download that voice. Check the internet connection and ask me again.	その声をダウンロードできませんでした。インターネット接続を確認して、もう一度頼んでください。
+Okay. This is {}, {}.	わかりました。こちらは{}、{}です。
+Okay. I'll talk like an old computer until we're done.	わかりました。終わるまで、昔のコンピューターみたいに話しますね。
+Okay, back to my normal voice.	わかりました。いつもの声に戻します。
+Deleting your data…	データを削除しています…
+I call you {n}. If you'd like something else, just tell me.	{n}さんと呼んでいます。ほかの呼び方がよければ、言ってください。
+You haven't told me your name. If you'd like me to use it, just tell me what to call you.	まだお名前を聞いていません。名前で呼んでほしければ、呼び方を教えてください。
+Okay, I've forgotten your name.	わかりました。お名前は忘れました。
+You're already helping train me. Thank you!	もうトレーニングに協力してもらっています。ありがとうございます！
+Training works on Windows only for now.	トレーニングは今のところWindowsでしか使えません。
+Okay, the checkout's closed.	わかりました。購入画面を閉じました。
+That's the start of the chat.	ここがチャットの最初です。
+Recording. Switch to {game} and play, and tell me when you're done.	録画中です。{game}に切り替えてプレイして、終わったら教えてください。
+Recording stopped and saved.	録画を止めて、保存しました。
+Nothing is being recorded.	何も録画していません。
+Only the Training Program's recording can be paused, and you haven't joined it.	一時停止できるのはトレーニングプログラムの録画だけですが、まだ参加していません。
+Recording paused. Let me know when you'd like me to go on.	録画を一時停止しました。続けてほしいときは教えてください。
+I can speak {} too. Shall we carry on in {}?	{}も話せます。このまま{}で話しましょうか？
+Recording again.	録画を再開しました。
+Now, what would you like?	では、何をしましょうか？
+Okay, I'll speak {} from now on.	わかりました。これからは{}で話します。
+Okay, English it is. You can ask me to speak another language anytime.	わかりました、英語のままにします。ほかの言語で話してほしいときは、いつでも言ってください。
+The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	次は利用規約です。正式なのは英語版なので、英語でお伝えします。準備ができたら、英語で“I agree”と言って同意してください。
+Stopped: you took over. I can pick up where I left off whenever you like.	停止しました：あなたが操作を始めたので。言ってもらえれば、いつでも続きからやります。
+Should I call you {n}?	{n}さんと呼んでいいですか？
+Nice to meet you, {n}.	はじめまして、{n}さん。
+Okay. What should I call you?	わかりました。なんとお呼びしましょうか？
+Sorry about that. What should I call you? You can spell it if that's easier.	失礼しました。なんとお呼びしましょうか？一文字ずつ言ってもらってもかまいません。
+Sorry, I missed that. Should I call you {n}?	すみません、聞き逃しました。{n}さんと呼んでいいですか？
+Sorry, was that a yes or a no for {n}?	すみません、{n}さんでいいかどうか、聞き取れませんでした。
+Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.	すみません、聞き取れませんでした。なんとお呼びしましょうか？一文字ずつ言ってもらってもかまいません。
+Asking about {}{}.	{}{}について確認しています。
+{} (agreement {}).	{}（同意 {}）。
+Projord confirmed your answer, but training didn't start: {e:#}. Ask me again in a moment.	Projordはあなたの返事を確認しましたが、トレーニングを始められませんでした：{e:#}。少ししてから、もう一度頼んでください。
+I still can't reach Projord, so training hasn't started. Ask me again later.	まだProjordにつながらないので、トレーニングは始まっていません。あとでもう一度頼んでください。
+Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.	Projordがあなたの返事を確認できなかったので、トレーニングは始まっていません。よければ、もう一度頼んでください。
+The Training Terms changed since this version of Panoram. Once it updates, ask me again.	このバージョンのPanoramが出たあとで、トレーニング規約が変わりました。アップデートしたら、もう一度頼んでください。
+I agree.	I agree.
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?	ここで動く無料のモデルを用意できます。話したことも画面も、このパソコンの外に出ません。ダウンロードは{}です。始めますか？
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?	ここで動く無料のモデルを用意できます。話したことも画面も、このパソコンの外に出ません。ダウンロードは{}です。ただ、このパソコンには専用のグラフィックカードがないので、動きが遅く、返事に1分以上かかることもあります。それでも使いますか？
+The free model doesn't run on Intel Macs yet, sorry. You could use a key from one of the online services instead, or sign in to Projord.	すみません、無料のモデルはまだIntel Macでは動きません。代わりにオンラインのサービスのキーを使うか、Projordにサインインしてください。
+This computer has {gb} GB of memory, and the free model needs at least 8, so it wouldn't run well here. You could use a key from one of the online services instead, or sign in to Projord.	このパソコンのメモリは{gb} GBで、無料のモデルには最低8 GB必要なので、ここではうまく動きません。代わりにオンラインのサービスのキーを使うか、Projordにサインインしてください。
+The free model needs about {need} GB of space, and this computer has {free} GB free. Once there's room, just ask for it again.	無料のモデルには約{need} GBの空き容量が必要ですが、このパソコンの空きは{free} GBです。空きができたら、もう一度頼んでください。
+Okay, I'm downloading it now. I'll let you know when it's ready.	わかりました。今ダウンロードしています。準備ができたらお知らせします。
+The free model is already on this computer, so I'm starting it up.	無料のモデルはもうこのパソコンにあるので、起動しています。
+Okay, I won't download it.	わかりました。ダウンロードはしません。
+Okay, I've stopped the download. What's done so far is kept, so it picks up from there next time.	わかりました。ダウンロードを止めました。ここまでの分は残しておくので、次回はその続きから始まります。
+I'm still setting up the free model, it's {n}% downloaded. I'll let you know when it's ready.	まだ無料のモデルを準備中です。{n}%ダウンロードしました。準備ができたらお知らせします。
+I'm still setting up the free model. I'll let you know when it's ready.	まだ無料のモデルを準備中です。準備ができたらお知らせします。
+The free model downloaded, but it wouldn't start on this computer. You could use a key from one of the online services instead.	無料のモデルはダウンロードできましたが、このパソコンでは起動しませんでした。代わりにオンラインのサービスのキーを使えます。
+I couldn't download the free model. It might be the internet connection. Want me to try again?	無料のモデルをダウンロードできませんでした。インターネット接続のせいかもしれません。もう一度試しますか？
+It's {part}. Write {{name}} exactly where their name goes; Panoram fills it in. Write only the line.	今は{part}です。名前が入る場所に、そのまま{{name}}と書いてください。名前はPanoramが入れます。その一行だけを書いてください。
+It's {part}. You don't know their name, so leave it out. Write only the line.	今は{part}です。相手の名前はわからないので、名前は入れないでください。その一行だけを書いてください。
+Nothing's been said yet.	まだ会話はありません。
+I can go further back if you'd like.	もっと前までさかのぼることもできます。
+Delete your data?	データを削除しますか？
+Leave the Training Program?	トレーニングプログラムをやめますか？
+Enter an API key first.	先にAPIキーを入力してください。
+Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.	先にこのパソコンでモデルサーバー（Ollama、LM Studio、llama.cpp）を起動してください。
+No model is loaded at {}. Load one in your model server, then try again.	{}にモデルが読み込まれていません。モデルサーバーでモデルを読み込んでから、もう一度試してください。
+Help make Panoram better at your games and apps.	Panoramがあなたのゲームやアプリをもっと上手に使えるよう、協力してください。
+You're a member. Thank you for helping!	あなたはメンバーです。ご協力ありがとうございます！
+Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Panoramの返事や質問を読み上げます。文字でもいつも表示されます。Panoに頼んで、オンとオフを切り替えることもできます。
+Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Panoramが何かしているときにキーを押すかクリックすると止まり、あなたが操作を代われます。Panoramはオンのままで、頼めば続けます。マウスの移動、スクロール、Shift/Ctrl/Altだけの押下、音量キーは数えません。
+What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoramが聞き取った内容と、各コマンドがうまくいったかどうか。スクリーンショット、音声、APIキーは送りません。
+Helps us find where commands fail.	コマンドがうまくいかない箇所を見つけるのに役立ちます。
+If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	何か問題があったら、何が起きたかを送ってください。このセッションのログで、Panoramが聞き取った内容、したこと、作業したウィンドウの名前が入っています。スクリーンショット、音声、APIキーは送りません。
+What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Panoramがあなたの訂正から学んだことです。アプリごとに1つのファイルです。ファイルを削除すると、そのアプリで学んだことを忘れます。
+Disable Panoram to change models.	モデルを変えるには、Panoramを無効にしてください。
+Start a model server on this computer to see its models.	モデルを表示するには、このパソコンでモデルサーバーを起動してください。
+Paste your API key to see every model it can use.	APIキーを貼り付けると、使えるモデルがすべて表示されます。
+Couldn't load the model list. Check your key and connection.	モデルの一覧を読み込めませんでした。キーと接続を確認してください。
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	このパソコンからProjordに送ったものは、すべて削除しました。Panoramが聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用データの共有はオフにしました。
+Training Program recordings are separate: leaving the Training Program deletes those.	トレーニングプログラムの録画は別扱いです。トレーニングプログラムをやめると、そちらも削除されます。
+Nothing was ever sent from this computer.	このパソコンからは何も送っていません。
+Your data was deleted.	データを削除しました。
+Couldn't delete your data yet: {e:#}. I'll try again each time I start.	まだデータを削除できませんでした：{e:#}。起動するたびに、もう一度試します。
+Sent. Thank you!	送りました。ありがとうございます！
+Log sent. Thank you!	ログを送りました。ありがとうございます！
+Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v}をインストールしました。次にPanoramを起動したときから使えます。
+Chat: what you said and what Panoram said back. Clicking a caption opens it too.	チャット：あなたが話したことと、Panoramの返事です。字幕をクリックしても開きます。
+Recording {p} for the Training Program. Ctrl+Alt+P pauses.	トレーニングプログラムのために{p}を録画中。Ctrl+Alt+Pで一時停止。
+Recording {} (you asked to be recorded).	{}を録画中（あなたの依頼）。
+Updating to {v}…	{v}にアップデート中…
+Version {v} is installed. It starts the next time you open Panoram.	バージョン{v}をインストールしました。次にPanoramを開いたときから使えます。
+Share usage data to help improve Panoram?	Panoramの改善のために、利用データを共有しますか？
+Say what you want done. You can stop an action anytime.	してほしいことを話してください。操作はいつでも止められます。
+Since you pressed Enable. Includes the speech router and the action model. For Claude the dollar figure is an estimate from Anthropic's standard API prices, and through OpenRouter it's what OpenRouter reports; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models. A model on this computer costs nothing.	有効にしてからの分で、音声ルーターと操作モデルも含みます。Claudeの金額はAnthropicの標準API料金からの見積もりで、OpenRouter経由ではOpenRouterが報告する金額です。正しい金額は請求書で確認してください。OpenAIとGeminiのモデルの費用は入っていません。このパソコンのモデルは無料です。
+Loading models…	モデルを読み込んでいます…
+Make Panoram better at the games and apps you use.	よく使うゲームやアプリを、Panoramがもっと上手に使えるようにしましょう。
+Members let Panoram record what they do on this computer while Panoram is open. Projord trains Panoram's models on it, so Panoram learns to play and work the way people really do.	メンバーは、Panoramが開いている間、このパソコンでの操作をPanoramに録画してもらいます。ProjordはそれでPanoramのモデルをトレーニングし、Panoramは人が実際に遊んだり作業したりするやり方を学びます。
+Each recording is sent as soon as it's finished, and you can still delete it here for a week. Passwords, private windows and anything you block are never recorded.	録画は終わるとすぐに送られますが、1週間はここから削除できます。パスワード、プライベートウィンドウ、ブロックしたものは録画しません。
+Recording stops. Recordings waiting on this computer are deleted now, and the ones Projord still keeps within 30 days. Models already trained on them are kept.	録画が止まります。このパソコンで送信待ちの録画は今すぐ削除され、Projordにまだある録画も30日以内に削除されます。すでにその録画でトレーニングしたモデルは残ります。
+You can join again anytime.	いつでもまた参加できます。
+You've left the Training Program. Your recordings are being deleted.	トレーニングプログラムをやめました。録画を削除しています。
+Deleted here and from Projord. If a model already learned from it, the model keeps what it learned.	ここからもProjordからも削除しました。すでにそれで学習したモデルは、学んだことを残します。
+Deleted the recording, here and from Projord.	録画を、ここからもProjordからも削除しました。
+{name} is already paused.	{name}はもう一時停止しています。
+{name} is already playing.	{name}はもう再生中です。
+Something's playing on {on}, but it doesn't say what.	{on}で何か再生中ですが、何かはわかりません。
+That's {what}, on {on}{}.	{on}の{what}です{}。
+The player stopped.	プレイヤーが止まりました。
+No orders yet.	注文はまだありません。
+Before we start, what should I call you?	始める前に、なんとお呼びしましょうか？
+No problem.	大丈夫です。
+Did I get that right?	合っていますか？
+Got it. Is that right?	わかりました。合っていますか？
+Just to check, did I hear that right?	念のため、聞き取りは合っていますか？
+{name}, did I get that right?	{name}で合っていますか？
+So, {name}. Is that right?	では、{name}さんですね。合っていますか？
+{name}? Just checking I heard you right.	{name}さん？ちゃんと聞き取れたか確認です。
+Okay, I'll call you {n}.	わかりました。{n}さんと呼びますね。
+{} I've changed it on your Projord account too.	{} Projordのアカウントでも変更しました。
+Done. Your Projord account now says {full}.	できました。Projordのアカウントは{full}になりました。
+I'll need your first name too. Just tell me your first and last name.	下の名前も必要です。フルネームを教えてください。
+Got it. I only use first names, so I'll keep calling you {n}.	わかりました。下の名前だけを使うので、引き続き{n}さんと呼びます。
+Got it. I only use first names, so there's nothing to change.	わかりました。下の名前だけを使うので、変えるところはありません。
+Yes. No. Skip. No, it's. Call me.	はい。いいえ。スキップ。違います、。って呼んで。
+Call me. My name is. It's. Skip. No thanks.	って呼んで。私の名前は。です。スキップ。けっこうです。
+You're no longer signed in to your Projord account.	Projordのアカウントからサインアウトされました。
+The model on this computer isn't answering, so I'm using your Projord usage for now.	このパソコンのモデルが応答しないので、しばらくProjordの利用枠を使います。
+Your {name} key is out of credit, so I'm using your Projord usage now.	{name}のキーのクレジットがなくなったので、これからはProjordの利用枠を使います。
+{name} isn't answering right now, so I'm using your Projord usage for now.	{name}が今応答しないので、しばらくProjordの利用枠を使います。
+{} of today's usage left.	今日の利用枠は残り{}です。
+That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	今日の利用枠を使い切りました{until}。プランをお見せすることも、ご自分のAIキーを追加したり、このパソコンのモデルを使ったりすることもできます。
+You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	ご自分のAIを使っているので、Projordの利用枠には数えられません。よければ、このセッションでかかった費用をお伝えします。
+I can't check your usage right now. Try again in a moment.	今は利用枠を確認できません。少ししてから、もう一度試してください。
+I can open the plans page if you'd like to see them.	よければ、プランのページを開きます。
+I can't check the plans right now, but I can open the plans page for you.	今はプランを確認できませんが、プランのページを開くことはできます。
+{} costs nothing.	{}は無料です。
+{} is {} a month, or {} a year{usage}.	{}は月額{}、または年額{}{usage}です。
+{} is {} a month{usage}.	{}は月額{}{usage}です。
+{} is priced by contract.	{}は契約ごとの価格です。
+I've opened the plans page.	プランのページを開きました。
+The game was closed.	ゲームが閉じられました。
+Mom: did you eat yet?	お母さん：もうご飯食べた？
+Pano, what's the capital of Australia?	Pano、オーストラリアの首都はどこ？
+Pano, what version are you?	Pano、バージョンはいくつ？
+Should I place the order?	注文を確定しますか？
+Should I go ahead with the checkout?	購入手続きを進めますか？
+Should I buy it?	購入しますか？
+Should I make the payment?	支払いをしますか？
+Held: {} ({why}). You said no to this already.	保留：{}（{why}）。これはすでに断られています。
+Should I sign up for the subscription?	サブスクリプションに登録しますか？
+Should I send it?	送信しますか？
+Should I post it?	投稿しますか？
+Should I share it?	共有しますか？
+Should I send the money?	送金しますか？
+Should I delete it?	削除しますか？
+Should I give that access?	そのアクセスを許可しますか？
+Should I submit it?	提出しますか？
+Not done: there was no one to ask.	実行していません：確認できる人がいませんでした。
+Should I confirm it?	確定しますか？
+I can't tell what this button does. Should I press it?	このボタンが何をするかわかりません。押しますか？
+Okay, going ahead.	わかりました、進めます。
+No answer, so I didn't.	返事がなかったので、やめておきました。
+Okay, I won't.	わかりました、やめておきます。
+Advanced settings:	詳細設定：
+I can list the other models if you'd like to change one.	モデルを変えたければ、ほかのモデルを一覧でお伝えします。
+You can also switch to {}.	{}に切り替えることもできます。
+Spoken replies are {}.	音声での返事は{}です。
+On: pressing a key or clicking stops what I'm doing, so you can take over.	オン：キーを押すかクリックすると、私は作業を止めて、あなたが操作を代われます。
+Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	オフ：キーボードやマウスを使っても、作業を続けます。止めてほしいときは、いつでも言ってください。
+Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	利用データの共有はオンです。聞き取った内容と、各コマンドがうまくいったかどうかです。スクリーンショット、音声、キーは送りません。
+Sharing usage data is off.	利用データの共有はオフです。
+On: I'll start when you sign in to your computer.	オン：パソコンにサインインしたら起動します。
+Off: I won't start with your computer anymore. Open me yourself whenever you want me.	オフ：これからはパソコンと一緒には起動しません。使いたいときは、ご自分で開いてください。
+I'm already using {}.	もう{}を使っています。
+I'm already using {id} for tasks.	タスクにはもう{id}を使っています。
+I'm already using {id} to understand what you say.	話を理解するのに、もう{id}を使っています。
+Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.	ProjordのAIのモデルはProjordが選びます。ご自分で選びたいときは、ご自分のAIをつないでください。
+Now using {}.	{}に切り替えました。
+I couldn't get the list of models from {} yet. Try again in a moment.	{}からモデルの一覧をまだ取得できませんでした。少ししてから、もう一度試してください。
+Models from {}:	{}のモデル：
+Tell me which one you'd like for tasks, or for understanding what you say.	タスク用と、話を理解する用、どちらにどれを使いたいか教えてください。
+Now using {id} for tasks.	タスクに{id}を使うようにしました。
+Now using {id} to understand what you say.	話を理解するのに{id}を使うようにしました。
+Back to the usual models.	いつものモデルに戻しました。
+Hey Pano.	ねえ、Pano。
+Pano, open Chrome.	Pano、Chromeを開いて。
+Hey Pano, what time is it?	ねえPano、今何時？
+Okay Pano, scroll down.	オーケーPano、下にスクロールして。
+Pano, go to sleep.	Pano、スリープして。
+I play the piano.	ピアノを弾きます。
+Take a panorama photo.	パノラマ写真を撮って。
+I plan to go later.	あとで行くつもり。
+Pan out a little.	少しパンして。
+Open Chrome.	Chromeを開いて。
+Hey, can you pass the salt?	ねえ、塩を取ってくれる？
+Piano lessons start at noon.	ピアノのレッスンは正午から。
+The panda ate bamboo.	パンダが竹を食べた。
+Hang on a second.	ちょっと待って。
+So I was thinking we could go to the beach this weekend.	今週末、海に行こうかなと思ってたんだけど。
+The weather report says it'll be sunny and warm.	天気予報では、晴れて暖かくなるって。
+Did you remember to feed the cat this morning?	今朝、猫にご飯をあげるの忘れなかった？
+I played the piano for an hour yesterday.	昨日、1時間ピアノを弾いた。
+Let's order pizza tonight, I'm too tired to cook.	今夜はピザを頼もう。疲れて料理する気になれない。
+The meeting was moved to three o'clock.	会議は3時に変更になった。
+Have you seen my keys anywhere?	私の鍵、どこかで見なかった？
+That movie was much better than I expected.	あの映画、思ってたよりずっと良かった。
+We need to buy milk, eggs and bread.	牛乳と卵とパンを買わないと。
+My brother is visiting next month.	来月、兄が遊びに来る。
+Turn left at the next light, then keep going straight.	次の信号を左に曲がって、そのまままっすぐ。
+I can't believe how fast this year went by.	今年は本当にあっという間だった。
+Asleep for {wall:.0} s ({woke}): {used:.2} s of processor time, {:.2}% of one core ({:.3}% of all {} threads).	スリープ {wall:.0} 秒（{woke}）：プロセッサ時間 {used:.2} 秒、1コアの{:.2}%（全スレッドの{:.3}%、スレッド数 {}）。
+So, what should we start with?	では、何から始めましょうか？
+How do you want to start?	どう始めますか？
+Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.	ご自分のAIをつないでいない限り、PanoはProjordのAIを使い、アカウントの1日の利用枠から差し引かれます。
+With your Projord account: one account for every Projord app.	Projordのアカウントで：すべてのProjordアプリで使える1つのアカウントです。
+One account for every Projord app.	すべてのProjordアプリで使える1つのアカウント。
+Signing in…	サインイン中…
+Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	登録がまだ終わっていません。{}に送ったコードを入力してください。有効期限は10分です。
+Forgot password?	パスワードをお忘れですか？
+You can tell me not to record a program, to delete the last recording, or to stop.	特定のプログラムを録画しないように頼んだり、最後の録画を削除したり、やめたりできます。
+If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	やめる場合は、送ってもらった録画と、ここで送信待ちの録画もすべて削除します。やめますか？
+Okay, I'll keep learning.	わかりました。引き続き学びます。
+You're not helping train me right now. If you'd like to, just let me know.	今はトレーニングに協力してもらっていません。協力してもらえるなら、教えてください。
+Done. I've stopped, and everything you sent is deleted.	完了しました。やめて、送ってもらったものはすべて削除しました。
+I couldn't stop just now: {e:#}. Nothing changed, so try again in a moment.	今はやめられませんでした：{e:#}。何も変わっていないので、少ししてからもう一度試してください。
+Okay, I'll never record {name}.	わかりました。{name}は今後録画しません。
+Okay, I can record {name} again.	わかりました。また{name}を録画できるようにしました。
+{name} wasn't blocked.	{name}はブロックされていませんでした。
+There are no recordings to delete.	削除する録画はありません。
+Deleted the last recording, of {}{}.	{}の最後の録画を削除しました{}。
+{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say “I agree”. Otherwise, just say no.	{name}さん、{app}やほかのアプリを、私がもっと上手に使えるようにしませんか？使い方の録画から学びます。パスワードやプライベートウィンドウは避けるように作られていて、いつでも一時停止できます。18歳以上で、トレーニング規約に同意する場合は、“I agree”と言ってください。そうでなければ、断ってもらってかまいません。
+{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say “I agree”. If not, just say no, and I'll stop and delete everything you've sent.	{name}さん、トレーニング規約が変わりました。協力してもらっている間、録画を最長3年間保管し、新しいバージョンの私がそのすべてから学べるようにします。同意する場合は、“I agree”と言ってください。同意しない場合は断ってください。私はやめて、送ってもらったものをすべて削除します。
+To keep helping train me, say “I agree”. If you'd rather not, tell me, and I'll stop and delete what you've sent.	引き続きトレーニングに協力してもらえる場合は、“I agree”と言ってください。やめたい場合はそう伝えてください。私はやめて、送ってもらったものを削除します。
+Okay. I won't record until you agree. Just ask me to start training when you're ready.	わかりました。同意してもらえるまで録画しません。準備ができたら、トレーニングを始めるよう頼んでください。
+Thanks, {name}. If you ever want to stop, just let me know.	ありがとうございます、{name}さん。やめたくなったら、いつでも教えてください。
+No problem. If you change your mind, just let me know.	大丈夫です。気が変わったら、教えてください。
+I agree. Yes, I agree. No. No thanks. Not now.	I agree. Yes, I agree. いいえ。けっこうです。今はやめておきます。
+I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say “I agree”. If you'd rather not, that's fine too.	前面にあるアプリの録画から学びます。画面、キー操作、マウスです。パスワードやプライベートウィンドウは避けるように作られていて、いつでも一時停止でき、やめれば送ってもらったものは削除します。詳しくは、ここにリンクしたトレーニング規約にあります。協力してもらえる場合は、“I agree”と言ってください。やめておく場合も、それでかまいません。
+Sorry, training isn't open where you live yet.	すみません、お住まいの地域では、トレーニングはまだ始まっていません。
+I'm sorry, I can't learn your voice where you are. The privacy laws there make it risky, so it's turned off in your area.	すみません、お住まいの地域では、声を覚えることができません。そこのプライバシー法ではリスクがあるので、この地域ではオフになっています。
+I'm sorry, I can't learn your voice yet. I only do that where the law allows it, and right now I can't tell where this computer is.	すみません、まだ声を覚えることができません。法律で認められている場所でしか行わないのですが、今はこのパソコンがどこにあるかわかりません。
+Sure. To know your voice, I'd make a voice print: a short summary of how you sound, worked out from a few sentences you read to me. It's biometric data, so here's how I'd handle it. It stays on this computer, and it's never sent or sold to anyone, Projord included. I keep it until you ask me to forget your voice, which deletes it straight away, and deleting Panoram's data folder deletes it too. While it's on, I'll ignore other voices unless they say my name. If that's okay with you, say “I agree”.	いいですよ。あなたの声を知るために、声紋を作ります。いくつかの文を読んでもらって割り出す、あなたの声の特徴の短いまとめです。生体データなので、扱い方をお伝えします。声紋はこのパソコンに残り、Projordを含め、誰にも送ったり売ったりしません。声を忘れるよう頼まれるまで保管し、頼まれたらすぐに削除します。Panoramのデータフォルダーを削除しても消えます。オンの間は、ほかの人の声には、私の名前を呼ばない限り反応しません。それでよければ、“I agree”と言ってください。
+To go ahead I need to hear you say “I agree”. Or we can leave it for now.	進めるには、“I agree”と言ってもらう必要があります。今はやめておくこともできます。
+Okay, I won't learn your voice. I'll keep answering anyone.	わかりました。声は覚えません。これまでどおり、誰にでも答えます。
+Thanks. Now read me the sentence on the screen, the way you'd normally talk.	ありがとうございます。では、画面の文を、ふだん話すように読んでください。
+And this one.	次はこれです。
+I didn't quite catch that one. Could you read it again?	今のはうまく聞き取れませんでした。もう一度読んでもらえますか？
+One moment while I get ready to learn your voice.	声を覚える準備をしています。少しお待ちください。
+Got it. From now on I'll only answer your voice. Anyone else needs to say my name first.	できました。これからはあなたの声にだけ答えます。ほかの人は、先に私の名前を呼ぶ必要があります。
+I couldn't hear you clearly enough to learn your voice, so I didn't keep anything. We can try again whenever you like, somewhere a little quieter.	声を覚えられるほどはっきり聞き取れなかったので、何も残していません。少し静かな場所で、いつでもまた試せます。
+Something went wrong getting ready to learn your voice, so I didn't keep anything. We can try again in a little while.	声を覚える準備で問題が起きたので、何も残していません。しばらくしてから、また試しましょう。
+Done. I've deleted your voice print, and I'll answer anyone again.	完了しました。声紋を削除しました。また誰にでも答えます。
+I don't have a voice print for you, so there's nothing to delete. I answer anyone who talks to me.	あなたの声紋はないので、削除するものはありません。話しかけてくれる人には誰にでも答えます。
+Yes. I only answer your voice, and anyone else needs to say my name first.	はい。あなたの声にだけ答えていて、ほかの人は先に私の名前を呼ぶ必要があります。
+No, I answer anyone who talks to me right now.	いいえ、今は話しかけてくれる人には誰にでも答えます。
+I already know your voice. I only answer you, unless someone else says my name.	もうあなたの声を知っています。ほかの人が私の名前を呼ばない限り、あなたにだけ答えます。
+The quick brown fox jumps over the lazy dog by the river.	川のそばで、すばしっこい茶色のキツネが、のんびりした犬を飛び越えます。
+Please open my email and read me the newest message from work.	メールを開いて、職場からの最新のメッセージを読んで。
+On sunny afternoons we walked to the market for fresh bread and plums.	晴れた午後には、焼きたてのパンとすももを買いに、市場まで歩きました。
+Turn the music down a little, then remind me to call home at six.	音楽を少し小さくして、6時に家に電話するよう知らせて。
+Here they are.	こちらです。
+Hi, I'm {}.	こんにちは、{}です。
+Which one would you like?	どれがいいですか？
+Hi, I'm {}. This is how I'd sound reading your replies.	こんにちは、{}です。返事を読み上げるときは、こんな声になります。
+Thinking…	考えています…
+Listening	聞いています
+Loading speech model…	音声モデルを読み込んでいます…
+Voice replies off	音声での返事：オフ
+Voice replies on	音声での返事：オン
+Here they are.	こちらです。
+Hi, I'm {}.	こんにちは、{}です。
+Which one would you like?	どれがいいですか？
+Okay. This is {}, {}.	わかりました。こちらは{}、{}です。
+a woman	女性
+a man	男性
+an American woman	アメリカ人女性
+an American man	アメリカ人男性
+a British woman	イギリス人女性
+a British man	イギリス人男性
+on	オン
+off	オフ

@@ -1,0 +1,380 @@
+I'm Panoram version {}, built on {}.	मैं Panoram वर्ज़न {} हूँ, बिल्ड की तारीख {}।
+I was made by Projord.	मुझे Projord ने बनाया है।
+I'm Pano, the voice of Panoram.	मैं Pano हूँ, Panoram की आवाज़।
+Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	हाँ, मैं सुन रही हूँ। आप जो कहते हैं, उसे मैं यहीं इसी कंप्यूटर पर टेक्स्ट में बदलती हूँ। जब भी मुझे बंद करना हो, बस बता दीजिए।
+Yes, I'm recording you playing {}. Tell me when you're done.	हाँ, मैं आपको {} खेलते हुए रिकॉर्ड कर रही हूँ। हो जाए तो बता दीजिए।
+I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	मुझे {} रिकॉर्ड करना है, और जैसे ही वह सामने होगा और उसमें कुछ चल रहा होगा, मैं शुरू कर दूँगी। आप इसे कभी भी रद्द कर सकते हैं।
+Yes, I'm recording {p} to help train me. You can pause me anytime.	हाँ, मुझे ट्रेन करने के लिए मैं {p} रिकॉर्ड कर रही हूँ। आप मुझे कभी भी पॉज़ कर सकते हैं।
+Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	अभी नहीं। पर आप मुझे ट्रेन करने में मदद कर रहे हैं, तो जब हो सके, मैं वह प्रोग्राम रिकॉर्ड करती हूँ जो आप इस्तेमाल कर रहे हैं। आप मुझे कभी भी पॉज़ कर सकते हैं।
+No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	नहीं, मैं अभी कुछ भी रिकॉर्ड नहीं कर रही। हाँ, आप जो कहते हैं उसे मैं यहीं इस कंप्यूटर पर टेक्स्ट में बदलती हूँ, और उसका एक लिखित लॉग रखती हूँ।
+Couldn't reach Projord's sign-in service. Try again in a moment.	Projord की साइन-इन सेवा तक नहीं पहुँच पाई। थोड़ी देर में फिर कोशिश करें।
+Projord has updated its terms, and they need agreeing to first.	Projord ने अपनी शर्तें अपडेट की हैं, पहले उन पर सहमति देनी होगी।
+Changes are made at accounts.projord.com (name, username, picture, emails, password).	बदलाव accounts.projord.com पर होते हैं (नाम, यूज़रनेम, फ़ोटो, ईमेल, पासवर्ड)।
+No change seen before the timeout.	टाइमआउट से पहले कोई बदलाव नहीं दिखा।
+Nothing on screen changed since the last image you saw.	पिछली तस्वीर के बाद से स्क्रीन पर कुछ नहीं बदला।
+The terms haven't been agreed to yet.	शर्तों पर अभी सहमति नहीं दी गई है।
+Stopped: out of today's Projord usage.	रुक गई: आज का Projord यूसेज खत्म हो गया।
+Something went wrong talking to the AI service.	AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
+Sorry, something went wrong talking to the AI service.	माफ़ कीजिए, AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
+{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nयह काम किसी दूसरे मॉडल ने शुरू किया था। साथ लगा स्क्रीनशॉट स्क्रीन की अभी की हालत है: देखें कि क्या हो चुका है, फिर अनुरोध पूरा करें।
+I stopped because the task was taking too many steps.	मैं रुक गई, क्योंकि इस काम में बहुत ज़्यादा स्टेप लग रहे थे।
+There's no learned model for the program in front. Use play or keep_going instead.	सामने वाले प्रोग्राम के लिए कोई सीखा हुआ मॉडल नहीं है। इसकी जगह play या keep_going इस्तेमाल करें।
+The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	तेज़ प्लेयर यहाँ नहीं चल सकता: सामने वाली विंडो चेकआउट, पेमेंट, मेल या चैट की है, जहाँ उसके तेज़ी से बटन दबाने से कुछ खरीदा या भेजा जा सकता है। यह गेम्स के लिए है।
+Window focused.	विंडो फ़ोकस की गई।
+Watching the screen…	स्क्रीन देख रही हूँ…
+Reuters says" or "according to Wikipedia".	Reuters के मुताबिक" या "Wikipedia के अनुसार"।
+I couldn't check the web, so this may be out of date.	मैं वेब नहीं देख पाई, इसलिए हो सकता है यह जानकारी पुरानी हो।
+Nothing yet this session.	इस सेशन में अभी तक कुछ नहीं।
+This session: {asks}, free (a model on this computer).	इस सेशन में: {asks}, मुफ़्त (इसी कंप्यूटर पर चलने वाला मॉडल)।
+This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	इस सेशन में: {asks}, लगभग {}। यह अनुमान है: असली रकम सेवा का बिल ही बताएगा।
+This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	इस सेशन में: {asks}। मुझे इस मॉडल की कीमतें नहीं पता, इसलिए मैं खर्च नहीं जोड़ सकती।
+I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	मैंने सबक वाला फ़ोल्डर खोल दिया है: हर ऐप की एक फ़ाइल, जिसमें वह है जो मैंने आपके सुधारों से सीखा। किसी ऐप के सबक भुलवाने हों, तो उसकी फ़ाइल डिलीट कर दें।
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	इससे वह सब डिलीट हो जाएगा जो इस कंप्यूटर ने Projord को भेजा है: मैंने क्या सुना, आपके कमांड काम किए या नहीं, आपके भेजे लॉग और मेरे सीखे सबक, और यूसेज डेटा शेयर करना बंद हो जाएगा। शर्तों पर आपकी सहमति बनी रहेगी, और ट्रेनिंग प्रोग्राम की रिकॉर्डिंग अलग हैं। क्या मैं इसे डिलीट कर दूँ?
+Okay, nothing was deleted.	ठीक है, कुछ भी डिलीट नहीं हुआ।
+Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	इस सेशन का लॉग Projord को भेज रही हूँ: मैंने क्या सुना, क्या किया और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी key कभी नहीं।
+Payment done. Thank you! It can take a minute to show on your account.	पेमेंट हो गया। शुक्रिया! आपके अकाउंट पर दिखने में एक मिनट लग सकता है।
+Okay, the checkout's closed and nothing was bought.	ठीक है, चेकआउट बंद हो गया और कुछ नहीं खरीदा गया।
+Claude Code wants to {why}. Should it?	Claude Code यह करना चाहता है: {why}। करने दूँ?
+Claude Code wants to {why}: {detail}. Should it?	Claude Code यह करना चाहता है: {why} ({detail})। करने दूँ?
+Claude Code stopped working in {name}.	Claude Code ने {name} में काम करना बंद कर दिया।
+Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	इसी कंप्यूटर पर एक मॉडल चलाता है: मुफ़्त, और कुछ भी बाहर नहीं जाता।\n1. Ollama, LM Studio या llama.cpp इंस्टॉल करें।\n2. ऐसा मॉडल लोड करें जो तस्वीरें देख सके और टूल इस्तेमाल कर सके, जैसे Qwen3.5 9B।\n3. Panoram उसे खुद ढूँढ लेता है, या उसका पता यहाँ पेस्ट करें।\n\nलगभग 8 GB वाला ग्राफ़िक्स कार्ड चाहिए; यह ऑनलाइन सेवाओं से धीमा और कम सटीक है।
+A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.	key एक पासवर्ड जैसी होती है, जिससे मैं आपके अकाउंट पर किसी AI सेवा का इस्तेमाल कर पाती हूँ। आप इसे सेवा की वेबसाइट पर बनाते हैं, और मैं जितना इस्तेमाल करूँ उसका पैसा आप उन्हें देते हैं, आमतौर पर एक बार में कुछ सेंट। Google Gemini में शुरुआत के लिए एक मुफ़्त टियर है। आपकी key इसी कंप्यूटर पर रहती है और सिर्फ़ उसी सेवा को भेजी जाती है।
+The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.	मुफ़्त विकल्प सीधे आपके कंप्यूटर पर एक मॉडल चलाता है, इसलिए आप जो कहते या दिखाते हैं, वह बाहर नहीं जाता। मैं इसे आपके लिए डाउनलोड कर सकती हूँ, या वह मॉडल इस्तेमाल कर सकती हूँ जो आप पहले से Ollama या LM Studio में चलाते हैं। यह ऑनलाइन सेवाओं से धीमा है और ज़्यादा गलतियाँ करता है, और ग्राफ़िक्स कार्ड वाले दमदार कंप्यूटर पर सबसे अच्छा चलता है।
+Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?	ज़रूर। आप अपने Projord अकाउंट में साइन इन कर सकते हैं, या अपना खुद का AI जोड़ सकते हैं। आप क्या चाहेंगे?
+I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.	AI जुड़ते ही मैं जवाब दे सकूँगी। मैंने जो पेज खोला है, वहाँ से अपनी {} key कॉपी करें, और कॉपी हो जाए तो मुझे बता दें।
+Okay, I'll leave the AI service as it is.	ठीक है, AI सेवा जैसी है वैसी ही रहने देती हूँ।
+Add credits under Billing first: a Claude subscription doesn't include it.	पहले Billing में क्रेडिट जोड़ें: Claude सब्सक्रिप्शन में यह शामिल नहीं है।
+Add a payment method under Billing first: ChatGPT Plus doesn't include it.	पहले Billing में पेमेंट का तरीका जोड़ें: ChatGPT Plus में यह शामिल नहीं है।
+There's a free tier to start with.	शुरुआत के लिए एक मुफ़्त टियर है।
+Add credits for the best models.	सबसे अच्छे मॉडल के लिए क्रेडिट जोड़ें।
+I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	मैंने आपके ब्राउज़र में {} का key बनाने वाला पेज खोल दिया है। {tip} key कॉपी करें, और कॉपी हो जाए तो मुझे बता दें।
+To get started, sign in to your Projord account, or connect your own AI. Which would you like?	शुरू करने के लिए, अपने Projord अकाउंट में साइन इन करें, या अपना खुद का AI जोड़ें। आप क्या चाहेंगे?
+You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	आप Anthropic, OpenAI, Google Gemini या OpenRouter की key जोड़ सकते हैं, या इस कंप्यूटर पर मुफ़्त मॉडल इस्तेमाल कर सकते हैं। कौन-सा?
+Connected to {}.	{} जुड़ गया।
+Connected to the model on this computer.	इस कंप्यूटर वाला मॉडल जुड़ गया।
+You're signed in, so I'll use Projord's AI.	आपने साइन इन कर लिया है, इसलिए मैं Projord का AI इस्तेमाल करूँगी।
+Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.	Projord में साइन इन। मेरा अपना AI। मेरी अपनी key। यह कंप्यूटर। OpenAI। Anthropic। Claude। Google Gemini। OpenRouter। मैंने अपनी key कॉपी कर ली। हो गया। रहने दो। नहीं, मुझे कोई दूसरा चाहिए।
+I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.	मैंने आपके ब्राउज़र में Projord का साइन-इन पेज खोल दिया है। वहाँ साइन इन करें, और देख लें कि उस पर कोड {c} दिख रहा है। आपके साइन इन करते ही मैं आगे बढ़ूँगी।
+I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.	मैं आपके साइन इन करने का इंतज़ार कर रही हूँ, उस पेज पर जो मैंने खोला है। कोड {c} है। अगर आप कोई और तरीका चुनना चाहें, तो बस बता दें।
+The sign-in page timed out. We can try again, or you can choose another way.	साइन-इन पेज का समय खत्म हो गया। हम फिर से कोशिश कर सकते हैं, या आप कोई और तरीका चुन सकते हैं।
+The sign-in was turned down on the page. We can try again, or you can choose another way.	पेज पर साइन-इन मना कर दिया गया। हम फिर से कोशिश कर सकते हैं, या आप कोई और तरीका चुन सकते हैं।
+I can't reach Projord to sign in right now. Try again in a moment, or choose another way.	अभी साइन इन के लिए Projord तक नहीं पहुँच पा रही। थोड़ी देर में फिर कोशिश करें, या कोई और तरीका चुनें।
+Okay, I won't sign in.	ठीक है, मैं साइन इन नहीं करूँगी।
+You're already signed in to Projord.	आप पहले से Projord में साइन इन हैं।
+You're signed in to Projord. I'll keep using your own AI.	आप Projord में साइन इन हैं। मैं आपका अपना AI ही इस्तेमाल करती रहूँगी।
+Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?	माफ़ कीजिए, मैं समझ नहीं पाई। क्या आप अपने Projord अकाउंट में साइन इन करना चाहेंगे, या अपना खुद का AI जोड़ना?
+Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.	माफ़ कीजिए, मैं समझ नहीं पाई कि कौन-सा। आप Anthropic, OpenAI, Google Gemini या OpenRouter चुन सकते हैं, या इस कंप्यूटर वाला मुफ़्त मॉडल।
+Would you like to sign in to your Projord account, or connect your own AI?	क्या आप अपने Projord अकाउंट में साइन इन करना चाहेंगे, या अपना खुद का AI जोड़ना?
+Should I open the checkout for {} by the {per}?	क्या मैं {} का चेकआउट खोलूँ, {per} के हिसाब से?
+Should I open the checkout for the ${d} credit pack?	क्या मैं ${d} वाले क्रेडिट पैक का चेकआउट खोलूँ?
+Nothing's connected yet, apart from Projord, which is built in.	अभी Projord के अलावा कुछ नहीं जुड़ा है, और Projord तो बिल्ट-इन है।
+You've connected {}, and Projord is built in.	आपने {} जोड़ा है, और Projord बिल्ट-इन है।
+Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.	Projord बिल्ट-इन है, इसलिए इसे हटाया नहीं जा सकता। अपने Projord अकाउंट से साइन आउट करने पर वे चीज़ें रुक जाती हैं जिन्हें इसकी ज़रूरत है।
+That isn't connected.	वह जुड़ा हुआ नहीं है।
+{name} isn't connected.	{name} जुड़ा हुआ नहीं है।
+Okay, {} is disconnected, and its sign-in is gone from this computer.	ठीक है, {} हटा दिया गया, और उसका साइन-इन इस कंप्यूटर से मिट गया।
+Projord hasn't checked {host}, so I can't vouch for what it does with what you share or what it asks me to do. I'll check with you before anything it does that changes something. Do you still want to connect it?	Projord ने {host} की जाँच नहीं की है, इसलिए मैं गारंटी नहीं दे सकती कि आप जो शेयर करते हैं उसके साथ वह क्या करता है, या वह मुझसे क्या करवाना चाहता है। उसके कहने पर कुछ भी बदलने से पहले मैं आपसे पूछ लूँगी। क्या आप फिर भी इसे जोड़ना चाहते हैं?
+Projord is built in, so it's always connected. Your plans and usage come from your Projord account.	Projord बिल्ट-इन है, इसलिए यह हमेशा जुड़ा रहता है। आपके प्लान और यूसेज आपके Projord अकाउंट से आते हैं।
+{name} is connected.	{name} जुड़ गया है।
+{name} is connected. I can use it for you now.	{name} जुड़ गया है। अब मैं आपके लिए इसका इस्तेमाल कर सकती हूँ।
+{name} only lets in apps it has approved one by one, so I can't connect it yet.	{name} सिर्फ़ उन्हीं ऐप्स को आने देता है जिन्हें उसने एक-एक करके मंज़ूरी दी है, इसलिए मैं इसे अभी नहीं जोड़ सकती।
+Okay, {name} isn't connected.	ठीक है, {name} नहीं जोड़ा गया।
+The sign-in for {name} timed out, so it isn't connected. We can try again whenever you like.	{name} के साइन-इन का समय खत्म हो गया, इसलिए यह नहीं जुड़ा। जब चाहें, हम फिर से कोशिश कर सकते हैं।
+I couldn't connect {name}: {}.	मैं {name} को नहीं जोड़ पाई: {}।
+Opening {n}'s sign-in in your browser.	आपके ब्राउज़र में {n} का साइन-इन खोल रही हूँ।
+Okay, I won't connect it.	ठीक है, मैं इसे नहीं जोड़ूँगी।
+{service} isn't connected.	{service} जुड़ा हुआ नहीं है।
+Should I {why} in {}?	क्या मैं {} में यह करूँ: {why}?
+Spotify doesn't allow assistants to control it through its own connection, so I can't connect it. I can still pause, skip and tell you what's playing in the Spotify app.	Spotify असिस्टेंट को अपने कनेक्शन से उसे कंट्रोल नहीं करने देता, इसलिए मैं उसे नहीं जोड़ सकती। फिर भी मैं Spotify ऐप में पॉज़ कर सकती हूँ, अगला गाना लगा सकती हूँ और बता सकती हूँ कि क्या चल रहा है।
+Google only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Google सिर्फ़ उन्हीं ऐप्स को आने देता है जिन्हें उसने एक-एक करके मंज़ूरी दी है, और Panoram अभी उनमें नहीं है।
+Zoom only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Zoom सिर्फ़ उन्हीं ऐप्स को आने देता है जिन्हें उसने एक-एक करके मंज़ूरी दी है, और Panoram अभी उनमें नहीं है।
+Slack only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Slack सिर्फ़ उन्हीं ऐप्स को आने देता है जिन्हें उसने एक-एक करके मंज़ूरी दी है, और Panoram अभी उनमें नहीं है।
+You're connected. You can close this tab.	आप जुड़ गए हैं। अब यह टैब बंद कर सकते हैं।
+That sign-in didn't go through. You can close this tab.	वह साइन-इन पूरा नहीं हुआ। आप यह टैब बंद कर सकते हैं।
+Daisy, Daisy, give me your answer, do.	डेज़ी, डेज़ी, मुझे अपना जवाब दो।
+I'm half crazy, all for the love of you.	मैं आधा पागल हूँ, बस तुम्हारे प्यार में।
+But you'll look sweet upon the seat of a bicycle built for two.	पर दो लोगों वाली साइकिल की सीट पर तुम बहुत प्यारी लगोगी।
+Loading speech model…	स्पीच मॉडल लोड हो रहा है…
+When you're ready, copy your {} key and let me know.	जब आप तैयार हों, अपनी {} key कॉपी करें और मुझे बता दें।
+Should I download the free model?	क्या मैं मुफ़्त मॉडल डाउनलोड कर दूँ?
+The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	क्लिपबोर्ड में {} key नहीं है। पेज से key कॉपी करें, फिर मुझे बता दें।
+{} didn't accept that key. Copy it again, then let me know.	{} ने वह key स्वीकार नहीं की। उसे फिर से कॉपी करें, फिर मुझे बता दें।
+Sorry, I didn't catch that. Should I download the free model?	माफ़ कीजिए, मैं समझ नहीं पाई। क्या मैं मुफ़्त मॉडल डाउनलोड कर दूँ?
+Voice replies are on.	बोलकर जवाब चालू हैं।
+I'm already speaking {}.	मैं पहले से ही {} बोल रही हूँ।
+Getting my {} voice ready…	मेरी {} आवाज़ तैयार हो रही है…
+I couldn't download that voice. Check the internet connection and ask me again.	मैं वह आवाज़ डाउनलोड नहीं कर पाई। इंटरनेट कनेक्शन देखें और मुझसे फिर से कहें।
+Okay. This is {}, {}.	ठीक है। यह {} है, {}।
+Okay. I'll talk like an old computer until we're done.	ठीक है। जब तक हम काम पूरा नहीं कर लेते, मैं पुराने कंप्यूटर की तरह बोलूँगी।
+Okay, back to my normal voice.	ठीक है, वापस अपनी सामान्य आवाज़ में।
+Deleting your data…	आपका डेटा डिलीट हो रहा है…
+I call you {n}. If you'd like something else, just tell me.	मैं आपको {n} कहती हूँ। अगर कुछ और कहलवाना चाहें, तो बस बता दें।
+You haven't told me your name. If you'd like me to use it, just tell me what to call you.	आपने मुझे अपना नाम नहीं बताया है। अगर आप चाहते हैं कि मैं उसका इस्तेमाल करूँ, तो बस बता दें कि आपको क्या कहूँ।
+Okay, I've forgotten your name.	ठीक है, मैंने आपका नाम भुला दिया।
+You're already helping train me. Thank you!	आप पहले से ही मुझे ट्रेन करने में मदद कर रहे हैं। शुक्रिया!
+Training works on Windows only for now.	ट्रेनिंग अभी सिर्फ़ Windows पर चलती है।
+Okay, the checkout's closed.	ठीक है, चेकआउट बंद हो गया।
+That's the start of the chat.	चैट की शुरुआत यहीं से है।
+Recording. Switch to {game} and play, and tell me when you're done.	रिकॉर्डिंग शुरू। {game} पर जाकर खेलें, और हो जाए तो मुझे बताएँ।
+Recording stopped and saved.	रिकॉर्डिंग रुकी और सेव हो गई।
+Nothing is being recorded.	कुछ भी रिकॉर्ड नहीं हो रहा।
+Only the Training Program's recording can be paused, and you haven't joined it.	सिर्फ़ ट्रेनिंग प्रोग्राम की रिकॉर्डिंग पॉज़ हो सकती है, और आप उसमें शामिल नहीं हुए हैं।
+Recording paused. Let me know when you'd like me to go on.	रिकॉर्डिंग पॉज़ है। जब चाहें कि मैं जारी रखूँ, तो बता दें।
+I can speak {} too. Shall we carry on in {}?	मैं {} भी बोल सकती हूँ। क्या हम {} में बात करें?
+Recording again.	फिर से रिकॉर्डिंग हो रही है।
+Now, what would you like?	अब बताइए, आप क्या चाहेंगे?
+Okay, I'll speak {} from now on.	ठीक है, अब से मैं {} बोलूँगी।
+Okay, English it is. You can ask me to speak another language anytime.	ठीक है, अंग्रेज़ी ही सही। आप जब चाहें मुझे कोई और भाषा बोलने को कह सकते हैं।
+The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	अब शर्तें आएँगी, अंग्रेज़ी में: वही वर्ज़न मान्य है। जब आप तैयार हों, अंग्रेज़ी में “I agree” कहकर सहमति दें।
+Stopped: you took over. I can pick up where I left off whenever you like.	रुक गई: आपने कंट्रोल ले लिया। आप जब चाहें, मैं वहीं से आगे बढ़ सकती हूँ जहाँ रुकी थी।
+Should I call you {n}?	क्या मैं आपको {n} कहूँ?
+Nice to meet you, {n}.	आपसे मिलकर अच्छा लगा, {n}।
+Okay. What should I call you?	ठीक है। मैं आपको क्या कहूँ?
+Sorry about that. What should I call you? You can spell it if that's easier.	माफ़ कीजिए। मैं आपको क्या कहूँ? आसान लगे तो स्पेलिंग बता सकते हैं।
+Sorry, I missed that. Should I call you {n}?	माफ़ कीजिए, मैं सुन नहीं पाई। क्या मैं आपको {n} कहूँ?
+Sorry, was that a yes or a no for {n}?	माफ़ कीजिए, {n} के लिए वह हाँ था या ना?
+Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.	माफ़ कीजिए, मैं समझ नहीं पाई। मैं आपको क्या कहूँ? आसान लगे तो स्पेलिंग बता सकते हैं।
+Asking about {}{}.	{}{} के बारे में पूछ रही हूँ।
+{} (agreement {}).	{} (सहमति {})।
+Projord confirmed your answer, but training didn't start: {e:#}. Ask me again in a moment.	Projord ने आपके जवाब की पुष्टि कर दी, पर ट्रेनिंग शुरू नहीं हुई: {e:#}। थोड़ी देर में मुझसे फिर पूछें।
+I still can't reach Projord, so training hasn't started. Ask me again later.	मैं अब भी Projord तक नहीं पहुँच पा रही, इसलिए ट्रेनिंग शुरू नहीं हुई। बाद में मुझसे फिर पूछें।
+Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.	Projord आपके जवाब की पुष्टि नहीं कर पाया, इसलिए ट्रेनिंग शुरू नहीं हुई। चाहें तो मुझसे फिर पूछें।
+The Training Terms changed since this version of Panoram. Once it updates, ask me again.	Panoram के इस वर्ज़न के बाद Training Terms बदल गई हैं। Panoram अपडेट हो जाए, तो मुझसे फिर पूछें।
+I agree.	I agree.
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?	मैं एक मुफ़्त मॉडल सेट कर सकती हूँ जो यहीं चलता है, ताकि आप जो कहते या दिखाते हैं वह इस कंप्यूटर से बाहर न जाए। यह {} का डाउनलोड है। क्या मैं शुरू करूँ?
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?	मैं एक मुफ़्त मॉडल सेट कर सकती हूँ जो यहीं चलता है, ताकि आप जो कहते या दिखाते हैं वह इस कंप्यूटर से बाहर न जाए। यह {} का डाउनलोड है। लेकिन इस कंप्यूटर में अपना ग्राफ़िक्स कार्ड नहीं है, इसलिए यह धीमा चलेगा, और जवाब आने में एक मिनट या उससे ज़्यादा लग सकता है। क्या आप फिर भी इसे चाहते हैं?
+The free model doesn't run on Intel Macs yet, sorry. You could use a key from one of the online services instead, or sign in to Projord.	मुफ़्त मॉडल अभी Intel Mac पर नहीं चलता, माफ़ कीजिए। आप इसकी जगह किसी ऑनलाइन सेवा की key इस्तेमाल कर सकते हैं, या Projord में साइन इन कर सकते हैं।
+This computer has {gb} GB of memory, and the free model needs at least 8, so it wouldn't run well here. You could use a key from one of the online services instead, or sign in to Projord.	इस कंप्यूटर में {gb} GB मेमोरी है, और मुफ़्त मॉडल को कम से कम 8 चाहिए, इसलिए यह यहाँ ठीक से नहीं चलेगा। आप इसकी जगह किसी ऑनलाइन सेवा की key इस्तेमाल कर सकते हैं, या Projord में साइन इन कर सकते हैं।
+The free model needs about {need} GB of space, and this computer has {free} GB free. Once there's room, just ask for it again.	मुफ़्त मॉडल को लगभग {need} GB जगह चाहिए, और इस कंप्यूटर में {free} GB खाली है। जगह बन जाए, तो बस फिर से माँग लें।
+Okay, I'm downloading it now. I'll let you know when it's ready.	ठीक है, मैं इसे अभी डाउनलोड कर रही हूँ। तैयार होने पर बता दूँगी।
+The free model is already on this computer, so I'm starting it up.	मुफ़्त मॉडल पहले से इस कंप्यूटर पर है, इसलिए मैं इसे चालू कर रही हूँ।
+Okay, I won't download it.	ठीक है, मैं इसे डाउनलोड नहीं करूँगी।
+Okay, I've stopped the download. What's done so far is kept, so it picks up from there next time.	ठीक है, मैंने डाउनलोड रोक दिया। जितना हो चुका है वह रखा है, इसलिए अगली बार वहीं से आगे बढ़ेगा।
+I'm still setting up the free model, it's {n}% downloaded. I'll let you know when it's ready.	मैं अभी भी मुफ़्त मॉडल सेट कर रही हूँ, {n}% डाउनलोड हो चुका है। तैयार होने पर बता दूँगी।
+I'm still setting up the free model. I'll let you know when it's ready.	मैं अभी भी मुफ़्त मॉडल सेट कर रही हूँ। तैयार होने पर बता दूँगी।
+The free model downloaded, but it wouldn't start on this computer. You could use a key from one of the online services instead.	मुफ़्त मॉडल डाउनलोड तो हो गया, पर इस कंप्यूटर पर चालू नहीं हुआ। आप इसकी जगह किसी ऑनलाइन सेवा की key इस्तेमाल कर सकते हैं।
+I couldn't download the free model. It might be the internet connection. Want me to try again?	मैं मुफ़्त मॉडल डाउनलोड नहीं कर पाई। शायद इंटरनेट कनेक्शन की वजह से। फिर से कोशिश करूँ?
+It's {part}. Write {{name}} exactly where their name goes; Panoram fills it in. Write only the line.	अभी {part} है। जहाँ उनका नाम आए, वहाँ ठीक {{name}} लिखें; Panoram उसे भर देगा। सिर्फ़ लाइन लिखें।
+It's {part}. You don't know their name, so leave it out. Write only the line.	अभी {part} है। आपको उनका नाम नहीं पता, इसलिए नाम न लिखें। सिर्फ़ लाइन लिखें।
+Nothing's been said yet.	अभी तक कुछ नहीं कहा गया।
+I can go further back if you'd like.	चाहें तो मैं और पीछे तक जा सकती हूँ।
+Delete your data?	अपना डेटा डिलीट करें?
+Leave the Training Program?	ट्रेनिंग प्रोग्राम छोड़ें?
+Enter an API key first.	पहले एक API key डालें।
+Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.	पहले इस कंप्यूटर पर एक मॉडल सर्वर चालू करें (Ollama, LM Studio या llama.cpp)।
+No model is loaded at {}. Load one in your model server, then try again.	{} पर कोई मॉडल लोड नहीं है। अपने मॉडल सर्वर में एक मॉडल लोड करें, फिर से कोशिश करें।
+Help make Panoram better at your games and apps.	Panoram को अपने गेम्स और ऐप्स में और बेहतर बनाने में मदद करें।
+You're a member. Thank you for helping!	आप सदस्य हैं। मदद के लिए शुक्रिया!
+Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Panoram के जवाब और सवाल बोलकर सुनाएँ। वे हमेशा टेक्स्ट में भी दिखते हैं। आप Pano से इन्हें चालू या बंद करने को भी कह सकते हैं।
+Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	जब Panoram कुछ कर रहा हो, तब कोई बटन दबाएँ या क्लिक करें, तो वह रुक जाता है, ताकि आप कंट्रोल ले सकें। Panoram चालू रहता है, और आपके कहने पर आगे बढ़ता है। माउस हिलाना, स्क्रॉल करना, सिर्फ़ Shift/Ctrl/Alt और वॉल्यूम बटन नहीं गिने जाते।
+What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram ने क्या सुना और हर कमांड काम किया या नहीं। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
+Helps us find where commands fail.	इससे हमें पता चलता है कि कमांड कहाँ फ़ेल होते हैं।
+If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	अगर कुछ गड़बड़ हुई, तो हमें बताएँ कि क्या हुआ: इस सेशन का लॉग भेजें, जिसमें है कि Panoram ने क्या सुना, क्या किया, और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
+What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Panoram ने आपके सुधारों से जो सीखा, हर ऐप की एक फ़ाइल। किसी ऐप के सबक भुलवाने हों, तो उसकी फ़ाइल डिलीट कर दें।
+Disable Panoram to change models.	मॉडल बदलने के लिए Panoram बंद करें।
+Start a model server on this computer to see its models.	मॉडल देखने के लिए इस कंप्यूटर पर एक मॉडल सर्वर चालू करें।
+Paste your API key to see every model it can use.	अपनी API key पेस्ट करें, ताकि उससे चलने वाले सारे मॉडल दिखें।
+Couldn't load the model list. Check your key and connection.	मॉडल की लिस्ट लोड नहीं हो पाई। अपनी key और कनेक्शन जाँचें।
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	इस कंप्यूटर ने Projord को जो कुछ भेजा था, सब डिलीट हो गया: Panoram ने क्या सुना, आपके कमांड काम किए या नहीं, आपके भेजे लॉग और उसके सीखे सबक। यूसेज डेटा शेयर करना बंद है।
+Training Program recordings are separate: leaving the Training Program deletes those.	ट्रेनिंग प्रोग्राम की रिकॉर्डिंग अलग हैं: ट्रेनिंग प्रोग्राम छोड़ने पर वे डिलीट हो जाती हैं।
+Nothing was ever sent from this computer.	इस कंप्यूटर से कभी कुछ नहीं भेजा गया।
+Your data was deleted.	आपका डेटा डिलीट हो गया।
+Couldn't delete your data yet: {e:#}. I'll try again each time I start.	आपका डेटा अभी डिलीट नहीं हो पाया: {e:#}। हर बार शुरू होने पर मैं फिर कोशिश करूँगी।
+Sent. Thank you!	भेज दिया। शुक्रिया!
+Log sent. Thank you!	लॉग भेज दिया। शुक्रिया!
+Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} इंस्टॉल हो गया है। यह अगली बार Panoram शुरू होने पर चलेगा।
+Chat: what you said and what Panoram said back. Clicking a caption opens it too.	चैट: आपने क्या कहा और Panoram ने क्या जवाब दिया। किसी कैप्शन पर क्लिक करने से भी यह खुलता है।
+Recording {p} for the Training Program. Ctrl+Alt+P pauses.	ट्रेनिंग प्रोग्राम के लिए {p} रिकॉर्ड हो रहा है। Ctrl+Alt+P से पॉज़ करें।
+Recording {} (you asked to be recorded).	{} रिकॉर्ड हो रहा है (आपने रिकॉर्ड करने को कहा था)।
+Updating to {v}…	{v} पर अपडेट हो रहा है…
+Version {v} is installed. It starts the next time you open Panoram.	वर्ज़न {v} इंस्टॉल हो गया है। यह अगली बार Panoram खोलने पर चलेगा।
+Share usage data to help improve Panoram?	Panoram को बेहतर बनाने के लिए यूसेज डेटा शेयर करें?
+Say what you want done. You can stop an action anytime.	बताइए क्या करना है। आप किसी भी काम को कभी भी रोक सकते हैं।
+Since you pressed Enable. Includes the speech router and the action model. For Claude the dollar figure is an estimate from Anthropic's standard API prices, and through OpenRouter it's what OpenRouter reports; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models. A model on this computer costs nothing.	Enable दबाने के बाद से। इसमें speech router और action model शामिल हैं। Claude के लिए डॉलर की रकम Anthropic की स्टैंडर्ड API कीमतों से लगाया गया अनुमान है, और OpenRouter के ज़रिए यह वही है जो OpenRouter बताता है; असली रकम आपका बिल ही है। OpenAI और Gemini मॉडल के खर्च इसमें नहीं जुड़े हैं। इस कंप्यूटर पर चलने वाले मॉडल का कोई खर्च नहीं।
+Loading models…	मॉडल लोड हो रहे हैं…
+Make Panoram better at the games and apps you use.	Panoram को उन गेम्स और ऐप्स में बेहतर बनाएँ जो आप इस्तेमाल करते हैं।
+Members let Panoram record what they do on this computer while Panoram is open. Projord trains Panoram's models on it, so Panoram learns to play and work the way people really do.	सदस्य Panoram को यह रिकॉर्ड करने देते हैं कि Panoram खुला रहते हुए वे इस कंप्यूटर पर क्या करते हैं। Projord इस पर Panoram के मॉडल ट्रेन करता है, ताकि Panoram वैसे ही खेलना और काम करना सीखे जैसे लोग सच में करते हैं।
+Each recording is sent as soon as it's finished, and you can still delete it here for a week. Passwords, private windows and anything you block are never recorded.	हर रिकॉर्डिंग पूरी होते ही भेज दी जाती है, और एक हफ़्ते तक आप उसे यहाँ से डिलीट कर सकते हैं। पासवर्ड, प्राइवेट विंडो और जो कुछ भी आप ब्लॉक करें, वह कभी रिकॉर्ड नहीं होता।
+Recording stops. Recordings waiting on this computer are deleted now, and the ones Projord still keeps within 30 days. Models already trained on them are kept.	रिकॉर्डिंग रुक जाती है। इस कंप्यूटर पर इंतज़ार कर रही रिकॉर्डिंग अभी डिलीट हो जाती हैं, और जो Projord के पास अभी हैं वे 30 दिनों के अंदर। जिन मॉडल को उन पर पहले ही ट्रेन किया जा चुका है, वे रखे जाते हैं।
+You can join again anytime.	आप कभी भी फिर से जुड़ सकते हैं।
+You've left the Training Program. Your recordings are being deleted.	आपने ट्रेनिंग प्रोग्राम छोड़ दिया है। आपकी रिकॉर्डिंग डिलीट की जा रही हैं।
+Deleted here and from Projord. If a model already learned from it, the model keeps what it learned.	यहाँ से और Projord से डिलीट हो गई। अगर किसी मॉडल ने इससे पहले ही सीख लिया है, तो जो उसने सीखा वह उसके पास रहता है।
+Deleted the recording, here and from Projord.	रिकॉर्डिंग डिलीट हो गई, यहाँ से और Projord से।
+{name} is already paused.	{name} पहले से पॉज़ है।
+{name} is already playing.	{name} पहले से चल रहा है।
+Something's playing on {on}, but it doesn't say what.	{on} पर कुछ चल रहा है, पर यह नहीं बताया कि क्या।
+That's {what}, on {on}{}.	यह {what} है, {on} पर{}।
+The player stopped.	प्लेयर रुक गया।
+No orders yet.	अभी तक कोई ऑर्डर नहीं।
+Before we start, what should I call you?	शुरू करने से पहले, मैं आपको क्या कहूँ?
+No problem.	कोई बात नहीं।
+Did I get that right?	क्या मैंने सही समझा?
+Got it. Is that right?	समझ गई। क्या यह सही है?
+Just to check, did I hear that right?	बस पक्का कर लूँ, क्या मैंने सही सुना?
+{name}, did I get that right?	{name}, क्या मैंने सही समझा?
+So, {name}. Is that right?	तो, {name}। सही है?
+{name}? Just checking I heard you right.	{name}? बस पक्का कर रही हूँ कि मैंने सही सुना।
+Okay, I'll call you {n}.	ठीक है, मैं आपको {n} कहूँगी।
+{} I've changed it on your Projord account too.	{} मैंने इसे आपके Projord अकाउंट पर भी बदल दिया है।
+Done. Your Projord account now says {full}.	हो गया। अब आपके Projord अकाउंट पर {full} लिखा है।
+I'll need your first name too. Just tell me your first and last name.	मुझे आपका पहला नाम भी चाहिए। बस अपना पहला और आखिरी नाम बता दें।
+Got it. I only use first names, so I'll keep calling you {n}.	समझ गई। मैं सिर्फ़ पहला नाम इस्तेमाल करती हूँ, इसलिए आपको {n} ही कहती रहूँगी।
+Got it. I only use first names, so there's nothing to change.	समझ गई। मैं सिर्फ़ पहला नाम इस्तेमाल करती हूँ, इसलिए कुछ बदलने की ज़रूरत नहीं।
+Yes. No. Skip. No, it's. Call me.	हाँ। नहीं। छोड़ो। नहीं, मेरा नाम है। मुझे बुलाइए।
+Call me. My name is. It's. Skip. No thanks.	मुझे बुलाइए। मेरा नाम है। यह है। छोड़ो। नहीं, शुक्रिया।
+You're no longer signed in to your Projord account.	आप अब अपने Projord अकाउंट में साइन इन नहीं हैं।
+The model on this computer isn't answering, so I'm using your Projord usage for now.	इस कंप्यूटर वाला मॉडल जवाब नहीं दे रहा, इसलिए फ़िलहाल मैं आपका Projord यूसेज इस्तेमाल कर रही हूँ।
+Your {name} key is out of credit, so I'm using your Projord usage now.	आपकी {name} key का क्रेडिट खत्म हो गया है, इसलिए अब मैं आपका Projord यूसेज इस्तेमाल कर रही हूँ।
+{name} isn't answering right now, so I'm using your Projord usage for now.	{name} अभी जवाब नहीं दे रहा, इसलिए फ़िलहाल मैं आपका Projord यूसेज इस्तेमाल कर रही हूँ।
+{} of today's usage left.	आज का {} यूसेज बचा है।
+That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	आज का पूरा यूसेज खत्म हो गया{until}। मैं आपको प्लान दिखा सकती हूँ, या आप अपनी AI key जोड़ सकते हैं या इस कंप्यूटर पर मॉडल इस्तेमाल कर सकते हैं।
+You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	आप अपना खुद का AI इस्तेमाल कर रहे हैं, इसलिए कुछ भी Projord यूसेज में नहीं गिना जाता। चाहें तो मैं बता सकती हूँ कि इस सेशन में कितना खर्च हुआ।
+I can't check your usage right now. Try again in a moment.	मैं अभी आपका यूसेज नहीं देख पा रही। थोड़ी देर में फिर कोशिश करें।
+I can open the plans page if you'd like to see them.	अगर आप प्लान देखना चाहें, तो मैं प्लान वाला पेज खोल सकती हूँ।
+I can't check the plans right now, but I can open the plans page for you.	मैं अभी प्लान नहीं देख पा रही, पर आपके लिए प्लान वाला पेज खोल सकती हूँ।
+{} costs nothing.	{} मुफ़्त है।
+{} is {} a month, or {} a year{usage}.	{} की कीमत {} प्रति महीना है, या {} प्रति साल{usage}।
+{} is {} a month{usage}.	{} की कीमत {} प्रति महीना है{usage}।
+{} is priced by contract.	{} की कीमत कॉन्ट्रैक्ट के हिसाब से तय होती है।
+I've opened the plans page.	मैंने प्लान वाला पेज खोल दिया है।
+The game was closed.	गेम बंद कर दिया गया।
+Mom: did you eat yet?	मम्मी: खाना खाया?
+Pano, what's the capital of Australia?	Pano, ऑस्ट्रेलिया की राजधानी क्या है?
+Pano, what version are you?	Pano, तुम्हारा वर्ज़न क्या है?
+Should I place the order?	क्या मैं ऑर्डर कर दूँ?
+Should I go ahead with the checkout?	क्या मैं चेकआउट पूरा करूँ?
+Should I buy it?	क्या मैं इसे खरीद लूँ?
+Should I make the payment?	क्या मैं पेमेंट कर दूँ?
+Held: {} ({why}). You said no to this already.	रोका गया: {} ({why})। आप इसके लिए पहले ही मना कर चुके हैं।
+Should I sign up for the subscription?	क्या मैं सब्सक्रिप्शन ले लूँ?
+Should I send it?	क्या मैं इसे भेज दूँ?
+Should I post it?	क्या मैं इसे पोस्ट कर दूँ?
+Should I share it?	क्या मैं इसे शेयर कर दूँ?
+Should I send the money?	क्या मैं पैसे भेज दूँ?
+Should I delete it?	क्या मैं इसे डिलीट कर दूँ?
+Should I give that access?	क्या मैं वह एक्सेस दे दूँ?
+Should I submit it?	क्या मैं इसे सबमिट कर दूँ?
+Not done: there was no one to ask.	नहीं किया: पूछने के लिए कोई नहीं था।
+Should I confirm it?	क्या मैं इसकी पुष्टि कर दूँ?
+I can't tell what this button does. Should I press it?	मुझे समझ नहीं आ रहा कि यह बटन क्या करता है। क्या मैं इसे दबाऊँ?
+Okay, going ahead.	ठीक है, कर रही हूँ।
+No answer, so I didn't.	कोई जवाब नहीं मिला, इसलिए मैंने नहीं किया।
+Okay, I won't.	ठीक है, नहीं करूँगी।
+Advanced settings:	एडवांस्ड सेटिंग्स:
+I can list the other models if you'd like to change one.	अगर आप कोई मॉडल बदलना चाहें, तो मैं बाकी मॉडल बता सकती हूँ।
+You can also switch to {}.	आप {} पर भी स्विच कर सकते हैं।
+Spoken replies are {}.	बोलकर जवाब {} हैं।
+On: pressing a key or clicking stops what I'm doing, so you can take over.	चालू: कोई बटन दबाने या क्लिक करने पर मैं जो कर रही हूँ वह रुक जाता है, ताकि आप कंट्रोल ले सकें।
+Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	बंद: आपके कीबोर्ड या माउस इस्तेमाल करने पर भी मैं काम जारी रखूँगी। फिर भी आप मुझे कभी भी रुकने को कह सकते हैं।
+Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	यूसेज डेटा शेयर करना चालू है: मैंने क्या सुना और हर कमांड काम किया या नहीं। स्क्रीनशॉट, ऑडियो या आपकी key कभी नहीं।
+Sharing usage data is off.	यूसेज डेटा शेयर करना बंद है।
+On: I'll start when you sign in to your computer.	चालू: आपके कंप्यूटर में साइन इन करते ही मैं शुरू हो जाऊँगी।
+Off: I won't start with your computer anymore. Open me yourself whenever you want me.	बंद: अब मैं आपके कंप्यूटर के साथ शुरू नहीं होऊँगी। जब भी मेरी ज़रूरत हो, मुझे खुद खोल लें।
+I'm already using {}.	मैं पहले से {} इस्तेमाल कर रही हूँ।
+I'm already using {id} for tasks.	कामों के लिए मैं पहले से {id} इस्तेमाल कर रही हूँ।
+I'm already using {id} to understand what you say.	आपकी बात समझने के लिए मैं पहले से {id} इस्तेमाल कर रही हूँ।
+Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.	Projord अपने AI के लिए मॉडल खुद चुनता है। अगर आप खुद चुनना चाहें, तो अपना AI जोड़ सकते हैं।
+Now using {}.	अब {} इस्तेमाल हो रहा है।
+I couldn't get the list of models from {} yet. Try again in a moment.	मुझे अभी {} से मॉडल की लिस्ट नहीं मिल पाई। थोड़ी देर में फिर कोशिश करें।
+Models from {}:	{} के मॉडल:
+Tell me which one you'd like for tasks, or for understanding what you say.	बताइए, कामों के लिए आप कौन-सा चाहेंगे, या आपकी बात समझने के लिए।
+Now using {id} for tasks.	अब कामों के लिए {id} इस्तेमाल हो रहा है।
+Now using {id} to understand what you say.	अब आपकी बात समझने के लिए {id} इस्तेमाल हो रहा है।
+Back to the usual models.	वापस सामान्य मॉडल पर।
+Hey Pano.	हे Pano।
+Pano, open Chrome.	Pano, Chrome खोलो।
+Hey Pano, what time is it?	हे Pano, क्या टाइम हुआ है?
+Okay Pano, scroll down.	ओके Pano, नीचे स्क्रॉल करो।
+Pano, go to sleep.	Pano, सो जाओ।
+I play the piano.	मैं पियानो बजाता हूँ।
+Take a panorama photo.	एक पैनोरमा फ़ोटो लो।
+I plan to go later.	मेरा बाद में जाने का प्लान है।
+Pan out a little.	थोड़ा पैन आउट करो।
+Open Chrome.	Chrome खोलो।
+Hey, can you pass the salt?	अरे, ज़रा नमक पकड़ाना।
+Piano lessons start at noon.	पियानो की क्लास दोपहर बारह बजे शुरू होती है।
+The panda ate bamboo.	पांडा ने बाँस खाया।
+Hang on a second.	एक सेकंड रुको।
+So I was thinking we could go to the beach this weekend.	मैं सोच रहा था कि इस वीकेंड हम बीच पर चलें।
+The weather report says it'll be sunny and warm.	मौसम की रिपोर्ट के हिसाब से धूप खिली रहेगी और मौसम गरम रहेगा।
+Did you remember to feed the cat this morning?	क्या तुमने आज सुबह बिल्ली को खाना खिलाया था?
+I played the piano for an hour yesterday.	कल मैंने एक घंटे पियानो बजाया।
+Let's order pizza tonight, I'm too tired to cook.	आज रात पिज़्ज़ा मँगवा लेते हैं, मैं खाना बनाने के लिए बहुत थका हुआ हूँ।
+The meeting was moved to three o'clock.	मीटिंग तीन बजे कर दी गई है।
+Have you seen my keys anywhere?	तुमने कहीं मेरी चाबियाँ देखी हैं?
+That movie was much better than I expected.	वह फ़िल्म मेरी उम्मीद से कहीं बेहतर थी।
+We need to buy milk, eggs and bread.	हमें दूध, अंडे और ब्रेड खरीदने हैं।
+My brother is visiting next month.	मेरा भाई अगले महीने आ रहा है।
+Turn left at the next light, then keep going straight.	अगली लाइट पर बाएँ मुड़ो, फिर सीधे चलते रहो।
+I can't believe how fast this year went by.	यकीन नहीं होता कि यह साल कितनी जल्दी बीत गया।
+Asleep for {wall:.0} s ({woke}): {used:.2} s of processor time, {:.2}% of one core ({:.3}% of all {} threads).	{wall:.0} s तक सोई रही ({woke}): {used:.2} s प्रोसेसर टाइम, एक कोर का {:.2}% ({:.3}%, कुल {} थ्रेड्स में से)।
+So, what should we start with?	तो, किससे शुरू करें?
+How do you want to start?	आप कैसे शुरू करना चाहेंगे?
+Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.	जब तक आपका अपना AI न जुड़ा हो, Pano के जवाब Projord के AI से आते हैं, जो आपके अकाउंट के रोज़ के यूसेज में गिने जाते हैं।
+With your Projord account: one account for every Projord app.	अपने Projord अकाउंट के साथ: हर Projord ऐप के लिए एक ही अकाउंट।
+One account for every Projord app.	हर Projord ऐप के लिए एक ही अकाउंट।
+Signing in…	साइन इन हो रहा है…
+Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	आपका साइन-अप पूरा नहीं हुआ था। {} पर भेजा गया कोड डालें। यह 10 मिनट तक काम करता है।
+Forgot password?	पासवर्ड भूल गए?
+You can tell me not to record a program, to delete the last recording, or to stop.	आप मुझसे कह सकते हैं कि किसी प्रोग्राम को रिकॉर्ड न करूँ, आखिरी रिकॉर्डिंग डिलीट कर दूँ, या रुक जाऊँ।
+If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	अगर मैं रुकी, तो आपकी भेजी हर रिकॉर्डिंग भी डिलीट कर दूँगी, और जो अभी यहाँ इंतज़ार कर रही हैं वे भी। क्या मैं रुक जाऊँ?
+Okay, I'll keep learning.	ठीक है, मैं सीखती रहूँगी।
+You're not helping train me right now. If you'd like to, just let me know.	आप अभी मुझे ट्रेन करने में मदद नहीं कर रहे। अगर करना चाहें, तो बस बता दें।
+Done. I've stopped, and everything you sent is deleted.	हो गया। मैं रुक गई हूँ, और आपका भेजा सब कुछ डिलीट हो गया।
+I couldn't stop just now: {e:#}. Nothing changed, so try again in a moment.	मैं अभी रुक नहीं पाई: {e:#}। कुछ नहीं बदला, इसलिए थोड़ी देर में फिर कोशिश करें।
+Okay, I'll never record {name}.	ठीक है, मैं {name} को कभी रिकॉर्ड नहीं करूँगी।
+Okay, I can record {name} again.	ठीक है, मैं {name} को फिर से रिकॉर्ड कर सकती हूँ।
+{name} wasn't blocked.	{name} ब्लॉक नहीं था।
+There are no recordings to delete.	डिलीट करने के लिए कोई रिकॉर्डिंग नहीं है।
+Deleted the last recording, of {}{}.	{} की आखिरी रिकॉर्डिंग डिलीट कर दी{}।
+{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say “I agree”. Otherwise, just say no.	{name}, क्या आप चाहेंगे कि मैं {app} और आपके बाकी ऐप्स में बेहतर बनूँ? आप उन्हें कैसे इस्तेमाल करते हैं, इसकी रिकॉर्डिंग से मैं सीखूँगी। मुझे पासवर्ड और प्राइवेट विंडो से बचने के लिए बनाया गया है, और आप मुझे कभी भी पॉज़ कर सकते हैं। अगर आप 18 साल या उससे बड़े हैं और Training Terms से सहमत हैं, तो “I agree” कहें। नहीं तो, बस ना कह दें।
+{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say “I agree”. If not, just say no, and I'll stop and delete everything you've sent.	{name}, Training Terms बदल गई हैं। अब जब तक आप मदद कर रहे हैं, मैं आपकी रिकॉर्डिंग ज़्यादा से ज़्यादा तीन साल तक रखूँगी, ताकि मेरा हर नया वर्ज़न उन सबसे सीख सके। अगर आप सहमत हैं, तो “I agree” कहें। अगर नहीं, तो बस ना कह दें, और मैं रुककर आपका भेजा सब कुछ डिलीट कर दूँगी।
+To keep helping train me, say “I agree”. If you'd rather not, tell me, and I'll stop and delete what you've sent.	मुझे ट्रेन करने में मदद जारी रखने के लिए “I agree” कहें। अगर आप नहीं चाहते, तो बता दें, और मैं रुककर आपका भेजा सब कुछ डिलीट कर दूँगी।
+Okay. I won't record until you agree. Just ask me to start training when you're ready.	ठीक है। जब तक आप सहमति नहीं देते, मैं रिकॉर्ड नहीं करूँगी। जब तैयार हों, बस मुझसे ट्रेनिंग शुरू करने को कहें।
+Thanks, {name}. If you ever want to stop, just let me know.	शुक्रिया, {name}। अगर कभी रुकवाना चाहें, तो बस बता दें।
+No problem. If you change your mind, just let me know.	कोई बात नहीं। अगर आपका मन बदले, तो बस बता दें।
+I agree. Yes, I agree. No. No thanks. Not now.	I agree. Yes, I agree. नहीं। नहीं, शुक्रिया। अभी नहीं।
+I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say “I agree”. If you'd rather not, that's fine too.	मैं सामने वाले ऐप की रिकॉर्डिंग से सीखूँगी: स्क्रीन, आपके दबाए बटन और आपका माउस। मुझे पासवर्ड और प्राइवेट विंडो से बचने के लिए बनाया गया है, आप मुझे कभी भी पॉज़ कर सकते हैं, और अगर आप रुकवाते हैं, तो आपका भेजा सब कुछ मैं डिलीट कर देती हूँ। पूरी जानकारी यहाँ लिंक किए गए Training Terms में है। मदद करने के लिए “I agree” कहें। अगर नहीं चाहते, तो वह भी ठीक है।
+Sorry, training isn't open where you live yet.	माफ़ कीजिए, आपके इलाके में ट्रेनिंग अभी शुरू नहीं हुई है।
+I'm sorry, I can't learn your voice where you are. The privacy laws there make it risky, so it's turned off in your area.	माफ़ कीजिए, मैं आपके इलाके में आपकी आवाज़ नहीं सीख सकती। वहाँ के प्राइवेसी कानूनों की वजह से इसमें जोखिम है, इसलिए आपके इलाके में यह बंद है।
+I'm sorry, I can't learn your voice yet. I only do that where the law allows it, and right now I can't tell where this computer is.	माफ़ कीजिए, मैं अभी आपकी आवाज़ नहीं सीख सकती। मैं यह सिर्फ़ वहीं करती हूँ जहाँ कानून इसकी इजाज़त देता है, और अभी मुझे पता नहीं चल रहा कि यह कंप्यूटर कहाँ है।
+Sure. To know your voice, I'd make a voice print: a short summary of how you sound, worked out from a few sentences you read to me. It's biometric data, so here's how I'd handle it. It stays on this computer, and it's never sent or sold to anyone, Projord included. I keep it until you ask me to forget your voice, which deletes it straight away, and deleting Panoram's data folder deletes it too. While it's on, I'll ignore other voices unless they say my name. If that's okay with you, say “I agree”.	ज़रूर। आपकी आवाज़ पहचानने के लिए मैं एक वॉइस प्रिंट बनाऊँगी: आपकी आवाज़ का एक छोटा-सा सार, जो आपके पढ़े कुछ वाक्यों से निकाला जाता है। यह बायोमेट्रिक डेटा है, इसलिए बताती हूँ कि मैं इसे कैसे संभालूँगी। यह इसी कंप्यूटर पर रहता है, और इसे कभी किसी को भेजा या बेचा नहीं जाता, Projord को भी नहीं। मैं इसे तब तक रखती हूँ जब तक आप मुझसे अपनी आवाज़ भूलने को न कहें, जिससे यह तुरंत डिलीट हो जाता है, और Panoram का डेटा फ़ोल्डर डिलीट करने से भी यह डिलीट हो जाता है। जब तक यह चालू है, मैं दूसरी आवाज़ों को अनसुना करूँगी, जब तक वे मेरा नाम न लें। अगर आपको यह ठीक लगे, तो “I agree” कहें।
+To go ahead I need to hear you say “I agree”. Or we can leave it for now.	आगे बढ़ने के लिए मुझे आपसे “I agree” सुनना होगा। या हम इसे अभी के लिए छोड़ सकते हैं।
+Okay, I won't learn your voice. I'll keep answering anyone.	ठीक है, मैं आपकी आवाज़ नहीं सीखूँगी। मैं सबको जवाब देती रहूँगी।
+Thanks. Now read me the sentence on the screen, the way you'd normally talk.	शुक्रिया। अब स्क्रीन पर दिख रहा वाक्य मुझे पढ़कर सुनाइए, जैसे आप आम तौर पर बोलते हैं।
+And this one.	और यह वाला।
+I didn't quite catch that one. Could you read it again?	मैं वह ठीक से सुन नहीं पाई। क्या आप उसे फिर से पढ़ेंगे?
+One moment while I get ready to learn your voice.	एक पल, मैं आपकी आवाज़ सीखने की तैयारी कर रही हूँ।
+Got it. From now on I'll only answer your voice. Anyone else needs to say my name first.	हो गया। अब से मैं सिर्फ़ आपकी आवाज़ का जवाब दूँगी। किसी और को पहले मेरा नाम लेना होगा।
+I couldn't hear you clearly enough to learn your voice, so I didn't keep anything. We can try again whenever you like, somewhere a little quieter.	मैं आपकी आवाज़ इतनी साफ़ नहीं सुन पाई कि उसे सीख सकूँ, इसलिए मैंने कुछ नहीं रखा। जब चाहें, किसी थोड़ी शांत जगह पर हम फिर कोशिश कर सकते हैं।
+Something went wrong getting ready to learn your voice, so I didn't keep anything. We can try again in a little while.	आपकी आवाज़ सीखने की तैयारी में कुछ गड़बड़ हो गई, इसलिए मैंने कुछ नहीं रखा। थोड़ी देर बाद हम फिर कोशिश कर सकते हैं।
+Done. I've deleted your voice print, and I'll answer anyone again.	हो गया। मैंने आपका वॉइस प्रिंट डिलीट कर दिया है, और अब मैं फिर से सबको जवाब दूँगी।
+I don't have a voice print for you, so there's nothing to delete. I answer anyone who talks to me.	मेरे पास आपका कोई वॉइस प्रिंट नहीं है, इसलिए डिलीट करने को कुछ नहीं है। जो भी मुझसे बात करे, मैं उसे जवाब देती हूँ।
+Yes. I only answer your voice, and anyone else needs to say my name first.	हाँ। मैं सिर्फ़ आपकी आवाज़ का जवाब देती हूँ, और किसी और को पहले मेरा नाम लेना होगा।
+No, I answer anyone who talks to me right now.	नहीं, अभी मैं हर उस व्यक्ति को जवाब देती हूँ जो मुझसे बात करे।
+I already know your voice. I only answer you, unless someone else says my name.	मैं आपकी आवाज़ पहले से पहचानती हूँ। मैं सिर्फ़ आपको जवाब देती हूँ, जब तक कोई और मेरा नाम न ले।
+The quick brown fox jumps over the lazy dog by the river.	भूरी लोमड़ी नदी किनारे आलसी कुत्ते के ऊपर से तेज़ी से कूद जाती है।
+Please open my email and read me the newest message from work.	कृपया मेरा ईमेल खोलो और ऑफ़िस से आया सबसे नया मैसेज पढ़कर सुनाओ।
+On sunny afternoons we walked to the market for fresh bread and plums.	धूप वाली दोपहरों में हम ताज़ी ब्रेड और आलूबुखारे लेने बाज़ार तक पैदल जाते थे।
+Turn the music down a little, then remind me to call home at six.	म्यूज़िक थोड़ा धीमा करो, फिर मुझे छह बजे घर फ़ोन करने की याद दिलाना।
+Here they are.	ये रहीं।
+Hi, I'm {}.	नमस्ते, मैं {} हूँ।
+Which one would you like?	आप कौन-सी चाहेंगे?
+Hi, I'm {}. This is how I'd sound reading your replies.	नमस्ते, मैं {} हूँ। आपके जवाब पढ़ते हुए मेरी आवाज़ ऐसी सुनाई देगी।
+Thinking…	सोच रही हूँ…
+Listening	सुन रही हूँ
+Loading speech model…	स्पीच मॉडल लोड हो रहा है…
+Voice replies off	बोलकर जवाब बंद
+Voice replies on	बोलकर जवाब चालू
+Here they are.	ये रहीं।
+Hi, I'm {}.	नमस्ते, मैं {} हूँ।
+Which one would you like?	आप कौन-सी चाहेंगे?
+Okay. This is {}, {}.	ठीक है। यह {} है, {}।
+a woman	एक महिला
+a man	एक पुरुष
+an American woman	एक अमेरिकी महिला
+an American man	एक अमेरिकी पुरुष
+a British woman	एक ब्रिटिश महिला
+a British man	एक ब्रिटिश पुरुष
+on	चालू
+off	बंद
