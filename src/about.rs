@@ -52,7 +52,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
 /// that its matcher must recognise (tested), so a sentence can't outlive the command it describes.
 const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}stop\u{201d} to stop what Pano is doing right away. Talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
-    ("Press Esc, or say \u{201c}stop listening\u{201d} or \u{201c}go to sleep\u{201d}, to turn Panoram off.", "stop listening"),
+    ("Press Esc, or say \u{201c}stop listening\u{201d} or \u{201c}turn off\u{201d}, to turn Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on.", "stop listening"),
+    ("Asked to go to sleep, in any words, Pano closes its bar and listens only for its name, on this computer. Saying \u{201c}Pano\u{201d} or \u{201c}Hey Pano\u{201d} wakes it, and \u{201c}Pano, open Chrome\u{201d} wakes it and does the task in one go. It never falls asleep on its own.", "go to sleep"),
     ("Say \u{201c}talk to me\u{201d} or \u{201c}stop talking\u{201d} to turn spoken replies on or off. They start on.", "stop talking"),
     ("Ask \u{201c}what voices are there?\u{201d} and each of Pano's four voices (two American, two British) says hello in its own voice; say its name to pick it.", "what voices are there"),
     ("Say \u{201c}let me hear Fenrir\u{201d} to hear a voice without switching, and \u{201c}switch to the British man's voice\u{201d} or \u{201c}use Fenrir\u{201d} to change it.", "let me hear fenrir"),
@@ -60,7 +61,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}Pano, clear\u{201d} to hide its message, or \u{201c}Pano, move to the bottom right\u{201d} or \u{201c}you're in the way\u{201d} to move it.", "pano clear"),
     ("Say \u{201c}settings\u{201d} to hear the settings, and change them by voice.", "settings"),
     ("Say \u{201c}connect another AI service\u{201d} to add one.", "connect another ai service"),
-    ("Say \u{201c}don't start with my computer\u{201d} or \u{201c}start with my computer\u{201d} to choose whether Panoram opens when you sign in.", "don't start with my computer"),
+    ("Panoram starts, asleep, when you sign in to the computer. Ask in any words, such as \u{201c}don't start with my computer\u{201d}, to stop that, and ask again to have it back.", "don't start with my computer"),
     ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
@@ -79,6 +80,7 @@ fn limits() -> Vec<String> {
         "Carry out commands without an AI service connected or a signed-in Projord account (only the voice commands above work without one).".to_string(),
         "Remember the chat after Panoram closes: it's kept in memory only while Panoram runs. Lessons about apps are kept.".to_string(),
         "Hear or act while turned off.".to_string(),
+        "Do anything while asleep but listen for its name: what it hears then is checked on this computer and forgotten, never kept or sent.".to_string(),
     ]
 }
 
@@ -464,6 +466,7 @@ mod tests {
     fn voice_commands_are_real() {
         let recognised = |p: &str| {
             crate::router::is_stop_phrase(p)
+                || crate::sleep::asks_sleep(p)
                 || crate::router::is_turn_off(p)
                 || crate::router::voice_toggle(p).is_some()
                 || crate::voices::asks_list(p)
@@ -486,7 +489,9 @@ mod tests {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
         }
         // The rest of what the sentences promise.
-        assert!(crate::router::is_turn_off("go to sleep"));
+        assert!(crate::router::is_turn_off("turn off"));
+        assert_eq!(crate::sleep::after_name("Hey Pano."), Some(String::new()));
+        assert_eq!(crate::sleep::after_name("Pano, open Chrome."), Some("open Chrome.".into()));
         assert_eq!(crate::router::voice_toggle("be quiet"), Some(false));
         assert_eq!(crate::router::voice_toggle("Pano, stop talking"), Some(false));
         assert!(crate::voices::asks_switch("switch to the British man's voice").is_some_and(|v| v.id == "bm_fable"));

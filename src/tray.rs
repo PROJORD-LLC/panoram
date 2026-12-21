@@ -1,11 +1,12 @@
 //! Panoram's icon by the clock (plan part M): the one place with a menu, for when voice can't be
-//! used. Its menu has Turn on or Turn off (a real off: the microphone closes) and Quit Panoram.
-//! Sleep and Wake take Turn on/off's place once the wake word exists (part K).
+//! used. Its menu follows Panoram's state (part K): awake, "Go to sleep" and "Turn off"; asleep,
+//! "Wake up" and "Turn off"; off (a real off: the microphone closes), "Turn on". Always "Quit
+//! Panoram".
 //!
 //! Windows only for now: our own small notification-area icon, on its own thread. The menu's
 //! choices are queued here for the window (main.rs) to act on.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// A choice from the icon's menu.
@@ -13,13 +14,32 @@ use std::sync::{Mutex, OnceLock};
 pub enum Action {
     TurnOn,
     TurnOff,
+    /// Asleep: listening for Pano's name only (sleep.rs).
+    Sleep,
+    Wake,
     Quit,
+}
+
+/// What Panoram is doing, for the menu and the tooltip.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Off = 0,
+    Asleep = 1,
+    Awake = 2,
 }
 
 static ACTIONS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 static WAKE: OnceLock<eframe::egui::Context> = OnceLock::new();
-/// Whether Panoram is on (listening), for the menu and the tooltip.
-static ON: AtomicBool = AtomicBool::new(false);
+/// The [`State`], for the menu and the tooltip.
+static STATE: AtomicU8 = AtomicU8::new(State::Off as u8);
+
+fn state() -> State {
+    match STATE.load(Ordering::Relaxed) {
+        2 => State::Awake,
+        1 => State::Asleep,
+        _ => State::Off,
+    }
+}
 
 fn queue(a: Action) {
     if let Ok(mut q) = ACTIONS.lock() {
@@ -46,9 +66,9 @@ pub fn show(ctx: &eframe::egui::Context) {
     imp::show();
 }
 
-/// Keeps the tooltip and menu in step with whether Panoram is on. Cheap when nothing changed.
-pub fn set_on(on: bool) {
-    if ON.swap(on, Ordering::Relaxed) != on {
+/// Keeps the tooltip and menu in step with Panoram's state. Cheap when nothing changed.
+pub fn set_state(s: State) {
+    if STATE.swap(s as u8, Ordering::Relaxed) != s as u8 {
         imp::refresh();
     }
 }
@@ -60,16 +80,26 @@ pub fn remove() {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn tooltip() -> &'static str {
-    if ON.load(Ordering::Relaxed) {
-        "Panoram: listening"
-    } else {
-        "Panoram: off"
+    match state() {
+        State::Awake => "Panoram: listening",
+        State::Asleep => "Panoram: asleep, listening for its name",
+        State::Off => "Panoram: off",
+    }
+}
+
+/// The menu's choices for a state, before "Quit Panoram".
+#[cfg_attr(not(windows), allow(dead_code))]
+fn choices(s: State) -> &'static [(&'static str, Action)] {
+    match s {
+        State::Awake => &[("Go to sleep", Action::Sleep), ("Turn off", Action::TurnOff)],
+        State::Asleep => &[("Wake up", Action::Wake), ("Turn off", Action::TurnOff)],
+        State::Off => &[("Turn on", Action::TurnOn)],
     }
 }
 
 #[cfg(windows)]
 mod imp {
-    use super::{queue, tooltip, Action, ON};
+    use super::{choices, queue, state, tooltip, Action};
     use std::sync::atomic::{AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -85,8 +115,8 @@ mod imp {
     };
 
     const CALLBACK: u32 = WM_APP + 41;
-    const ID_TOGGLE: usize = 1;
-    const ID_QUIT: usize = 2;
+    /// Menu ids: the state's choices are 1, 2, ...; Quit is this.
+    const ID_QUIT: usize = 100;
     static HWND_: AtomicIsize = AtomicIsize::new(0);
     static ICON: AtomicIsize = AtomicIsize::new(0);
     static TASKBAR_CREATED: AtomicIsize = AtomicIsize::new(0);
@@ -187,10 +217,12 @@ mod imp {
 
     unsafe fn menu(hwnd: HWND) {
         let m = CreatePopupMenu();
-        let on = ON.load(Ordering::Relaxed);
-        let toggle = wide(if on { "Turn off" } else { "Turn on" });
+        let shown = choices(state());
+        for (i, (label, _)) in shown.iter().enumerate() {
+            let label = wide(label);
+            AppendMenuW(m, MF_STRING, i + 1, label.as_ptr());
+        }
         let quit = wide("Quit Panoram");
-        AppendMenuW(m, MF_STRING, ID_TOGGLE, toggle.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, ID_QUIT, quit.as_ptr());
         let mut at = POINT { x: 0, y: 0 };
@@ -201,8 +233,8 @@ mod imp {
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(m);
         match picked as usize {
-            ID_TOGGLE => queue(if on { Action::TurnOff } else { Action::TurnOn }),
             ID_QUIT => queue(Action::Quit),
+            n if (1..=shown.len()).contains(&n) => queue(shown[n - 1].1),
             _ => {}
         }
     }
@@ -229,4 +261,16 @@ mod imp {
     pub fn show() {}
     pub fn refresh() {}
     pub fn remove() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_follows_the_state() {
+        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep, Action::TurnOff]);
+        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake, Action::TurnOff]);
+        assert_eq!(choices(State::Off).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::TurnOn]);
+    }
 }
