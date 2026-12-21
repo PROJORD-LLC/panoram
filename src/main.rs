@@ -1379,11 +1379,13 @@ impl App {
         if self.sleeper.is_none() {
             self.sleeper = Some(sleep::Sleeper::spawn(self.ui.clone(), ctx.clone()));
         }
+        tester::set_asleep(true);
         self.ui.status("Asleep");
     }
 
     /// A real off: the microphone closes, asleep or awake.
     fn turn_off(&mut self) {
+        tester::set_asleep(false);
         if let Some(s) = self.sleeper.take() {
             s.stop();
         }
@@ -1395,6 +1397,7 @@ impl App {
 
     fn turn_on(&mut self) {
         // Asleep: waking up (the tray icon, starting Panoram again, a panoram:// link).
+        tester::set_asleep(false);
         if let Some(s) = self.sleeper.take() {
             s.stop();
         }
@@ -1494,6 +1497,7 @@ impl eframe::App for App {
         // Asleep: the name was heard (the bar is already open), or Escape turned it off.
         if let Some(woke) = self.sleeper.as_ref().and_then(|s| s.take()) {
             self.sleeper = None;
+            tester::set_asleep(false);
             match woke {
                 sleep::Woke::Name { bar, first } => self.start_full(Some(bar), None, first),
                 sleep::Woke::Escape => {
