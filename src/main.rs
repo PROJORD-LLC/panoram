@@ -89,6 +89,7 @@ mod voices;
 mod speaker;
 mod daisy;
 mod uncover;
+mod taskbar_thumb;
 mod interrupt;
 mod whisper;
 mod pronounce;
@@ -1475,12 +1476,25 @@ impl App {
     /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
     /// off screen: clicking the button restores it, which turns Pano on and minimizes it again.
     /// Closing it takes the button away; Panoram keeps running by the clock.
-    fn taskbar_button(&mut self, ctx: &egui::Context) {
+    fn taskbar_button(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // The picture over the button: the bubble, not the empty window (taskbar_thumb.rs).
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = frame.window_handle() {
+                if let RawWindowHandle::Win32(w) = h.as_raw() {
+                    taskbar_thumb::install(w.hwnd.get());
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = frame;
         let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
         if close && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.taskbar_button = false;
+            taskbar_thumb::stop();
             self.ui.log("Taskbar button closed: Panoram keeps running by the clock.");
             return;
         }
@@ -1562,7 +1576,7 @@ fn pointer_on_clickables(ctx: &egui::Context) {
 impl eframe::App for App {
     /// Everything that isn't drawing: runs even while the window is hidden (eframe calls it on
     /// its own then), so the bar, the tray icon and changes made by voice work without it.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Projord confirmed the agreement: keep its receipt, and the agreement mode hands over.
         if let Some(r) = agreement::take_delivered() {
             if agreement::store_receipt(&mut self.cfg, &r).is_ok() {
@@ -1585,7 +1599,7 @@ impl eframe::App for App {
             }
         }
         if self.taskbar_button {
-            self.taskbar_button(ctx);
+            self.taskbar_button(ctx, frame);
         }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
         for action in tray::take_actions() {
