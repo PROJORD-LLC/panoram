@@ -513,6 +513,9 @@ static RESETS: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
 /// Set when the relay said usage is out (HTTP 429, `out_of_usage`): until this time, new
 /// requests get the line instead of being sent. Cleared by any answer that went through.
 static OUT_UNTIL: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
+/// Set while Projord says Free usage is paused for the month (its monthly budget is spent):
+/// the line to say instead of "That's all of today's usage". Cleared when Projord says it's back.
+static PAUSED: Mutex<Option<String>> = Mutex::new(None);
 /// The running engine uses Projord's AI: only then does the bar show the ring.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The last share of usage said in the bar from a quarter down (in 5% steps), so each step is
@@ -536,6 +539,14 @@ pub fn ring_fraction() -> Option<f32> {
     if !ACTIVE.load(Ordering::Relaxed) {
         return None;
     }
+    match LEFT.load(Ordering::Relaxed) {
+        UNKNOWN => None,
+        bits => Some(f32::from_bits(bits)),
+    }
+}
+
+#[cfg(test)]
+fn ring_fraction_bits() -> Option<f32> {
     match LEFT.load(Ordering::Relaxed) {
         UNKNOWN => None,
         bits => Some(f32::from_bits(bits)),
@@ -589,13 +600,26 @@ pub fn read_headers(left: Option<&str>, resets: Option<&str>) {
     if let Ok(mut o) = OUT_UNTIL.lock() {
         *o = None;
     }
+    set_paused(None);
+}
+
+fn set_paused(line: Option<String>) {
+    if let Ok(mut p) = PAUSED.lock() {
+        *p = line;
+    }
+}
+
+/// Whether Projord last said Free usage is paused for the month.
+pub fn is_paused() -> bool {
+    PAUSED.lock().map(|p| p.is_some()).unwrap_or(false)
 }
 
 fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s.trim()).ok().map(|t| t.with_timezone(&Utc))
 }
 
-/// The relay refused a request because today's usage and any credit packs are used up.
+/// The relay refused a request because today's usage and any credit packs are used up, or
+/// because Free usage is paused for the month.
 #[derive(Debug)]
 pub struct OutOfUsage {
     pub resets_at: Option<DateTime<Utc>>,
@@ -604,6 +628,26 @@ pub struct OutOfUsage {
 impl std::fmt::Display for OutOfUsage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&out_line(self.resets_at))
+    }
+}
+
+/// What to say while Free usage is paused: Projord's own message when it sent a usable one, else
+/// "Free usage is paused until January 1. Plans and credit packs still work." The date is the
+/// UTC day of `resets_at` (the 1st, as Projord counts the month), the way Projord words it.
+pub fn pause_line(message: Option<&str>, resets_at: Option<DateTime<Utc>>) -> String {
+    if let Some(m) = message.map(str::trim) {
+        if !m.is_empty() && m.len() <= 200 && !m.contains(['\n', '<']) {
+            return m.to_string();
+        }
+    }
+    format!("Free usage is paused until {}. Plans and credit packs still work.", pause_until(resets_at))
+}
+
+/// "January 1": the UTC day Free usage is back, or "the 1st" when Projord didn't say.
+pub fn pause_until(resets_at: Option<DateTime<Utc>>) -> String {
+    match resets_at {
+        Some(at) => at.format("%B %-d").to_string(),
+        None => "the 1st".to_string(),
     }
 }
 
@@ -618,6 +662,11 @@ pub fn out_of_usage(body: &str) -> Option<OutOfUsage> {
         return None;
     }
     let resets_at = err["resets_at"].as_str().and_then(parse_time).or_else(|| RESETS.lock().ok().and_then(|r| *r));
+    if err["free_paused"] == true {
+        set_paused(Some(pause_line(err["message"].as_str(), err["resets_at"].as_str().and_then(parse_time))));
+    } else {
+        set_paused(None);
+    }
     set_left(0.0, resets_at);
     if let Ok(mut o) = OUT_UNTIL.lock() {
         // Unknown reset: held for a minute, then the relay is asked again.
@@ -644,8 +693,16 @@ pub fn out_now() -> Option<String> {
     Some(out_line(resets))
 }
 
-/// Said once usage is out.
+/// Said once usage is out: the pause line while Free usage is paused, else [`today_line`].
 pub fn out_line(resets_at: Option<DateTime<Utc>>) -> String {
+    if let Some(line) = PAUSED.lock().ok().and_then(|p| p.clone()) {
+        return line;
+    }
+    today_line(resets_at)
+}
+
+/// "That's all of today's usage until 4 pm. …"
+pub fn today_line(resets_at: Option<DateTime<Utc>>) -> String {
     let until = match resets_at {
         Some(at) => format!(" until {}", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())),
         None => String::new(),
@@ -732,6 +789,8 @@ pub struct Usage {
     pub resets_at: Option<DateTime<Utc>>,
     /// Credits left from packs, used once the day's usage runs out.
     pub pack_credits: u64,
+    /// Free usage is paused for the month (Projord's monthly budget is spent) until `resets_at`.
+    pub free_paused: bool,
 }
 
 fn parse_usage(v: &Value) -> Option<Usage> {
@@ -739,6 +798,7 @@ fn parse_usage(v: &Value) -> Option<Usage> {
         left: v["left_fraction"].as_f64()? as f32,
         resets_at: v["resets_at"].as_str().and_then(parse_time),
         pack_credits: v["packs_credits"].as_u64().unwrap_or(0),
+        free_paused: v["free_paused"] == true,
     })
 }
 
@@ -748,6 +808,7 @@ pub fn fetch_usage() -> Result<Usage> {
     crate::voiceprint::note_place(&v);
     let u = parse_usage(&v).ok_or_else(|| anyhow!("Projord sent a usage answer Panoram doesn't understand"))?;
     set_left(u.left, u.resets_at);
+    set_paused(u.free_paused.then(|| pause_line(None, u.resets_at)));
     if u.left > 0.0 || u.pack_credits > 0 {
         if let Ok(mut o) = OUT_UNTIL.lock() {
             *o = None;
@@ -758,6 +819,13 @@ pub fn fetch_usage() -> Result<Usage> {
 
 /// "20% of today's usage left. It resets at 4 pm."
 pub fn usage_line(u: &Usage) -> String {
+    if u.free_paused {
+        let mut s = format!("Free usage is paused until {}.", pause_until(u.resets_at));
+        if u.pack_credits > 0 {
+            s.push_str(&format!(" You have {} from packs, and they still work.", credits(u.pack_credits)));
+        }
+        return s;
+    }
     let mut s = format!("{} of today's usage left.", percent(u.left));
     if let Some(at) = u.resets_at {
         s.push_str(&format!(" It resets at {}.", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())).replace("at tomorrow at", "tomorrow at"));
@@ -1164,7 +1232,7 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         assert!((u.left - 0.2).abs() < 1e-6);
         let line = usage_line(&u);
         assert!(line.starts_with("20% of today's usage left. It resets at "), "{line}");
-        let packs = Usage { left: 0.004, resets_at: None, pack_credits: 5000 };
+        let packs = Usage { left: 0.004, resets_at: None, pack_credits: 5000, free_paused: false };
         assert_eq!(usage_line(&packs), "Less than 1% of today's usage left. You also have 5,000 credits from packs.");
         assert_eq!(credits(1), "1 credit");
         assert_eq!(credits(1234567), "1,234,567 credits");
@@ -1176,6 +1244,43 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         read_headers(Some("0.6"), None);
         assert!(out_now().is_none(), "an answer that went through clears it");
         assert!(out_line(None).ends_with("add your own AI key or use a model on this computer."));
+
+        // Projord's monthly budget is spent: Free usage pauses until the 1st, said as Projord says it.
+        let paused = r#"{"error":{"code":"out_of_usage","message":"Free usage is paused until January 1. Plans and credit packs still work.","resets_at":"2099-01-01T00:00:00Z","free_paused":true}}"#;
+        let out = out_of_usage(paused).unwrap();
+        assert_eq!(out.to_string(), "Free usage is paused until January 1. Plans and credit packs still work.");
+        assert!(is_paused());
+        assert_eq!(ring_fraction_bits(), Some(0.0), "the ring shows none left");
+        assert_eq!(out_now().as_deref(), Some("Free usage is paused until January 1. Plans and credit packs still work."));
+        assert_eq!(out_line(None), "Free usage is paused until January 1. Plans and credit packs still work.");
+        // Without a message, the same line from resets_at.
+        out_of_usage(r#"{"error":{"code":"out_of_usage","resets_at":"2099-02-01T00:00:00Z","free_paused":true}}"#).unwrap();
+        assert_eq!(out_line(None), "Free usage is paused until February 1. Plans and credit packs still work.");
+        // An answer that went through (a credit pack, or Free back on) ends the pause.
+        read_headers(Some("0.0"), None);
+        assert!(!is_paused());
+        assert!(out_line(None).starts_with("That's all of today's usage"));
+        // A day's refusal after a pause is worded as the day's again.
+        out_of_usage(paused).unwrap();
+        out_of_usage(r#"{"error":{"code":"out_of_usage","message":"You're out of usage for today.","resets_at":"2099-01-01T00:00:00Z"}}"#).unwrap();
+        assert!(!is_paused());
+        read_headers(Some("0.6"), None);
+    }
+
+    #[test]
+    fn words_a_free_pause() {
+        let jan1 = Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(pause_line(None, Some(jan1)), "Free usage is paused until January 1. Plans and credit packs still work.");
+        assert_eq!(pause_line(Some("  "), None), "Free usage is paused until the 1st. Plans and credit packs still work.");
+        assert_eq!(pause_line(Some("Free usage is paused until March 1."), Some(jan1)), "Free usage is paused until March 1.");
+        let long = "x".repeat(300);
+        assert!(pause_line(Some(&long), Some(jan1)).starts_with("Free usage is paused until January 1."), "an odd message isn't said");
+        assert!(pause_line(Some("<html>"), Some(jan1)).starts_with("Free usage is paused until January 1."));
+        let u = parse_usage(&json!({ "left_fraction": 0, "resets_at": "2027-01-01T00:00:00Z", "packs_credits": 2000, "free_paused": true })).unwrap();
+        assert!(u.free_paused);
+        assert_eq!(usage_line(&u), "Free usage is paused until January 1. You have 2,000 credits from packs, and they still work.");
+        let u = parse_usage(&json!({ "left_fraction": 0, "resets_at": "2027-01-01T00:00:00Z" })).unwrap();
+        assert!(!u.free_paused);
     }
 
     #[test]
