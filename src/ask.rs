@@ -236,7 +236,9 @@ user to look it up. If you don't know, say so in one sentence.\nToday is {today}
         p.push_str(
             "\nThe recent conversation comes first, in <recent_conversation>: \"Heard\" is what the \
 microphone heard, \"Pano\" is what you said. The question may follow on from it (\"what type?\", \"why?\", \
-\"and the other one?\"): answer it about what was just said, not as a new topic.",
+\"and the other one?\"): answer it about what was just said, not as a new topic. Your answer is the next line \
+of that conversation, so it should read on from it: don't greet them again, don't repeat what you or they just \
+said, and don't restate the question.",
         );
     }
     if search {
@@ -992,4 +994,91 @@ pub fn follow_up_check(rounds: usize) -> Result<String> {
         med(&mut answer_ms[1])
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod flow_measure {
+    use super::*;
+    use std::time::Instant;
+
+    /// The conversation's flow on the model on this computer (the free model, started here and
+    /// stopped after; nothing leaves the computer): follow-ups, a change of topic and a request
+    /// that mixes talk and actions, through the router and the answer. Prints what each was
+    /// understood as and median times.
+    /// `cargo test --profile quick conversation_flow_on_free_model -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn conversation_flow_on_free_model() {
+        crate::agreement::set_accepted(true);
+        let url = std::env::var("PANORAM_LOCAL_URL").unwrap_or_else(|_| crate::free_model::start_free().unwrap());
+        let s = RunSettings {
+            provider: Provider::Local,
+            api_key: String::new(),
+            base_url: url,
+            agent_model: crate::free_model::ALIAS.into(),
+            fast_model: None,
+            router_model: crate::free_model::ALIAS.into(),
+            projord: false,
+            simple_local: None,
+        };
+        // (said before, said now, what it should be understood as, whether it starts a new topic)
+        const CASES: &[(&[&str], &str, &str, Option<bool>)] = &[
+            (&["Tell me about yourself.", "(Pano replied) I'm Pano, a voice assistant on your computer. I can open apps, click, type, scroll, fill spreadsheets and even play games."], "What type of games.", "question", Some(false)),
+            (&["What's the tallest building in the world?", "(Pano replied) It's the Burj Khalifa in Dubai, at 828 metres."], "Why is it so tall?", "question", Some(false)),
+            (&["What's the capital of Australia?", "(Pano replied) Canberra."], "And New Zealand?", "question", Some(false)),
+            (&["What's the weather in Paris today?", "(Pano replied) Sunny and 18 degrees in Paris today."], "and what about tomorrow?", "question", Some(false)),
+            (&["What's the capital of Australia?", "(Pano replied) Canberra."], "Pano, how many ounces are in a pound?", "question", Some(true)),
+            (&["Open Spotify and play my liked songs", "(Pano replied) Playing your liked songs on Spotify."], "Pano, what's the tallest mountain in Africa?", "question", Some(true)),
+            (&["Open my budget spreadsheet in Excel", "(Pano replied) Your budget spreadsheet is open in Excel."], "now do the same for the other window", "command", Some(false)),
+            (&[], "Open Spotify and tell me what's playing", "command", None),
+            (&["What's 15% of 80?", "(Pano replied) 12."], "Pano, open the calculator and work out 15% of 90 on it", "command", None),
+        ];
+        let label = |i: &crate::router::Intent| match i {
+            crate::router::Intent::Command(..) => "command",
+            crate::router::Intent::Question(_) => "question",
+            crate::router::Intent::Chat(_) => "chat",
+            crate::router::Intent::Ignore => "ignore",
+            _ => "other",
+        };
+        let (mut route_ms, mut answer_ms) = (Vec::new(), Vec::new());
+        let (mut right, mut topic_right, mut topic_total) = (0, 0, 0);
+        let rounds: usize = std::env::var("PANORAM_FLOW_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(2);
+        for _ in 0..rounds {
+            for (before, said, want, new_topic) in CASES {
+                let recent: Vec<String> = before.iter().map(|x| x.to_string()).collect();
+                let user = crate::router::prompt(&recent, &[], said, None, None);
+                let t = Instant::now();
+                let reply = llm::complete_text(&s, &s.router_model, &crate::router::system(), &user).unwrap();
+                route_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                let routed = crate::router::parse_routed(&reply, said);
+                let got = label(&routed.intent);
+                right += (got == *want) as usize;
+                if let Some(n) = new_topic {
+                    topic_total += 1;
+                    topic_right += (routed.new_topic == *n) as usize;
+                }
+                let mut line = format!("  {said:?} -> {got} (want {want}), new topic: {} (want {new_topic:?})", routed.new_topic);
+                if let crate::router::Intent::Question(mut q) = routed.intent {
+                    let thread = if routed.new_topic { Vec::new() } else { recent.clone() };
+                    q.context = crate::conversation::for_answer(&thread);
+                    let t = Instant::now();
+                    let a = answer_on(&s, &q).map(|(a, _)| a).unwrap_or_else(|e| format!("error: {e:#}"));
+                    answer_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                    line.push_str(&format!("\n      asked {:?} -> {a}", q.text));
+                }
+                println!("{line}");
+            }
+        }
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        println!(
+            "\nRight: {right} of {}. Topic right: {topic_right} of {topic_total}. Median router {:.0} ms, answer {:.0} ms.",
+            CASES.len() * rounds,
+            med(&mut route_ms),
+            med(&mut answer_ms)
+        );
+        crate::free_model::stop_engine();
+    }
 }

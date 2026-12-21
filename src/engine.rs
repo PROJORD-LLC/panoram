@@ -2631,24 +2631,37 @@ fn controller(
         // Not counted as something new while the router decides: it may not be for Pano.
         ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
+        let mut new_topic = false;
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
             _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
-            None => router::classify(
+            None => router::classify_routed(
                 &settings,
                 &recent,
                 &unfinished,
                 &text,
                 current.as_ref().map(|t| t.request.as_str()),
                 previous.as_ref(),
-            ),
+            )
+            .map(|r| {
+                new_topic = r.new_topic && !matches!(r.intent, Intent::Ignore | Intent::Stop);
+                r.intent
+            }),
         };
         if !obvious && route != "follow_up" {
-            ui.trace(format!("router decided in {:.2}s", routed.elapsed().as_secs_f32()));
+            ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
+        // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
+        // what came before behind for questions and tasks. Plain commands and follow-ups, which
+        // skip the router, carry on the topic.
+        if new_topic {
+            transcript.new_topic();
+        }
+        // The conversation on this topic before this utterance, for a question's answer.
+        let earlier = transcript.thread();
         push_transcript(&mut transcript, text.clone());
 
         // Back to what was showing before this utterance, when it didn't start anything new.
@@ -2729,7 +2742,7 @@ fn controller(
                 fragments.clear();
                 settle(&ui, &current);
                 // What was said just before, so a follow-up ("what type?") is about it.
-                q.context = crate::conversation::for_answer(&recent);
+                q.context = crate::conversation::for_answer(&earlier);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
                 let said = transcript.clone();
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
@@ -2882,9 +2895,12 @@ fn controller(
                     source: TriggerSource::AudioCommand,
                     request: request.clone(),
                     quick,
-                    transcript: transcript.lines(),
-                    previous_task: previous,
+                    transcript: transcript.thread(),
+                    // A new topic doesn't follow on from the last task either.
+                    previous_task: previous.filter(|_| !new_topic),
                 };
+                // The task's reply joins the conversation, so what's said next can follow on from it.
+                let said = transcript.clone();
                 let last = last_task.clone();
                 let ui2 = ui.clone();
                 let req2 = request.clone();
@@ -2930,6 +2946,9 @@ fn controller(
                             report.actions,
                             report.failed_actions,
                         );
+                        if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
+                            said.pano(&report.summary);
+                        }
                         if let Ok(mut l) = last.lock() {
                             *l = Some((req2, report.summary));
                         }
