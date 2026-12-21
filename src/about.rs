@@ -15,7 +15,7 @@ use std::sync::Mutex;
 const CAPABILITIES: &[(&[&str], &str)] = &[
     (
         &["computer", "focus_window", "wait_for_screen_change"],
-        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete, give access, close a window or quit an app, or close a tab it isn't sure the user asked to close (one with unsaved work, or one the user didn't name), Panoram itself stops and asks out loud, and goes ahead only when the user says yes; it asks before minimizing or maximizing a window too, unless the user asked for that. It switches only to windows it was shown, of the app it was asked about. Its reply says what it really did: a claim no step backs up is replaced by the steps it took. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too.",
+        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete, give access, close a window or quit an app, or close a tab it isn't sure the user asked to close (one with unsaved work, or one the user didn't name), Panoram itself stops and asks out loud, and goes ahead only when the user says yes; it asks before minimizing or maximizing a window too, unless the user asked for that. It switches only to windows it was shown, of the app it was asked about. Its reply says what it really did: a claim no step backs up is replaced by the steps it took. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too. In a terminal, the Run box or a launcher, it asks before Enter runs anything that isn't clearly harmless, such as a command that deletes, installs, downloads or runs a program.",
     ),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
@@ -43,8 +43,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Move data between files and spreadsheets: find and read data files (CSV, Excel and others), fill an Excel sheet or file from another file after showing a preview, undo the last fill, and save a fill as a job to run again on a newer file.",
     ),
     (
-        &["claude_code", "claude_code_answer", "claude_code_stop"],
-        "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder, Pano says when it's done, and asks the user before anything destructive.",
+        &["claude_code", "claude_code_stop"],
+        "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder and Pano says when it's done. Before anything destructive or risky (deleting, running a program or a script it just wrote, sending data out, opening a page outside the project's own sites, changing files that run on their own), Pano asks out loud and Claude Code goes ahead only on the user's own spoken yes. A project's own Claude Code settings can't turn that check off.",
     ),
     (
         &["connector_tools", "connector_call", "connector_connect", "connector_disconnect"],
@@ -101,7 +101,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "08fb69a5e96bd30a";
+const CHECKED_TOOLS: &str = "973c49b8ccbad9d6";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.

@@ -129,6 +129,11 @@ fn main() -> eframe::Result {
         claude_code::hook_main();
         return Ok(());
     }
+    // Claude Code's key helper (claude_code.rs): print the Anthropic key from the credential
+    // store and exit.
+    if std::env::args().nth(1).as_deref() == Some("--key-helper") {
+        std::process::exit(claude_code::key_helper_main());
+    }
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
         if let Err(e) = selftest::run(args.next()) {
