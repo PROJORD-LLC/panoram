@@ -25,7 +25,7 @@ use std::time::Duration;
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 4;
+pub const NOTICE_VERSION: u32 = 5;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -88,7 +88,7 @@ pub fn terms_steps() -> Vec<String> {
 pub const HEAR: &str = "I agree. I don't agree. Can you repeat that?";
 
 pub fn question() -> String {
-    "If you agree, your answer is recorded and sent to Projord as proof. Do you agree to the Terms of Use, and have you read the Privacy Policy? Say \u{201c}I agree\u{201d}, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
+    "If you agree, your answer is recorded and sent to Projord as proof. Do you agree to the Terms of Use, and have you read the Privacy Policy? If you do, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.".to_string()
 }
 
 /// Everything shown and said before asking, in order: what the record's fingerprint covers.
@@ -521,7 +521,11 @@ mod tests {
         let again = terms_steps();
         assert!(!again.contains(&GREETING.to_string()));
         assert_eq!(again.last(), Some(&question()));
-        assert!(question().contains("I agree") && question().contains("I don't agree"));
+        assert!(question().contains("say \u{201c}I agree\u{201d}") && question().contains("I'll close Panoram"));
+        // Only the legal "I agree" is quoted: any other answer is in the person's own words.
+        for line in steps().iter().chain([ABOUT_TERMS, UNCLEAR].map(str::to_string).iter()) {
+            assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");
+        }
         assert!(UNCLEAR.contains("I agree") && UNCLEAR.contains("don't agree"));
         assert!(UNCLEAR.ends_with("say \u{201c}I agree\u{201d}."));
     }
@@ -529,7 +533,7 @@ mod tests {
     #[test]
     fn the_notice_names_what_matters() {
         let n = notice();
-        for must in ["Terms of Use", "Privacy Policy", TERMS_DATE, "no warranty", "liability", "recorded and sent to Projord", "I agree", "I don't agree"] {
+        for must in ["Terms of Use", "Privacy Policy", TERMS_DATE, "no warranty", "liability", "recorded and sent to Projord", "I agree", "close Panoram"] {
             assert!(n.contains(must), "notice is missing {must:?}");
         }
         assert_eq!(notice_fingerprint().len(), 64);
