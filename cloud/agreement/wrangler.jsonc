@@ -24,14 +24,15 @@
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
     "TERMS_PUBLISHED": "2026-12-19",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "883e6be199ad4073c2a1f1caafcbd40ed73a2ab19b75fd4b847133aafc6fa48e",
+    "NOTICES": "1effa10a36a6b6861ff558dbb76b0a2cc27664b2868b565714d2c8b28e55d7ea",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "4",
     // The day TRAINING_TERMS_VERSION is published; empty skips the check (version 4 isn't out yet).
     "TRAINING_TERMS_PUBLISHED": "",
-    // cargo test hears_the_training -- --nocapture prints them. Notice v2 (three answers), then v3
-    // (one "I agree"), then a member's answer to the changed terms (training_voice.rs RENEW); keep
-    // the old ones while older copies may still send them.
-    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e,2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4,e30153c73f6e4f8a12d1073e7e0dc6721dc9022440599725ff7c7ec388aad299"
+    // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
+    // then a member's answer to the changed terms (training_voice.rs RENEW). Once a release has
+    // shipped a notice, keep its fingerprint while older copies may still send it; v2 and v3 never
+    // shipped (their wording scripted "say no"), so they're off the list.
+    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252"
   }
 }

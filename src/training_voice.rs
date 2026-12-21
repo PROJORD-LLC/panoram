@@ -210,7 +210,7 @@ pub fn delete_last() -> String {
 }
 
 /// Raise when the question changes (with TRAINING_NOTICES in the agreement service).
-pub const NOTICE_VERSION: u32 = 3;
+pub const NOTICE_VERSION: u32 = 4;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL)];
 
@@ -220,7 +220,7 @@ const APP: &str = "{app}";
 /// The question, asked once (the first time another program is in front) or when the user asks
 /// to start. {name} and {app} are filled in for the bar and the voice; the record keeps them as
 /// they are here, so every copy sends the same notice.
-pub const QUESTION: &str = "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
+pub const QUESTION: &str = "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.";
 
 /// The question for the app in front ("your apps" when none is).
 pub fn question(app: Option<&str>) -> String {
@@ -247,7 +247,7 @@ fn fingerprint(text: &str) -> String {
 /// Asked once to a member when the Training Terms change (tester::TERMS_VERSION rose since they
 /// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
 /// stops training and deletes what they sent. The agreement service checks its fingerprint too.
-pub const RENEW: &str = "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u{201c}I agree\u{201d}. If not, just say no, and I'll stop and delete everything you've sent.";
+pub const RENEW: &str = "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
 pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
 pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
@@ -486,6 +486,11 @@ mod tests {
         let q = question(Some("Terraria"));
         assert!(q.contains("at Terraria and your other apps?") && q.contains("Training Terms"));
         assert!(question(None).contains("better at your apps?"));
+        // Only the legal "I agree" is quoted, and no other answer is scripted.
+        for line in [QUESTION, RENEW, RENEW_HINT] {
+            assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");
+            assert!(!line.contains("say no"), "{line}");
+        }
         println!("training notice fingerprint: {}", notice_fingerprint());
         println!("renewal notice fingerprint: {}", renew_fingerprint());
         println!("region: {:?}, open here: {}", region(), open_here());
