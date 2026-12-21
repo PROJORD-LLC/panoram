@@ -96,6 +96,8 @@ fn spawn(f: fn() -> Option<Value>) -> Option<Receiver<Value>> {
 
 /// Every graphics card wgpu can see (each listed once, with the ways it can be used).
 fn gpus() -> Option<Value> {
+    // Never at the same moment as the speech engine lists or opens a card (see neural::speech::CARDS).
+    let _cards = crate::neural::speech::CARDS.lock().unwrap_or_else(|e| e.into_inner());
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
     let mut cards: Vec<Map<String, Value>> = Vec::new();

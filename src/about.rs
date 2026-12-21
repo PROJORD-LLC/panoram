@@ -122,7 +122,6 @@ fn spoken_date(iso: &str) -> String {
 }
 
 /// The fact sheet the answer model gets for questions about Panoram itself.
-#[allow(dead_code)]
 pub fn facts() -> String {
     let cfg = Config::load();
     let mut out = String::from("Facts about Pano and this copy of Panoram, from its code, build and settings:\n");
