@@ -91,6 +91,16 @@ pub fn topics_for(text: &str, front_app: &str) -> Vec<&'static str> {
 
 /// The notes (and their live context) relevant to `text`, as prompt text; empty if none apply.
 pub fn notes_for(text: &str, front_app: &str) -> String {
+    notes_with(text, front_app, &|a| match a {
+        "open_windows" => Some(crate::desktop::open_windows()),
+        "chrome_profiles" => chrome_profiles(),
+        _ => None,
+    })
+}
+
+/// [`notes_for`], with the live context (`open_windows`, `chrome_profiles`) from `live` instead
+/// of this computer: the task set (taskset.rs) gives its own made-up windows.
+pub fn notes_with(text: &str, front_app: &str, live: &dyn Fn(&str) -> Option<String>) -> String {
     let norm = normalize(text);
     let front = normalize(front_app);
     let mut out = String::new();
@@ -106,14 +116,7 @@ pub fn notes_for(text: &str, front_app: &str) -> String {
                 continue;
             }
             attached.push(a);
-            let live = match a {
-                "open_windows" => crate::desktop::open_windows(),
-                "chrome_profiles" => match chrome_profiles() {
-                    Some(p) => p,
-                    None => continue,
-                },
-                _ => continue,
-            };
+            let Some(live) = live(a) else { continue };
             out.push_str(&format!("<{a}>\n{live}\n</{a}>\n"));
         }
     }

@@ -167,6 +167,16 @@ fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Quest
 }
 
 fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
+    answer_on_counted(s, q).map(|(a, sources, _)| (a, sources))
+}
+
+/// [`answer`] in one piece on the given service, plus how many web searches it ran and how many
+/// pages it cited (for the task set's cost and grading, taskset.rs).
+pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u64, usize)> {
+    answer_on_counted(s, q).map(|(a, sources, n)| (a, n, sources.len()))
+}
+
+fn answer_on_counted(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>, u64)> {
     let model = answer_model(s);
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
@@ -195,7 +205,17 @@ fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
         a.push(' ');
         a.push_str(NO_WEB);
     }
-    Ok((a, sources))
+    Ok((a, sources, searches(s.provider, &v)))
+}
+
+/// The web searches one reply ran, each billed by the service.
+fn searches(provider: Provider, v: &Value) -> u64 {
+    match provider {
+        Provider::Anthropic => v["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or(0),
+        Provider::OpenAI => v["output"].as_array().map_or(0, |o| o.iter().filter(|i| i["type"] == "web_search_call").count() as u64),
+        Provider::Gemini => v["candidates"][0]["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len() as u64),
+        Provider::OpenRouter | Provider::Local | Provider::Projord => 0,
+    }
 }
 
 /// The fast model: Auto's quick-command model, or the service's fast one when the user picked an
