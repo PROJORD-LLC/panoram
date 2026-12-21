@@ -121,7 +121,7 @@ pub fn status() -> String {
     let mut lines = Vec::new();
     let live = tester::live();
     lines.push(if !tester::terms_current() {
-        "\u{2022} The Training Terms changed: nothing records until they're accepted.".to_string()
+        "\u{2022} The Training Terms changed: nothing records until you agree to them. Ask me to start training to hear what changed.".to_string()
     } else if tester::paused() {
         "\u{2022} Recording is paused. Say \u{201c}resume recording\u{201d} to go on.".to_string()
     } else {
@@ -234,9 +234,34 @@ pub fn notice() -> String {
     QUESTION.to_string()
 }
 
+#[cfg(test)]
 pub fn notice_fingerprint() -> String {
+    fingerprint(&notice())
+}
+
+fn fingerprint(text: &str) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(notice().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Asked once to a member when the Training Terms change (tester::TERMS_VERSION rose since they
+/// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
+/// stops training and deletes what they sent. The agreement service checks its fingerprint too.
+pub const RENEW: &str = "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u{201c}I agree\u{201d}. If not, just say no, and I'll stop and delete everything you've sent.";
+pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If not, just say no, and I'll stop and delete what you've sent.";
+
+pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
+
+/// A no that only means "not yet" ("not now", "maybe later"): to the new terms, it doesn't
+/// delete anything.
+pub fn is_later(heard: &str) -> bool {
+    let w = answer_words(heard);
+    ["not now", "not right now", "maybe later", "later"].iter().any(|p| w.starts_with(p))
+}
+
+#[cfg(test)]
+pub fn renew_fingerprint() -> String {
+    fingerprint(RENEW)
 }
 
 pub const AGREED: &str = "Thanks, {name}. If you ever want to stop, just let me know.";
@@ -357,14 +382,15 @@ impl Hidden for std::process::Command {
     }
 }
 
-/// The record of the answer, for Projord to check.
-pub fn record(install_id: &str, said: &str, audio: &[f32]) -> crate::agreement::Record {
+/// The record of the answer, for Projord to check: to joining, or (`renewing`) a member's
+/// answer to the changed terms.
+pub fn record(install_id: &str, said: &str, audio: &[f32], renewing: bool) -> crate::agreement::Record {
     let mut rec = crate::agreement::Record::new(install_id, said.trim(), audio);
     rec.kind = crate::agreement::TRAINING.to_string();
     rec.terms_version = tester::TERMS_VERSION;
     rec.notice_version = NOTICE_VERSION;
-    rec.notice_text = notice();
-    rec.notice_sha256 = notice_fingerprint();
+    rec.notice_text = if renewing { RENEW.to_string() } else { notice() };
+    rec.notice_sha256 = fingerprint(&rec.notice_text);
     rec
 }
 
@@ -383,7 +409,7 @@ mod tests {
         let pcm: Vec<f32> = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
         let id = uuid::Uuid::new_v4().to_string();
         let said = "I agree.";
-        let rec = record(&id, said, &pcm);
+        let rec = record(&id, said, &pcm, false);
         let out = crate::agreement::submit(&rec);
         println!("install {id}: {out:?}");
         let crate::agreement::Outcome::Confirmed(receipt) = out else { panic!("not confirmed") };
@@ -420,6 +446,16 @@ mod tests {
     }
 
     #[test]
+    fn not_now_is_only_later() {
+        assert!(is_later("Not now."));
+        assert!(is_later("Maybe later"));
+        assert!(!is_later("No."));
+        assert!(!is_later("I don't agree"));
+        assert_eq!(answer("Not now"), Answer::No);
+        assert_ne!(renew_fingerprint(), notice_fingerprint());
+    }
+
+    #[test]
     fn hears_the_training_asks() {
         assert_eq!(ask("How's the Training Program?"), Some(Ask::Status));
         assert_eq!(ask("Training."), Some(Ask::Status));
@@ -449,6 +485,7 @@ mod tests {
         assert!(q.contains("at Terraria and your other apps?") && q.contains("Training Terms"));
         assert!(question(None).contains("better at your apps?"));
         println!("training notice fingerprint: {}", notice_fingerprint());
+        println!("renewal notice fingerprint: {}", renew_fingerprint());
         println!("region: {:?}, open here: {}", region(), open_here());
     }
 }

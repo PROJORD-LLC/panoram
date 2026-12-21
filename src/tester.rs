@@ -29,7 +29,7 @@ mod thin;
 
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 /// Bump when the tester terms change: testers who joined earlier are asked again.
-pub const TERMS_VERSION: u32 = 3;
+pub const TERMS_VERSION: u32 = 4;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/training-terms";
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
@@ -134,12 +134,28 @@ pub fn terms_current() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.terms >= TERMS_VERSION))
 }
 
-pub fn accept_terms() {
+/// A member agrees to the current Training Terms (they changed since joining). The service is
+/// told first: until it knows, the member's recordings aren't trained on, and from version 4 they
+/// are deleted if the member doesn't agree in time (cloud/tester). `agreement` is Projord's
+/// receipt when the member agreed by voice.
+pub fn renew(agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
+    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    if token.is_empty() {
+        bail!("you're not in the Training Program");
+    }
+    let res = agent(30)
+        .post(format!("{SERVICE}/v1/terms"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement }))
+        .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
+    answer(res).map_err(|(_, m)| anyhow!(m))?;
     with(true, |s| {
         if let Some(s) = s.as_mut() {
             s.terms = TERMS_VERSION;
         }
     });
+    UPLOAD_NOW.store(true, Ordering::Relaxed);
+    Ok(())
 }
 
 fn state_path() -> PathBuf {
@@ -601,7 +617,8 @@ fn upload_loop() {
             set_upload(None);
             continue;
         };
-        if refused.is_some() {
+        // Nothing goes up under terms the member hasn't agreed to; it waits here until they do.
+        if refused.is_some() || !terms_current() {
             continue;
         }
         let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
