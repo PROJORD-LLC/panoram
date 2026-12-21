@@ -464,8 +464,10 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         // Each line's letters centred in its row.
         let lift = (sf.ascent() + sf.descent()) / 2.0;
         let baseline = row_top + line_h / 2.0 + lift;
+        // A big code on its own line sits in the middle of the message.
+        let centre = if scale != 1.0 { ((w as f32 - 2.0) - row_w(row, scale)).max(0.0) / 2.0 } else { 0.0 };
         for (text, x0, idx, dim) in row {
-            let mut x = 1.0 + x0;
+            let mut x = 1.0 + x0 + centre;
             let shade = if *dim { 0.45 } else { 1.0 };
             let mut put = |px_: i32, py_: i32, cov: f32, shade: f32| {
                 if px_ >= 0 && py_ >= 0 && (px_ as usize) < w && (py_ as usize) < h {

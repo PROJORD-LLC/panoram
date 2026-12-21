@@ -614,7 +614,7 @@ const BUTTON_H: f32 = 46.0;
 
 /// Said in the bar when the free model on this computer can't start.
 const FREE_MODEL_FAILED: &str =
-    "The free AI on this computer couldn't start. It may need more free memory, so try closing a few programs, then turn me on again from the icon by the clock.";
+    "The free AI couldn't start. Close a few programs to free up memory, then turn me on again.";
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
