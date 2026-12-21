@@ -290,8 +290,10 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     };
     // One line at a time, each up while Pano says it (or for its reading time if nothing is
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
-    // answer only counts once the whole notice has been given.
+    // answer only counts once the whole notice has been given. Talking over Pano doesn't stop it
+    // here: the notice is read whole, the question included.
     let show_notice = |steps: Vec<String>| {
+        let _hold = crate::interrupt::hold();
         // In another language: the terms are agreed to in English (plan part I, until the legal
         // side has agreed each language's own "I agree"), and Pano says so in that language.
         if !crate::lang::is_english() {
@@ -308,6 +310,14 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             ui.notice(step.clone(), Tone::Normal, links);
             if step == agreement::question() {
                 say(&step);
+                // Held until the question has been said too (what's said over it never counts).
+                let started = Instant::now();
+                while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_millis(1500) && !echo.speaking() {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                while running.load(Ordering::Relaxed) && echo.speaking() && started.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 break;
             }
             say(&step);
