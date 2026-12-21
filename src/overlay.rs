@@ -1147,11 +1147,11 @@ impl Bar {
         if self.intro_until.is_some() {
             self.zoom.step(if holding { INTRO_ZOOM } else { 1.0 }, dt, k, z);
             // The dark circle grows with the way travelled: the size and the place share one
-            // spring, so it's full just as the bar first reaches its spot. Eased at both ends, and
-            // it never shrinks back on the spring's small bounce.
+            // spring, so it's full just as the bar first reaches its spot, eased as the spring is
+            // (a gentle start, slowing in). It never shrinks back on the spring's small bounce.
             if !holding && self.hole < 1.0 {
                 let way = ((INTRO_ZOOM - self.zoom.p) / (INTRO_ZOOM - 1.0)).clamp(0.0, 1.0);
-                self.hole = self.hole.max(smoothstep(0.0, 1.0, way));
+                self.hole = self.hole.max(way);
             }
             if !holding && (self.zoom.p - 1.0).abs() < 0.005 && self.zoom.v.abs() < 0.05 && self.x.resting(tx, dpi) && self.y.resting(ty, dpi) {
                 self.zoom = Spring::at(1.0);
@@ -1383,8 +1383,11 @@ impl Bar {
         let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
         let col = self.colors[1];
         let fade = self.fade.clamp(0.0, 1.0);
-        // The very first start: the dark circle behind the orb, still growing in (None: full).
-        let hole = (self.hole < 1.0).then_some(rad * self.hole);
+        // The very first start: the dark circle behind the orb, still growing in (None: full). It
+        // grows out from the orb's edge, a thin ring first, thickening to the bar's edge; behind
+        // the orb it darkens in step, so the orb alone shows while held.
+        let orb_edge = crate::orb::ORB_R * dpi;
+        let hole = (self.hole < 1.0).then_some((orb_edge + (rad - orb_edge) * self.hole, self.hole));
 
         // The orb and its states (orb.rs), worked out once for this frame.
         let confirm = self.content.as_ref().is_some_and(|c| c.tone == Tone::Confirm);
@@ -1457,7 +1460,12 @@ impl Bar {
                 if cover > 0.0 {
                     // Frosted: what's behind, blurred and darkened; plain dark without a picture.
                     let fill = match hole {
-                        Some(r) => cover.min(0.5 - (lx.hypot(ly) - r) * sc),
+                        Some((r, k)) if k > 0.0 => {
+                            let d = lx.hypot(ly);
+                            let behind = k + (1.0 - k) * smoothstep(orb_edge - 2.0 * dpi, orb_edge, d);
+                            cover.min(0.5 - (d - r) * sc) * behind
+                        }
+                        Some(_) => 0.0,
                         None => cover,
                     };
                     match &self.backdrop {
@@ -2448,11 +2456,15 @@ mod tests {
             last = bar.hole;
             let travelled = (start_y - bar.y.p) / (start_y - goal_y);
             if arrived_at.is_none() && travelled >= 1.0 {
+                println!("arrived on frame {n}");
                 arrived_at = Some(bar.hole);
             }
-            if n % 2 == 0 {
-                save(&bar, &format!("intro-{n:03}"));
+            // Frames counted from leaving the middle.
+            if bar.intro_until.is_some_and(|until| bar.t < until) {
+                assert_eq!(bar.hole, 0.0, "only the orb while held");
+                continue;
             }
+            save(&bar, &format!("intro-{n:03}"));
             n += 1;
         }
         assert_eq!(arrived_at, Some(1.0), "full just as it reaches its spot");
