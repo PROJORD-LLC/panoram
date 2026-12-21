@@ -590,6 +590,10 @@ const PAGE_MARGIN: f32 = 18.0;
 const FIELD_W: f32 = 270.0;
 const BUTTON_H: f32 = 46.0;
 
+/// Said in the bar when the free model on this computer can't start.
+const FREE_MODEL_FAILED: &str =
+    "The free AI on this computer couldn't start. It may need more free memory, so try closing a few programs, then turn me on again from the icon by the clock.";
+
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // A later start or a panoram:// link can now wake the window.
@@ -1103,8 +1107,22 @@ impl App {
                         }
                         s.agent_model = m;
                     }
+                    // Panoram's own free model, not started yet or still loading: start it, and
+                    // turn on when it answers (the update loop watches for that). Said in the bar,
+                    // so Pano isn't silent while it waits.
+                    None if self.cfg.free_model => {
+                        self.ui.status("Starting the free AI on this computer");
+                        let ui = self.ui.clone();
+                        free_model::start_for_pano(move |e| {
+                            ui.error(FREE_MODEL_FAILED);
+                            ui.log(format!("Couldn't start the free model: {e}"));
+                            ui.status("Off");
+                        });
+                        return;
+                    }
                     None => {
                         self.error = Some(format!("No model is loaded at {}. Load one in your model server, then try again.", s.base_url));
+                        self.ui.error(format!("No model is loaded at {}. Load one in your model server, then turn me on again.", s.base_url));
                         return;
                     }
                 }
@@ -1506,6 +1524,7 @@ impl eframe::App for App {
                 tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 tray::Action::TurnOff => {
                     self.turn_off();
+                    chime::play(chime::Sound::Quit);
                     self.ui.status("Off (from the tray icon)");
                 }
                 tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
@@ -1519,6 +1538,7 @@ impl eframe::App for App {
             match woke {
                 sleep::Woke::Name { bar, first } => self.start_full(Some(bar), None, first),
                 sleep::Woke::Escape => {
+                    chime::play(chime::Sound::Quit);
                     self.ui.log("Escape pressed: turned off.");
                     self.ui.status("Off (Escape pressed)");
                 }
@@ -1537,6 +1557,10 @@ impl eframe::App for App {
             } else if !window_wanted() {
                 self.turn_on();
             }
+        }
+        // The free model finished starting for a Pano that was waiting on it.
+        if free_model::take_ready_for_pano() && self.engine.is_none() {
+            self.turn_on();
         }
         // Without the window, starting Panoram again (or a panoram:// link) turns it on.
         if !window_wanted() && link::take_show() {

@@ -337,6 +337,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         if pending.is_some() {
             // Already agreed; waiting for Projord. Only turning off is still heard.
             if !heard.doubtful && router::is_turn_off(&heard.text) {
+                // Turning off by voice ends on the same chime as quitting.
+                crate::chime::play(crate::chime::Sound::Quit);
                 running.store(false, Ordering::Relaxed);
                 ui.status("Off");
                 break;
@@ -356,6 +358,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             ui.status("Off");
             break;
@@ -462,6 +466,8 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return;
         }
@@ -987,6 +993,8 @@ fn connect_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return false;
         }
@@ -1178,6 +1186,8 @@ fn agree_again_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return Agreed::Off;
         }
@@ -1315,6 +1325,8 @@ fn sign_in_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return SignedIn::Off;
         }
@@ -1562,6 +1574,8 @@ fn controller(
         // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before
         // the router, so it works even while a task is running and never waits on the network.
         if router::is_turn_off(&raw) {
+            // Turning off by voice ends on the same chime as quitting.
+            crate::chime::play(crate::chime::Sound::Quit);
             ui.user(raw.clone());
             echo.hush();
             if let Some(t) = &current {

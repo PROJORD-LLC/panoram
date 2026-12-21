@@ -164,6 +164,7 @@ pub fn facts() -> String {
         std::env::consts::ARCH
     ));
     line(format!("Built in Rust, with {}.", env!("PANORAM_LIBS")));
+    line("Sounds: the intro chime that plays the first time Panoram starts is a nod to \"Daisy Bell\" (Harry Dacre, 1892), the first song sung by a computer, at Bell Labs in 1961. Pano can sing its chorus in an old computer voice when asked for a song.".into());
     let speech = SPEECH.lock().ok().and_then(|s| s.clone());
     line(match speech {
         Some(place) => format!("Speech recognition: {}, on this computer, on {place}.", speech_model()),
