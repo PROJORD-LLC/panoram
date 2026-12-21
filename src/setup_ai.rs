@@ -10,8 +10,8 @@
 //! setup goes on ([`OFF_TOPIC`]). Every line Pano says is written here or in connect.rs, never by
 //! the model.
 //!
-//! The setup model is the sorter grown to all of setup (setup_model.rs): in-process, offline,
-//! well under a millisecond. Until a version is approved, [`understand`] gives None and setup uses
+//! The setup model is the sorter's kind of model, for all of setup (setup_model.rs): in-process,
+//! offline, well under a millisecond. Until a version is approved, [`understand`] gives None and setup uses
 //! its set phrases and the sorter (understand.rs), as before.
 //!
 //! Until an AI is connected, Pano does nothing but setup ([`may_act`]).
@@ -246,8 +246,9 @@ pub(crate) fn allowed(step: &Step) -> Vec<&'static str> {
 /// request, a control: enough to override a name the set phrases found).
 const SURE: f32 = 0.6;
 /// How sure it must be to act without asking first ([`Meant::acts`]): higher, since a wrong action
-/// costs more than a question. Chosen on the dev set (training/setup, 1,591 lines): at 0.85 it took
-/// 2 wrong actions without asking and asked first 210 times; at 0.6, 14 and 77.
+/// costs more than a question. Chosen on the first dev set (1,591 lines): at 0.85 it took 2 wrong
+/// actions without asking and asked first 210 times; at 0.6, 14 and 77. On the open model's dev set
+/// (training/setup, 3,058 lines), at 0.85: 2, and asked first 277 times.
 const SURE_TO_ACT: f32 = 0.85;
 
 /// What was meant by `heard` at `step`, or None when no setup model is approved (or the line
