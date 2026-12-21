@@ -22,6 +22,37 @@ pub fn gemini_endpoint(s: &RunSettings, model: &str) -> Result<(String, Vec<(Str
     Ok((gemini_url(model), vec![("x-goog-api-key".into(), s.api_key.clone()), ("content-type".into(), "application/json".into())]))
 }
 
+/// Where a Claude request goes, and its headers: Anthropic with the person's key, or Projord's
+/// relay with their Projord sign-in.
+pub fn anthropic_endpoint(s: &RunSettings, beta: Option<&str>) -> Result<(String, Vec<(String, String)>)> {
+    if s.projord {
+        let (url, mut h) = crate::projord::relay(Provider::Anthropic, &s.agent_model)?;
+        h.push(("anthropic-version".into(), ANTHROPIC_VERSION.into()));
+        if let Some(b) = beta {
+            h.push(("anthropic-beta".into(), b.into()));
+        }
+        return Ok((url, h));
+    }
+    Ok((ANTHROPIC_URL.to_string(), anthropic_headers(&s.api_key, beta).into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
+}
+
+/// Where an OpenAI request goes, and its headers: OpenAI with the person's key, or Projord's
+/// relay with their Projord sign-in.
+pub fn openai_endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>)> {
+    if s.projord {
+        return crate::projord::relay(Provider::OpenAI, &s.agent_model);
+    }
+    Ok((
+        OPENAI_URL.to_string(),
+        vec![("authorization".into(), format!("Bearer {}", s.api_key)), ("content-type".into(), "application/json".into())],
+    ))
+}
+
+/// Header pairs as the borrowed slices [`post_json`] takes.
+pub fn refs(h: &[(String, String)]) -> Vec<(&str, &str)> {
+    h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
 /// POSTs a Gemini request (see [`gemini_endpoint`]). Through Projord, a sign-in the relay refuses
 /// (it ran out early, or the session changed) is refreshed and the request sent once more.
 pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> {
@@ -115,6 +146,10 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
         };
         let status = resp.status().as_u16();
         let relay = crate::projord::is_relay(url);
+        if relay && status == 401 {
+            // The sign-in was refused: the next request refreshes it.
+            crate::account::drop_access_token();
+        }
         if relay {
             let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
             crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
@@ -137,7 +172,9 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             }
         }
         let retryable = status == 429 || status == 529 || status >= 500;
-        if retryable && attempt < 3 {
+        // Through Projord's relay, one retry: after that, Projord's AI moves the request to
+        // another company's model (projord.rs `failover`) rather than wait.
+        if retryable && attempt < if relay { 1 } else { 3 } {
             std::thread::sleep(delay);
             delay *= 2;
             continue;
@@ -217,6 +254,10 @@ pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<Stri
             Err(e) => crate::logs::append("projord", &format!("the local model failed ({e:#}); stepping up")),
         }
     }
+    if s.projord {
+        let chain = crate::projord::chain(crate::projord::Level::Simple);
+        return crate::projord::failover(&chain, |c| complete_text(c, &c.router_model, system, user)).map(|(_, t)| t);
+    }
     complete_text(s, &s.router_model, system, user)
 }
 
@@ -260,7 +301,8 @@ pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &st
             if !think {
                 body["thinking"] = json!({ "type": "disabled" });
             }
-            let v = post_lean(&LEAN_REFUSED[0], "thinking", ANTHROPIC_URL, &anthropic_headers(&s.api_key, None), body)?;
+            let (url, h) = anthropic_endpoint(s, None)?;
+            let v = post_lean(&LEAN_REFUSED[0], "thinking", &url, &refs(&h), body)?;
             Ok((anthropic_text(&v), v["usage"].clone()))
         }
         Provider::OpenAI => {
@@ -268,14 +310,8 @@ pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &st
             if !think {
                 body["reasoning"] = json!({ "effort": "none" });
             }
-            let auth = format!("Bearer {}", s.api_key);
-            let v = post_lean(
-                &LEAN_REFUSED[1],
-                "reasoning",
-                OPENAI_URL,
-                &[("authorization", auth.as_str()), ("content-type", "application/json")],
-                body,
-            )?;
+            let (url, h) = openai_endpoint(s)?;
+            let v = post_lean(&LEAN_REFUSED[1], "reasoning", &url, &refs(&h), body)?;
             Ok((openai_text(&v), v["usage"].clone()))
         }
         Provider::Gemini => {

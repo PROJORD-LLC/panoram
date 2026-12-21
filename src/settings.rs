@@ -193,6 +193,8 @@ pub fn advanced() -> String {
     if v.provider == Some(Provider::Local) {
         lines.push(format!("\u{2022} Model server: {}", v.local_url));
         lines.push(format!("\u{2022} Model: {}", if v.agent_model.is_empty() { "the one it has loaded" } else { &v.agent_model }));
+    } else if v.projord {
+        lines.push("\u{2022} Models: Projord picks one for each request, by how hard it is".to_string());
     } else if v.provider.is_some() {
         match &v.fast_model {
             Some(fast) => {

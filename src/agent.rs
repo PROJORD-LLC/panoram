@@ -222,6 +222,32 @@ fn with_model(s: &RunSettings, model: &str) -> RunSettings {
     RunSettings { agent_model: model.to_string(), ..s.clone() }
 }
 
+/// Projord's AI: starts a session on the first model of `chain` from `from` that answers, moving
+/// on when a company is down, slow, rate-limited or erroring (projord.rs `failover`). Returns
+/// where in the chain it started, so a later failure moves on from there.
+fn start_projord(
+    ctx: &AgentCtx,
+    chain: &[RunSettings],
+    from: usize,
+    system: String,
+    text: &str,
+    png_b64: &str,
+) -> Result<(usize, RunSettings, Box<dyn brain::Session>, brain::Turn)> {
+    let rest = chain.get(from..).unwrap_or_default();
+    let (i, (session, turn)) = crate::projord::failover(rest, |s| {
+        if cancelled(ctx) {
+            anyhow::bail!("stopped");
+        }
+        let mut session = brain::new_session(s, system.clone());
+        let turn = session.start(text, png_b64)?;
+        Ok((session, turn))
+    })?;
+    if i > 0 {
+        ctx.ui.trace(format!("Projord's AI: {} answered", rest[i].agent_model));
+    }
+    Ok((from + i, rest[i].clone(), session, turn))
+}
+
 /// Starts a session on `settings`. With Auto, if that model refuses (for example a key without
 /// access to it), tries the other one before giving up. Returns the settings actually used.
 fn start_session(
@@ -380,10 +406,24 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let mut window = String::new();
     note_window(ui, &mut window);
     let mut asked = std::time::Instant::now();
-    let (mut settings, mut session, mut turn) =
-        start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+    // Projord's AI: the level's models in order, then the levels above (projord.rs `chain`); the
+    // task keeps to the one that answers, so its prompt cache holds.
+    let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
+    let mut chain = if ctx.settings.projord { crate::projord::chain(level) } else { Vec::new() };
+    let mut at = 0usize;
+    let (mut settings, mut session, mut turn) = if ctx.settings.projord {
+        let (i, s, session, turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+        at = i;
+        (s, session, turn)
+    } else {
+        start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?
+    };
     // Whether this task can still move up to the strong model.
-    let mut can_step_up = ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model;
+    let mut can_step_up = if ctx.settings.projord {
+        level == crate::projord::Level::Everyday && crate::projord::route(crate::projord::Level::Hard).model != settings.agent_model
+    } else {
+        ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model
+    };
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();
@@ -451,7 +491,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // The fast model is stuck: the strong one picks up from the screen as it is now.
             can_step_up = false;
             since_start = 0;
-            settings = with_model(&settings, &ctx.settings.agent_model);
+            if !ctx.settings.projord {
+                settings = with_model(&settings, &ctx.settings.agent_model);
+            }
             ui.log(format!("Handing this to {}, the stronger model.", settings.agent_model));
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             shot = screen::capture()?;
@@ -464,9 +506,16 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 if steps == 1 { "" } else { "s" },
             );
             asked = std::time::Instant::now();
-            // If the key can't use the strong model, the fast one carries on.
-            (settings, session, turn) =
-                start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            if ctx.settings.projord {
+                // The hard level's models, best first.
+                chain = crate::projord::chain(crate::projord::Level::Hard);
+                let (i, s, new_session, new_turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                (at, settings, session, turn) = (i, s, new_session, new_turn);
+            } else {
+                // If the key can't use the strong model, the fast one carries on.
+                (settings, session, turn) =
+                    start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+            }
             view.saw_full(&shot);
         } else if plan.ongoing && since_start >= ROLL_AFTER {
             // Fresh session: the goal and the screen as it is now, nothing older.
@@ -489,7 +538,30 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             turn = session.start(&resume, &shot.png_b64)?;
             view.saw_full(&shot);
         } else {
-            turn = session.reply(&turn.calls, &outs)?;
+            turn = match session.reply(&turn.calls, &outs) {
+                Ok(t) => t,
+                // Projord's AI: the model's company stopped answering partway. The next model
+                // picks up from the screen as it is now, without a word to the user.
+                Err(e) if ctx.settings.projord && !cancelled(ctx) && crate::projord::fails_over(&e) && at + 1 < chain.len() => {
+                    ui.trace(format!("{} stopped answering ({e:#}); the next model carries on", settings.agent_model));
+                    since_start = 0;
+                    ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+                    shot = screen::capture()?;
+                    hands.note_focus();
+                    let resume = format!(
+                        "{text}\n\nAnother model started this task and stopped answering after {steps} step{}. \
+                         The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
+                        if steps == 1 { "" } else { "s" },
+                    );
+                    asked = std::time::Instant::now();
+                    let (i, s, new_session, new_turn) =
+                        start_projord(ctx, &chain, at + 1, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                    view.saw_full(&shot);
+                    (at, settings, session) = (i, s, new_session);
+                    new_turn
+                }
+                Err(e) => return Err(e),
+            };
         }
     }
 }

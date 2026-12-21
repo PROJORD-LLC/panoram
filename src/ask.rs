@@ -24,8 +24,17 @@ pub struct Question {
 /// Added to a local model's answer when the question needed the web.
 const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
 
-/// The answer to show and say, or an error to show.
+/// The answer to show and say, or an error to show. On Projord's AI, an everyday request: the
+/// first of its models that answers (projord.rs `failover`).
 pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
+    if s.projord {
+        let chain = crate::projord::chain(crate::projord::Level::Everyday);
+        return crate::projord::failover(&chain, |c| answer_on(c, q)).map(|(_, a)| a);
+    }
+    answer_on(s, q)
+}
+
+fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
     let model = answer_model(s);
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
@@ -105,7 +114,6 @@ struct Request {
 }
 
 fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Result<Request> {
-    let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     Ok(match s.provider {
         Provider::Anthropic => {
             let mut body = json!({
@@ -118,11 +126,8 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "type": "web_search_20260318", "name": "web_search", "max_uses": 3 }]);
             }
-            Request {
-                url: llm::ANTHROPIC_URL.into(),
-                headers: h(&llm::anthropic_headers(&s.api_key, None)),
-                body,
-            }
+            let (url, headers) = llm::anthropic_endpoint(s, None)?;
+            Request { url, headers, body }
         }
         Provider::OpenAI => {
             let mut body = json!({
@@ -134,12 +139,8 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "type": "web_search" }]);
             }
-            let auth = format!("Bearer {}", s.api_key);
-            Request {
-                url: llm::OPENAI_URL.into(),
-                headers: h(&[("authorization", &auth), ("content-type", "application/json")]),
-                body,
-            }
+            let (url, headers) = llm::openai_endpoint(s)?;
+            Request { url, headers, body }
         }
         Provider::Gemini => {
             let mut body = json!({
