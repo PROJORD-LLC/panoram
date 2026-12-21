@@ -55,16 +55,24 @@ const env = {
 const sha = (t) => createHash("sha256").update(t, "utf8").digest("hex");
 // training_voice.rs QUESTION, as every copy sends it.
 const V3 =
-  "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u201cI agree\u201d. Otherwise, just say no.";
-assert.equal(sha(V3), "2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4");
+  "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u201cI agree\u201d. If you'd rather not, just tell me.";
+assert.equal(sha(V3), "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f");
+// training_voice.rs RENEW, a member's answer to the changed terms.
+const RENEW =
+  "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u201cI agree\u201d. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
+assert.equal(sha(RENEW), "e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252");
+// Only the legal "I agree" is quoted in the notices on the list (WRITING.md: don't script what people say).
+for (const n of [V3, RENEW]) assert.equal(n.split("\u201c").length - 1, n.split("\u201cI agree\u201d").length - 1, n);
+assert.ok(!env.TRAINING_NOTICES.includes(sha(V3.replace("If you'd rather not, just tell me.", "Otherwise, just say no."))), "the old wording is off the list");
 const rec = (notice_text, notice_version, transcript) => ({
   kind: "training", record_id: "00000000-0000-4000-8000-000000000001", install_id: "00000000-0000-4000-8000-000000000002",
   app_version: "0.0.0", os: "windows", arch: "x86_64", language: "en", terms_version: 3, notice_version, said_at_ms: 1,
   notice_text, notice_sha256: sha(notice_text), audio_wav: "AAAA", audio_sha256: "0".repeat(64), transcript,
 });
-assert.equal(await problem(rec(V3, 3, "I agree."), env), null);
-assert.equal(await problem(rec(V3, 3, "Yes, I agree."), env), null);
-assert.equal(await problem(rec(V3, 3, "No."), env), "the transcript isn't a clear agreement");
+assert.equal(await problem(rec(V3, 4, "I agree."), env), null);
+assert.equal(await problem(rec(RENEW, 4, "I agree."), env), null);
+assert.equal(await problem(rec(V3, 4, "Yes, I agree."), env), null);
+assert.equal(await problem(rec(V3, 4, "No."), env), "the transcript isn't a clear agreement");
 assert.equal(await problem(rec(V3 + " ", 3, "I agree."), env), "not a notice Panoram shows");
 assert.equal(await problem(rec("Some other notice.", 3, "I agree."), env), "not a notice Panoram shows");
 // An older copy's notice (any allowed one) with its three answers still passes.
