@@ -279,6 +279,11 @@ function Start-All {
   if (-not $ServersOnly) {
     if (Get-Recorded 'panoram') { Say '  the test copy of Panoram is already running' }
     else {
+      # Only one Panoram runs at a time: the normal copy closes so the test copy can open.
+      Get-Process Panoram -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -notlike "$Root\*" } | ForEach-Object {
+        Stop-Process -Id $_.Id -Force
+        Say "  closed the normal Panoram ($($_.Path)): only one copy runs at a time"
+      }
       $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru `
         -RedirectStandardOutput (Join-Path $Logs 'panoram.out.log') -RedirectStandardError (Join-Path $Logs 'panoram.err.log')
       Save-Running 'panoram' $p
