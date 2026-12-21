@@ -22,7 +22,7 @@ fn expected(phrase: &str) -> Option<(&'static str, &'static str)> {
         "could-you-start-calling-me-sam" => ("any time", "Set(Sam, First)"),
         "whats-my-name" => ("any time", "What"),
         "this-computer" => ("AI setup", "local"),
-        "my-own-key" => ("AI setup", "own_key"),
+        "my-own-key" => ("AI setup", "own_ai"),
         "openai" => ("AI setup", "openai"),
         "actually-i-want-a-different-one" => ("AI setup", "other"),
         // At the key step, "done" means the key is copied.

@@ -662,7 +662,10 @@ fn connect_by_voice(
     use crate::config::Provider;
     use crate::connect::{self, Connection};
     enum Wait {
+        /// Step 1: the Projord account, or their own AI.
         Choice,
+        /// Step 2: which of their own (a service's key, or this computer).
+        Own,
         Key(Provider),
         LocalProgram,
     }
@@ -706,6 +709,11 @@ fn connect_by_voice(
             ask(&connect::key_page_line(p), Tone::Normal);
             wait = Wait::Key(p);
         }
+        // "Add a key": straight to step 2.
+        Some(None) => {
+            ask(connect::OWN, Tone::Normal);
+            wait = Wait::Own;
+        }
         _ => ask(connect::ASK, Tone::Normal),
     }
     while running.load(Ordering::Relaxed) {
@@ -723,13 +731,17 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
-        // Signing in to Projord, and "the first one" etc. in the order listed, before the small
-        // model on this computer, which doesn't know signing in yet.
-        let first = matches!(wait, Wait::Choice)
-            .then(|| connect::ordinal(&heard.text))
-            .flatten()
-            .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
-        if first == Some("sign_in") {
+        // "The first one" etc. in the order this step lists them, and signing in to Projord,
+        // before the set phrases and the small model on this computer.
+        let first = match wait {
+            Wait::Choice => connect::ordinal(&heard.text, false),
+            Wait::Own => connect::ordinal(&heard.text, true),
+            _ => None,
+        }
+        .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
+        // What was meant: the set phrases, with the small model on this computer behind them.
+        let meant = first.or_else(|| connect::meant(&heard.text));
+        if meant == Some("sign_in") {
             if crate::account::is_signed_in() {
                 finish(Connection::Projord);
                 return true;
@@ -751,8 +763,6 @@ fn connect_by_voice(
                 }
             }
         }
-        // What was meant: the set phrases, with the small model on this computer behind them.
-        let meant = first.or_else(|| connect::meant(&heard.text));
         if from_settings.is_some() && meant == Some("cancel") {
             ui.message(connect::CANCELLED);
             say(connect::CANCELLED);
@@ -762,6 +772,7 @@ fn connect_by_voice(
         let next = |wait: &Wait| -> String {
             match wait {
                 Wait::Choice => connect::NEXT_CHOICE.to_string(),
+                Wait::Own => connect::OWN.to_string(),
                 Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
                 Wait::LocalProgram => "When a model is loaded, say \u{201c}done\u{201d}.".to_string(),
             }
@@ -790,9 +801,10 @@ fn connect_by_voice(
                 ask(&connect::key_page_line(p), Tone::Normal);
                 wait = Wait::Key(p);
             }
-            Some("own_key") => {
-                ask(connect::WHICH_SERVICE, Tone::Normal);
-                wait = Wait::Choice;
+            // Step 2: their own AI's choices.
+            Some("own_ai") => {
+                ask(connect::OWN, Tone::Normal);
+                wait = Wait::Own;
             }
             Some("other") => {
                 ask(connect::OTHER, Tone::Normal);
@@ -823,6 +835,7 @@ fn connect_by_voice(
                     None => ask("I still don't see it. Once a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.", Tone::Warning),
                 },
                 Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
+                Wait::Own => ask(connect::UNCLEAR_OWN, Tone::Warning),
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
@@ -835,6 +848,83 @@ fn connect_by_voice(
         }
     }
     false
+}
+
+enum Agreed {
+    Yes,
+    /// Said no (the line about what's left was said).
+    No,
+    /// Panoram was turned off (by voice or Esc).
+    Off,
+}
+
+/// Agreeing again, by voice, to Projord's updated Terms or Privacy Policy (account.rs, "Agreeing
+/// again"), the way the terms step works: the pages are links in the bar, only a clear "I agree"
+/// counts, and a clear "no" leaves Projord's AI unused. Esc and "turn off" stop it as everywhere.
+fn agree_again_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+    mut a: crate::account::Agreement,
+    signing_in: Option<&crate::account::DeviceSignIn>,
+) -> Agreed {
+    use crate::connect;
+    let ask = |a: &crate::account::Agreement, line: &str, tone: Tone| {
+        ui.notice(line.to_string(), tone, connect::agreement_links(a));
+        say(line);
+    };
+    ui.log("Projord asks to agree to its updated pages.");
+    ask(&a, &connect::agreement_line(&a), Tone::Normal);
+    while running.load(Ordering::Relaxed) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Agreed::Off,
+        };
+        if heard.over_pano {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            running.store(false, Ordering::Relaxed);
+            return Agreed::Off;
+        }
+        ui.user(heard.text.clone());
+        if crate::agreement::is_clear_agreement(&heard.text) {
+            let result = {
+                let _busy = ui.busy();
+                ui.status("Telling Projord");
+                crate::account::accept_agreement(&a, signing_in)
+            };
+            match result {
+                Ok(crate::account::Accepted::Yes) => {
+                    ui.log("Agreed to Projord's updated pages.");
+                    ui.success(connect::AGREED);
+                    say(connect::AGREED);
+                    return Agreed::Yes;
+                }
+                // Changed again since: the new pages instead.
+                Ok(crate::account::Accepted::Changed(new)) => {
+                    a = new;
+                    ask(&a, &connect::agreement_line(&a), Tone::Normal);
+                }
+                Err(e) => {
+                    ui.log(format!("Agreeing failed: {e:#}"));
+                    ask(&a, connect::AGREEMENT_FAILED, Tone::Warning);
+                }
+            }
+        } else if crate::agreement::is_clear_decline(&heard.text) {
+            ui.notice(connect::AGREEMENT_DECLINED.to_string(), Tone::Normal, &[]);
+            say(connect::AGREEMENT_DECLINED);
+            return Agreed::No;
+        } else if crate::agreement::wants_notice_again(&heard.text) {
+            ask(&a, &connect::agreement_line(&a), Tone::Normal);
+        } else {
+            ask(&a, connect::AGREEMENT_UNCLEAR, Tone::Normal);
+        }
+    }
+    Agreed::Off
 }
 
 enum SignedIn {
@@ -903,6 +993,15 @@ fn sign_in_by_voice(
                     warn(connect::SIGN_IN_DENIED);
                     return SignedIn::No;
                 }
+                // Signed in on the page, with Projord's updated pages still to agree to.
+                Ok(DevicePoll::AgreementNeeded(a)) => match agree_again_by_voice(ui, rx, say, running, a, Some(&d)) {
+                    Agreed::Yes => {
+                        next = Instant::now();
+                        continue;
+                    }
+                    Agreed::No => return SignedIn::No,
+                    Agreed::Off => return SignedIn::Off,
+                },
                 // A dropped connection: keep asking, and give up after a minute of them.
                 Err(e) => {
                     failures += 1;
@@ -971,6 +1070,8 @@ fn controller(
     // Projord's AI: the ring shows what's left of today's usage, asked for once now so it's right
     // from the start; each answer updates it after.
     crate::projord::set_active(settings.projord, Some(ui.clone()));
+    // Their own AI first again at each start (projord.rs `own_first`).
+    crate::projord::reset_fallback();
     if settings.projord {
         let _ = std::thread::Builder::new().name("usage".into()).spawn(|| {
             if let Err(e) = crate::projord::fetch_usage() {
@@ -1482,9 +1583,24 @@ fn controller(
             let _ = speak.send(answer);
             continue;
         }
+        // Projord's updated pages to agree to first: asked by voice; once agreed, what was said
+        // is carried out.
+        if settings.projord {
+            if let Some(a) = crate::account::agreement_needed() {
+                let say = |t: &str| {
+                    let _ = speak.send(t.to_string());
+                };
+                match agree_again_by_voice(&ui, &utt_rx, &say, &running, a, None) {
+                    Agreed::Yes => {}
+                    Agreed::No | Agreed::Off => continue,
+                }
+            }
+        }
         // Projord's AI with today's usage used up: one line instead of a request that would be
-        // refused. Anything already running carries on.
-        if let Some(line) = settings.projord.then(crate::projord::out_now).flatten() {
+        // refused. Anything already running carries on. With a model on this computer loaded,
+        // it quietly takes over what it can (understanding, questions); a task that needs the
+        // screen still gets the line (agent.rs).
+        if let Some(line) = settings.projord.then(crate::projord::out_now).flatten().filter(|_| settings.simple_local.is_none()) {
             telemetry::utterance(&raw, "out_of_usage", None);
             push_transcript(&mut transcript, text.clone());
             ui.warning(line.clone());
@@ -1555,6 +1671,19 @@ fn controller(
         };
         let intent = match intent {
             Ok(i) => i,
+            // Projord asked to agree to its updated pages first: asked now; said again after.
+            Err(e) if crate::account::is_agreement_needed(&e) => {
+                settle(&ui, &current);
+                if let Some(a) = crate::account::agreement_needed() {
+                    let say = |t: &str| {
+                        let _ = speak.send(t.to_string());
+                    };
+                    if let Agreed::Yes = agree_again_by_voice(&ui, &utt_rx, &say, &running, a, None) {
+                        let _ = speak.send("Now, what would you like?".to_string());
+                    }
+                }
+                continue;
+            }
             Err(e) if crate::projord::is_out(&e) => {
                 telemetry::utterance(&raw, "out_of_usage", None);
                 settle(&ui, &current);
@@ -1584,6 +1713,10 @@ fn controller(
             }
             Intent::Chat(reply) => {
                 // Said to Pano, not a task: answer, and leave whatever is running alone.
+                let reply = match crate::projord::take_switch_line() {
+                    Some(line) => format!("{line} {reply}"),
+                    None => reply,
+                };
                 telemetry::utterance(&raw, "chat", None);
                 fragments.clear();
                 settle(&ui, &current);
@@ -1602,6 +1735,11 @@ fn controller(
                     let _busy = ui.busy();
                     match crate::ask::answer(&settings, &q) {
                         Ok(a) => {
+                            // The first time it moved from their own key to Projord's AI: said once, first.
+                            let a = match crate::projord::take_switch_line() {
+                                Some(line) => format!("{line} {a}"),
+                                None => a,
+                            };
                             ui.message(a.clone());
                             let _ = speak.send(a);
                         }

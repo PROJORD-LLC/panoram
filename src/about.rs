@@ -171,8 +171,16 @@ pub fn facts() -> String {
                 model(&s.router_model)
             )),
         }
-        if cfg.provider == Provider::Local {
+        let behind = !s.projord && crate::account::is_signed_in();
+        if cfg.provider == Provider::Local && !behind {
             ai.push_str(" Everything sent to the AI stays on this computer.");
+        }
+        if behind {
+            ai.push_str(&format!(
+                " Requests go to {} first. If it's out of credit or not answering, Projord's AI takes over through the user's Projord account, counted against its daily usage, until {} works again or Panoram restarts.",
+                if cfg.provider == Provider::Local { "the model on this computer".to_string() } else { cfg.provider.label().to_string() },
+                if cfg.provider == Provider::Local { "it" } else { "the key" },
+            ));
         }
         line(ai);
     } else {

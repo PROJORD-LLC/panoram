@@ -151,7 +151,7 @@ pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'st
 }
 
 const LABELS: &[&str] = &[
-    "local", "own_key", "anthropic", "openai", "gemini", "openrouter", "other", "copied", "done", "cancel", "ask_key", "ask_local",
+    "sign_in", "local", "own_ai", "anthropic", "openai", "gemini", "openrouter", "other", "copied", "done", "cancel", "ask_key", "ask_local",
     "yes", "no", "correction", "skip", "repeat", "ask", "decline",
 ];
 
@@ -229,7 +229,13 @@ mod tests {
     fn loads_and_picks() {
         assert!(model().is_some(), "assets/understand.bin didn't load");
         assert_eq!(meant(Step::Connect, "Let's go with Claude.", None), Some("anthropic"));
-        assert_eq!(meant(Step::Connect, "Is the key free?", Some("own_key")), Some("ask_key"));
+        assert_eq!(meant(Step::Connect, "Is the key free?", Some("own_ai")), Some("ask_key"));
+        // The two setup steps, in natural words.
+        assert_eq!(meant(Step::Connect, "I'll just log in.", None), Some("sign_in"));
+        assert_eq!(meant(Step::Connect, "I've got my own ChatGPT key.", crate::connect::rules_label("I've got my own ChatGPT key.")), Some("openai"));
+        assert_eq!(meant(Step::Connect, "The free one on my laptop.", None), Some("local"));
+        assert_eq!(meant(Step::Connect, "I don't want to make an account.", None), Some("own_ai"));
+        assert_eq!(meant(Step::Connect, "Use mine.", crate::connect::rules_label("Use mine.")), Some("own_ai"));
         // Never an agreement: agreeing words are nothing here.
         assert_eq!(meant(Step::Terms, "Yeah sure, fine.", None), None);
         assert_eq!(meant(Step::Training, "Sure, why not.", None), None);

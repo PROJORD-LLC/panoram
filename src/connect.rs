@@ -17,28 +17,30 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Choice {
     Service(Provider),
-    /// "My own key", without saying whose.
+    /// "My own AI", "my own key", without saying whose.
     OwnKey,
     /// "On this computer".
     Local,
 }
 
-/// The question, with the choices as bullet points.
-pub const ASK: &str = "Which AI should I use? Say one:\n\
-    \u{2022} Sign in to Projord, and I'll use Projord's AI\n\
-    \u{2022} A free model on this computer, with Ollama, LM Studio or llama.cpp\n\
-    \u{2022} Your own key from Anthropic, OpenAI, Google Gemini or OpenRouter";
+/// Step 1 (owner, Dec 21, 2026): the Projord account first, as it's simpler, or their own AI.
+/// Draft wording; the owner will refine it.
+pub const ASK: &str = "To get started, sign in to your Projord account, or connect your own AI. Which would you like?";
 
-/// After "my own key" without a service.
-pub const WHICH_SERVICE: &str = "Whose key? Say Anthropic, OpenAI, Google Gemini or OpenRouter.";
+/// Step 2, only after "my own AI": the services for a key, and the free model on this computer.
+pub const OWN: &str = "You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?";
 
 /// What the speech model is told to expect while choosing an AI (whisper::hint).
-pub const HEAR: &str = "Sign in to Projord. This computer. My own key. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.";
+pub const HEAR: &str = "Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.";
 
-pub const UNCLEAR: &str = "I didn't catch which one. Say \u{201c}sign in\u{201d}, \u{201c}this computer\u{201d}, or the service for your key: Anthropic, OpenAI, Google Gemini or OpenRouter.";
+/// Step 1, not understood.
+pub const UNCLEAR: &str = "I didn't catch that. Say \u{201c}sign in\u{201d} to use your Projord account, or \u{201c}my own AI\u{201d} to connect your own.";
 
-/// After answering a question while choosing: what's needed next.
-pub const NEXT_CHOICE: &str = "Which would you like: sign in to Projord, a free model on this computer, or your own key?";
+/// Step 2, not understood.
+pub const UNCLEAR_OWN: &str = "I didn't catch which one. Say Anthropic, OpenAI, Google Gemini, OpenRouter, or \u{201c}this computer\u{201d}.";
+
+/// After answering a question at step 1: what's needed next.
+pub const NEXT_CHOICE: &str = "Would you like to sign in to your Projord account, or connect your own AI?";
 
 /// "Sign in", "log in to Projord", "my Projord account": signing in to Projord. Checked before
 /// the other choices, as the small model on this computer doesn't know this one yet.
@@ -60,21 +62,29 @@ pub fn wants_projord_sign_in(heard: &str) -> bool {
         && has(&["projord", "pro jord", "progord", "pro george", "progeorge", "projor", "pro jor"])
 }
 
-/// "The first one", "the second", "the last one": which choice, counted in the order they're
-/// listed (sign in, this computer, own key). Checked here, as the small model on this computer
-/// learned them before signing in was listed first.
-pub fn ordinal(heard: &str) -> Option<&'static str> {
+/// "The first one", "the second", "the last one": which choice, counted in the order the step
+/// lists them. Step 1 (`own` false): sign in, then their own AI. Step 2: Anthropic, OpenAI,
+/// Google Gemini, OpenRouter, then this computer. Read here, as the order depends on the step.
+pub fn ordinal(heard: &str, own: bool) -> Option<&'static str> {
     let w = words(heard);
     let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
-    if has(&["first one", "the first", "first option", "number one", "option one"]) {
-        Some("sign_in")
-    } else if has(&["second one", "the second", "second option", "number two", "option two", "middle one"]) {
-        Some("local")
-    } else if has(&["third one", "the third", "third option", "number three", "option three", "last one", "the last"]) {
-        Some("own_key")
+    let n = if has(&["last one", "the last", "last option"]) {
+        usize::MAX
+    } else if has(&["first one", "the first", "first option", "number one", "option one"]) {
+        0
+    } else if has(&["second one", "the second", "second option", "number two", "option two"]) {
+        1
+    } else if has(&["third one", "the third", "third option", "number three", "option three"]) {
+        2
+    } else if has(&["fourth one", "the fourth", "fourth option", "number four", "option four"]) {
+        3
+    } else if has(&["fifth one", "the fifth", "fifth option", "number five", "option five"]) {
+        4
     } else {
-        None
-    }
+        return None;
+    };
+    let order: &[&'static str] = if own { &["anthropic", "openai", "gemini", "openrouter", "local"] } else { &["sign_in", "own_ai"] };
+    order.get(n.min(order.len() - 1)).copied()
 }
 
 fn words(heard: &str) -> String {
@@ -104,7 +114,7 @@ pub fn choice(heard: &str) -> Option<Choice> {
     if has(&["this computer", "my computer", "local", "locally", "ollama", "olama", "lm studio", "llama", "free", "offline"]) {
         return Some(Choice::Local);
     }
-    if has(&["my own key", "own key", "a key", "my key", "api key", "my own"]) {
+    if has(&["my own key", "own key", "a key", "my key", "api key", "my own", "own ai", "my ai", "use mine", "connect mine"]) {
         return Some(Choice::OwnKey);
     }
     None
@@ -121,7 +131,7 @@ pub fn rules_label(heard: &str) -> Option<&'static str> {
             _ => "openrouter",
         }),
         Some(Choice::Local) => Some("local"),
-        Some(Choice::OwnKey) => Some("own_key"),
+        Some(Choice::OwnKey) => Some("own_ai"),
         None if wants_other(heard) => Some("other"),
         None if is_cancel(heard) => Some("cancel"),
         None if says_copied(heard) => Some("copied"),
@@ -152,10 +162,7 @@ pub fn wants_other(heard: &str) -> bool {
     ])
 }
 
-pub const OTHER: &str = "Sure. Which one would you like instead? Say one:\n\
-    \u{2022} Sign in to Projord, and I'll use Projord's AI\n\
-    \u{2022} A free model on this computer, with Ollama, LM Studio or llama.cpp\n\
-    \u{2022} Your own key from Anthropic, OpenAI, Google Gemini or OpenRouter";
+pub const OTHER: &str = "Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?";
 
 pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
 
@@ -369,10 +376,21 @@ mod tests {
         assert!(wants_projord_sign_in("Log me into my ProJord account"));
         assert!(!wants_projord_sign_in("Sign in to the website"));
         assert!(!wants_projord_sign_in("What's Projord?"));
-        assert_eq!(ordinal("The first one."), Some("sign_in"));
-        assert_eq!(ordinal("The second one."), Some("local"));
-        assert_eq!(ordinal("The last one"), Some("own_key"));
-        assert_eq!(ordinal("Gemini"), None);
+        assert_eq!(ordinal("The first one.", false), Some("sign_in"));
+        assert_eq!(ordinal("The second one.", false), Some("own_ai"));
+        assert_eq!(ordinal("The last one", false), Some("own_ai"));
+        assert_eq!(ordinal("The first one.", true), Some("anthropic"));
+        assert_eq!(ordinal("The last one", true), Some("local"));
+        assert_eq!(ordinal("Gemini", false), None);
+        let a = crate::account::Agreement {
+            documents: vec![
+                crate::account::Document { id: "terms".into(), name: "Terms of Service".into(), url: "https://projord.com/terms".into(), version: "2".into() },
+                crate::account::Document { id: "privacy".into(), name: "Privacy Policy".into(), url: "https://projord.com/privacy".into(), version: "3".into() },
+            ],
+            agree_url: None,
+        };
+        assert!(agreement_line(&a).starts_with("Projord has updated its Terms of Service and Privacy Policy."));
+        assert_eq!(agreement_links(&a)[1], ("Privacy Policy", "https://projord.com/privacy"));
         let (shown, said) = sign_in_page_line("WDJB-MJHT");
         assert!(shown.contains("code WDJB-MJHT."), "{shown}");
         assert!(said.contains("code W D J B, M J H T."), "{said}");
@@ -394,4 +412,29 @@ mod tests {
         assert!(looks_like_key(Provider::OpenAI, "sk-proj-1234567890abcdefghijkl"));
         assert!(!looks_like_key(Provider::OpenAI, "hello there, this is not a key"));
     }
+}
+
+// --- Lines for agreeing again to Projord's updated pages ----------------------------------------------
+
+/// Asked when Projord's Terms or Privacy Policy changed and need agreeing to again. The pages
+/// themselves are the links in the bar.
+pub fn agreement_line(a: &crate::account::Agreement) -> String {
+    let names: Vec<String> = a.documents.iter().map(|d| d.name.clone()).collect();
+    let names = match names.as_slice() {
+        [] => "terms".to_string(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("Projord has updated its {names}. They're linked here. To keep using Projord's AI, say \u{201c}I agree\u{201d}. Otherwise, say \u{201c}no\u{201d}.")
+}
+
+pub const AGREED: &str = "Thanks, that's recorded.";
+pub const AGREEMENT_DECLINED: &str = "Okay. I won't use Projord's AI until you agree. You can keep going with your own AI key or a model on this computer, or delete your Projord account at accounts.projord.com.";
+pub const AGREEMENT_UNCLEAR: &str = "To keep using Projord's AI, say \u{201c}I agree\u{201d}. Otherwise, say \u{201c}no\u{201d}.";
+pub const AGREEMENT_FAILED: &str = "I couldn't reach Projord to record that. Say \u{201c}I agree\u{201d} again in a moment.";
+
+/// The pages as links for the bar (the only clickable words there).
+pub fn agreement_links(a: &crate::account::Agreement) -> crate::ui_state::Links {
+    let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+    Box::leak(a.documents.iter().map(|d| (leak(&d.name), leak(&d.url))).collect::<Vec<_>>().into_boxed_slice())
 }
