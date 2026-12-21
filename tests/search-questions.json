@@ -1,0 +1,26 @@
+{
+  "about": "Web questions with checked answers (plan part A2), beside the web questions in questions.json, whose answers change (news, weather) and so can't be checked. Each needs a search or a recent fact; answer_has lists words a right answer contains (any one, case ignored). Written on Dec 20, 2026 from facts settled before then (the CEOs can change: recheck them before a run). Used by the A1-against-A2 measurement in ask.rs (web_questions_a1_against_a2) and by projord-accounts' npm run measure:search.",
+  "cases": [
+    { "say": "Pano, who owns Hugging Face?", "answer_has": ["private", "Delangue", "founders", "investors", "independent"] },
+    { "say": "Pano, who's the CEO of Nvidia?", "answer_has": ["Huang"] },
+    { "say": "Pano, who is the CEO of Microsoft?", "answer_has": ["Nadella"] },
+    { "say": "Pano, who founded Anthropic?", "answer_has": ["Amodei"] },
+    { "say": "Pano, who owns Instagram?", "answer_has": ["Meta"] },
+    { "say": "Pano, what company makes the Pixel phone?", "answer_has": ["Google"] },
+    { "say": "Pano, who directed Oppenheimer?", "answer_has": ["Nolan"] },
+    { "say": "Pano, who wrote the book Project Hail Mary?", "answer_has": ["Weir"] },
+    { "say": "Pano, who won the Super Bowl in February 2024?", "answer_has": ["Chiefs", "Kansas City"] },
+    { "say": "Pano, who won the 2022 World Cup?", "answer_has": ["Argentina"] },
+    { "say": "Pano, who won the 2025 NBA Finals?", "answer_has": ["Thunder", "Oklahoma City"] },
+    { "say": "Pano, who won the 2025 World Series?", "answer_has": ["Dodgers"] },
+    { "say": "Pano, who won the 2024 Tour de France?", "answer_has": ["Pogačar", "Pogacar"] },
+    { "say": "Pano, who won the 2024 Ballon d'Or?", "answer_has": ["Rodri"] },
+    { "say": "Pano, who won the Nobel Peace Prize in 2024?", "answer_has": ["Hidankyo"] },
+    { "say": "Pano, where are the 2028 Summer Olympics?", "answer_has": ["Los Angeles"] },
+    { "say": "Pano, where was the 2026 World Cup final played?", "answer_has": ["MetLife", "New Jersey", "East Rutherford"] },
+    { "say": "Pano, when was the James Webb Space Telescope launched?", "answer_has": ["2021"] },
+    { "say": "Pano, what's the tallest building in the world?", "answer_has": ["Burj Khalifa"] },
+    { "say": "Pano, what's the capital of Kazakhstan?", "answer_has": ["Astana"] },
+    { "say": "Pano, when does daylight saving time end in the US?", "answer_has": ["November"] }
+  ]
+}
