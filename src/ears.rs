@@ -51,6 +51,48 @@ const EARLY_CHECK_MS: usize = 2300;
 /// (~1.5 s) before acting on what was said.
 const CONTINUE_FRAMES: usize = 50;
 
+/// A sound rated as no speech that came out as the start of Whisper's prompt is still taken as
+/// words when at least this much of it has a voice's pitch (a tap or a thud has almost none).
+const PROMPT_WORDS_VOICED_MS: usize = 200;
+
+/// How much of a sound (16 kHz) has a voice's pitch, in ms, by 30 ms frames.
+pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
+    const FRAME: usize = 480;
+    pcm16
+        .chunks_exact(FRAME)
+        .filter(|f| {
+            let rms = (f.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt();
+            rms > 0.003 && meter::estimate_pitch(f, 16_000).is_some()
+        })
+        .count()
+        * 30
+}
+
+/// Whether what Whisper heard is a sound rather than words. Its "no speech" rating decides,
+/// except when the words are the start of its prompt ("Open Chrome.", "Click."): a tap on the mic
+/// comes out as those with a high rating, and so, now and then, may someone really saying them
+/// (rated 0.72 to 0.96 in the owner's logs). Those count as words only when the sound has a
+/// voice's pitch for long enough and, heard again without the prompt, still starts with the same
+/// word; a tap or a rustle comes out as something else ("So", "Pfft") or as nothing.
+pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32) -> bool {
+    if no_speech < NO_SPEECH_MAX {
+        return false;
+    }
+    if !whisper::from_prompt(heard) || voiced_ms(pcm16) < PROMPT_WORDS_VOICED_MS {
+        return true;
+    }
+    let first = |t: &str| {
+        t.split_whitespace()
+            .next()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+            .unwrap_or_default()
+    };
+    match stt.transcribe_plain(pcm16) {
+        Ok(plain) => whisper::is_hallucination(&plain) || first(&plain) != first(heard),
+        Err(_) => true,
+    }
+}
+
 /// What was heard: the words, and the sound they came from.
 pub struct Heard {
     pub text: String,
@@ -220,8 +262,13 @@ fn run(
             && TAKE_DOUBTFUL.load(Ordering::Relaxed);
         if let Ok(raw) = &heard {
             if no_speech >= NO_SPEECH_MAX && !doubtful && !raw.trim().is_empty() {
-                ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\")", raw.trim()));
-                return true;
+                // Only how long it had a voice's pitch, to tell a tap from quick words later.
+                let voiced = voiced_ms(&pcm16);
+                if is_sound(&mut stt, &pcm16, raw, no_speech) {
+                    ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\"; voiced {voiced} ms)", raw.trim()));
+                    return true;
+                }
+                ui.trace(format!("\"{}\" was rated as no speech, but it had a voice and was heard again the same: taken as words", raw.trim()));
             }
         }
         // It was speech: Panoram is working on it until this utterance is handled.
@@ -508,6 +555,26 @@ pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::sounds_unfinished;
+
+    /// A voice has a pitch for most of a word; hiss and a sharp click don't.
+    #[test]
+    fn measures_how_long_a_sound_has_a_voice() {
+        let r = 16_000.0;
+        let voice: Vec<f32> = (0..8000).map(|i| 0.2 * (2.0 * std::f32::consts::PI * 180.0 * i as f32 / r).sin()).collect();
+        assert!(super::voiced_ms(&voice) >= 400, "{}", super::voiced_ms(&voice));
+        let mut seed = 12345u32;
+        let hiss: Vec<f32> = (0..8000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (seed >> 16) as f32 / 32768.0 - 1.0
+            })
+            .map(|x| x * 0.2)
+            .collect();
+        assert_eq!(super::voiced_ms(&hiss), 0);
+        let mut click = vec![0.0f32; 8000];
+        click[100..140].iter_mut().for_each(|x| *x = 0.9);
+        assert!(super::voiced_ms(&click) < super::PROMPT_WORDS_VOICED_MS);
+    }
 
     #[test]
     fn spots_unfinished_sentences() {

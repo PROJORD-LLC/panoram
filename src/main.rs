@@ -23,6 +23,7 @@ mod claude_code;
 mod config;
 mod connect;
 mod connectors;
+mod conversation;
 mod settings;
 mod sleep;
 mod history;
@@ -400,6 +401,24 @@ fn main() -> eframe::Result {
         match voice_check::run(std::env::args().nth(2).as_deref().unwrap_or("")) {
             Ok(s) => println!("{s}"),
             Err(e) => println!("voice check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--follow-up-check") {
+        let rounds = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+        let r = ask::follow_up_check(rounds);
+        free_model::stop();
+        match r {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("follow-up check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--speech-filter-check") {
+        let folders: Vec<String> = std::env::args().skip(2).collect();
+        match voice_check::filter_check(&folders) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("speech filter check failed: {e:#}"),
         }
         return Ok(());
     }

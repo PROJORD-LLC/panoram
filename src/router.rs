@@ -50,6 +50,8 @@ When you rewrite a command, add only the context needed to understand it on its 
 
 The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job") and don't turn them into steps in an app, such as Ctrl+Z or Save As.
 
+<recent_transcript> is the conversation so far, oldest first: lines starting "(Pano replied)" are what Pano just said back. A short follow-up ("what type?", "why?", "which one?", "and the other one?", "tell me more") is about what was just said, most often Pano's last reply. When it asks to be told more about something Pano said in words, it's a "question", not a "command": right after Pano said it plays games, "what type of games?" asks which games Pano can play (about Pano), not about a game the user is playing. A follow-up to a task stays a "command".
+
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
 When the assistant is busy, a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes (busy with "scroll YouTube Shorts" and the utterance is "open Chrome"), and for anything that sounds like it comes from the computer's own speakers (a video, an ad, a game) rather than from the user. Use "command" when the user clearly asks for something different, or corrects the task.
@@ -60,7 +62,7 @@ The transcript comes from speech recognition and may contain mistakes. Infer the
 For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding something on a website to look at or use, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, complete enough to understand without the transcript (a follow-up spelled out: \"what type of games?\" after Pano said it plays games is \"What types of games can you play?\"), with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
 
 /// Pano's own controls, as the phrases Panoram matches on this computer (engine.rs, before the
 /// router). The router turns other wordings into one of these ("pano"), so any wording works.
@@ -171,6 +173,7 @@ fn parse(reply: &str, utterance: &str) -> Intent {
                 text: if request.is_empty() { utterance.trim().to_string() } else { request },
                 web: flag("web"),
                 about_pano: flag("about_pano"),
+                context: Vec::new(),
             })
         }
         "pano" => {
@@ -680,6 +683,21 @@ pub fn collapse_repeats(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{collapse_repeats, is_stop_phrase, obvious_command};
+
+    /// The router sees what Pano just said, and is told a follow-up is about it.
+    #[test]
+    fn a_follow_up_is_routed_with_what_pano_said() {
+        let recent = vec![
+            "Tell me about yourself.".to_string(),
+            format!("{}I'm Pano. I can open apps and play games.", crate::conversation::PANO),
+        ];
+        let p = super::prompt(&recent, &[], "What type of games.", None, None);
+        assert!(p.contains("- (Pano replied) I'm Pano. I can open apps and play games.\n"), "{p}");
+        assert!(p.ends_with("<new_utterance>What type of games.</new_utterance>"));
+        let sys = super::system();
+        assert!(sys.contains("\"what type of games?\" asks which games Pano can play"));
+        assert!(sys.contains("not about a game the user is playing"));
+    }
 
     #[test]
     fn collapses_repeated_phrases() {

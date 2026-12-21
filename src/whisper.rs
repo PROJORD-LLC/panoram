@@ -224,6 +224,8 @@ pub struct Stt {
     full_runs: u32,
     /// The trimmed window's text up to where it started repeating, when it did.
     pub last_cut: Vec<u32>,
+    /// Transcribing with no "previous text" at all ([`Stt::transcribe_plain`]).
+    plain: bool,
 }
 
 /// The weights at half precision, which is Whisper's own precision: made from Hugging Face's
@@ -406,6 +408,7 @@ impl Stt {
             full_ms: 0.0,
             full_runs: 0,
             last_cut: vec![],
+            plain: false,
         })
     }
 
@@ -468,9 +471,21 @@ impl Stt {
         self.text(&tokens)
     }
 
+    /// [`Stt::transcribe`] with no "previous text": what the sound is heard as without being
+    /// nudged towards [`PROMPT`]'s words. A tap on the mic comes out as the start of the prompt
+    /// ("Open Chrome.", "Click.") with a high "no speech" rating; so does a real "Open Chrome"
+    /// said quickly. Heard again without the prompt, the tap is rated as no speech and the
+    /// words aren't (ears.rs).
+    pub fn transcribe_plain(&mut self, pcm: &[f32]) -> Result<String> {
+        self.plain = true;
+        let r = self.transcribe(pcm);
+        self.plain = false;
+        r
+    }
+
     /// The decoder's "previous text": the current step's hint, or PROMPT.
     fn prompt_tokens(&mut self) -> Vec<u32> {
-        if self.prompt.is_empty() {
+        if self.prompt.is_empty() || self.plain {
             return Vec::new();
         }
         let Some(hint) = current_hint() else { return self.prompt.clone() };
@@ -854,6 +869,17 @@ pub fn compare(clips: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    /// What taps on the mic came out as in the owner's logs, and words that aren't the prompt's.
+    #[test]
+    fn knows_the_prompts_words() {
+        for t in ["Open Chrome.", "Click.", "Click the search bar.", "Scroll down", "Stop."] {
+            assert!(super::from_prompt(t), "{t}");
+        }
+        for t in ["Open Spotify.", "I'm not sure.", "Thanks for watching.", "Click the button.", ""] {
+            assert!(!super::from_prompt(t), "{t}");
+        }
+    }
+
     #[test]
     fn finds_a_doubled_sentence() {
         let d = super::has_doubled_sentence;
@@ -1141,6 +1167,27 @@ pub fn has_doubled_sentence(text: &str) -> bool {
         rest = after.trim_start();
     }
     false
+}
+
+/// Whether `text` is only words from the start of a sentence of [`PROMPT`] or the current hint
+/// ("Open Chrome.", "Click.", "Click the search bar."): what a tap on the mic tends to come out as.
+pub fn from_prompt(text: &str) -> bool {
+    let words = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = words(text);
+    if said.is_empty() {
+        return false;
+    }
+    let hint = current_hint().unwrap_or_default();
+    PROMPT.split(['.', ',']).chain(hint.split(['.', ','])).any(|sentence| {
+        let w = words(sentence);
+        w.len() >= said.len() && w[..said.len()] == said[..]
+    })
 }
 
 /// Whisper invents these from noise; never treat them as speech.
