@@ -38,9 +38,17 @@ pub const NOTICE_VERSION: u32 = 4;
 /// with the pages.
 pub const TERMS_DATE: &str = "December 19, 2026";
 
-/// Projord's public key for receipts (Ed25519). The private half is a secret of the agreement
-/// service only.
-const RECEIPT_KEY: &str = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
+/// Projord's public keys for receipts (Ed25519), by key id: each receipt names the key that
+/// signed it ([`Receipt::key_id`]). The private half of each is a secret of the agreement service
+/// only (RECEIPT_KEY, with RECEIPT_KEY_ID). To rotate, add the new key here in a release before
+/// the service switches to it, and keep the old one so receipts already kept stay valid; remove a
+/// key only if it leaked (docs/keys.md). The tester service has the same list.
+const RECEIPT_KEYS: &[(&str, &str)] = &[("r1", "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=")];
+
+/// The public key for `key_id`, if Panoram knows it.
+fn receipt_key(key_id: &str) -> Option<&'static str> {
+    RECEIPT_KEYS.iter().find(|(id, _)| *id == key_id).map(|(_, k)| *k)
+}
 
 /// The only clickable words in the bar.
 pub const LINKS: Links = &[("Terms of Use", config::TERMS_URL), ("Privacy Policy", config::PRIVACY_URL)];
@@ -415,6 +423,8 @@ pub struct Receipt {
     /// As in [`Record::kind`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// Which of Projord's receipt keys signed it ([`RECEIPT_KEYS`]).
+    pub key_id: String,
     pub record_id: String,
     pub install_id: String,
     pub terms_version: u32,
@@ -426,22 +436,24 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    /// What Projord signs.
-    /// What Projord signs. Each kind has its own label, so one can't pass for the other.
+    /// What Projord signs. Each kind has its own label, so one can't pass for the other, and the
+    /// key id is signed too. cloud/agreement signedText is the same.
     pub fn signed_text(&self) -> String {
-        let label = if self.kind == TRAINING { "panoram-training-v1" } else { "panoram-agreement-v1" };
+        let label = if self.kind == TRAINING { "panoram-training-v2" } else { "panoram-agreement-v2" };
         format!(
-            "{label}|{}|{}|{}|{}|{}|{}",
-            self.record_id, self.install_id, self.terms_version, self.notice_version, self.audio_sha256, self.confirmed_at_ms
+            "{label}|{}|{}|{}|{}|{}|{}|{}",
+            self.key_id, self.record_id, self.install_id, self.terms_version, self.notice_version, self.audio_sha256, self.confirmed_at_ms
         )
+    }
+
+    /// Whether one of Projord's receipt keys signed it, under the key id it names.
+    fn signed_by_projord(&self) -> bool {
+        receipt_key(&self.key_id).is_some_and(|k| verify(&self.signed_text(), &self.signature, k))
     }
 
     /// Whether Projord signed it, for this installation and the current terms.
     pub fn valid_for(&self, install_id: &str) -> bool {
-        self.kind.is_empty()
-            && self.install_id == install_id
-            && self.terms_version >= config::TERMS_VERSION
-            && verify(&self.signed_text(), &self.signature, RECEIPT_KEY)
+        self.kind.is_empty() && self.install_id == install_id && self.terms_version >= config::TERMS_VERSION && self.signed_by_projord()
     }
 
     /// Whether Projord signed it as joining the Training Program under its current terms.
@@ -449,7 +461,7 @@ impl Receipt {
         self.kind == TRAINING
             && self.install_id == install_id
             && self.terms_version >= crate::tester::TERMS_VERSION
-            && verify(&self.signed_text(), &self.signature, RECEIPT_KEY)
+            && self.signed_by_projord()
     }
 
     fn valid_as(&self, rec: &Record) -> bool {
@@ -1130,6 +1142,7 @@ mod tests {
         let key = b64.encode(pair.public_key().as_ref());
         let mut r = Receipt {
             kind: String::new(),
+            key_id: "r1".into(),
             record_id: "r".into(),
             install_id: "i".into(),
             terms_version: config::TERMS_VERSION,
@@ -1151,5 +1164,13 @@ mod tests {
         r.signature = b64.encode(pair.sign(r.signed_text().as_bytes()).as_ref());
         r.kind = TRAINING.into();
         assert!(!verify(&r.signed_text(), &r.signature, &key));
+        // The key id is signed: a receipt can't be moved to another key's id.
+        r.kind = String::new();
+        assert!(verify(&r.signed_text(), &r.signature, &key));
+        r.key_id = "r2".into();
+        assert!(!verify(&r.signed_text(), &r.signature, &key));
+        assert_eq!(r.signed_text(), "panoram-agreement-v2|r2|r|i|".to_string() + &format!("{}|{}|a|1", config::TERMS_VERSION, NOTICE_VERSION));
+        // An unknown key id is never valid.
+        assert!(receipt_key("r9").is_none() && receipt_key("r1").is_some());
     }
 }
