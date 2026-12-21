@@ -285,11 +285,17 @@ pub fn open_page(url: &str) -> bool {
 /// When no browser opened the sign-in page: the address and code, for a phone or another computer.
 pub fn no_browser_line(verify_url: &str, code: &str) -> (String, String) {
     let page = verify_url.split('?').next().unwrap_or(verify_url).trim_start_matches("https://").trim_start_matches("http://");
-    let line = |c: &str, p: &str| {
-        format!("I couldn't open a web browser on this computer. On your phone or another computer, go to {p} and enter the code {c}. I'll carry on once you're in.")
+    let line = |p: &str| {
+        format!("I couldn't open a web browser on this computer. On your phone or another computer, go to {p} and enter this code. I'll carry on once you're in.")
     };
-    // The code is shown in its box, not read out.
-    (line(&crate::overlay::code(code), page), line("shown here", &page.replace('.', " dot ").replace('/', " slash ")))
+    // The address said as it reads; the code shown under the words, as a connection's icon is.
+    with_code(line(page), line(&page.replace('.', " dot ").replace('/', " slash ")), code)
+}
+
+/// A line shown with `code` in its box on its own row below, and said without it: Pano says
+/// exactly the words it shows, and the code isn't one of them (overlay::code).
+fn with_code(shown: String, said: String, code: &str) -> (String, String) {
+    (format!("{shown}\n{}", crate::overlay::code(code)), said)
 }
 
 #[cfg(windows)]
@@ -411,11 +417,8 @@ pub fn connected_line(c: &Connection) -> String {
 
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
-    let line = |c: &str| {
-        format!("I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows the code {c} and approve it, and I'll carry on.")
-    };
-    // The code is shown in its box, not read out.
-    (line(&crate::overlay::code(code)), line("shown here"))
+    let line = "I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows this code, then approve it, and I'll carry on.";
+    with_code(line.to_string(), line.to_string(), code)
 }
 
 /// "Open it again", "I closed the page", "where's the page": the sign-in page is opened again.
@@ -432,8 +435,8 @@ pub const SIGN_IN_PAGE_AGAIN: &str = "I've opened the sign-in page again.";
 
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
-    let line = |c: &str| format!("I'm waiting for you to sign in on the page I opened. {c} I can open the page again, or if you'd rather choose another way, just tell me.");
-    (line(&format!("The code is {}.", crate::overlay::code(code))), line("The code is shown here."))
+    let line = "I'm waiting for you to sign in on the page I opened, with this code. I can open the page again, or if you'd rather choose another way, just tell me.";
+    with_code(line.to_string(), line.to_string(), code)
 }
 
 pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again, or you can choose another way.";
@@ -451,8 +454,9 @@ mod tests {
     #[test]
     fn no_browser_gives_the_address() {
         let (shown, said) = no_browser_line("https://accounts.projord.com/device?code=WDJB-MJHT", "WDJB-MJHT");
-        assert!(shown.contains(&format!("go to accounts.projord.com/device and enter the code {}.", crate::overlay::code("WDJB-MJHT"))), "{shown}");
-        assert!(said.contains("accounts dot projord dot com slash device") && !said.contains("W D J B"), "{said}");
+        assert!(shown.contains("go to accounts.projord.com/device and enter this code."), "{shown}");
+        assert!(shown.ends_with(&format!("\n{}", crate::overlay::code("WDJB-MJHT"))), "{shown}");
+        assert!(said.contains("accounts dot projord dot com slash device") && !said.contains("WDJB"), "{said}");
     }
 
     #[test]
@@ -506,9 +510,11 @@ mod tests {
         assert!(agreement_line(&a).starts_with("Projord has updated its Terms of Service and Privacy Policy."));
         assert_eq!(agreement_links(&a)[1], ("Privacy Policy", "https://projord.com/privacy"));
         let (shown, said) = sign_in_page_line("WDJB-MJHT");
-        // Shown in its box, not read out.
-        assert!(shown.contains(&format!("code {} and", crate::overlay::code("WDJB-MJHT"))), "{shown}");
-        assert!(said.contains("the code shown here") && !said.contains("W D J B"), "{said}");
+        // Pano says exactly the words it shows; the code is shown in its box, not said.
+        for (shown, said) in [(shown, said), waiting_sign_in_line("WDJB-MJHT")] {
+            assert!(shown.contains(&crate::overlay::code("WDJB-MJHT")), "{shown}");
+            assert_eq!(crate::overlay::without_codes(&shown), said);
+        }
     }
 
     #[test]

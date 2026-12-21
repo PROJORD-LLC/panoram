@@ -263,6 +263,22 @@ pub fn plain(text: &str) -> String {
     text.replace([CODE_START, CODE_END], "")
 }
 
+/// Text with its codes taken out: what Pano says of a bubble that shows a code (a code is shown,
+/// like a connection's icon, and never part of what's spoken).
+pub fn without_codes(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(s) = rest.find(CODE_START) {
+        out.push_str(&rest[..s]);
+        rest = match rest[s..].find(CODE_END) {
+            Some(e) => &rest[s + e + CODE_END.len_utf8()..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A word that's a marked code: (the code, what follows it, such as a full stop).
 fn split_code(word: &str) -> Option<(&str, &str)> {
     let inner = word.strip_prefix(CODE_START)?;
@@ -3070,8 +3086,9 @@ mod tests {
         assert!(lit(&boxed) > lit(&plain_block));
         assert_eq!(plain(&marked), "The code is WDJB-MJHT.");
         if let Ok(path) = std::env::var("PANORAM_CODE_PNG") {
-            let wide = format!("I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows the code {} and approve it, and I'll carry on.", code("WDJB-MJHT"));
-            let b = layout(&[(wide.as_str(), false, 6)], 2.0 * 15.0, 2.0 * 22.0, 2.0 * 330.0, &[]);
+            let (shown, _) = crate::connect::sign_in_page_line("WDJB-MJHT");
+            let lines: Vec<(&str, bool, usize)> = shown.lines().map(|l| (l, false, 6)).collect();
+            let b = layout(&lines, 2.0 * 15.0, 2.0 * 22.0, 2.0 * 330.0, &[]);
             let img = image::GrayImage::from_fn(b.w as u32, b.h as u32, |x, y| image::Luma([255 - b.alpha[y as usize * b.w + x as usize]]));
             img.save(path).unwrap();
         }
