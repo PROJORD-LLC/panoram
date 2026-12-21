@@ -978,6 +978,8 @@ mod imp {
         let frames = o.clip.frames;
         let (seconds, real_fps) = (o.clip.seconds(), o.clip.real_fps());
         let dir = folder().join(&o.id);
+        // Who did each step, and the requests made meanwhile (crate::actor).
+        let actors = o.clip.actor_meta(o.started.timestamp_millis(), chrono::Local::now().timestamp_millis());
         if o.clip.finish().is_err() || seconds < CLIP_MIN_S {
             let _ = std::fs::remove_dir_all(&dir);
             return;
@@ -1010,6 +1012,9 @@ mod imp {
             "panoram_version": env!("CARGO_PKG_VERSION"),
         });
         let mut meta = meta;
+        if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
+            m.extend(a.clone());
+        }
         if o.autoplay_frames + o.takeover_frames > 0 {
             meta["autoplay"] = serde_json::json!({
                 "goals": o.goals,
@@ -1386,8 +1391,9 @@ mod imp {
             }
             o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
             o.timing.report(&o.program);
-            // The model's own presses aren't someone using the program.
-            o.input_frames += (active && auto.is_none()) as u64;
+            // Pano's own presses (its learned model's, or an AI's) aren't someone using the program.
+            let persons = inputs.step_actors(crate::actor::current()) == [crate::actor::PERSON];
+            o.input_frames += (active && auto.is_none() && persons) as u64;
             o.changing_frames += moved as u64;
             last_kept = rgb;
             let program = o.program.clone();

@@ -5,7 +5,8 @@
 //! A moment is busy when the keys or mouse buttons held change, something is pressed, or the mouse
 //! moves fast. Every frame from half a second before it to a quarter second after is kept, so the
 //! trainer sees what led up to it. Inputs of the frames left out (mouse movement, the wheel, what
-//! was pressed) go to the next frame kept, so nothing the player did is lost.
+//! was pressed) go to the next frame kept, so nothing the player did is lost, and so do who made
+//! them ("actor") and whether the person was correcting Pano ("correction").
 //!
 //! A clip's detail squares (detail.h264, one per frame) are thinned the same way.
 //!
@@ -85,6 +86,26 @@ fn keep_mask(rows: &[Option<Value>]) -> (Vec<bool>, u64) {
     (keep, busy_kept)
 }
 
+/// Who acted in a frame (crate::actor): its "actors" when there were several, else its "actor".
+fn actors_of(r: &Value) -> Vec<String> {
+    match r["actors"].as_array() {
+        Some(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        None => r["actor"].as_str().map(|a| vec![a.to_string()]).unwrap_or_default(),
+    }
+}
+
+fn set_actors(out: &mut Value, who: &[String]) {
+    if let [one] = who {
+        out["actor"] = json!(one);
+        if let Some(o) = out.as_object_mut() {
+            o.remove("actors");
+        }
+    } else {
+        out["actor"] = json!("mixed");
+        out["actors"] = json!(who);
+    }
+}
+
 fn encoder(bitrate: u32, kept_fps: f64, capture_fps: f64) -> Result<Encoder> {
     let config = EncoderConfig::new()
         .bitrate(BitRate::from_bps((bitrate as f64 * (kept_fps / 20.0).max(1.0)) as u32))
@@ -142,6 +163,8 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
     let mut written = 0u64;
     // Inputs of frames left out since the last kept one.
     let (mut dx, mut dy, mut wheel, mut pressed) = (0i64, 0i64, 0i64, Vec::<Value>::new());
+    // Who made those inputs, and the correction they were part of.
+    let (mut folded, mut correction) = (Vec::<String>::new(), Value::Null);
     let mut gap_before = vec![false; rows.len()];
     let mut g = false;
     for (i, r) in rows.iter().enumerate() {
@@ -162,6 +185,8 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
             // What was left out before a gap belongs to frames before it.
             (dx, dy, wheel) = (0, 0, 0);
             pressed.clear();
+            folded.clear();
+            correction = Value::Null;
             pending_gap = Some(json!({ "gap": true, "t": r["t"] }));
         }
         let rdx = r["dx"].as_i64().unwrap_or(0);
@@ -192,6 +217,16 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
             }
         }
         if !keep[i] {
+            if rdx != 0 || rdy != 0 || rwheel != 0 || !rpressed.is_empty() {
+                for a in actors_of(r) {
+                    if !folded.contains(&a) {
+                        folded.push(a);
+                    }
+                }
+                if correction.is_null() {
+                    correction = r["correction"].clone();
+                }
+            }
             dx += rdx;
             dy += rdy;
             wheel += rwheel;
@@ -215,6 +250,20 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
             }
         }
         out["pressed"] = Value::Array(std::mem::take(&mut pressed));
+        if !folded.is_empty() && r.get("actor").is_some() {
+            let mut who = actors_of(r);
+            for a in folded.drain(..) {
+                if !who.contains(&a) {
+                    who.push(a);
+                }
+            }
+            set_actors(&mut out, &who);
+        }
+        folded.clear();
+        if out.get("correction").is_none() && !correction.is_null() {
+            out["correction"] = std::mem::take(&mut correction);
+        }
+        correction = Value::Null;
         (dx, dy, wheel) = (0, 0, 0);
         writeln!(lines, "{out}")?;
         written += 1;
