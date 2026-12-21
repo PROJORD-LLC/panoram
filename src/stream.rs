@@ -423,12 +423,21 @@ fn stream_into(provider: Provider, url: &str, headers: &[(String, String)], mut 
         for (k, v) in headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        let mut resp = req.send_json(&body).map_err(|e| anyhow!("network error: {e}"))?;
+        let mut resp = req.send_json(&body).map_err(|e| {
+            crate::orb::online(false);
+            anyhow!("network error: {e}")
+        })?;
+        crate::orb::online(true);
         let status = resp.status().as_u16();
         let relay = crate::projord::is_relay(url);
-        if relay {
+        {
             let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-            crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            if relay {
+                crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            } else {
+                // The user's own key: a service's rate-limit count shows on the ring (part P).
+                crate::orb::read_rate_limits(&header);
+            }
         }
         if !(200..300).contains(&status) {
             if relay && status == 401 {
