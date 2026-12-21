@@ -12,7 +12,7 @@ use crate::ui_state::{Tone, UiHandle};
 use crate::{ears, telemetry, voice};
 use crossbeam_channel::RecvTimeoutError;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -1590,6 +1590,9 @@ fn controller(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         last_heard = Instant::now();
+        // Something new was said: answers still being worked out for earlier ones give way. The
+        // router says below whether it's for Pano at all.
+        let asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
         // Never let a {name} the user said reach the AI as if Pano wrote it (profile.rs).
         let raw = crate::profile::strip_marker(&raw);
         // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
@@ -2220,6 +2223,8 @@ fn controller(
             (false, true) => "follow_up",
             (false, false) => "command",
         };
+        // Not counted as something new while the router decides: it may not be for Pano.
+        ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
@@ -2279,6 +2284,10 @@ fn controller(
             }
         };
         drop(routing);
+        if !matches!(intent, Intent::Ignore | Intent::Pano(_)) {
+            ASKED.store(asked_before + 1, Ordering::Relaxed);
+        }
+        let asked_now = ASKED.load(Ordering::Relaxed);
 
         match intent {
             Intent::Ignore => {
@@ -2299,9 +2308,15 @@ fn controller(
                 telemetry::utterance(&raw, "chat", None);
                 fragments.clear();
                 settle(&ui, &current);
+                // They spoke again while this was worked out (asked again, or something else):
+                // that gets the answer, and this one is neither shown nor said.
+                if stale(asked_now, ASKED.load(Ordering::Relaxed), !utt_rx.is_empty()) {
+                    ui.log("Skipped a reply: you said something newer while it was worked out.");
+                    continue;
+                }
                 ui.message(reply.clone());
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
-                let _ = speak.send(reply);
+                let _ = speak.send(voice::reply(reply));
             }
             Intent::Question(q) => {
                 // Answered in the background like a chat reply: a running task carries on.
@@ -2316,6 +2331,10 @@ fn controller(
                         ui.caption("Searching the web");
                     }
                     match crate::ask::answer_with_sources(&settings, &q) {
+                        // Something newer was asked while this was looked up: that's answered instead.
+                        Ok(_) if stale(asked_now, ASKED.load(Ordering::Relaxed), false) => {
+                            ui.log("Skipped an answer: you asked something newer while it was looked up.");
+                        }
                         Ok((a, sources)) => {
                             // The first time it moved from their own key to Projord's AI: said once, first.
                             let a = match crate::projord::take_switch_line() {
@@ -2324,7 +2343,7 @@ fn controller(
                             };
                             // A searched answer starts with its sites' icons (part P).
                             ui.message_from(a.clone(), sources);
-                            let _ = speak.send(a);
+                            let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
                             let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
@@ -2497,11 +2516,38 @@ fn controller(
     ui.status("Idle");
 }
 
+/// Counts what the user asks. An answer worked out in the background (a question) is shown and
+/// said only if nothing newer was asked meanwhile, so only the newest answer is heard.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a reply worked out while the user went on talking should be dropped: they asked
+/// something newer (`now` isn't what it was when this was asked) or are already waiting to be
+/// heard again (`waiting`).
+fn stale(asked: u64, now: u64, waiting: bool) -> bool {
+    asked != now || waiting
+}
+
 fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
     t.push_back((Instant::now(), text));
     while t.len() > TRANSCRIPT_MAX
         || t.front().is_some_and(|(at, _)| at.elapsed() > TRANSCRIPT_WINDOW)
     {
         t.pop_front();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stale;
+
+    /// "How's it going?" said again while the first was still being answered: the first answer
+    /// is dropped, so only the newest is shown and said.
+    #[test]
+    fn newer_requests_drop_older_answers() {
+        // Nothing new since it was asked: shown and said.
+        assert!(!stale(4, 4, false));
+        // Asked again (still waiting to be routed), or something newer already handled.
+        assert!(stale(4, 4, true));
+        assert!(stale(4, 5, false));
     }
 }
