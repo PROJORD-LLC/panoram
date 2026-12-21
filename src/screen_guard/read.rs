@@ -180,6 +180,10 @@ fn describe_chain<T: Tree>(t: &T, chain: &[T::Node]) -> Option<Element> {
     let mut role = atspi_role(t.role(leaf), t.states(leaf) & EDITABLE != 0);
     let mut name = t.text(leaf);
     let mut rect = t.extents(leaf);
+    // A tab's × button: "Close" inside a page tab closes the tab.
+    if name.trim().eq_ignore_ascii_case("close") && chain.iter().rev().skip(1).take(3).any(|n| t.role(n) == 37) {
+        name = "Close tab".to_string();
+    }
     // The words or icon inside a button: the button is what's pressed, so its name counts.
     if matches!(role, Role::Other | Role::Action) {
         for up in chain.iter().rev().skip(1).take(3) {
@@ -449,6 +453,10 @@ mod win {
                 let mut cur = e;
                 for _ in 0..3 {
                     let Ok(parent) = walker.get_parent(&cur) else { break };
+                    // A tab's × button: "Close" there closes the tab.
+                    if matches!(parent.get_control_type(), Ok(ControlType::TabItem)) && name.trim().eq_ignore_ascii_case("close") {
+                        name = "Close tab".to_string();
+                    }
                     if role_of(&parent) == Role::Action {
                         let n = text_of(&parent);
                         if !n.is_empty() {
@@ -921,6 +929,25 @@ mod tests {
         t.nodes[4].1 = 0;
         assert!(atspi_focused(&t).is_none());
         assert!(atspi_at_point(&t, (1000, 720)).is_none());
+    }
+
+    /// A tab's × button reads as "Close tab", so closing the tab asks.
+    #[test]
+    fn a_tabs_close_button_is_close_tab() {
+        let all = [0, 0, 2000, 1200];
+        let t = Fake {
+            collection: true,
+            nodes: vec![
+                (14, 0, "", all, vec![1]),
+                (75, 0, "Firefox", all, vec![2]),
+                (23, ACTIVE, "Inbox", all, vec![3]),
+                (37, 0, "Inbox - Gmail", [0, 0, 240, 40], vec![4]),
+                (43, 0, "Close", [210, 10, 230, 30], vec![]),
+            ],
+        };
+        let e = atspi_at_point(&t, (220, 20)).unwrap();
+        assert_eq!(e.name, "Close tab");
+        assert_eq!(super::super::closes(&e.name), Some(super::super::What::CloseTab));
     }
 
     #[test]

@@ -250,6 +250,83 @@ pub fn in_voices(lines: &[(&str, String)]) -> String {
 /// The end of a streamed reply: whatever's left is spoken.
 pub const END: char = '\u{3}';
 
+/// Put first in the answer to something just asked ([`reply`]): whatever Pano is still saying,
+/// or has waiting to say, from before is dropped, so only the newest answer is heard.
+pub const REPLY: char = '\u{5}';
+
+/// The answer to what the user just asked, for the voice thread: it replaces anything older.
+pub fn reply(text: impl Into<String>) -> String {
+    format!("{REPLY}{}", text.into())
+}
+
+/// Whether a voice is playing replies: the bar then shows a reply's words as they're heard
+/// (overlay.rs), not before.
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn live() -> bool {
+    LIVE.load(Ordering::Relaxed)
+}
+
+/// The words the voice started on last: when, and whether they can be heard yet.
+struct Starting {
+    key: String,
+    at: Instant,
+    sounded: bool,
+}
+
+static STARTING: Mutex<Option<Starting>> = Mutex::new(None);
+
+/// What's compared to tell that a caption and a spoken line are the same words.
+fn key(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).take(48).collect()
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+fn note_starting(text: &str) {
+    if let Ok(mut s) = STARTING.lock() {
+        *s = Some(Starting { key: key(text), at: Instant::now(), sounded: false });
+    }
+}
+
+fn note_sounded() {
+    if let Ok(mut s) = STARTING.lock() {
+        if let Some(s) = s.as_mut() {
+            s.sounded = true;
+        }
+    }
+}
+
+/// Whether the voice is saying `text`, shown at `shown`: None when it isn't saying it, Some(false)
+/// while its first sound is being made, Some(true) once it plays.
+pub fn sounding(text: &str, shown: Instant) -> Option<bool> {
+    let s = STARTING.lock().ok()?;
+    let s = s.as_ref()?;
+    // Started for this caption: just before it showed (the voice thread can be first) or after.
+    let recent = s.at + Duration::from_millis(300) >= shown;
+    (recent && same_words(&s.key, &key(text))).then_some(s.sounded)
+}
+
+/// Moves whatever is waiting on the channel into `queue`; true when an answer to something newer
+/// ([`REPLY`]) is among it.
+fn newer_waiting(rx: &crossbeam_channel::Receiver<String>, queue: &mut VecDeque<String>) -> bool {
+    while let Ok(m) = rx.try_recv() {
+        queue.push_back(m);
+    }
+    queue.iter().any(|m| m.starts_with(REPLY))
+}
+
+/// Drops what an answer to something newer replaces: everything before the last [`REPLY`]. Returns
+/// how many were dropped.
+fn drop_replaced(current: &mut String, queue: &mut VecDeque<String>) -> usize {
+    let Some(last) = queue.iter().rposition(|m| m.starts_with(REPLY)) else { return 0 };
+    queue.drain(..last);
+    *current = queue.pop_front().unwrap_or_default();
+    last + 1
+}
+
 /// A reply arriving in pieces. Whatever writes the reply (the AI's stream) calls [`Self::chunk`]
 /// with each piece and [`Self::end`] when it's done; Pano starts speaking the first sentence
 /// while the rest is still coming.
@@ -338,12 +415,23 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
             if let (Some(s), Ok(mut c)) = (&speaker, echo.ctl.lock()) {
                 *c = Some(s.ctl.clone());
             }
+            LIVE.store(speaker.is_some(), Ordering::Relaxed);
+            // Messages taken off the channel early, to see whether a newer answer is among them.
+            let mut queue: VecDeque<String> = VecDeque::new();
             while running.load(Ordering::Relaxed) {
-                let msg = match rx.recv_timeout(Duration::from_millis(300)) {
+                let mut msg = match queue.pop_front().map(Ok).unwrap_or_else(|| rx.recv_timeout(Duration::from_millis(300))) {
                     Ok(t) => t,
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
+                // An answer to something asked since replaces this, and anything else before it.
+                if newer_waiting(&rx, &mut queue) {
+                    let n = drop_replaced(&mut msg, &mut queue);
+                    if n > 0 {
+                        crate::logs::append("voice", &format!("skipped {n} older line{} for the newest answer", if n == 1 { "" } else { "s" }));
+                    }
+                }
+                let msg = msg.strip_prefix(REPLY).unwrap_or(&msg).to_string();
                 // A stray end of a stream that was skipped.
                 if msg.starts_with(END) {
                     continue;
@@ -371,7 +459,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     // Still read the rest of a streamed reply, so its pieces aren't taken for
                     // new messages.
                     if streamed {
-                        while let Ok(m) = rx.recv_timeout(Duration::from_secs(120)) {
+                        while let Ok(m) = queue.pop_front().map(Ok).unwrap_or_else(|| rx.recv_timeout(Duration::from_secs(120))) {
                             if m.starts_with(END) {
                                 break;
                             }
@@ -387,6 +475,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 // Full loudness, in case the last reply ended while it was faded down.
                 ctl.fade_to(1.0, 1);
                 let stopping = || echo.hush.load(Ordering::Relaxed) || echo.cut.load(Ordering::Relaxed) || !running.load(Ordering::Relaxed);
+                // A newer answer came: this one stops where it is, with the short fade.
+                let mut replaced = false;
                 let asked = Instant::now();
                 let mut first = true;
                 let mut said_all = String::new();
@@ -398,6 +488,10 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         .collect()
                 });
                 let mut buf = if voiced.is_some() { String::new() } else { crate::profile::fill(&first_text) };
+                match &voiced {
+                    Some(lines) => note_starting(&lines.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ")),
+                    None => note_starting(&buf),
+                }
                 let mut done = !streamed;
                 // One sentence at a time: the first plays while the next is made (and, for a
                 // streamed reply, while the rest is still being written).
@@ -408,33 +502,66 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         None => complete_sentences(&mut buf, done).into_iter().map(|t| (voice.clone(), t)).collect(),
                     };
                     for (voice, sentence) in ready {
-                        if stopping() {
+                        if stopping() || replaced {
+                            break;
+                        }
+                        if newer_waiting(&rx, &mut queue) {
+                            replaced = true;
+                            ctl.stop();
                             break;
                         }
                         said_all.push_str(&sentence);
                         said_all.push(' ');
                         echo.record(&said_all);
                         let made = Instant::now();
-                        let made_now = if pause { model.say(&voice, &sentence, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, &sentence) };
-                        match made_now {
-                            Ok(Said::Voice(s)) => {
-                                let base = ctl.end();
-                                let marks: Vec<u64> = s.marks.iter().map(|&m| base + m as u64).collect();
-                                ctl.push(&s.samples, &marks);
-                                if first {
-                                    crate::logs::append(
-                                        "voice",
-                                        &format!(
-                                            "first sound {:.0} ms after the reply started ({:.2} s of speech made in {:.0} ms)",
-                                            asked.elapsed().as_secs_f32() * 1000.0,
-                                            s.samples.len() as f32 / 24_000.0,
-                                            made.elapsed().as_secs_f32() * 1000.0
-                                        ),
-                                    );
-                                }
+                        // The first sentence of a reply starts with its first few words, made on
+                        // their own so they play sooner; the rest is made while they play.
+                        let split = if first && !pause && !old_computer() { crate::voices::first_piece(&sentence) } else { None };
+                        let pieces: Vec<String> = match split {
+                            Some((head, tail)) => vec![head, tail],
+                            None => vec![sentence.clone()],
+                        };
+                        let last = pieces.len() - 1;
+                        for (n, piece) in pieces.iter().enumerate() {
+                            if n > 0 && (stopping() || newer_waiting(&rx, &mut queue)) {
+                                break;
                             }
-                            Ok(Said::Old(samples)) => ctl.push(&samples, &[]),
-                            Err(e) => crate::logs::append("voice", &format!("couldn't speak \"{sentence}\": {e}")),
+                            let made_now = if pause { model.say(&voice, piece, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece) };
+                            match made_now {
+                                Ok(Said::Voice(mut s)) => {
+                                    // Pieces of one sentence join where the sound does, as the
+                                    // model would have said them in one go.
+                                    if n < last {
+                                        s.trim_end();
+                                    }
+                                    // A reply starts with its first sound, not the model's third
+                                    // of a second of quiet; a later piece carries straight on.
+                                    if first || n > 0 {
+                                        s.trim_start(crate::voices::KEEP_LEAD);
+                                    }
+                                    let base = ctl.end();
+                                    let marks: Vec<u64> = s.marks.iter().map(|&m| base + m as u64).collect();
+                                    ctl.push(&s.samples, &marks);
+                                    if first && n == 0 {
+                                        note_sounded();
+                                        crate::logs::append(
+                                            "voice",
+                                            &format!(
+                                                "first sound {:.0} ms after the reply started ({:.2} s of speech made in {:.0} ms{})",
+                                                asked.elapsed().as_secs_f32() * 1000.0,
+                                                s.samples.len() as f32 / 24_000.0,
+                                                made.elapsed().as_secs_f32() * 1000.0,
+                                                if last > 0 { ", the rest of the sentence made while it plays" } else { "" }
+                                            ),
+                                        );
+                                    }
+                                }
+                                Ok(Said::Old(samples)) => {
+                                    ctl.push(&samples, &[]);
+                                    note_sounded();
+                                }
+                                Err(e) => crate::logs::append("voice", &format!("couldn't speak \"{piece}\": {e}")),
+                            }
                         }
                         if pause {
                             // A short pause between voices; a stop during it ends at once.
@@ -444,12 +571,19 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         }
                         first = false;
                     }
-                    if done || stopping() {
+                    if done || stopping() || replaced {
                         break;
                     }
                     // The next piece of the streamed reply.
-                    match rx.recv_timeout(Duration::from_secs(60)) {
+                    match queue.pop_front().map(Ok).unwrap_or_else(|| rx.recv_timeout(Duration::from_secs(60))) {
                         Ok(m) if m.starts_with(END) => done = true,
+                        // An answer to something newer: this reply ends here.
+                        Ok(m) if m.starts_with(REPLY) => {
+                            queue.push_front(m);
+                            replaced = true;
+                            ctl.stop();
+                            done = true;
+                        }
                         Ok(m) => {
                             let m = m.strip_prefix(PART).unwrap_or(&m);
                             buf.push_str(&crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m)));
@@ -459,8 +593,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 }
                 // A streamed reply that was stopped: read its remaining pieces.
                 if !done {
-                    while let Ok(m) = rx.recv_timeout(Duration::from_secs(60)) {
+                    while let Ok(m) = queue.pop_front().map(Ok).unwrap_or_else(|| rx.recv_timeout(Duration::from_secs(60))) {
                         if m.starts_with(END) {
+                            break;
+                        }
+                        if m.starts_with(REPLY) {
+                            queue.push_front(m);
                             break;
                         }
                     }
@@ -468,7 +606,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 // Until it's all been played, or it's stopped.
                 let longest = Instant::now() + Duration::from_secs(300);
                 while ctl.playing() && running.load(Ordering::Relaxed) && Instant::now() < longest {
-                    if echo.hush.swap(false, Ordering::Relaxed) {
+                    if echo.hush.swap(false, Ordering::Relaxed) || (!replaced && newer_waiting(&rx, &mut queue)) {
+                        replaced = true;
                         ctl.stop();
                     }
                     std::thread::sleep(Duration::from_millis(15));
@@ -481,6 +620,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 }
                 echo.speaking.store(false, Ordering::Relaxed);
             }
+            LIVE.store(false, Ordering::Relaxed);
             if let Some(sp) = &speaker {
                 sp.ctl.stop();
                 std::thread::sleep(Duration::from_millis(30));
@@ -538,6 +678,54 @@ mod tests {
 #[cfg(test)]
 mod stream_tests {
     use super::complete_sentences;
+
+    /// "How's it going?" asked twice while the first was still being answered: the second answer
+    /// replaces the first, whether the first is waiting or already playing, so one is heard.
+    #[test]
+    fn a_newer_answer_replaces_the_older() {
+        use super::{drop_replaced, newer_waiting, reply, REPLY};
+        use std::collections::VecDeque;
+        let (tx, rx) = crossbeam_channel::unbounded::<String>();
+        let mut queue = VecDeque::new();
+        // Lines that aren't answers to something new (a task's progress) don't replace anything.
+        tx.send("Opening Chrome.".into()).unwrap();
+        assert!(!newer_waiting(&rx, &mut queue));
+        let mut current = queue.pop_front().unwrap();
+        assert_eq!(drop_replaced(&mut current, &mut queue), 0);
+        // The first answer is taken up; the second arrives before it's made.
+        tx.send(reply("It's going well, thanks for asking.")).unwrap();
+        tx.send(reply("Pretty good! What can I do for you?")).unwrap();
+        let mut current = rx.recv().unwrap();
+        assert!(newer_waiting(&rx, &mut queue));
+        assert_eq!(drop_replaced(&mut current, &mut queue), 1);
+        assert_eq!(current, format!("{REPLY}Pretty good! What can I do for you?"));
+        assert!(queue.is_empty());
+        // While an answer plays, a newer one waiting is seen (and stops it); a later line that
+        // isn't an answer is kept to say after.
+        tx.send(reply("Sure.")).unwrap();
+        tx.send("Now, what would you like?".into()).unwrap();
+        assert!(newer_waiting(&rx, &mut queue));
+        let mut current = String::from("Older line.");
+        assert_eq!(drop_replaced(&mut current, &mut queue), 1);
+        assert_eq!(current, reply("Sure."));
+        assert_eq!(queue.len(), 1);
+    }
+
+    /// The bar shows a reply's words when the voice starts saying them (overlay.rs).
+    #[test]
+    fn tells_the_bar_when_a_reply_can_be_heard() {
+        use super::{note_sounded, note_starting, sounding};
+        use std::time::{Duration, Instant};
+        let shown = Instant::now();
+        note_starting("Thanks, Jordan. If you ever want to stop, just let me know.");
+        // The caption keeps bullets and line breaks; the same words still match.
+        assert_eq!(sounding("Thanks, Jordan.\nIf you ever want to stop, just let me know.", shown), Some(false));
+        assert_eq!(sounding("Something else entirely.", shown), None);
+        note_sounded();
+        assert_eq!(sounding("Thanks, Jordan. If you ever want to stop, just let me know.", shown), Some(true));
+        // The same words said long before aren't this caption's.
+        assert_eq!(sounding("Thanks, Jordan. If you ever want to stop, just let me know.", shown + Duration::from_secs(5)), None);
+    }
 
     #[test]
     fn speaks_sentences_as_they_complete() {

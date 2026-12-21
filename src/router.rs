@@ -43,7 +43,7 @@ For the NEW utterance, decide:
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -612,9 +612,15 @@ pub fn is_turn_off(text: &str) -> bool {
         "turn off assistant", "turn it off", "shut down", "shut yourself down", "shut yourself off",
         "shut off", "switch off", "switch yourself off", "power off", "stop listening",
         "go to sleep", "sleep", "deactivate", "deactivate yourself", "turn off listening",
-        "stop program", "close program", "exit program", "quit program",
+        "stop program", "close program", "exit program", "quit program", "close yourself",
+        "close yourself down", "close yourself off", "quit yourself", "exit yourself", "shut yourself",
+        "turn yourself off now", "close down",
     ];
-    OFF.contains(&phrase.as_str())
+    // Said to Pano by name ("Pano, quit"), these turn it off too; alone they may be about the app
+    // in front.
+    const NAMED_OFF: &[&str] = &["quit", "exit", "close", "close up", "shut down", "power down"];
+    let named = norm.split_whitespace().any(|w| matches!(w, "pano" | "panno" | "panoram" | "panorama"));
+    OFF.contains(&phrase.as_str()) || named && NAMED_OFF.contains(&phrase.as_str())
 }
 
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
@@ -905,6 +911,19 @@ mod voice_toggle_tests {
 #[cfg(test)]
 mod turn_off_tests {
     use super::is_turn_off;
+
+    /// The owner's log: "Can you close yourself?" went to the router and was taken as "you're in
+    /// the way". Closing, quitting or shutting Pano down turns it off, here, before the router.
+    #[test]
+    fn closing_pano_turns_it_off() {
+        for t in ["Can you close yourself?", "Close yourself.", "Pano, quit.", "Panoram, exit", "Turn yourself off", "Shut down.", "Pano close", "Quit yourself"] {
+            assert!(is_turn_off(t), "{t}");
+        }
+        for t in ["Quit", "Close", "Exit", "Close this tab", "Quit Chrome", "Close the window"] {
+            assert!(!is_turn_off(t), "{t}");
+        }
+        assert_eq!(super::bar_command("Can you close yourself?", true), None);
+    }
 
     #[test]
     fn turn_off_by_voice() {

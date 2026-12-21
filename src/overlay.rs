@@ -222,6 +222,10 @@ const WORD_FADE: f32 = 0.15;
 /// is busy. A message stays its reading time (about 150 words a minute) after its last word is in.
 const STATUS_HOLD: f32 = 3.0;
 const MESSAGE_HOLD: f32 = 3.0;
+/// Longest a reply's words wait for Pano's voice to start saying them.
+const VOICE_WAIT: f32 = 1.5;
+/// How long a reply waits for the voice to take it up before it's taken as one that isn't said.
+const NOT_SPOKEN_WAIT: f32 = 0.06;
 const MESSAGE_PER_WORD: f32 = 0.4;
 /// A question before something destructive stays until answered, or this long.
 const CONFIRM_HOLD: f32 = 120.0;
@@ -500,6 +504,25 @@ struct Content {
     pinned: bool,
     /// Where it came from (icons.rs keys): its icons start the text.
     sources: Vec<String>,
+    /// A reply whose words wait for Pano's voice to start saying them: its text, when it came
+    /// (on the clock and the bar's time).
+    for_voice: Option<(String, std::time::Instant, f32)>,
+}
+
+impl Content {
+    /// Its words start coming in now.
+    fn reveal_from(&mut self, t: f32) {
+        self.shown_at = t;
+        self.revealed_at = t + self.block.words as f32 * WORD_GAP + WORD_FADE;
+        self.until = if self.pinned {
+            f32::INFINITY
+        } else if self.tone == Tone::Confirm {
+            t + CONFIRM_HOLD
+        } else {
+            self.revealed_at + MESSAGE_HOLD + self.block.words as f32 * MESSAGE_PER_WORD
+        };
+        self.for_voice = None;
+    }
 }
 
 struct Drag {
@@ -988,7 +1011,7 @@ impl Bar {
             };
             // Cards offered for this message come up with it (cards.rs).
             self.media.set_cards(crate::cards::take(), dpi, max_w);
-            self.content = Some(Content {
+            let mut c = Content {
                 block,
                 kind: Kind::Message,
                 tone: shown.tone,
@@ -999,7 +1022,16 @@ impl Bar {
                 links: shown.links,
                 pinned: shown.pinned,
                 sources: shown.sources.clone(),
-            });
+                for_voice: None,
+            };
+            // With Pano's voice on, the words come in as it starts saying them, not before.
+            if reveal && crate::voice::live() {
+                c.for_voice = Some((text.to_string(), std::time::Instant::now(), t));
+                c.shown_at = f32::INFINITY;
+                c.revealed_at = f32::INFINITY;
+                c.until = f32::INFINITY;
+            }
+            self.content = Some(c);
             if shown.tone == Tone::Success {
                 self.orb.pop(t);
             }
@@ -1044,6 +1076,7 @@ impl Bar {
                 links: &[],
                 pinned: false,
                 sources: Vec::new(),
+                for_voice: None,
             });
         }
     }
@@ -1094,6 +1127,20 @@ impl Bar {
         if latest.id != self.seen {
             self.seen = latest.id;
             self.take(latest);
+        }
+        // A reply waiting for the voice: shown once it can be heard, or right away when the voice
+        // isn't saying it (spoken replies off), or after a while if the voice is slow.
+        if let Some(c) = self.content.as_mut() {
+            if let Some((text, came, came_t)) = &c.for_voice {
+                let waited = t - came_t;
+                let go = match crate::voice::sounding(text, *came) {
+                    Some(heard) => heard || waited > VOICE_WAIT,
+                    None => waited > NOT_SPOKEN_WAIT,
+                };
+                if go {
+                    c.reveal_from(t);
+                }
+            }
         }
         // Take down what has had its time.
         let expired = self.content.as_ref().is_some_and(|c| {

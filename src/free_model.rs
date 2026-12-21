@@ -283,7 +283,11 @@ fn port_free(port: u16) -> bool {
 
 /// Starts llama-server with the model (if Panoram's isn't running already) and waits until it
 /// answers. Returns its OpenAI-compatible address.
+/// Held while starting, so two starts at once (Panoram opening, Pano turning on) can't run two servers.
+static START_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn start() -> Result<String> {
+    let _one = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(url) = running_url() {
         return Ok(url);
     }
@@ -331,6 +335,48 @@ pub fn start() -> Result<String> {
 }
 
 /// Stops the server Panoram started (on quitting). Never touches one it didn't start.
+/// Set when the free model finished starting for a Pano that couldn't turn on without it.
+static READY_FOR_PANO: AtomicBool = AtomicBool::new(false);
+/// Set while [`start_for_pano`] is waiting, so a second "turn on" doesn't start another.
+static STARTING_FOR_PANO: AtomicBool = AtomicBool::new(false);
+
+/// Starts the free model (or waits for one still loading) in the background, for turning Pano on
+/// once it answers: [`take_ready_for_pano`] says when. `failed` hears why, if it can't.
+pub fn start_for_pano(failed: impl FnOnce(String) + Send + 'static) {
+    if STARTING_FOR_PANO.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let result = start().and_then(|url| {
+            // Already running but still loading: wait until it answers.
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(180) {
+                if answers(&url) {
+                    return Ok(url);
+                }
+                if running_url().is_none() {
+                    bail!("llama-server stopped while loading the model");
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            bail!("llama-server didn't answer within 3 minutes")
+        });
+        STARTING_FOR_PANO.store(false, Ordering::SeqCst);
+        match result {
+            Ok(_) => READY_FOR_PANO.store(true, Ordering::SeqCst),
+            Err(e) => {
+                crate::logs::append("free model", &format!("couldn't start for Pano: {e:#}"));
+                failed(format!("{e:#}"));
+            }
+        }
+    });
+}
+
+/// Whether the free model just became ready for a Pano waiting on it (once).
+pub fn take_ready_for_pano() -> bool {
+    READY_FOR_PANO.swap(false, Ordering::SeqCst)
+}
+
 pub fn stop() {
     if let Some((mut child, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
         let _ = child.kill();
