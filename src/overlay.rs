@@ -240,9 +240,9 @@ const STEPS: usize = 3;
 /// Lines of text drawn once to an alpha mask, with which word each pixel belongs to, so words can
 /// fade in one after another at almost no cost.
 pub(crate) struct TextBlock {
-    w: usize,
-    h: usize,
-    alpha: Vec<u8>,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) alpha: Vec<u8>,
     /// Word index + 1 per pixel (0: none).
     word: Vec<u16>,
     words: usize,
@@ -260,7 +260,7 @@ fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
 /// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "…" past each line's
 /// `max_lines`. A line starting "• " is a bullet point: its wrapped rows line up after the bullet.
 /// Words matching a link's words (ignoring trailing punctuation) are marked as that link.
-fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links: Links) -> TextBlock {
+pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links: Links) -> TextBlock {
     use ab_glyph::{point, Font, PxScale, ScaleFont};
     let empty = TextBlock { w: 0, h: 0, alpha: Vec::new(), word: Vec::new(), words: 0, link: Vec::new() };
     let Some(font) = font() else { return empty };
@@ -571,6 +571,8 @@ pub(crate) struct Bar {
     /// The ring showing (0 to 1, on the spring) and the share it sweeps to.
     ring: Spring,
     ring_f: Spring,
+    /// Cards, the audio player and the checkout's room, under the words (bar_media.rs).
+    media: crate::bar_media::Media,
 }
 
 fn ease_out(x: f32) -> f32 {
@@ -607,6 +609,7 @@ impl Bar {
             usage: None,
             ring: Spring::at(0.0),
             ring_f: Spring::at(1.0),
+            media: crate::bar_media::Media::default(),
             content: None,
             held: None,
             clicked_link: None,
@@ -811,6 +814,8 @@ impl Bar {
                 self.content = None;
                 self.held = None;
                 self.steps.clear();
+                self.media.set_cards(None, self.dpi, 0.0);
+                crate::media::close();
                 self.voice_until = self.t;
                 return;
             }
@@ -887,6 +892,7 @@ impl Bar {
                 self.content = None;
                 self.held = None;
                 self.steps.clear();
+                self.media.set_cards(None, dpi, 0.0);
             } else if self.content.as_ref().is_some_and(|c| c.kind == Kind::Steps) {
                 // The status line cleared: a message it covered comes back if it's still in time.
                 self.content = self.held.take().filter(|h| h.until > t);
@@ -911,6 +917,8 @@ impl Bar {
             } else {
                 revealed_at + MESSAGE_HOLD + words * MESSAGE_PER_WORD
             };
+            // Cards offered for this message come up with it (cards.rs).
+            self.media.set_cards(crate::cards::take(), dpi, max_w);
             self.content = Some(Content {
                 block,
                 kind: Kind::Message,
@@ -1012,9 +1020,16 @@ impl Bar {
         if self.held.as_ref().is_some_and(|h| h.until <= t) {
             self.held = None;
         }
+        // Cards leave with their message; the player and a checkout stay until they're done.
+        if self.media.has_cards() && !self.content.as_ref().is_some_and(|c| c.kind == Kind::Message) {
+            self.media.set_cards(None, dpi, 0.0);
+        }
+        self.media.reduce = self.reduce;
+        let max_w = self.max_text_w();
+        self.media.sync(dpi, max_w);
 
         // Open while in use; close once nothing holds it.
-        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some() || self.intro_until.is_some();
+        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some() || self.intro_until.is_some() || self.media.holds();
         if in_use && (!self.shown || self.closing) {
             self.open();
         } else if !in_use && self.shown && !self.closing {
@@ -1033,12 +1048,16 @@ impl Bar {
         // Size: the circle while opening or closing, else what's shown.
         let circle = CIRCLE * dpi;
         let block = self.block();
+        let (mw, mh) = self.media.size();
+        let gap = if block.is_some() && mh > 0.0 { crate::bar_media::TOP_GAP * dpi } else { 0.0 };
+        let ready = !self.closing && t >= self.open_at && self.intro_until.is_none();
         let (tw, th) = match block {
             // During Panoram's start, only the circle: text in the big bar would look broken, so
             // anything to say waits until it has settled at its usual size.
-            Some(b) if !self.closing && t >= self.open_at && self.intro_until.is_none() => {
-                ((TEXT_X + TEXT_RIGHT) * dpi + b.w as f32, (b.h as f32 + 2.0 * TEXT_TOP * dpi).max(circle))
+            Some(b) if ready => {
+                ((TEXT_X + TEXT_RIGHT) * dpi + (b.w as f32).max(mw), (b.h as f32 + gap + mh + 2.0 * TEXT_TOP * dpi).max(circle))
             }
+            None if ready && mh > 0.0 => ((TEXT_X + TEXT_RIGHT) * dpi + mw, (mh + 2.0 * TEXT_TOP * dpi).max(circle)),
             _ => (circle, circle),
         };
         // Place: under the pointer while dragged, else from the spot.
@@ -1178,7 +1197,7 @@ impl Bar {
     fn block(&self) -> Option<&TextBlock> {
         match &self.content {
             Some(c) => Some(&c.block),
-            None if self.shown && !self.closing => Some(&self.listening),
+            None if self.shown && !self.closing && self.media.is_empty() => Some(&self.listening),
             None => None,
         }
     }
@@ -1204,7 +1223,28 @@ impl Bar {
         let (ring, ring_f) = self.ring_target();
         let ringing = (self.ring.p - ring).abs() > 0.002 || self.ring.v.abs() > 0.01 || (self.ring_f.p - ring_f).abs() > 0.001 || self.ring_f.v.abs() > 0.01;
         let opening = self.t < self.open_at + 0.05 || self.intro_until.is_some();
-        moving || popping || revealing || recolouring || waves || ringing || self.busy || opening || self.drag.is_some()
+        let media = self.media.animating();
+        moving || popping || revealing || recolouring || waves || ringing || self.busy || opening || self.drag.is_some() || media
+    }
+
+    /// Where the media area starts on screen (under the words).
+    fn media_origin(&self) -> (f32, f32) {
+        let dpi = self.dpi;
+        let below = self.block().map_or(0.0, |b| b.h as f32 + crate::bar_media::TOP_GAP * dpi);
+        (self.x.p + TEXT_X * dpi, self.y.p + TEXT_TOP * dpi + below)
+    }
+
+    /// The checkout's room on screen, once the bar has settled around it (None while it moves).
+    pub fn checkout_rect(&self) -> Option<(i32, i32, i32, i32)> {
+        let (rx, ry, rw, rh) = self.media.checkout_room()?;
+        let (tx, ty, tw, th) = self.target;
+        let d = self.dpi;
+        let settled = self.shown && !self.closing && self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d);
+        if !settled {
+            return None;
+        }
+        let (ox, oy) = self.media_origin();
+        Some(((ox + rx).round() as i32, (oy + ry).round() as i32, rw.round() as i32, rh.round() as i32))
     }
 
     /// Seconds until something shown is due to be taken down (to wake for it while at rest).
@@ -1261,7 +1301,7 @@ impl Bar {
     pub fn max_frame(dpi: f32, area: Area) -> (usize, usize) {
         let m = 2.0 * MARGIN * dpi;
         let w = ((TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0).max(CIRCLE * INTRO_ZOOM) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
-        let h = ((area.b - area.t) * 0.6 + 2.0 * TEXT_TOP * dpi + LINE * dpi) * (1.0 + MAX_STRETCH) + m;
+        let h = ((area.b - area.t) * 0.6 + 2.0 * TEXT_TOP * dpi + LINE * dpi + crate::checkout::HEIGHT * dpi) * (1.0 + MAX_STRETCH) + m;
         (w, h.ceil() as usize + 2)
     }
 
@@ -1357,6 +1397,10 @@ impl Bar {
             qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
         };
 
+        // Cards, the player and the checkout's room (bar_media.rs), under the words.
+        let has_media = !self.media.is_empty() && widen > 0.0;
+        let (media_x, media_y) = self.media_origin();
+
         for j in 0..bh {
             let py = oy + j as f32 + 0.5;
             for i in 0..bw {
@@ -1370,6 +1414,10 @@ impl Bar {
                 let d = sdf(lx, ly) * sc;
                 let cover = (0.5 - d).clamp(0.0, 1.0);
                 if cover <= 0.0 {
+                    continue;
+                }
+                // The checkout's room is left clear: its own window shows there, and takes clicks.
+                if has_media && self.media.in_checkout(cx + lx - media_x, cy + ly - media_y) {
                     continue;
                 }
                 let mut a = 0.0;
@@ -1454,6 +1502,11 @@ impl Bar {
                             }
                         }
                     }
+                    if has_media {
+                        let fr = if bx >= ex { 0.0 } else if fade_x > 0.5 && bx > ex - fade_x { (ex - bx) / fade_x } else { 1.0 };
+                        let fb = if by >= ey { 0.0 } else if fade_y > 0.5 && by > ey - fade_y { (ey - by) / fade_y } else { 1.0 };
+                        self.media.paint(bx - media_x, by - media_y, t, &mut c, &mut a, widen * fr * fb * cover);
+                    }
                 }
                 let a = (a * fade).min(1.0);
                 if a > 0.002 {
@@ -1477,7 +1530,7 @@ const RING_W: f32 = 3.0;
 
 /// The ring's colour for what's left: green at half, orange at a quarter, red at none, blended in
 /// OKLCH so it stays bright between them (no muddy brown). The bar's own green, orange and red.
-fn usage_colour(left: f32) -> [f32; 3] {
+pub(crate) fn usage_colour(left: f32) -> [f32; 3] {
     let f = left.clamp(0.0, 0.5);
     let (a, b, t) = if f < 0.25 { (RED[1], ORANGE[1], f / 0.25) } else { (ORANGE[1], GREEN[1], (f - 0.25) / 0.25) };
     let (p, q) = (oklch(a), oklch(b));
@@ -1527,7 +1580,7 @@ fn from_oklab(o: [f32; 3]) -> [f32; 3] {
 }
 
 /// Paints `src` at alpha `sa` over the straight colour `c` with alpha `a`.
-fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
+pub(crate) fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
     if sa <= 0.0 {
         return;
     }
@@ -1540,12 +1593,12 @@ fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
     *a = na;
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub(crate) fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -1887,6 +1940,10 @@ mod imp {
                     bar.set_area(a);
                 }
                 bar.reduce = reduce_motion();
+            }
+            // The checkout's window goes where the bar made room for it (checkout.rs).
+            if crate::checkout::is_open() {
+                crate::checkout::place(bar.checkout_rect());
             }
             if bar.take_spot_changed() {
                 let _ = std::fs::write(spot_path(), bar.saved_spot());

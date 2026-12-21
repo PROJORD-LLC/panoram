@@ -70,6 +70,9 @@ fn mcp_tool(name: &str) -> Option<String> {
         ("merge", "merge changes"), ("pay", "make a payment"), ("purchase", "buy something"),
         ("buy", "buy something"), ("transfer", "move money or ownership"), ("refund", "make a refund"),
         ("install", "install something"), ("kill", "end a process"), ("terminate", "end something"),
+        // Added for connectors (part O): spending and ending things in a service.
+        ("cancel", "cancel something"), ("charge", "charge someone"), ("subscribe", "start a subscription"),
+        ("checkout", "check out"), ("order", "place an order"), ("withdraw", "move money"), ("payout", "move money"),
     ];
     RISKY.iter().find(|(w, _)| tool.contains(w)).map(|(_, why)| why.to_string())
 }
