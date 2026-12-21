@@ -236,7 +236,7 @@ const RING_FROM: f32 = 0.5;
 const RING_SHRINK: f32 = 0.17;
 const RING_R: f32 = 21.0;
 const RING_W: f32 = 3.0;
-const ORB_R: f32 = 16.0;
+pub(crate) const ORB_R: f32 = 16.0;
 /// How long an event's motion runs (shake, nod, pop), and a finished step's spot.
 const SHAKE: f32 = 0.18;
 const NOD: f32 = 0.18;
