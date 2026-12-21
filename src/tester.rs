@@ -1267,7 +1267,7 @@ mod imp {
                 close(open.take());
             }
             let t_check = Instant::now();
-            let s = match if paused_now { Err("paused (Ctrl+Alt+P or say \"resume recording\")".to_string()) } else { watch.check(fg, true) } {
+            let s = match if paused_now { Err("paused (Ctrl+Alt+P, or ask Pano to go on)".to_string()) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
                     if let Some(o) = open.as_mut() {

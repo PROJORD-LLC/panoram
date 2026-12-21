@@ -192,7 +192,9 @@ came from in words, such as \"Reuters says\" or \"according to Wikipedia\".",
     if q.about_pano && !facts.trim().is_empty() {
         p.push_str(
             "\n\nThe question is about you, Pano, the voice assistant in the Panoram app. Answer \
-from these facts. If they don't cover it, say you're not sure, and that projord.com/panoram has more.\n<facts>\n",
+from these facts. If they don't cover it, say you're not sure, and that projord.com/panoram has more. \
+People can ask for anything here in their own words, so say what's possible (\"I can change my voice\") \
+and never tell them the exact words to say. Asked what you can do, describe a few things in a sentence.\n<facts>\n",
         );
         p.push_str(facts.trim());
         p.push_str("\n</facts>");
