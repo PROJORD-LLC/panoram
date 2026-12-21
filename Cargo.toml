@@ -32,7 +32,6 @@ regex = "1"
 # The Projord sign-in, in the system credential store (account.rs).
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-tts = "0.26"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -122,8 +121,6 @@ opt-level = "s"
 [profile.release.package.csv-core]
 opt-level = "s"
 [profile.release.package.keyring]
-opt-level = "s"
-[profile.release.package.tts]
 opt-level = "s"
 [profile.release.package.regex]
 opt-level = "s"

@@ -470,7 +470,7 @@ pub fn voice_toggle(text: &str) -> Option<bool> {
         .chars()
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
         .collect();
-    const FILLER: &[&str] = &["hey", "panoram", "please", "can", "could", "you", "your", "the", "now", "ok", "okay"];
+    const FILLER: &[&str] = &["hey", "pano", "panoram", "please", "can", "could", "you", "your", "the", "now", "ok", "okay"];
     let words: Vec<&str> = norm
         .split_whitespace()
         .filter(|w| !FILLER.contains(w))

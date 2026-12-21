@@ -1119,6 +1119,8 @@ fn controller(
         });
     }
     let echo = Arc::new(voice::Echo::default());
+    // A new conversation starts in Pano's normal voice.
+    voice::set_old_computer(false);
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
@@ -1182,6 +1184,8 @@ fn controller(
     let mut chat_page: Option<(usize, Instant)> = None;
     // When Pano asked "Delete it?": the next thing said answers it.
     let mut pending_delete: Option<Instant> = None;
+    // When the voices were last listed: a bare name right after picks one.
+    let mut voices_offered: Option<Instant> = None;
     // When Pano asked "Leave?" about the Training Program.
     let mut pending_leave: Option<Instant> = None;
     // The service's models, for changing them by voice (settings.rs): one free request, in the
@@ -1300,6 +1304,85 @@ fn controller(
             }
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // Pano's voices (voices.rs): "what voices are there?" (each says hello in its own voice),
+        // "let me hear Fenrir" (a sample, no switch), "switch to the British man's voice".
+        if crate::voices::asks_list(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            let lines = crate::voices::list_lines(&voice::voice());
+            ui.message(lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n"));
+            let _ = speak.send(voice::in_voices(&lines));
+            voices_offered = Some(Instant::now());
+            telemetry::utterance(&raw, "voices", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        if let Some(v) = crate::voices::asks_try(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            let line = crate::voices::sample_line(v);
+            ui.message(line.clone());
+            let _ = speak.send(voice::in_voices(&[(v.id, line)]));
+            voices_offered = Some(Instant::now());
+            telemetry::utterance(&raw, "voice_try", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        let picked = crate::voices::asks_switch(&raw)
+            .or_else(|| voices_offered.filter(|t| t.elapsed() < Duration::from_secs(60)).and_then(|_| crate::voices::named(&raw)));
+        if let Some(v) = picked {
+            voices_offered = None;
+            ui.user(raw.clone());
+            echo.hush();
+            voice::set_voice(v.id);
+            voice::set_old_computer(false);
+            let text = format!("Okay. This is {}, {}.", v.name, v.who);
+            ui.message(text.clone());
+            // Answered in the new voice, even with spoken replies off: that's what was asked.
+            let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            ui.log(format!("Voice changed by voice to {}.", v.id));
+            telemetry::utterance(&raw, "voice_switch", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // The easter egg (daisy.rs): a song, and the old computer voice.
+        if crate::daisy::asks_song(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            let (song, starts) = crate::daisy::sing();
+            if voice::play(&echo, &song, &crate::daisy::LYRICS.join(" ")) {
+                let (ui2, echo2) = (ui.clone(), echo.clone());
+                let _ = std::thread::Builder::new().name("song".into()).spawn(move || {
+                    let t0 = Instant::now();
+                    for (line, at) in crate::daisy::LYRICS.iter().zip(&starts) {
+                        let wait = Duration::from_secs_f32(*at).saturating_sub(t0.elapsed());
+                        std::thread::sleep(wait);
+                        if echo2.cut_or_hushed() {
+                            return;
+                        }
+                        ui2.message(line.to_string());
+                    }
+                    std::thread::sleep(Duration::from_secs_f32((song.len() as f32 / 24_000.0 - t0.elapsed().as_secs_f32()).max(0.0)));
+                    echo2.done_playing();
+                });
+            } else {
+                ui.message(crate::daisy::LYRICS.join("\n"));
+            }
+            telemetry::utterance(&raw, "song", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        if let Some(on) = crate::daisy::asks_old_voice(&raw) {
+            ui.user(raw.clone());
+            voice::set_old_computer(on);
+            let text = if on { "Okay. I'll talk like an old computer until we're done." } else { "Okay, back to my normal voice." };
+            ui.message(text);
+            let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            telemetry::utterance(&raw, "old_voice", None);
             push_transcript(&mut transcript, raw);
             continue;
         }

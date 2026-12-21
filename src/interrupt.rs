@@ -1,0 +1,222 @@
+//! Pano stops when you start talking, like a person would.
+//!
+//! The ears hand every 30 ms of microphone sound here while Pano is speaking. Pano's own voice
+//! comes back through the mic too, so each frame is compared with what Pano was playing just
+//! before (Panoram has it exactly, speaker.rs): sound well above what that echo explains is
+//! someone else.
+//!
+//! - At once: Pano fades down within about 100 ms of the first sound that isn't its own.
+//! - A cough or a door (no steady pitch, and short) brings it back up.
+//! - Real speech (a voice's pitch for a few frames) makes it stop: it finishes the syllable it's
+//!   on, with the consonants that close it, then stops with a short fade, never a click.
+//!
+//! How it stops can be changed for listening tests (PANORAM_STOP): `plain` stops at once with a
+//! 12 ms fade and no fading down first, `fade` fades down then stops at once once it's sure,
+//! `syllable` (the default) fades down then finishes the syllable.
+
+use crate::speaker::Control;
+use std::time::{Duration, Instant};
+
+/// Frames of someone else's sound (30 ms each) before Pano fades down.
+const DUCK_FRAMES: usize = 2;
+/// Pitched frames of someone else's voice before Pano stops.
+const STOP_PITCHED: usize = 4;
+/// Quiet frames after which a fade-down is undone (a cough, a door).
+const RESUME_FRAMES: usize = 8;
+/// How loud Pano gets while it's deciding.
+const DUCKED: f32 = 0.18;
+/// Sound this many times above the echo Pano's own voice explains is someone else.
+const OVER_ECHO: f32 = 4.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Plain,
+    Fade,
+    Syllable,
+}
+
+impl Mode {
+    pub fn from_env() -> Mode {
+        match std::env::var("PANORAM_STOP").as_deref() {
+            Ok("plain") => Mode::Plain,
+            Ok("fade") => Mode::Fade,
+            _ => Mode::Syllable,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Act {
+    None,
+    Duck,
+    Resume,
+    /// Stopped; how long until it's silent.
+    Stop(Duration),
+}
+
+pub struct Watch {
+    mode: Mode,
+    /// How loud Pano's echo is at the mic for how loud it plays (learned while it talks).
+    coupling: f32,
+    learned: usize,
+    other: usize,
+    pitched: usize,
+    quiet: usize,
+    ducked: bool,
+    stopped: bool,
+    /// When someone else's sound began, for measuring.
+    pub onset: Option<Instant>,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Watch::new(Mode::from_env())
+    }
+}
+
+fn rms(x: &[f32]) -> f32 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+impl Watch {
+    pub fn new(mode: Mode) -> Watch {
+        Watch { mode, coupling: 0.0, learned: 0, other: 0, pitched: 0, quiet: 0, ducked: false, stopped: false, onset: None }
+    }
+
+    /// Pano started or stopped a reply: start over (the room's echo is kept).
+    pub fn reset(&mut self) {
+        self.other = 0;
+        self.pitched = 0;
+        self.quiet = 0;
+        self.ducked = false;
+        self.stopped = false;
+        self.onset = None;
+    }
+
+    /// The loudest 30 ms of what Pano played in the 300 ms before now: the echo can arrive any
+    /// time in that window (speaker and mic delays).
+    fn echo_level(played: &[f32]) -> f32 {
+        let w = 720; // 30 ms at 24 kHz
+        played.chunks(240).enumerate().map(|(i, _)| rms(&played[i * 240..(i * 240 + w).min(played.len())])).fold(0.0, f32::max)
+    }
+
+    /// One frame of the mic. `mic_rms` is its loudness, `voiced` whether it's above the room's
+    /// noise, `pitched` whether it has a voice's steady pitch, `played` what Pano played over the
+    /// 330 ms before now (24 kHz). Acts on `ctl`.
+    pub fn frame(&mut self, mic_rms: f32, voiced: bool, pitched: bool, played: &[f32], ctl: Option<&Control>) -> Act {
+        if self.stopped {
+            return Act::None;
+        }
+        let echo = Self::echo_level(played);
+        let ratio = if echo > 1e-4 { mic_rms / echo } else { f32::INFINITY };
+        // Learn the echo from frames that look like it: the first few while Pano plays (nobody
+        // interrupts in the first tenth of a second), then any frame close to what's known.
+        let learning = self.learned < 5 && echo > 1e-3;
+        let someone = voiced && !learning && (echo <= 1e-4 || mic_rms > OVER_ECHO * self.coupling.max(0.01) * echo);
+        if voiced && echo > 1e-3 && !someone && ratio.is_finite() {
+            self.coupling = if self.learned == 0 { ratio } else { self.coupling * 0.9 + ratio.min(self.coupling * 2.0) * 0.1 };
+            self.learned += 1;
+        }
+        if someone {
+            if self.other == 0 {
+                self.onset = Some(Instant::now() - Duration::from_millis(30));
+            }
+            self.other += 1;
+            self.quiet = 0;
+            if pitched {
+                self.pitched += 1;
+            }
+        } else {
+            self.quiet += 1;
+        }
+        // A short sound that went away (before Pano faded down) is forgotten.
+        if !self.ducked && self.quiet >= RESUME_FRAMES {
+            self.other = 0;
+            self.pitched = 0;
+            self.onset = None;
+        }
+        let Some(ctl) = ctl else { return Act::None };
+        match self.mode {
+            Mode::Plain => {
+                if self.other >= DUCK_FRAMES && self.pitched >= 1 {
+                    self.stopped = true;
+                    ctl.stop();
+                    return Act::Stop(Duration::from_millis(12));
+                }
+            }
+            Mode::Fade | Mode::Syllable => {
+                if !self.ducked && self.other >= DUCK_FRAMES {
+                    self.ducked = true;
+                    ctl.fade_to(DUCKED, 60);
+                    return Act::Duck;
+                }
+                if self.ducked && self.pitched >= STOP_PITCHED {
+                    self.stopped = true;
+                    let left = if self.mode == Mode::Fade {
+                        ctl.stop();
+                        12 * 24
+                    } else {
+                        ctl.stop_at_mark(12 * 24)
+                    };
+                    return Act::Stop(Duration::from_secs_f32(left as f32 / 24_000.0));
+                }
+                if self.ducked && self.quiet >= RESUME_FRAMES {
+                    self.ducked = false;
+                    self.other = 0;
+                    self.pitched = 0;
+                    self.onset = None;
+                    ctl.fade_to(1.0, 150);
+                    return Act::Resume;
+                }
+            }
+        }
+        Act::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(amp: f32) -> Vec<f32> {
+        (0..7920).map(|i| amp * (i as f32 * 0.05).sin()).collect()
+    }
+
+    #[test]
+    fn own_echo_never_stops_it() {
+        let mut w = Watch::new(Mode::Syllable);
+        let played = tone(0.3);
+        // The mic hears Pano at a tenth of its level, a little louder or softer each frame.
+        for i in 0..200 {
+            let mic = 0.3 * 0.707 * 0.1 * (1.0 + 0.3 * ((i as f32) * 0.7).sin());
+            assert_eq!(w.frame(mic, true, true, &played, None), Act::None, "frame {i}");
+            assert!(w.other == 0, "frame {i} taken for someone else");
+        }
+    }
+
+    #[test]
+    fn a_voice_over_it_stops_it_and_a_cough_doesnt() {
+        let played = tone(0.3);
+        let echo = 0.3 * 0.707 * 0.1;
+        let mut w = Watch::new(Mode::Syllable);
+        for _ in 0..20 {
+            w.frame(echo, true, true, &played, None);
+        }
+        // A cough: loud, no pitch, two frames; then quiet.
+        let mut someone = 0;
+        for i in 0..12 {
+            let loud = i < 2;
+            w.frame(if loud { echo * 10.0 } else { echo }, true, false, &played, None);
+            someone += w.other.min(1);
+        }
+        assert!(someone > 0 && w.other == 0 && w.pitched == 0, "the cough was forgotten");
+        // A voice: loud and pitched.
+        for _ in 0..STOP_PITCHED {
+            w.frame(echo * 8.0, true, true, &played, None);
+        }
+        assert!(w.pitched >= STOP_PITCHED);
+    }
+}

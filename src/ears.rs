@@ -160,7 +160,28 @@ fn run(
             a.poke();
         }
     };
-    vad_loop(&rx, rate, running, voice, wake, |utterance, last_chance| {
+    // Stopping Pano when someone talks over it (interrupt.rs).
+    let mut watch = crate::interrupt::Watch::default();
+    let on_frame = |rms: f32, voiced: bool, pitched: bool| {
+        if !echo.speaking() {
+            watch.reset();
+            return;
+        }
+        let Some(ctl) = echo.control() else { return };
+        let now = std::time::Instant::now();
+        let played = ctl.played_around(now - Duration::from_millis(330), Duration::from_millis(330));
+        match watch.frame(rms, voiced, pitched, &played, Some(&ctl)) {
+            crate::interrupt::Act::Duck => ui.trace("Someone's talking: Pano fades down"),
+            crate::interrupt::Act::Resume => ui.trace("Only a noise: Pano carries on"),
+            crate::interrupt::Act::Stop(left) => {
+                echo.cut();
+                let from = watch.onset.map(|o| o.elapsed() + left).unwrap_or(left);
+                ui.log(format!("Interrupted: Pano stops ({:.0} ms from your first sound to silence)", from.as_secs_f32() * 1000.0));
+            }
+            crate::interrupt::Act::None => {}
+        }
+    };
+    vad_loop(&rx, rate, running, voice, wake, on_frame, |utterance, last_chance| {
         // When this audio began (it ended just now), to tell whether Panoram was talking over it.
         let started = std::time::Instant::now()
             - std::time::Duration::from_secs_f32(utterance.len() as f32 / rate as f32);
@@ -311,6 +332,7 @@ fn vad_loop(
     running: &AtomicBool,
     voice: &VoiceMeter,
     wake: impl Fn(bool),
+    mut on_frame: impl FnMut(f32, bool, bool),
     mut on_utterance: impl FnMut(&[f32], bool) -> bool,
 ) {
     let frame_len = rate * FRAME_MS / 1000;
@@ -347,14 +369,17 @@ fn vad_loop(
                 (noise * 3.0).max(0.008)
             };
             let voiced = rms > threshold;
+            let mut has_pitch = false;
             if voiced {
                 if let Some(hz) = meter::estimate_pitch(&frame, rate) {
                     pitch = pitch * 0.6 + meter::pitch_norm(hz) * 0.4;
                     pitched += 1;
+                    has_pitch = true;
                 }
             } else if !in_speech && !held {
                 pitched = 0;
             }
+            on_frame(rms, voiced, has_pitch);
             let talking = pitched >= TALKING_FRAMES;
             // Speech under way, or a sentence held for its end: it will be transcribed soon.
             if in_speech || held {
