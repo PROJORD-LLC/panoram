@@ -79,6 +79,13 @@ pub fn pack_cards(p: &Plans) -> Vec<Card> {
 }
 
 pub fn usage_card(u: &projord::Usage) -> Card {
+    if u.free_paused {
+        let mut lines = vec!["Free usage".to_string(), format!("Paused until {}", projord::pause_until(u.resets_at))];
+        if u.pack_credits > 0 {
+            lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
+        }
+        return Card { pic: Pic::Usage(0.0), lines };
+    }
     let mut lines = vec!["Today's usage".to_string(), format!("{} left", projord::percent(u.left))];
     if let Some(at) = u.resets_at {
         lines.push(format!("Resets {}", projord::spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())).replace("Resets at tomorrow", "Resets tomorrow"));
@@ -268,8 +275,11 @@ mod tests {
         let k = pack_cards(&plans());
         assert_eq!(k[0].lines, vec!["$5 pack", "5,000 credits"]);
         assert!(matches!(k[1].pic, Pic::Tokens(2)));
-        let u = usage_card(&projord::Usage { left: 0.2, resets_at: None, pack_credits: 300 });
+        let u = usage_card(&projord::Usage { left: 0.2, resets_at: None, pack_credits: 300, free_paused: false });
         assert_eq!(u.lines, vec!["Today's usage", "20% left", "300 credits from packs"]);
+        let jan1 = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let p = usage_card(&projord::Usage { left: 0.0, resets_at: Some(jan1), pack_credits: 300, free_paused: true });
+        assert_eq!(p.lines, vec!["Free usage", "Paused until January 1", "300 credits from packs"]);
     }
 
     #[test]
