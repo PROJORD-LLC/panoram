@@ -71,6 +71,7 @@ mod popup;
 mod recorder;
 mod router;
 mod screen;
+mod search;
 mod screen_guard;
 mod selftest;
 mod shortcut;
