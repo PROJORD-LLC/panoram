@@ -239,7 +239,12 @@ fn compile_options<'a>(constants: &'a [(&'a str, f64)]) -> wgpu::PipelineCompila
     wgpu::PipelineCompilationOptions { constants, zero_initialize_workgroup_memory: zero }
 }
 
+/// Held while listing graphics cards. Some drivers lock up when two threads list or open cards at
+/// once (seen with device.rs's list during the engine's start), so every list takes this first.
+pub(crate) static CARDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn pick_adapter(instance: &wgpu::Instance) -> Result<wgpu::Adapter> {
+    let _cards = CARDS.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(want) = std::env::var("PANORAM_GPU") {
         let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let names: Vec<String> = all.iter().map(|a| format!("{} ({:?})", a.get_info().name, a.get_info().backend)).collect();
