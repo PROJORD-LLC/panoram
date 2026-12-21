@@ -3,8 +3,8 @@
 //! accounts.projord.com live (projord.rs), and each shows as cards in the bar: a plan with its
 //! orb, the usage with Pano's orb and its ring, a pack with its stack of tokens.
 //!
-//! Buying opens Stripe's checkout for that plan or pack in the bubble (checkout.rs), the one place
-//! in the bar that can be clicked and typed in. Like every purchase, it waits for the person's
+//! Buying opens the checkout for that plan or pack in the bubble (checkout.rs): Projord's page with
+//! Stripe's payment form in it, the one place in the bar that can be clicked and typed in. Like every purchase, it waits for the person's
 //! spoken yes first.
 
 use super::mcp::Tool;
@@ -211,11 +211,14 @@ enum Checkout {
 }
 
 /// Stripe's checkout for the signed-in account, from accounts.projord.com (`POST /api/checkout`).
+/// With `app`, the answer is accounts.projord.com/checkout: Projord's page holding Stripe's
+/// embedded payment form, its key and secret after the `#` (never sent to a server). Someone
+/// already paying by card gets Stripe's own confirm page for the switch instead.
 fn checkout_url(b: &Buy) -> Result<Checkout> {
     let token = crate::account::access_token()?.ok_or_else(|| anyhow!("The user isn't signed in to a Projord account, which buying needs."))?;
     let body = match b {
-        Buy::Plan(plan, period) => json!({ "kind": "plan", "plan": plan, "period": period }),
-        Buy::Pack(d) => json!({ "kind": "pack", "pack": format!("credits-{d}") }),
+        Buy::Plan(plan, period) => json!({ "kind": "plan", "plan": plan, "period": period, "app": true }),
+        Buy::Pack(d) => json!({ "kind": "pack", "pack": format!("credits-{d}"), "app": true }),
     };
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
     let mut res = agent
