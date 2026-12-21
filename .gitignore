@@ -11,3 +11,6 @@ supabase/.temp
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# Local worker secrets (wrangler dev)
+.dev.vars
