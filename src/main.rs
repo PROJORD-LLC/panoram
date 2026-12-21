@@ -20,6 +20,7 @@ mod config;
 mod connect;
 mod connectors;
 mod settings;
+mod sleep;
 mod history;
 mod tray;
 mod care;
@@ -84,6 +85,10 @@ mod pronounce;
 mod profile;
 mod projord;
 mod voice_check;
+mod voiceprint;
+mod fetch;
+mod bundle;
+mod free_model;
 
 use config::{Config, Provider};
 use eframe::egui;
@@ -110,6 +115,43 @@ fn main() -> eframe::Result {
         if let Err(e) = selftest::run(args.next()) {
             eprintln!("self-test failed: {e:#}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // The release workflow's steps for the full build (bundle.rs): download what it carries into a
+    // folder, and add that folder to the end of Panoram.exe.
+    if std::env::args().nth(1).as_deref() == Some("--fetch-models") {
+        let dir = std::env::args().nth(2).unwrap_or_else(|| "models".into());
+        if let Err(e) = bundle::fetch_into(std::path::Path::new(&dir)) {
+            eprintln!("--fetch-models failed: {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--bundle-check") {
+        let dir = std::env::args().nth(2).unwrap_or_else(|| "bundle-check".into());
+        match bundle::check(std::path::Path::new(&dir)) {
+            Ok((n, bytes)) => println!("{n} files, {bytes} bytes, all checked"),
+            Err(e) => {
+                eprintln!("--bundle-check failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--pack-models") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        let result = match (std::env::current_exe(), a.first(), a.get(1)) {
+            (Ok(exe), Some(dir), Some(out)) => bundle::pack(&exe, std::path::Path::new(dir), std::path::Path::new(out)),
+            _ => Err(anyhow::anyhow!("usage: Panoram --pack-models <folder> <out.exe>")),
+        };
+        match result {
+            Ok(n) => println!("{n} bytes"),
+            Err(e) => {
+                eprintln!("--pack-models failed: {e:#}");
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
@@ -343,6 +385,28 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--wake-check") {
+        match sleep::wake_check(std::env::args().nth(2).as_deref().unwrap_or("")) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("wake check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--asleep-bench") {
+        let secs = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(60);
+        match sleep::asleep_bench(secs) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("asleep bench failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--wake-bench") {
+        match sleep::wake_bench() {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("wake bench failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--speech-compare") {
         match whisper::compare(std::env::args().nth(2).as_deref().unwrap_or("")) {
             Ok(s) => println!("{s}"),
@@ -464,6 +528,10 @@ struct App {
     update_said: bool,
     /// Turned on once as Panoram started (no window to press Enable in).
     turned_on_at_start: bool,
+    /// Started by the computer at sign-in, with setup done: it starts asleep (part K).
+    start_asleep: bool,
+    /// Asleep: listening for Pano's name only (sleep.rs).
+    sleeper: Option<sleep::Sleeper>,
     /// What the last "Delete my data" said, if it was used.
     forget_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// Training Program sign-up: the two boxes ticked, and what joining or leaving said (they run
@@ -547,10 +615,19 @@ impl App {
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
+        // Started by the computer at sign-in (autostart.rs), with setup done and the user told it
+        // would: it starts asleep, silent and with nothing on screen (part K).
+        let start_asleep = std::env::args().any(|a| a == autostart::AT_SIGN_IN)
+            && agreed
+            && cfg.connected()
+            && cfg.start_told
+            && !window_wanted();
         // Panoram opens with a sound and the bar big in the middle of the screen: the intro the
         // first time (held until it ends), the start chime after (straight to its spot, then a
         // hello).
-        if cfg.intro_played {
+        if start_asleep {
+            // Nothing until woken.
+        } else if cfg.intro_played {
             chime::play(chime::Sound::Start);
             overlay::intro(0.0);
             greet::set_on_open();
@@ -560,9 +637,26 @@ impl App {
             cfg.intro_played = true;
             cfg.save();
         }
-        // Starts with the computer unless turned off (part K); kept in step each start.
-        if let Err(e) = autostart::set(!cfg.autostart_off) {
+        // Starts with the computer unless turned off (part K), once the user has been told it
+        // does (`start_notice`); kept in step each start.
+        if let Err(e) = autostart::set(!cfg.autostart_off && cfg.start_told) {
             ui_handle.log(format!("Couldn't set Panoram to start with the computer: {e:#}"));
+        }
+        // Downloads wake the window, so the orb can show them (fetch.rs, plan part P).
+        {
+            let ctx = cc.egui_ctx.clone();
+            fetch::on_change(move || ctx.request_repaint());
+        }
+        // The free model on this computer: its server starts with Panoram (free_model.rs).
+        if cfg.provider == Provider::Local && cfg.free_model {
+            let want = cfg.local_url.clone();
+            let log = ui_handle.clone();
+            std::thread::spawn(move || match free_model::start() {
+                // Another program took its port: the new address is kept.
+                Ok(url) if url != want => connect::deliver(connect::Connection::Local(url)),
+                Ok(_) => {}
+                Err(e) => log.log(format!("Couldn't start the free model: {e:#}")),
+            });
         }
         // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
         let agreeing = (!agreed || !cfg.connected())
@@ -588,6 +682,8 @@ impl App {
             log_sent: Default::default(),
             update_said: false,
             turned_on_at_start: false,
+            start_asleep,
+            sleeper: None,
             forget_msg: Default::default(),
             tester_adult: false,
             tester_region: false,
@@ -960,6 +1056,16 @@ impl App {
 
     /// Starts Pano: in the agreement mode's bar if given, saying `greeting` first if given.
     fn start_with(&mut self, bar: Option<(std::sync::Arc<overlay::Overlay>, std::sync::Arc<meter::VoiceMeter>)>, greeting: Option<String>) {
+        self.start_full(bar, greeting, None);
+    }
+
+    /// Like `start_with`, handling `first` (what was asked with Pano's name while asleep) first.
+    fn start_full(
+        &mut self,
+        bar: Option<(std::sync::Arc<overlay::Overlay>, std::sync::Arc<meter::VoiceMeter>)>,
+        greeting: Option<String>,
+        first: Option<ears::Heard>,
+    ) {
         let mut s = self.cfg.run_settings();
         if s.provider.needs_key() && s.api_key.is_empty() && !s.projord {
             self.error = Some("Enter an API key first.".into());
@@ -1013,7 +1119,11 @@ impl App {
         // Sends nothing unless usage sharing is on; ready in case it's turned on mid-session.
         telemetry::start_session(&s, &self.cfg.install_id);
         self.ui.status("Starting…");
-        self.engine = Some(Engine::start_with(s, self.ui.clone(), bar, greeting));
+        let greeting = self.start_notice(greeting);
+        self.engine = Some(match first {
+            Some(first) => Engine::start_woken(s, self.ui.clone(), bar, greeting, Some(first)),
+            None => Engine::start_with(s, self.ui.clone(), bar, greeting),
+        });
     }
 
     /// Turns usage sharing on or off (from the one-time question or settings) and saves.
@@ -1240,7 +1350,54 @@ impl App {
 
     /// Turns Panoram on, from the tray icon or by starting it again: Pano starts listening, or
     /// asks for the terms or an AI service first if those aren't done.
+    /// The first time Pano starts after first setup (or in a copy updated from before part K),
+    /// it says plainly that Panoram starts with the computer, and only then sets it to (part K).
+    fn start_notice(&mut self, greeting: Option<String>) -> Option<String> {
+        // Not when the name question comes first: the greeting isn't said then (engine.rs).
+        if self.cfg.start_told || self.cfg.autostart_off || !profile::name_asked() {
+            return greeting;
+        }
+        self.cfg.start_told = true;
+        self.cfg.save();
+        if let Err(e) = autostart::set(true) {
+            self.ui.log(format!("Couldn't set Panoram to start with the computer: {e:#}"));
+        }
+        Some(sleep::start_notice(greeting.as_deref()))
+    }
+
+    /// Asleep (part K): the bar closes and Panoram listens for its name only. Before setup is
+    /// done there's nothing to wake to, so it turns off instead.
+    fn go_to_sleep(&mut self, ctx: &egui::Context) {
+        if let Some(e) = self.agreeing.take() {
+            e.stop();
+        }
+        self.stop();
+        if !(self.cfg.terms_accepted() && self.cfg.connected()) {
+            self.ui.status("Off");
+            return;
+        }
+        if self.sleeper.is_none() {
+            self.sleeper = Some(sleep::Sleeper::spawn(self.ui.clone(), ctx.clone()));
+        }
+        self.ui.status("Asleep");
+    }
+
+    /// A real off: the microphone closes, asleep or awake.
+    fn turn_off(&mut self) {
+        if let Some(s) = self.sleeper.take() {
+            s.stop();
+        }
+        if let Some(e) = self.agreeing.take() {
+            e.stop();
+        }
+        self.stop();
+    }
+
     fn turn_on(&mut self) {
+        // Asleep: waking up (the tray icon, starting Panoram again, a panoram:// link).
+        if let Some(s) = self.sleeper.take() {
+            s.stop();
+        }
         if self.engine.is_some() || self.agreeing.is_some() {
             return;
         }
@@ -1322,24 +1479,40 @@ impl eframe::App for App {
                 self.ui.success(format!("Panoram {v} is installed. It starts the next time Panoram starts."));
             }
         }
-        // The tray icon's menu (tray.rs): Turn on, Turn off, Quit.
+        // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
         for action in tray::take_actions() {
             match action {
                 tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 tray::Action::TurnOff => {
-                    if let Some(e) = self.agreeing.take() {
-                        e.stop();
-                    }
-                    self.stop();
+                    self.turn_off();
                     self.ui.status("Off (from the tray icon)");
                 }
-                tray::Action::TurnOn => self.turn_on(),
+                tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
+                tray::Action::Sleep => self.go_to_sleep(ctx),
             }
         }
-        // Without the window there's no Enable button: Pano turns on as Panoram starts.
+        // Asleep: the name was heard (the bar is already open), or Escape turned it off.
+        if let Some(woke) = self.sleeper.as_ref().and_then(|s| s.take()) {
+            self.sleeper = None;
+            match woke {
+                sleep::Woke::Name { bar, first } => self.start_full(Some(bar), None, first),
+                sleep::Woke::Escape => {
+                    self.ui.log("Escape pressed: turned off.");
+                    self.ui.status("Off (Escape pressed)");
+                }
+                sleep::Woke::Failed(e) => {
+                    self.ui.error(format!("Couldn't listen for Pano's name: {e}"));
+                    self.ui.status("Off");
+                }
+            }
+        }
+        // Without the window there's no Enable button: Pano turns on as Panoram starts, or goes
+        // to sleep when the computer started it.
         if !self.turned_on_at_start {
             self.turned_on_at_start = true;
-            if !window_wanted() {
+            if self.start_asleep {
+                self.go_to_sleep(ctx);
+            } else if !window_wanted() {
                 self.turn_on();
             }
         }
@@ -1347,7 +1520,13 @@ impl eframe::App for App {
         if !window_wanted() && link::take_show() {
             self.turn_on();
         }
-        tray::set_on(self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()));
+        tray::set_state(if self.sleeper.is_some() {
+            tray::State::Asleep
+        } else if self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()) {
+            tray::State::Awake
+        } else {
+            tray::State::Off
+        });
         // Settings changed by voice (settings.rs): save them, and restart the engine in the same
         // bar for a different AI service.
         for change in settings::take_changes() {
@@ -1385,9 +1564,14 @@ impl eframe::App for App {
         }
         // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch
         // the window up.
-        if let Some(reason) = self.engine.as_ref().filter(|e| !e.is_running()).map(|e| e.off_reason()) {
-            self.stop();
-            self.ui.status(format!("Off ({reason})"));
+        if let Some((reason, sleep)) = self.engine.as_ref().filter(|e| !e.is_running()).map(|e| (e.off_reason(), e.went_to_sleep())) {
+            if sleep {
+                // "Pano, go to sleep" (part K).
+                self.go_to_sleep(ctx);
+            } else {
+                self.stop();
+                self.ui.status(format!("Off ({reason})"));
+            }
         }
         // Voice replies switched by voice: keep the checkbox and the saved setting in step.
         if voice::voice() != self.cfg.voice {
@@ -1758,12 +1942,17 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         tray::remove();
         self.cfg.save();
+        if let Some(s) = self.sleeper.take() {
+            s.stop();
+        }
         self.stop();
         if let Some(e) = self.agreeing.take() {
             e.stop();
         }
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
+        // The free model's server, if Panoram started it (and only that one).
+        free_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play).
         chime::play_and_wait(chime::Sound::Quit);
     }

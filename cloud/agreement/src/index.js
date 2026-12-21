@@ -201,6 +201,16 @@ async function signReceipt(env, r) {
 
 // --- Routes ------------------------------------------------------------------------------------
 
+/**
+ * Where Cloudflare saw the request from: country and state or province code ("US", "IL"). Sent
+ * back beside the receipt so Panoram can tell where its voice print may be offered; nothing new
+ * is asked of Panoram for it, and it isn't part of the signed receipt.
+ */
+export function placeOf(request) {
+  const cf = request.cf || {};
+  return { country: String(cf.country || ""), region: String(cf.regionCode || "") };
+}
+
 async function agree(request, env) {
   const len = Number(request.headers.get("content-length") || 0);
   if (len > MAX_BODY) return fail(413, "too large");
@@ -244,7 +254,7 @@ async function agree(request, env) {
   // Sent again after a lost answer: the same receipt, if there was one.
   if (await env.BUCKET.head(`${base}.json`)) {
     const r = await env.BUCKET.get(`${base}.receipt.json`);
-    return r ? json({ receipt: await r.json() }) : fail(409, "outdated");
+    return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
   }
   const pages = rec.terms_version === current ? await keepPages(env, current, isTraining(rec)) : {};
   await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
@@ -279,7 +289,7 @@ async function agree(request, env) {
   };
   receipt.signature = await signReceipt(env, receipt);
   await env.BUCKET.put(`${base}.receipt.json`, JSON.stringify(receipt));
-  return json({ receipt });
+  return json({ receipt, place: placeOf(request) });
 }
 
 /** Projord's own bearer token is right (compared in constant time). */

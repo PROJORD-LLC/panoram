@@ -1,0 +1,492 @@
+//! The free model on this computer (plan part M, the connect-and-accounts plan): when someone
+//! picks it and no model program (Ollama, LM Studio, llama.cpp) is running already, Panoram
+//! checks the computer can run it, says how big the download is and asks, then downloads
+//! llama.cpp's server for this platform and Qwen3.5 4B from Projord's download server through
+//! fetch.rs, checks them, starts the server on this computer and connects to it.
+//!
+//! Panoram starts that server again each time it opens with the free model chosen, and stops it
+//! when it quits. It never stops a server it didn't start.
+
+use anyhow::{anyhow, bail, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The model: Qwen3.5 4B (Apache 2.0), 4-bit, with its image part so it can see the screen.
+const MODEL_SOURCES: [&str; 1] = ["https://builds.projord.com/models/qwen3.5-4b"];
+const MODEL_DIR: &str = "qwen3.5-4b";
+const MODEL: (&str, &str, u64) = ("Qwen3.5-4B-Q4_K_M.gguf", "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14", 3_032_091_584);
+const VISION: (&str, &str, u64) = ("mmproj-Qwen3.5-4B-Q8_0.gguf", "5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654", 366_894_560);
+const MODEL_LICENSE: (&str, &str) = ("LICENSE", "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a");
+/// The name the server gives the model.
+pub const ALIAS: &str = "qwen3.5-4b";
+
+/// llama.cpp's server (MIT), the same release on Projord's server and on GitHub.
+const ENGINE: &str = "b13559";
+const ENGINE_SOURCES: [&str; 2] =
+    ["https://builds.projord.com/engines/llama.cpp/b13559", "https://github.com/ggml-org/llama.cpp/releases/download/b13559"];
+const ENGINE_LICENSE: (&str, &str) = ("LICENSE", "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d");
+
+/// This platform's llama.cpp archive: (name, SHA-256, size). `vulkan`: a graphics card can be
+/// used through Vulkan (Windows has a build for the processor alone too).
+fn engine_archive(vulkan: bool) -> Option<(&'static str, &'static str, u64)> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some(if vulkan {
+            ("llama-b13559-bin-win-vulkan-x64.zip", "4d21c498e36e6ae685ad5a42deffb3b1824957e4fce7b522069fa341ee137031", 31_118_973)
+        } else {
+            ("llama-b13559-bin-win-cpu-x64.zip", "12006875947be52fd210d0b764162e86838ad7624d6e837f9978f5da8a8c8344", 27_737_702)
+        })
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some(("llama-b13559-bin-macos-arm64.tar.gz", "59fdff6b7407771bbeb3cfe7122fcb908193905ff8b2046467a87391c9f19d44", 17_874_912))
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(("llama-b13559-bin-ubuntu-vulkan-x64.tar.gz", "54c47b58beee834979eab8ea12c7aa6a79c899b93dce2e9dc19c5991dd9c5a6f", 29_481_739))
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some(("llama-b13559-bin-ubuntu-vulkan-arm64.tar.gz", "d00a8a2e973d733b40f2b4e2ba34c97f7bd3474ec2e0ba822d226b2f6d6c0a16", 24_879_371))
+    } else {
+        None
+    }
+}
+
+/// The port Panoram's server listens on, on this computer only; another is picked if it's taken.
+const PORT: u16 = 41780;
+/// Memory below which the model doesn't run well enough to offer (the model and its working
+/// space take about 5 GB).
+const MIN_MEMORY_MB: u64 = 7_500;
+/// Room left on the disk after the download.
+const SPARE: u64 = 1_000_000_000;
+
+fn engine_dir() -> PathBuf {
+    crate::config::models_dir().join("llama.cpp").join(ENGINE)
+}
+
+fn model_dir() -> PathBuf {
+    crate::config::models_dir().join(MODEL_DIR)
+}
+
+fn model_files() -> Vec<crate::fetch::File> {
+    let d = model_dir();
+    [(MODEL.0, MODEL.1), (VISION.0, VISION.1), MODEL_LICENSE].iter().map(|(n, s)| crate::fetch::File::new(n, d.join(n), s)).collect()
+}
+
+/// Whether this computer can run the free model, and how well.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fit {
+    Good,
+    /// It runs, but slowly: no graphics card of its own.
+    Slow,
+    /// No build of the model's program for this computer (Intel Macs).
+    NoEngine,
+    /// Too little memory: how much it has, in GB.
+    LowMemory(u64),
+    /// Too little free disk space: needed and free, in GB.
+    NoRoom(u64, u64),
+}
+
+/// The download still needed, in bytes (0 once everything's here).
+pub fn download_size() -> u64 {
+    let (_, vulkan) = crate::device::cards();
+    let mut n = 0;
+    if !engine_ready() {
+        n += engine_archive(vulkan).map(|a| a.2).unwrap_or(0);
+    }
+    for (f, size) in model_files().iter().zip([MODEL.2, VISION.2, 0]) {
+        if !crate::fetch::is_checked(f) {
+            n += size;
+        }
+    }
+    n
+}
+
+pub fn fit() -> Fit {
+    let (own_card, vulkan) = crate::device::cards();
+    if engine_archive(vulkan).is_none() {
+        return Fit::NoEngine;
+    }
+    let memory = crate::device::memory_total_mb().unwrap_or(u64::MAX);
+    if memory < MIN_MEMORY_MB {
+        return Fit::LowMemory((memory + 512) / 1024);
+    }
+    let need = download_size();
+    let free = crate::device::disk_free(&crate::config::models_dir()).unwrap_or(u64::MAX);
+    if need > 0 && free < need + SPARE {
+        let gb = |b: u64| (b + 500_000_000) / 1_000_000_000;
+        return Fit::NoRoom(gb(need + SPARE), gb(free));
+    }
+    // Apple silicon shares its memory with a fast built-in card.
+    let apple = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    if apple || own_card {
+        Fit::Good
+    } else {
+        Fit::Slow
+    }
+}
+
+/// Size in GB, said aloud ("3.4 GB").
+pub fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+/// What Pano says on picking the free model when nothing's running: the question, or why not.
+/// The second part is true when it's a question.
+pub fn offer_line(fit: &Fit, size: u64) -> (String, bool) {
+    match fit {
+        Fit::Good => (
+            format!("I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?", gb(size)),
+            true,
+        ),
+        Fit::Slow => (
+            format!(
+                "I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?",
+                gb(size)
+            ),
+            true,
+        ),
+        Fit::NoEngine => (
+            "The free model doesn't run on Intel Macs yet, sorry. You could use a key from one of the online services instead, or sign in to Projord.".to_string(),
+            false,
+        ),
+        Fit::LowMemory(gb) => (
+            format!("This computer has {gb} GB of memory, and the free model needs at least 8, so it wouldn't run well here. You could use a key from one of the online services instead, or sign in to Projord."),
+            false,
+        ),
+        Fit::NoRoom(need, free) => (
+            format!("The free model needs about {need} GB of space, and this computer has {free} GB free. Once there's room, just ask for it again."),
+            false,
+        ),
+    }
+}
+
+/// Whether what was said agrees to the download, turns it down, or neither.
+pub fn answer(text: &str) -> Option<bool> {
+    if let Some(a) = crate::screen_guard::answer(text) {
+        return Some(a);
+    }
+    let t = format!(" {} ", text.to_lowercase().replace(|c: char| !c.is_alphanumeric() && c != '\'', " "));
+    let has = |l: &[&str]| l.iter().any(|p| t.contains(&format!(" {p} ")));
+    if has(&["no thanks", "not now", "never mind", "don't", "skip it", "rather not"]) {
+        Some(false)
+    } else if has(&["download", "go for it", "set it up", "let's do it", "please do", "i do", "i want it", "why not"]) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Everything is here and checked (no download needed to start).
+pub fn installed() -> bool {
+    engine_ready() && model_files().iter().all(crate::fetch::is_checked)
+}
+
+/// The server program, unpacked and checked against its archive.
+fn engine_ready() -> bool {
+    server_path().is_some_and(|p| p.exists()) && std::fs::read_to_string(engine_dir().join(".unpacked")).is_ok_and(|s| !s.trim().is_empty())
+}
+
+fn server_name() -> &'static str {
+    if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    }
+}
+
+/// Where llama-server is once unpacked (the archives keep it at the top or in build/bin).
+fn server_path() -> Option<PathBuf> {
+    find(&engine_dir().join("bin"), server_name(), 4)
+}
+
+fn find(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut dirs = vec![];
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            dirs.push(p);
+        } else if p.file_name().is_some_and(|n| n == name) {
+            return Some(p);
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    dirs.iter().find_map(|d| find(d, name, depth - 1))
+}
+
+fn install_engine(cancel: &AtomicBool, report: &dyn Fn(&crate::fetch::Progress)) -> Result<()> {
+    if engine_ready() {
+        return Ok(());
+    }
+    let (_, vulkan) = crate::device::cards();
+    let (name, sha, _) = engine_archive(vulkan).ok_or_else(|| anyhow!("no llama.cpp build for this computer"))?;
+    let dir = engine_dir();
+    let files = [crate::fetch::File::new(name, dir.join(name), sha), crate::fetch::File::new(ENGINE_LICENSE.0, dir.join("LICENSE"), ENGINE_LICENSE.1)];
+    crate::fetch::get("the free model", &ENGINE_SOURCES, &files, cancel, report)?;
+    let bin = dir.join("bin");
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin)?;
+    // tar unpacks both: Windows 10 and 11 have it (and it reads .zip), as do macOS and Linux.
+    let tar = if cfg!(windows) { std::env::var("SystemRoot").map(|r| format!("{r}\\System32\\tar.exe")).unwrap_or_else(|_| "tar".into()) } else { "tar".into() };
+    let mut cmd = Command::new(tar);
+    cmd.arg("-xf").arg(dir.join(name)).arg("-C").arg(&bin).stdout(Stdio::null()).stderr(Stdio::piped());
+    no_window(&mut cmd);
+    let out = cmd.output().context("unpacking llama.cpp")?;
+    if !out.status.success() {
+        bail!("unpacking llama.cpp failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    if server_path().is_none() {
+        bail!("llama.cpp's archive has no {}", server_name());
+    }
+    std::fs::write(dir.join(".unpacked"), sha)?;
+    // The archive isn't needed once unpacked.
+    let _ = std::fs::remove_file(dir.join(name));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn no_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_window(_: &mut Command) {}
+
+/// The server Panoram started, and its address.
+static SERVER: Mutex<Option<(Child, String)>> = Mutex::new(None);
+
+/// The address of the server Panoram started, if it's running.
+pub fn running_url() -> Option<String> {
+    let mut s = SERVER.lock().ok()?;
+    let (child, url) = s.as_mut()?;
+    match child.try_wait() {
+        Ok(None) => Some(url.clone()),
+        _ => None,
+    }
+}
+
+/// Whether `url` is the free model's server (Panoram's own).
+pub fn is_ours(url: &str) -> bool {
+    running_url().is_some_and(|u| u == url)
+}
+
+fn answers(url: &str) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(800))).http_status_as_error(false).build().into();
+    agent.get(&format!("{url}/models")).call().is_ok_and(|r| r.status().is_success())
+}
+
+fn port_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// Starts llama-server with the model (if Panoram's isn't running already) and waits until it
+/// answers. Returns its OpenAI-compatible address.
+pub fn start() -> Result<String> {
+    if let Some(url) = running_url() {
+        return Ok(url);
+    }
+    let server = server_path().ok_or_else(|| anyhow!("llama.cpp isn't installed"))?;
+    let port = if port_free(PORT) {
+        PORT
+    } else {
+        std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port()
+    };
+    let url = format!("http://127.0.0.1:{port}/v1");
+    let d = model_dir();
+    let log = std::fs::File::create(engine_dir().join("server.log"))?;
+    let mut cmd = Command::new(&server);
+    cmd.arg("-m")
+        .arg(d.join(MODEL.0))
+        .arg("--mmproj")
+        .arg(d.join(VISION.0))
+        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--alias", ALIAS, "-c", "16384", "-ngl", "99", "--jinja"])
+        .current_dir(server.parent().unwrap_or(Path::new(".")))
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    no_window(&mut cmd);
+    let child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
+    crate::logs::append("free model", &format!("started llama-server (pid {}) on port {port}", child.id()));
+    if let Ok(mut s) = SERVER.lock() {
+        *s = Some((child, url.clone()));
+    }
+    // Loading the model takes a few seconds, longer the first time.
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(180) {
+        if answers(&url) {
+            return Ok(url);
+        }
+        if running_url().is_none() {
+            let tail = std::fs::read_to_string(engine_dir().join("server.log")).unwrap_or_default();
+            let tail: Vec<&str> = tail.lines().rev().take(5).collect();
+            stop();
+            bail!("llama-server stopped while starting: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" / "));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    stop();
+    bail!("llama-server didn't answer within 3 minutes")
+}
+
+/// Stops the server Panoram started (on quitting). Never touches one it didn't start.
+pub fn stop() {
+    if let Some((mut child, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        crate::logs::append("free model", "stopped llama-server");
+    }
+}
+
+/// Setting the free model up in the background: downloading, checking, starting. Dropping it
+/// stops the download (finished parts are kept for next time).
+pub struct Setup {
+    cancel: Arc<AtomicBool>,
+    result: Arc<Mutex<Option<Result<String, String>>>>,
+}
+
+impl Setup {
+    /// `report` hears each 1% of the download.
+    pub fn begin(report: impl Fn(&crate::fetch::Progress) + Send + 'static) -> Setup {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = Arc::new(Mutex::new(None));
+        let (c, r) = (cancel.clone(), result.clone());
+        let _ = std::thread::Builder::new().name("free model".into()).spawn(move || {
+            let run = || -> Result<String> {
+                // One count for the program and the model together, so the bar's line goes from
+                // 0 to 100 once.
+                let total = download_size();
+                let (_, vulkan) = crate::device::cards();
+                let engine = if engine_ready() { 0 } else { engine_archive(vulkan).map(|a| a.2).unwrap_or(0) };
+                let whole = |before: u64| {
+                    let report = &report;
+                    move |p: &crate::fetch::Progress| {
+                        report(&crate::fetch::Progress { what: p.what.clone(), done: (before + p.done).min(total), total })
+                    }
+                };
+                install_engine(&c, &whole(0))?;
+                crate::fetch::get("the free model", &MODEL_SOURCES, &model_files(), &c, &whole(engine))?;
+                if c.load(Ordering::Relaxed) {
+                    return Err(crate::fetch::Cancelled.into());
+                }
+                start()
+            };
+            let out = run().map_err(|e| {
+                crate::logs::append("free model", &format!("{e:#}"));
+                if crate::fetch::is_cancelled(&e) {
+                    "stopped".to_string()
+                } else {
+                    format!("{e:#}")
+                }
+            });
+            if let Ok(mut r) = r.lock() {
+                *r = Some(out);
+            }
+        });
+        Setup { cancel, result }
+    }
+
+    /// The address once it's running, or why it failed; None while it's still going.
+    pub fn result(&self) -> Option<Result<String, String>> {
+        self.result.lock().ok().and_then(|mut r| r.take())
+    }
+
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Said when the download starts.
+pub const STARTED: &str = "Okay, I'm downloading it now. I'll let you know when it's ready.";
+/// Said when it's already downloaded and just needs starting.
+pub const STARTING: &str = "The free model is already on this computer, so I'm starting it up.";
+/// Turned down.
+pub const DECLINED: &str = "Okay, I won't download it.";
+/// Stopped while downloading.
+pub const STOPPED: &str = "Okay, I've stopped the download. What's done so far is kept, so it picks up from there next time.";
+
+/// Said to anything else while it downloads.
+pub fn busy_line() -> String {
+    match crate::fetch::now().and_then(|p| p.percent()) {
+        Some(n) => format!("I'm still setting up the free model, it's {n}% downloaded. I'll let you know when it's ready."),
+        None => "I'm still setting up the free model. I'll let you know when it's ready.".to_string(),
+    }
+}
+
+/// Said when it couldn't be set up.
+pub fn failed_line(why: &str) -> String {
+    if why.contains("llama-server") {
+        "The free model downloaded, but it wouldn't start on this computer. You could use a key from one of the online services instead.".to_string()
+    } else {
+        "I couldn't download the free model. It might be the internet connection. Want me to try again?".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hears_yes_and_no_in_any_words() {
+        for yes in ["yes", "yeah go ahead", "sure, download it", "okay", "go for it", "yes please"] {
+            assert_eq!(answer(yes), Some(true), "{yes}");
+        }
+        for no in ["no", "no thanks", "not now", "never mind", "I'd rather not"] {
+            assert_eq!(answer(no), Some(false), "{no}");
+        }
+        assert_eq!(answer("what's the weather"), None);
+    }
+
+    #[test]
+    fn lines_ask_without_scripting_the_answer() {
+        for fit in [Fit::Good, Fit::Slow, Fit::NoEngine, Fit::LowMemory(4), Fit::NoRoom(5, 2)] {
+            let (line, question) = offer_line(&fit, 3_400_000_000);
+            // No "say “...”": any words work (WRITING.md, "Don't script what people say").
+            assert!(!line.contains('\u{201c}') && !line.contains('"'), "{line}");
+            assert_eq!(question, line.ends_with('?'), "{line}");
+        }
+        assert!(offer_line(&Fit::Good, 3_431_000_000).0.contains("3.4 GB"));
+    }
+
+    /// The whole setup on this computer: downloads llama.cpp and the model into Panoram's models
+    /// folder (about 3.4 GB the first time), starts the server, asks it something, and stops it.
+    /// `cargo test --profile quick -- --ignored free_model_end_to_end --nocapture`.
+    #[test]
+    #[ignore]
+    fn free_model_end_to_end() {
+        println!("fit: {:?}, still to download: {}", fit(), gb(download_size()));
+        let setup = Setup::begin(|p| {
+            if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
+                println!("{} {n}%", p.what);
+            }
+        });
+        let url = loop {
+            if let Some(r) = setup.result() {
+                break r.unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        assert!(installed() && is_ours(&url));
+        let mut r = ureq::post(&format!("{url}/chat/completions"))
+            .send_json(serde_json::json!({ "model": ALIAS, "max_tokens": 20,
+                "messages": [{ "role": "user", "content": "Say hello in three words." }] }))
+            .unwrap();
+        let v: serde_json::Value = r.body_mut().read_json().unwrap();
+        println!("{url} answered: {}", v["choices"][0]["message"]["content"]);
+        stop();
+        assert!(running_url().is_none() && !answers(&url));
+    }
+
+    #[test]
+    fn this_platform_has_an_engine() {
+        let intel_mac = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+        assert_eq!(engine_archive(true).is_some(), !intel_mac);
+    }
+}

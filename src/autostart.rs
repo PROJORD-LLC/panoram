@@ -2,16 +2,24 @@
 //! Panoram when the user signs in.
 //!
 //! - Windows: the value "Panoram" in the current user's Run key.
-//! - macOS: a LaunchAgent plist in ~/Library/LaunchAgents. SMAppService would need bindings this
-//!   build doesn't have (only objc2 is here, not objc2-service-management), and it only manages
-//!   items inside a signed app bundle. The plist works for every copy and needs no new crate.
+//! - macOS 13 and later, from Panoram.app: a login item through SMAppService, the system's own
+//!   way, listed in System Settings > General > Login Items. It's the agent the app carries in
+//!   Contents/Library/LaunchAgents (packaging/macos), registered by calling SMAppService through
+//!   objc2 (already in the build), so no new crate. Older macOS, or a copy outside an app: a
+//!   LaunchAgent plist in ~/Library/LaunchAgents, which works for every copy.
 //! - Linux: an XDG autostart `.desktop` file in $XDG_CONFIG_HOME/autostart.
+//!
+//! Every entry starts Panoram with [`AT_SIGN_IN`], so it knows to start asleep (sleep.rs).
 //!
 //! `set` runs at every start, so it only writes when the entry differs. Development builds
 //! (cargo's target\debug and target\quick folders, and tests) never touch the real entry, so a
 //! test run can't replace the release copy the owner starts with.
 
 use std::path::{Component, Path};
+
+/// The argument the start entry passes: Panoram was started by the computer at sign-in, so it
+/// starts asleep, listening for its name, with nothing on screen.
+pub const AT_SIGN_IN: &str = "--asleep";
 
 /// Makes the computer start Panoram when the user signs in, or stops it. Errors are for the log.
 pub fn set(on: bool) -> anyhow::Result<()> {
@@ -47,10 +55,11 @@ fn is_dev_build(exe: &Path) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Windows
 
-/// The Run value's data: the program's path in quotes, so a path with spaces starts the right file.
+/// The Run value's data: the program's path in quotes, so a path with spaces starts the right
+/// file, and [`AT_SIGN_IN`].
 #[cfg(any(windows, test))]
 fn run_value(exe: &Path) -> String {
-    format!("\"{}\"", exe.display())
+    format!("\"{}\" {AT_SIGN_IN}", exe.display())
 }
 
 #[cfg(windows)]
@@ -159,12 +168,18 @@ fn app_bundle(exe: &Path) -> Option<&Path> {
 
 /// The LaunchAgent plist. From a Panoram.app it starts the app through `open`, the way Finder
 /// does, so the system treats it as the app (Dock icon, microphone permission). Otherwise it
-/// starts the program itself.
+/// starts the program itself. Either way with [`AT_SIGN_IN`].
 #[cfg(any(target_os = "macos", test))]
 fn launch_agent_plist(exe: &Path) -> String {
     let args: Vec<String> = match app_bundle(exe) {
-        Some(bundle) => vec!["/usr/bin/open".into(), "-a".into(), bundle.display().to_string()],
-        None => vec![exe.display().to_string()],
+        Some(bundle) => vec![
+            "/usr/bin/open".into(),
+            "-a".into(),
+            bundle.display().to_string(),
+            "--args".into(),
+            AT_SIGN_IN.into(),
+        ],
+        None => vec![exe.display().to_string(), AT_SIGN_IN.into()],
     };
     let args: String = args.iter().map(|a| format!("\t\t<string>{}</string>\n", xml_escape(a))).collect();
     format!(
@@ -193,6 +208,11 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// The agent Panoram.app carries for SMAppService, in Contents/Library/LaunchAgents (written by
+/// the release workflow from packaging/macos/com.projord.panoram.agent.plist).
+#[cfg(target_os = "macos")]
+const BUNDLED_AGENT: &str = "com.projord.panoram.agent.plist";
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::path::{Path, PathBuf};
@@ -203,11 +223,123 @@ mod imp {
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let path = plist_path().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
+        // From Panoram.app on macOS 13 or later: the system's login item. The old plist goes, so
+        // Panoram doesn't start twice.
+        if let Some(agent) = super::app_bundle(exe).and_then(|b| sm::Agent::find(b)) {
+            if on {
+                agent.register()?;
+            } else {
+                agent.unregister()?;
+            }
+            return super::write_or_remove(&path, None);
+        }
         super::write_or_remove(&path, on.then(|| super::launch_agent_plist(exe)))
     }
 
     pub fn is_set() -> bool {
+        if let Some(agent) = std::env::current_exe().ok().as_deref().and_then(super::app_bundle).and_then(sm::Agent::find) {
+            return agent.enabled();
+        }
         plist_path().is_some_and(|p| p.is_file())
+    }
+
+    /// SMAppService (macOS 13 and later), called through the Objective-C runtime.
+    mod sm {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyClass, AnyObject, Bool};
+        use objc2::msg_send;
+        use std::path::Path;
+
+        #[link(name = "ServiceManagement", kind = "framework")]
+        extern "C" {}
+
+        /// SMAppServiceStatus
+        const NOT_REGISTERED: isize = 0;
+        const ENABLED: isize = 1;
+        const REQUIRES_APPROVAL: isize = 2;
+
+        pub struct Agent(Retained<AnyObject>);
+
+        impl Agent {
+            /// The app's own agent, when this macOS has SMAppService and the app carries it.
+            pub fn find(bundle: &Path) -> Option<Agent> {
+                if !bundle.join("Contents/Library/LaunchAgents").join(super::super::BUNDLED_AGENT).is_file() {
+                    return None;
+                }
+                let class = AnyClass::get(c"SMAppService")?;
+                let name = objc2_foundation_string(super::super::BUNDLED_AGENT)?;
+                // SAFETY: +[SMAppService agentServiceWithPlistName:] takes an NSString and returns
+                // an autoreleased SMAppService.
+                let agent: Option<Retained<AnyObject>> = unsafe { msg_send![class, agentServiceWithPlistName: &*name] };
+                agent.map(Agent)
+            }
+
+            fn status(&self) -> isize {
+                // SAFETY: -[SMAppService status] returns an NSInteger.
+                unsafe { msg_send![&*self.0, status] }
+            }
+
+            pub fn enabled(&self) -> bool {
+                self.status() == ENABLED
+            }
+
+            /// Registers it, unless it already is, or the user turned it off in System Settings
+            /// (then it waits for their approval there, and asking again would only nag).
+            pub fn register(&self) -> anyhow::Result<()> {
+                if matches!(self.status(), ENABLED | REQUIRES_APPROVAL) {
+                    return Ok(());
+                }
+                let mut err: *mut AnyObject = std::ptr::null_mut();
+                // SAFETY: -[SMAppService registerAndReturnError:] returns NO and fills in an
+                // autoreleased NSError on failure.
+                let ok: Bool = unsafe { msg_send![&*self.0, registerAndReturnError: &mut err] };
+                if ok.as_bool() {
+                    return Ok(());
+                }
+                // SAFETY: on failure `err` is null or a valid NSError.
+                let why = unsafe { err.as_ref() }.map(describe).unwrap_or_default();
+                anyhow::bail!("SMAppService couldn't register Panoram's login item: {why}")
+            }
+
+            pub fn unregister(&self) -> anyhow::Result<()> {
+                if self.status() == NOT_REGISTERED {
+                    return Ok(());
+                }
+                let mut err: *mut AnyObject = std::ptr::null_mut();
+                // SAFETY: -[SMAppService unregisterAndReturnError:] returns NO and fills in an
+                // autoreleased NSError on failure.
+                let ok: Bool = unsafe { msg_send![&*self.0, unregisterAndReturnError: &mut err] };
+                if ok.as_bool() {
+                    return Ok(());
+                }
+                // SAFETY: on failure `err` is null or a valid NSError.
+                let why = unsafe { err.as_ref() }.map(describe).unwrap_or_default();
+                anyhow::bail!("SMAppService couldn't remove Panoram's login item: {why}")
+            }
+        }
+
+        /// An NSError's description, for the log.
+        fn describe(e: &AnyObject) -> String {
+            // SAFETY: -[NSError localizedDescription] returns an NSString; -[NSString UTF8String]
+            // a nul-terminated string that lives as long as it.
+            unsafe {
+                let text: Option<Retained<AnyObject>> = msg_send![e, localizedDescription];
+                let Some(text) = text else { return String::new() };
+                let c: *const std::ffi::c_char = msg_send![&*text, UTF8String];
+                if c.is_null() {
+                    return String::new();
+                }
+                std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned()
+            }
+        }
+
+        /// An NSString, made through the runtime (objc2-foundation isn't in the build).
+        fn objc2_foundation_string(s: &str) -> Option<Retained<AnyObject>> {
+            let class = AnyClass::get(c"NSString")?;
+            let c = std::ffi::CString::new(s).ok()?;
+            // SAFETY: +[NSString stringWithUTF8String:] copies a nul-terminated UTF-8 string.
+            unsafe { msg_send![class, stringWithUTF8String: c.as_ptr()] }
+        }
     }
 }
 
@@ -228,7 +360,7 @@ fn autostart_dir(xdg_config_home: Option<&str>, home: Option<&Path>) -> Option<s
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn desktop_entry(exe: &Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Panoram\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=Panoram\nExec={} {AT_SIGN_IN}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         desktop_exec_quote(&exe.display().to_string())
     )
 }
@@ -329,21 +461,21 @@ mod tests {
 
     #[test]
     fn run_value_quotes_the_path() {
-        assert_eq!(run_value(Path::new(r"C:\Program Files\Panoram\Panoram.exe")), r#""C:\Program Files\Panoram\Panoram.exe""#);
+        assert_eq!(run_value(Path::new(r"C:\Program Files\Panoram\Panoram.exe")), r#""C:\Program Files\Panoram\Panoram.exe" --asleep"#);
     }
 
     #[test]
     fn launch_agent_opens_the_app_bundle() {
         let plist = launch_agent_plist(Path::new("/Applications/Panoram.app/Contents/MacOS/Panoram"));
         assert!(plist.contains("<string>com.projord.panoram</string>"));
-        assert!(plist.contains("<string>/usr/bin/open</string>\n\t\t<string>-a</string>\n\t\t<string>/Applications/Panoram.app</string>\n"));
+        assert!(plist.contains("<string>/usr/bin/open</string>\n\t\t<string>-a</string>\n\t\t<string>/Applications/Panoram.app</string>\n\t\t<string>--args</string>\n\t\t<string>--asleep</string>\n"));
         assert!(plist.contains("<key>RunAtLoad</key>\n\t<true/>"));
     }
 
     #[test]
     fn launch_agent_without_a_bundle_starts_the_program() {
         let plist = launch_agent_plist(Path::new("/Users/a/Tools & more/Panoram"));
-        assert!(plist.contains("<array>\n\t\t<string>/Users/a/Tools &amp; more/Panoram</string>\n\t</array>"));
+        assert!(plist.contains("<array>\n\t\t<string>/Users/a/Tools &amp; more/Panoram</string>\n\t\t<string>--asleep</string>\n\t</array>"));
         assert!(!plist.contains("/usr/bin/open"));
     }
 
@@ -362,7 +494,7 @@ mod tests {
     fn desktop_entry_quotes_exec() {
         let entry = desktop_entry(Path::new("/opt/My Apps/Panoram"));
         assert!(entry.starts_with("[Desktop Entry]\n"));
-        assert!(entry.contains("\nExec=\"/opt/My Apps/Panoram\"\n"));
+        assert!(entry.contains("\nExec=\"/opt/My Apps/Panoram\" --asleep\n"));
         assert_eq!(desktop_exec_quote(r#"/a/$b"c%d\e"#), r#""/a/\\$b\\"c%%d\\\\e""#);
     }
 

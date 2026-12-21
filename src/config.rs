@@ -130,6 +130,10 @@ pub struct Config {
     /// when Panoram finds one running; empty until then.
     #[serde(default)]
     pub local_url: String,
+    /// The model on this computer is Panoram's own free model (free_model.rs): Panoram starts its
+    /// server when it opens and stops it when it quits.
+    #[serde(default)]
+    pub free_model: bool,
     /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
     /// too). Also turned on and off by voice. Stored under a new name: the old setting was off
     /// by default for Windows' voice, and Pano's own voice starts on for everyone.
@@ -165,6 +169,10 @@ pub struct Config {
     /// The user turned off starting Panoram with the computer (part K); on by default.
     #[serde(default)]
     pub autostart_off: bool,
+    /// Pano has said that Panoram starts with the computer (sleep.rs `start_notice`); it's set to
+    /// start with the computer only after that.
+    #[serde(default)]
+    pub start_told: bool,
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,
