@@ -13,6 +13,7 @@ struct View {
     speak_replies: bool,
     takeover: bool,
     share_usage: bool,
+    start_with_computer: bool,
     provider: Option<Provider>,
     /// Services that can be switched to: a key is saved, or a local model was found.
     connected: Vec<Provider>,
@@ -38,6 +39,7 @@ pub fn publish(cfg: &Config) {
         speak_replies: cfg.speak_replies,
         takeover: !cfg.no_takeover,
         share_usage: cfg.share_usage,
+        start_with_computer: !cfg.autostart_off,
         provider: cfg.connected().then_some(cfg.provider),
         connected,
         agent_model: s.agent_model,
@@ -60,6 +62,8 @@ pub enum Change {
     SpeakReplies(bool),
     Takeover(bool),
     ShareUsage(bool),
+    /// Start Panoram when the computer starts (autostart.rs).
+    StartWithComputer(bool),
     Provider(Provider),
     /// A model by name: for tasks, or (`tasks` false) for understanding what was said.
     Model { tasks: bool, id: String },
@@ -163,12 +167,14 @@ pub fn list() -> String {
          \u{2022} Spoken replies: {}\n\
          \u{2022} Stop when you use the keyboard or mouse: {}\n\
          \u{2022} Share usage data with Projord: {}\n\
+         \u{2022} Start with your computer: {}\n\
          \u{2022} AI service: {}\n\
          \u{2022} Training Program: {training}\n\
          Say a change, like \u{201c}turn off spoken replies\u{201d}. For models and addresses, say \u{201c}advanced settings\u{201d}.",
         on_off(v.speak_replies),
         on_off(v.takeover),
         on_off(v.share_usage),
+        on_off(v.start_with_computer),
         service(&v),
     )
 }
@@ -214,10 +220,27 @@ fn join_or(items: &[String]) -> String {
     }
 }
 
+/// Ways of naming "start Panoram when the computer starts", after "the" or "my" is dropped.
+const START_WITH: &[&str] = &[
+    "start with my computer", "start with the computer", "start with computer", "starting with my computer",
+    "starting with the computer", "start when my computer starts", "start when the computer starts",
+    "start when i turn on my computer", "start on startup", "start at startup", "start at login",
+    "start with windows", "start with my mac", "starting with windows", "start automatically",
+    "starting automatically", "open when my computer starts", "launch at login", "launch on startup",
+];
+
 /// The change in what was said, if it's one. Whole phrases only, so "turn off dark mode" or "use
 /// Chrome" still go to the AI.
 pub fn change(text: &str) -> Option<Change> {
     let p = phrase(text);
+    // "Don't start with my computer" / "start with my computer".
+    for (lead, on) in [("don't ", false), ("dont ", false), ("do not ", false), ("stop ", false), ("", true)] {
+        if let Some(r) = p.strip_prefix(lead) {
+            if START_WITH.contains(&r.trim_start_matches("the ").trim_start_matches("my ")) {
+                return Some(Change::StartWithComputer(on));
+            }
+        }
+    }
     let (on, rest) = if let Some(r) = p.strip_prefix("turn on ").or(p.strip_prefix("switch on ")).or(p.strip_prefix("enable ")) {
         (true, r)
     } else if let Some(r) = p.strip_prefix("turn off ").or(p.strip_prefix("switch off ")).or(p.strip_prefix("disable ")) {
@@ -239,6 +262,7 @@ pub fn change(text: &str) -> Option<Change> {
         "share usage data" | "sharing usage data" | "usage data" | "usage sharing" | "share usage data with projord" => {
             Some(Change::ShareUsage(on))
         }
+        r if START_WITH.contains(&r) => Some(Change::StartWithComputer(on)),
         _ => None,
     }
 }
@@ -314,6 +338,10 @@ pub fn ask(c: Change) -> (String, bool) {
             "Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.".to_string()
         }
         Change::ShareUsage(false) => "Sharing usage data is off.".to_string(),
+        Change::StartWithComputer(true) => "On: I'll start when you sign in to your computer.".to_string(),
+        Change::StartWithComputer(false) => {
+            "Off: I won't start with your computer anymore. Open me yourself whenever you want me.".to_string()
+        }
         Change::Provider(p) if v.provider == Some(*p) => {
             return (format!("I'm already using {}.", switch_name(*p)), false);
         }
@@ -348,6 +376,12 @@ pub fn apply(cfg: &mut Config, c: &Change) -> bool {
         }
         // Done by the window (install id, usage question).
         Change::ShareUsage(_) => {}
+        Change::StartWithComputer(on) => {
+            cfg.autostart_off = !on;
+            if let Err(e) = crate::autostart::set(on) {
+                crate::logs::append("settings", &format!("couldn't change starting with the computer: {e:#}"));
+            }
+        }
         Change::Provider(p) => {
             let restart = cfg.provider != p;
             cfg.provider = p;
@@ -476,6 +510,11 @@ mod tests {
         assert_eq!(change("Turn off spoken replies."), Some(Change::SpeakReplies(false)));
         assert_eq!(change("Spoken replies on, please."), Some(Change::SpeakReplies(true)));
         assert_eq!(change("Turn on share usage data"), Some(Change::ShareUsage(true)));
+        assert_eq!(change("Don't start with my computer."), Some(Change::StartWithComputer(false)));
+        assert_eq!(change("Turn off start with my computer"), Some(Change::StartWithComputer(false)));
+        assert_eq!(change("Start with my computer."), Some(Change::StartWithComputer(true)));
+        assert_eq!(change("Pano, start automatically"), Some(Change::StartWithComputer(true)));
+        assert_eq!(change("Start my computer"), None);
         assert_eq!(change("Turn off taking over."), Some(Change::Takeover(false)));
         assert_eq!(change("Use OpenAI instead."), Some(Change::Provider(Provider::OpenAI)));
         assert_eq!(change("Switch to Gemini."), Some(Change::Provider(Provider::Gemini)));

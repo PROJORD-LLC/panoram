@@ -57,6 +57,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}Pano, clear\u{201d} to hide its message, or \u{201c}Pano, move to the bottom right\u{201d} or \u{201c}you're in the way\u{201d} to move it.", "pano clear"),
     ("Say \u{201c}settings\u{201d} to hear the settings, and change them by voice.", "settings"),
     ("Say \u{201c}connect another AI service\u{201d} to add one.", "connect another ai service"),
+    ("Say \u{201c}don't start with my computer\u{201d} or \u{201c}start with my computer\u{201d} to choose whether Panoram opens when you sign in.", "don't start with my computer"),
     ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
@@ -449,6 +450,7 @@ mod tests {
                 || crate::router::bar_command(p, false).is_some()
                 || crate::settings::wants_list(p)
                 || crate::settings::wants_connect(p).is_some()
+                || crate::settings::change(p).is_some()
                 || crate::history::wants_chat(p)
                 || crate::recorder::voice(p, &[]).is_some()
                 || crate::training_voice::ask(p).is_some()
