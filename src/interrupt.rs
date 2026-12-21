@@ -16,7 +16,31 @@
 //! `syllable` (the default) fades down then finishes the syllable.
 
 use crate::speaker::Control;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Pano is reading something that has to be heard whole (the terms): talking over it neither
+/// fades nor stops it.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Whether talking over Pano is ignored right now.
+pub fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+/// Pano can't be talked over until the returned guard is dropped.
+pub fn hold() -> Hold {
+    HELD.store(true, Ordering::Relaxed);
+    Hold
+}
+
+pub struct Hold;
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        HELD.store(false, Ordering::Relaxed);
+    }
+}
 
 /// Frames of someone else's sound (30 ms each) before Pano fades down.
 const DUCK_FRAMES: usize = 2;

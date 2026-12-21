@@ -231,6 +231,14 @@ fn run(
             return;
         }
         let Some(ctl) = echo.control() else { return };
+        // Reading the terms: it carries on at full volume whatever is said (interrupt.rs `hold`).
+        if crate::interrupt::held() {
+            if watch.ducked() {
+                ctl.fade_to(1.0, 0);
+            }
+            watch.reset();
+            return;
+        }
         let now = std::time::Instant::now();
         let played = ctl.played_around(now - Duration::from_millis(330), Duration::from_millis(330));
         match watch.frame(rms, voiced, pitched, &played, Some(&ctl)) {
