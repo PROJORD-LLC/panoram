@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 /// The voice Pano uses until you pick another (chosen by the owner, Dec 20, 2026).
 pub const DEFAULT_VOICE: &str = "af_heart";
 
+#[derive(Debug, PartialEq)]
 pub struct VoiceInfo {
     pub id: &'static str,
     pub name: &'static str,
@@ -296,49 +297,32 @@ pub fn asks_list(text: &str) -> bool {
         "what voices are there", "what voices do you have", "which voices are there", "which voices do you have",
         "list voices", "list the voices", "list your voices", "what voices can you use", "what voices can i pick",
         "what voices can i choose", "show me the voices", "what are the voices", "what are your voices", "voices",
-        "what other voices are there", "what other voices do you have",
+        "what other voices are there", "what other voices do you have", "change your voice", "change voice",
+        "what voices can i hear", "let me hear the voices", "let me hear your voices", "can i hear the voices",
     ];
     ASKS.iter().any(|a| norm(a) == t)
 }
 
-/// The list, one voice a line.
-pub fn list(current: &str) -> String {
-    let mut s = String::from("I have four voices:");
-    for v in VOICES {
-        s.push_str(&format!("\n\u{2022} {}, {}{}", v.name, v.who, if v.id == current { " (this one)" } else { "" }));
-    }
-    s
+/// What Pano says for "what voices are there?": each voice introduces itself in its own voice,
+/// between a line before and after in the current one. Draft lines, for the owner to refine.
+pub fn list_lines(current: &str) -> Vec<(&'static str, String)> {
+    let me = info(current).id;
+    let mut out = vec![(me, "Here they are.".to_string())];
+    out.extend(VOICES.iter().map(|v| (v.id, format!("Hi, I'm {}.", v.name))));
+    out.push((me, "Which one would you like?".to_string()));
+    out
 }
 
-/// The same list as a person would say it.
-pub fn list_spoken(current: &str) -> String {
-    let mut s = String::from("There are four.");
-    for (i, v) in VOICES.iter().enumerate() {
-        let and = if i + 1 == VOICES.len() { "And " } else { "" };
-        let me = if v.id == current { ", that's me now" } else { "" };
-        s.push_str(&format!(" {and}{}, {}{me}.", v.name, v.who));
-    }
-    s.push_str(" Just say which one you'd like.");
-    s
+/// What a voice says when you ask to hear it, without switching to it. A draft line.
+pub fn sample_line(v: &VoiceInfo) -> String {
+    format!("Hi, I'm {}. This is how I'd sound reading your replies.", v.name)
 }
 
-/// "Switch to the British man's voice", "use Fenrir", "talk like an American woman": the voice
-/// asked for.
-pub fn asks_switch(text: &str) -> Option<&'static VoiceInfo> {
-    let t = norm(text);
-    let words: Vec<&str> = t.split_whitespace().collect();
-    const VERBS: &[&str] = &["switch", "change", "use", "pick", "choose", "set", "give", "talk", "speak", "sound", "try", "go"];
-    if !words.first().is_some_and(|w| VERBS.contains(w)) && !t.contains("voice") {
-        return None;
-    }
-    // By name.
+/// The voice described by these (normalised) words: a name, or "British", "American", "man",
+/// "woman" in any mix.
+fn described(words: &[&str]) -> Option<&'static VoiceInfo> {
     if let Some(v) = VOICES.iter().find(|v| words.contains(&v.name.to_lowercase().as_str())) {
-        if t.contains("voice") || VERBS.contains(&words[0]) {
-            return Some(v);
-        }
-    }
-    if !t.contains("voice") && !t.contains("accent") && !matches!(words.first(), Some(&"talk") | Some(&"speak") | Some(&"sound")) {
-        return None;
+        return Some(v);
     }
     let british = ["british", "english", "uk"].iter().any(|w| words.contains(w));
     let american = ["american", "us", "usa"].iter().any(|w| words.contains(w));
@@ -347,7 +331,55 @@ pub fn asks_switch(text: &str) -> Option<&'static VoiceInfo> {
     if !(british || american || man || woman) {
         return None;
     }
-    VOICES.iter().find(|v| (!british || v.british) && (!american || !v.british) && (!man || v.man) && (!woman || !v.man) && (british || american || man || woman))
+    VOICES.iter().find(|v| (!british || v.british) && (!american || !v.british) && (!man || v.man) && (!woman || !v.man))
+}
+
+/// "Switch to the British man's voice", "use Fenrir", "talk like an American woman": the voice
+/// asked for, to switch to.
+pub fn asks_switch(text: &str) -> Option<&'static VoiceInfo> {
+    let t = norm(text);
+    let words: Vec<&str> = t.split_whitespace().collect();
+    const VERBS: &[&str] = &["switch", "change", "use", "pick", "choose", "set", "give", "talk", "speak", "sound", "go"];
+    if asks_try(text).is_some() || (!words.first().is_some_and(|w| VERBS.contains(w)) && !t.contains("voice")) {
+        return None;
+    }
+    let by_name = VOICES.iter().any(|v| words.contains(&v.name.to_lowercase().as_str()));
+    if !by_name && !t.contains("voice") && !t.contains("accent") && !matches!(words.first(), Some(&"talk") | Some(&"speak") | Some(&"sound")) {
+        return None;
+    }
+    described(&words)
+}
+
+/// "Let me hear Fenrir", "try Isabella", "what does the British man sound like?": the voice to
+/// play a sample in, without switching to it.
+pub fn asks_try(text: &str) -> Option<&'static VoiceInfo> {
+    let t = norm(text);
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let asks = t.starts_with("let hear")
+        || t.starts_with("let try")
+        || t.starts_with("try")
+        || t.starts_with("hear")
+        || t.starts_with("play")
+        || t.starts_with("sample")
+        || t.starts_with("i want hear")
+        || t.starts_with("i'd like hear")
+        || (t.starts_with("what does") && t.ends_with("sound like"))
+        || (t.starts_with("how does") && t.ends_with("sound"));
+    if !asks {
+        return None;
+    }
+    let by_name = VOICES.iter().any(|v| words.contains(&v.name.to_lowercase().as_str()));
+    if !by_name && !t.contains("voice") && !t.contains("accent") && !t.contains("sound") {
+        return None;
+    }
+    described(&words)
+}
+
+/// Just a voice's name ("Fenrir", "Fenrir please"), as an answer right after the list.
+pub fn named(text: &str) -> Option<&'static VoiceInfo> {
+    let t = norm(text);
+    let t = t.trim_end_matches(" voice").trim_end_matches(" one");
+    VOICES.iter().find(|v| t == v.name.to_lowercase())
 }
 
 fn norm(text: &str) -> String {
@@ -404,6 +436,12 @@ mod tests {
             println!("{}: first sound after {:?}; {:.2} s of speech in {:?}", v.id, first.unwrap(), all.len() as f32 / 24000.0, t.elapsed());
             crate::neural::kokoro::write_wav(&out.join(format!("voice-{}.wav", v.id)), &all).unwrap();
         }
+        let mut listed = vec![];
+        for (v, line) in list_lines(DEFAULT_VOICE) {
+            listed.extend(m.say(v, &line, 1.0).unwrap().samples);
+            listed.extend(std::iter::repeat_n(0.0, 9_600));
+        }
+        crate::neural::kokoro::write_wav(&out.join("voices-list.wav"), &listed).unwrap();
         let (song, _) = crate::daisy::sing();
         crate::neural::kokoro::write_wav(&out.join("daisy-bell.wav"), &song).unwrap();
         let ps = m.phonemes("af_heart", "Hello. I am talking like an old computer until we are done.").unwrap();
@@ -459,6 +497,32 @@ mod tests {
         assert_eq!(id("Talk with a British accent"), Some("bf_isabella"));
         assert_eq!(id("Open the British Museum website"), None);
         assert_eq!(id("Use Chrome"), None);
+        // Trying a voice isn't switching to it.
+        assert_eq!(id("Let me hear Fenrir"), None);
+        assert_eq!(id("Try Isabella"), None);
+        assert!(asks_list("Change your voice"));
+        let tried = |t: &str| asks_try(t).map(|v| v.id);
+        assert_eq!(tried("Let me hear Fenrir"), Some("am_fenrir"));
+        assert_eq!(tried("Try Isabella."), Some("bf_isabella"));
+        assert_eq!(tried("What does the British man sound like?"), Some("bm_fable"));
+        assert_eq!(tried("Let me hear the American woman's voice"), Some("af_heart"));
+        assert_eq!(tried("Use Fenrir"), None);
+        assert_eq!(tried("Try again"), None);
+        assert_eq!(tried("Play some music"), None);
+        assert_eq!(named("Fable."), Some(info("bm_fable")));
+        assert_eq!(named("Fenrir please"), Some(info("am_fenrir")));
+        assert_eq!(named("Fable the British man"), None);
+    }
+
+    #[test]
+    fn lists_each_voice_in_its_own_voice() {
+        let lines = list_lines("bm_fable");
+        assert_eq!(lines.first().map(|l| l.0), Some("bm_fable"));
+        assert_eq!(lines.last().map(|l| l.0), Some("bm_fable"));
+        for v in VOICES {
+            assert!(lines.iter().any(|(id, line)| *id == v.id && line.contains(v.name)), "{} doesn't introduce itself", v.name);
+        }
+        assert!(sample_line(info("am_fenrir")).contains("Fenrir"));
     }
 
     #[test]

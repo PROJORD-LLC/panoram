@@ -54,7 +54,8 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}stop\u{201d} to stop what Pano is doing right away. Talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
     ("Press Esc, or say \u{201c}stop listening\u{201d} or \u{201c}go to sleep\u{201d}, to turn Panoram off.", "stop listening"),
     ("Say \u{201c}talk to me\u{201d} or \u{201c}stop talking\u{201d} to turn spoken replies on or off. They start on.", "stop talking"),
-    ("Ask \u{201c}what voices are there?\u{201d} to hear Pano's four voices (two American, two British), and say \u{201c}switch to the British man's voice\u{201d} to change it.", "what voices are there"),
+    ("Ask \u{201c}what voices are there?\u{201d} and each of Pano's four voices (two American, two British) says hello in its own voice; say its name to pick it.", "what voices are there"),
+    ("Say \u{201c}let me hear Fenrir\u{201d} to hear a voice without switching, and \u{201c}switch to the British man's voice\u{201d} or \u{201c}use Fenrir\u{201d} to change it.", "let me hear fenrir"),
     ("Ask \u{201c}sing me a song\u{201d} to hear Daisy Bell, or \u{201c}talk like an old computer\u{201d} until the conversation ends.", "talk like an old computer"),
     ("Say \u{201c}Pano, clear\u{201d} to hide its message, or \u{201c}Pano, move to the bottom right\u{201d} or \u{201c}you're in the way\u{201d} to move it.", "pano clear"),
     ("Say \u{201c}settings\u{201d} to hear the settings, and change them by voice.", "settings"),
@@ -451,6 +452,7 @@ mod tests {
                 || crate::router::voice_toggle(p).is_some()
                 || crate::voices::asks_list(p)
                 || crate::voices::asks_switch(p).is_some()
+                || crate::voices::asks_try(p).is_some()
                 || crate::daisy::asks_song(p)
                 || crate::daisy::asks_old_voice(p).is_some()
                 || crate::router::bar_command(p, false).is_some()
@@ -470,6 +472,7 @@ mod tests {
         assert_eq!(crate::router::voice_toggle("Pano, stop talking"), Some(false));
         assert!(crate::voices::asks_switch("switch to the British man's voice").is_some_and(|v| v.id == "bm_fable"));
         assert!(crate::daisy::asks_song("sing me a song"));
+        assert!(crate::voices::asks_switch("use Fenrir").is_some_and(|v| v.id == "am_fenrir"));
         assert!(crate::router::bar_command("pano move to the bottom right", false).is_some());
         assert!(crate::router::bar_command("you're in the way", true).is_some());
         assert!(crate::history::wants_earlier("earlier"));
