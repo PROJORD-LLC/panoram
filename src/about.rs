@@ -15,7 +15,7 @@ use std::sync::Mutex;
 const CAPABILITIES: &[(&[&str], &str)] = &[
     (
         &["computer", "focus_window", "wait_for_screen_change"],
-        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete or give access, Panoram itself stops and asks out loud, and goes ahead only when the user says yes.",
+        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete or give access, Panoram itself stops and asks out loud, and goes ahead only when the user says yes. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too.",
     ),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
@@ -67,7 +67,7 @@ const VOICE: &[(&str, &str)] = &[
     ("On Projord's AI, ask \u{201c}how much usage do I have left?\u{201d} for what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Say \u{201c}sign in to Projord\u{201d} to sign in to a Projord account: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Ask \u{201c}what plans are there?\u{201d} or \u{201c}how much is Pro?\u{201d} about Projord's plans, and say \u{201c}show me the plans\u{201d} to open the plans page.", "what plans are there"),
-    ("When Pano asks before placing an order, sending or deleting something, say \u{201c}yes\u{201d} to let it go ahead, or \u{201c}no\u{201d} to cancel. Saying nothing for a minute cancels too.", "yes"),
+    ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,
