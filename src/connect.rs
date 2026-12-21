@@ -252,9 +252,30 @@ pub fn looks_like_key(p: Provider, key: &str) -> bool {
 }
 
 /// Opens a page in the browser (a service's key page, or where to get a model program).
+/// On Windows this asks the shell to open it in the default browser (ShellExecute), the same way a
+/// link clicked anywhere else opens: `explorer <url>` doesn't reliably open a browser on Windows 11.
 pub fn open_page(url: &str) {
-    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(opener).arg(url).spawn();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (verb, target) = (wide("open"), wide(url));
+        // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns.
+        let done = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+        };
+        // Above 32 means it opened; otherwise fall back to the old way.
+        if done as isize > 32 {
+            return;
+        }
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(opener).arg(url).spawn();
+    }
 }
 
 /// The text on the clipboard, once. Not logged anywhere.
