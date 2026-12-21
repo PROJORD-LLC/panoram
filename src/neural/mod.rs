@@ -9,6 +9,7 @@ mod cpu;
 mod gpu;
 mod graph;
 mod onnx;
+pub mod kokoro;
 pub mod speech;
 pub mod speech_cpu;
 
