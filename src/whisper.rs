@@ -483,14 +483,20 @@ impl Stt {
         r
     }
 
-    /// The decoder's "previous text": the current step's hint, or PROMPT.
+    /// The decoder's "previous text": the current step's hint, or PROMPT, then the names this
+    /// computer has learned it mishears (heard_fixes.rs).
     fn prompt_tokens(&mut self) -> Vec<u32> {
         if self.prompt.is_empty() || self.plain {
             return Vec::new();
         }
-        let Some(hint) = current_hint() else { return self.prompt.clone() };
+        let learned = crate::heard_fixes::hint_words();
+        let hint = match current_hint() {
+            Some(h) => format!(" {}{learned}", h.trim()),
+            None if learned.is_empty() => return self.prompt.clone(),
+            None => format!("{PROMPT}{learned}"),
+        };
         if self.hinted.as_ref().is_none_or(|(h, _)| *h != hint) {
-            let ids = match self.tokenizer.encode(format!(" {}", hint.trim()), false) {
+            let ids = match self.tokenizer.encode(hint.as_str(), false) {
                 Ok(enc) => std::iter::once(self.prompt[0]).chain(enc.get_ids().iter().copied()).collect(),
                 Err(_) => self.prompt.clone(),
             };
