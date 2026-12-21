@@ -518,6 +518,14 @@ impl App {
             telemetry::set_dev(true);
         }
         telemetry::start_counting(cfg.dev_upload_logs);
+        // A "Delete my data" that didn't go through last time is tried again.
+        if telemetry::forget_waiting() {
+            std::thread::spawn(|| {
+                if let Err(e) = telemetry::forget_queued() {
+                    logs::append("note", &format!("Delete my data is still waiting: {e:#}"));
+                }
+            });
+        }
         // Shared notes: check for new ones in the background.
         notes::refresh();
         // Testers record while Panoram is open.
@@ -668,8 +676,18 @@ impl App {
         if !tester::terms_current() {
             note(ui, "The program terms changed. Nothing is recorded until you accept them.", pal.danger);
             link_to(ui, egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
-            if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() {
-                tester::accept_terms();
+            if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() && !busy {
+                let (out, ctx) = (self.tester_msg.clone(), ui.ctx().clone());
+                if let Ok(mut m) = out.lock() {
+                    *m = Some((true, "Accepting\u{2026}".into()));
+                }
+                std::thread::spawn(move || {
+                    let r = tester::renew(None);
+                    if let Ok(mut m) = out.lock() {
+                        *m = r.err().map(|e| (false, format!("{e:#}")));
+                    }
+                    ctx.request_repaint();
+                });
             }
         }
         let live = tester::live();
@@ -1144,25 +1162,35 @@ impl App {
     /// (from the window, or "delete my data" by voice). The terms agreement is kept (by law): it
     /// stays tied to the id it was given under.
     fn delete_data(&mut self, ctx: &egui::Context) {
+        let (out, ctx, bar) = (self.forget_msg.clone(), ctx.clone(), self.ui.clone());
+        // The old id is kept in forget.json until Projord confirms the delete (tried again at each
+        // start if it fails), so it's written down before it's replaced.
+        if let Err(e) = telemetry::queue_forget(&self.cfg.install_id) {
+            let said = format!("Couldn't delete your data: {e}");
+            bar.warning(said.clone());
+            if let Ok(mut m) = out.lock() {
+                *m = Some(said);
+            }
+            return;
+        }
         // Nothing more is sent under the old id, and anything sent later can't be tied to it.
         if self.cfg.agreed_install_id.is_empty() && !self.cfg.terms_receipt.is_empty() {
             self.cfg.agreed_install_id = self.cfg.install_id.clone();
         }
-        let old = std::mem::take(&mut self.cfg.install_id);
+        let sent_any = !std::mem::take(&mut self.cfg.install_id).is_empty();
         self.set_share_usage(false);
         self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         self.cfg.save();
-        let (out, ctx, bar) = (self.forget_msg.clone(), ctx.clone(), self.ui.clone());
         if let Ok(mut m) = out.lock() {
             *m = Some("Deleting your data\u{2026}".into());
         }
         std::thread::spawn(move || {
-            let (said, ok) = if old.is_empty() {
+            let (said, ok) = if !sent_any {
                 ("Nothing was ever sent from this computer.".to_string(), true)
             } else {
-                match telemetry::forget(&old) {
+                match telemetry::forget_queued() {
                     Ok(_) => ("Your data was deleted.".to_string(), true),
-                    Err(e) => (format!("Couldn't delete your data: {e:#}"), false),
+                    Err(e) => (format!("Couldn't delete your data yet: {e:#}. I'll try again each time I start."), false),
                 }
             };
             if ok {

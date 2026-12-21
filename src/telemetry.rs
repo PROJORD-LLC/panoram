@@ -195,6 +195,79 @@ pub fn forget(install_id: &str) -> anyhow::Result<u64> {
     Ok(total)
 }
 
+/// Install IDs whose "Delete my data" hasn't gone through yet, in forget.json next to
+/// config.json. An ID stays there until Projord confirms the delete, and is tried again each time
+/// Panoram starts, so a delete that failed (offline, server down) still happens.
+fn queue_path() -> std::path::PathBuf {
+    crate::config::app_dir().join("forget.json")
+}
+
+static QUEUE: Mutex<()> = Mutex::new(());
+
+fn read_queue() -> Vec<String> {
+    std::fs::read_to_string(queue_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn write_queue(ids: &[String]) -> std::io::Result<()> {
+    if ids.is_empty() {
+        return match std::fs::remove_file(queue_path()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(crate::config::app_dir())?;
+    std::fs::write(queue_path(), serde_json::to_string(ids).unwrap_or_default())
+}
+
+/// Adds an install ID to the deletes still to do. Call before the ID is replaced, so it's never
+/// lost. An ID that was never a UUID never sent anything, so there's nothing to delete.
+pub fn queue_forget(install_id: &str) -> std::io::Result<()> {
+    if uuid::Uuid::parse_str(install_id).is_err() {
+        return Ok(());
+    }
+    let _g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = read_queue();
+    if !ids.iter().any(|i| i == install_id) {
+        ids.push(install_id.to_string());
+    }
+    write_queue(&ids)
+}
+
+/// Whether a "Delete my data" is still waiting to go through.
+pub fn forget_waiting() -> bool {
+    let _g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    !read_queue().is_empty()
+}
+
+/// Runs every delete still to do (see queue_forget). Each one Projord confirms leaves the list;
+/// the first that fails is the error, and the rest stay for the next try. Returns rows deleted.
+pub fn forget_queued() -> anyhow::Result<u64> {
+    let _g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = read_queue();
+    let mut total = 0;
+    let mut failed = None;
+    ids.retain(|id| {
+        if failed.is_some() {
+            return true;
+        }
+        match forget(id) {
+            Ok(n) => {
+                total += n;
+                false
+            }
+            Err(e) => {
+                failed = Some(e);
+                true
+            }
+        }
+    });
+    write_queue(&ids)?;
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(total),
+    }
+}
+
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 #[derive(Clone)]
