@@ -1212,6 +1212,7 @@ fn connect_by_voice(
             },
             Some(label) if service(label).is_some() => {
                 let p = service(label).unwrap();
+                crate::heard_fixes::noticed(&heard.text, connect::name(p));
                 connect::open_page(p.key_url());
                 ask(&connect::key_page_line(p), Tone::Normal);
                 wait = Wait::Key(p);
@@ -1237,7 +1238,11 @@ fn connect_by_voice(
                         let _busy = ui.busy();
                         ui.status("Checking the key");
                         match connect::check_key(p, &key) {
-                            Ok(()) => done = Some(Connection::Key(p, key)),
+                            Ok(()) => {
+                                // The service it took as theirs was the right one.
+                                crate::heard_fixes::settle(true);
+                                done = Some(Connection::Key(p, key));
+                            }
                             Err(e) => {
                                 ui.log(format!("{} didn't accept the key: {e:#}", connect::name(p)));
                                 ask(&format!("{} didn't accept that key. Copy it again, then let me know.", connect::name(p)), Tone::Warning);

@@ -88,6 +88,7 @@ mod voices;
 mod speaker;
 mod daisy;
 mod uncover;
+mod heard_fixes;
 mod taskbar_thumb;
 mod interrupt;
 mod whisper;

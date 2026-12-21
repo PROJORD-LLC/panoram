@@ -171,6 +171,7 @@ pub fn facts() -> String {
         Some(place) => format!("Speech recognition: {}, on this computer, on {place}.", speech_model()),
         None => format!("Speech recognition: {}, on this computer.", speech_model()),
     });
+    line("Names it mishears: when Pano acts on a name it heard a little differently (\"antheropic\" for Anthropic) and the user doesn't say no, the pair is kept on this computer (heard-fixes.json) so the name is heard right next time. It learns only from the user's own choices, Panoram's rules and Projord's or this computer's own models, never from another company's model.".into());
     if cfg.connected() {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };

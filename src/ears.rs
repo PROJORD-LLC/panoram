@@ -322,6 +322,16 @@ fn run(
                         // Dropped by every step as Pano's own voice: in the log, to tell when it wasn't.
                         ui.log(format!("Heard while Pano was speaking (not taken): \"{text}\""));
                     }
+                    // What this computer has learned it mishears, fixed before anything reads it.
+                    let text = if over_pano && !talked_over {
+                        text
+                    } else {
+                        let fixed = crate::heard_fixes::next_said(&text);
+                        if fixed != text {
+                            ui.log(format!("Heard \"{text}\", taken as \"{fixed}\" (learned from before)"));
+                        }
+                        fixed
+                    };
                     let (mine, waited) = voice_check.verdict();
                     if mine.is_some() {
                         // Only how long it held things up: never the score or anything of the voice.
