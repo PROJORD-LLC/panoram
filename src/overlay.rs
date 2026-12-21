@@ -529,12 +529,13 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                 Some((code, rest)) => {
                     // The box: a rounded outline the height of the row, a little in from its edges.
                     let after = x + box_w(code);
-                    // Lined up with the text's left edge when it starts a row.
-                    let (bx0, bx1) = (if *x0 > 0.0 { x + margin } else { x }, after - margin);
+                    let stroke = (px * 0.07).max(1.0);
+                    // Lined up with the text's left edge when it starts a row, with room for the
+                    // outline's own width (else its left side is cut off at the edge).
+                    let (bx0, bx1) = (if *x0 > 0.0 { x + margin } else { x + stroke / 2.0 + 0.5 }, after - margin);
                     let inset = (line_h * 0.1).max(1.0);
                     let (by0, by1) = (row_top + inset, row_top + line_h - inset);
                     let radius = ((by1 - by0) * 0.3).min(px * 0.5);
-                    let stroke = (px * 0.07).max(1.0);
                     for py_ in by0.floor() as i32..=by1.ceil() as i32 {
                         for px_ in bx0.floor() as i32..=bx1.ceil() as i32 {
                             let (cx, cy) = (px_ as f32 + 0.5, py_ as f32 + 0.5);
@@ -3256,6 +3257,12 @@ mod tests {
         let lit = |b: &TextBlock| b.alpha.iter().filter(|a| **a > 0).count();
         assert!(lit(&boxed) > lit(&plain_block));
         assert_eq!(plain(&marked), "The code is WDJB-MJHT.");
+        // A big code wider than the words above it: its outline is whole, not cut at the left.
+        let alone = code("WDJB-MJHT");
+        let b = layout(&[("Hi.", false, 3), (alone.as_str(), false, 3)], 18.0, 26.0, 900.0, &[]);
+        let column = |x: usize| (0..b.h).map(|y| b.alpha[y * b.w + x]).max().unwrap_or(0);
+        assert_eq!(column(0), 0, "outline cut at the left edge");
+        assert!((1..4).any(|x| column(x) > 100), "outline missing at the left");
         if let Ok(path) = std::env::var("PANORAM_CODE_PNG") {
             let (shown, _) = crate::connect::sign_in_page_line("WDJB-MJHT");
             let lines: Vec<(&str, bool, usize)> = shown.lines().map(|l| (l, false, 6)).collect();
