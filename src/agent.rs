@@ -375,11 +375,13 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
             if ctx.cancel.load(Ordering::Relaxed) {
                 ("Stopped.".into(), "stopped")
             } else if crate::projord::is_out(&e) {
-                // Projord's AI ran out of today's usage partway: say so once, with the ways on.
+                // Projord's AI ran out of today's usage partway (or Free usage was paused for the month): say
+                // so once, with the ways on.
                 let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
                 ctx.ui.warning(line.clone());
                 let _ = ctx.speak.send(line);
-                ("Stopped: out of today's Projord usage.".into(), "out_of_usage")
+                let summary = if crate::projord::is_paused() { "Stopped: Free usage is paused." } else { "Stopped: out of today's Projord usage." };
+                (summary.into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
                 ctx.ui.warning("Something went wrong talking to the AI service.");
