@@ -92,9 +92,15 @@ libc = "0.2"
 # Answers the system's "open this panoram:// link" event (link.rs). Already in the build through
 # eframe, cpal and enigo.
 objc2 = "0.6"
+# Apple's text recognition (Vision), to read the words on a button before Panoram presses it
+# (screen_guard/read.rs). The version eframe already brings in.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSString"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = "0.13"
+# The accessibility bus (AT-SPI), to read a control's name before Panoram presses it
+# (screen_guard/read.rs). The version eframe's accessibility support already brings in.
+zbus = "5"
 
 [profile.release]
 opt-level = 3
