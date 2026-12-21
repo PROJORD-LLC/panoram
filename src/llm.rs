@@ -146,21 +146,32 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
                 return Err(anyhow!("no answer within {}s: {e}", deadline.unwrap_or_default().as_secs()));
             }
             Err(e) if attempt < 3 => {
+                crate::orb::online(false);
+                crate::orb::retrying();
                 std::thread::sleep(delay);
                 delay *= 2;
                 let _ = e;
                 continue;
             }
-            Err(e) => return Err(anyhow!("network error: {e}")),
+            Err(e) => {
+                crate::orb::online(false);
+                return Err(anyhow!("network error: {e}"));
+            }
         };
+        crate::orb::online(true);
         let status = resp.status().as_u16();
         if relay && status == 401 {
             // The sign-in was refused: the next request refreshes it.
             crate::account::drop_access_token();
         }
-        if relay {
+        {
             let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-            crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            if relay {
+                crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            } else {
+                // The user's own key: a service's rate-limit count shows on the ring (part P).
+                crate::orb::read_rate_limits(&header);
+            }
         }
         let text = resp
             .body_mut()
@@ -187,6 +198,7 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
         // Through Projord's relay, one retry: after that, Projord's AI moves the request to
         // another company's model (projord.rs `failover`) rather than wait.
         if retryable && attempt < if relay { 1 } else { 3 } {
+            crate::orb::retrying();
             std::thread::sleep(delay);
             delay *= 2;
             continue;
@@ -244,7 +256,40 @@ pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
 pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
     let h = compat_headers(s);
     let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    post_json(&chat_url(&s.base_url), &refs, body)
+    let v = post_json(&chat_url(&s.base_url), &refs, body);
+    if v.is_ok() && s.provider == Provider::OpenRouter && !s.projord {
+        openrouter_credit(&s.api_key);
+    }
+    v
+}
+
+/// OpenRouter's credit left on the user's own key, for the usage ring (part P): asked of
+/// OpenRouter itself (its `/key` page, with the same key), at most every five minutes. A key with
+/// no credit limit shows no ring.
+fn openrouter_credit(key: &str) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let Ok(mut last) = LAST.lock() else { return };
+        if last.is_some_and(|l| l.elapsed() < Duration::from_secs(300)) || key.is_empty() {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let auth = format!("Bearer {key}");
+    let _ = std::thread::Builder::new().name("openrouter-credit".into()).spawn(move || {
+        let Ok(mut r) = agent().get("https://openrouter.ai/api/v1/key").header("authorization", &auth).call() else { return };
+        let v: Value = r.body_mut().read_json().unwrap_or_default();
+        if let Some(left) = openrouter_left(&v) {
+            crate::orb::key_usage(left, Duration::from_secs(3600));
+        }
+    });
+}
+
+/// What's left of an OpenRouter key's credit limit, from its `/key` page.
+fn openrouter_left(v: &Value) -> Option<f32> {
+    let d = &v["data"];
+    let (left, limit) = (d["limit_remaining"].as_f64()?, d["limit"].as_f64()?);
+    (limit > 0.0).then(|| (left / limit).clamp(0.0, 1.0) as f32)
 }
 
 /// Settings a request to a local server adds: no thinking before answering (local models think
@@ -458,6 +503,13 @@ pub fn extract_json_object(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openrouter_credit_left() {
+        assert_eq!(openrouter_left(&json!({"data": {"limit": 20.0, "limit_remaining": 5.0}})), Some(0.25));
+        assert_eq!(openrouter_left(&json!({"data": {"limit": null, "limit_remaining": null}})), None);
+        assert_eq!(openrouter_left(&json!({"data": {"limit": 0.0, "limit_remaining": 0.0}})), None);
+    }
 
     #[test]
     fn knows_local_addresses() {
