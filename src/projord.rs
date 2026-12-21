@@ -5,13 +5,14 @@
 //!
 //! - **The relay.** Requests go to accounts.projord.com/api/ai/<service>/... instead of the AI
 //!   company, with the Projord sign-in in place of a key. The body and the answer are the
-//!   service's own; only the address and the sign-in header change ([`relay`]). Gemini is the
-//!   first service carried ([`PROVIDER`]). Each answer carries what's
+//!   service's own; only the address and the sign-in header change ([`relay`]). Gemini, Anthropic
+//!   and OpenAI are carried. Each answer carries what's
 //!   left of today's usage, which the bar's ring shows (overlay.rs).
 //! - **Usage.** "How much usage do I have left?" asks accounts.projord.com/api/usage. Shown as a
-//!   share of today's, never in dollars (projord-accounts docs/USAGE.md).
-//! - **Running out.** Something already running finishes. The next request gets one line saying
-//!   when usage resets, offering the plans, the person's own key or a local model.
+//!   share of today's, never in dollars (projord-accounts docs/USAGE.md); credit packs in credits.
+//! - **Running out.** A task already started finishes its steps (each of its calls carries an
+//!   `x-projord-task` id, [`task_scope`]). The next request gets one line saying when usage
+//!   resets, offering the plans, the person's own key or a local model.
 //! - **Plans.** "What plans are there?" and "how much is Pro?" are answered from Projord's own plan
 //!   list, fetched live each time, so nothing about plans or prices is built into the app.
 
@@ -65,13 +66,12 @@ const fn r(provider: Provider, model: &'static str) -> Route {
 
 /// Each level's models, best first, each at a different company so one being down never stops
 /// Pano: the one table to change once the models are measured (a comparison of quality and cost
-/// is running). Placeholders: Gemini 3.8 Flash first everywhere, as it's the one the relay
-/// carries today; the others are each company's model for that level, tried when the one before
-/// fails, and work once the relay carries them (`relay_url`).
+/// is running). Only the five models the relay carries (projord-accounts shared/usage-prices.js
+/// `AI_MODELS`): no Opus or GPT-6.3 Astra until the measurements say they're worth it.
 pub const ROUTES: [(Level, &[Route]); 3] = [
     (Level::Simple, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-haiku-5-5"), r(Provider::OpenAI, "gpt-6-luna")]),
     (Level::Everyday, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-sonnet-5-5"), r(Provider::OpenAI, "gpt-6.1-terra")]),
-    (Level::Hard, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-opus-5-5"), r(Provider::OpenAI, "gpt-6.3-astra")]),
+    (Level::Hard, &[r(Provider::Anthropic, "claude-sonnet-5-5"), r(Provider::OpenAI, "gpt-6.1-terra"), r(Provider::Gemini, "gemini-3.8-flash")]),
 ];
 
 /// A level's models, best first.
@@ -158,9 +158,6 @@ pub fn failover<T>(chain: &[RunSettings], mut f: impl FnMut(&RunSettings) -> Res
     Err(last)
 }
 
-/// The service and model a session shows (settings, the start log): the everyday level's best.
-pub const PROVIDER: Provider = ROUTES[1].1[0].provider;
-
 /// The plans page, where paying happens.
 pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
 
@@ -180,7 +177,36 @@ pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
 pub fn relay(provider: Provider, model: &str) -> Result<(String, Vec<(String, String)>)> {
     let url = relay_url(provider, model).ok_or_else(|| anyhow!("Projord's AI doesn't carry {} yet", provider.label()))?;
     let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again, or add your own AI key."))?;
-    Ok((url, vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())]))
+    let mut headers = vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())];
+    if let Some(id) = task_id() {
+        headers.push(("x-projord-task".into(), id));
+    }
+    Ok((url, headers))
+}
+
+thread_local! {
+    /// The task running on this thread, if any ([`task_scope`]).
+    static TASK: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Marks this thread's relay calls as one task until the guard drops: each carries the same
+/// `x-projord-task` id, so the relay lets a task that started with usage left finish its steps
+/// after usage runs out. New requests still get the out-of-usage line.
+pub fn task_scope() -> TaskScope {
+    TASK.with(|t| *t.borrow_mut() = Some(uuid::Uuid::new_v4().to_string()));
+    TaskScope(())
+}
+
+pub struct TaskScope(());
+
+impl Drop for TaskScope {
+    fn drop(&mut self) {
+        TASK.with(|t| *t.borrow_mut() = None);
+    }
+}
+
+fn task_id() -> Option<String> {
+    TASK.with(|t| t.borrow().clone())
 }
 
 /// Whether a request goes to Projord's relay (its answers carry usage, and 429 can mean out of
@@ -410,15 +436,15 @@ fn get(path: &str, signed_in: bool) -> Result<Value> {
 pub struct Usage {
     pub left: f32,
     pub resets_at: Option<DateTime<Utc>>,
-    /// Credit packs, as days of Free's usage.
-    pub packs_days: f32,
+    /// Credits left from packs, used once the day's usage runs out.
+    pub pack_credits: u64,
 }
 
 fn parse_usage(v: &Value) -> Option<Usage> {
     Some(Usage {
         left: v["left_fraction"].as_f64()? as f32,
         resets_at: v["resets_at"].as_str().and_then(parse_time),
-        packs_days: v["packs_days_of_free"].as_f64().unwrap_or(0.0) as f32,
+        pack_credits: v["packs_credits"].as_u64().unwrap_or(0),
     })
 }
 
@@ -427,7 +453,7 @@ pub fn fetch_usage() -> Result<Usage> {
     let v = get("/api/usage", true)?;
     let u = parse_usage(&v).ok_or_else(|| anyhow!("Projord sent a usage answer Panoram doesn't understand"))?;
     set_left(u.left, u.resets_at);
-    if u.left > 0.0 || u.packs_days > 0.0 {
+    if u.left > 0.0 || u.pack_credits > 0 {
         if let Ok(mut o) = OUT_UNTIL.lock() {
             *o = None;
         }
@@ -441,8 +467,8 @@ pub fn usage_line(u: &Usage) -> String {
     if let Some(at) = u.resets_at {
         s.push_str(&format!(" It resets at {}.", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())).replace("at tomorrow at", "tomorrow at"));
     }
-    if u.packs_days >= 1.0 {
-        s.push_str(&format!(" Your credit packs add about {} more days of Free usage.", u.packs_days.round() as u32));
+    if u.pack_credits > 0 {
+        s.push_str(&format!(" You also have {} from packs.", credits(u.pack_credits)));
     }
     s
 }
@@ -478,8 +504,8 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pack {
     pub cents: u64,
-    /// Usage it adds, as days of Free's.
-    pub free_days: Option<f64>,
+    /// Credits it adds.
+    pub credits: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -513,7 +539,7 @@ pub fn parse_plans(v: &Value) -> Option<Plans> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| Some(Pack { cents: p["price_cents"].as_u64()?, free_days: p["free_days"].as_f64() }))
+        .filter_map(|p| Some(Pack { cents: p["price_cents"].as_u64()?, credits: p["credits"].as_u64() }))
         .collect();
     Some(Plans { plans, packs, on_sale: v["sales_open"].as_bool() })
 }
@@ -530,6 +556,19 @@ fn dollars(cents: u64) -> String {
     } else {
         format!("${}.{:02}", cents / 100, cents % 100)
     }
+}
+
+/// "5,000 credits", or "1 credit".
+fn credits(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{out} credit{}", if n == 1 { "" } else { "s" })
 }
 
 /// "4", or "2.5".
@@ -562,19 +601,18 @@ pub fn plans_line(p: &Plans) -> String {
     for (i, x) in paid.iter().enumerate() {
         let price = dollars(x.month.unwrap_or(0));
         let usage = match x.multiple {
-            Some(m) if i == 0 => format!(" for {} times Free's usage", number(m)),
-            Some(m) => format!(" for {} times", number(m)),
+            Some(m) if i == 0 => format!(", with {} times Free's usage", number(m)),
+            Some(m) => format!(", with {} times", number(m)),
             None => String::new(),
         };
         let a_month = if i == 0 { " a month" } else { "" };
         parts.push(format!("{} is {price}{a_month}{usage}", x.name));
     }
-    let mut s = match (free, paid.is_empty()) {
-        (Some(f), false) => format!("There's {}, and {}. ", f.name, and_list(&parts)),
-        (None, false) => format!("{}. ", and_list(&parts)),
-        (Some(f), true) => format!("There's {}. ", f.name),
-        (None, true) => String::new(),
-    };
+    let mut s = free.map(|f| format!("There's {}. ", f.name)).unwrap_or_default();
+    for x in &parts {
+        s.push_str(x);
+        s.push_str(". ");
+    }
     // "A year costs ten months' price", when it's the same for every paid plan.
     let months: Vec<Option<u64>> = paid
         .iter()
@@ -604,7 +642,7 @@ pub fn plan_price_line(p: &Plans, name: &str) -> String {
         let names: Vec<String> = p.plans.iter().map(|x| x.name.clone()).collect();
         return format!("There's no plan called {name}. The plans are {}. {SHOW}", and_list(&names).replace(", and", " and"));
     };
-    let usage = x.multiple.filter(|_| x.month != Some(0)).map(|m| format!(" for {} times Free's usage", number(m))).unwrap_or_default();
+    let usage = x.multiple.filter(|_| x.month != Some(0)).map(|m| format!(", with {} times Free's usage", number(m))).unwrap_or_default();
     let mut s = match (x.month, x.year) {
         (Some(0), _) => format!("{} costs nothing.", x.name),
         (Some(m), Some(y)) if y > 0 => format!("{} is {} a month, or {} a year{usage}.", x.name, dollars(m), dollars(y)),
@@ -624,13 +662,22 @@ pub fn packs_line(p: &Plans) -> String {
     if p.packs.is_empty() {
         return format!("There are no credit packs right now. {SHOW}");
     }
-    let prices: Vec<String> = p.packs.iter().map(|k| dollars(k.cents)).collect();
-    let mut s = format!("Credit packs are {}", and_list(&prices).replace(", and", " and"));
-    let days: Vec<String> = p.packs.iter().filter_map(|k| k.free_days.map(number)).collect();
-    if days.len() == p.packs.len() {
-        s.push_str(&format!(", adding about {} days of Free usage", and_list(&days).replace(", and", " and")));
-    }
-    s.push_str(". They're used once the day's usage runs out. ");
+    let mut s = if p.packs.iter().all(|k| k.credits.is_some()) {
+        let each: Vec<String> = p
+            .packs
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                let c = credits(k.credits.unwrap_or(0));
+                if i == 0 { format!("The {} pack gives {c}", dollars(k.cents)) } else { format!("the {} pack {c}", dollars(k.cents)) }
+            })
+            .collect();
+        format!("{}. ", and_list(&each).replace(", and", " and"))
+    } else {
+        let prices: Vec<String> = p.packs.iter().map(|k| dollars(k.cents)).collect();
+        format!("Credit packs are {}. ", and_list(&prices).replace(", and", " and"))
+    };
+    s.push_str("Credits are used once the day's usage runs out. ");
     s.push_str(SHOW);
     s
 }
@@ -772,9 +819,9 @@ mod tests {
                 { "id": "enterprise", "name": "Enterprise" }
             ],
             "packs": [
-                { "id": "credits-5", "price_cents": 500, "free_days": 50 },
-                { "id": "credits-10", "price_cents": 1000, "free_days": 100 },
-                { "id": "credits-25", "price_cents": 2500, "free_days": 250 }
+                { "id": "credits-5", "price_cents": 500, "credits": 5000 },
+                { "id": "credits-10", "price_cents": 1000, "credits": 10000 },
+                { "id": "credits-25", "price_cents": 2500, "credits": 25000 }
             ]
         }))
         .unwrap()
@@ -785,17 +832,17 @@ mod tests {
         let p = list();
         assert_eq!(
             plans_line(&p),
-            "There's Free, and Plus is $10 a month for 4 times Free's usage, Pro is $20 for 7 times, and Max is $60 for 20 times. \
+            "There's Free. Plus is $10 a month, with 4 times Free's usage. Pro is $20, with 7 times. Max is $60, with 20 times. \
 Paying for a year costs 10 months' price. Enterprise is priced by contract. Say \u{201c}show me the plans\u{201d} to see them."
         );
         assert_eq!(
             plan_price_line(&p, "pro"),
-            "Pro is $20 a month, or $200 a year for 7 times Free's usage. Say \u{201c}show me the plans\u{201d} to see them."
+            "Pro is $20 a month, or $200 a year, with 7 times Free's usage. Say \u{201c}show me the plans\u{201d} to see them."
         );
         assert!(plan_price_line(&p, "ultra").starts_with("There's no plan called ultra. The plans are Free, Plus, Pro, Max and Enterprise."));
         assert_eq!(
             packs_line(&p),
-            "Credit packs are $5, $10 and $25, adding about 50, 100 and 250 days of Free usage. They're used once the day's usage runs out. Say \u{201c}show me the plans\u{201d} to see them."
+            "The $5 pack gives 5,000 credits, the $10 pack 10,000 credits and the $25 pack 25,000 credits. Credits are used once the day's usage runs out. Say \u{201c}show me the plans\u{201d} to see them."
         );
         let mut soon = p.clone();
         soon.on_sale = Some(false);
@@ -816,12 +863,14 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
 
     #[test]
     fn reads_usage_and_running_out() {
-        let u = parse_usage(&json!({ "left_fraction": 0.2, "resets_at": "2026-12-21T00:00:00Z", "packs_days_of_free": 0 })).unwrap();
+        let u = parse_usage(&json!({ "left_fraction": 0.2, "resets_at": "2026-12-21T00:00:00Z", "packs_credits": 0 })).unwrap();
         assert!((u.left - 0.2).abs() < 1e-6);
         let line = usage_line(&u);
         assert!(line.starts_with("20% of today's usage left. It resets at "), "{line}");
-        let packs = Usage { left: 0.004, resets_at: None, packs_days: 49.6 };
-        assert_eq!(usage_line(&packs), "Less than 1% of today's usage left. Your credit packs add about 50 more days of Free usage.");
+        let packs = Usage { left: 0.004, resets_at: None, pack_credits: 5000 };
+        assert_eq!(usage_line(&packs), "Less than 1% of today's usage left. You also have 5,000 credits from packs.");
+        assert_eq!(credits(1), "1 credit");
+        assert_eq!(credits(1234567), "1,234,567 credits");
         assert!(out_of_usage(r#"{"error":{"code":"rate_limited","message":"slow down"}}"#).is_none());
         let out = out_of_usage(r#"{"error":{"code":"out_of_usage","message":"Out","resets_at":"2099-01-01T00:00:00Z"}}"#).unwrap();
         assert!(out.to_string().starts_with("That's all of today's usage until "));
@@ -881,6 +930,20 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
             Err(anyhow!("{NOT_SIGNED_IN} Sign in again."))
         });
         assert!(signed_out.is_err() && n == 1, "signed out isn't moved on");
+    }
+
+    #[test]
+    fn marks_a_task_relay_calls() {
+        assert_eq!(task_id(), None);
+        let first = {
+            let _task = task_scope();
+            let id = task_id().expect("an id while the task runs");
+            assert_eq!(task_id().as_deref(), Some(id.as_str()), "the same id for each call");
+            id
+        };
+        assert_eq!(task_id(), None, "none once the task ends");
+        let _next = task_scope();
+        assert_ne!(task_id(), Some(first), "a new id for each task");
     }
 
     #[test]

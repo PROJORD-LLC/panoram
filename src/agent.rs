@@ -288,6 +288,8 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     }
     crate::sheets::new_task();
     crate::claude_code::new_task();
+    // Every relay call in this task carries one task id, so it can finish its steps.
+    let _task = crate::projord::task_scope();
     let mut stats = Stats::default();
     let (summary, outcome) = match run_inner(ctx, &handoff, &mut stats) {
         Ok(done) => done,

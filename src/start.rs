@@ -1,25 +1,16 @@
-//! The first screen: how to start. "Sign in" with a Projord account, or "Use my own AI", which
-//! opens the AI service settings (where "On this computer (free)" is one of the choices). It shows
-//! only while "Sign in" is offered (see [`offered`]), nothing is connected and no way to start
-//! was picked.
+//! The first screen, in the window: how to start. "Sign in" with a Projord account, or "Use my own
+//! AI", which opens the AI service settings (where "On this computer (free)" is one of the
+//! choices). It shows while nothing is connected and no way to start was picked. By voice, the
+//! same choices are made in the bar (connect.rs), signing in first.
 
 use crate::config::{self, Config};
 use crate::{account, button, link, link_to, theme, Kind, BUTTON_H};
 use eframe::egui;
 use std::sync::{Arc, Mutex};
 
-/// Whether "Sign in" is offered. Off until a paid Panoram plan exists: a free Projord account
-/// only uses your own AI, so signing in would give nothing yet. A developer turns it on with
-/// PANORAM_ACCOUNTS=1. When it's turned on for everyone, Panoram's terms and privacy pages must
-/// say what an account stores (legal check in CLAUDE.md).
-pub fn offered() -> bool {
-    std::env::var_os("PANORAM_ACCOUNTS").is_some_and(|v| v == "1")
-}
-
-/// The first screen shows instead of the AI service settings. Only while "Sign in" is offered:
-/// without it, the only way to start is your own AI, so that panel shows straight away.
+/// The first screen shows instead of the AI service settings.
 pub fn choosing(cfg: &Config) -> bool {
-    offered() && !cfg.connected() && !cfg.chose_start
+    !cfg.connected() && !cfg.chose_start
 }
 
 type Answer = Arc<Mutex<Option<Result<Outcome, String>>>>;
@@ -117,8 +108,7 @@ pub fn show(start: &mut Start, cfg: &mut Config, ui: &mut egui::Ui, pal: &theme:
         return;
     }
     heading(ui, "How do you want to start?", pal);
-    let accounts = offered();
-    if accounts {
+    {
         match start.user() {
             Some(u) => {
                 // The link on its own line: in a wrapped row, a long address splits "Sign out".
@@ -127,7 +117,7 @@ pub fn show(start: &mut Start, cfg: &mut Config, ui: &mut egui::Ui, pal: &theme:
                     start.sign_out();
                 }
                 ui.label(
-                    egui::RichText::new("A free Projord account uses your own AI: on this computer, or with your own key.")
+                    egui::RichText::new("Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.")
                         .small()
                         .color(pal.muted),
                 );
@@ -149,7 +139,7 @@ pub fn show(start: &mut Start, cfg: &mut Config, ui: &mut egui::Ui, pal: &theme:
             }
         }
     }
-    let kind = if accounts && start.user().is_none() { Kind::Secondary } else { Kind::Primary };
+    let kind = if start.user().is_none() { Kind::Secondary } else { Kind::Primary };
     if button(ui, "Use my own AI", kind, pal)
         .on_hover_text(
             "Pick \"On this computer (free)\" to run a model with Ollama, LM Studio or llama.cpp: \
@@ -262,11 +252,8 @@ fn sign_in_form(start: &mut Start, ui: &mut egui::Ui, pal: &theme::Palette) {
     }
 }
 
-/// In Settings, while accounts are offered and someone is signed in: who, and "Sign out".
+/// In Settings, while someone is signed in: who, and "Sign out".
 pub fn account_row(start: &mut Start, ui: &mut egui::Ui, pal: &theme::Palette) {
-    if !offered() {
-        return;
-    }
     let Some(u) = start.user() else { return };
     ui.label(egui::RichText::new(format!("Projord account: {}", u.email)).color(pal.text));
     if link(ui, egui::RichText::new("Sign out").small()).clicked() {

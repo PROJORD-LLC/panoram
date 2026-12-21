@@ -62,6 +62,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
     ("On Projord's AI, ask \u{201c}how much usage do I have left?\u{201d} for what's left of today's usage and when it resets.", "how much usage do i have left"),
+    ("Say \u{201c}sign in to Projord\u{201d} to sign in to a Projord account: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Ask \u{201c}what plans are there?\u{201d} or \u{201c}how much is Pro?\u{201d} about Projord's plans, and say \u{201c}show me the plans\u{201d} to open the plans page.", "what plans are there"),
 ];
 
@@ -461,6 +462,7 @@ mod tests {
                 || crate::recorder::voice(p, &[]).is_some()
                 || crate::training_voice::ask(p).is_some()
                 || crate::projord::ask(p).is_some()
+                || crate::connect::wants_projord_sign_in(p)
         };
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
