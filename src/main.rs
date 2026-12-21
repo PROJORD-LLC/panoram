@@ -26,6 +26,8 @@ mod connect;
 mod connectors;
 mod conversation;
 mod settings;
+mod setup_ai;
+mod setup_model;
 mod sleep;
 mod history;
 mod tray;
@@ -2120,6 +2122,7 @@ impl eframe::App for App {
         tester::shutdown();
         // The free model's server, if Panoram started it (and only that one).
         free_model::stop();
+        setup_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play), unless it already
         // played while the bar closed.
         if self.leaving.is_none() {

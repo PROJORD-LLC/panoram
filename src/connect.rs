@@ -196,6 +196,18 @@ pub fn is_cancel(heard: &str) -> bool {
         .any(|p| w.contains(&format!(" {p} ")))
 }
 
+/// "Skip", "later", "not now": pausing setup at the AI step (owner, Dec 21, 2026). Setup can't be
+/// skipped, since Pano needs an AI; Pano turns off and picks up at the same step next time.
+pub fn wants_pause(heard: &str) -> bool {
+    let w = words(heard);
+    ["skip", "later", "not now", "not right now", "another time", "some other time", "not today", "pause"]
+        .iter()
+        .any(|p| w.contains(&format!(" {p} ")))
+}
+
+/// Said when setup pauses, just before Pano turns off.
+pub const PAUSED: &str = "Okay. We can finish this next time you turn me on.";
+
 /// "I've copied my key", "done", "got it".
 pub fn says_copied(heard: &str) -> bool {
     let w = words(heard);
