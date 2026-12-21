@@ -130,9 +130,14 @@ pub struct Config {
     /// when Panoram finds one running; empty until then.
     #[serde(default)]
     pub local_url: String,
-    /// Speak replies aloud (off by default: replies show as captions). Also toggled by voice.
-    #[serde(default)]
+    /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
+    /// too). Also turned on and off by voice. Stored under a new name: the old setting was off
+    /// by default for Windows' voice, and Pano's own voice starts on for everyone.
+    #[serde(rename = "voice_replies", default = "yes")]
     pub speak_replies: bool,
+    /// Which of Pano's voices it speaks in (voices.rs).
+    #[serde(default = "default_voice")]
+    pub voice: String,
     /// Off switch for taking over (on by default): pressing a key or clicking stops the task.
     #[serde(default)]
     pub no_takeover: bool,
@@ -212,7 +217,8 @@ impl Config {
         std::fs::read_to_string(config_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            // A first start gets the same defaults as a settings file missing a setting.
+            .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default())
     }
 
     pub fn save(&self) {
@@ -270,6 +276,14 @@ impl Config {
             p => self.keys.get(&p).is_some_and(|k| !k.trim().is_empty()),
         }
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_voice() -> String {
+    crate::voices::DEFAULT_VOICE.to_string()
 }
 
 pub fn app_dir() -> PathBuf {

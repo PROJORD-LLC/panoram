@@ -51,9 +51,11 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
 /// What can be said that Panoram handles on this computer, without the AI. Each comes with a phrase
 /// that its matcher must recognise (tested), so a sentence can't outlive the command it describes.
 const VOICE: &[(&str, &str)] = &[
-    ("Say \u{201c}stop\u{201d} to stop what Pano is doing right away.", "stop"),
+    ("Say \u{201c}stop\u{201d} to stop what Pano is doing right away. Talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
     ("Press Esc, or say \u{201c}stop listening\u{201d} or \u{201c}go to sleep\u{201d}, to turn Panoram off.", "stop listening"),
-    ("Say \u{201c}talk to me\u{201d} or \u{201c}be quiet\u{201d} to turn spoken replies on or off.", "talk to me"),
+    ("Say \u{201c}talk to me\u{201d} or \u{201c}stop talking\u{201d} to turn spoken replies on or off. They start on.", "stop talking"),
+    ("Ask \u{201c}what voices are there?\u{201d} to hear Pano's four voices (two American, two British), and say \u{201c}switch to the British man's voice\u{201d} to change it.", "what voices are there"),
+    ("Ask \u{201c}sing me a song\u{201d} to hear Daisy Bell, or \u{201c}talk like an old computer\u{201d} until the conversation ends.", "talk like an old computer"),
     ("Say \u{201c}Pano, clear\u{201d} to hide its message, or \u{201c}Pano, move to the bottom right\u{201d} or \u{201c}you're in the way\u{201d} to move it.", "pano clear"),
     ("Say \u{201c}settings\u{201d} to hear the settings, and change them by voice.", "settings"),
     ("Say \u{201c}connect another AI service\u{201d} to add one.", "connect another ai service"),
@@ -447,6 +449,10 @@ mod tests {
             crate::router::is_stop_phrase(p)
                 || crate::router::is_turn_off(p)
                 || crate::router::voice_toggle(p).is_some()
+                || crate::voices::asks_list(p)
+                || crate::voices::asks_switch(p).is_some()
+                || crate::daisy::asks_song(p)
+                || crate::daisy::asks_old_voice(p).is_some()
                 || crate::router::bar_command(p, false).is_some()
                 || crate::settings::wants_list(p)
                 || crate::settings::wants_connect(p).is_some()
@@ -461,6 +467,9 @@ mod tests {
         // The rest of what the sentences promise.
         assert!(crate::router::is_turn_off("go to sleep"));
         assert_eq!(crate::router::voice_toggle("be quiet"), Some(false));
+        assert_eq!(crate::router::voice_toggle("Pano, stop talking"), Some(false));
+        assert!(crate::voices::asks_switch("switch to the British man's voice").is_some_and(|v| v.id == "bm_fable"));
+        assert!(crate::daisy::asks_song("sing me a song"));
         assert!(crate::router::bar_command("pano move to the bottom right", false).is_some());
         assert!(crate::router::bar_command("you're in the way", true).is_some());
         assert!(crate::history::wants_earlier("earlier"));
