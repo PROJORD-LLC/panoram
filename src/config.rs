@@ -197,9 +197,15 @@ pub const PRIVACY_URL: &str = "https://www.projord.com/panoram/privacy";
 pub const LAST_CLICKED_TERMS: u32 = 3;
 
 impl Config {
-    /// Agreed to the current terms. Cheap (called every frame); the receipt's signature is checked
-    /// at start by [`crate::agreement::check_at_start`], which resets this if it doesn't hold.
+    /// Agreed to the current terms, so Panoram may be used: confirmed by Projord, or agreed on
+    /// this computer and waiting to be sent (agreement.rs). Cheap (called every frame).
     pub fn terms_accepted(&self) -> bool {
+        self.terms_confirmed() || crate::agreement::agreed_here()
+    }
+
+    /// Projord confirmed the agreement to the current terms. The receipt's signature is checked
+    /// at start by [`crate::agreement::check_at_start`], which resets this if it doesn't hold.
+    pub fn terms_confirmed(&self) -> bool {
         self.accepted_terms >= TERMS_VERSION && (TERMS_VERSION <= LAST_CLICKED_TERMS || !self.terms_receipt.is_empty())
     }
 }

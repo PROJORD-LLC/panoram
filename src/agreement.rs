@@ -1,13 +1,20 @@
 //! Agreeing to the terms by voice (plan part M).
 //!
 //! Panoram shows the notice in the bar and reads it out, then waits for a clear "I agree". The
-//! answer's audio, its transcript and the versions shown are sent to Projord at once. Projord
-//! transcribes the clip itself, checks it, keeps the record and sends back a receipt it signs.
-//! Only a receipt that checks out with Projord's public key (below) counts as accepted.
+//! answer's audio, its transcript and the versions shown make a record, which Projord checks:
+//! it transcribes the clip itself, keeps the record and sends back a receipt it signs. Only a
+//! receipt that checks out with Projord's public key (below) counts as confirmed.
 //!
-//! Until then Panoram does nothing else: [`require`] is checked by the voice loop, every request
-//! to an AI service, every mouse and keyboard action, the task runner and Claude Code, so no one
-//! path can give the service before the terms are agreed.
+//! Three states:
+//! - **Not agreed**: Panoram does nothing else. [`require`] is checked by the voice loop, every
+//!   request to an AI service, every mouse and keyboard action, the task runner and Claude Code,
+//!   so no one path can give the service before the terms are agreed.
+//! - **Agreed here, not yet confirmed**: the record is kept on this computer, sealed (sign.rs)
+//!   and with its recording locked to Projord's key (lock.rs), in `agreement-pending.json`.
+//!   Panoram can be used, so setup works offline with a model on this computer. The record is
+//!   sent in the background whenever there's internet, and nothing else goes to Projord until
+//!   it's confirmed (gate.rs). If Projord rejects it, or the terms changed, Panoram asks again.
+//! - **Confirmed**: Projord's receipt is kept in config.json.
 //!
 //! The audio is never used to identify the speaker (no voice matching: that would make a
 //! voiceprint, which biometric privacy laws treat strictly).
@@ -38,20 +45,38 @@ const RECEIPT_KEY: &str = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
 /// The only clickable words in the bar.
 pub const LINKS: Links = &[("Terms of Use", config::TERMS_URL), ("Privacy Policy", config::PRIVACY_URL)];
 
-/// Whether the terms are agreed and confirmed. Set at start from config and when a receipt
-/// arrives.
-static ACCEPTED: AtomicBool = AtomicBool::new(false);
+/// Projord confirmed the agreement. Set at start from config and when a receipt arrives.
+static CONFIRMED: AtomicBool = AtomicBool::new(false);
+/// Agreed on this computer, with a sealed record waiting to be sent.
+static AGREED_HERE: AtomicBool = AtomicBool::new(false);
 
+pub fn set_confirmed(on: bool) {
+    CONFIRMED.store(on, Ordering::SeqCst);
+}
+
+/// Projord confirmed the agreement: only then may anything else go to Projord (gate.rs).
+pub fn confirmed() -> bool {
+    CONFIRMED.load(Ordering::SeqCst)
+}
+
+/// For developer checks on the model on this computer only: counts as agreed here (nothing is
+/// sent to Projord, which still needs a confirmed agreement).
 pub fn set_accepted(on: bool) {
-    ACCEPTED.store(on, Ordering::SeqCst);
+    AGREED_HERE.store(on, Ordering::SeqCst);
 }
 
+/// Agreed on this computer, not yet confirmed.
+pub fn agreed_here() -> bool {
+    AGREED_HERE.load(Ordering::SeqCst)
+}
+
+/// Agreed, here or confirmed: Panoram may be used on this computer.
 pub fn accepted() -> bool {
-    ACCEPTED.load(Ordering::SeqCst)
+    confirmed() || agreed_here()
 }
 
-/// The safeguard: an error unless the terms are agreed and confirmed. Every path that gives the
-/// service (AI requests, mouse and keyboard, tasks, Claude Code) calls this first.
+/// The safeguard: an error unless the terms are agreed (here or confirmed). Every path that gives
+/// the service (AI requests, mouse and keyboard, tasks, Claude Code) calls this first.
 pub fn require() -> Result<()> {
     if accepted() {
         Ok(())
@@ -197,20 +222,56 @@ pub struct Record {
     pub transcript: String,
     /// When it was said, by this computer's clock (Unix milliseconds).
     pub said_at_ms: u64,
+    /// The plain recording's fingerprint (SHA-256 of the WAV).
     pub audio_sha256: String,
-    /// The answer's audio: 16 kHz mono 16-bit WAV, base64.
+    /// The answer's audio as plain 16 kHz mono 16-bit WAV, base64: only from copies older than
+    /// the locked recording. Empty from this version on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub audio_wav: String,
+    /// The answer's audio, locked to Projord's key [`Record::audio_key_id`] (lock.rs), base64.
+    /// Bound to the key id and [`Record::audio_sha256`] ([`audio_aad`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub audio_locked: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub audio_key_id: String,
+    /// This copy's sealing key (Ed25519, base64) and its signature of [`Record::sealed_text`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub seal_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub seal: String,
 }
 
+/// What the recording's lock is bound to (lock.rs `seal`'s associated data).
+pub fn audio_aad(kid: &str, audio_sha256: &str) -> String {
+    format!("panoram-audio-v1|{kid}|{audio_sha256}")
+}
+
+/// The longest recording kept or sent: 25 seconds of 16 kHz 16-bit audio is 800 KB, a 40-second
+/// Training Program answer 1.3 MB.
+const MAX_WAV: usize = 2 * 1024 * 1024;
+
 impl Record {
-    /// A record of `transcript`, said in `pcm16k` (16 kHz samples).
+    /// A record of `transcript`, said in `pcm16k` (16 kHz samples): the recording locked to
+    /// Projord's key, and sealed. The plain recording stays in memory only. A record whose
+    /// recording couldn't be locked or sealed is never kept or sent (see [`Record::check`]).
     pub fn new(install_id: &str, transcript: &str, pcm16k: &[f32]) -> Record {
+        let mut rec = Record::unsealed(install_id, transcript, pcm16k, crate::account::signed_in().map(|u| u.id));
+        rec.seal();
+        rec
+    }
+
+    /// [`Record::new`] before it's sealed.
+    fn unsealed(install_id: &str, transcript: &str, pcm16k: &[f32], account_id: Option<String>) -> Record {
         let wav = wav_16k(pcm16k);
+        let audio_sha256 = hex(&Sha256::digest(&wav));
+        let kid = crate::lock::KEY_ID;
+        let audio_locked = crate::lock::seal(&wav, audio_aad(kid, &audio_sha256).as_bytes()).unwrap_or_default();
+        drop(wav);
         Record {
             kind: String::new(),
             record_id: uuid::Uuid::new_v4().to_string(),
             install_id: install_id.to_string(),
-            account_id: crate::account::signed_in().map(|u| u.id),
+            account_id,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
@@ -221,11 +282,106 @@ impl Record {
             notice_text: notice(),
             transcript: transcript.trim().to_string(),
             said_at_ms: now_ms(),
-            audio_sha256: hex(&Sha256::digest(&wav)),
-            audio_wav: base64::engine::general_purpose::STANDARD.encode(&wav),
+            audio_sha256,
+            audio_wav: String::new(),
+            audio_locked,
+            audio_key_id: kid.to_string(),
+            seal_key: String::new(),
+            seal: String::new(),
         }
     }
+
+    /// What the seal signs: every field that matters, the variable-length ones by fingerprint so
+    /// no field can run into the next. cloud/agreement sealedText is the same.
+    pub fn sealed_text(&self) -> String {
+        let h = |s: &str| hex(&Sha256::digest(s.as_bytes()));
+        format!(
+            "panoram-record-v1|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            self.kind,
+            self.record_id,
+            self.install_id,
+            h(self.account_id.as_deref().unwrap_or("")),
+            h(&self.app_version),
+            h(&self.os),
+            h(&self.arch),
+            h(&self.language),
+            self.terms_version,
+            self.notice_version,
+            self.notice_sha256,
+            h(&self.transcript),
+            self.said_at_ms,
+            self.audio_sha256,
+            self.audio_key_id,
+            h(&self.audio_locked),
+            h(&self.audio_wav),
+        )
+    }
+
+    /// Seals the record with this copy's key, as it is now. Called when the person agrees, and
+    /// again by a caller that changed it before keeping it (training_voice::record). Without a
+    /// key (no credential store and no data folder), it stays unsealed and is never kept.
+    pub fn seal(&mut self) {
+        match crate::sign::key() {
+            Ok(key) => self.seal_with(&key),
+            Err(e) => {
+                crate::logs::append("agreement", &format!("couldn't seal the record: {e:#}"));
+                self.seal_key.clear();
+                self.seal.clear();
+            }
+        }
+    }
+
+    pub fn seal_with(&mut self, key: &ring::signature::Ed25519KeyPair) {
+        self.seal_key = crate::sign::public_b64(key);
+        self.seal = crate::sign::sign(key, &self.sealed_text());
+    }
+
+    /// Why this record can't be kept or sent, if it can't: a check of everything on this
+    /// computer, for a record read back from a file anyone could have changed. `key` is this
+    /// copy's sealing key's public half: the seal must be this copy's.
+    pub fn check(&self, key: Option<&str>) -> std::result::Result<(), &'static str> {
+        let uuid = |s: &str| uuid::Uuid::parse_str(s).is_ok_and(|u| u.hyphenated().to_string() == s);
+        if !uuid(&self.record_id) || !uuid(&self.install_id) {
+            return Err("bad ids");
+        }
+        if self.kind != "" && self.kind != TRAINING {
+            return Err("unknown kind");
+        }
+        if self.account_id.as_ref().is_some_and(|a| a.is_empty() || a.len() > 64) {
+            return Err("bad account");
+        }
+        if [&self.app_version, &self.os, &self.arch, &self.language].iter().any(|v| v.is_empty() || v.len() > 32) {
+            return Err("bad details");
+        }
+        if self.notice_text.len() > 4000 || hex(&Sha256::digest(self.notice_text.as_bytes())) != self.notice_sha256 {
+            return Err("notice doesn't match its fingerprint");
+        }
+        if self.transcript.is_empty() || self.transcript.chars().count() > 300 {
+            return Err("bad transcript");
+        }
+        if self.audio_sha256.len() != 64 || !self.audio_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            return Err("bad audio fingerprint");
+        }
+        if !self.audio_wav.is_empty() || !crate::lock::PUBLIC_KEYS.iter().any(|(k, _)| *k == self.audio_key_id) {
+            return Err("recording not locked");
+        }
+        if !crate::lock::looks_sealed(&self.audio_locked, MAX_WAV) {
+            return Err("bad locked recording");
+        }
+        if self.said_at_ms > now_ms() + DAY_MS {
+            return Err("said in the future");
+        }
+        if self.seal_key.is_empty() || key.is_some_and(|k| k != self.seal_key) || key.is_none() {
+            return Err("not sealed by this copy");
+        }
+        if !crate::sign::verify(&self.sealed_text(), &self.seal, &self.seal_key) {
+            return Err("seal doesn't check out");
+        }
+        Ok(())
+    }
 }
+
+const DAY_MS: u64 = 24 * 3600 * 1000;
 
 /// Projord's signed answer.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -283,7 +439,7 @@ fn verify(text: &str, signature_b64: &str, key_b64: &str) -> bool {
 }
 
 /// How sending went.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum Outcome {
     Confirmed(Receipt),
     /// No internet on this computer: nothing answers.
@@ -297,16 +453,31 @@ pub enum Outcome {
     /// Projord's service doesn't know this copy's terms or notice yet (it's older than the app):
     /// nothing the person did, and nothing to ask them again now. Tried again later.
     NotReady,
+    /// Projord already has a different sealing key for this copy (its key was lost or replaced,
+    /// or config.json came from another computer): this copy needs a new ID to agree again.
+    KeyChanged,
 }
 
-/// Sends the record and checks the receipt.
+/// Sends the record and checks the receipt. A Training Program record goes only once the terms
+/// agreement is confirmed: a pending one is sent first.
 pub fn submit(rec: &Record) -> Outcome {
+    if rec.kind == TRAINING && !confirmed() {
+        match send_pending_now() {
+            Some(Outcome::Confirmed(_)) => {}
+            Some(o @ (Outcome::Offline | Outcome::ProjordDown)) => return o,
+            _ => return Outcome::Rejected,
+        }
+    }
+    let url = format!("{SERVICE}/v1/agreement");
+    if crate::gate::check(&url).is_err() {
+        return Outcome::Rejected;
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
         .build()
         .into();
-    let res = match agent.post(&format!("{SERVICE}/v1/agreement")).header("User-Agent", "Panoram").send_json(rec) {
+    let res = match agent.post(&url).header("User-Agent", "Panoram").send_json(rec) {
         Ok(r) => r,
         Err(_) => return if internet_works() { Outcome::ProjordDown } else { Outcome::Offline },
     };
@@ -321,6 +492,7 @@ pub fn submit(rec: &Record) -> Outcome {
         },
         409 if body["error"] == "outdated" => Outcome::Outdated,
         422 if server_behind(body["error"].as_str().unwrap_or_default()) => Outcome::NotReady,
+        409 if body["error"] == "seal key changed" => Outcome::KeyChanged,
         400 | 403 | 409 | 422 => Outcome::Rejected,
         _ => Outcome::ProjordDown,
     }
@@ -350,23 +522,179 @@ fn pending_path() -> std::path::PathBuf {
     app_dir().join("agreement-pending.json")
 }
 
+/// The largest pending file read back: a locked recording of [`MAX_WAV`] in base64, and the rest.
+const MAX_PENDING: u64 = 4 * 1024 * 1024;
+
+/// A record that couldn't be written to disk, kept for this session only.
+static IN_MEMORY: std::sync::Mutex<Option<Record>> = std::sync::Mutex::new(None);
+
 /// Keeps the record on this computer until Projord confirms it, so a lost connection or a
-/// restart doesn't lose a real agreement.
+/// restart doesn't lose a real agreement. Only a sealed record with a locked recording is kept.
 pub fn save_pending(rec: &Record) -> Result<()> {
-    let dir = app_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(pending_path(), serde_json::to_vec(rec)?)?;
+    save_pending_to(&pending_path(), rec)
+}
+
+fn save_pending_to(path: &std::path::Path, rec: &Record) -> Result<()> {
+    rec.check(Some(&rec.seal_key)).map_err(|why| anyhow!("the record isn't ready to keep: {why}"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // Written whole, then moved into place, so a crash never leaves half a record.
+    let part = path.with_extension("part");
+    std::fs::write(&part, serde_json::to_vec(rec)?)?;
+    std::fs::rename(&part, path)?;
     Ok(())
 }
 
+/// The kept record, if it checks out: sealed by this copy, for the current terms and notice. One
+/// that doesn't (changed, corrupted, for older terms) is deleted, and the person is asked again.
 pub fn load_pending() -> Option<Record> {
-    let rec: Record = serde_json::from_slice(&std::fs::read(pending_path()).ok()?).ok()?;
-    // A record for older terms is no use: they'll be asked again.
-    (rec.terms_version >= config::TERMS_VERSION && rec.notice_version == NOTICE_VERSION).then_some(rec)
+    if let Some(rec) = IN_MEMORY.lock().ok().and_then(|m| m.clone()) {
+        return Some(rec);
+    }
+    let path = pending_path();
+    let key = crate::sign::existing_key().map(|k| crate::sign::public_b64(&k));
+    match read_pending(&path, key.as_deref()) {
+        Ok(rec) => rec,
+        Err(why) => {
+            crate::logs::append("agreement", &format!("the kept agreement was dropped: {why}"));
+            let _ = std::fs::remove_file(&path);
+            None
+        }
+    }
+}
+
+/// Reads a kept record: `Ok(None)` if there's none, `Err` if there's one that doesn't check out.
+fn read_pending(path: &std::path::Path, key: Option<&str>) -> std::result::Result<Option<Record>, &'static str> {
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    if file.metadata().map_or(true, |m| m.len() > MAX_PENDING) {
+        return Err("too large");
+    }
+    let rec: Record = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| "not a record")?;
+    rec.check(key)?;
+    // Only the terms are kept this way, and only for the terms and notice of this copy.
+    if !rec.kind.is_empty() || rec.terms_version != config::TERMS_VERSION || rec.notice_version != NOTICE_VERSION {
+        return Err("not for the current terms");
+    }
+    if rec.notice_text != notice() || !is_clear_agreement(&rec.transcript) {
+        return Err("not this copy's notice and answer");
+    }
+    Ok(Some(rec))
 }
 
 pub fn clear_pending() {
+    if let Ok(mut m) = IN_MEMORY.lock() {
+        *m = None;
+    }
     let _ = std::fs::remove_file(pending_path());
+}
+
+/// The person said "I agree": keeps the record and lets Panoram be used on this computer. The
+/// record is sent by the caller ([`send_pending_now`]) and, if that can't confirm it yet, in the
+/// background ([`send_in_background`]).
+pub fn agree_here(rec: Record) {
+    if let Err(e) = save_pending(&rec) {
+        crate::logs::append("agreement", &format!("couldn't keep the agreement on disk, kept for this session: {e:#}"));
+        if let Ok(mut m) = IN_MEMORY.lock() {
+            *m = Some(rec);
+        }
+    }
+    AGREED_HERE.store(true, Ordering::SeqCst);
+}
+
+/// One send at a time, from the background, a Training Program answer or signing in.
+static SENDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Sends the kept record now, once, and acts on the answer: confirmed, the receipt is delivered;
+/// rejected or outdated, it's dropped and Panoram asks again ([`take_revoked`]). `None` when
+/// nothing is waiting.
+pub fn send_pending_now() -> Option<Outcome> {
+    send_pending(true)
+}
+
+/// [`send_pending_now`] right after the answer, from the agreement mode, which says itself what
+/// went wrong (only a changed key needs the window, for a new ID).
+pub fn send_answer_now() -> Option<Outcome> {
+    send_pending(false)
+}
+
+fn send_pending(revoke: bool) -> Option<Outcome> {
+    let _one = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if confirmed() {
+        return None;
+    }
+    let rec = load_pending()?;
+    let outcome = submit(&rec);
+    crate::logs::append("agreement", &format!("sent to Projord: {outcome:?}"));
+    match &outcome {
+        Outcome::Confirmed(r) => {
+            clear_pending();
+            AGREED_HERE.store(false, Ordering::SeqCst);
+            deliver(r.clone());
+        }
+        Outcome::Rejected | Outcome::Outdated | Outcome::KeyChanged => {
+            clear_pending();
+            AGREED_HERE.store(false, Ordering::SeqCst);
+            if revoke || outcome == Outcome::KeyChanged {
+                if let Ok(mut r) = REVOKED.lock() {
+                    *r = Some(outcome.clone());
+                }
+                if let Ok(mut r) = ASK_AGAIN.lock() {
+                    *r = Some(outcome.clone());
+                }
+            }
+        }
+        Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => {}
+    }
+    Some(outcome)
+}
+
+/// Keeps sending the kept record until Projord answers, quickly at first, then once a minute;
+/// across restarts too (it's started again at each start while a record waits).
+pub fn send_in_background() {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("agreement-send".into()).spawn(|| {
+        let mut attempt = 0;
+        while let Some(Outcome::Offline | Outcome::ProjordDown) = send_pending_now() {
+            std::thread::sleep(retry_delay(attempt));
+            attempt += 1;
+        }
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Before anything else goes to Projord on the person's request (signing in): a kept agreement
+/// is sent first. Ok once Projord has confirmed it.
+pub fn confirm_first() -> std::result::Result<(), Outcome> {
+    if confirmed() {
+        return Ok(());
+    }
+    match send_pending_now() {
+        Some(Outcome::Confirmed(_)) => Ok(()),
+        Some(o) => Err(o),
+        None if confirmed() => Ok(()),
+        None => Err(Outcome::Rejected),
+    }
+}
+
+/// Projord turned down a record that was agreed here: for the window, to ask again.
+static REVOKED: std::sync::Mutex<Option<Outcome>> = std::sync::Mutex::new(None);
+/// The same, for the agreement mode to say why it asks again.
+static ASK_AGAIN: std::sync::Mutex<Option<Outcome>> = std::sync::Mutex::new(None);
+
+pub fn take_revoked() -> Option<Outcome> {
+    REVOKED.lock().ok().and_then(|mut r| r.take())
+}
+
+/// Why the terms are being asked again, once.
+pub fn take_ask_again() -> Option<Outcome> {
+    ASK_AGAIN.lock().ok().and_then(|mut r| r.take())
 }
 
 // --- Helpers ------------------------------------------------------------------------------------
@@ -408,26 +736,37 @@ pub fn retry_delay(attempt: u32) -> Duration {
 
 /// At start: checks the stored receipt's signature (resetting the acceptance if it doesn't hold),
 /// then sets [`accepted`]. Returns whether the terms are agreed.
+/// Also picks up an agreement kept here (checked, and for this copy's ID), and starts sending it.
 pub fn check_at_start(cfg: &mut config::Config) -> bool {
     if config::TERMS_VERSION > config::LAST_CLICKED_TERMS && cfg.accepted_terms >= config::TERMS_VERSION && load_receipt(cfg).is_none() {
         cfg.accepted_terms = 0;
         cfg.terms_receipt.clear();
         cfg.save();
     }
-    let ok = cfg.terms_accepted();
-    set_accepted(ok);
-    ok
+    let ok = cfg.terms_confirmed();
+    set_confirmed(ok);
+    if ok {
+        clear_pending();
+    } else if let Some(rec) = load_pending() {
+        if rec.install_id == cfg.install_id || rec.install_id == cfg.agreed_install_id {
+            AGREED_HERE.store(true, Ordering::SeqCst);
+            send_in_background();
+        } else {
+            clear_pending();
+        }
+    }
+    accepted()
 }
 
 /// A receipt just confirmed, for the window to store in config.json.
 static DELIVERED: std::sync::Mutex<Option<Receipt>> = std::sync::Mutex::new(None);
 
-/// Projord confirmed: from now on Panoram may give the service.
+/// Projord confirmed: from now on Panoram may contact Projord too.
 pub fn deliver(r: Receipt) {
     if let Ok(mut d) = DELIVERED.lock() {
         *d = Some(r);
     }
-    set_accepted(true);
+    set_confirmed(true);
 }
 
 /// The receipt confirmed since the last call, once.
@@ -460,14 +799,24 @@ pub fn store_receipt(cfg: &mut config::Config, r: &Receipt) -> Result<()> {
     Ok(())
 }
 
-/// What Pano says when the agreement can't be confirmed yet, by why.
+/// What Pano says when an answer can't be confirmed yet, by why. Also used for joining the
+/// Training Program, which tries a few more times while Pano waits.
 pub fn waiting_line(o: &Outcome) -> &'static str {
     match o {
-        Outcome::Offline => "I heard you agree, but this computer isn't connected to the internet, so Projord can't confirm it yet. Panoram can't be used until it does. I'll send it as soon as you're back online.",
-        Outcome::ProjordDown | Outcome::NotReady => "I heard you agree, but Projord's servers aren't answering, so it can't be confirmed yet. Panoram can't be used until it is. I'll keep trying.",
-        Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. To try again, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.",
+        Outcome::Offline => "I heard you agree, but this computer is offline. I'll try again in a moment.",
+        Outcome::ProjordDown | Outcome::NotReady => "I heard you agree, but Projord's servers aren't answering. I'll try again in a moment.",
+        Outcome::Rejected | Outcome::KeyChanged => "I couldn't confirm your agreement, so it isn't accepted yet. Say \u{201c}I agree\u{201d} to try again, or \u{201c}I don't agree\u{201d} to close Panoram.",
         Outcome::Outdated => "The terms have changed since this copy of Panoram was made. Update Panoram, then I'll show you the new ones.",
         Outcome::Confirmed(_) => "",
+    }
+}
+
+/// After "I agree" when it can't reach Projord yet: setup carries on, and the answer is sent
+/// once it can be.
+pub fn later_line(o: &Outcome) -> &'static str {
+    match o {
+        Outcome::ProjordDown | Outcome::NotReady => "Thanks. Projord's servers aren't answering, so I'll send your answer once they are.",
+        _ => "Thanks. You're offline, so I'll send your answer to Projord once you're back online.",
     }
 }
 
@@ -572,6 +921,149 @@ mod tests {
             "confirmed" => assert!(matches!(out, Outcome::Confirmed(_))),
             _ => assert_eq!(out, Outcome::Rejected),
         }
+    }
+
+
+    fn test_key() -> ring::signature::Ed25519KeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        ring::signature::Ed25519KeyPair::from_pkcs8(ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap()
+    }
+
+    /// A record as the agreement mode makes one, sealed with `key`.
+    fn agreed(key: &ring::signature::Ed25519KeyPair) -> Record {
+        let pcm: Vec<f32> = (0..16_000).map(|i| ((i as f32) / 30.0).sin() * 0.2).collect();
+        let mut rec = Record::unsealed(&uuid::Uuid::new_v4().to_string(), "I agree.", &pcm, None);
+        rec.seal_with(key);
+        rec
+    }
+
+    fn temp_file() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("panoram-test-{}", uuid::Uuid::new_v4())).join("agreement-pending.json")
+    }
+
+    #[test]
+    fn a_kept_record_round_trips_locked_and_sealed() {
+        let key = test_key();
+        let public = crate::sign::public_b64(&key);
+        let rec = agreed(&key);
+        assert!(rec.audio_wav.is_empty() && !rec.audio_locked.is_empty());
+        assert_eq!(rec.audio_key_id, crate::lock::KEY_ID);
+        let path = temp_file();
+        save_pending_to(&path, &rec).unwrap();
+        let back = read_pending(&path, Some(&public)).unwrap().unwrap();
+        assert_eq!(back.record_id, rec.record_id);
+        assert_eq!(back.audio_locked, rec.audio_locked);
+        // No plain recording on disk: no WAV header, and none of its samples' bytes.
+        let raw = std::fs::read(&path).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(!text.contains("UklGR"), "a base64 WAV header was written");
+        assert!(!raw.windows(4).any(|w| w == b"RIFF"));
+        let dir = path.parent().unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1, "nothing else is written");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_changed_or_hostile_kept_record_is_dropped() {
+        let key = test_key();
+        let public = crate::sign::public_b64(&key);
+        let good = agreed(&key);
+        let path = temp_file();
+        let try_with = |rec: &Record| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, serde_json::to_vec(rec).unwrap()).unwrap();
+            read_pending(&path, Some(&public))
+        };
+        assert!(try_with(&good).is_ok_and(|r| r.is_some()));
+        let changed: Vec<(&str, Box<dyn Fn(&mut Record)>)> = vec![
+            ("transcript", Box::new(|r| r.transcript = "I accept.".into())),
+            ("said_at", Box::new(|r| r.said_at_ms -= 1000)),
+            ("audio fingerprint", Box::new(|r| r.audio_sha256 = "0".repeat(64))),
+            ("locked recording", Box::new(|r| {
+                let mut b = base64::engine::general_purpose::STANDARD.decode(&r.audio_locked).unwrap();
+                b[60] ^= 1;
+                r.audio_locked = base64::engine::general_purpose::STANDARD.encode(b);
+            })),
+            ("key id", Box::new(|r| r.audio_key_id = "p9".into())),
+            ("plain recording", Box::new(|r| r.audio_wav = "UklGRg==".into())),
+            ("terms version", Box::new(|r| r.terms_version += 1)),
+            ("install id", Box::new(|r| r.install_id = "../../etc".into())),
+            ("seal", Box::new(|r| r.seal = "AAAA".into())),
+        ];
+        for (what, change) in changed {
+            let mut rec = good.clone();
+            change(&mut rec);
+            assert!(try_with(&rec).is_err(), "a changed {what} should be refused");
+        }
+        // Re-sealed with another key: not this copy's seal.
+        let mut other = good.clone();
+        other.transcript = "I accept.".into();
+        other.seal_with(&test_key());
+        assert!(try_with(&other).is_err());
+        // No key on this computer any more: nothing can be checked, so it's refused.
+        std::fs::write(&path, serde_json::to_vec(&good).unwrap()).unwrap();
+        assert!(read_pending(&path, None).is_err());
+        // Garbage, the wrong shape, and a file too large to be a record.
+        for junk in [&b"not json"[..], b"[]", b"{\"record_id\": 5}", b""] {
+            std::fs::write(&path, junk).unwrap();
+            assert!(read_pending(&path, Some(&public)).is_err());
+        }
+        std::fs::write(&path, vec![b' '; MAX_PENDING as usize + 1]).unwrap();
+        assert_eq!(read_pending(&path, Some(&public)).err(), Some("too large"));
+        // None kept: nothing to send.
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        assert!(read_pending(&path, Some(&public)).unwrap().is_none());
+        // An unsealed record is never kept.
+        let mut unsealed = good.clone();
+        unsealed.seal.clear();
+        unsealed.seal_key.clear();
+        assert!(save_pending_to(&path, &unsealed).is_err());
+    }
+
+    #[test]
+    fn the_seal_covers_the_locked_recording() {
+        let key = test_key();
+        let rec = agreed(&key);
+        let text = rec.sealed_text();
+        let mut other = rec.clone();
+        other.audio_locked.push('A');
+        assert_ne!(text, other.sealed_text());
+        other = rec.clone();
+        other.audio_key_id = "p1".into();
+        assert_ne!(text, other.sealed_text());
+        // For cloud/agreement test.mjs: the same text from the same fields.
+        assert!(text.starts_with("panoram-record-v1||"));
+        assert_eq!(text.split('|').count(), 18);
+    }
+
+    #[test]
+    fn local_use_and_projord_are_separate() {
+        set_confirmed(false);
+        AGREED_HERE.store(true, Ordering::SeqCst);
+        assert!(accepted() && require().is_ok() && !confirmed());
+        assert!(crate::gate::check(&format!("{}/api/me", crate::account::ACCOUNTS_URL)).is_err());
+        AGREED_HERE.store(false, Ordering::SeqCst);
+        assert!(require().is_err());
+    }
+
+    /// Writes cloud/agreement/fixtures/sealed-record.json for the agreement service's tests (node
+    /// test.mjs): a whole record as Panoram sends it, its recording locked to the committed test
+    /// key and sealed with a throwaway key. Run when the record or seal changes:
+    /// cargo test --profile quick write_record_fixture -- --ignored
+    #[test]
+    #[ignore]
+    fn write_record_fixture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cloud/agreement/fixtures");
+        let test: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("test-key.json")).unwrap()).unwrap();
+        let pcm: Vec<f32> = (0..16_000).map(|i| ((i as f32) / 30.0).sin() * 0.2).collect();
+        let mut rec = Record::unsealed(&uuid::Uuid::new_v4().to_string(), "I agree.", &pcm, None);
+        let wav = wav_16k(&pcm);
+        rec.audio_key_id = "test-1".into();
+        rec.audio_locked =
+            crate::lock::seal_to(&wav, audio_aad("test-1", &rec.audio_sha256).as_bytes(), "test-1", test["public"].as_str().unwrap()).unwrap();
+        rec.seal_with(&test_key());
+        let out = serde_json::json!({ "record": rec, "sealed_text": rec.sealed_text() });
+        std::fs::write(dir.join("sealed-record.json"), serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
     }
 
     #[test]

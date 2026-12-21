@@ -140,6 +140,9 @@ fn fetch(key: &str) {
             .http_status_as_error(false)
             .build()
             .into();
+        if crate::gate::check(URL).is_err() {
+            return;
+        }
         let Ok(mut resp) = agent.get(URL).query("site", &key).call() else { return };
         let _ = std::fs::create_dir_all(dir());
         match resp.status().as_u16() {

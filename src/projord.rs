@@ -16,7 +16,7 @@
 //! - **Plans.** "What plans are there?" and "how much is Pro?" are answered from Projord's own plan
 //!   list, fetched live each time, so nothing about plans or prices is built into the app.
 
-use crate::account::ACCOUNTS_URL;
+use crate::account::ACCOUNTS_URL; // gate: an import
 use crate::config::{Provider, RunSettings};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
@@ -937,7 +937,7 @@ pub fn answer(asked: &Ask) -> String {
     match asked {
         Ask::UsageLeft => usage_answer(true),
         Ask::ShowPlans => {
-            crate::connect::open_page(PLANS_PAGE);
+            crate::connect::open_page(PLANS_PAGE); // gate: a page opened in the browser
             "I've opened the plans page.".to_string()
         }
         Ask::Plans | Ask::Price(_) | Ask::Packs => match fetch_plans() {

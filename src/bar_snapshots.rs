@@ -29,7 +29,7 @@ const SHARE: f64 = 0.002;
 const FAR: u8 = 48;
 
 static TERMS: &[(&str, &str)] =
-    &[("Terms of Use", "https://projord.com/panoram/terms"), ("Privacy Policy", "https://projord.com/panoram/privacy")];
+    &[("Terms of Use", "https://projord.com/panoram/terms"), ("Privacy Policy", "https://projord.com/panoram/privacy")]; // gate: links
 
 fn status(id: u64, text: &str) -> Shown {
     Shown { id, text: text.into(), message: false, tone: Tone::Normal, ..Default::default() }

@@ -208,6 +208,9 @@ pub fn get(what: &str, sources: &[&str], files: &[File], cancel: &AtomicBool, re
     // The sizes, from the first manifest that has each file, so the progress is right from the
     // start.
     let mut counted = vec![false; missing.len()];
+    // Only sources that may be contacted now (gate.rs).
+    let sources: Vec<&str> = sources.iter().copied().filter(|s| crate::gate::check(s).is_ok()).collect();
+    let sources = &sources[..];
     for src in sources {
         let m = manifests.entry(src).or_insert_with(|| manifest(&agent, src));
         for (i, f) in missing.iter().enumerate() {

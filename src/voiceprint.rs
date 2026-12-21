@@ -310,7 +310,7 @@ pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
     if to.exists() {
         return Ok(());
     }
-    if let Err(e) = download(&format!("{REPO}/{FILE}"), &to, say) {
+    if let Err(e) = download(&format!("{REPO}/{FILE}"), &to, say) { // gate: download checks
         crate::logs::append("note", &format!("Voice print model from Projord failed ({e:#}); trying Hugging Face."));
         download(&format!("{BACKUP}/{FILE}"), &to, say)?;
     }
@@ -318,6 +318,7 @@ pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
 }
 
 fn download(url: &str, to: &Path, say: &dyn Fn(String)) -> Result<()> {
+    crate::gate::check(url)?;
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     // The orb shows a download under way (orb.rs).

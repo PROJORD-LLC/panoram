@@ -157,7 +157,7 @@ pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crat
     ];
     // Pano's setup model and llama.cpp to run it, once a version is approved (setup_model.rs).
     if let Some(files) = crate::setup_model::files_for_bundle(models) {
-        out.push(("Pano's setup model", crate::setup_model::SOURCES.to_vec(), files));
+        out.push(("Pano's setup model", crate::setup_model::SOURCES.to_vec(), files)); // gate: a list of addresses
         out.push(("llama.cpp", crate::free_model::ENGINE_SOURCES.to_vec(), crate::free_model::engine_files_for_bundle(models)));
     }
     out
