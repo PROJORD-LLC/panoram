@@ -9,6 +9,10 @@ mod ask;
 mod autostart;
 mod agent;
 mod backdrop;
+#[cfg(test)]
+mod bar_snapshots;
+#[cfg(not(windows))]
+mod bar_window;
 mod bar_media;
 mod brain;
 mod cards;
@@ -126,6 +130,20 @@ fn main() -> eframe::Result {
         if let Err(e) = bundle::fetch_into(std::path::Path::new(&dir)) {
             eprintln!("--fetch-models failed: {e:#}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+    // Opens the island bar's window and checks it (macOS and Linux; CI runs it on both).
+    #[cfg(not(windows))]
+    if std::env::args().nth(1).as_deref() == Some("--bar-check") {
+        #[cfg(target_os = "macos")]
+        bar_window::prepare();
+        match overlay::check() {
+            Ok(notes) => println!("{notes}\nthe bar's window: all checks passed"),
+            Err(e) => {
+                eprintln!("--bar-check failed:\n{e}");
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
@@ -1824,14 +1842,6 @@ impl eframe::App for App {
                             ui.colored_label(c, dot);
                             ui.label(egui::RichText::new(&snap.status).color(pal.text));
                         });
-                    }
-                    // No on-screen overlay on macOS/Linux yet: show the current action here.
-                    #[cfg(not(windows))]
-                    if running {
-                        let (_, caption) = self.ui.captions().get();
-                        if !caption.is_empty() {
-                            ui.label(egui::RichText::new(caption).color(pal.title));
-                        }
                     }
                     if running {
                         ui.label(

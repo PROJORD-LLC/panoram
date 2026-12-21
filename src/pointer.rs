@@ -1,8 +1,10 @@
 //! An on-screen pointer that shows where Panoram clicks: before each click it glides from the
 //! mouse's position to the target, presses with a ring pulsing out from its tip, then fades away.
 //!
-//! Like the voice bubble, it's a click-through, always-on-top layered window that Windows leaves
-//! out of screen captures, so the AI never sees it.
+//! Like the island bar, it's a click-through, always-on-top window left out of screen pictures,
+//! so the AI never sees it: Windows' layered window, and on macOS the bar's kind of panel
+//! (bar_window). Linux has no way to leave it out of the AI's screenshots, so it isn't shown
+//! there.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -45,6 +47,11 @@ impl Pointer {
             let _ = std::thread::Builder::new()
                 .name("pointer".into())
                 .spawn(move || unsafe { imp::run(&s) });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let s = shared.clone();
+            let _ = std::thread::Builder::new().name("pointer".into()).spawn(move || mac::run(&s));
         }
         Arc::new(Pointer { shared })
     }
@@ -395,6 +402,45 @@ mod imp {
         if IsWindow(hwnd) != 0 {
             DestroyWindow(hwnd);
         }
+    }
+}
+
+/// macOS: the same pointer in a panel like the bar's. Hands gives positions in points there, as
+/// macOS input works in points.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{opacity, position, render, Shared, BOX};
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    pub fn run(shared: &Shared) {
+        let Ok(mut win) = crate::bar_window::Window::open() else { return };
+        let dpi = win.scale();
+        let size = (BOX * dpi).round() as usize;
+        let half = (size / 2) as i32;
+        let mut buf = vec![0u8; size * size * 4];
+        let mut shown = false;
+        while !shared.closed.load(Ordering::SeqCst) {
+            let now = Instant::now();
+            let motion = shared.motion.lock().ok().and_then(|m| *m);
+            match motion {
+                Some(m) if opacity(&m, now) > 0.0 => {
+                    let (x, y) = position(&m, now);
+                    render(&mut buf, size, dpi, &m, now);
+                    win.show(&buf, size, size, (x * dpi).round() as i32 - half, (y * dpi).round() as i32 - half);
+                    shown = true;
+                    std::thread::sleep(Duration::from_millis(14));
+                }
+                _ => {
+                    if shown {
+                        win.hide();
+                        shown = false;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+        win.close();
     }
 }
 
