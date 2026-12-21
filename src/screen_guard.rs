@@ -1544,7 +1544,7 @@ mod tests {
         *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Field)), "chrome — Lo-fi beats - YouTube".into(), None));
         begin(&ui, &speak, &cancel);
         set_user_words("Close the YouTube tab");
-        let ctrl_w = Action::Key { combo: vec![Key::Control, Key::Unicode('w')], repeat: 1 };
+        let ctrl_w = Action::Key { combo: close_tab_keys(), repeat: 1 };
         // The tab they asked about: no question.
         assert!(check(&ctrl_w, &to, (0, 0)).is_ok());
         assert!(ASK.lock().unwrap().is_none());
@@ -1557,7 +1557,7 @@ mod tests {
         end();
         begin(&ui, &speak, &cancel);
         set_user_words("close this tab");
-        let alt_f4 = Action::Key { combo: vec![Key::Alt, Key::F4], repeat: 1 };
+        let alt_f4 = Action::Key { combo: close_window_keys(), repeat: 1 };
         let held = std::thread::spawn(move || check(&alt_f4, &to, (0, 0)));
         assert_eq!(wait_and_say_no(), "Should I close this window?");
         assert!(held.join().unwrap().is_err());
@@ -1607,7 +1607,7 @@ mod tests {
         end();
         *probe::FAKE_CAPTION.lock().unwrap() = None;
         begin(&ui, &speak, &cancel);
-        let alt_f4 = Action::Key { combo: vec![Key::Alt, Key::F4], repeat: 1 };
+        let alt_f4 = Action::Key { combo: close_window_keys(), repeat: 1 };
         let held = std::thread::spawn(move || check(&alt_f4, &to, (0, 0)));
         wait_for("Should I close this window?");
         assert_eq!(hear("yes, close it", true), Heard::Answered);
@@ -1642,6 +1642,15 @@ mod tests {
             let c = t.elapsed();
             println!("element {e:?} ({a:?})\nread {text:?} ({b:?})\nfocused {f:?} ({c:?})");
         }
+    }
+
+    /// This system's keys for closing a tab (Ctrl+W, Cmd+W on a Mac) and a window (Alt+F4,
+    /// Cmd+Shift+W on a Mac).
+    fn close_tab_keys() -> Vec<Key> {
+        if cfg!(target_os = "macos") { vec![Key::Meta, Key::Unicode('w')] } else { vec![Key::Control, Key::Unicode('w')] }
+    }
+    fn close_window_keys() -> Vec<Key> {
+        if cfg!(target_os = "macos") { vec![Key::Meta, Key::Shift, Key::Unicode('w')] } else { vec![Key::Alt, Key::F4] }
     }
 
     /// The tests that put up a question take turns.
