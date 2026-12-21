@@ -308,6 +308,8 @@ pub fn submit(rec: &Record) -> Outcome {
     };
     let status = res.status().as_u16();
     let body: serde_json::Value = res.into_body().read_json().unwrap_or_default();
+    // Where the service saw this request from, for where the voice print is offered.
+    crate::voiceprint::note_place(&body);
     match status {
         200 => match serde_json::from_value::<Receipt>(body["receipt"].clone()) {
             Ok(r) if r.record_id == rec.record_id && r.audio_sha256 == rec.audio_sha256 && r.valid_as(rec) => Outcome::Confirmed(r),

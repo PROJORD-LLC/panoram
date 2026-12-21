@@ -36,6 +36,41 @@ impl Engine {
         Ok(e)
     }
 
+    /// The same, with the weights named in `take` handed back instead of loaded: numbers a model
+    /// carries for steps done outside the engine (the voice print's last layer, voiceprint.rs).
+    pub fn load_taking(onnx: &[u8], take: &[&str], cpu_only: bool) -> Result<(Engine, HashMap<String, Vec<f32>>)> {
+        let mut model = onnx::parse(onnx)?;
+        let mut taken = HashMap::new();
+        model.weights.retain(|w| {
+            if take.contains(&w.name.as_str()) {
+                taken.insert(w.name.clone(), w.floats.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let mut e = Engine { graph: Graph::load(&model)?, gpu: None, why_cpu: Some("asked for the processor".into()) };
+        if !cpu_only {
+            match gpu::Gpu::new(&e.graph) {
+                Ok(g) => {
+                    e.gpu = Some(g);
+                    e.why_cpu = None;
+                }
+                Err(err) => e.why_cpu = Some(format!("{err:#}")),
+            }
+        }
+        Ok((e, taken))
+    }
+
+    /// One run, on the graphics card if there's one: each output's numbers by name.
+    pub fn run_once(&mut self, inputs: &[(&str, &[f32])]) -> Result<HashMap<String, Vec<f32>>> {
+        let out = match &mut self.gpu {
+            Some(g) => g.run(inputs)?,
+            None => cpu::run(&self.graph, inputs)?,
+        };
+        Ok(out.into_iter().collect())
+    }
+
     /// The network on the processor only.
     pub fn load_cpu(onnx: &[u8]) -> Result<Engine> {
         let model = onnx::parse(onnx)?;
