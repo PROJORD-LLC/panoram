@@ -329,8 +329,13 @@ impl Captions {
         self.command.lock().ok().and_then(|mut s| s.take())
     }
 
-    /// A status line: what Panoram is doing now. The next one replaces it.
+    /// A status line: what Panoram is doing now. The next one replaces it. A notice waiting for
+    /// an answer (the terms) stays: "Thinking" or a cleared caption never hides it, only the
+    /// next message does.
     pub fn set(&self, text: String) {
+        if self.latest.lock().is_ok_and(|l| l.pinned) {
+            return;
+        }
         self.put(text, false, Tone::Normal);
     }
 
@@ -403,4 +408,23 @@ fn append_log_file(kind: Kind, text: &str) {
         Kind::Error => "ERROR",
     };
     crate::logs::append(tag, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thinking_never_hides_the_terms() {
+        let c = Captions::default();
+        c.put_full("Do you agree?".into(), true, Tone::Normal, &[], true);
+        c.set("Thinking\u{2026}".into());
+        c.set(String::new());
+        assert_eq!(c.get_full().text, "Do you agree?");
+        // The next message replaces it.
+        c.set_message("Thanks.".into());
+        assert_eq!(c.get_full().text, "Thanks.");
+        c.set("Thinking\u{2026}".into());
+        assert_eq!(c.get_full().text, "Thinking\u{2026}");
+    }
 }
