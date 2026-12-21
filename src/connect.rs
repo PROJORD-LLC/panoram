@@ -286,7 +286,7 @@ pub fn open_page(url: &str) -> bool {
 pub fn no_browser_line(verify_url: &str, code: &str) -> (String, String) {
     let page = verify_url.split('?').next().unwrap_or(verify_url).trim_start_matches("https://").trim_start_matches("http://");
     let line = |p: &str| {
-        format!("I couldn't open a web browser on this computer. On your phone or another computer, go to {p} and enter this code. I'll carry on once you're in.")
+        format!("I couldn't open a browser. On your phone, go to {p} and enter this code.")
     };
     // The address said as it reads; the code shown under the words, as a connection's icon is.
     with_code(line(page), line(&page.replace('.', " dot ").replace('/', " slash ")), code)
@@ -417,7 +417,7 @@ pub fn connected_line(c: &Connection) -> String {
 
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
-    let line = "I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows this code, then approve it, and I'll carry on.";
+    let line = "I've opened the sign-in page. Once you're in, check it shows this code and approve it.";
     with_code(line.to_string(), line.to_string(), code)
 }
 
@@ -431,11 +431,11 @@ pub fn wants_page_again(heard: &str) -> bool {
         && !has(&["code", "say", "repeat"])
 }
 
-pub const SIGN_IN_PAGE_AGAIN: &str = "I've opened the sign-in page again.";
+pub const SIGN_IN_PAGE_AGAIN: &str = "Opened it again.";
 
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
-    let line = "I'm waiting for you to sign in on the page I opened, with this code. I can open the page again, or if you'd rather choose another way, just tell me.";
+    let line = "Waiting for you to sign in with this code. I can open the page again, or we can connect another way.";
     with_code(line.to_string(), line.to_string(), code)
 }
 

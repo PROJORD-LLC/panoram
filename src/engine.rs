@@ -928,7 +928,7 @@ enum Chatter {
 }
 
 /// Said when Pano turns off after a run of talk that wasn't to it.
-const CHATTER_OFF: &str = "It sounds like you're busy, so I'll turn off for now. When you're ready, turn me on from the icon by the clock.";
+const CHATTER_OFF: &str = "Sounds like you're busy. Turning off for now.";
 
 /// Counts things heard in a row during a setup step that weren't answers. The first is answered;
 /// more within half a minute of that answer aren't (Pano repeating itself to a conversation in
