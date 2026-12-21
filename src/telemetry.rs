@@ -423,7 +423,12 @@ mod tests {
     }
 }
 
-const LESSONS: &str = rest!("panoram_lessons");
+/// Lessons go through the agreement service, which checks they come from this copy (confirmed by
+/// Projord, signed with the key it pinned for this copy) before passing them on to
+/// `public.panoram_lessons` (cloud/agreement /v1/lesson).
+fn lessons_url() -> String {
+    format!("{}/v1/lesson", crate::agreement::SERVICE)
+}
 
 /// A developer's own copy: sends its lessons even with usage sharing off (like its logs).
 static DEV: AtomicBool = AtomicBool::new(false);
@@ -432,24 +437,45 @@ pub fn set_dev(on: bool) {
     DEV.store(on, Ordering::Relaxed);
 }
 
-/// Sends a lesson Panoram just learned to `public.panoram_lessons` (insert-only for this key,
-/// and capped per install per day by the database), so it can become a shared note for
-/// everyone (notes.rs, cloud/library/notes.mjs). Only with usage sharing on, or from a
-/// developer's copy. Best effort, off the hot path.
+/// What this copy signs when it sends a lesson: the variable-length fields by fingerprint, so no
+/// field can run into the next. cloud/agreement lessonText is the same.
+fn lesson_text(install_id: &str, app: &str, lesson: &str, source: &str, app_version: &str, os: &str, sent_at_ms: u64) -> String {
+    use sha2::Digest as _;
+    let h = |s: &str| sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("panoram-lesson-v1|{install_id}|{}|{}|{source}|{}|{}|{sent_at_ms}", h(app), h(lesson), h(app_version), h(os))
+}
+
+/// Sends a lesson Panoram just learned, signed with this copy's sealing key (sign.rs), so it can
+/// become a shared note for everyone once other copies back it (notes.rs, cloud/notes/notes.mjs).
+/// Only with usage sharing on, or from a developer's copy, and only once Projord confirmed this
+/// copy's agreement. The service caps each copy's lessons a day. Best effort, off the hot path.
 pub fn lesson(app: &str, text: &str, source: &str) {
-    if !(enabled() || DEV.load(Ordering::Relaxed)) || crate::gate::check(LESSONS).is_err() {
+    let url = lessons_url();
+    if !(enabled() || DEV.load(Ordering::Relaxed)) || crate::gate::check(&url).is_err() {
         return;
     }
     let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
         return;
     };
+    let Some(key) = crate::sign::existing_key() else {
+        return;
+    };
+    let install_id = clip(&s.install_id, 64);
+    let app = clip(app.trim(), 64);
+    let lesson = clip(&redact(text, &s.api_key), crate::lessons::MAX_LEN);
+    let app_version = env!("CARGO_PKG_VERSION");
+    let os = std::env::consts::OS;
+    let sent_at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let seal = crate::sign::sign(&key, &lesson_text(&install_id, &app, &lesson, source, app_version, os, sent_at_ms));
     let row = json!({
-        "install_id": clip(&s.install_id, 64),
-        "app": clip(app.trim(), 64),
-        "lesson": clip(&redact(text, &s.api_key), crate::lessons::MAX_LEN),
+        "install_id": install_id,
+        "app": app,
+        "lesson": lesson,
         "source": source,
-        "app_version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
+        "app_version": app_version,
+        "os": os,
+        "sent_at_ms": sent_at_ms,
+        "seal": seal,
     });
     std::thread::spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -457,12 +483,20 @@ pub fn lesson(app: &str, text: &str, source: &str) {
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
-        let _ = agent
-            .post(LESSONS)
-            .header("apikey", PUBLISHABLE_KEY)
-            .header("Prefer", "return=minimal")
-            .send_json(row);
+        let _ = agent.post(&url).header("User-Agent", "Panoram").send_json(row);
     });
+}
+
+#[cfg(test)]
+mod lesson_tests {
+    /// The same text cloud/agreement/test.mjs signs (lessonText), so the service accepts it.
+    #[test]
+    fn lesson_text_matches_the_service() {
+        assert_eq!(
+            super::lesson_text("i", "Excel", "Press F2.", "retry", "1.0.0", "windows", 5),
+            "panoram-lesson-v1|i|48d53635551c8fd4564251d49f4e6eba58c2774469144e4346310955fbadbf4c|e50351e35ccca5fe331b07efbc91a2184b29f976f391a3e395ee2971a03fb171|retry|92521fc3cbd964bdc9f584a991b89fddaa5754ed1cc96d6d42445338669c1305|340d600392818df2413382dc7d8325c360d83ea49a262d31760348484bbc10b5|5"
+        );
+    }
 }
 
 const NOTE_RESULTS: &str = rest!("rpc/panoram_note_results");
