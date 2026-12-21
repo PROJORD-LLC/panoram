@@ -604,10 +604,8 @@ struct App {
     sleeper: Option<sleep::Sleeper>,
     /// What the last "Delete my data" said, if it was used.
     forget_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    /// Training Program sign-up: the two boxes ticked, and what joining or leaving said (they run
-    /// off the UI thread).
-    tester_adult: bool,
-    tester_region: bool,
+    /// What leaving the Training Program said (it runs off the UI thread). Joining and agreeing to
+    /// new Training Terms are by voice only: they need Projord's receipt.
     /// Pictures of the recordings waiting to upload (None: none could be made).
     thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     tester_msg: std::sync::Arc<std::sync::Mutex<Option<(bool, String)>>>,
@@ -764,8 +762,6 @@ impl App {
             leaving: None,
             sleeper: None,
             forget_msg: Default::default(),
-            tester_adult: false,
-            tester_region: false,
             thumbs: Default::default(),
             // For checking the popups: PANORAM_POPUPS=settings,training opens them at start.
             popups: std::env::var("PANORAM_POPUPS")
@@ -833,25 +829,7 @@ impl App {
                 pal.muted,
             );
             ui.add_space(4.0);
-            ui.checkbox(&mut self.tester_adult, "I'm 18 or older");
-            ui.checkbox(&mut self.tester_region, "I don't live in the EU, the UK or Switzerland");
-            ui.add_space(4.0);
-            let ready = self.tester_adult && self.tester_region && !busy;
-            let joined = ui.add_enabled_ui(ready, |ui| button(ui, "Join the Training Program", Kind::Primary, pal)).inner;
-            if ready && joined.clicked() {
-                let (adult, region, out) = (self.tester_adult, self.tester_region, self.tester_msg.clone());
-                let ctx = ui.ctx().clone();
-                if let Ok(mut m) = out.lock() {
-                    *m = Some((true, "Joining\u{2026}".into()));
-                }
-                std::thread::spawn(move || {
-                    let r = tester::join(adult, region, None);
-                    if let Ok(mut m) = out.lock() {
-                        *m = r.err().map(|e| (false, format!("{e:#}")));
-                    }
-                    ctx.request_repaint();
-                });
-            }
+            note(ui, "To join, ask Pano to help train it. Pano asks you to agree by voice.", pal.text);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Joining means you agree to the").small().color(pal.muted));
                 link_to(ui, egui::RichText::new("program terms").small(), tester::TERMS_URL);
@@ -867,19 +845,7 @@ impl App {
         if !tester::terms_current() {
             note(ui, "The program terms changed. Nothing is recorded until you accept them.", pal.danger);
             link_to(ui, egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
-            if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() && !busy {
-                let (out, ctx) = (self.tester_msg.clone(), ui.ctx().clone());
-                if let Ok(mut m) = out.lock() {
-                    *m = Some((true, "Accepting\u{2026}".into()));
-                }
-                std::thread::spawn(move || {
-                    let r = tester::renew(None);
-                    if let Ok(mut m) = out.lock() {
-                        *m = r.err().map(|e| (false, format!("{e:#}")));
-                    }
-                    ctx.request_repaint();
-                });
-            }
+            note(ui, "Pano asks you about them by voice.", pal.muted);
         }
         let live = tester::live();
         let paused = tester::paused();
