@@ -1,6 +1,7 @@
 // Checks the daily purge (node test.mjs).
 import assert from "node:assert/strict";
 import { purge, recordedAt, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
+import { actors } from "./src/index.js";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -60,5 +61,18 @@ const up = Date.UTC(2027, 0, 10);
 assert.equal(recordedAt("20270109-120000-paint", up), Date.UTC(2027, 0, 9, 12));
 assert.equal(recordedAt("20010109-120000-paint", up), up);
 assert.equal(recordedAt("20990109-120000-paint", up), up);
+
+// Who did each step is kept with the recording; older recordings have none (the trainer leaves them out).
+assert.deepEqual(actors({ program: "paint" }), {});
+assert.deepEqual(
+  actors({
+    actor_version: 1,
+    actor_frames: { person: 900, "pano:openai:gpt-6-luna": 120, "bad name!": 5 },
+    restricted_frames: 120,
+    correction_frames: 30,
+    tasks: [{ request: "close the tabs" }],
+  }),
+  { actor_version: "1", restricted_frames: "120", correction_frames: "30", tasks: "1", actor_frames: "person=900;pano:openai:gpt-6-luna=120" },
+);
 
 console.log("tester checks pass");

@@ -433,6 +433,11 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         ui.trace(format!("auto: {} for a {} command", settings.agent_model, if h.quick { "quick" } else { "complex" }));
     }
     ui.thinking();
+    // What Pano's hands do in this task is the model's choice (actor.rs): recordings say which.
+    let acting = crate::actor::acting(crate::actor::for_settings(&settings));
+    if let Some(t) = crate::actor::running_task() {
+        crate::actor::note_task_actor(t, &crate::actor::for_settings(&settings));
+    }
     let mut window = String::new();
     note_window(ui, &mut window);
     let mut asked = std::time::Instant::now();
@@ -553,6 +558,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             }
             let _ = ctx.speak.send(spoken(&summary));
             if let Some((actions, every)) = plan.repeat.take() {
+                acting.set(crate::actor::for_settings(&settings));
                 run_repeat(ctx, &mut hands, shot.scale, &actions, every, stats);
                 return Ok((summary, "repeated"));
             }
@@ -576,6 +582,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         // What the AI says it's doing is one more reason to ask before a click (screen_guard.rs).
         crate::screen_guard::set_described(&say);
 
+        acting.set(crate::actor::for_settings(&settings));
         let outs = execute_batch(ctx, &mut hands, &mut shot, &mut view, &turn.calls, stats, &mut plan);
         if cancelled(ctx) {
             return Ok(("Stopped.".into(), "stopped"));
@@ -951,6 +958,7 @@ fn execute_batch(
                 let said = action.describe().to_lowercase();
                 if said.starts_with("press ") && (said.ends_with("ctrl+z") || said.ends_with("cmd+z") || said.ends_with("command+z")) {
                     stats.undos += 1;
+                    crate::actor::note_pano_undo();
                 }
                 if let Action::Type(t) = &action {
                     if let Some(class) = crate::desktop::focused_class() {

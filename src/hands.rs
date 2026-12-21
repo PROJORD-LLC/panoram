@@ -3,7 +3,7 @@
 //! `key`, `scroll`, …). OpenAI and Gemini get a function with the same fields.
 
 use anyhow::{anyhow, bail, Result};
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
 use serde_json::Value;
 use std::thread::sleep;
 use std::time::Duration;
@@ -471,7 +471,8 @@ pub struct Hands {
 impl Hands {
     pub fn new() -> Result<Hands> {
         crate::userinput::start();
-        let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?;
+        // Every event carries Panoram's stamp, so recordings can tell it from the person's (actor.rs).
+        let enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("input init: {e}"))?;
         let touch = if std::env::var_os("PANORAM_REAL_MOUSE").is_some() {
             None
         } else {
@@ -593,7 +594,10 @@ impl Hands {
         if own_escape {
             crate::hotkey::note_self_escape();
         }
+        // Marked as Panoram sending, for input that can't carry the stamp (actor.rs).
+        let sending = crate::actor::sending();
         let r = self.perform_inner(action, scale);
+        drop(sending);
         if own_escape {
             crate::hotkey::note_self_escape();
         }

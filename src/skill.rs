@@ -609,7 +609,14 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
     if let Ok(mut p) = PLAYING.lock() {
         *p = Some(goal.to_string());
     }
+    // What it presses is its own (actor.rs): the skill's folder is named after the program.
+    let program = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let acting = crate::actor::acting(crate::actor::for_skill(&program));
+    if let Some(t) = crate::actor::running_task() {
+        crate::actor::note_task_actor(t, &crate::actor::for_skill(&program));
+    }
     let out = imp::play(path, cancel, ui);
+    drop(acting);
     if let Ok(mut p) = PLAYING.lock() {
         *p = None;
     }
@@ -625,7 +632,7 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
 mod imp {
     use super::*;
     use crate::recorder::{app_name, client_rect, cursor_in, exe_path, title, Grabber};
-    use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+    use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -702,7 +709,7 @@ mod imp {
         let mut net = Net::load(path)?;
         let m = net.manifest.clone();
         let target = unsafe { GetForegroundWindow() };
-        let mut enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
+        let mut enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
         let mut held = Held { keys: HashSet::new(), buttons: HashSet::new() };
         // Pictures as fast as the screen gives them, so each step sees the newest.
         let mut grabber = Grabber::at(240);
