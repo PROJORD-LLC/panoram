@@ -83,7 +83,7 @@ pub fn ask(text: &str) -> Option<Ask> {
 }
 
 /// The question before deleting.
-pub const DELETE_QUESTION: &str = "This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Delete it? Say \u{201c}yes, delete it\u{201d} or \u{201c}cancel\u{201d}.";
+pub const DELETE_QUESTION: &str = "This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?";
 pub const DELETE_CANCELLED: &str = "Okay, nothing was deleted.";
 pub const SENDING_LOG: &str = "Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.";
 
@@ -92,7 +92,9 @@ pub fn confirms_delete(text: &str) -> bool {
     matches!(
         phrase(text).as_str(),
         "yes delete it" | "yes delete" | "delete it" | "yes delete my data" | "yes delete everything"
-            | "yes go ahead" | "yes please delete it" | "yes do it" | "delete"
+            | "yes go ahead" | "yes please delete it" | "yes do it" | "delete" | "yes" | "yeah" | "yep" | "yes please"
+            | "sure" | "go ahead" | "please do" | "do it" | "yes i'm sure" | "i'm sure" | "yeah delete it" | "yeah go ahead"
+            | "go ahead delete it" | "sure delete it"
     )
 }
 
@@ -134,6 +136,9 @@ mod tests {
         assert_eq!(ask("Delete this file"), None);
         assert_eq!(ask("Send an email to Sam"), None);
         assert!(confirms_delete("Yes, delete it."));
+        assert!(confirms_delete("Yeah, go ahead."));
+        assert!(confirms_delete("Sure."));
+        assert!(!confirms_delete("Actually, no, keep it."));
         assert!(!confirms_delete("No."));
         assert!(!confirms_delete("Wait, what does that delete?"));
     }
