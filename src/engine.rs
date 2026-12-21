@@ -520,6 +520,10 @@ fn change_name(ui: &UiHandle, speak: &crossbeam_channel::Sender<String>, name: S
 /// start: exactly "I agree" starts it, after Projord checks the answer and signs a receipt; any
 /// clear no declines. Something else said is handed back, so a command given meanwhile isn't
 /// lost; the question isn't asked again by itself either way.
+///
+/// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
+/// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
+/// they sent, and "not now" leaves recording off until they agree.
 fn offer_training(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -529,10 +533,40 @@ fn offer_training(
 ) -> Option<ears::Heard> {
     use crate::agreement::{self, Outcome};
     use crate::training_voice::{self as tv, Answer};
-    crate::profile::set_training_asked();
+    let renewing = crate::tester::joined();
+    if renewing {
+        crate::profile::set_training_renew_asked();
+    } else {
+        crate::profile::set_training_asked();
+    }
     let _hear = crate::whisper::hint(tv::HEAR);
-    ui.log(format!("Asking about helping train Pano{}.", app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()));
-    let question = tv::question(app.as_deref());
+    // A no to the new terms: stop now and delete what was sent ("not now" only waits).
+    let declined = |soft: bool| {
+        if renewing && soft {
+            ui.log("Put off the new Training Terms.");
+            ui.message(tv::RENEW_LATER);
+            say(tv::RENEW_LATER);
+        } else if renewing {
+            ui.log("Declined the new Training Terms: leaving the Training Program.");
+            let (line, ok) = tv::leave();
+            if ok {
+                ui.message(line.clone());
+            } else {
+                ui.warning(line.clone());
+            }
+            say(&line);
+        } else {
+            ui.log("Declined helping train Pano.");
+            ui.message(tv::DECLINED);
+            say(tv::DECLINED);
+        }
+    };
+    ui.log(format!(
+        "Asking about {}{}.",
+        if renewing { "the new Training Terms" } else { "helping train Pano" },
+        app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()
+    ));
+    let question = if renewing { tv::RENEW.to_string() } else { tv::question(app.as_deref()) };
     ui.notice(question.clone(), Tone::Normal, tv::LINKS);
     say(&question);
     while rx.try_recv().is_ok() {}
@@ -569,18 +603,14 @@ fn offer_training(
             }
             Answer::No => {
                 ui.user(heard.text.clone());
-                ui.log("Declined helping train Pano.");
-                ui.message(tv::DECLINED);
-                say(tv::DECLINED);
+                declined(tv::is_later(&heard.text));
                 return None;
             }
             // "Not today", or a question: the small model on this computer. It never decides an
-            // agreement: that's the exact phrase above.
+            // agreement: that's the exact phrase above, and never deletes anything either.
             Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("decline") => {
                 ui.user(heard.text.clone());
-                ui.log("Declined helping train Pano.");
-                ui.message(tv::DECLINED);
-                say(tv::DECLINED);
+                declined(true);
                 return None;
             }
             Answer::Unclear if crate::understand::meant(crate::understand::Step::Training, &heard.text, None) == Some("ask") => {
@@ -597,14 +627,15 @@ fn offer_training(
             Answer::Unclear => {
                 ui.user(heard.text.clone());
                 hinted = true;
-                ui.notice(tv::HINT, Tone::Normal, tv::LINKS);
-                say(tv::HINT);
+                let hint = if renewing { tv::RENEW_HINT } else { tv::HINT };
+                ui.notice(hint, Tone::Normal, tv::LINKS);
+                say(hint);
             }
         }
     };
     // Projord checks the answer and signs; only then does training start.
     let install_id = crate::config::Config::load().install_id;
-    let rec = tv::record(&install_id, &heard.text, &heard.audio);
+    let rec = tv::record(&install_id, &heard.text, &heard.audio, renewing);
     // The same check Projord makes.
     if !tv::is_clear_agreement(&rec.transcript) {
         return None;
@@ -617,9 +648,17 @@ fn offer_training(
         ui.status("Sending your answer to Projord");
         let outcome = agreement::submit(&rec);
         let line = match outcome {
-            Outcome::Confirmed(receipt) => match crate::tester::join(true, true, Some(&receipt)) {
+            Outcome::Confirmed(receipt) => match if renewing {
+                crate::tester::renew(Some(&receipt))
+            } else {
+                crate::tester::join(true, true, Some(&receipt))
+            } {
                 Ok(()) => {
-                    ui.log(format!("Started helping train Pano (agreement {}).", receipt.record_id));
+                    ui.log(format!(
+                        "{} (agreement {}).",
+                        if renewing { "Agreed to the new Training Terms" } else { "Started helping train Pano" },
+                        receipt.record_id
+                    ));
                     ui.success(tv::AGREED);
                     say(tv::AGREED);
                     return None;
@@ -928,11 +967,14 @@ fn controller(
                 let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
                 if idle && training_check.elapsed() > Duration::from_secs(2) {
                     training_check = Instant::now();
-                    if cfg!(windows)
-                        && !crate::profile::training_asked()
-                        && !crate::tester::joined()
-                        && crate::training_voice::open_here()
-                    {
+                    let member = crate::tester::joined();
+                    // A member is asked again, once, when the Training Terms change.
+                    let ask_now = if member {
+                        !crate::tester::terms_current() && !crate::profile::training_renew_asked()
+                    } else {
+                        !crate::profile::training_asked() && crate::training_voice::open_here()
+                    };
+                    if cfg!(windows) && ask_now {
                         if let Some(app) = crate::skill::front_program() {
                             let say = |text: &str| {
                                 let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
@@ -1062,7 +1104,7 @@ fn controller(
             ui.user(raw.clone());
             let said = match asked {
                 Ask::Status => tv::status(),
-                Ask::Join if member => "You're already helping train me. Thank you!".to_string(),
+                Ask::Join if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
                 Ask::Join if !cfg!(windows) => "Training works on Windows only for now.".to_string(),
                 Ask::Join if !tv::open_here() => tv::NOT_HERE.to_string(),
                 Ask::Join => {
@@ -1411,7 +1453,7 @@ fn controller(
                 settle(&ui, &current);
                 let member = crate::tester::joined();
                 let said = match what.as_str() {
-                    "start" if member => "You're already helping train me. Thank you!".to_string(),
+                    "start" if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
                     "start" if !cfg!(windows) => "Training works on Windows only for now.".to_string(),
                     "start" if !tv::open_here() => tv::NOT_HERE.to_string(),
                     "start" => {

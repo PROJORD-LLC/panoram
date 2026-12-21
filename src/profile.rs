@@ -38,6 +38,9 @@ struct Stored {
     /// again by itself.
     #[serde(default)]
     training_asked: bool,
+    /// The Training Terms version a member was last asked to agree to (when they changed).
+    #[serde(default)]
+    training_renew_asked: u32,
 }
 
 static CACHE: Mutex<Option<Stored>> = Mutex::new(None);
@@ -103,6 +106,15 @@ pub fn training_asked() -> bool {
 
 pub fn set_training_asked() {
     with(|s| s.training_asked = true, true);
+}
+
+/// A member was asked about the current Training Terms (asked once per version).
+pub fn training_renew_asked() -> bool {
+    with(|s| s.training_renew_asked >= crate::tester::TERMS_VERSION, false)
+}
+
+pub fn set_training_renew_asked() {
+    with(|s| s.training_renew_asked = crate::tester::TERMS_VERSION, true);
 }
 
 /// The first name in a full name ("Jordan Miller" is "Jordan"), checked like a spoken one.
