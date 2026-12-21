@@ -17,7 +17,7 @@ pub enum Provider {
     Local,
     /// Projord's own model, hosted by Projord and reached only through Projord's relay
     /// (projord.rs), in the OpenAI Chat Completions format. Never picked in the settings (not in
-    /// [`Provider::ALL`]); off until `Config::projord_model` is on.
+    /// [`Provider::ALL`]); on unless `Config::projord_model_off` is set.
     Projord,
 }
 
@@ -209,11 +209,11 @@ pub struct Config {
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_upload_logs: bool,
-    /// Projord's own model as one of Projord's AI models (projord.rs `OWN_MODEL`). Off until it's
-    /// hosted and measured (projord-accounts docs/PROJORD-MODEL.md); set by hand in config.json
-    /// for now, with no setting in the window.
+    /// Takes Projord's own model out of Projord's AI models (projord.rs `OWN_MODEL`). It's one of
+    /// them from launch, picked by the router like the rest (owner, Dec 21, 2026); this is only a
+    /// way to switch it off by hand in config.json, with no setting in the window.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub projord_model: bool,
+    pub projord_model_off: bool,
 }
 
 /// What Panoram starts for a model on this computer it found (local.rs), kept so it starts again
