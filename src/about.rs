@@ -15,7 +15,7 @@ use std::sync::Mutex;
 const CAPABILITIES: &[(&[&str], &str)] = &[
     (
         &["computer", "focus_window", "wait_for_screen_change"],
-        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish.",
+        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete or give access, Panoram itself stops and asks out loud, and goes ahead only when the user says yes.",
     ),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
@@ -61,6 +61,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
+    ("When Pano asks before placing an order, sending or deleting something, say \u{201c}yes\u{201d} to let it go ahead, or \u{201c}no\u{201d} to cancel. Saying nothing for a minute cancels too.", "yes"),
 ];
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,
@@ -454,6 +455,7 @@ mod tests {
                 || crate::history::wants_chat(p)
                 || crate::recorder::voice(p, &[]).is_some()
                 || crate::training_voice::ask(p).is_some()
+                || crate::screen_guard::answer(p).is_some()
         };
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
@@ -465,6 +467,7 @@ mod tests {
         assert!(crate::router::bar_command("you're in the way", true).is_some());
         assert!(crate::history::wants_earlier("earlier"));
         assert!(crate::recorder::voice("record me playing Minecraft", &[]).is_some());
+        assert_eq!(crate::screen_guard::answer("no"), Some(false));
     }
 
     #[test]
