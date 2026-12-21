@@ -325,7 +325,7 @@ fn words(s: &str) -> Vec<String> {
 }
 
 /// The words of a hint that can tell models apart, with number words as digits.
-fn hint_words(hint: &str) -> Vec<String> {
+pub fn hint_words(hint: &str) -> Vec<String> {
     let lower = hint.to_lowercase().replace("it's", " ").replace("i'm", " ");
     let mut out: Vec<String> = vec![];
     for w in lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
@@ -1078,17 +1078,20 @@ fn trusted(url: &str, say: &dyn Fn(&str), confirm: &dyn Fn(&str) -> bool) -> boo
     }
 }
 
-/// Setup's quick path (engine.rs): the best model on this computer, started if it needs to be,
-/// with what Pano says along the way given to `say`. None (anything worth saying already said)
-/// when there's none, so setup can offer the free model. Before the terms are agreed, only a
-/// server already running is used. A server Panoram didn't start is used only after a yes to
-/// `confirm`, asked once per program.
+/// Setup's quick path (engine.rs): the best model on this computer (the one they named first, if
+/// they did), started if it needs to be, with what Pano says along the way given to `say`. None
+/// (anything worth saying already said) when there's none, so setup can offer the free model.
+/// Before the terms are agreed, only a server already running is used. A server Panoram didn't
+/// start is used only after a yes to `confirm`, asked once per program.
 pub fn connect_best(say: &dyn Fn(&str), confirm: &dyn Fn(&str) -> bool) -> Option<String> {
+    // What they called it ("the Llama one in LM Studio"), heard by the setup model (setup_ai.rs);
+    // taken either way, so it's never used for a later search.
+    let hint = crate::setup_ai::take_local_hint();
     if !crate::agreement::accepted() {
         let (_, url) = find()?;
         return trusted(url, say, confirm).then(|| url.to_string());
     }
-    let found = discover(None);
+    let found = discover(hint.as_deref());
     let mut declined: Vec<String> = vec![];
     for c in found.iter().filter(|c| !c.empty).take(3) {
         if let Kind::Running { url } = &c.kind {
