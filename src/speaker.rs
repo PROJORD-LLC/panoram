@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub const RATE: usize = crate::neural::kokoro::RATE as usize;
 /// The fade at a stop: 12 ms, short enough to sound like a stop and long enough not to click.
 const STOP_FADE: usize = RATE * 12 / 1000;
+/// The fade in as Pano starts speaking after a quiet spell: 10 ms, too short to hear as a fade.
+const START_FADE: usize = RATE * 10 / 1000;
 /// Played samples kept for comparing with the microphone.
 const KEEP: usize = RATE * 3;
 
@@ -180,6 +182,12 @@ impl Control {
             // Nothing queued: start right away rather than where the last sound ended long ago.
             if (s.pos as u64) + 1 >= s.end() {
                 s.pos = s.end() as f64;
+                // And up to full volume from silence over START_FADE: a fade-down for a sound
+                // that wasn't talking must not carry over into what Pano says next, and starting
+                // from silence means no jump in the sound (heard as a pop as Pano starts).
+                s.gain = 0.0;
+                s.target = 1.0;
+                s.step = 1.0 / START_FADE as f32;
             }
             s.buf.extend(samples.iter().copied());
             s.marks.extend(marks.iter().copied());

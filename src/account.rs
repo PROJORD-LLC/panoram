@@ -21,7 +21,7 @@ pub const ACCOUNTS_URL: &str = "https://accounts.projord.com";
 /// What the service calls Panoram: its emails then say "Panoram" and sessions record it.
 const PRODUCT: &str = "panoram";
 /// The credential store entry.
-const SERVICE: &str = "Panoram";
+const STORE: &str = "Panoram";
 const ENTRY: &str = "projord-account";
 /// An access token this close to expiring is refreshed first.
 const REFRESH_BEFORE_S: i64 = 60;
@@ -130,16 +130,18 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
 }
 
 fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+    let url = format!("{ACCOUNTS_URL}{path}");
+    crate::gate::check(&url)?;
     body["product"] = PRODUCT.into();
     let res = agent()
-        .post(format!("{ACCOUNTS_URL}{path}"))
+        .post(url)
         .send_json(&body)
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e}). Check your connection and try again."))?;
     read(res)
 }
 
 fn entry() -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE, ENTRY)?)
+    Ok(keyring::Entry::new(STORE, ENTRY)?)
 }
 
 fn load() -> Option<Stored> {
@@ -191,12 +193,12 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Access>> {
 
 /// The page for creating a Projord account.
 pub fn sign_up_url() -> String {
-    format!("{ACCOUNTS_URL}/sign-up?product={PRODUCT}")
+    format!("{ACCOUNTS_URL}/sign-up?product={PRODUCT}") // gate: a page opened in the browser
 }
 
 /// The page for resetting a forgotten password.
 pub fn forgot_url() -> String {
-    format!("{ACCOUNTS_URL}/forgot?product={PRODUCT}")
+    format!("{ACCOUNTS_URL}/forgot?product={PRODUCT}") // gate: a page opened in the browser
 }
 
 /// Who is signed in on this computer, without asking the service. None when nobody is.
@@ -205,6 +207,7 @@ pub fn signed_in() -> Option<User> {
 }
 
 pub fn sign_in(email: &str, password: &str) -> Result<SignIn> {
+    agreement_first()?;
     let mut access = lock();
     let (status, body) = post("/api/sign-in", serde_json::json!({ "email": email.trim(), "password": password }))?;
     if status == 202 || body["needs_code"].as_bool() == Some(true) {
@@ -214,8 +217,20 @@ pub fn sign_in(email: &str, password: &str) -> Result<SignIn> {
     Ok(SignIn::Done(keep(&body, &mut access)?))
 }
 
+/// Signing in while the agreement to the terms waits to be sent: it's sent first (gate.rs).
+fn agreement_first() -> Result<()> {
+    use crate::agreement::Outcome;
+    match crate::agreement::confirm_first() {
+        Ok(()) => Ok(()),
+        Err(Outcome::Offline) => Err(anyhow!("Signing in needs the internet. Connect, then try again.")),
+        Err(Outcome::ProjordDown) => Err(anyhow!("Projord's servers aren't answering. Try again in a moment.")),
+        Err(_) => Err(anyhow!("Your agreement to the terms needs to be given again before you sign in.")),
+    }
+}
+
 /// Finishes a sign-up with the 6-digit code that was emailed.
 pub fn verify(account_id: &str, code: &str) -> Result<User> {
+    agreement_first()?;
     let mut access = lock();
     let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
     let (_, body) = post("/api/sign-up/verify", serde_json::json!({ "account_id": account_id, "code": code }))?;
@@ -257,7 +272,7 @@ fn set_agreement(a: Option<Agreement>) {
 
 /// Reads an `agreement_needed` answer. Only Projord's own pages count as links.
 pub fn parse_agreement(v: &serde_json::Value) -> Option<Agreement> {
-    let ours = |u: &str| u.starts_with("https://projord.com/") || u.starts_with(&format!("{ACCOUNTS_URL}/"));
+    let ours = |u: &str| u.starts_with("https://projord.com/") || u.starts_with(&format!("{ACCOUNTS_URL}/")); // gate: compares an address
     let documents: Vec<Document> = v["documents"]
         .as_array()?
         .iter()
@@ -335,7 +350,9 @@ fn versions(a: &Agreement) -> serde_json::Value {
 /// with the Bearer token or, mid browser sign-in, its device code.
 pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Result<Accepted> {
     let mut body = serde_json::json!({ "versions": versions(a), "product": PRODUCT });
-    let mut req = agent().post(format!("{ACCOUNTS_URL}/api/agreements/accept"));
+    let url = format!("{ACCOUNTS_URL}/api/agreements/accept");
+    crate::gate::check(&url)?;
+    let mut req = agent().post(url);
     match signing_in {
         Some(d) => body["device_code"] = d.device_code.clone().into(),
         None => {
@@ -400,7 +417,7 @@ pub enum DevicePoll {
 fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
     let verify_url = v["verify_url"].as_str()?.to_string();
     // Only ever opens Projord's own sign-in page.
-    if !verify_url.starts_with(&format!("{ACCOUNTS_URL}/")) {
+    if !verify_url.starts_with(&format!("{ACCOUNTS_URL}/")) { // gate: compares an address
         return None;
     }
     Some(DeviceSignIn {
@@ -480,9 +497,11 @@ pub fn drop_access_token() {
 /// Asks the service whether the session is still open (a token alone stays valid for up to
 /// 15 minutes after signing out). For anything that must stop at sign-out.
 pub fn me() -> Result<Option<User>> {
+    let url = format!("{ACCOUNTS_URL}/api/me");
+    crate::gate::check(&url)?;
     let Some(token) = access_token()? else { return Ok(None) };
     let res = agent()
-        .get(format!("{ACCOUNTS_URL}/api/me"))
+        .get(url)
         .header("authorization", format!("Bearer {token}"))
         .call()
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
@@ -508,9 +527,11 @@ pub fn me() -> Result<Option<User>> {
 /// One of the account service's GET pages for the signed-in person. Ok(None) when nobody is
 /// signed in (or the session ended).
 fn get_signed_in(path: &str) -> Result<Option<serde_json::Value>> {
+    let url = format!("{ACCOUNTS_URL}{path}");
+    crate::gate::check(&url)?;
     let Some(token) = access_token()? else { return Ok(None) };
     let res = agent()
-        .get(format!("{ACCOUNTS_URL}{path}"))
+        .get(url)
         .header("authorization", format!("Bearer {token}"))
         .call()
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
@@ -533,9 +554,11 @@ pub fn profile_name() -> Result<Option<String>> {
 /// when nobody is signed in; an error carries the service's own message (a name it won't take, or
 /// too many changes in an hour).
 pub fn set_profile_name(name: &str) -> Result<Option<String>> {
+    let url = format!("{ACCOUNTS_URL}/api/profile");
+    crate::gate::check(&url)?;
     let Some(token) = access_token()? else { return Ok(None) };
     let res = agent()
-        .post(format!("{ACCOUNTS_URL}/api/profile"))
+        .post(url)
         .header("authorization", format!("Bearer {token}"))
         .send_json(serde_json::json!({ "name": name }))
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;

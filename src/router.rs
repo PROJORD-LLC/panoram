@@ -43,12 +43,18 @@ For the NEW utterance, decide:
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message, putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies, voice and language, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right"; LANGUAGE is LANGUAGE_LIST. Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
 
-The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job") and don't turn them into steps in an app, such as Ctrl+Z or Save As.
+The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job"); a question about why Pano did something isn't an undo and don't turn them into steps in an app, such as Ctrl+Z or Save As.
+
+<recent_transcript> is the conversation so far, oldest first: lines starting "(Pano replied)" are what Pano just said back. A short follow-up ("what type?", "why?", "which one?", "and the other one?", "tell me more") is about what was just said, most often Pano's last reply. When it asks to be told more about something Pano said in words, it's a "question", not a "command": right after Pano said it plays games, "what type of games?" asks which games Pano can play (about Pano), not about a game the user is playing. A follow-up to a task stays a "command". A "(new topic)" line marks where an earlier request started a new topic.
+
+Also judge the topic. "same": the new utterance carries on the conversation since the last "(new topic)" line: it refers back to it ("that one", "do the same for the other window", "and what about tomorrow?"), answers Pano, or stays on the same subject, task, app or document. "new": it starts something unrelated to that, so what came before doesn't help with it. Going back to a subject from before a "(new topic)" line is "new" too. With no recent transcript, it's "new".
+
+One utterance can mix talk and actions ("open Spotify and tell me what's playing", "what's the weather, and open my calendar"). When any part needs the computer, it's one "command" with the whole request, in the order said: the assistant does the steps and answers the questions in its reply.
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
@@ -60,7 +66,7 @@ The transcript comes from speech recognition and may contain mistakes. Infer the
 For a command, also judge its effort. "quick": one or two direct steps on what is likely already on screen, or opening something by name ("open Spotify", "scroll down", "click Reply", "pause the video", "close this tab", "type hello"). "complex": several steps, writing or making something, finding something on a website to look at or use, filling forms, anything in an unfamiliar or specialised app, anything that needs judgement, playing a game, or a correction of a task that went wrong. When unsure, use "complex".
 
 Reply with only a JSON object, no other text:
-{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
+{"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "topic": "same" | "new" (empty for ignore), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, complete enough to understand without the transcript (a follow-up spelled out: \"what type of games?\" after Pano said it plays games is \"What types of games can you play?\"), with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences that follow on from the recent transcript like the next line of one conversation: no new greeting mid-conversation, and nothing Pano just said said again; otherwise empty. Pano works the computer by voice: it opens apps, clicks, types, scrolls, fills spreadsheets and plays games. For \"testing\", say you can hear them. >"}"#;
 
 /// Pano's own controls, as the phrases Panoram matches on this computer (engine.rs, before the
 /// router). The router turns other wordings into one of these ("pano"), so any wording works.
@@ -77,13 +83,19 @@ pub const CONTROLS: &[&str] = &[
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
-    "close the checkout", "only answer my voice", "forget my voice", "is voice print on",
+    "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on", "speak LANGUAGE",
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them.
-fn system() -> String {
+pub(crate) fn system() -> String {
     let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
-    SYSTEM.replace("CONTROL_LIST", &list.join(", "))
+    let or_list = |v: Vec<&str>| match v.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => v.join(""),
+    };
+    let langs = or_list(crate::lang::LANGUAGES.iter().map(|l| l.english_name).collect());
+    let voices = or_list(crate::voices::here().map(|v| v.name).collect());
+    SYSTEM.replace("CONTROL_LIST", &list.join(", ")).replace("LANGUAGE_LIST", &langs).replace("VOICE_LIST", &voices)
 }
 
 pub fn classify(
@@ -94,13 +106,25 @@ pub fn classify(
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
 ) -> Result<Intent> {
-    let user = prompt(recent, unfinished, utterance, running_task, last_task);
-    let system = format!("{}{}", system(), crate::profile::ai_hint());
-    let reply = llm::complete_simple(s, &system, &user)?;
-    Ok(parse(&reply, utterance))
+    classify_routed(s, recent, unfinished, utterance, running_task, last_task).map(|r| r.intent)
 }
 
-fn prompt(
+/// [`classify`], with whether the utterance starts a new topic (judged in the same call).
+pub fn classify_routed(
+    s: &RunSettings,
+    recent: &[String],
+    unfinished: &[String],
+    utterance: &str,
+    running_task: Option<&str>,
+    last_task: Option<&(String, String)>,
+) -> Result<Routed> {
+    let user = prompt(recent, unfinished, utterance, running_task, last_task);
+    let system = format!("{}{}{}", system(), crate::profile::ai_hint(), crate::lang::router_line());
+    let reply = llm::complete_simple(s, &system, &user)?;
+    Ok(parse_routed(&reply, utterance))
+}
+
+pub(crate) fn prompt(
     recent: &[String],
     unfinished: &[String],
     utterance: &str,
@@ -142,7 +166,21 @@ fn prompt(
     user
 }
 
-fn parse(reply: &str, utterance: &str) -> Intent {
+/// What the router made of an utterance, and whether it starts a new topic.
+#[derive(Debug, Clone)]
+pub struct Routed {
+    pub intent: Intent,
+    /// The utterance starts a new topic: the conversation before it is left behind
+    /// (conversation.rs). False when it carries on the same one, or the router didn't say.
+    pub new_topic: bool,
+}
+
+pub(crate) fn parse_routed(reply: &str, utterance: &str) -> Routed {
+    let new_topic = llm::extract_json_object(reply).is_some_and(|v| v["topic"].as_str() == Some("new"));
+    Routed { intent: parse(reply, utterance), new_topic }
+}
+
+pub(crate) fn parse(reply: &str, utterance: &str) -> Intent {
     let Some(v) = llm::extract_json_object(reply) else {
         return Intent::Ignore;
     };
@@ -171,6 +209,7 @@ fn parse(reply: &str, utterance: &str) -> Intent {
                 text: if request.is_empty() { utterance.trim().to_string() } else { request },
                 web: flag("web"),
                 about_pano: flag("about_pano"),
+                context: Vec::new(),
             })
         }
         "pano" => {
@@ -268,14 +307,19 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
     }
     let cfg = Config::load();
     let mut out = String::new();
-    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini] {
+    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Local] {
         let mut c = cfg.clone();
         c.provider = p;
         let s = c.run_settings();
         if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(only) {
             continue;
         }
-        if s.api_key.is_empty() {
+        // The model on this computer (free_split.rs measures the free model as the router) only
+        // when asked for by name.
+        if p == Provider::Local && (only.is_empty() || s.base_url.is_empty()) {
+            continue;
+        }
+        if s.api_key.is_empty() && p != Provider::Local {
             out.push_str(&format!("{p:?}: no key saved, skipped\n\n"));
             continue;
         }
@@ -293,6 +337,10 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                 // Alternate which goes first, so neither always gets a warm connection.
                 let order = if (round + k) % 2 == 0 { [0, 1] } else { [1, 0] };
                 for m in order {
+                    // Thinking is always off on this computer (llm.rs `local_extras`): one ask.
+                    if p == Provider::Local && m == 1 {
+                        continue;
+                    }
                     if m == 1 {
                         std::env::set_var("PANORAM_ROUTER_THINK", "1");
                     } else {
@@ -310,6 +358,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                         Ok((text, usage)) => {
                             let l = label(&parse(&text, utt));
                             got[m] = l;
+                            if !right(l, want) {
+                                diffs.push_str(&format!("  wrong: \"{utt}\" want {want}, got {l}\n"));
+                            }
                             let st = &mut stats[m];
                             st.0 += right(l, want) as usize;
                             st.1.push(ms);
@@ -327,6 +378,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                     }
                 }
                 std::env::remove_var("PANORAM_ROUTER_THINK");
+                if p == Provider::Local {
+                    got[1] = got[0];
+                }
                 total += 1;
                 if got[0] == got[1] {
                     same += 1;
@@ -362,7 +416,11 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
 /// click the first result"). Those skip the router's network call entirely; anything less
 /// obvious still goes to the router. Returns the command without any polite lead-in.
 pub fn obvious_command(text: &str) -> Option<String> {
-    let t = text.trim().trim_end_matches(['.', '!']).trim();
+    let t = text.trim().trim_end_matches(['.', '!', '。', '！', '।']).trim();
+    // In another of Pano's languages: its own list of command verbs (lang/*.rs).
+    if !crate::lang::is_english() {
+        return (crate::lang::is_obvious_command(t) && !t.ends_with(['?', '？'])).then(|| t.to_string());
+    }
     if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || crate::ears::sounds_unfinished(t) {
         return None;
     }
@@ -444,6 +502,14 @@ pub fn is_follow_up(text: &str) -> bool {
 /// Pano or its message, or right after Pano put something on screen (`spoke_recently`):
 /// otherwise "clear" or "move left" may be about a text box or a window, and go to the router.
 pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::BarCommand> {
+    // Said in another of Pano's languages: the English phrase or move words it means
+    // (lang/mod.rs), with Pano's name kept when it was said.
+    let named_here = ["pano", "パノ", "帕诺", "पानो"].iter().any(|n| text.to_lowercase().contains(n));
+    let moved = crate::lang::moves_in_english(text).map(|m| if named_here { format!("pano {m}") } else { m });
+    let text: &str = match &moved {
+        Some(m) => m,
+        None => &crate::lang::canonical(text),
+    };
     use crate::ui_state::{BarCommand, Col};
     let norm: String = text
         .to_lowercase()
@@ -479,7 +545,9 @@ pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::
         "move out of the way", "out of the way", "you're blocking", "you're blocking this",
         "you're covering", "you're covering this", "move",
     ];
-    if IN_THE_WAY.contains(&phrase.as_str()) {
+    // "Out of that way", "out of my way": as heard, the same as "out of the way".
+    let phrase = phrase.replace("out of that way", "out of the way").replace("out of my way", "out of the way");
+    if IN_THE_WAY.contains(&phrase.as_str()) || moves_away(&words) {
         return Some(BarCommand::OutOfTheWay);
     }
     // Moves start with a moving word; everything after it must be about places.
@@ -523,7 +591,42 @@ pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::
     Some(BarCommand::Spot { top: !down, col })
 }
 
+/// "Move here out of the way of the VS Code thing", "scoot over here", "move somewhere else",
+/// and the router's "pano move to the PLACE" with no place filled in: a move with no clear spot,
+/// so out of the way. Whatever follows "out of the way of" is what's being covered, not where to
+/// go. Every other word must be about moving, so "move the window out of the way" isn't one.
+fn moves_away(words: &[&str]) -> bool {
+    let cut = words.windows(4).position(|w| w == ["out", "of", "the", "way"]).map(|i| i + 4).unwrap_or(words.len());
+    let words = &words[..cut];
+    const MOVING: &[&str] = &["move", "scoot", "slide", "shift", "get", "go", "step"];
+    const AWAY: &[&str] = &[
+        "here", "over", "there", "out", "of", "the", "way", "to", "place", "somewhere", "else", "away", "a", "bit", "little",
+        "from", "my", "this", "elsewhere", "aside", "side", "spot", "different", "another", "other",
+    ];
+    const MARKS: &[&str] = &["here", "way", "place", "away", "else", "elsewhere", "aside", "somewhere"];
+    words.first().is_some_and(|w| MOVING.contains(w))
+        && words.len() >= 2
+        && words[1..].iter().all(|w| AWAY.contains(w))
+        && words.iter().any(|w| MARKS.contains(w))
+}
+
+/// "Why did you close my Chrome?", "what did you just do?", "where did my window go?": a question
+/// about what Pano just did, answered from the record of its last task (truth.rs), never handed
+/// to the AI as a new task.
+pub fn asks_what_pano_did(text: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\bwhy(?: did|'d| would| have) you (?:just )?(?:close|closed|quit|minimi[sz]e|move|click|press|delete|shut|kill|hide)\b|\bwhat (?:did|have) you (?:just )?(?:do|done|change|changed|click|clicked|close|closed)\b|\bwhat just happened\b|\bdid you (?:just )?(?:close|quit|minimi[sz]e|shut|kill|hide)\b|\bwhere did (?:my |the )?[\w ]{1,30} go\b|\bwhy (?:is|are) (?:my |the )?[\w ]{1,30} (?:closed|gone)\b|\byou closed (?:my|the)\b",
+        )
+        .expect("what pano did")
+    });
+    re.is_match(&text.replace('\u{2019}', "'"))
+}
+
 pub fn voice_toggle(text: &str) -> Option<bool> {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -562,6 +665,8 @@ pub fn voice_toggle(text: &str) -> Option<bool> {
 /// off, as if they pressed Disable. Matched exactly (after filler words) so "turn off dark mode"
 /// is still a command.
 pub fn is_turn_off(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -579,13 +684,28 @@ pub fn is_turn_off(text: &str) -> bool {
         "turn off assistant", "turn it off", "shut down", "shut yourself down", "shut yourself off",
         "shut off", "switch off", "switch yourself off", "power off", "stop listening",
         "go to sleep", "sleep", "deactivate", "deactivate yourself", "turn off listening",
-        "stop program", "close program", "exit program", "quit program",
+        "stop program", "close program", "exit program", "quit program", "close yourself",
+        "close yourself down", "close yourself off", "quit yourself", "exit yourself", "shut yourself",
+        "turn yourself off now", "close down",
     ];
-    OFF.contains(&phrase.as_str())
+    // Said to Pano by name ("Pano, quit"), these turn it off too; alone they may be about the app
+    // in front.
+    const NAMED_OFF: &[&str] = &["quit", "exit", "close", "close up", "shut down", "power down"];
+    let named = norm.split_whitespace().any(|w| matches!(w, "pano" | "panno" | "panoram" | "panorama"));
+    OFF.contains(&phrase.as_str()) || named && NAMED_OFF.contains(&phrase.as_str())
+}
+
+/// During setup's own questions (how to connect, signing in), no other app is being talked
+/// about, so a bare "close", "quit" or "exit" means Pano too, as if said with its name. Without
+/// this the small model there read "close" as "Claude".
+pub fn is_turn_off_in_setup(text: &str) -> bool {
+    is_turn_off(text) || is_turn_off(&format!("pano {text}"))
 }
 
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .chars()
@@ -681,6 +801,39 @@ pub fn collapse_repeats(text: &str) -> String {
 mod tests {
     use super::{collapse_repeats, is_stop_phrase, obvious_command};
 
+    /// The router sees what Pano just said, and is told a follow-up is about it.
+    #[test]
+    fn a_follow_up_is_routed_with_what_pano_said() {
+        let recent = vec![
+            "Tell me about yourself.".to_string(),
+            format!("{}I'm Pano. I can open apps and play games.", crate::conversation::PANO),
+        ];
+        let p = super::prompt(&recent, &[], "What type of games.", None, None);
+        assert!(p.contains("- (Pano replied) I'm Pano. I can open apps and play games.\n"), "{p}");
+        assert!(p.ends_with("<new_utterance>What type of games.</new_utterance>"));
+        let sys = super::system();
+        assert!(sys.contains("\"what type of games?\" asks which games Pano can play"));
+        assert!(sys.contains("not about a game the user is playing"));
+    }
+
+    /// The owner (Dec 21): the router judges whether the conversation carries on, in the call it
+    /// already makes, and one utterance can mix talk and actions.
+    #[test]
+    fn judges_the_topic_in_the_same_call() {
+        let r = super::parse_routed(r#"{"intent": "question", "topic": "new", "request": "How many ounces in a pound?"}"#, "ounces?");
+        assert!(r.new_topic && matches!(r.intent, super::Intent::Question(_)));
+        let r = super::parse_routed(r#"{"intent": "question", "topic": "same", "request": "What about tomorrow?"}"#, "and tomorrow?");
+        assert!(!r.new_topic);
+        // A model that leaves it out carries the topic on.
+        assert!(!super::parse_routed(r#"{"intent": "command", "request": "Open Spotify"}"#, "open Spotify").new_topic);
+        let sys = super::system();
+        assert!(sys.contains("\"topic\": \"same\" | \"new\""));
+        assert!(sys.contains("open Spotify and tell me what's playing"));
+        // The earlier topic's lines reach the router with the change marked.
+        let recent = vec!["What's 15% of 80?".to_string(), crate::conversation::NEW_TOPIC.to_string(), "Open Spotify".to_string()];
+        assert!(super::prompt(&recent, &[], "what's playing?", None, None).contains("- (new topic)\n- Open Spotify\n"));
+    }
+
     #[test]
     fn collapses_repeated_phrases() {
         assert_eq!(collapse_repeats("Open Chrome. Open Chrome. Open Chrome. Open Chrome."), "Open Chrome.");
@@ -734,7 +887,8 @@ mod tests {
                 .replace("PLAN", "Pro")
                 .replace("PLACE", "bottom right")
                 .replace("GAME", "Minecraft")
-                .replace("PROGRAM", "Excel");
+                .replace("PROGRAM", "Excel")
+                .replace("LANGUAGE", "Spanish");
             assert!(crate::about::handled_here(&filled, &models), "{filled} isn't handled on this computer");
         }
         // Described voices too.
@@ -803,6 +957,36 @@ mod bar_command_tests {
         }
     }
 
+    /// The owner's log: "Can you move here out of the way of the VS code thing?" went to the AI,
+    /// which clicked the title bars and closed two programs. A move with no clear spot is the bar's.
+    #[test]
+    fn moves_with_no_clear_spot_go_out_of_the_way() {
+        for t in [
+            "Can you move here out of the way of the VS code thing?",
+            "pano move to the place",
+            "Pano, move over here",
+            "Pano, move somewhere else",
+            "Pano, get out of the way of my email",
+            "Pano, scoot over a bit out of the way",
+        ] {
+            assert_eq!(bar_command(t, true), Some(BarCommand::OutOfTheWay), "{t}");
+        }
+        assert_eq!(bar_command("pano move to the place", false), Some(BarCommand::OutOfTheWay));
+        for t in ["Move the window out of the way", "Move this file somewhere else", "Move it over here", "Move the chair out of the way of the door"] {
+            assert_eq!(bar_command(t, true), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn questions_about_what_pano_did() {
+        for t in ["Why did you close my Chrome?", "What did you just do?", "Did you close VS Code?", "Where did my Chrome go?", "Why is my browser gone?", "You closed my window!", "Why’d you minimize that?", "What just happened?"] {
+            assert!(super::asks_what_pano_did(t), "{t}");
+        }
+        for t in ["Close Chrome", "What did the email say?", "Open Chrome", "Why did the build fail?", "Undo that"] {
+            assert!(!super::asks_what_pano_did(t), "{t}");
+        }
+    }
+
     #[test]
     fn leaves_other_things_alone() {
         // Not naming Pano or its message, and Pano hasn't just spoken: these are for the screen.
@@ -841,7 +1025,31 @@ mod voice_toggle_tests {
 
 #[cfg(test)]
 mod turn_off_tests {
-    use super::is_turn_off;
+    use super::{is_turn_off, is_turn_off_in_setup};
+
+    /// The owner's log: "Can you close yourself?" went to the router and was taken as "you're in
+    /// the way". Closing, quitting or shutting Pano down turns it off, here, before the router.
+    #[test]
+    fn closing_pano_turns_it_off() {
+        for t in ["Can you close yourself?", "Close yourself.", "Pano, quit.", "Panoram, exit", "Turn yourself off", "Shut down.", "Pano close", "Quit yourself"] {
+            assert!(is_turn_off(t), "{t}");
+        }
+        for t in ["Quit", "Close", "Exit", "Close this tab", "Quit Chrome", "Close the window"] {
+            assert!(!is_turn_off(t), "{t}");
+        }
+        assert_eq!(super::bar_command("Can you close yourself?", true), None);
+    }
+
+    #[test]
+    fn close_alone_turns_off_during_setup() {
+        for s in ["Close.", "close", "Quit", "Exit.", "Turn off"] {
+            assert!(is_turn_off_in_setup(s), "{s}");
+        }
+        for s in ["Claude", "Close the tab", "Use Claude", "Sign in"] {
+            assert!(!is_turn_off_in_setup(s), "{s}");
+        }
+        assert!(!is_turn_off("Close."), "alone, outside setup, it may be about the app in front");
+    }
 
     #[test]
     fn turn_off_by_voice() {
@@ -851,6 +1059,21 @@ mod turn_off_tests {
         for t in ["Turn off dark mode", "Disable the VPN", "Shut down the computer", "Turn off the lights in the game", "Stop"] {
             assert!(!is_turn_off(t), "{t}");
         }
+    }
+}
+
+#[cfg(test)]
+mod local_router_tests {
+    /// The router's check sentences on the model on this computer (the free model), with its
+    /// server running at the configured address.
+    /// `cargo test --profile quick router_on_free_model -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn router_on_free_model() {
+        // Measuring only: the owner agreed on this computer (config.json); the check never acts.
+        crate::agreement::set_accepted(true);
+        let rounds = std::env::var("PANORAM_ROUTER_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
+        println!("{}", super::check(rounds, "local").unwrap());
     }
 }
 

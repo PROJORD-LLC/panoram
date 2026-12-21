@@ -288,6 +288,56 @@ pub(crate) struct Inputs {
     /// can start and end between two frames.
     tapped: Vec<u16>,
     tapped_buttons: u8,
+    /// Who made the events since the last frame (crate::actor), first one first.
+    actors: Vec<String>,
+    /// Who pressed each key or button still held (buttons as BUTTON_KEY + their number).
+    held_by: std::collections::HashMap<u16, String>,
+}
+
+/// Mouse buttons in `Inputs::held_by`: past every key code.
+const BUTTON_KEY: u16 = 0xF000;
+
+impl Inputs {
+    /// Notes who made an event.
+    fn by(&mut self, actor: &str) {
+        if !self.actors.iter().any(|a| a == actor) {
+            self.actors.push(actor.to_string());
+        }
+    }
+
+    /// Mouse buttons that went down since the last frame, by name.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn clicked(&self) -> Vec<&'static str> {
+        (0..5).filter(|i| self.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i]).collect()
+    }
+
+    /// Key presses since the last frame (repeats included).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn key_presses(&self) -> usize {
+        self.tapped.len()
+    }
+
+    /// The scroll wheel since the last frame (120 per notch).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn wheel(&self) -> i64 {
+        self.wheel
+    }
+
+    /// Who acted in this frame: whoever made its events, else whoever holds what's held, else
+    /// whoever Pano is acting for (choosing to wait is a step too), else the person.
+    pub(crate) fn step_actors(&self, acting: Option<String>) -> Vec<String> {
+        let mut who = self.actors.clone();
+        if who.is_empty() {
+            let mut held: Vec<&String> = self.held_by.values().collect();
+            held.sort();
+            held.dedup();
+            who = held.into_iter().cloned().collect();
+        }
+        if who.is_empty() {
+            who.push(acting.unwrap_or_else(|| crate::actor::PERSON.to_string()));
+        }
+        who
+    }
 }
 
 /// A key's name in the data.
@@ -383,6 +433,7 @@ mod imp {
     use openh264::formats::{RgbSliceU8, YUVBuffer};
     use openh264::OpenH264API;
     use std::io::Write;
+    use crate::lock::FileOut;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -566,10 +617,14 @@ mod imp {
         if got == u32::MAX || got == 0 {
             return;
         }
+        // Input a program sent has no device. Panoram's own carries its stamp (crate::actor).
+        let injected = raw.header.hDevice.is_null();
         let Ok(mut guard) = INPUTS.lock() else { return };
         let Some(inp) = guard.as_mut() else { return };
         if raw.header.dwType == RIM_TYPEMOUSE {
             let m = raw.data.mouse;
+            let who = crate::actor::classify(m.ulExtraInformation, injected);
+            inp.by(&who);
             // Relative movement (the usual case; absolute comes from tablets and remote desktops).
             if m.usFlags & 1 == 0 {
                 inp.dx += m.lLastX as i64;
@@ -583,9 +638,11 @@ mod imp {
                     inp.buttons |= 1 << i;
                     inp.tapped_buttons |= 1 << i;
                     inp.pressed = true;
+                    inp.held_by.insert(BUTTON_KEY + i as u16, who.clone());
                 }
                 if flags & up != 0 {
                     inp.buttons &= !(1 << i);
+                    inp.held_by.remove(&(BUTTON_KEY + i as u16));
                 }
             }
             if flags & 0x400 != 0 {
@@ -597,11 +654,15 @@ mod imp {
             if vk == 0 || vk == 0xff {
                 return;
             }
+            let who = crate::actor::classify(k.ExtraInformation, injected);
+            inp.by(&who);
             let up = k.Flags & 1 != 0;
             if up {
                 inp.keys.retain(|x| *x != vk);
+                inp.held_by.remove(&vk);
             } else if !inp.keys.contains(&vk) {
                 inp.keys.push(vk);
+                inp.held_by.insert(vk, who);
                 // Every press, repeats included: "hello" typed within one frame keeps both l's.
                 inp.tapped.push(vk);
                 inp.pressed = true;
@@ -620,6 +681,7 @@ mod imp {
         inp.pressed = false;
         inp.tapped.clear();
         inp.tapped_buttons = 0;
+        inp.actors.clear();
         out
     }
 
@@ -671,8 +733,9 @@ mod imp {
         no_stream: Option<(u32, u32, u32, u32)>,
         /// Pictures a second the stream delivers.
         fps: u32,
-        /// The last picture at full size, kept when asked for (grab_detail).
-        full: Option<image::RgbaImage>,
+        /// The last picture at full size, kept when asked for (grab_detail). Shared, so the
+        /// Training Program can keep it for a keyframe without copying it.
+        full: Option<std::sync::Arc<image::RgbaImage>>,
         keep_full: bool,
         /// The last grab got a picture the screen hadn't shown before (or copied one).
         fresh: bool,
@@ -735,7 +798,12 @@ mod imp {
 
         /// The last picture at full size, when kept (after grab_detail).
         pub fn full(&self) -> Option<&image::RgbaImage> {
-            self.full.as_ref()
+            self.full.as_deref()
+        }
+
+        /// The same picture, shared (no copy).
+        pub fn full_shared(&self) -> Option<std::sync::Arc<image::RgbaImage>> {
+            self.full.clone()
         }
 
         /// The picture inside `rect` (screen pixels) at `w`x`h`, and the size captured.
@@ -792,7 +860,7 @@ mod imp {
                     if let Some(img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
                         s.last = Some((super::shrink(&img, w, h), (w, h)));
                         if self.keep_full {
-                            self.full = Some(img);
+                            self.full = Some(std::sync::Arc::new(img));
                         }
                     }
                 }
@@ -811,7 +879,7 @@ mod imp {
             self.fresh = true;
             let out = super::shrink(&img, w, h);
             if self.keep_full {
-                self.full = Some(img);
+                self.full = Some(std::sync::Arc::new(img));
             }
             Some((out, (cw, ch)))
         }
@@ -829,15 +897,18 @@ mod imp {
         ) -> Option<(Vec<u8>, (Vec<u8>, [f64; 2]), (u32, u32))> {
             self.keep_full = true;
             let (rgb, captured) = self.grab(rect, w, h)?;
-            let detail = super::square(self.full.as_ref()?, center, share, size);
+            let detail = super::square(self.full.as_deref()?, center, share, size);
             Some((rgb, detail, captured))
         }
     }
     /// One recording being written: `video.h264` and `frames.jsonl`, one line per video frame.
     pub struct Clip {
         encoder: Encoder,
-        video: std::io::BufWriter<std::fs::File>,
-        lines: std::io::BufWriter<std::fs::File>,
+        video: FileOut,
+        lines: FileOut,
+        /// How its files are written: in the open, or locked with a key held only in memory
+        /// (the Training Program's clips, until they're sealed for Projord).
+        to: crate::lock::To,
         yuv: YUVBuffer,
         size: (u32, u32),
         /// The detail squares' video (`detail.h264`), one square per frame, when recorded.
@@ -850,14 +921,20 @@ mod imp {
         /// Time actually recorded, in ms: the time between kept frames, not counting gaps.
         pub active_ms: u64,
         last_t: Option<u64>,
+        /// The last frame line's "t".
+        pub last_line_t: u64,
         /// Marks written on the next frame's line as `"<mark>": true`, then cleared (the Training
         /// Program's "autoplay" and "after_takeover").
         pub marks: Vec<&'static str>,
+        /// Frames per actor (crate::actor), and frames training leaves out by default.
+        actor_frames: std::collections::BTreeMap<String, u64>,
+        restricted_frames: u64,
+        correction_frames: u64,
     }
 
     struct Detail {
         encoder: Encoder,
-        video: std::io::BufWriter<std::fs::File>,
+        video: FileOut,
         yuv: YUVBuffer,
         size: u32,
     }
@@ -866,6 +943,11 @@ mod imp {
         /// Seconds actually recorded (frames can come slower than FPS when the computer is busy).
         pub fn seconds(&self) -> f64 {
             self.active_ms as f64 / 1000.0
+        }
+
+        /// Milliseconds since the clip started: the clock of frames.jsonl's "t".
+        pub fn now_ms(&self) -> u64 {
+            self.t0.elapsed().as_millis() as u64
         }
 
         /// Frames a second actually kept.
@@ -885,6 +967,12 @@ mod imp {
 
         /// A clip recorded at `fps` frames a second.
         pub fn create_at(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64) -> Result<Clip> {
+            Clip::create_to(folder, w, h, bitrate, fps, crate::lock::To::Plain)
+        }
+
+        /// A clip whose files are written as `to` says (locked with a key in memory, for the
+        /// Training Program).
+        pub fn create_to(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64, to: crate::lock::To) -> Result<Clip> {
             std::fs::create_dir_all(folder)?;
             let config = EncoderConfig::new()
                 .bitrate(BitRate::from_bps(bitrate))
@@ -895,8 +983,9 @@ mod imp {
             let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
             Ok(Clip {
                 encoder,
-                video: std::io::BufWriter::new(std::fs::File::create(folder.join("video.h264"))?),
-                lines: std::io::BufWriter::new(std::fs::File::create(folder.join("frames.jsonl"))?),
+                video: FileOut::create(&folder.join("video.h264"), &to)?,
+                lines: FileOut::create(&folder.join("frames.jsonl"), &to)?,
+                to,
                 yuv: YUVBuffer::new(w as usize, h as usize),
                 size: (w, h),
                 detail: None,
@@ -907,7 +996,11 @@ mod imp {
                 bytes: 0,
                 active_ms: 0,
                 last_t: None,
+                last_line_t: 0,
                 marks: Vec::new(),
+                actor_frames: Default::default(),
+                restricted_frames: 0,
+                correction_frames: 0,
             })
         }
 
@@ -921,7 +1014,7 @@ mod imp {
             let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
             self.detail = Some(Detail {
                 encoder,
-                video: std::io::BufWriter::new(std::fs::File::create(folder.join("detail.h264"))?),
+                video: FileOut::create(&folder.join("detail.h264"), &self.to)?,
                 yuv: YUVBuffer::new(size as usize, size as usize),
                 size,
             });
@@ -977,9 +1070,10 @@ mod imp {
                 .map(|k| key_name(*k))
                 .chain((0..5).filter(|i| inputs.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i].to_string()))
                 .collect();
+            self.last_line_t = self.t0.elapsed().as_millis() as u64;
             let line = serde_json::json!({
                 "i": self.frames,
-                "t": self.t0.elapsed().as_millis() as u64,
+                "t": self.last_line_t,
                 "keys": keys,
                 "buttons": buttons,
                 "pressed": pressed,
@@ -995,6 +1089,7 @@ mod imp {
             for m in self.marks.drain(..) {
                 line[m] = serde_json::json!(true);
             }
+            self.mark_actor(&mut line, inputs);
             let line = line.to_string();
             writeln!(self.lines, "{line}")?;
             self.bytes += 80;
@@ -1009,11 +1104,59 @@ mod imp {
             Ok(())
         }
 
-        pub fn finish(mut self) -> Result<()> {
-            self.video.flush()?;
-            self.lines.flush()?;
-            if let Some(d) = self.detail.as_mut() {
-                d.video.flush()?;
+        /// Writes who acted in this frame ("actor", or "actor": "mixed" with "actors"), the request
+        /// being worked on ("task"), and whether the person is correcting Pano ("correction": the
+        /// request they're correcting).
+        fn mark_actor(&mut self, line: &mut serde_json::Value, inputs: &Inputs) {
+            let who = inputs.step_actors(crate::actor::current());
+            if let [one] = who.as_slice() {
+                line["actor"] = serde_json::json!(one);
+            } else {
+                line["actor"] = serde_json::json!("mixed");
+                line["actors"] = serde_json::json!(who);
+            }
+            if let Some(t) = crate::actor::running_task() {
+                line["task"] = serde_json::json!(t);
+            }
+            if who.len() == 1 && who[0] == crate::actor::PERSON && touched(inputs) {
+                // Ctrl+Z (0x5A with Ctrl held).
+                let ctrl = inputs.keys.iter().any(|k| matches!(k, 0x11 | 0xa2 | 0xa3));
+                crate::actor::person_acted(ctrl && inputs.tapped.contains(&0x5a));
+                if let Some(t) = crate::actor::correcting() {
+                    line["correction"] = serde_json::json!(t);
+                    self.correction_frames += 1;
+                }
+            }
+            for a in &who {
+                *self.actor_frames.entry(a.clone()).or_insert(0) += 1;
+            }
+            if who.iter().any(|a| crate::actor::restricted(a)) {
+                self.restricted_frames += 1;
+            }
+        }
+
+        /// The clip's actor fields for meta.json: who acted in how many frames, how many frames
+        /// training leaves out by default, and the requests made while it was recorded (unix ms).
+        pub fn actor_meta(&self, from_ms: i64, to_ms: i64) -> serde_json::Value {
+            serde_json::json!({
+                "actor_version": crate::actor::VERSION,
+                "actor_frames": self.actor_frames,
+                "restricted_frames": self.restricted_frames,
+                "correction_frames": self.correction_frames,
+                "tasks": crate::actor::tasks_between(from_ms, to_ms),
+            })
+        }
+
+        /// The key its files are locked with, if they are.
+        pub fn local_key(&self) -> Option<[u8; 32]> {
+            self.to.local_key().copied()
+        }
+
+        pub fn finish(self) -> Result<()> {
+            self.video.finish()?;
+            self.lines.finish()?;
+            if let Some(d) = self.detail {
+                d.video.finish()?;
             }
             Ok(())
         }
@@ -1129,8 +1272,9 @@ mod imp {
         GAME_IN_FRONT.store(false, Ordering::Relaxed);
         let frames = clip.frames;
         let (seconds, real_fps) = (clip.seconds(), clip.real_fps());
+        let actors = clip.actor_meta(started.timestamp_millis(), chrono::Local::now().timestamp_millis());
         clip.finish()?;
-        let meta = serde_json::json!({
+        let mut meta = serde_json::json!({
             "game": game_name,
             "window_title": window_title,
             "program": exe.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()),
@@ -1146,6 +1290,9 @@ mod imp {
             "inputs": INPUTS_NOTE,
             "panoram_version": env!("CARGO_PKG_VERSION"),
         });
+        if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
+            m.extend(a.clone());
+        }
         std::fs::write(folder.join("meta.json"), serde_json::to_string_pretty(&meta)?)?;
         Ok(())
     }

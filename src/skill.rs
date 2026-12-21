@@ -12,6 +12,12 @@
 //! or on the processor when there's no graphics card it can use (about 35 ms). A developer build
 //! with the `reference-runtime` feature also carries ONNX Runtime, to check the engine against it
 //! (`Panoram --skill-compare <model>`).
+//!
+//! A skill drives the game's keys and mouse, so Panoram runs only one signed by Projord's offline
+//! skill key: the tester service sends the signature beside the model (x-panoram-skill-signature,
+//! made by training/sign_skill.mjs on the owner's computer), it's kept next to the model
+//! (model.sig), and it's checked every time a skill is used. The trainer's upload credentials
+//! can't make one.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -95,6 +101,31 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
     Ok(split(bytes)?.0)
 }
 
+/// Projord's public keys for skills (Ed25519), by key id. The private halves never leave the
+/// owner's computer (docs/keys.md). Empty until the owner adds the launch key: until then no
+/// skill runs.
+const SKILL_KEYS: &[(&str, &str)] = &[];
+
+/// What a skill's signature signs: the program and the model file's fingerprint.
+/// training/sign_skill.mjs is the same.
+fn signed_text(slug: &str, model: &[u8]) -> String {
+    use sha2::Digest as _;
+    let hash: String = sha2::Sha256::digest(model).iter().map(|b| format!("{b:02x}")).collect();
+    format!("panoram-skill-v1|{slug}|{hash}")
+}
+
+/// Whether `signature` ("<key id>:<base64>") is one of `keys`' signature of this program's model.
+fn signed_with(keys: &[(&str, &str)], slug: &str, model: &[u8], signature: &str) -> bool {
+    let Some((kid, sig)) = signature.trim().split_once(':') else { return false };
+    keys.iter().any(|(id, public)| *id == kid && crate::sign::verify(&signed_text(slug, model), sig, public))
+}
+
+/// Whether the skill file at `path` carries Projord's signature (model.sig beside it).
+fn signed(slug: &str, path: &std::path::Path) -> bool {
+    let (Ok(model), Ok(sig)) = (std::fs::read(path), std::fs::read_to_string(path.with_file_name("model.sig"))) else { return false };
+    signed_with(SKILL_KEYS, slug, &model, &sig)
+}
+
 /// Last check per program: when, and the file it found (None: there's no skill).
 static CHECKED: Mutex<Vec<(String, Instant, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
@@ -113,7 +144,7 @@ pub fn fetch(slug: &str) -> Option<PathBuf> {
         let path = folder(slug)?.join("model.bin");
         path.exists().then_some(path)
     });
-    let found = found.filter(|p| std::fs::read(p).ok().is_some_and(|b| manifest(&b).is_ok()));
+    let found = found.filter(|p| std::fs::read(p).ok().is_some_and(|b| manifest(&b).is_ok()) && signed(slug, p));
     if let Ok(mut c) = CHECKED.lock() {
         c.retain(|(s, ..)| s != slug);
         c.push((slug.to_string(), Instant::now(), found.clone()));
@@ -131,7 +162,9 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
         .into();
-    let mut req = agent.get(format!("{}/v1/skills/{slug}", crate::tester::SERVICE));
+    let url = format!("{}/v1/skills/{slug}", crate::tester::SERVICE);
+    crate::gate::check(&url)?;
+    let mut req = agent.get(url);
     if let Some(t) = &tag {
         req = req.header("if-none-match", t.trim());
     }
@@ -141,11 +174,16 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
         404 => Ok(None),
         200 => {
             let etag = res.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let sig = res.headers().get("x-panoram-skill-signature").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             let body = res.body_mut().with_config().limit(512 * 1024 * 1024).read_to_vec()?;
             manifest(&body)?;
+            if !signed_with(SKILL_KEYS, slug, &body, &sig) {
+                bail!("the new model isn't signed by Projord; keeping the one here, if any");
+            }
             std::fs::create_dir_all(&dir)?;
             let part = dir.join("model.part");
             std::fs::write(&part, &body)?;
+            std::fs::write(dir.join("model.sig"), &sig)?;
             std::fs::rename(&part, &path)?;
             if let Some(e) = etag {
                 std::fs::write(&tag_path, e)?;
@@ -609,7 +647,14 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
     if let Ok(mut p) = PLAYING.lock() {
         *p = Some(goal.to_string());
     }
+    // What it presses is its own (actor.rs): the skill's folder is named after the program.
+    let program = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let acting = crate::actor::acting(crate::actor::for_skill(&program));
+    if let Some(t) = crate::actor::running_task() {
+        crate::actor::note_task_actor(t, &crate::actor::for_skill(&program));
+    }
     let out = imp::play(path, cancel, ui);
+    drop(acting);
     if let Ok(mut p) = PLAYING.lock() {
         *p = None;
     }
@@ -625,7 +670,7 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
 mod imp {
     use super::*;
     use crate::recorder::{app_name, client_rect, cursor_in, exe_path, title, Grabber};
-    use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+    use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -699,10 +744,15 @@ mod imp {
     }
 
     pub fn play(path: &std::path::Path, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
+        // Checked again right before it drives the keys: a model only plays with Projord's signature.
+        let program = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or_default();
+        if !super::signed(program, path) {
+            bail!("this learned model isn't signed by Projord");
+        }
         let mut net = Net::load(path)?;
         let m = net.manifest.clone();
         let target = unsafe { GetForegroundWindow() };
-        let mut enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
+        let mut enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
         let mut held = Held { keys: HashSet::new(), buttons: HashSet::new() };
         // Pictures as fast as the screen gives them, so each step sees the newest.
         let mut grabber = Grabber::at(240);
@@ -779,6 +829,25 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_skills_signed_by_projord_run() {
+        use ring::signature::Ed25519KeyPair;
+        let rng = ring::rand::SystemRandom::new();
+        let pair = Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap();
+        let public = crate::sign::public_b64(&pair);
+        let keys = [("s1", public.as_str())];
+        let model = b"PANORAM-ONNX1\nmodel bytes";
+        let sig = format!("s1:{}", crate::sign::sign(&pair, &signed_text("terraria", model)));
+        assert!(signed_with(&keys, "terraria", model, &sig));
+        assert!(!signed_with(&keys, "terraria", b"PANORAM-ONNX1\nchanged", &sig), "another model");
+        assert!(!signed_with(&keys, "minecraft", model, &sig), "another program");
+        assert!(!signed_with(&keys, "terraria", model, &sig.replacen("s1", "s2", 1)), "another key id");
+        assert!(!signed_with(&keys, "terraria", model, ""), "unsigned");
+        assert!(!signed_with(&[], "terraria", model, &sig), "no keys: nothing runs");
+        // training/sign_skill.mjs signs the same text.
+        assert_eq!(signed_text("t", b"abc"), "panoram-skill-v1|t|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     #[test]
     fn slugs_match_the_trainer() {

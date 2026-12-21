@@ -35,19 +35,12 @@ const UPDATES: &str = rest!("panoram_updates");
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the user accepted the Terms and Privacy Policy, which disclose the update count.
-static ACCEPTED: AtomicBool = AtomicBool::new(false);
-
-pub fn set_accepted(on: bool) {
-    ACCEPTED.store(on, Ordering::Relaxed);
-}
-
 /// Counts one finished self-update, so new downloads can be told apart from updates in GitHub's
-/// download counts. Sent whether or not usage sharing is on, once the user has accepted the
-/// Privacy Policy that describes it: it carries only the two version numbers and the OS, nothing
-/// that identifies the person or install. Best effort.
+/// download counts. Sent whether or not usage sharing is on, once Projord has confirmed the
+/// agreement to the Privacy Policy that describes it (gate.rs): it carries only the two version
+/// numbers and the OS, nothing that identifies the person or install. Best effort.
 pub fn count_update(from: &str, to: &str) {
-    if !ACCEPTED.load(Ordering::Relaxed) {
+    if crate::gate::check(UPDATES).is_err() {
         return;
     }
     let row = json!({ "from_version": from, "to_version": to, "os": std::env::consts::OS });
@@ -62,8 +55,8 @@ const STARTS: &str = rest!("panoram_starts");
 /// Counts real copies of Panoram, which GitHub's download counts can't (they include updates,
 /// bots and our own downloads): one `install` row the first time a copy runs, then one `day` row
 /// for each day (UTC) it's open. Each row carries only its kind, the app version and the OS: no
-/// ID, so rows can't be linked to each other or to a person. Sent only once the user has accepted
-/// the Privacy Policy that describes it, never from a developer's copy or a debug build. What was
+/// ID, so rows can't be linked to each other or to a person. Sent only once Projord has confirmed
+/// the agreement to the Privacy Policy that describes it (gate.rs), never from a developer's copy or a debug build. What was
 /// already counted is remembered in `counted.json` next to config.json. Best effort.
 pub fn start_counting(dev_copy: bool) {
     if dev_copy || cfg!(debug_assertions) {
@@ -77,7 +70,7 @@ pub fn start_counting(dev_copy: bool) {
             .into();
         let path = crate::config::app_dir().join("counted.json");
         loop {
-            if ACCEPTED.load(Ordering::Relaxed) {
+            if crate::gate::check(STARTS).is_ok() {
                 count_once(&agent, &path);
             }
             // Panoram can stay open for days: look again now and then.
@@ -94,6 +87,9 @@ fn count_once(agent: &ureq::Agent, path: &std::path::Path) {
         .unwrap_or_else(|| json!({}));
     let today = chrono::Utc::now().date_naive().to_string();
     let send = |kind: &str| {
+        if crate::gate::check(STARTS).is_err() {
+            return false;
+        }
         let row = json!({ "kind": kind, "app_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS });
         agent
             .post(STARTS)
@@ -144,6 +140,7 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
+    crate::gate::check(LOGS)?;
     let post = |row: &Value| -> anyhow::Result<u16> {
         let res = agent
             .post(LOGS)
@@ -177,6 +174,8 @@ pub fn forget(install_id: &str) -> anyhow::Result<u64> {
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
+    crate::gate::check(FORGET)?;
+    crate::gate::check(OLD_FORGET)?;
     let call = |url: &str, key: &str| -> anyhow::Result<u64> {
         let mut res = agent
             .post(url)
@@ -403,7 +402,8 @@ fn uploader(rx: Receiver<Value>) {
                 Err(_) => break,
             }
         }
-        if !enabled() {
+        // Until Projord confirms the agreement, rows are dropped, never held to send later.
+        if !enabled() || crate::gate::check(ENDPOINT).is_err() {
             continue;
         }
         let _ = agent
@@ -423,7 +423,12 @@ mod tests {
     }
 }
 
-const LESSONS: &str = rest!("panoram_lessons");
+/// Lessons go through the agreement service, which checks they come from this copy (confirmed by
+/// Projord, signed with the key it pinned for this copy) before passing them on to
+/// `public.panoram_lessons` (cloud/agreement /v1/lesson).
+fn lessons_url() -> String {
+    format!("{}/v1/lesson", crate::agreement::SERVICE)
+}
 
 /// A developer's own copy: sends its lessons even with usage sharing off (like its logs).
 static DEV: AtomicBool = AtomicBool::new(false);
@@ -432,24 +437,45 @@ pub fn set_dev(on: bool) {
     DEV.store(on, Ordering::Relaxed);
 }
 
-/// Sends a lesson Panoram just learned to `public.panoram_lessons` (insert-only for this key,
-/// and capped per install per day by the database), so it can become a shared note for
-/// everyone (notes.rs, cloud/library/notes.mjs). Only with usage sharing on, or from a
-/// developer's copy. Best effort, off the hot path.
+/// What this copy signs when it sends a lesson: the variable-length fields by fingerprint, so no
+/// field can run into the next. cloud/agreement lessonText is the same.
+fn lesson_text(install_id: &str, app: &str, lesson: &str, source: &str, app_version: &str, os: &str, sent_at_ms: u64) -> String {
+    use sha2::Digest as _;
+    let h = |s: &str| sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("panoram-lesson-v1|{install_id}|{}|{}|{source}|{}|{}|{sent_at_ms}", h(app), h(lesson), h(app_version), h(os))
+}
+
+/// Sends a lesson Panoram just learned, signed with this copy's sealing key (sign.rs), so it can
+/// become a shared note for everyone once other copies back it (notes.rs, cloud/notes/notes.mjs).
+/// Only with usage sharing on, or from a developer's copy, and only once Projord confirmed this
+/// copy's agreement. The service caps each copy's lessons a day. Best effort, off the hot path.
 pub fn lesson(app: &str, text: &str, source: &str) {
-    if !(enabled() || DEV.load(Ordering::Relaxed)) {
+    let url = lessons_url();
+    if !(enabled() || DEV.load(Ordering::Relaxed)) || crate::gate::check(&url).is_err() {
         return;
     }
     let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
         return;
     };
+    let Some(key) = crate::sign::existing_key() else {
+        return;
+    };
+    let install_id = clip(&s.install_id, 64);
+    let app = clip(app.trim(), 64);
+    let lesson = clip(&redact(text, &s.api_key), crate::lessons::MAX_LEN);
+    let app_version = env!("CARGO_PKG_VERSION");
+    let os = std::env::consts::OS;
+    let sent_at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let seal = crate::sign::sign(&key, &lesson_text(&install_id, &app, &lesson, source, app_version, os, sent_at_ms));
     let row = json!({
-        "install_id": clip(&s.install_id, 64),
-        "app": clip(app.trim(), 64),
-        "lesson": clip(&redact(text, &s.api_key), crate::lessons::MAX_LEN),
+        "install_id": install_id,
+        "app": app,
+        "lesson": lesson,
         "source": source,
-        "app_version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
+        "app_version": app_version,
+        "os": os,
+        "sent_at_ms": sent_at_ms,
+        "seal": seal,
     });
     std::thread::spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -457,12 +483,20 @@ pub fn lesson(app: &str, text: &str, source: &str) {
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
-        let _ = agent
-            .post(LESSONS)
-            .header("apikey", PUBLISHABLE_KEY)
-            .header("Prefer", "return=minimal")
-            .send_json(row);
+        let _ = agent.post(&url).header("User-Agent", "Panoram").send_json(row);
     });
+}
+
+#[cfg(test)]
+mod lesson_tests {
+    /// The same text cloud/agreement/test.mjs signs (lessonText), so the service accepts it.
+    #[test]
+    fn lesson_text_matches_the_service() {
+        assert_eq!(
+            super::lesson_text("i", "Excel", "Press F2.", "retry", "1.0.0", "windows", 5),
+            "panoram-lesson-v1|i|48d53635551c8fd4564251d49f4e6eba58c2774469144e4346310955fbadbf4c|e50351e35ccca5fe331b07efbc91a2184b29f976f391a3e395ee2971a03fb171|retry|92521fc3cbd964bdc9f584a991b89fddaa5754ed1cc96d6d42445338669c1305|340d600392818df2413382dc7d8325c360d83ea49a262d31760348484bbc10b5|5"
+        );
+    }
 }
 
 const NOTE_RESULTS: &str = rest!("rpc/panoram_note_results");
@@ -472,7 +506,7 @@ const NOTE_RESULTS: &str = rest!("rpc/panoram_note_results");
 /// with a Projord account, the account's token goes along so the result counts more; the
 /// database keeps only that it was signed in, not who. Best effort, off the hot path.
 pub fn note_results(results: Vec<(i64, f32, f32)>) {
-    if results.is_empty() || !(enabled() || DEV.load(Ordering::Relaxed)) {
+    if results.is_empty() || !(enabled() || DEV.load(Ordering::Relaxed)) || crate::gate::check(NOTE_RESULTS).is_err() {
         return;
     }
     let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {

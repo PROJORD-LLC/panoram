@@ -15,12 +15,12 @@ use std::sync::Mutex;
 const CAPABILITIES: &[(&[&str], &str)] = &[
     (
         &["computer", "focus_window", "wait_for_screen_change"],
-        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete or give access, Panoram itself stops and asks out loud, and goes ahead only when the user says yes. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too.",
+        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete, give access, close a window or quit an app, or close a tab it isn't sure the user asked to close (one with unsaved work, or one the user didn't name), Panoram itself stops and asks out loud, and goes ahead only when the user says yes; it asks before minimizing or maximizing a window too, unless the user asked for that. It switches only to windows it was shown, of the app it was asked about. Its reply says what it really did: a claim no step backs up is replaced by the steps it took. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too. In a terminal, the Run box or a launcher, it asks before Enter runs anything that isn't clearly harmless, such as a command that deletes, installs, downloads or runs a program.",
     ),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
         &["remember"],
-        "Learn from corrections: when the user corrects how something was done in an app, or a step fails and another way works, save a short lesson about that app on this computer and follow it next time.",
+        "Learn from corrections and quicker ways: when the user corrects how something was done in an app, a step fails and another way works, or a quicker way does the same job, save a short lesson about that app on this computer and follow it next time.",
     ),
     (
         &["repeat"],
@@ -43,8 +43,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Move data between files and spreadsheets: find and read data files (CSV, Excel and others), fill an Excel sheet or file from another file after showing a preview, undo the last fill, and save a fill as a job to run again on a newer file.",
     ),
     (
-        &["claude_code", "claude_code_answer", "claude_code_stop"],
-        "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder, Pano says when it's done, and asks the user before anything destructive.",
+        &["claude_code", "claude_code_stop"],
+        "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder and Pano says when it's done. Before anything destructive or risky (deleting, running a program or a script it just wrote, sending data out, opening a page outside the project's own sites, changing files that run on their own), Pano asks out loud and Claude Code goes ahead only on the user's own spoken yes. A project's own Claude Code settings can't turn that check off.",
     ),
     (
         &["connector_tools", "connector_call", "connector_connect", "connector_disconnect"],
@@ -61,10 +61,12 @@ const VOICE: &[(&str, &str)] = &[
     ("Pressing Esc, or asking Pano to stop listening or turn off, turns Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on.", "stop listening"),
     ("Asked to go to sleep, Pano closes its bar and listens only for its name, on this computer. Saying its name wakes it, and a request said with its name wakes it and does the task in one go. It never falls asleep on its own.", "go to sleep"),
     ("Spoken replies start on, and Pano turns them off or back on when asked.", "stop talking"),
-    ("Pano has four voices, two American and two British. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
+    ("In English, Pano has four voices, two American and two British, and in each of its other languages one or two. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
+    ("Pano speaks English, Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin Chinese: it hears, replies and speaks in the one picked, and switches when asked. At setup it offers the computer's language when it's one of these. The first switch away from English downloads a speech model for other languages and that language's voice.", "speak spanish"),
     ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
     ("Asked for a song, Pano sings Daisy Bell, and it can talk like an old computer until the conversation ends.", "talk like an old computer"),
-    ("Pano hides its message when asked, and moves it, to a corner or out of the way.", "pano clear"),
+    ("Pano hides its message when asked, and moves it, to a corner or out of the way: away from the window in front and the pointer, or it asks where when it can't tell.", "pano clear"),
+    ("Asked what it just did, or why something closed, Pano says the steps of its last task and which windows closed, and offers to open them again (Chrome, Edge and Brave come back with their tabs).", "what did you just do"),
     ("Pano reads out its settings and changes any of them when asked.", "settings"),
     ("Pano connects another AI service when asked.", "connect another ai service"),
     ("Panoram starts with the computer, asleep, unless asked not to, and Pano changes that whenever asked.", "don't start with my computer"),
@@ -88,7 +90,7 @@ const ORB: &str = "The orb in the bar: blue normally, orange for a warning, red 
 
 fn limits() -> Vec<String> {
     vec![
-        format!("Understand languages other than English: the speech model ({}) is English-only.", speech_model()),
+        "Talk in languages other than its eight, or agree to the terms in any language but English, which is the version that counts.".to_string(),
         "See more than the main screen: screenshots are of the primary display only.".to_string(),
         "Carry out commands without an AI service connected or a signed-in Projord account (only the voice commands above work without one).".to_string(),
         "Remember the chat after Panoram closes: it's kept in memory only while Panoram runs. Lessons about apps are kept.".to_string(),
@@ -100,7 +102,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "3be5f9ad555ab15f";
+const CHECKED_TOOLS: &str = "973c49b8ccbad9d6";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
@@ -115,6 +117,9 @@ pub fn set_speech(place: String) {
 
 /// "Whisper base.en", from where the model is downloaded.
 fn speech_model() -> String {
+    if !crate::lang::is_english() {
+        return "OpenAI's Whisper base (multilingual)".to_string();
+    }
     let name = crate::whisper::REPO.split('/').find(|s| s.starts_with("whisper-")).unwrap_or("whisper");
     format!("OpenAI's Whisper {}", name.trim_start_matches("whisper-"))
 }
@@ -170,6 +175,15 @@ pub fn facts() -> String {
         Some(place) => format!("Speech recognition: {}, on this computer, on {place}.", speech_model()),
         None => format!("Speech recognition: {}, on this computer.", speech_model()),
     });
+    line("Names it mishears: when Pano acts on a name it heard a little differently (\"antheropic\" for Anthropic) and the user doesn't say no, the pair is kept on this computer (heard-fixes.json) so the name is heard right next time. It learns only from the user's own choices, Panoram's rules and Projord's or this computer's own models, never from another company's model.".into());
+    line(format!(
+        "Setup: until an AI is connected, what's said is understood on this computer, so setup works offline and nothing said leaves the computer. {}",
+        if crate::setup_model::exists() {
+            "This copy has Pano's setup model for it: a small part of Projord AI that ships with Panoram, knows only setup, and is trained only on examples Projord writes, never on what people say."
+        } else {
+            "This copy uses set phrases and a small sorter for it."
+        }
+    ));
     if cfg.connected() {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
@@ -178,21 +192,32 @@ pub fn facts() -> String {
         } else {
             format!("AI service: {}. ", cfg.provider.label())
         };
-        match &s.fast_model {
-            Some(fast) => ai.push_str(&format!(
+        let task_key = cfg.task_key();
+        match (&s.fast_model, &task_key) {
+            (_, Some(k)) => ai.push_str(&format!(
+                "Models: {} to understand what was said and answer questions, {} for tasks.",
+                model(&s.router_model),
+                model(&k.agent_model)
+            )),
+            (Some(fast), _) => ai.push_str(&format!(
                 "Models: {} for quick commands, {} for longer tasks, {} to understand what was said.",
                 model(fast),
                 model(&s.agent_model),
                 model(&s.router_model)
             )),
-            None => ai.push_str(&format!(
+            (None, _) => ai.push_str(&format!(
                 "Models: {} for commands, {} to understand what was said.",
                 model(&s.agent_model),
                 model(&s.router_model)
             )),
         }
         let behind = !s.projord && crate::account::is_signed_in();
-        if cfg.provider == Provider::Local && !behind {
+        let key = task_key.map(|k| k.provider);
+        if cfg.free_model_chosen() {
+            ai.push(' ');
+            ai.push_str(&free_split_fact(key, behind));
+        }
+        if cfg.provider == Provider::Local && !behind && key.is_none() {
             ai.push_str(" Everything sent to the AI stays on this computer.");
         }
         if behind {
@@ -238,6 +263,21 @@ pub fn facts() -> String {
     out
 }
 
+/// Which model does what with the free model chosen (free_split.rs): `key` is the service of the
+/// person's own AI key, if they saved one.
+fn free_split_fact(key: Option<Provider>, signed_in: bool) -> String {
+    let free = "The free model on this computer understands what was said, answers questions, and does one-step commands such as opening an app, scrolling, pressing keys or pausing a video; from a connected service it only reads, once a request.";
+    let rest = match (key, signed_in) {
+        (Some(p), _) => format!(
+            "Every task on the computer, one-step commands included, goes to {} with the user's own key, so screenshots for tasks go there; questions stay on the free model.",
+            p.label()
+        ),
+        (None, true) => "Longer tasks on the computer, and changes in a connected service, go to Projord's AI through the user's Projord account, counted against its daily usage; so does a one-step command the free model doesn't finish.".to_string(),
+        (None, false) => "Longer tasks on the computer, and changes in a connected service, need the user's own AI key or a Projord account: Pano says so instead of trying them on the free model.".to_string(),
+    };
+    format!("{free} {rest}")
+}
+
 /// Whether one of the phrases engine.rs checks before the router takes this, with `models` as
 /// the service's models. For tests: the voice commands above and the router's controls
 /// (router.rs `CONTROLS`) must all be handled here.
@@ -253,6 +293,7 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::daisy::asks_song(p)
         || crate::daisy::asks_old_voice(p).is_some()
         || crate::router::bar_command(p, false).is_some()
+        || crate::router::asks_what_pano_did(p)
         || crate::profile::ask(p).is_some()
         || crate::training_voice::ask(p).is_some()
         || crate::projord::ask(p).is_some()
@@ -270,6 +311,7 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::connectors::ask(p).is_some()
         || crate::media::ask(p).is_some()
         || crate::voiceprint::ask(p).is_some()
+        || crate::lang::asks_switch(p).is_some()
 }
 
 // ─────────────────────────────── Instant answers ───────────────────────────────
@@ -416,6 +458,22 @@ fn recording_answer() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which model does what, with the free model chosen, for each way it can be set up.
+    #[test]
+    fn free_model_facts() {
+        let key = free_split_fact(Some(Provider::Anthropic), true);
+        assert!(key.contains("Anthropic (Claude) with the user's own key") && key.contains("questions stay on the free model"), "{key}");
+        let projord = free_split_fact(None, true);
+        assert!(projord.contains("Projord's AI") && projord.contains("daily usage"), "{projord}");
+        let alone = free_split_fact(None, false);
+        assert!(alone.contains("instead of trying them"), "{alone}");
+        for f in [key, projord, alone] {
+            assert!(f.starts_with("The free model on this computer understands"), "{f}");
+        }
+        // Pano's line for it says what's possible, never words to say.
+        assert!(!crate::free_split::NOT_ON_FREE.contains(['"', '\u{201c}']));
+    }
 
     #[test]
     fn answers_clear_questions() {

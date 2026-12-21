@@ -5,8 +5,9 @@
 //! before (Panoram has it exactly, speaker.rs): sound well above what that echo explains is
 //! someone else.
 //!
-//! - At once: Pano fades down within about 100 ms of the first sound that isn't its own.
-//! - A cough or a door (no steady pitch, and short) brings it back up.
+//! - At once: Pano fades down within about 100 ms of the first voiced sound that isn't its own.
+//!   A thud, a tap or a door (no pitch) doesn't fade it at all.
+//! - A short sound that turns out not to be talking brings it back up.
 //! - Real speech (a voice's pitch for a few frames) makes it stop: it finishes the syllable it's
 //!   on, with the consonants that close it, then stops with a short fade, never a click.
 //!
@@ -86,6 +87,11 @@ impl Watch {
         Watch { mode, coupling: 0.0, learned: 0, other: 0, pitched: 0, quiet: 0, ducked: false, stopped: false, onset: None }
     }
 
+    /// Whether Pano is faded down, deciding.
+    pub fn ducked(&self) -> bool {
+        self.ducked
+    }
+
     /// Pano started or stopped a reply: start over (the room's echo is kept).
     pub fn reset(&mut self) {
         self.other = 0;
@@ -116,8 +122,11 @@ impl Watch {
         // interrupts in the first tenth of a second), then any frame close to what's known.
         let learning = self.learned < 5 && echo > 1e-3;
         let someone = voiced && !learning && (echo <= 1e-4 || mic_rms > OVER_ECHO * self.coupling.max(0.01) * echo);
-        if voiced && echo > 1e-3 && !someone && ratio.is_finite() {
-            self.coupling = if self.learned == 0 { ratio } else { self.coupling * 0.9 + ratio.min(self.coupling * 2.0) * 0.1 };
+        // Only from frames close to the echo already known: quieter talking nearby (louder than the
+        // echo, under the "someone" line) taught it a louder echo each time, until talking over
+        // Pano no longer stopped it.
+        if voiced && echo > 1e-3 && !someone && ratio.is_finite() && (self.learned < 5 || ratio <= self.coupling * 1.5) {
+            self.coupling = if self.learned == 0 { ratio } else { self.coupling * 0.9 + ratio.min(self.coupling * 1.5) * 0.1 };
             self.learned += 1;
         }
         if someone {
@@ -148,7 +157,8 @@ impl Watch {
                 }
             }
             Mode::Fade | Mode::Syllable => {
-                if !self.ducked && self.other >= DUCK_FRAMES {
+                // Only a voice fades it down: a thud or a tap (no pitch) leaves it alone.
+                if !self.ducked && self.other >= DUCK_FRAMES && self.pitched >= 1 {
                     self.ducked = true;
                     ctl.fade_to(DUCKED, 60);
                     return Act::Duck;
@@ -218,5 +228,41 @@ mod tests {
             w.frame(echo * 8.0, true, true, &played, None);
         }
         assert!(w.pitched >= STOP_PITCHED);
+    }
+
+    /// Quieter talking nearby (under the "someone" line) for a long while mustn't teach it that
+    /// the echo is louder: then a voice over Pano no longer stopped it at all.
+    #[test]
+    fn talk_nearby_doesnt_raise_the_bar() {
+        let played = tone(0.3);
+        let echo = 0.3 * 0.707 * 0.1;
+        let mut w = Watch::new(Mode::Syllable);
+        for _ in 0..20 {
+            w.frame(echo, true, true, &played, None);
+        }
+        for _ in 0..400 {
+            w.frame(echo * 3.0, true, true, &played, None);
+        }
+        w.reset();
+        for _ in 0..DUCK_FRAMES {
+            w.frame(echo * 6.0, true, true, &played, None);
+        }
+        assert!(w.other >= DUCK_FRAMES, "a voice over Pano wasn't heard as someone");
+    }
+
+    /// A phone set down on the desk: loud, short, no pitch. Pano doesn't even fade.
+    #[test]
+    fn a_thud_doesnt_fade_it() {
+        let played = tone(0.3);
+        let echo = 0.3 * 0.707 * 0.1;
+        let mut w = Watch::new(Mode::Syllable);
+        for _ in 0..20 {
+            w.frame(echo, true, true, &played, None);
+        }
+        for i in 0..6 {
+            w.frame(if i < 3 { echo * 20.0 } else { echo }, true, false, &played, None);
+            assert!(!w.ducked(), "frame {i}");
+            assert!(!(w.other >= DUCK_FRAMES && w.pitched >= 1), "frame {i} would fade it");
+        }
     }
 }

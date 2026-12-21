@@ -260,6 +260,9 @@ pub enum BarCommand {
     Nudge { dx: i8, dy: i8 },
     /// "You're in the way": out of the way, nearby.
     OutOfTheWay,
+    /// Out of the way of the window in front and the pointer (screen pixels, the bar's units):
+    /// to whichever of the six spots covers them least (engine.rs fills these in).
+    Away { avoid: Option<[i32; 4]>, pointer: Option<(i32, i32)> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -353,6 +356,9 @@ impl Captions {
 
     fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
+        // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
+        // legal ones (the terms, the Training Program): those stay as written, in English.
+        let text = if links.is_empty() { crate::lang::tr(&text).into_owned() } else { text };
         let text = crate::profile::fill(&text);
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
@@ -372,7 +378,7 @@ impl Captions {
     /// The latest caption's id and text (the main window shows it on macOS and Linux).
     #[cfg_attr(windows, allow(dead_code))]
     pub fn get(&self) -> (u64, String) {
-        self.latest.lock().map(|l| (l.id, l.text.clone())).unwrap_or_default()
+        self.latest.lock().map(|l| (l.id, crate::overlay::plain(&l.text))).unwrap_or_default()
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]

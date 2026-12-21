@@ -15,6 +15,10 @@ pub enum Provider {
     /// A model running on this computer behind an OpenAI-compatible server (Ollama, LM Studio,
     /// llama.cpp). No key, no charges; nothing leaves the computer.
     Local,
+    /// Projord's own model, hosted by Projord and reached only through Projord's relay
+    /// (projord.rs), in the OpenAI Chat Completions format. Never picked in the settings (not in
+    /// [`Provider::ALL`]); off until `Config::projord_model` is on.
+    Projord,
 }
 
 /// OpenRouter's OpenAI-compatible API.
@@ -31,17 +35,19 @@ impl Provider {
             Provider::Gemini => "Google Gemini",
             Provider::OpenRouter => "OpenRouter",
             Provider::Local => "On this computer (free)",
+            Provider::Projord => "Projord's own model",
         }
     }
 
     /// Speaks the OpenAI Chat Completions format at an address (OpenRouter, local servers).
     pub fn is_compatible(self) -> bool {
-        matches!(self, Provider::OpenRouter | Provider::Local)
+        matches!(self, Provider::OpenRouter | Provider::Local | Provider::Projord)
     }
 
-    /// Whether this service needs an API key. A local server doesn't.
+    /// Whether this service needs an API key. A local server doesn't, and Projord's own model
+    /// uses the Projord sign-in.
     pub fn needs_key(self) -> bool {
-        self != Provider::Local
+        !matches!(self, Provider::Local | Provider::Projord)
     }
 
     /// The page where the user creates an API key for this service (for Local: where to get a
@@ -53,6 +59,7 @@ impl Provider {
             Provider::Gemini => "https://aistudio.google.com/apikey",
             Provider::OpenRouter => "https://openrouter.ai/settings/keys",
             Provider::Local => "https://ollama.com/download",
+            Provider::Projord => "",
         }
     }
 
@@ -63,6 +70,7 @@ impl Provider {
             Provider::OpenAI => "1. Sign in to the OpenAI Platform (or create an account).\n2. Click \"Create new secret key\", name it Panoram, and copy it.\n3. Paste it here. Add a payment method under Billing first.\n\nA ChatGPT Plus subscription doesn't include API access.",
             Provider::Gemini => "1. Sign in to Google AI Studio with your Google account.\n2. Click \"Create API key\" and copy it.\n3. Paste it here. There's a free tier with lower limits.",
             Provider::OpenRouter => "1. Sign in to OpenRouter (or create an account).\n2. Click \"Create API Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits for the best models; a few free models work without any, with a daily limit.",
+            Provider::Projord => "",
             Provider::Local => "Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.",
         }
     }
@@ -87,6 +95,7 @@ impl Provider {
             Provider::OpenRouter => "anthropic/claude-opus-5.5",
             // Whatever model the local server has loaded (picked when Panoram starts).
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 
@@ -101,6 +110,7 @@ impl Provider {
             Provider::Gemini => "gemini-3.8-flash",
             Provider::OpenRouter => "anthropic/claude-sonnet-5.5",
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 
@@ -112,6 +122,7 @@ impl Provider {
             Provider::Gemini => "gemini-3.5-flash-lite",
             Provider::OpenRouter => "anthropic/claude-haiku-5.5",
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 }
@@ -120,8 +131,13 @@ impl Provider {
 pub struct Config {
     #[serde(default)]
     pub provider: Provider,
-    #[serde(default)]
+    /// The person's own AI keys, in memory. On disk they're in the credential store (keys.rs);
+    /// config.json has them only where there's no store.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub keys: HashMap<Provider, String>,
+    /// Which services' keys are in the credential store (keys.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stored_keys: Vec<Provider>,
     #[serde(default)]
     pub agent_models: HashMap<Provider, String>,
     #[serde(default)]
@@ -130,15 +146,24 @@ pub struct Config {
     /// when Panoram finds one running; empty until then.
     #[serde(default)]
     pub local_url: String,
-    /// The model on this computer is Panoram's own free model (free_model.rs): Panoram starts its
-    /// server when it opens and stops it when it quits.
+    /// Panoram runs the model on this computer itself: it starts it when it opens and stops it
+    /// when it quits. Its own free model (free_model.rs), or what [`Config::local_start`] names.
     #[serde(default)]
     pub free_model: bool,
+    /// What Panoram starts for the model on this computer when it isn't the free model: a model
+    /// file it found, run by its own llama-server, or Ollama or LM Studio it found installed
+    /// (local.rs). None: the free model, or a server someone else runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_start: Option<LocalStart>,
     /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
     /// too). Also turned on and off by voice. Stored under a new name: the old setting was off
     /// by default for Windows' voice, and Pano's own voice starts on for everyone.
     #[serde(rename = "voice_replies", default = "yes")]
     pub speak_replies: bool,
+    /// The language Pano speaks and hears (lang/mod.rs code: "en", "es", "pt-BR"…). English
+    /// until another is picked by voice.
+    #[serde(default = "default_language")]
+    pub language: String,
     /// Which of Pano's voices it speaks in (voices.rs).
     #[serde(default = "default_voice")]
     pub voice: String,
@@ -184,6 +209,28 @@ pub struct Config {
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_upload_logs: bool,
+    /// Projord's own model as one of Projord's AI models (projord.rs `OWN_MODEL`). Off until it's
+    /// hosted and measured (projord-accounts docs/PROJORD-MODEL.md); set by hand in config.json
+    /// for now, with no setting in the window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projord_model: bool,
+}
+
+/// What Panoram starts for a model on this computer it found (local.rs), kept so it starts again
+/// each time Panoram opens.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalStart {
+    /// A model file, run by Panoram's own llama-server, with its image part if it has one.
+    File {
+        model: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mmproj: Option<PathBuf>,
+    },
+    /// Ollama, started with `ollama serve`.
+    Ollama { program: PathBuf },
+    /// LM Studio's server, started with `lms server start`.
+    LmStudio { lms: PathBuf },
 }
 
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
@@ -197,9 +244,15 @@ pub const PRIVACY_URL: &str = "https://www.projord.com/panoram/privacy";
 pub const LAST_CLICKED_TERMS: u32 = 3;
 
 impl Config {
-    /// Agreed to the current terms. Cheap (called every frame); the receipt's signature is checked
-    /// at start by [`crate::agreement::check_at_start`], which resets this if it doesn't hold.
+    /// Agreed to the current terms, so Panoram may be used: confirmed by Projord, or agreed on
+    /// this computer and waiting to be sent (agreement.rs). Cheap (called every frame).
     pub fn terms_accepted(&self) -> bool {
+        self.terms_confirmed() || crate::agreement::agreed_here()
+    }
+
+    /// Projord confirmed the agreement to the current terms. The receipt's signature is checked
+    /// at start by [`crate::agreement::check_at_start`], which resets this if it doesn't hold.
+    pub fn terms_confirmed(&self) -> bool {
         self.accepted_terms >= TERMS_VERSION && (TERMS_VERSION <= LAST_CLICKED_TERMS || !self.terms_receipt.is_empty())
     }
 }
@@ -228,23 +281,35 @@ pub struct RunSettings {
 
 impl Config {
     pub fn load() -> Config {
-        std::fs::read_to_string(config_path())
+        let mut cfg: Config = std::fs::read_to_string(config_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             // A first start gets the same defaults as a settings file missing a setting.
-            .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default())
+            .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default());
+        // AI keys come from the credential store; any still in the file move there.
+        if crate::keys::after_load(&mut cfg) && !cfg!(test) {
+            cfg.write();
+        }
+        cfg
     }
 
     pub fn save(&self) {
+        self.write();
+        // Settings by voice reads them from here.
+        crate::settings::publish(self);
+    }
+
+    /// Writes config.json, with AI keys in the credential store instead (keys.rs). Tests never
+    /// touch the real store, so they write the file as it was.
+    fn write(&self) {
         let path = config_path();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
+        let on_disk = if cfg!(test) { self.clone() } else { crate::keys::for_file(self) };
+        if let Ok(s) = serde_json::to_string_pretty(&on_disk) {
             let _ = std::fs::write(path, s);
         }
-        // Settings by voice reads them from here.
-        crate::settings::publish(self);
     }
 
     pub fn run_settings(&self) -> RunSettings {
@@ -313,6 +378,24 @@ impl Config {
         self.own_connected() || self.keys.values().any(|k| !k.trim().is_empty())
     }
 
+    /// Panoram's own free model is the AI chosen (free_model.rs), which does only questions and
+    /// one-step commands (free_split.rs).
+    pub fn free_model_chosen(&self) -> bool {
+        self.provider == Provider::Local && self.free_model && self.local_start.is_none()
+    }
+
+    /// With the free model chosen: the person's own AI key's settings, for tasks on the computer
+    /// (free_split.rs). The first saved key, in the order the services are offered.
+    pub fn task_key(&self) -> Option<RunSettings> {
+        if !self.free_model_chosen() {
+            return None;
+        }
+        let p = Provider::ALL.into_iter().find(|p| *p != Provider::Local && self.keys.get(p).is_some_and(|k| !k.trim().is_empty()))?;
+        let mut c = self.clone();
+        c.provider = p;
+        Some(c.run_settings())
+    }
+
     /// Projord's AI is used: there's no AI key or local model of their own (their own always
     /// wins, and is never counted) and [`without_own_ai`] picks it. Cheap: called every frame.
     pub fn uses_projord(&self) -> bool {
@@ -346,6 +429,24 @@ pub fn without_own_ai(signed_in: bool) -> NoOwnAi {
 mod tests {
     use super::*;
 
+    /// The free model chosen with a key saved: tasks go to the key's service (free_split.rs).
+    #[test]
+    fn tasks_go_to_a_saved_key() {
+        let mut cfg = Config::default();
+        cfg.provider = Provider::Local;
+        cfg.local_url = "http://127.0.0.1:41780/v1".into();
+        assert!(cfg.task_key().is_none(), "not the free model");
+        cfg.free_model = true;
+        assert!(cfg.free_model_chosen() && cfg.task_key().is_none(), "no key saved");
+        cfg.keys.insert(Provider::Gemini, " AIza-test ".into());
+        cfg.keys.insert(Provider::OpenRouter, String::new());
+        let k = cfg.task_key().expect("the Gemini key");
+        assert_eq!((k.provider, k.api_key.as_str(), k.projord), (Provider::Gemini, "AIza-test", false));
+        assert!(k.fast_model.is_some(), "Auto: quick commands on the key's fast model");
+        cfg.provider = Provider::Gemini;
+        assert!(cfg.task_key().is_none(), "a key chosen does everything, as before");
+    }
+
     #[test]
     fn own_ai_always_wins() {
         let mut cfg = Config::default();
@@ -355,9 +456,20 @@ mod tests {
         cfg.provider = Provider::Local;
         cfg.local_url = "http://localhost:11434/v1".into();
         assert!(cfg.has_own_ai() && !cfg.uses_projord(), "nor a chosen local model");
+        // A model file Panoram found and runs is the person's own, with no free-model limits.
+        cfg.free_model = true;
+        assert!(cfg.free_model_chosen());
+        cfg.local_start = Some(LocalStart::File { model: "C:/m/llama.gguf".into(), mmproj: None });
+        assert!(!cfg.free_model_chosen());
+        let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.local_start, cfg.local_start, "kept across restarts");
         assert_eq!(without_own_ai(false), NoOwnAi::Connect, "no account, no Projord AI");
         assert_eq!(without_own_ai(true), NoOwnAi::Projord);
     }
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 fn yes() -> bool {

@@ -29,7 +29,7 @@ const SHARE: f64 = 0.002;
 const FAR: u8 = 48;
 
 static TERMS: &[(&str, &str)] =
-    &[("Terms of Use", "https://projord.com/panoram/terms"), ("Privacy Policy", "https://projord.com/panoram/privacy")];
+    &[("Terms of Use", "https://projord.com/panoram/terms"), ("Privacy Policy", "https://projord.com/panoram/privacy")]; // gate: links
 
 fn status(id: u64, text: &str) -> Shown {
     Shown { id, text: text.into(), message: false, tone: Tone::Normal, ..Default::default() }
@@ -149,6 +149,15 @@ fn states(dpi: f32) -> Vec<(String, image::RgbImage)> {
     run(&mut bar, 0.6, TALK, false, &none, q);
     run(&mut bar, 2.0, QUIET, true, &status(10, "Thinking"), q);
     add("10-usage", &mut bar);
+
+    // The very first start: the orb alone and big in the middle, then on its way to its spot
+    // with its dark circle growing in.
+    let mut bar = Bar::new(dpi, AREA);
+    bar.intro(1.0, true);
+    run(&mut bar, 0.6, QUIET, false, &none, q);
+    add("11-first-start", &mut bar);
+    run(&mut bar, 0.52, QUIET, false, &none, q);
+    add("12-first-start-arriving", &mut bar);
     out
 }
 

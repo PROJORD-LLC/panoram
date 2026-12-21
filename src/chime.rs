@@ -76,11 +76,15 @@ fn play_now(sound: Sound) -> Option<()> {
         .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
         .collect();
     let step = RATE as f64 / out_rate as f64;
-    let frames = (src.len() as f64 / step) as usize;
+    // Silence first: Bluetooth headphones (AirPods and the like) wake their link when sound
+    // starts and drop the first moment of it, which cut the chime's start.
+    let lead = out_rate * LEAD_MS / 1000;
+    let frames = lead + (src.len() as f64 / step) as usize;
     let at = Arc::new(AtomicUsize::new(0));
     let frame_of = {
         let src = Arc::new(src);
         move |i: usize| -> [f32; 2] {
+            let Some(i) = i.checked_sub(lead) else { return [0.0, 0.0] };
             let pos = i as f64 * step;
             let k = pos as usize;
             let f = (pos - k as f64) as f32;
@@ -135,13 +139,19 @@ fn play_now(sound: Sound) -> Option<()> {
     .ok()?;
     stream.play().ok()?;
     // Until every frame has been handed over, then a moment for the device to play the last.
-    let until = std::time::Instant::now() + sound.length() + Duration::from_millis(400);
+    let until = std::time::Instant::now() + sound.length() + Duration::from_millis(LEAD_MS as u64 + 400);
     while at.load(Ordering::Relaxed) < frames && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(150));
+    // Bluetooth plays a few hundred milliseconds behind what's handed over: closing sooner cut
+    // the chime's end.
+    std::thread::sleep(Duration::from_millis(TAIL_MS));
     Some(())
 }
+
+/// Silence before a chime, and how long the device is kept open after its last sample.
+const LEAD_MS: usize = 200;
+const TAIL_MS: u64 = 450;
 
 #[cfg(test)]
 mod tests {

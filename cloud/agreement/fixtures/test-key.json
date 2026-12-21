@@ -1,0 +1,6 @@
+{
+  "note": "TEST ONLY: the throwaway key of cloud/shared/lock.test.mjs, used by test.mjs and agreement.rs write_record_fixture. Never used by Panoram or the deployed service.",
+  "kid": "t9",
+  "public": "vP8CYwcv454uP6yHwuNbb5BZ3U1RrghhxbYK92/ZdiI=",
+  "private": "6IGh2giBMr0/b421qTuTacPYu5NbeCfWSG6CiIAkVHc="
+}

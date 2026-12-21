@@ -12,7 +12,11 @@
 //! Windows and Linux, points on a Mac). `None` means it couldn't be read, which the check
 //! treats with more caution than a reading that found nothing risky.
 
-use super::{Element, Role};
+use super::{Caption, Element, Role};
+
+/// For tests: the title-bar button under every point of the made-up screen.
+#[cfg(test)]
+pub static FAKE_CAPTION: std::sync::Mutex<Option<Caption>> = std::sync::Mutex::new(None);
 
 /// For tests: a made-up screen (the control everywhere, the window title, the words read), so a
 /// test never depends on what's really in front.
@@ -54,6 +58,28 @@ pub fn focused() -> Option<Element> {
     return mac::focused();
     #[cfg(all(unix, not(target_os = "macos")))]
     return lin::focused();
+}
+
+/// The title-bar button (or the title bar) at a point. Each system's own answer first (Windows'
+/// hit test and UI Automation, the Mac's accessibility subroles); then, on every system, where
+/// those buttons sit on the window under the point.
+pub fn caption_at(p: (i32, i32)) -> Option<Caption> {
+    #[cfg(test)]
+    if fake().is_some() {
+        return FAKE_CAPTION.lock().ok().and_then(|c| *c);
+    }
+    #[cfg(windows)]
+    if let Some(c) = win::caption_at(p) {
+        return Some(c);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(c) = mac::caption_at(p) {
+        return Some(c);
+    }
+    let rect = crate::desktop::window_at(p)?;
+    let scale = crate::screen::primary_monitor().ok().and_then(|m| m.scale_factor().ok()).unwrap_or(1.0) as f64;
+    let k = (scale * crate::screen::input_per_pixel()).max(1.0);
+    super::caption_zone(rect, p, cfg!(target_os = "macos"), k)
 }
 
 /// The words on screen around a point, about the size of a wide button.
@@ -154,6 +180,10 @@ fn describe_chain<T: Tree>(t: &T, chain: &[T::Node]) -> Option<Element> {
     let mut role = atspi_role(t.role(leaf), t.states(leaf) & EDITABLE != 0);
     let mut name = t.text(leaf);
     let mut rect = t.extents(leaf);
+    // A tab's × button: "Close" inside a page tab closes the tab.
+    if name.trim().eq_ignore_ascii_case("close") && chain.iter().rev().skip(1).take(3).any(|n| t.role(n) == 37) {
+        name = "Close tab".to_string();
+    }
     // The words or icon inside a button: the button is what's pressed, so its name counts.
     if matches!(role, Role::Other | Role::Action) {
         for up in chain.iter().rev().skip(1).take(3) {
@@ -366,7 +396,7 @@ pub fn tesseract_lines(out: &str) -> String {
 #[cfg(windows)]
 mod win {
     //! UI Automation, and Windows' own text recognition.
-    use super::{Element, Role};
+    use super::{Caption, Element, Role};
     use uiautomation::types::ControlType;
     use uiautomation::patterns::UIValuePattern;
     use uiautomation::types::Point;
@@ -423,6 +453,10 @@ mod win {
                 let mut cur = e;
                 for _ in 0..3 {
                     let Ok(parent) = walker.get_parent(&cur) else { break };
+                    // A tab's × button: "Close" there closes the tab.
+                    if matches!(parent.get_control_type(), Ok(ControlType::TabItem)) && name.trim().eq_ignore_ascii_case("close") {
+                        name = "Close tab".to_string();
+                    }
                     if role_of(&parent) == Role::Action {
                         let n = text_of(&parent);
                         if !n.is_empty() {
@@ -439,6 +473,61 @@ mod win {
             }
         }
         Some(Element { name: name.chars().take(400).collect(), role, rect: at })
+    }
+
+    /// Windows' own answer: the window's hit test (what it tells Windows is under the point), then
+    /// UI Automation's title-bar buttons.
+    pub fn caption_at(p: (i32, i32)) -> Option<Caption> {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetWindowThreadProcessId, SendMessageTimeoutW, WindowFromPoint, GA_ROOT, HTCAPTION, HTCLOSE, HTMAXBUTTON,
+            HTMINBUTTON, SMTO_ABORTIFHUNG, WM_NCHITTEST,
+        };
+        unsafe {
+            let h = WindowFromPoint(POINT { x: p.0, y: p.1 });
+            if h.is_null() {
+                return None;
+            }
+            let root = GetAncestor(h, GA_ROOT);
+            let root = if root.is_null() { h } else { root };
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(root, &mut pid);
+            if pid == std::process::id() {
+                return None;
+            }
+            let lparam = (((p.1 as u16 as u32) << 16) | (p.0 as u16 as u32)) as isize;
+            let mut hit: usize = 0;
+            if SendMessageTimeoutW(root, WM_NCHITTEST, 0, lparam, SMTO_ABORTIFHUNG, 200, &mut hit) != 0 {
+                match hit as u32 {
+                    HTCLOSE => return Some(Caption::Close),
+                    HTMINBUTTON => return Some(Caption::Minimize),
+                    HTMAXBUTTON => return Some(Caption::Maximize),
+                    HTCAPTION => return Some(Caption::TitleBar),
+                    _ => {}
+                }
+            }
+        }
+        UIA.with(|u| {
+            let u = u.as_ref()?;
+            let e = u.element_from_point(Point::new(p.0, p.1)).ok()?;
+            if !matches!(e.get_control_type(), Ok(ControlType::Button)) {
+                return None;
+            }
+            let parent = u.get_control_view_walker().ok()?.get_parent(&e).ok()?;
+            if !matches!(parent.get_control_type(), Ok(ControlType::TitleBar)) {
+                return None;
+            }
+            let id = format!("{} {}", e.get_automation_id().unwrap_or_default(), e.get_name().unwrap_or_default()).to_lowercase();
+            if id.contains("close") {
+                Some(Caption::Close)
+            } else if id.contains("minimi") {
+                Some(Caption::Minimize)
+            } else if id.contains("maximi") || id.contains("restore") {
+                Some(Caption::Maximize)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn element_at(p: (i32, i32)) -> Option<Element> {
@@ -495,7 +584,7 @@ mod win {
 mod mac {
     //! The macOS accessibility interface (the permission Panoram already has to use the mouse
     //! and keyboard), and Apple's text recognition.
-    use super::{Element, Role};
+    use super::{Caption, Element, Role};
     use std::ffi::c_void;
 
     type CFTypeRef = *const c_void;
@@ -639,6 +728,23 @@ mod mac {
             return None;
         }
         describe(Cf(e))
+    }
+
+    /// The window buttons, by their accessibility subrole.
+    pub fn caption_at(p: (i32, i32)) -> Option<Caption> {
+        let sys = system();
+        let mut e: AXUIElementRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyElementAtPosition(sys.0, p.0 as f32, p.1 as f32, &mut e) };
+        if err != 0 || e.is_null() {
+            return None;
+        }
+        let e = Cf(e);
+        match text(&e, "AXSubrole").as_str() {
+            "AXCloseButton" => Some(Caption::Close),
+            "AXMinimizeButton" => Some(Caption::Minimize),
+            "AXZoomButton" | "AXFullScreenButton" => Some(Caption::Maximize),
+            _ => None,
+        }
     }
 
     pub fn focused() -> Option<Element> {
@@ -823,6 +929,25 @@ mod tests {
         t.nodes[4].1 = 0;
         assert!(atspi_focused(&t).is_none());
         assert!(atspi_at_point(&t, (1000, 720)).is_none());
+    }
+
+    /// A tab's × button reads as "Close tab", so closing the tab asks.
+    #[test]
+    fn a_tabs_close_button_is_close_tab() {
+        let all = [0, 0, 2000, 1200];
+        let t = Fake {
+            collection: true,
+            nodes: vec![
+                (14, 0, "", all, vec![1]),
+                (75, 0, "Firefox", all, vec![2]),
+                (23, ACTIVE, "Inbox", all, vec![3]),
+                (37, 0, "Inbox - Gmail", [0, 0, 240, 40], vec![4]),
+                (43, 0, "Close", [210, 10, 230, 30], vec![]),
+            ],
+        };
+        let e = atspi_at_point(&t, (220, 20)).unwrap();
+        assert_eq!(e.name, "Close tab");
+        assert_eq!(super::super::closes(&e.name), Some(super::super::What::CloseTab));
     }
 
     #[test]

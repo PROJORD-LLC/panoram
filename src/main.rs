@@ -3,6 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod actor;
+#[cfg(test)]
+mod reply_speed;
+mod lang;
 mod account;
 mod agreement;
 mod ask;
@@ -23,7 +27,10 @@ mod claude_code;
 mod config;
 mod connect;
 mod connectors;
+mod conversation;
 mod settings;
+mod setup_ai;
+mod setup_model;
 mod sleep;
 mod history;
 mod tray;
@@ -35,6 +42,7 @@ mod desktop;
 mod device;
 mod ears;
 mod engine;
+mod gate;
 mod greet;
 mod neural;
 mod eyes;
@@ -43,11 +51,15 @@ mod hands;
 mod hotkey;
 mod icons;
 mod ingame;
+mod intonation;
+mod keys;
 mod knowledge;
 mod link;
 mod llm;
 mod lessons;
 mod local;
+mod local_trust;
+mod lock;
 mod logs;
 mod media;
 mod meter;
@@ -63,26 +75,34 @@ mod popup;
 mod recorder;
 mod router;
 mod screen;
+mod search;
 mod screen_guard;
 mod selftest;
 mod shortcut;
+mod sign;
 mod sheets;
 mod skill;
 mod start;
 mod stream;
 mod takeover;
+mod taskset;
 mod telemetry;
 mod tester;
+mod truth;
 mod theme;
 mod touch;
 mod ui_state;
 mod updater;
 mod usage;
 mod userinput;
+mod vault;
 mod voice;
 mod voices;
 mod speaker;
 mod daisy;
+mod uncover;
+mod heard_fixes;
+mod taskbar_thumb;
 mod interrupt;
 mod whisper;
 mod pronounce;
@@ -93,6 +113,7 @@ mod voiceprint;
 mod fetch;
 mod bundle;
 mod free_model;
+mod free_split;
 
 use config::{Config, Provider};
 use eframe::egui;
@@ -113,6 +134,11 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--claude-code-hook") {
         claude_code::hook_main();
         return Ok(());
+    }
+    // Claude Code's key helper (claude_code.rs): print the Anthropic key from the credential
+    // store and exit.
+    if std::env::args().nth(1).as_deref() == Some("--key-helper") {
+        std::process::exit(claude_code::key_helper_main());
     }
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
@@ -216,9 +242,21 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // The task set (tests/tasks): `Panoram --task-check <service> <model>`, `--route-check`.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--task-check" | "--route-check")) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let r = if std::env::args().nth(1).as_deref() == Some("--task-check") { taskset::check(&args) } else { taskset::route_check(&args) };
+        if let Err(e) = r {
+            eprintln!("task check failed: {e:#}");
+        }
+        return Ok(());
+    }
+
     // Checks that the AI service accepts Panoram's tools: `Panoram --tool-check`.
     if std::env::args().nth(1).as_deref() == Some("--tool-check") {
-        let s = Config::load().run_settings();
+        let cfg = Config::load();
+        projord::set_own_model(cfg.projord_model);
+        let s = cfg.run_settings();
         match agent::tool_check(&s) {
             Ok(r) => println!("{} accepted the tools. {r}", s.provider.label()),
             Err(e) => eprintln!("tool check failed: {e:#}"),
@@ -403,6 +441,24 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--follow-up-check") {
+        let rounds = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+        let r = ask::follow_up_check(rounds);
+        free_model::stop();
+        match r {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("follow-up check failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--speech-filter-check") {
+        let folders: Vec<String> = std::env::args().skip(2).collect();
+        match voice_check::filter_check(&folders) {
+            Ok(s) => println!("{s}"),
+            Err(e) => println!("speech filter check failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--wake-check") {
         match sleep::wake_check(std::env::args().nth(2).as_deref().unwrap_or("")) {
             Ok(s) => println!("{s}"),
@@ -479,6 +535,13 @@ fn window_wanted() -> bool {
     std::env::var_os("PANORAM_WINDOW").is_some_and(|v| v == "1")
 }
 
+/// Whether Panoram gets a taskbar button: opened by the user (not by the computer at sign-in), so it
+/// can be pinned. The button shows nothing; clicking it turns Pano on, and closing it leaves Panoram
+/// running by the clock. Not on a Mac, where the Dock already has Panoram's icon.
+fn taskbar_button_wanted() -> bool {
+    !window_wanted() && !cfg!(target_os = "macos") && !std::env::args().any(|a| a == autostart::AT_SIGN_IN)
+}
+
 /// Opens Panoram's window, unless a copy is already running: then that copy comes to the front
 /// and this one exits.
 fn gui() -> eframe::Result {
@@ -501,8 +564,8 @@ fn gui() -> eframe::Result {
         viewport: viewport
             // No window (plan part M): everything is in the bar, by voice, and the tray icon.
             // The old window stays reachable with PANORAM_WINDOW=1 until the bar is confirmed.
-            .with_visible(window_wanted())
-            .with_taskbar(window_wanted())
+            .with_visible(window_wanted() || taskbar_button_wanted())
+            .with_taskbar(window_wanted() || taskbar_button_wanted())
             // A first guess: from the first frame on, the window sizes itself to its content.
             .with_inner_size([440.0, 400.0])
             .with_resizable(false)
@@ -544,18 +607,28 @@ struct App {
     log_sent: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The bar said an update is installed (once).
     update_said: bool,
+    /// While an update downloads and installs: the orb split into six (which keeps the bar up)
+    /// and the last percent shown.
+    update_shown: Option<(orb::Activity, u64)>,
     /// Turned on once as Panoram started (no window to press Enable in).
     turned_on_at_start: bool,
     /// Started by the computer at sign-in, with setup done: it starts asleep (part K).
     start_asleep: bool,
+    /// The taskbar button is showing (see [	askbar_button_wanted]), and it has been minimized
+    /// once (so a restore after that is the user clicking it).
+    taskbar_button: bool,
+    taskbar_armed: bool,
+    /// Quit was chosen: the window really closes.
+    quitting: bool,
+    /// Quitting from the tray: when the bar started closing and the quit chime started. Panoram
+    /// closes once the bar is gone and the chime is over.
+    leaving: Option<std::time::Instant>,
     /// Asleep: listening for Pano's name only (sleep.rs).
     sleeper: Option<sleep::Sleeper>,
     /// What the last "Delete my data" said, if it was used.
     forget_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    /// Training Program sign-up: the two boxes ticked, and what joining or leaving said (they run
-    /// off the UI thread).
-    tester_adult: bool,
-    tester_region: bool,
+    /// What leaving the Training Program said (it runs off the UI thread). Joining and agreeing to
+    /// new Training Terms are by voice only: they need Projord's receipt.
     /// Pictures of the recordings waiting to upload (None: none could be made).
     thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     tester_msg: std::sync::Arc<std::sync::Mutex<Option<(bool, String)>>>,
@@ -592,7 +665,7 @@ const BUTTON_H: f32 = 46.0;
 
 /// Said in the bar when the free model on this computer can't start.
 const FREE_MODEL_FAILED: &str =
-    "The free AI on this computer couldn't start. It may need more free memory, so try closing a few programs, then turn me on again from the icon by the clock.";
+    "The free AI couldn't start. Close a few programs to free up memory, then turn me on again.";
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -605,7 +678,9 @@ impl App {
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
+        projord::set_own_model(cfg.projord_model);
         voice::set_enabled(cfg.speak_replies);
+        lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
         // The agreement record names this copy, so it has an ID from the start.
@@ -613,8 +688,8 @@ impl App {
             cfg.install_id = uuid::Uuid::new_v4().to_string();
             cfg.save();
         }
+        // Agreed and confirmed, or agreed here with the record waiting to be sent (sent from now).
         let agreed = agreement::check_at_start(&mut cfg);
-        telemetry::set_accepted(agreed);
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();
@@ -651,11 +726,11 @@ impl App {
             // Nothing until woken.
         } else if cfg.intro_played {
             chime::play(chime::Sound::Start);
-            overlay::intro(0.0);
+            overlay::intro(0.0, false);
             greet::set_on_open();
         } else {
             let length = chime::play(chime::Sound::Intro);
-            overlay::intro(length.as_secs_f32());
+            overlay::intro(length.as_secs_f32(), true);
             cfg.intro_played = true;
             cfg.save();
         }
@@ -703,12 +778,15 @@ impl App {
             first: start::Start::default(),
             log_sent: Default::default(),
             update_said: false,
+            update_shown: None,
             turned_on_at_start: false,
             start_asleep,
+            taskbar_button: taskbar_button_wanted(),
+            taskbar_armed: false,
+            quitting: false,
+            leaving: None,
             sleeper: None,
             forget_msg: Default::default(),
-            tester_adult: false,
-            tester_region: false,
             thumbs: Default::default(),
             // For checking the popups: PANORAM_POPUPS=settings,training opens them at start.
             popups: std::env::var("PANORAM_POPUPS")
@@ -776,25 +854,7 @@ impl App {
                 pal.muted,
             );
             ui.add_space(4.0);
-            ui.checkbox(&mut self.tester_adult, "I'm 18 or older");
-            ui.checkbox(&mut self.tester_region, "I don't live in the EU, the UK or Switzerland");
-            ui.add_space(4.0);
-            let ready = self.tester_adult && self.tester_region && !busy;
-            let joined = ui.add_enabled_ui(ready, |ui| button(ui, "Join the Training Program", Kind::Primary, pal)).inner;
-            if ready && joined.clicked() {
-                let (adult, region, out) = (self.tester_adult, self.tester_region, self.tester_msg.clone());
-                let ctx = ui.ctx().clone();
-                if let Ok(mut m) = out.lock() {
-                    *m = Some((true, "Joining\u{2026}".into()));
-                }
-                std::thread::spawn(move || {
-                    let r = tester::join(adult, region, None);
-                    if let Ok(mut m) = out.lock() {
-                        *m = r.err().map(|e| (false, format!("{e:#}")));
-                    }
-                    ctx.request_repaint();
-                });
-            }
+            note(ui, "To join, ask Pano to help train it. Pano asks you to agree by voice.", pal.text);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Joining means you agree to the").small().color(pal.muted));
                 link_to(ui, egui::RichText::new("program terms").small(), tester::TERMS_URL);
@@ -810,19 +870,7 @@ impl App {
         if !tester::terms_current() {
             note(ui, "The program terms changed. Nothing is recorded until you accept them.", pal.danger);
             link_to(ui, egui::RichText::new("Read the new terms").small(), tester::TERMS_URL);
-            if button(ui, "Accept the new terms", Kind::Primary, pal).clicked() && !busy {
-                let (out, ctx) = (self.tester_msg.clone(), ui.ctx().clone());
-                if let Ok(mut m) = out.lock() {
-                    *m = Some((true, "Accepting\u{2026}".into()));
-                }
-                std::thread::spawn(move || {
-                    let r = tester::renew(None);
-                    if let Ok(mut m) = out.lock() {
-                        *m = r.err().map(|e| (false, format!("{e:#}")));
-                    }
-                    ctx.request_repaint();
-                });
-            }
+            note(ui, "Pano asks you about them by voice.", pal.muted);
         }
         let live = tester::live();
         let paused = tester::paused();
@@ -1353,7 +1401,8 @@ impl App {
             return;
         }
         // Nothing more is sent under the old id, and anything sent later can't be tied to it.
-        if self.cfg.agreed_install_id.is_empty() && !self.cfg.terms_receipt.is_empty() {
+        // An agreement still waiting to be sent goes under the ID it was given under too.
+        if self.cfg.agreed_install_id.is_empty() && (!self.cfg.terms_receipt.is_empty() || agreement::agreed_here()) {
             self.cfg.agreed_install_id = self.cfg.install_id.clone();
         }
         let sent_any = !std::mem::take(&mut self.cfg.install_id).is_empty();
@@ -1431,6 +1480,44 @@ impl App {
         self.stop();
     }
 
+    /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
+    /// off screen: clicking the button restores it, which turns Pano on and minimizes it again.
+    /// Closing it takes the button away; Panoram keeps running by the clock.
+    fn taskbar_button(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // The picture over the button: the bubble, not the empty window (taskbar_thumb.rs).
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = frame.window_handle() {
+                if let RawWindowHandle::Win32(w) = h.as_raw() {
+                    taskbar_thumb::install(w.hwnd.get());
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = frame;
+        let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
+        if close && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.taskbar_button = false;
+            taskbar_thumb::stop();
+            self.ui.log("Taskbar button closed: Panoram keeps running by the clock.");
+            return;
+        }
+        match minimized {
+            Some(true) => self.taskbar_armed = true,
+            Some(false) => {
+                if std::mem::take(&mut self.taskbar_armed) {
+                    self.ui.log("Taskbar button clicked: turning on.");
+                    self.turn_on();
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            None => {}
+        }
+    }
+
     fn turn_on(&mut self) {
         // Asleep: waking up (the tray icon, starting Panoram again, a panoram:// link).
         tester::set_asleep(false);
@@ -1496,12 +1583,31 @@ fn pointer_on_clickables(ctx: &egui::Context) {
 impl eframe::App for App {
     /// Everything that isn't drawing: runs even while the window is hidden (eframe calls it on
     /// its own then), so the bar, the tray icon and changes made by voice work without it.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Projord confirmed the agreement: keep its receipt, and the agreement mode hands over.
         if let Some(r) = agreement::take_delivered() {
             if agreement::store_receipt(&mut self.cfg, &r).is_ok() {
                 self.cfg.save();
-                telemetry::set_accepted(true);
+                self.ui.log("Projord confirmed the agreement to the terms.");
+            }
+        }
+        // Projord turned down an agreement given here while offline, or the terms changed: Pano
+        // stops and asks again, as at the first start.
+        if let Some(why) = agreement::take_revoked() {
+            self.ui.log(format!("Projord didn't confirm the agreement given here ({why:?}): asking again."));
+            if why == agreement::Outcome::KeyChanged {
+                // Projord knows this copy's ID with another sealing key: agree again under a new one.
+                self.cfg.install_id = uuid::Uuid::new_v4().to_string();
+                self.cfg.save();
+            }
+            // Turned off, it asks the next time it's turned on.
+            let was_on = self.engine.is_some() || self.agreeing.is_some();
+            if let Some(e) = self.agreeing.take() {
+                e.stop();
+            }
+            self.stop();
+            if was_on {
+                self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
             }
         }
         // Asked for by voice (care.rs): sending the log, deleting your data.
@@ -1511,6 +1617,20 @@ impl eframe::App for App {
                 care::Request::DeleteData => self.delete_data(ctx),
             }
         }
+        // An update on its way: the bar stays up with the six orbs and how far it is.
+        match self.updater.state() {
+            updater::State::Installing(v) => {
+                let n = updater::percent() / 10 * 10;
+                if self.update_shown.as_ref().is_none_or(|(_, shown)| *shown != n) {
+                    let guard = self.update_shown.take().map(|(g, _)| g).unwrap_or_else(orb::transfer);
+                    self.ui.caption(format!("Updating Panoram to {v}\u{2026} {n}%"));
+                    self.update_shown = Some((guard, n));
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
+            _ if self.update_shown.take().is_some() => self.ui.clear_caption(),
+            _ => {}
+        }
         // An update installed: said once, in green.
         if let updater::State::Ready(v) = self.updater.state() {
             if !self.update_said {
@@ -1518,10 +1638,35 @@ impl eframe::App for App {
                 self.ui.success(format!("Panoram {v} is installed. It starts the next time Panoram starts."));
             }
         }
+        if self.taskbar_button {
+            self.taskbar_button(ctx, frame);
+        }
+        if let Some(t) = self.leaving {
+            let chimed = t.elapsed() >= chime::Sound::Quit.length();
+            // At most a second past the chime, in case the bar can't finish closing.
+            let late = t.elapsed() >= chime::Sound::Quit.length() + std::time::Duration::from_secs(1);
+            if !self.quitting && (chimed && !overlay::showing() || late) {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.quitting {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
         for action in tray::take_actions() {
             match action {
-                tray::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                tray::Action::Quit if self.leaving.is_none() => {
+                    if overlay::showing() {
+                        // The bar closes as it always does while the chime plays, then Panoram quits.
+                        overlay::leave();
+                        chime::play(chime::Sound::Quit);
+                        self.leaving = Some(std::time::Instant::now());
+                    } else {
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                tray::Action::Quit => {}
                 tray::Action::TurnOff => {
                     self.turn_off();
                     chime::play(chime::Sound::Quit);
@@ -1633,7 +1778,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // No window (plan part M): eframe showed it after the first frame; hide it again.
         if !window_wanted() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            if !self.taskbar_button {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
             return;
         }
         pointer_on_clickables(ui.ctx());
@@ -1991,8 +2138,12 @@ impl eframe::App for App {
         tester::shutdown();
         // The free model's server, if Panoram started it (and only that one).
         free_model::stop();
-        // Closing normally ends on the quit chime (skipped if it can't play).
-        chime::play_and_wait(chime::Sound::Quit);
+        setup_model::stop();
+        // Closing normally ends on the quit chime (skipped if it can't play), unless it already
+        // played while the bar closed.
+        if self.leaving.is_none() {
+            chime::play_and_wait(chime::Sound::Quit);
+        }
     }
 }
 

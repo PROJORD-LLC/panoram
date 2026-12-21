@@ -132,6 +132,8 @@ pub fn after_name(text: &str) -> Option<String> {
 /// "Pano, go to sleep": back to listening for the name only. Checked before turning off, which
 /// otherwise shares these words. Other ways of saying it reach it through the router (router.rs `CONTROLS`).
 pub fn asks_sleep(text: &str) -> bool {
+    // Said in another of Pano's languages: the English phrase it means (lang/mod.rs).
+    let text: &str = &crate::lang::canonical(text);
     let norm: String = text
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -285,7 +287,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                     let bar = waking.bar.take().unwrap_or_else(|| Arc::new(Overlay::show(meter.clone(), ui.captions())));
                     // Waking takes Pano's name, which any voice may use even with the voice print
                     // on (voiceprint.rs), so there's no voice to check here.
-                    let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, doubtful: false, mine: None });
+                    let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, talked_over: false, doubtful: false, mine: None });
                     ui.log("Heard Pano's name: awake.");
                     running.store(false, Ordering::Relaxed);
                     end(Woke::Name { bar: (bar, meter.clone()), first });

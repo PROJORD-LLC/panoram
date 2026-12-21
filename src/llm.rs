@@ -124,8 +124,10 @@ pub fn warm_up() {
 /// server errors a few times with backoff; any other non-2xx status becomes an error that
 /// includes the start of the response body.
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value> {
-    // Safeguard: no request to an AI service before the terms are agreed (agreement.rs).
+    // Safeguard: no request to an AI service before the terms are agreed (agreement.rs), and none
+    // to a server on this computer the person hasn't said yes to (local_trust.rs).
     crate::agreement::require()?;
+    crate::local_trust::require(url)?;
     let agent = agent();
     let mut delay = Duration::from_millis(800);
     let relay = crate::projord::is_relay(url);
@@ -238,12 +240,15 @@ pub fn is_local(url: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.starts_with("127.") || host == "::1"
 }
 
-/// Headers for a service that speaks the OpenAI format. A local server needs no key; OpenRouter
-/// is told which app is calling (its public app rankings: the name only, nothing about the user).
+/// Headers for a service that speaks the OpenAI format. A server Panoram started on this
+/// computer gets the key Panoram gave it (local_trust.rs); OpenRouter is told which app is
+/// calling (its public app rankings: the name only, nothing about the user).
 pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
     let mut h = vec![("content-type".to_string(), "application/json".to_string())];
     if !s.api_key.is_empty() {
         h.push(("authorization".into(), format!("Bearer {}", s.api_key)));
+    } else if let Some(k) = crate::local_trust::key_for(&s.base_url) {
+        h.push(("authorization".into(), format!("Bearer {k}")));
     }
     if s.provider == Provider::OpenRouter {
         h.push(("http-referer".into(), "https://www.projord.com/panoram".into()));
@@ -252,11 +257,29 @@ pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
     h
 }
 
-/// POST to a service that speaks the OpenAI format (see [`compat_headers`]).
+/// Where a request in the OpenAI format goes, and its headers: the service's address (see
+/// [`compat_headers`]), or for Projord's own model, Projord's relay with the Projord sign-in.
+pub fn compat_endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>)> {
+    if s.projord {
+        return crate::projord::relay(s.provider, &s.agent_model);
+    }
+    Ok((chat_url(&s.base_url), compat_headers(s)))
+}
+
+/// POST to a service that speaks the OpenAI format (see [`compat_endpoint`]). Through Projord, a
+/// sign-in the relay refuses is refreshed and the request sent once more, as for Gemini.
 pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
-    let h = compat_headers(s);
-    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let v = post_json(&chat_url(&s.base_url), &refs, body);
+    let send = || -> Result<Value> {
+        let (url, h) = compat_endpoint(s)?;
+        post_json(&url, &refs(&h), body)
+    };
+    let v = match send() {
+        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+            crate::account::drop_access_token();
+            send()
+        }
+        r => r,
+    };
     if v.is_ok() && s.provider == Provider::OpenRouter && !s.projord {
         openrouter_credit(&s.api_key);
     }
@@ -295,7 +318,8 @@ fn openrouter_left(v: &Value) -> Option<f32> {
 /// Settings a request to a local server adds: no thinking before answering (local models think
 /// slowly, and the router's answer is short).
 pub fn local_extras(s: &RunSettings, body: &mut Value) {
-    if s.provider == Provider::Local {
+    // Projord's own model is a Qwen model too, served the same way (vLLM takes the same setting).
+    if matches!(s.provider, Provider::Local | Provider::Projord) {
         body["chat_template_kwargs"] = json!({ "enable_thinking": false });
     }
 }
@@ -323,6 +347,42 @@ fn complete_simple_on(s: &RunSettings, system: &str, user: &str) -> Result<Strin
         return race(&chain(Level::Simple), first_word_wait(Level::Simple), ask).map(|(_, t)| t);
     }
     complete_text(s, &s.router_model, system, user)
+}
+
+/// [`complete_text`] on a server that speaks the OpenAI format, with the answer held to a JSON
+/// schema (llama.cpp turns it into a grammar, so a small model can't answer outside it), no
+/// randomness and a short answer. Pano's setup model uses it (setup_ai.rs).
+pub fn complete_json(s: &RunSettings, model: &str, system: &str, user: &str, schema: &Value, max_tokens: u32) -> Result<String> {
+    if !s.provider.is_compatible() {
+        bail!("{} doesn't take a JSON schema here", s.provider.label());
+    }
+    let mut body = json!({
+        "model": model,
+        "max_tokens": max_tokens,
+        "temperature": 0,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user },
+        ],
+        "response_format": { "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": schema } },
+    });
+    local_extras(s, &mut body);
+    // Pano's setup model is asked before the terms too: it runs on this computer, Panoram started
+    // it, and nothing goes anywhere else (setup_model.rs). Every other server waits for the terms.
+    if crate::setup_model::is_ours(&s.base_url) {
+        let mut req = agent().post(&chat_url(&s.base_url));
+        if let Some(k) = crate::local_trust::key_for(&s.base_url) {
+            req = req.header("authorization", &format!("Bearer {k}"));
+        }
+        let mut r = req.send_json(&body)?;
+        let status = r.status().as_u16();
+        let v: Value = r.body_mut().read_json()?;
+        if status >= 400 {
+            bail!("HTTP {status}: {}", v.to_string().chars().take(300).collect::<String>());
+        }
+        return Ok(chat_text(&v));
+    }
+    Ok(chat_text(&post_compat(s, &body)?))
 }
 
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.
@@ -353,7 +413,7 @@ pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &st
         return Ok((chat_text(&v), v["usage"].clone()));
     }
     match s.provider {
-        Provider::OpenRouter | Provider::Local => unreachable!("handled above"),
+        Provider::OpenRouter | Provider::Local | Provider::Projord => unreachable!("handled above"),
         Provider::Anthropic => {
             let mut body = json!({
                 "model": model,
@@ -519,5 +579,21 @@ mod tests {
         assert!(!is_local("https://openrouter.ai/api/v1"));
         assert!(!is_local("http://localhost.evil.com/v1"));
         assert_eq!(chat_url("http://localhost:11434/v1/"), "http://localhost:11434/v1/chat/completions");
+    }
+
+    #[test]
+    fn projords_own_model_like_a_local_one() {
+        let own = crate::projord::settings_for(crate::projord::Route { provider: Provider::Projord, model: crate::projord::OWN_MODEL });
+        assert!(own.provider.is_compatible() && !own.provider.needs_key() && own.projord);
+        assert!(!Provider::ALL.contains(&Provider::Projord), "never picked in the settings");
+        // Answers without thinking first, as a Qwen model on this computer does.
+        let mut body = json!({ "model": crate::projord::OWN_MODEL });
+        local_extras(&own, &mut body);
+        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        // Its own key or address is never used: it goes through the relay.
+        assert!(own.api_key.is_empty() && own.base_url.is_empty());
+        let mut other = json!({});
+        local_extras(&RunSettings { provider: Provider::OpenRouter, ..own }, &mut other);
+        assert!(other.get("chat_template_kwargs").is_none());
     }
 }

@@ -1,0 +1,380 @@
+I'm Panoram version {}, built on {}.	Soy Panoram, versión {}, creada el {}.
+I was made by Projord.	Me hizo Projord.
+I'm Pano, the voice of Panoram.	Soy Pano, la voz de Panoram.
+Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	Sí, te escucho. Convierto lo que dices en texto aquí mismo, en este ordenador. Cuando quieras que me apague, solo dímelo.
+Yes, I'm recording you playing {}. Tell me when you're done.	Sí, te estoy grabando mientras juegas a {}. Avísame cuando termines.
+I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	Voy a grabar {}, y empezaré en cuanto esté en primer plano y pase algo. Puedes cancelarlo cuando quieras.
+Yes, I'm recording {p} to help train me. You can pause me anytime.	Sí, estoy grabando {p} para ayudar a entrenarme. Puedes pausarme cuando quieras.
+Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	Ahora mismo no. Pero como me ayudas a entrenarme, grabo el programa que usas cuando puedo. Puedes pausarme cuando quieras.
+No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	No, ahora mismo no estoy grabando nada. Lo que dices sí lo convierto en texto aquí, en este ordenador, y guardo un registro escrito.
+Couldn't reach Projord's sign-in service. Try again in a moment.	No he podido conectar con el servicio de inicio de sesión de Projord. Inténtalo de nuevo en un momento.
+Projord has updated its terms, and they need agreeing to first.	Projord ha actualizado sus condiciones, y antes hay que aceptarlas.
+Changes are made at accounts.projord.com (name, username, picture, emails, password).	Los cambios se hacen en accounts.projord.com (nombre, nombre de usuario, foto, correos y contraseña).
+No change seen before the timeout.	No se vio ningún cambio antes de que se acabara el tiempo.
+Nothing on screen changed since the last image you saw.	Nada ha cambiado en la pantalla desde la última imagen que viste.
+The terms haven't been agreed to yet.	Todavía no se han aceptado las condiciones.
+Stopped: out of today's Projord usage.	Detenido: se acabó el uso de Projord de hoy.
+Something went wrong talking to the AI service.	Algo ha fallado al hablar con el servicio de IA.
+Sorry, something went wrong talking to the AI service.	Lo siento, algo ha fallado al hablar con el servicio de IA.
+{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nOtro modelo empezó esta tarea. La captura adjunta muestra la pantalla tal como está ahora: comprueba lo que ya está hecho y termina la petición.
+I stopped because the task was taking too many steps.	Me he detenido porque la tarea estaba llevando demasiados pasos.
+There's no learned model for the program in front. Use play or keep_going instead.	No hay ningún modelo aprendido para el programa que está en primer plano. Usa play o keep_going en su lugar.
+The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	El jugador rápido no puede funcionar aquí: la ventana en primer plano es de compra, pago, correo o chat, donde sus pulsaciones rápidas podrían comprar o enviar algo. Es para juegos.
+Window focused.	Ventana enfocada.
+Watching the screen…	Mirando la pantalla…
+Reuters says" or "according to Wikipedia".	Reuters dice" o "según Wikipedia".
+I couldn't check the web, so this may be out of date.	No he podido consultar la web, así que puede que esto no esté al día.
+Nothing yet this session.	Nada todavía en esta sesión.
+This session: {asks}, free (a model on this computer).	Esta sesión: {asks}, gratis (un modelo en este ordenador).
+This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	Esta sesión: {asks}, unos {}. Es una estimación: la cifra real es la de la factura del servicio.
+This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	Esta sesión: {asks}. No sé los precios de este modelo, así que no puedo calcular el coste.
+I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	He abierto la carpeta de lecciones: un archivo por app, con lo que aprendí de tus correcciones. Borra un archivo para que olvide las lecciones de esa app.
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	Esto borra lo que este ordenador envió a Projord: lo que oí, si tus órdenes funcionaron, los registros que enviaste y las lecciones que aprendí, y desactiva el envío de datos de uso. Tu aceptación de las condiciones se conserva, y las grabaciones del Programa de Entrenamiento van aparte. ¿Lo borro?
+Okay, nothing was deleted.	Vale, no se ha borrado nada.
+Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	Enviando el registro de esta sesión a Projord: lo que oí, lo que hice y los nombres de las ventanas en las que trabajé. Nunca capturas de pantalla, audio ni tu clave.
+Payment done. Thank you! It can take a minute to show on your account.	Pago completado. ¡Gracias! Puede tardar un minuto en aparecer en tu cuenta.
+Okay, the checkout's closed and nothing was bought.	Vale, he cerrado la página de pago y no se ha comprado nada.
+Claude Code wants to {why}. Should it?	Claude Code quiere hacer esto: {why}. ¿Lo permito?
+Claude Code wants to {why}: {detail}. Should it?	Claude Code quiere hacer esto: {why} ({detail}). ¿Lo permito?
+Claude Code stopped working in {name}.	Claude Code ha dejado de trabajar en {name}.
+Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	Ejecuta un modelo en este ordenador: gratis, y nada sale de él.\n1. Instala Ollama, LM Studio o llama.cpp.\n2. Carga un modelo que pueda ver imágenes y usar herramientas, como Qwen3.5 9B.\n3. Panoram lo encuentra solo, o pega aquí su dirección.\n\nNecesita una tarjeta gráfica con unos 8 GB; es más lento y menos preciso que los servicios en línea.
+A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.	Una clave es como una contraseña que me deja usar un servicio de IA con tu cuenta. La creas en la web del servicio y les pagas lo que yo use, normalmente unos céntimos cada vez. Google Gemini tiene un nivel gratuito para empezar. Tu clave se guarda en este ordenador y solo se envía a ese servicio.
+The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.	La opción gratuita ejecuta un modelo en tu propio ordenador, así que nada de lo que dices o enseñas sale de él. Puedo descargarlo yo, o usar uno que ya tengas en Ollama o LM Studio. Es más lento y se equivoca más que los servicios en línea, y funciona mejor en un ordenador potente con tarjeta gráfica.
+Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?	Claro. Puedes iniciar sesión en tu cuenta de Projord o conectar tu propia IA. ¿Qué prefieres?
+I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.	Puedo responder en cuanto haya una IA conectada. Copia tu clave de {} de la página que abrí y avísame cuando la tengas.
+Okay, I'll leave the AI service as it is.	Vale, dejo el servicio de IA como está.
+Add credits under Billing first: a Claude subscription doesn't include it.	Primero añade crédito en Billing: una suscripción a Claude no lo incluye.
+Add a payment method under Billing first: ChatGPT Plus doesn't include it.	Primero añade un método de pago en Billing: ChatGPT Plus no lo incluye.
+There's a free tier to start with.	Hay un nivel gratuito para empezar.
+Add credits for the best models.	Añade crédito para usar los mejores modelos.
+I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	He abierto en tu navegador la página de {} para crear una clave. {tip} Copia la clave y avísame cuando la tengas.
+To get started, sign in to your Projord account, or connect your own AI. Which would you like?	Para empezar, inicia sesión en tu cuenta de Projord o conecta tu propia IA. ¿Qué prefieres?
+You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	Puedes conectar una clave de Anthropic, OpenAI, Google Gemini u OpenRouter, o usar un modelo gratuito en este ordenador. ¿Cuál?
+Connected to {}.	Conectado a {}.
+Connected to the model on this computer.	Conectado al modelo de este ordenador.
+You're signed in, so I'll use Projord's AI.	Has iniciado sesión, así que usaré la IA de Projord.
+Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.	Iniciar sesión en Projord. Mi propia IA. Mi propia clave. Este ordenador. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. Ya he copiado la clave. Listo. Da igual. En realidad, quiero otro.
+I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.	He abierto la página de inicio de sesión de Projord en tu navegador. Inicia sesión allí y comprueba que muestra el código {c}. Seguiré en cuanto entres.
+I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.	Estoy esperando a que inicies sesión en la página que abrí. El código es {c}. Si prefieres hacerlo de otra forma, dímelo.
+The sign-in page timed out. We can try again, or you can choose another way.	Se acabó el tiempo en la página de inicio de sesión. Podemos intentarlo otra vez, o puedes elegir otra forma.
+The sign-in was turned down on the page. We can try again, or you can choose another way.	El inicio de sesión se rechazó en la página. Podemos intentarlo otra vez, o puedes elegir otra forma.
+I can't reach Projord to sign in right now. Try again in a moment, or choose another way.	Ahora mismo no puedo conectar con Projord para iniciar sesión. Inténtalo en un momento, o elige otra forma.
+Okay, I won't sign in.	Vale, no iniciaré sesión.
+You're already signed in to Projord.	Ya has iniciado sesión en Projord.
+You're signed in to Projord. I'll keep using your own AI.	Has iniciado sesión en Projord. Seguiré usando tu propia IA.
+Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?	Perdona, no te he entendido. ¿Quieres iniciar sesión en tu cuenta de Projord o conectar tu propia IA?
+Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.	Perdona, no he entendido cuál. Puedes elegir Anthropic, OpenAI, Google Gemini u OpenRouter, o el modelo gratuito de este ordenador.
+Would you like to sign in to your Projord account, or connect your own AI?	¿Quieres iniciar sesión en tu cuenta de Projord o conectar tu propia IA?
+Should I open the checkout for {} by the {per}?	¿Abro el pago de {} por {per}?
+Should I open the checkout for the ${d} credit pack?	¿Abro el pago del paquete de crédito de ${d}?
+Nothing's connected yet, apart from Projord, which is built in.	Aún no hay nada conectado, aparte de Projord, que viene integrado.
+You've connected {}, and Projord is built in.	Has conectado {}, y Projord viene integrado.
+Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.	Projord viene integrado, así que no se puede desconectar. Si cierras sesión en tu cuenta de Projord, se detiene lo que la necesita.
+That isn't connected.	Eso no está conectado.
+{name} isn't connected.	{name} no está conectado.
+Okay, {} is disconnected, and its sign-in is gone from this computer.	Vale, {} está desconectado, y su inicio de sesión se ha borrado de este ordenador.
+Projord hasn't checked {host}, so I can't vouch for what it does with what you share or what it asks me to do. I'll check with you before anything it does that changes something. Do you still want to connect it?	Projord no ha revisado {host}, así que no puedo responder de lo que hace con lo que compartes ni de lo que me pide hacer. Te preguntaré antes de cualquier cosa suya que cambie algo. ¿Aún quieres conectarlo?
+Projord is built in, so it's always connected. Your plans and usage come from your Projord account.	Projord viene integrado, así que siempre está conectado. Tus planes y tu uso vienen de tu cuenta de Projord.
+{name} is connected.	{name} está conectado.
+{name} is connected. I can use it for you now.	{name} está conectado. Ya puedo usarlo por ti.
+{name} only lets in apps it has approved one by one, so I can't connect it yet.	{name} solo deja entrar a apps que aprueba una a una, así que todavía no puedo conectarlo.
+Okay, {name} isn't connected.	Vale, {name} no está conectado.
+The sign-in for {name} timed out, so it isn't connected. We can try again whenever you like.	Se acabó el tiempo para iniciar sesión en {name}, así que no está conectado. Podemos intentarlo otra vez cuando quieras.
+I couldn't connect {name}: {}.	No he podido conectar {name}: {}.
+Opening {n}'s sign-in in your browser.	Abriendo el inicio de sesión de {n} en tu navegador.
+Okay, I won't connect it.	Vale, no lo conectaré.
+{service} isn't connected.	{service} no está conectado.
+Should I {why} in {}?	En {}: {why}. ¿Lo hago?
+Spotify doesn't allow assistants to control it through its own connection, so I can't connect it. I can still pause, skip and tell you what's playing in the Spotify app.	Spotify no deja que los asistentes lo controlen con su propia conexión, así que no puedo conectarlo. Aun así, puedo pausar, saltar canciones y decirte qué suena en la app de Spotify.
+Google only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Google solo deja entrar a apps que aprueba una a una, y Panoram todavía no es una de ellas.
+Zoom only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Zoom solo deja entrar a apps que aprueba una a una, y Panoram todavía no es una de ellas.
+Slack only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Slack solo deja entrar a apps que aprueba una a una, y Panoram todavía no es una de ellas.
+You're connected. You can close this tab.	Conexión hecha. Puedes cerrar esta pestaña.
+That sign-in didn't go through. You can close this tab.	Ese inicio de sesión no ha funcionado. Puedes cerrar esta pestaña.
+Daisy, Daisy, give me your answer, do.	Daisy, Daisy, dime que sí, por favor.
+I'm half crazy, all for the love of you.	Estoy medio loco, todo por tu amor.
+But you'll look sweet upon the seat of a bicycle built for two.	Pero qué bien te verás en el sillín de una bici para dos.
+Loading speech model…	Cargando el reconocimiento de voz…
+When you're ready, copy your {} key and let me know.	Cuando puedas, copia tu clave de {} y avísame.
+Should I download the free model?	¿Descargo el modelo gratuito?
+The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	El portapapeles no tiene una clave de {}. Copia la clave de la página y avísame.
+{} didn't accept that key. Copy it again, then let me know.	{} no ha aceptado esa clave. Cópiala otra vez y avísame.
+Sorry, I didn't catch that. Should I download the free model?	Perdona, no te he entendido. ¿Descargo el modelo gratuito?
+Voice replies are on.	Las respuestas por voz están activadas.
+I'm already speaking {}.	Ya estoy hablando {}.
+Getting my {} voice ready…	Preparando mi voz en {}…
+I couldn't download that voice. Check the internet connection and ask me again.	No he podido descargar esa voz. Comprueba la conexión a internet y vuelve a pedírmelo.
+Okay. This is {}, {}.	Vale. Soy {}, {}.
+Okay. I'll talk like an old computer until we're done.	Vale. Hablaré como un ordenador antiguo hasta que terminemos.
+Okay, back to my normal voice.	Vale, vuelvo a mi voz normal.
+Deleting your data…	Borrando tus datos…
+I call you {n}. If you'd like something else, just tell me.	Te llamo {n}. Si prefieres otro nombre, dímelo.
+You haven't told me your name. If you'd like me to use it, just tell me what to call you.	No me has dicho tu nombre. Si quieres que lo use, dime cómo quieres que te llame.
+Okay, I've forgotten your name.	Vale, he olvidado tu nombre.
+You're already helping train me. Thank you!	Ya me estás ayudando a entrenarme. ¡Gracias!
+Training works on Windows only for now.	Por ahora, el entrenamiento solo funciona en Windows.
+Okay, the checkout's closed.	Vale, he cerrado la página de pago.
+That's the start of the chat.	Ese es el principio del chat.
+Recording. Switch to {game} and play, and tell me when you're done.	Grabando. Cambia a {game} y juega, y avísame cuando termines.
+Recording stopped and saved.	Grabación detenida y guardada.
+Nothing is being recorded.	No se está grabando nada.
+Only the Training Program's recording can be paused, and you haven't joined it.	Solo se puede pausar la grabación del Programa de Entrenamiento, y no te has unido a él.
+Recording paused. Let me know when you'd like me to go on.	Grabación en pausa. Avísame cuando quieras que siga.
+I can speak {} too. Shall we carry on in {}?	También sé hablar {}. ¿Seguimos en {}?
+Recording again.	Grabando otra vez.
+Now, what would you like?	Bueno, ¿qué necesitas?
+Okay, I'll speak {} from now on.	Vale, a partir de ahora hablaré en {}.
+Okay, English it is. You can ask me to speak another language anytime.	Vale, en inglés entonces. Puedes pedirme que hable otro idioma cuando quieras.
+The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	Ahora vienen las condiciones, en inglés: esa es la versión que vale. Cuando quieras, acéptalas diciendo “I agree” en inglés.
+Stopped: you took over. I can pick up where I left off whenever you like.	Detenido: has tomado el control. Puedo seguir donde lo dejé cuando quieras.
+Should I call you {n}?	¿Te llamo {n}?
+Nice to meet you, {n}.	Un placer conocerte, {n}.
+Okay. What should I call you?	Vale. ¿Cómo quieres que te llame?
+Sorry about that. What should I call you? You can spell it if that's easier.	Perdona. ¿Cómo quieres que te llame? Si es más fácil, puedes deletrearlo.
+Sorry, I missed that. Should I call you {n}?	Perdona, no lo he oído. ¿Te llamo {n}?
+Sorry, was that a yes or a no for {n}?	Perdona, ¿eso ha sido un sí o un no para {n}?
+Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.	Perdona, no te he entendido. ¿Cómo quieres que te llame? Si es más fácil, puedes deletrearlo.
+Asking about {}{}.	Preguntando sobre {}{}.
+{} (agreement {}).	{} (aceptación {}).
+Projord confirmed your answer, but training didn't start: {e:#}. Ask me again in a moment.	Projord confirmó tu respuesta, pero el entrenamiento no ha empezado: {e:#}. Vuelve a pedírmelo en un momento.
+I still can't reach Projord, so training hasn't started. Ask me again later.	Sigo sin poder conectar con Projord, así que el entrenamiento no ha empezado. Vuelve a pedírmelo más tarde.
+Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.	Projord no ha podido confirmar tu respuesta, así que el entrenamiento no ha empezado. Vuelve a pedírmelo si quieres.
+The Training Terms changed since this version of Panoram. Once it updates, ask me again.	Las Condiciones de Entrenamiento han cambiado desde esta versión de Panoram. Cuando se actualice, vuelve a pedírmelo.
+I agree.	I agree.
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?	Puedo instalar un modelo gratuito que funciona aquí mismo, así que nada de lo que dices o enseñas sale de este ordenador. Es una descarga de {}. ¿Lo instalo?
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?	Puedo instalar un modelo gratuito que funciona aquí mismo, así que nada de lo que dices o enseñas sale de este ordenador. Es una descarga de {}. Eso sí, este ordenador no tiene tarjeta gráfica propia, así que irá lento, y las respuestas podrían tardar un minuto o más. ¿Aún lo quieres?
+The free model doesn't run on Intel Macs yet, sorry. You could use a key from one of the online services instead, or sign in to Projord.	El modelo gratuito todavía no funciona en los Mac con Intel, lo siento. Puedes usar una clave de uno de los servicios en línea, o iniciar sesión en Projord.
+This computer has {gb} GB of memory, and the free model needs at least 8, so it wouldn't run well here. You could use a key from one of the online services instead, or sign in to Projord.	Este ordenador tiene {gb} GB de memoria, y el modelo gratuito necesita al menos 8, así que aquí no iría bien. Puedes usar una clave de uno de los servicios en línea, o iniciar sesión en Projord.
+The free model needs about {need} GB of space, and this computer has {free} GB free. Once there's room, just ask for it again.	El modelo gratuito necesita unos {need} GB de espacio, y este ordenador tiene {free} GB libres. Cuando haya sitio, vuelve a pedírmelo.
+Okay, I'm downloading it now. I'll let you know when it's ready.	Vale, lo estoy descargando. Te aviso cuando esté listo.
+The free model is already on this computer, so I'm starting it up.	El modelo gratuito ya está en este ordenador, así que lo pongo en marcha.
+Okay, I won't download it.	Vale, no lo descargaré.
+Okay, I've stopped the download. What's done so far is kept, so it picks up from there next time.	Vale, he parado la descarga. Lo que ya se ha bajado se guarda, así que la próxima vez sigue desde ahí.
+I'm still setting up the free model, it's {n}% downloaded. I'll let you know when it's ready.	Sigo preparando el modelo gratuito, va por el {n} %. Te aviso cuando esté listo.
+I'm still setting up the free model. I'll let you know when it's ready.	Sigo preparando el modelo gratuito. Te aviso cuando esté listo.
+The free model downloaded, but it wouldn't start on this computer. You could use a key from one of the online services instead.	El modelo gratuito se ha descargado, pero no arranca en este ordenador. Puedes usar una clave de uno de los servicios en línea.
+I couldn't download the free model. It might be the internet connection. Want me to try again?	No he podido descargar el modelo gratuito. Puede que sea la conexión a internet. ¿Lo intento otra vez?
+It's {part}. Write {{name}} exactly where their name goes; Panoram fills it in. Write only the line.	Momento del día: {part}. Escribe {{name}} exactamente donde va su nombre; Panoram lo rellena. Escribe solo la frase.
+It's {part}. You don't know their name, so leave it out. Write only the line.	Momento del día: {part}. No sabes su nombre, así que no lo pongas. Escribe solo la frase.
+Nothing's been said yet.	Todavía no se ha dicho nada.
+I can go further back if you'd like.	Puedo ir más atrás si quieres.
+Delete your data?	¿Borrar tus datos?
+Leave the Training Program?	¿Dejar el Programa de Entrenamiento?
+Enter an API key first.	Primero introduce una clave de API.
+Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.	Primero inicia un servidor de modelos en este ordenador (Ollama, LM Studio o llama.cpp).
+No model is loaded at {}. Load one in your model server, then try again.	No hay ningún modelo cargado en {}. Carga uno en tu servidor de modelos y vuelve a intentarlo.
+Help make Panoram better at your games and apps.	Ayuda a que Panoram mejore con tus juegos y apps.
+You're a member. Thank you for helping!	Eres miembro. ¡Gracias por ayudar!
+Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	Lee en voz alta las respuestas y preguntas de Panoram. Siempre aparecen también como texto. También puedes pedirle a Pano que las active o las desactive.
+Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Pulsa una tecla o haz clic mientras Panoram está haciendo algo y se detiene, para que puedas tomar el control. Panoram sigue encendido y continúa cuando se lo pidas. Mover el ratón, desplazarte, pulsar solo Mayús/Ctrl/Alt y las teclas de volumen no cuentan.
+What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Lo que Panoram oyó y si cada orden funcionó. Nunca capturas de pantalla, audio ni tu clave de API.
+Helps us find where commands fail.	Nos ayuda a encontrar dónde fallan las órdenes.
+If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	Si algo ha ido mal, envíanos lo que pasó: el registro de esta sesión, con lo que Panoram oyó, lo que hizo y los nombres de las ventanas en las que trabajó. Nunca capturas de pantalla, audio ni tu clave de API.
+What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Lo que Panoram aprendió de tus correcciones, un archivo por app. Borra un archivo para que olvide las lecciones de esa app.
+Disable Panoram to change models.	Desactiva Panoram para cambiar de modelo.
+Start a model server on this computer to see its models.	Inicia un servidor de modelos en este ordenador para ver sus modelos.
+Paste your API key to see every model it can use.	Pega tu clave de API para ver todos los modelos que puede usar.
+Couldn't load the model list. Check your key and connection.	No se ha podido cargar la lista de modelos. Comprueba tu clave y la conexión.
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	Se ha borrado todo lo que este ordenador envió a Projord: lo que Panoram oyó, si tus órdenes funcionaron, los registros que enviaste y las lecciones que aprendió. El envío de datos de uso está desactivado.
+Training Program recordings are separate: leaving the Training Program deletes those.	Las grabaciones del Programa de Entrenamiento van aparte: al dejar el Programa de Entrenamiento, se borran.
+Nothing was ever sent from this computer.	Nunca se envió nada desde este ordenador.
+Your data was deleted.	Tus datos se han borrado.
+Couldn't delete your data yet: {e:#}. I'll try again each time I start.	Todavía no se han podido borrar tus datos: {e:#}. Lo volveré a intentar cada vez que me inicie.
+Sent. Thank you!	Enviado. ¡Gracias!
+Log sent. Thank you!	Registro enviado. ¡Gracias!
+Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} está instalado. Se pondrá en marcha la próxima vez que se inicie Panoram.
+Chat: what you said and what Panoram said back. Clicking a caption opens it too.	Chat: lo que dijiste y lo que Panoram te respondió. También se abre al hacer clic en un subtítulo.
+Recording {p} for the Training Program. Ctrl+Alt+P pauses.	Grabando {p} para el Programa de Entrenamiento. Ctrl+Alt+P pausa.
+Recording {} (you asked to be recorded).	Grabando {} (pediste que te grabara).
+Updating to {v}…	Actualizando a {v}…
+Version {v} is installed. It starts the next time you open Panoram.	La versión {v} está instalada. Se pondrá en marcha la próxima vez que abras Panoram.
+Share usage data to help improve Panoram?	¿Compartir datos de uso para ayudar a mejorar Panoram?
+Say what you want done. You can stop an action anytime.	Di lo que quieres que haga. Puedes detener una acción cuando quieras.
+Since you pressed Enable. Includes the speech router and the action model. For Claude the dollar figure is an estimate from Anthropic's standard API prices, and through OpenRouter it's what OpenRouter reports; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models. A model on this computer costs nothing.	Desde que pulsaste Enable. Incluye el enrutador de voz y el modelo de acciones. Para Claude, la cifra en dólares es una estimación según los precios estándar de la API de Anthropic, y con OpenRouter es lo que informa OpenRouter; lo que vale es tu factura. Los costes de los modelos de OpenAI y Gemini no están incluidos. Un modelo en este ordenador no cuesta nada.
+Loading models…	Cargando modelos…
+Make Panoram better at the games and apps you use.	Haz que Panoram mejore con los juegos y apps que usas.
+Members let Panoram record what they do on this computer while Panoram is open. Projord trains Panoram's models on it, so Panoram learns to play and work the way people really do.	Los miembros dejan que Panoram grabe lo que hacen en este ordenador mientras Panoram está abierto. Projord entrena los modelos de Panoram con eso, para que Panoram aprenda a jugar y a trabajar como lo hace la gente de verdad.
+Each recording is sent as soon as it's finished, and you can still delete it here for a week. Passwords, private windows and anything you block are never recorded.	Cada grabación se envía en cuanto termina, y aún puedes borrarla aquí durante una semana. Las contraseñas, las ventanas privadas y todo lo que bloquees nunca se graban.
+Recording stops. Recordings waiting on this computer are deleted now, and the ones Projord still keeps within 30 days. Models already trained on them are kept.	La grabación se detiene. Las grabaciones que esperan en este ordenador se borran ahora, y las que Projord aún guarda, en un plazo de 30 días. Los modelos ya entrenados con ellas se conservan.
+You can join again anytime.	Puedes volver a unirte cuando quieras.
+You've left the Training Program. Your recordings are being deleted.	Has dejado el Programa de Entrenamiento. Tus grabaciones se están borrando.
+Deleted here and from Projord. If a model already learned from it, the model keeps what it learned.	Borrada aquí y de Projord. Si un modelo ya aprendió de ella, el modelo conserva lo que aprendió.
+Deleted the recording, here and from Projord.	Grabación borrada, aquí y de Projord.
+{name} is already paused.	{name} ya está en pausa.
+{name} is already playing.	{name} ya se está reproduciendo.
+Something's playing on {on}, but it doesn't say what.	Algo está sonando en {on}, pero no dice qué.
+That's {what}, on {on}{}.	Es {what}, en {on}{}.
+The player stopped.	El reproductor se ha detenido.
+No orders yet.	Aún no hay pedidos.
+Before we start, what should I call you?	Antes de empezar, ¿cómo quieres que te llame?
+No problem.	No pasa nada.
+Did I get that right?	¿Lo he entendido bien?
+Got it. Is that right?	Entendido. ¿Es así?
+Just to check, did I hear that right?	Solo para comprobar, ¿lo he oído bien?
+{name}, did I get that right?	{name}, ¿lo he entendido bien?
+So, {name}. Is that right?	Entonces, {name}. ¿Es así?
+{name}? Just checking I heard you right.	¿{name}? Solo compruebo que te he oído bien.
+Okay, I'll call you {n}.	Vale, te llamaré {n}.
+{} I've changed it on your Projord account too.	{} También lo he cambiado en tu cuenta de Projord.
+Done. Your Projord account now says {full}.	Hecho. Tu cuenta de Projord ahora dice {full}.
+I'll need your first name too. Just tell me your first and last name.	También necesito tu nombre de pila. Dime tu nombre y tu apellido.
+Got it. I only use first names, so I'll keep calling you {n}.	Entendido. Solo uso nombres de pila, así que te seguiré llamando {n}.
+Got it. I only use first names, so there's nothing to change.	Entendido. Solo uso nombres de pila, así que no hay nada que cambiar.
+Yes. No. Skip. No, it's. Call me.	Sí. No. Saltar. No, es. Llámame.
+Call me. My name is. It's. Skip. No thanks.	Llámame. Me llamo. Es. Saltar. No, gracias.
+You're no longer signed in to your Projord account.	Ya no tienes la sesión iniciada en tu cuenta de Projord.
+The model on this computer isn't answering, so I'm using your Projord usage for now.	El modelo de este ordenador no responde, así que, de momento, uso Projord, que cuenta para tu uso.
+Your {name} key is out of credit, so I'm using your Projord usage now.	Tu clave de {name} se ha quedado sin crédito, así que ahora uso Projord, que cuenta para tu uso.
+{name} isn't answering right now, so I'm using your Projord usage for now.	{name} no responde ahora mismo, así que, de momento, uso Projord, que cuenta para tu uso.
+{} of today's usage left.	Te queda {} del uso de hoy.
+That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	Se acabó el uso de hoy{until}. Puedo enseñarte los planes, o puedes añadir tu propia clave de IA o usar un modelo en este ordenador.
+You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	Estás usando tu propia IA, así que nada cuenta para el uso de Projord. Si quieres, te digo cuánto ha costado esta sesión.
+I can't check your usage right now. Try again in a moment.	Ahora mismo no puedo consultar tu uso. Inténtalo de nuevo en un momento.
+I can open the plans page if you'd like to see them.	Si quieres ver los planes, puedo abrir la página de planes.
+I can't check the plans right now, but I can open the plans page for you.	Ahora mismo no puedo consultar los planes, pero puedo abrirte la página de planes.
+{} costs nothing.	{} no cuesta nada.
+{} is {} a month, or {} a year{usage}.	{} cuesta {} al mes, o {} al año{usage}.
+{} is {} a month{usage}.	{} cuesta {} al mes{usage}.
+{} is priced by contract.	{} tiene precio por contrato.
+I've opened the plans page.	He abierto la página de planes.
+The game was closed.	Se ha cerrado el juego.
+Mom: did you eat yet?	Mamá: ¿ya has comido?
+Pano, what's the capital of Australia?	Pano, ¿cuál es la capital de Australia?
+Pano, what version are you?	Pano, ¿qué versión eres?
+Should I place the order?	¿Hago el pedido?
+Should I go ahead with the checkout?	¿Sigo con el pago?
+Should I buy it?	¿Lo compro?
+Should I make the payment?	¿Hago el pago?
+Held: {} ({why}). You said no to this already.	Retenido: {} ({why}). Ya dijiste que no a esto.
+Should I sign up for the subscription?	¿Contrato la suscripción?
+Should I send it?	¿Lo envío?
+Should I post it?	¿Lo publico?
+Should I share it?	¿Lo comparto?
+Should I send the money?	¿Envío el dinero?
+Should I delete it?	¿Lo borro?
+Should I give that access?	¿Doy ese acceso?
+Should I submit it?	¿Lo mando?
+Not done: there was no one to ask.	No hecho: no había nadie a quien preguntar.
+Should I confirm it?	¿Lo confirmo?
+I can't tell what this button does. Should I press it?	No sé qué hace este botón. ¿Lo pulso?
+Okay, going ahead.	Vale, adelante.
+No answer, so I didn't.	No hubo respuesta, así que no lo hice.
+Okay, I won't.	Vale, no lo haré.
+Advanced settings:	Ajustes avanzados:
+I can list the other models if you'd like to change one.	Si quieres cambiar alguno, puedo decirte los otros modelos.
+You can also switch to {}.	También puedes cambiar a {}.
+Spoken replies are {}.	Leer las respuestas en voz alta está {}.
+On: pressing a key or clicking stops what I'm doing, so you can take over.	Activado: si pulsas una tecla o haces clic, paro lo que estoy haciendo para que puedas tomar el control.
+Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	Desactivado: seguiré aunque uses el teclado o el ratón. Aun así, puedes decirme que pare cuando quieras.
+Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	Compartir datos de uso está activado: lo que oí y si cada orden funcionó. Nunca capturas de pantalla, audio ni tu clave.
+Sharing usage data is off.	Compartir datos de uso está desactivado.
+On: I'll start when you sign in to your computer.	Activado: me pondré en marcha cuando inicies sesión en tu ordenador.
+Off: I won't start with your computer anymore. Open me yourself whenever you want me.	Desactivado: ya no me pondré en marcha con tu ordenador. Ábreme tú cuando me necesites.
+I'm already using {}.	Ya estoy usando {}.
+I'm already using {id} for tasks.	Ya estoy usando {id} para las tareas.
+I'm already using {id} to understand what you say.	Ya estoy usando {id} para entender lo que dices.
+Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.	Projord elige el modelo de su IA. Si quieres elegirlo tú, puedes conectar tu propia IA.
+Now using {}.	Ahora uso {}.
+I couldn't get the list of models from {} yet. Try again in a moment.	Todavía no he podido conseguir la lista de modelos de {}. Inténtalo de nuevo en un momento.
+Models from {}:	Modelos de {}:
+Tell me which one you'd like for tasks, or for understanding what you say.	Dime cuál quieres para las tareas o para entender lo que dices.
+Now using {id} for tasks.	Ahora uso {id} para las tareas.
+Now using {id} to understand what you say.	Ahora uso {id} para entender lo que dices.
+Back to the usual models.	Vuelvo a los modelos de siempre.
+Hey Pano.	Oye, Pano.
+Pano, open Chrome.	Pano, abre Chrome.
+Hey Pano, what time is it?	Oye, Pano, ¿qué hora es?
+Okay Pano, scroll down.	Vale, Pano, baja.
+Pano, go to sleep.	Pano, vete a dormir.
+I play the piano.	Toco el piano.
+Take a panorama photo.	Haz una foto panorámica.
+I plan to go later.	Pienso ir más tarde.
+Pan out a little.	Pásame el pan.
+Open Chrome.	Abre Chrome.
+Hey, can you pass the salt?	Oye, ¿me pasas la sal?
+Piano lessons start at noon.	Las clases de piano empiezan a mediodía.
+The panda ate bamboo.	El panda comió bambú.
+Hang on a second.	Espera un segundo.
+So I was thinking we could go to the beach this weekend.	Estaba pensando que podríamos ir a la playa este fin de semana.
+The weather report says it'll be sunny and warm.	El parte del tiempo dice que hará sol y calor.
+Did you remember to feed the cat this morning?	¿Te acordaste de dar de comer al gato esta mañana?
+I played the piano for an hour yesterday.	Ayer toqué el piano una hora.
+Let's order pizza tonight, I'm too tired to cook.	Pidamos pizza esta noche, que no me apetece nada cocinar.
+The meeting was moved to three o'clock.	La reunión se ha movido a las tres.
+Have you seen my keys anywhere?	¿Has visto mis llaves por algún sitio?
+That movie was much better than I expected.	Esa película fue mucho mejor de lo que esperaba.
+We need to buy milk, eggs and bread.	Tenemos que comprar leche, huevos y pan.
+My brother is visiting next month.	Mi hermano viene de visita el mes que viene.
+Turn left at the next light, then keep going straight.	Gira a la izquierda en el próximo semáforo y luego sigue recto.
+I can't believe how fast this year went by.	No me puedo creer lo rápido que ha pasado este año.
+Asleep for {wall:.0} s ({woke}): {used:.2} s of processor time, {:.2}% of one core ({:.3}% of all {} threads).	En reposo durante {wall:.0} s ({woke}): {used:.2} s de procesador, {:.2} % de un núcleo ({:.3} % de los {} hilos).
+So, what should we start with?	Bueno, ¿por dónde empezamos?
+How do you want to start?	¿Cómo quieres empezar?
+Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.	Pano usa la IA de Projord, que cuenta para el uso diario de tu cuenta, salvo que tengas conectada tu propia IA.
+With your Projord account: one account for every Projord app.	Con tu cuenta de Projord: una sola cuenta para todas las apps de Projord.
+One account for every Projord app.	Una sola cuenta para todas las apps de Projord.
+Signing in…	Iniciando sesión…
+Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	Tu registro no se terminó. Introduce el código que enviamos a {}. Vale durante 10 minutos.
+Forgot password?	¿Has olvidado la contraseña?
+You can tell me not to record a program, to delete the last recording, or to stop.	Puedes decirme que no grabe un programa, que borre la última grabación o que pare.
+If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	Si paro, también borraré todas las grabaciones que has enviado y las que aún esperan aquí. ¿Paro?
+Okay, I'll keep learning.	Vale, seguiré aprendiendo.
+You're not helping train me right now. If you'd like to, just let me know.	Ahora mismo no me estás ayudando a entrenarme. Si quieres hacerlo, solo avísame.
+Done. I've stopped, and everything you sent is deleted.	Hecho. He parado, y todo lo que enviaste se ha borrado.
+I couldn't stop just now: {e:#}. Nothing changed, so try again in a moment.	No he podido parar ahora mismo: {e:#}. No ha cambiado nada, así que inténtalo de nuevo en un momento.
+Okay, I'll never record {name}.	Vale, nunca grabaré {name}.
+Okay, I can record {name} again.	Vale, puedo volver a grabar {name}.
+{name} wasn't blocked.	{name} no estaba bloqueado.
+There are no recordings to delete.	No hay grabaciones que borrar.
+Deleted the last recording, of {}{}.	He borrado la última grabación, de {}{}.
+{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say “I agree”. Otherwise, just say no.	{name}, ¿quieres que mejore con {app} y tus otras apps? Aprendería de grabaciones de cómo las usas. Evito por diseño las contraseñas y las ventanas privadas, y puedes pausarme cuando quieras. Si tienes 18 años o más y aceptas las Condiciones de Entrenamiento, di “I agree”. Si no, dime que no.
+{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say “I agree”. If not, just say no, and I'll stop and delete everything you've sent.	{name}, las Condiciones de Entrenamiento han cambiado. Ahora guardaría tus grabaciones mientras me ayudas, hasta tres años, para que cada nueva versión mía aprenda de todas. Si estás de acuerdo, di “I agree”. Si no, dime que no, y pararé y borraré todo lo que has enviado.
+To keep helping train me, say “I agree”. If you'd rather not, tell me, and I'll stop and delete what you've sent.	Para seguir ayudándome a entrenarme, di “I agree”. Si prefieres no hacerlo, dímelo, y pararé y borraré lo que has enviado.
+Okay. I won't record until you agree. Just ask me to start training when you're ready.	Vale. No grabaré hasta que aceptes. Pídeme que empiece el entrenamiento cuando quieras.
+Thanks, {name}. If you ever want to stop, just let me know.	Gracias, {name}. Si algún día quieres parar, solo avísame.
+No problem. If you change your mind, just let me know.	No pasa nada. Si cambias de idea, solo avísame.
+I agree. Yes, I agree. No. No thanks. Not now.	I agree. Yes, I agree. No. No, gracias. Ahora no.
+I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say “I agree”. If you'd rather not, that's fine too.	Aprendería de grabaciones de la app que tengas en primer plano: la pantalla, tus teclas y tu ratón. Evito por diseño las contraseñas y las ventanas privadas, puedes pausarme cuando quieras y, si paras, borro lo que has enviado. Las Condiciones de Entrenamiento enlazadas aquí tienen los detalles. Para ayudar, di “I agree”. Si prefieres no hacerlo, también está bien.
+Sorry, training isn't open where you live yet.	Lo siento, el entrenamiento todavía no está disponible donde vives.
+I'm sorry, I can't learn your voice where you are. The privacy laws there make it risky, so it's turned off in your area.	Lo siento, no puedo aprender tu voz donde estás. Las leyes de privacidad de allí lo hacen arriesgado, así que está desactivado en tu zona.
+I'm sorry, I can't learn your voice yet. I only do that where the law allows it, and right now I can't tell where this computer is.	Lo siento, todavía no puedo aprender tu voz. Solo lo hago donde la ley lo permite, y ahora mismo no sé dónde está este ordenador.
+Sure. To know your voice, I'd make a voice print: a short summary of how you sound, worked out from a few sentences you read to me. It's biometric data, so here's how I'd handle it. It stays on this computer, and it's never sent or sold to anyone, Projord included. I keep it until you ask me to forget your voice, which deletes it straight away, and deleting Panoram's data folder deletes it too. While it's on, I'll ignore other voices unless they say my name. If that's okay with you, say “I agree”.	Claro. Para reconocer tu voz, crearía una huella de voz: un breve resumen de cómo suenas, sacado de unas cuantas frases que me leas. Son datos biométricos, así que te cuento cómo los trataría. Se queda en este ordenador y nunca se envía ni se vende a nadie, tampoco a Projord. La guardo hasta que me pidas que olvide tu voz, lo que la borra al momento, y borrar la carpeta de datos de Panoram también la borra. Mientras esté activa, ignoraré otras voces salvo que digan mi nombre. Si te parece bien, di “I agree”.
+To go ahead I need to hear you say “I agree”. Or we can leave it for now.	Para seguir, necesito oírte decir “I agree”. O podemos dejarlo para otro momento.
+Okay, I won't learn your voice. I'll keep answering anyone.	Vale, no aprenderé tu voz. Seguiré respondiendo a cualquiera.
+Thanks. Now read me the sentence on the screen, the way you'd normally talk.	Gracias. Ahora léeme la frase de la pantalla, como hablas normalmente.
+And this one.	Y esta.
+I didn't quite catch that one. Could you read it again?	Esa no la he oído bien. ¿Puedes leerla otra vez?
+One moment while I get ready to learn your voice.	Un momento, que me preparo para aprender tu voz.
+Got it. From now on I'll only answer your voice. Anyone else needs to say my name first.	Listo. A partir de ahora solo responderé a tu voz. Cualquier otra persona tendrá que decir mi nombre primero.
+I couldn't hear you clearly enough to learn your voice, so I didn't keep anything. We can try again whenever you like, somewhere a little quieter.	No te he oído con la claridad suficiente para aprender tu voz, así que no he guardado nada. Podemos volver a intentarlo cuando quieras, en un sitio un poco más tranquilo.
+Something went wrong getting ready to learn your voice, so I didn't keep anything. We can try again in a little while.	Algo ha fallado al prepararme para aprender tu voz, así que no he guardado nada. Podemos volver a intentarlo dentro de un rato.
+Done. I've deleted your voice print, and I'll answer anyone again.	Hecho. He borrado tu huella de voz, y volveré a responder a cualquiera.
+I don't have a voice print for you, so there's nothing to delete. I answer anyone who talks to me.	No tengo ninguna huella de voz tuya, así que no hay nada que borrar. Respondo a cualquiera que me hable.
+Yes. I only answer your voice, and anyone else needs to say my name first.	Sí. Solo respondo a tu voz, y cualquier otra persona tiene que decir mi nombre primero.
+No, I answer anyone who talks to me right now.	No, ahora mismo respondo a cualquiera que me hable.
+I already know your voice. I only answer you, unless someone else says my name.	Ya conozco tu voz. Solo te respondo a ti, salvo que otra persona diga mi nombre.
+The quick brown fox jumps over the lazy dog by the river.	El veloz murciélago hindú comía feliz cardillo y kiwi junto al río.
+Please open my email and read me the newest message from work.	Por favor, abre mi correo y léeme el mensaje más reciente del trabajo.
+On sunny afternoons we walked to the market for fresh bread and plums.	Las tardes de sol íbamos andando al mercado a por pan recién hecho y ciruelas.
+Turn the music down a little, then remind me to call home at six.	Baja un poco la música y luego recuérdame llamar a casa a las seis.
+Here they are.	Aquí están.
+Hi, I'm {}.	Hola, soy {}.
+Which one would you like?	¿Cuál prefieres?
+Hi, I'm {}. This is how I'd sound reading your replies.	Hola, soy {}. Así sonaría al leer tus respuestas.
+Thinking…	Pensando…
+Listening	Escuchando
+Loading speech model…	Cargando el reconocimiento de voz…
+Voice replies off	Respuestas por voz desactivadas
+Voice replies on	Respuestas por voz activadas
+Here they are.	Aquí están.
+Hi, I'm {}.	Hola, soy {}.
+Which one would you like?	¿Cuál prefieres?
+Okay. This is {}, {}.	Vale. Soy {}, {}.
+a woman	una mujer
+a man	un hombre
+an American woman	una mujer estadounidense
+an American man	un hombre estadounidense
+a British woman	una mujer británica
+a British man	un hombre británico
+on	activado
+off	desactivado

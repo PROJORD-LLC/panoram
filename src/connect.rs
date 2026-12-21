@@ -108,7 +108,10 @@ pub fn choice(heard: &str) -> Option<Choice> {
     let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
     let service = if has(&["openrouter", "open router"]) {
         Some(Provider::OpenRouter)
-    } else if has(&["anthropic", "claude", "clod", "cloud key"]) {
+    } else if has(&["anthropic", "claude", "clod", "cloud key"])
+        // However the speech model spells it: "antheropic", "anthropics", "anthro pic".
+        || w.split_whitespace().any(|x| x.starts_with("anthro") || x.starts_with("anthero") || x.starts_with("antro"))
+    {
         Some(Provider::Anthropic)
     } else if has(&["openai", "open ai", "chatgpt", "chat gpt", "gpt"]) {
         Some(Provider::OpenAI)
@@ -158,7 +161,7 @@ pub fn meant(heard: &str) -> Option<&'static str> {
 pub const ABOUT_KEYS: &str = "A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.";
 
 /// "What's Ollama?", "is the free one any good?".
-pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
+pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so what it works on stays there. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
 
 /// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
 pub fn wants_other(heard: &str) -> bool {
@@ -193,6 +196,18 @@ pub fn is_cancel(heard: &str) -> bool {
         .any(|p| w.contains(&format!(" {p} ")))
 }
 
+/// "Skip", "later", "not now": pausing setup at the AI step (owner, Dec 21, 2026). Setup can't be
+/// skipped, since Pano needs an AI; Pano turns off and picks up at the same step next time.
+pub fn wants_pause(heard: &str) -> bool {
+    let w = words(heard);
+    ["skip", "later", "not now", "not right now", "another time", "some other time", "not today", "pause"]
+        .iter()
+        .any(|p| w.contains(&format!(" {p} ")))
+}
+
+/// Said when setup pauses, just before Pano turns off.
+pub const PAUSED: &str = "Okay. We can finish this next time you turn me on.";
+
 /// "I've copied my key", "done", "got it".
 pub fn says_copied(heard: &str) -> bool {
     let w = words(heard);
@@ -205,6 +220,23 @@ pub fn says_copied(heard: &str) -> bool {
 }
 
 /// "Done" after installing a model program.
+/// "Approved", "I'm signed in", "done": they think the sign-in is finished, so check now.
+pub fn says_signed_in(heard: &str) -> bool {
+    let w = words(heard);
+    [
+        "approved", "approve", "approve it", "signed in", "logged in", "i m in", "im in", "i m signed", "done", "finished", "did it", "all set",
+        "pressed it", "clicked it", "it worked", "ok", "okay",
+    ]
+    .iter()
+    .any(|p| w.contains(&format!(" {p} ")))
+}
+
+/// They said they'd finished signing in, but Projord hasn't heard yet.
+pub fn sign_in_not_yet(code: &str) -> (String, String) {
+    let line = "Not yet. Sign in, and if it shows this code, press Approve.";
+    with_code(line.to_string(), line.to_string(), code)
+}
+
 pub fn says_done(heard: &str) -> bool {
     let w = words(heard);
     ["done", "ready", "installed", "it's running", "try again", "check again", "okay", "ok"].iter().any(|p| w.contains(&format!(" {p} ")))
@@ -217,7 +249,7 @@ pub fn key_page_line(p: Provider) -> String {
         Provider::OpenAI => "Add a payment method under Billing first: ChatGPT Plus doesn't include it.",
         Provider::Gemini => "There's a free tier to start with.",
         Provider::OpenRouter => "Add credits for the best models.",
-        Provider::Local => "",
+        Provider::Local | Provider::Projord => "",
     };
     format!(
         "I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.",
@@ -233,6 +265,7 @@ pub fn name(p: Provider) -> &'static str {
         Provider::Gemini => "Google",
         Provider::OpenRouter => "OpenRouter",
         Provider::Local => "this computer",
+        Provider::Projord => "Projord",
     }
 }
 
@@ -247,19 +280,139 @@ pub fn looks_like_key(p: Provider, key: &str) -> bool {
         Provider::OpenRouter => k.starts_with("sk-or-"),
         Provider::OpenAI => k.starts_with("sk-") && !k.starts_with("sk-ant-") && !k.starts_with("sk-or-"),
         Provider::Gemini => k.starts_with("AIza"),
-        Provider::Local => false,
+        Provider::Local | Provider::Projord => false,
     }
 }
 
 /// Opens a page in the browser (a service's key page, or where to get a model program).
-pub fn open_page(url: &str) {
-    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(opener).arg(url).spawn();
+/// On Windows this asks the shell to open it in the default browser (ShellExecute), the same way a
+/// link clicked anywhere else opens: `explorer <url>` doesn't reliably open a browser on Windows 11.
+/// False when no browser took it (none installed, or none set as the default).
+pub fn open_page(url: &str) -> bool {
+    open_page_titled(url, None)
+}
+
+/// Projord's sign-in page. Opened again while a tab of it is already showing, no browser window
+/// changes title, so the window showing Projord's page is the one brought forward.
+pub fn open_sign_in_page(url: &str) -> bool {
+    open_page_titled(url, Some("Projord"))
+}
+
+/// `title`: part of the page's title, to find its window by.
+fn open_page_titled(url: &str, title: Option<&'static str>) -> bool {
+    // The bar keeps off the page for a while (uncover.rs).
+    crate::uncover::page_opened();
+    #[cfg(not(windows))]
+    let _ = title;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (verb, target) = (wide("open"), wide(url));
+        let before = browser_windows();
+        // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns.
+        let done = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+        };
+        // Above 32 means it opened. Otherwise (31: nothing set to open web pages) no browser will.
+        if done as isize <= 32 {
+            return false;
+        }
+        bring_browser_forward(before, title);
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        // Both hand the page over and return at once; they fail when nothing can open it.
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(opener).arg(url).status().is_ok_and(|s| s.success())
+    }
+}
+
+/// When no browser opened the sign-in page: the address and code, for a phone or another computer.
+pub fn no_browser_line(verify_url: &str, code: &str) -> (String, String) {
+    let page = verify_url.split('?').next().unwrap_or(verify_url).trim_start_matches("https://").trim_start_matches("http://");
+    let line = |p: &str| {
+        format!("I couldn't open a browser. On your phone, go to {p} and enter this code.")
+    };
+    // The address said as it reads; the code shown under the words, as a connection's icon is.
+    with_code(line(page), line(&page.replace('.', " dot ").replace('/', " slash ")), code)
+}
+
+/// A line shown with `code` in its box on its own row below, and said without it: Pano says
+/// exactly the words it shows, and the code isn't one of them (overlay::code).
+fn with_code(shown: String, said: String, code: &str) -> (String, String) {
+    (format!("{shown}\n{}", crate::overlay::code(code)), said)
+}
+
+#[cfg(windows)]
+const BROWSERS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "iexplore", "waterfox", "librewolf"];
+
+/// The browsers' windows, front first: (id, title).
+#[cfg(windows)]
+fn browser_windows() -> Vec<(u32, String)> {
+    let Ok(all) = xcap::Window::all() else { return vec![] };
+    all.into_iter()
+        .filter(|w| {
+            let app = w.app_name().unwrap_or_default().to_lowercase();
+            let stem = std::path::Path::new(app.trim()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            BROWSERS.iter().any(|b| stem == *b || stem.contains(b))
+        })
+        .filter_map(|w| Some((w.id().ok()?, w.title().unwrap_or_default())))
+        .filter(|(_, t)| !t.trim().is_empty())
+        .collect()
+}
+
+/// A page opened in a browser that's already running lands in a tab behind the window in front,
+/// as Windows won't let the browser take the front itself: it looked as if nothing opened. Bring
+/// forward the browser window that changed (a new window, or a new tab's title), or else the
+/// front one, once the page has had a moment to load.
+#[cfg(windows)]
+fn bring_browser_forward(before: Vec<(u32, String)>, title: Option<&'static str>) {
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let until = start + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = browser_windows();
+            if let Some((id, _)) = now.iter().find(|w| !before.contains(w)) {
+                let _ = crate::desktop::raise(*id);
+                return;
+            }
+            // The page was already open, so nothing changed: its window, once the browser has
+            // had a moment to switch to the tab.
+            if let Some(t) = title.filter(|_| start.elapsed() > std::time::Duration::from_millis(600)) {
+                if let Some((id, _)) = now.iter().find(|(_, wt)| wt.contains(t)) {
+                    let _ = crate::desktop::raise(*id);
+                    return;
+                }
+            }
+        }
+        if let Some((id, _)) = browser_windows().first() {
+            let _ = crate::desktop::raise(*id);
+        }
+    });
 }
 
 /// The text on the clipboard, once. Not logged anywhere.
 pub fn clipboard_text() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())
+    let t = arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())?;
+    // Whatever it is, it never reaches the log if it's a key.
+    if looks_like_key(Provider::Anthropic, &t) || looks_like_key(Provider::OpenAI, &t) || looks_like_key(Provider::Gemini, &t) || looks_like_key(Provider::OpenRouter, &t) {
+        crate::logs::hide(&t);
+    }
+    Some(t)
+}
+
+/// The key is saved: it comes off the clipboard, where any program could read it. Only if the
+/// clipboard still holds that key (something copied since is left alone).
+pub fn forget_copied_key(key: &str) {
+    crate::logs::hide(key);
+    let Ok(mut c) = arboard::Clipboard::new() else { return };
+    if c.get_text().is_ok_and(|t| t.trim() == key.trim()) {
+        let _ = c.clear();
+    }
 }
 
 /// Asks the service whether the key works (by listing its models; OpenRouter: its key page).
@@ -314,8 +467,9 @@ pub fn apply(cfg: &mut crate::config::Config, c: &Connection) {
         Connection::Local(url) => {
             cfg.local_url = url.clone();
             cfg.provider = Provider::Local;
-            // Panoram's own server for the free model: started again each time Panoram opens.
-            cfg.free_model = crate::free_model::is_ours(url);
+            // A server Panoram started (the free model, a model file it found, Ollama or LM
+            // Studio): started again each time Panoram opens (local.rs).
+            crate::local::remember(cfg, url);
         }
         // Projord's AI follows from being signed in with no AI of your own (config.rs).
         Connection::Projord => {}
@@ -336,18 +490,26 @@ pub fn connected_line(c: &Connection) -> String {
 
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
-    let line = |c: &str| {
-        format!("I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.")
-    };
-    (line(code), line(&crate::account::spoken_code(code)))
+    let line = "I've opened the sign-in page. Sign in, and if it shows this code, press Approve.";
+    with_code(line.to_string(), line.to_string(), code)
 }
+
+/// "Open it again", "I closed the page", "where's the page": the sign-in page is opened again.
+pub fn wants_page_again(heard: &str) -> bool {
+    let w = words(heard);
+    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
+    // words() splits at apostrophes: "can't" is "can t".
+    has(&["again", "reopen", "re open", "closed it", "closed the", "lost it", "lost the", "can t find", "cannot find", "didn t open", "did not open", "where is", "where s"])
+        && has(&["open", "page", "it", "tab", "browser", "sign in", "website", "site", "link"])
+        && !has(&["code", "say", "repeat"])
+}
+
+pub const SIGN_IN_PAGE_AGAIN: &str = "Opened it again.";
 
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
-    let line = |c: &str| {
-        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.")
-    };
-    (line(code), line(&crate::account::spoken_code(code)))
+    let line = "Waiting for you to sign in with this code. I can open the page again, or we can connect another way.";
+    with_code(line.to_string(), line.to_string(), code)
 }
 
 pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again, or you can choose another way.";
@@ -363,6 +525,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hears_that_signing_in_is_done() {
+        for s in ["Approved.", "I approved it", "I'm signed in", "I'm in.", "Done", "Logged in"] {
+            assert!(says_signed_in(s), "{s}");
+        }
+        for s in ["Where's the page?", "Never mind", "What's the weather"] {
+            assert!(!says_signed_in(s), "{s}");
+        }
+        let (shown, said) = sign_in_not_yet("WDJB-MJHT");
+        assert_eq!(crate::overlay::without_codes(&shown), said);
+    }
+
+    #[test]
+    fn no_browser_gives_the_address() {
+        let (shown, said) = no_browser_line("https://accounts.projord.com/device?code=WDJB-MJHT", "WDJB-MJHT");
+        assert!(shown.contains("go to accounts.projord.com/device and enter this code."), "{shown}");
+        assert!(shown.ends_with(&format!("\n{}", crate::overlay::code("WDJB-MJHT"))), "{shown}");
+        assert!(said.contains("accounts dot projord dot com slash device") && !said.contains("WDJB"), "{said}");
+    }
+
+    #[test]
+    fn opens_the_sign_in_page_again() {
+        for s in ["Can you open it again?", "Open the page again", "I closed the tab", "Where's the page?", "It didn't open.", "Reopen it"] {
+            assert!(wants_page_again(s), "{s}");
+        }
+        for s in ["What's the code again?", "Say it again", "Never mind", "Okay", "I'm signing in now"] {
+            assert!(!wants_page_again(s), "{s}");
+        }
+    }
+
+    #[test]
     fn understands_the_choices() {
         assert_eq!(choice("Gemini."), Some(Choice::Service(Provider::Gemini)));
         assert_eq!(choice("My own Gemini key"), Some(Choice::Service(Provider::Gemini)));
@@ -373,6 +565,12 @@ mod tests {
         assert_eq!(choice("Ollama"), Some(Choice::Local));
         assert_eq!(choice("My own key."), Some(Choice::OwnKey));
         assert_eq!(choice("What's the weather?"), None);
+        // Switching while on another service's page, however the speech model spells it.
+        assert_eq!(choice("Can we actually do antheropic?"), Some(Choice::Service(Provider::Anthropic)));
+        assert_eq!(choice("Anthropics, please."), Some(Choice::Service(Provider::Anthropic)));
+        // A move is Pano's own control (engine.rs base_command), never a choice here.
+        assert_eq!(rules_label("Can you move out of that way?"), None);
+        assert!(crate::router::bar_command("Can you move out of that way?", true).is_some(), "a move");
     }
 
     #[test]
@@ -403,8 +601,11 @@ mod tests {
         assert!(agreement_line(&a).starts_with("Projord has updated its Terms of Service and Privacy Policy."));
         assert_eq!(agreement_links(&a)[1], ("Privacy Policy", "https://projord.com/privacy"));
         let (shown, said) = sign_in_page_line("WDJB-MJHT");
-        assert!(shown.contains("code WDJB-MJHT."), "{shown}");
-        assert!(said.contains("code W D J B, M J H T."), "{said}");
+        // Pano says exactly the words it shows; the code is shown in its box, not said.
+        for (shown, said) in [(shown, said), waiting_sign_in_line("WDJB-MJHT")] {
+            assert!(shown.contains(&crate::overlay::code("WDJB-MJHT")), "{shown}");
+            assert_eq!(crate::overlay::without_codes(&shown), said);
+        }
     }
 
     #[test]

@@ -1,0 +1,380 @@
+I'm Panoram version {}, built on {}.	我是 Panoram {} 版，构建于 {}。
+I was made by Projord.	我是 Projord 做的。
+I'm Pano, the voice of Panoram.	我是 Pano，Panoram 的声音。
+Yes, I'm listening. I turn what you say into text right here on this computer. Whenever you'd like me off, just tell me.	是的，我在听。你说的话就在这台电脑上转成文字。想让我关掉的时候，跟我说一声就行。
+Yes, I'm recording you playing {}. Tell me when you're done.	是的，我正在录制你玩{}。结束了告诉我。
+I'm set to record {}, and I'll start once it's in front and something's happening. You can call it off anytime.	我已设置好录制{}，等它显示在最前面、开始有动静时就开始录。你随时可以取消。
+Yes, I'm recording {p} to help train me. You can pause me anytime.	是的，我正在录制{p}，用来训练我。你随时可以让我暂停。
+Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.	现在没有。不过你在帮忙训练我，所以能录的时候，我会录下你正在用的程序。你随时可以让我暂停。
+No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.	没有，我现在什么都没在录。你说的话我会在这台电脑上转成文字，并留一份文字记录。
+Couldn't reach Projord's sign-in service. Try again in a moment.	连不上 Projord 的登录服务。请稍后再试。
+Projord has updated its terms, and they need agreeing to first.	Projord 更新了条款，需要先同意。
+Changes are made at accounts.projord.com (name, username, picture, emails, password).	可以在 accounts.projord.com 修改（名字、用户名、头像、邮箱、密码）。
+No change seen before the timeout.	超时前没有看到变化。
+Nothing on screen changed since the last image you saw.	自你上次看到的图片以来，屏幕没有任何变化。
+The terms haven't been agreed to yet.	还没有同意条款。
+Stopped: out of today's Projord usage.	已停止：今天的 Projord 额度用完了。
+Something went wrong talking to the AI service.	和 AI 服务通信时出了问题。
+Sorry, something went wrong talking to the AI service.	抱歉，和 AI 服务通信时出了问题。
+{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\n这个任务是另一个模型开始的。附上的截图是屏幕现在的样子：先看看哪些已经做完了，再把请求完成。
+I stopped because the task was taking too many steps.	步骤太多了，所以我停了下来。
+There's no learned model for the program in front. Use play or keep_going instead.	最前面的程序没有学过的模型。请改用 play 或 keep_going。
+The fast player can't run here: the window in front is a checkout, payment, mail or chat window, where its quick presses could buy or send something. It's for games.	快速播放器不能在这里运行：最前面的窗口是结账、付款、邮件或聊天窗口，快速按键可能会买下或发出什么东西。它是给游戏用的。
+Window focused.	窗口已切到前面。
+Watching the screen…	正在看屏幕…
+Reuters says" or "according to Wikipedia".	路透社报道"或"据维基百科"。
+I couldn't check the web, so this may be out of date.	我没能查网络，所以这可能不是最新的。
+Nothing yet this session.	这次还没有内容。
+This session: {asks}, free (a model on this computer).	这次：{asks}，免费（这台电脑上的模型）。
+This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	这次：{asks}，大约 {}。这是估算：以服务商的账单为准。
+This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	这次：{asks}。我不知道这个模型的价格，所以算不出费用。
+I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	我打开了课程文件夹：每个应用一个文件，里面是我从你的纠正中学到的东西。删掉一个文件，我就会忘掉那个应用的课程。
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	这会删除这台电脑发给 Projord 的内容：我听到的话、你的指令是否成功、你发送的日志和我学到的课程，并关闭使用数据共享。你对条款的同意会保留，训练计划的录制内容另外处理。要删除吗？
+Okay, nothing was deleted.	好的，什么都没删。
+Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
+Payment done. Thank you! It can take a minute to show on your account.	付款完成。谢谢！可能要一分钟左右才会显示在你的账户里。
+Okay, the checkout's closed and nothing was bought.	好的，结账页面已关闭，没有购买任何东西。
+Claude Code wants to {why}. Should it?	Claude Code 想要：{why}。允许吗？
+Claude Code wants to {why}: {detail}. Should it?	Claude Code 想要：{why}（{detail}）。允许吗？
+Claude Code stopped working in {name}.	Claude Code 已停止在 {name} 中工作。
+Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	在这台电脑上运行模型：免费，数据不会离开这台电脑。\n1. 安装 Ollama、LM Studio 或 llama.cpp。\n2. 加载一个能看图、能用工具的模型，比如 Qwen3.5 9B。\n3. Panoram 会自己找到它，或者把它的地址粘贴到这里。\n\n需要约 8 GB 显存的显卡；比在线服务慢，也没那么准确。
+A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.	密钥就像一个密码，让我能用你的账户使用 AI 服务。你在服务的网站上创建它，我用了多少就付给他们多少，通常每次几美分。Google Gemini 有免费额度可以先用。你的密钥保存在这台电脑上，只会发给那个服务。
+The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.	免费方案直接在你的电脑上运行模型，所以你说的话和屏幕内容都不会离开这台电脑。我可以帮你下载，也可以用你已经在 Ollama 或 LM Studio 里运行的模型。它比在线服务慢，出错也更多，在有显卡的高性能电脑上效果最好。
+Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?	好的。你可以登录你的 Projord 账户，或者连接你自己的 AI。你想选哪个？
+I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.	连接 AI 之后我就能回答了。从我打开的页面复制你的 {} 密钥，复制好了告诉我。
+Okay, I'll leave the AI service as it is.	好的，AI 服务保持不变。
+Add credits under Billing first: a Claude subscription doesn't include it.	请先在 Billing 里充值：Claude 订阅不包含这项。
+Add a payment method under Billing first: ChatGPT Plus doesn't include it.	请先在 Billing 里添加付款方式：ChatGPT Plus 不包含这项。
+There's a free tier to start with.	有免费额度可以先用。
+Add credits for the best models.	想用最好的模型，就充值吧。
+I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	我已经在浏览器里打开了 {} 创建密钥的页面。{tip} 复制密钥，好了告诉我。
+To get started, sign in to your Projord account, or connect your own AI. Which would you like?	先登录你的 Projord 账户，或者连接你自己的 AI。你想选哪个？
+You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	你可以连接 Anthropic、OpenAI、Google Gemini 或 OpenRouter 的密钥，或者用这台电脑上的免费模型。选哪个？
+Connected to {}.	已连接到 {}。
+Connected to the model on this computer.	已连接到这台电脑上的模型。
+You're signed in, so I'll use Projord's AI.	你已登录，所以我会用 Projord 的 AI。
+Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.	登录 Projord。我自己的 AI。我自己的密钥。这台电脑。OpenAI。Anthropic。Claude。Google Gemini。OpenRouter。我复制好密钥了。好了。算了。其实我想换一个。
+I've opened Projord's sign-in page in your browser. Sign in there, and check it shows the code {c}. I'll carry on once you're in.	我已经在浏览器里打开了 Projord 的登录页面。请在那里登录，并确认页面显示的代码是 {c}。你登录后我就继续。
+I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.	我在等你在我打开的页面上登录。代码是 {c}。如果想换个方式，跟我说就行。
+The sign-in page timed out. We can try again, or you can choose another way.	登录页面超时了。我们可以再试一次，你也可以换个方式。
+The sign-in was turned down on the page. We can try again, or you can choose another way.	登录在页面上被拒绝了。我们可以再试一次，你也可以换个方式。
+I can't reach Projord to sign in right now. Try again in a moment, or choose another way.	我现在连不上 Projord，没法登录。请稍后再试，或者换个方式。
+Okay, I won't sign in.	好的，我不登录了。
+You're already signed in to Projord.	你已经登录 Projord 了。
+You're signed in to Projord. I'll keep using your own AI.	你已登录 Projord。我会继续用你自己的 AI。
+Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?	抱歉，我没听清。你想登录你的 Projord 账户，还是连接你自己的 AI？
+Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.	抱歉，我没听清是哪个。你可以选 Anthropic、OpenAI、Google Gemini 或 OpenRouter，或者这台电脑上的免费模型。
+Would you like to sign in to your Projord account, or connect your own AI?	你想登录你的 Projord 账户，还是连接你自己的 AI？
+Should I open the checkout for {} by the {per}?	要我打开 {}（按{per}付费）的结账页面吗？
+Should I open the checkout for the ${d} credit pack?	要我打开 ${d} 充值包的结账页面吗？
+Nothing's connected yet, apart from Projord, which is built in.	还没有连接任何服务，只有内置的 Projord。
+You've connected {}, and Projord is built in.	你已连接 {}，Projord 是内置的。
+Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.	Projord 是内置的，所以不能断开。退出你的 Projord 账户后，需要它的功能就会停止。
+That isn't connected.	那个没有连接。
+{name} isn't connected.	{name} 没有连接。
+Okay, {} is disconnected, and its sign-in is gone from this computer.	好的，{} 已断开，它的登录信息也已从这台电脑上删除。
+Projord hasn't checked {host}, so I can't vouch for what it does with what you share or what it asks me to do. I'll check with you before anything it does that changes something. Do you still want to connect it?	Projord 没有检查过 {host}，所以我无法保证它会怎么处理你分享的内容，或者它会让我做什么。它要做任何会改动东西的事之前，我都会先问你。你还想连接它吗？
+Projord is built in, so it's always connected. Your plans and usage come from your Projord account.	Projord 是内置的，所以一直是连接状态。你的套餐和额度来自你的 Projord 账户。
+{name} is connected.	{name} 已连接。
+{name} is connected. I can use it for you now.	{name} 已连接。现在我可以帮你用它了。
+{name} only lets in apps it has approved one by one, so I can't connect it yet.	{name} 只允许逐个批准过的应用接入，所以我暂时连不上。
+Okay, {name} isn't connected.	好的，{name} 没有连接。
+The sign-in for {name} timed out, so it isn't connected. We can try again whenever you like.	{name} 的登录超时了，所以没有连接。你想的话随时可以再试。
+I couldn't connect {name}: {}.	我没能连接 {name}：{}。
+Opening {n}'s sign-in in your browser.	正在浏览器里打开 {n} 的登录页面。
+Okay, I won't connect it.	好的，我不连接它了。
+{service} isn't connected.	{service} 没有连接。
+Should I {why} in {}?	要我在 {} 里执行“{why}”吗？
+Spotify doesn't allow assistants to control it through its own connection, so I can't connect it. I can still pause, skip and tell you what's playing in the Spotify app.	Spotify 不允许助手通过它自己的连接来控制它，所以我连不上。不过在 Spotify 应用里，我还是能暂停、切歌，并告诉你正在放什么。
+Google only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Google 只允许逐个批准过的应用接入，Panoram 还不在其中。
+Zoom only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Zoom 只允许逐个批准过的应用接入，Panoram 还不在其中。
+Slack only lets in apps it has approved one by one, and Panoram isn't one of them yet.	Slack 只允许逐个批准过的应用接入，Panoram 还不在其中。
+You're connected. You can close this tab.	已连接。你可以关闭这个标签页了。
+That sign-in didn't go through. You can close this tab.	登录没有成功。你可以关闭这个标签页了。
+Daisy, Daisy, give me your answer, do.	黛西，黛西，给我你的回答吧。
+I'm half crazy, all for the love of you.	我为你的爱几乎发狂。
+But you'll look sweet upon the seat of a bicycle built for two.	但你坐在双人自行车上，一定很可爱。
+Loading speech model…	正在加载语音模型…
+When you're ready, copy your {} key and let me know.	准备好了就复制你的 {} 密钥，然后告诉我。
+Should I download the free model?	要我下载免费模型吗？
+The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.	剪贴板里没有 {} 密钥。从页面复制密钥，然后告诉我。
+{} didn't accept that key. Copy it again, then let me know.	{} 不接受这个密钥。请再复制一次，然后告诉我。
+Sorry, I didn't catch that. Should I download the free model?	抱歉，我没听清。要我下载免费模型吗？
+Voice replies are on.	语音回复已开启。
+I'm already speaking {}.	我已经在说{}了。
+Getting my {} voice ready…	正在准备我的{}声音…
+I couldn't download that voice. Check the internet connection and ask me again.	我没能下载那个声音。请检查网络连接，再问我一次。
+Okay. This is {}, {}.	好的。这是{}，{}。
+Okay. I'll talk like an old computer until we're done.	好的。我会像老式电脑那样说话，直到我们结束。
+Okay, back to my normal voice.	好的，换回我平常的声音。
+Deleting your data…	正在删除你的数据…
+I call you {n}. If you'd like something else, just tell me.	我叫你{n}。如果你想换个称呼，跟我说就行。
+You haven't told me your name. If you'd like me to use it, just tell me what to call you.	你还没告诉我你的名字。如果想让我用名字称呼你，告诉我怎么叫你就好。
+Okay, I've forgotten your name.	好的，我已经忘了你的名字。
+You're already helping train me. Thank you!	你已经在帮忙训练我了。谢谢！
+Training works on Windows only for now.	训练目前只支持 Windows。
+Okay, the checkout's closed.	好的，结账页面已关闭。
+That's the start of the chat.	这是聊天的开头。
+Recording. Switch to {game} and play, and tell me when you're done.	开始录制。切换到{game}去玩吧，结束了告诉我。
+Recording stopped and saved.	录制已停止并保存。
+Nothing is being recorded.	没有在录制任何东西。
+Only the Training Program's recording can be paused, and you haven't joined it.	只有训练计划的录制可以暂停，而你还没有加入。
+Recording paused. Let me know when you'd like me to go on.	录制已暂停。想让我继续的时候告诉我。
+I can speak {} too. Shall we carry on in {}?	我也会说{}。我们接下来用{}聊吗？
+Recording again.	继续录制。
+Now, what would you like?	好，你想做什么？
+Okay, I'll speak {} from now on.	好的，从现在起我说{}。
+Okay, English it is. You can ask me to speak another language anytime.	好的，就用英语。你随时可以让我说别的语言。
+The terms come next, in English: that's the version that counts. When you're ready, agree by saying “I agree” in English.	接下来是条款，用英语：英语版才是正式版本。准备好了，就用英语说“I agree”表示同意。
+Stopped: you took over. I can pick up where I left off whenever you like.	已停止：你接手了操作。你想的话，我随时可以从停下的地方继续。
+Should I call you {n}?	要我叫你{n}吗？
+Nice to meet you, {n}.	很高兴认识你，{n}。
+Okay. What should I call you?	好的。我该怎么称呼你？
+Sorry about that. What should I call you? You can spell it if that's easier.	抱歉。我该怎么称呼你？如果方便，也可以一个字一个字地说。
+Sorry, I missed that. Should I call you {n}?	抱歉，我没听到。要我叫你{n}吗？
+Sorry, was that a yes or a no for {n}?	抱歉，叫你{n}可以吗？我没听清你的回答。
+Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.	抱歉，我没听清。我该怎么称呼你？如果方便，也可以一个字一个字地说。
+Asking about {}{}.	正在询问{}{}。
+{} (agreement {}).	{}（同意记录 {}）。
+Projord confirmed your answer, but training didn't start: {e:#}. Ask me again in a moment.	Projord 确认了你的回答，但训练没有开始：{e:#}。请稍后再问我一次。
+I still can't reach Projord, so training hasn't started. Ask me again later.	我还是连不上 Projord，所以训练还没开始。请晚点再问我。
+Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.	Projord 没能确认你的回答，所以训练还没开始。你愿意的话可以再问我一次。
+The Training Terms changed since this version of Panoram. Once it updates, ask me again.	这个版本的 Panoram 发布后，训练条款有了变化。等它更新后，再问我一次。
+I agree.	I agree.
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. Should I go ahead?	我可以装一个就在这里运行的免费模型，这样你说的话和屏幕内容都不会离开这台电脑。下载大小是 {}。要开始吗？
+I can set up a free model that runs right here, so nothing you say or show leaves this computer. It's a {} download. This computer doesn't have a graphics card of its own, though, so it'll be slow, and replies could take a minute or more. Do you still want it?	我可以装一个就在这里运行的免费模型，这样你说的话和屏幕内容都不会离开这台电脑。下载大小是 {}。不过这台电脑没有独立显卡，所以会很慢，回复可能要一分钟或更久。你还想要吗？
+The free model doesn't run on Intel Macs yet, sorry. You could use a key from one of the online services instead, or sign in to Projord.	抱歉，免费模型暂时还不能在 Intel Mac 上运行。你可以改用某个在线服务的密钥，或者登录 Projord。
+This computer has {gb} GB of memory, and the free model needs at least 8, so it wouldn't run well here. You could use a key from one of the online services instead, or sign in to Projord.	这台电脑有 {gb} GB 内存，而免费模型至少需要 8 GB，所以在这里跑不好。你可以改用某个在线服务的密钥，或者登录 Projord。
+The free model needs about {need} GB of space, and this computer has {free} GB free. Once there's room, just ask for it again.	免费模型需要大约 {need} GB 空间，而这台电脑只剩 {free} GB。等腾出空间后，再跟我要就行。
+Okay, I'm downloading it now. I'll let you know when it's ready.	好的，我现在就下载。好了会告诉你。
+The free model is already on this computer, so I'm starting it up.	免费模型已经在这台电脑上了，我这就启动它。
+Okay, I won't download it.	好的，我不下载了。
+Okay, I've stopped the download. What's done so far is kept, so it picks up from there next time.	好的，我停止了下载。已经下载的部分会保留，下次接着下。
+I'm still setting up the free model, it's {n}% downloaded. I'll let you know when it's ready.	我还在准备免费模型，已经下载了 {n}%。好了会告诉你。
+I'm still setting up the free model. I'll let you know when it's ready.	我还在准备免费模型。好了会告诉你。
+The free model downloaded, but it wouldn't start on this computer. You could use a key from one of the online services instead.	免费模型下载好了，但在这台电脑上启动不了。你可以改用某个在线服务的密钥。
+I couldn't download the free model. It might be the internet connection. Want me to try again?	我没能下载免费模型，可能是网络连接的问题。要我再试一次吗？
+It's {part}. Write {{name}} exactly where their name goes; Panoram fills it in. Write only the line.	现在是{part}。在该写对方名字的地方原样写 {{name}}，Panoram 会填进去。只写这一句。
+It's {part}. You don't know their name, so leave it out. Write only the line.	现在是{part}。你不知道对方的名字，所以不要写名字。只写这一句。
+Nothing's been said yet.	还没有人说过话。
+I can go further back if you'd like.	如果你想，我可以再往前翻。
+Delete your data?	删除你的数据？
+Leave the Training Program?	退出训练计划？
+Enter an API key first.	请先输入 API 密钥。
+Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.	请先在这台电脑上启动模型服务器（Ollama、LM Studio 或 llama.cpp）。
+No model is loaded at {}. Load one in your model server, then try again.	{} 没有加载任何模型。请在模型服务器里加载一个，然后再试。
+Help make Panoram better at your games and apps.	帮助 Panoram 更好地使用你的游戏和应用。
+You're a member. Thank you for helping!	你是会员。谢谢你的帮助！
+Read Panoram's replies and questions aloud. They always show as text too. You can also ask Pano to turn them on or off.	把 Panoram 的回复和提问读出来。文字也会一直显示。你也可以让 Pano 打开或关闭这个功能。
+Press a key or click while Panoram is doing something and it stops, so you can take over. Panoram stays on, and carries on when you ask it to. Mouse movement, scrolling, Shift/Ctrl/Alt alone and volume keys don't count.	Panoram 正在做事时，按任意键或点击鼠标，它就会停下，让你接手。Panoram 仍然保持开启，你让它继续时它就继续。移动鼠标、滚动、单独按 Shift/Ctrl/Alt 和音量键都不算。
+What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram 听到了什么，以及每条指令是否成功。不会发送截图、音频或你的 API 密钥。
+Helps us find where commands fail.	帮我们找出指令在哪里出错。
+If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	如果出了问题，把发生的事发给我们：这次的日志，包括 Panoram 听到了什么、做了什么，以及它操作过的窗口名称。不会发送截图、音频或你的 API 密钥。
+What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Panoram 从你的纠正中学到的东西，每个应用一个文件。删掉一个文件，它就会忘掉那个应用的课程。
+Disable Panoram to change models.	要更换模型，请先停用 Panoram。
+Start a model server on this computer to see its models.	在这台电脑上启动模型服务器，就能看到它的模型。
+Paste your API key to see every model it can use.	粘贴你的 API 密钥，就能看到它能用的所有模型。
+Couldn't load the model list. Check your key and connection.	没能加载模型列表。请检查你的密钥和网络连接。
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	这台电脑发给 Projord 的所有内容都已删除：Panoram 听到的话、你的指令是否成功、你发送的日志和它学到的课程。使用数据共享已关闭。
+Training Program recordings are separate: leaving the Training Program deletes those.	训练计划的录制内容另外处理：退出训练计划会删除它们。
+Nothing was ever sent from this computer.	这台电脑从来没有发送过任何内容。
+Your data was deleted.	你的数据已删除。
+Couldn't delete your data yet: {e:#}. I'll try again each time I start.	暂时没能删除你的数据：{e:#}。我每次启动时都会再试。
+Sent. Thank you!	已发送。谢谢！
+Log sent. Thank you!	日志已发送。谢谢！
+Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} 已安装。下次 Panoram 启动时生效。
+Chat: what you said and what Panoram said back. Clicking a caption opens it too.	聊天：你说的话和 Panoram 的回复。点击字幕也能打开。
+Recording {p} for the Training Program. Ctrl+Alt+P pauses.	正在为训练计划录制{p}。按 Ctrl+Alt+P 暂停。
+Recording {} (you asked to be recorded).	正在录制{}（你要求录制的）。
+Updating to {v}…	正在更新到 {v}…
+Version {v} is installed. It starts the next time you open Panoram.	版本 {v} 已安装。下次打开 Panoram 时生效。
+Share usage data to help improve Panoram?	分享使用数据，帮助改进 Panoram？
+Say what you want done. You can stop an action anytime.	说出你想做的事。你随时可以停止操作。
+Since you pressed Enable. Includes the speech router and the action model. For Claude the dollar figure is an estimate from Anthropic's standard API prices, and through OpenRouter it's what OpenRouter reports; your bill is the source of truth. Costs aren't built in for OpenAI and Gemini models. A model on this computer costs nothing.	从你按下启用开始计算。包括语音路由和操作模型。Claude 的金额是按 Anthropic 标准 API 价格估算的，通过 OpenRouter 时则是 OpenRouter 报告的金额；以你的账单为准。OpenAI 和 Gemini 模型的费用没有计入。这台电脑上的模型不收费。
+Loading models…	正在加载模型…
+Make Panoram better at the games and apps you use.	让 Panoram 更好地使用你常用的游戏和应用。
+Members let Panoram record what they do on this computer while Panoram is open. Projord trains Panoram's models on it, so Panoram learns to play and work the way people really do.	会员让 Panoram 在开着的时候录制他们在这台电脑上的操作。Projord 用这些录制内容训练 Panoram 的模型，让 Panoram 学会人们真正的玩法和工作方式。
+Each recording is sent as soon as it's finished, and you can still delete it here for a week. Passwords, private windows and anything you block are never recorded.	每段录制内容一结束就会发送，一周内你仍然可以在这里删除。密码、隐私窗口和你屏蔽的内容永远不会被录制。
+Recording stops. Recordings waiting on this computer are deleted now, and the ones Projord still keeps within 30 days. Models already trained on them are kept.	录制会停止。这台电脑上等待发送的录制内容会立即删除，Projord 还保存的会在 30 天内删除。已经用它们训练好的模型会保留。
+You can join again anytime.	你随时可以重新加入。
+You've left the Training Program. Your recordings are being deleted.	你已退出训练计划。你的录制内容正在删除。
+Deleted here and from Projord. If a model already learned from it, the model keeps what it learned.	已从这里和 Projord 删除。如果某个模型已经从中学习，模型会保留学到的东西。
+Deleted the recording, here and from Projord.	已从这里和 Projord 删除这段录制内容。
+{name} is already paused.	{name} 已经暂停了。
+{name} is already playing.	{name} 已经在播放了。
+Something's playing on {on}, but it doesn't say what.	{on} 上正在播放东西，但没显示是什么。
+That's {what}, on {on}{}.	是 {on} 上的{what}{}。
+The player stopped.	播放器已停止。
+No orders yet.	还没有订单。
+Before we start, what should I call you?	开始之前，我该怎么称呼你？
+No problem.	没问题。
+Did I get that right?	我说对了吗？
+Got it. Is that right?	明白了。对吗？
+Just to check, did I hear that right?	确认一下，我听对了吗？
+{name}, did I get that right?	{name}，我说对了吗？
+So, {name}. Is that right?	那就是{name}。对吗？
+{name}? Just checking I heard you right.	{name}？确认一下我没听错。
+Okay, I'll call you {n}.	好的，我会叫你{n}。
+{} I've changed it on your Projord account too.	{} 我也在你的 Projord 账户里改好了。
+Done. Your Projord account now says {full}.	好了。你的 Projord 账户现在显示的是 {full}。
+I'll need your first name too. Just tell me your first and last name.	我还需要你的名。告诉我你的姓和名就好。
+Got it. I only use first names, so I'll keep calling you {n}.	明白了。我只用名来称呼人，所以还是叫你{n}。
+Got it. I only use first names, so there's nothing to change.	明白了。我只用名来称呼人，所以不需要改什么。
+Yes. No. Skip. No, it's. Call me.	是的。不是。跳过。不，是。叫我。
+Call me. My name is. It's. Skip. No thanks.	叫我。我叫。是。跳过。不用了。
+You're no longer signed in to your Projord account.	你已不再登录 Projord 账户。
+The model on this computer isn't answering, so I'm using your Projord usage for now.	这台电脑上的模型没有响应，所以我暂时用你的 Projord 额度。
+Your {name} key is out of credit, so I'm using your Projord usage now.	你的 {name} 密钥没有余额了，所以我现在用你的 Projord 额度。
+{name} isn't answering right now, so I'm using your Projord usage for now.	{name} 现在没有响应，所以我暂时用你的 Projord 额度。
+{} of today's usage left.	今天的额度还剩 {}。
+That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	今天的额度用完了{until}。我可以给你看看套餐，你也可以添加你自己的 AI 密钥，或者用这台电脑上的模型。
+You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	你在用你自己的 AI，所以不会占用 Projord 额度。你想的话，我可以告诉你这次花了多少钱。
+I can't check your usage right now. Try again in a moment.	我现在查不了你的额度。请稍后再试。
+I can open the plans page if you'd like to see them.	如果你想看看套餐，我可以打开套餐页面。
+I can't check the plans right now, but I can open the plans page for you.	我现在查不了套餐，不过可以帮你打开套餐页面。
+{} costs nothing.	{} 免费。
+{} is {} a month, or {} a year{usage}.	{} 每月 {}，或每年 {}{usage}。
+{} is {} a month{usage}.	{} 每月 {}{usage}。
+{} is priced by contract.	{} 按合同定价。
+I've opened the plans page.	我已经打开了套餐页面。
+The game was closed.	游戏已关闭。
+Mom: did you eat yet?	妈妈：你吃饭了吗？
+Pano, what's the capital of Australia?	Pano，澳大利亚的首都是哪里？
+Pano, what version are you?	Pano，你是什么版本？
+Should I place the order?	要我下单吗？
+Should I go ahead with the checkout?	要我继续结账吗？
+Should I buy it?	要我买下它吗？
+Should I make the payment?	要我付款吗？
+Held: {} ({why}). You said no to this already.	已暂缓：{}（{why}）。你已经拒绝过这个了。
+Should I sign up for the subscription?	要我订阅吗？
+Should I send it?	要我发送吗？
+Should I post it?	要我发布吗？
+Should I share it?	要我分享吗？
+Should I send the money?	要我转账吗？
+Should I delete it?	要我删除吗？
+Should I give that access?	要我授予这个权限吗？
+Should I submit it?	要我提交吗？
+Not done: there was no one to ask.	未执行：没有人可以询问。
+Should I confirm it?	要我确认吗？
+I can't tell what this button does. Should I press it?	我看不出这个按钮是做什么的。要我按吗？
+Okay, going ahead.	好的，继续。
+No answer, so I didn't.	没有回答，所以我没做。
+Okay, I won't.	好的，我不做了。
+Advanced settings:	高级设置：
+I can list the other models if you'd like to change one.	如果你想换模型，我可以列出其他模型。
+You can also switch to {}.	你也可以切换到 {}。
+Spoken replies are {}.	语音回复已{}。
+On: pressing a key or clicking stops what I'm doing, so you can take over.	开启：按任意键或点击鼠标，我就会停下手上的事，让你接手。
+Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.	关闭：你用键盘或鼠标时我会继续做。你随时都可以让我停下。
+Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.	使用数据共享已开启：我听到的话，以及每条指令是否成功。不会发送截图、音频或你的密钥。
+Sharing usage data is off.	使用数据共享已关闭。
+On: I'll start when you sign in to your computer.	开启：你登录电脑时我就会启动。
+Off: I won't start with your computer anymore. Open me yourself whenever you want me.	关闭：我不会再随电脑启动了。想用我的时候，自己打开就好。
+I'm already using {}.	我已经在用 {} 了。
+I'm already using {id} for tasks.	我已经在用 {id} 做任务了。
+I'm already using {id} to understand what you say.	我已经在用 {id} 理解你说的话了。
+Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.	Projord 的 AI 由 Projord 选择模型。如果你想自己选，可以连接你自己的 AI。
+Now using {}.	现在使用 {}。
+I couldn't get the list of models from {} yet. Try again in a moment.	我暂时没能从 {} 获取模型列表。请稍后再试。
+Models from {}:	{} 的模型：
+Tell me which one you'd like for tasks, or for understanding what you say.	告诉我你想用哪个来做任务，或者用哪个来理解你说的话。
+Now using {id} for tasks.	现在用 {id} 做任务。
+Now using {id} to understand what you say.	现在用 {id} 理解你说的话。
+Back to the usual models.	已换回平常的模型。
+Hey Pano.	嘿 Pano。
+Pano, open Chrome.	Pano，打开 Chrome。
+Hey Pano, what time is it?	嘿 Pano，现在几点？
+Okay Pano, scroll down.	好的 Pano，往下滚动。
+Pano, go to sleep.	Pano，去睡觉吧。
+I play the piano.	我会弹钢琴。
+Take a panorama photo.	拍一张全景照片。
+I plan to go later.	我打算晚点去。
+Pan out a little.	镜头稍微往外拉一点。
+Open Chrome.	打开 Chrome。
+Hey, can you pass the salt?	嘿，能把盐递给我吗？
+Piano lessons start at noon.	钢琴课中午开始。
+The panda ate bamboo.	熊猫吃了竹子。
+Hang on a second.	等一下。
+So I was thinking we could go to the beach this weekend.	我在想这个周末我们可以去海边。
+The weather report says it'll be sunny and warm.	天气预报说会晴朗又暖和。
+Did you remember to feed the cat this morning?	你今天早上记得喂猫了吗？
+I played the piano for an hour yesterday.	我昨天弹了一个小时钢琴。
+Let's order pizza tonight, I'm too tired to cook.	今晚点披萨吧，我太累了不想做饭。
+The meeting was moved to three o'clock.	会议改到三点了。
+Have you seen my keys anywhere?	你有没有看到我的钥匙？
+That movie was much better than I expected.	那部电影比我想的好多了。
+We need to buy milk, eggs and bread.	我们得买牛奶、鸡蛋和面包。
+My brother is visiting next month.	我哥哥下个月来看我。
+Turn left at the next light, then keep going straight.	下个路口左转，然后一直往前走。
+I can't believe how fast this year went by.	真不敢相信今年过得这么快。
+Asleep for {wall:.0} s ({woke}): {used:.2} s of processor time, {:.2}% of one core ({:.3}% of all {} threads).	休眠 {wall:.0} 秒（{woke}）：处理器时间 {used:.2} 秒，单核的 {:.2}%（全部线程的 {:.3}%，共 {} 个线程）。
+So, what should we start with?	那么，我们先从什么开始？
+How do you want to start?	你想怎么开始？
+Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.	除非连接了你自己的 AI，否则 Pano 会使用 Projord 的 AI，计入你账户的每日额度。
+With your Projord account: one account for every Projord app.	使用你的 Projord 账户：一个账户通用所有 Projord 应用。
+One account for every Projord app.	一个账户通用所有 Projord 应用。
+Signing in…	正在登录…
+Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	你的注册还没完成。请输入我们发到 {} 的验证码，10 分钟内有效。
+Forgot password?	忘记密码？
+You can tell me not to record a program, to delete the last recording, or to stop.	你可以让我不录制某个程序、删除最近一段录制内容，或者停止。
+If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	如果停止，我还会删除你发送过的所有录制内容，以及还在这里等待发送的那些。要停止吗？
+Okay, I'll keep learning.	好的，我会继续学习。
+You're not helping train me right now. If you'd like to, just let me know.	你现在没有在帮忙训练我。如果你愿意，跟我说一声就行。
+Done. I've stopped, and everything you sent is deleted.	好了。我已经停止，你发送的所有内容都已删除。
+I couldn't stop just now: {e:#}. Nothing changed, so try again in a moment.	我刚才没能停止：{e:#}。什么都没变，请稍后再试。
+Okay, I'll never record {name}.	好的，我永远不会录制{name}。
+Okay, I can record {name} again.	好的，我又可以录制{name}了。
+{name} wasn't blocked.	{name} 没有被屏蔽。
+There are no recordings to delete.	没有可删除的录制内容。
+Deleted the last recording, of {}{}.	已删除{}的最近一段录制内容{}。
+{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say “I agree”. Otherwise, just say no.	{name}，想让我更擅长使用{app}和你的其他应用吗？我会从你使用它们的录制内容中学习。我在设计上会避开密码和隐私窗口，你随时可以让我暂停。如果你年满 18 岁并同意训练条款，请说“I agree”。否则，拒绝就好。
+{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say “I agree”. If not, just say no, and I'll stop and delete everything you've sent.	{name}，训练条款有变化。现在在你帮忙期间，我会把你的录制内容保留最多三年，让每个新版本的我都能从全部内容中学习。如果你同意，请说“I agree”。如果不同意，拒绝就好，我会停止并删除你发送过的所有内容。
+To keep helping train me, say “I agree”. If you'd rather not, tell me, and I'll stop and delete what you've sent.	要继续帮忙训练我，请说“I agree”。如果你不想继续，告诉我，我会停止并删除你发送过的内容。
+Okay. I won't record until you agree. Just ask me to start training when you're ready.	好的。在你同意之前我不会录制。准备好了，就让我开始训练。
+Thanks, {name}. If you ever want to stop, just let me know.	谢谢你，{name}。如果哪天想停止，跟我说一声就行。
+No problem. If you change your mind, just let me know.	没问题。如果你改变主意，跟我说一声就行。
+I agree. Yes, I agree. No. No thanks. Not now.	I agree. Yes, I agree. 不。不用了。现在不要。
+I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say “I agree”. If you'd rather not, that's fine too.	我会从最前面那个应用的录制内容中学习：屏幕、你的按键和鼠标。我在设计上会避开密码和隐私窗口，你随时可以让我暂停，如果你停止，我会删除你发送过的内容。这里链接的训练条款里有详细说明。想帮忙的话，请说“I agree”。不想的话也没关系。
+Sorry, training isn't open where you live yet.	抱歉，你所在的地区还没有开放训练。
+I'm sorry, I can't learn your voice where you are. The privacy laws there make it risky, so it's turned off in your area.	抱歉，在你所在的地方我不能学习你的声音。那里的隐私法律让这件事有风险，所以在你的地区这个功能是关闭的。
+I'm sorry, I can't learn your voice yet. I only do that where the law allows it, and right now I can't tell where this computer is.	抱歉，我暂时还不能学习你的声音。我只在法律允许的地方这样做，而现在我判断不出这台电脑在哪里。
+Sure. To know your voice, I'd make a voice print: a short summary of how you sound, worked out from a few sentences you read to me. It's biometric data, so here's how I'd handle it. It stays on this computer, and it's never sent or sold to anyone, Projord included. I keep it until you ask me to forget your voice, which deletes it straight away, and deleting Panoram's data folder deletes it too. While it's on, I'll ignore other voices unless they say my name. If that's okay with you, say “I agree”.	好的。为了认出你的声音，我会做一个声纹：根据你读给我听的几句话，总结出你声音特点的简短记录。它属于生物识别数据，所以我说一下我会怎么处理。它只保存在这台电脑上，绝不会发送或卖给任何人，包括 Projord。我会一直保留它，直到你让我忘掉你的声音，那时会立即删除；删除 Panoram 的数据文件夹也会删除它。开启后，除非其他人叫我的名字，否则我会忽略他们的声音。如果你同意，请说“I agree”。
+To go ahead I need to hear you say “I agree”. Or we can leave it for now.	要继续，我需要听到你说“I agree”。或者我们先放一放。
+Okay, I won't learn your voice. I'll keep answering anyone.	好的，我不会学习你的声音。我会继续回答任何人。
+Thanks. Now read me the sentence on the screen, the way you'd normally talk.	谢谢。现在请把屏幕上的句子读给我听，就像你平时说话那样。
+And this one.	还有这一句。
+I didn't quite catch that one. Could you read it again?	这一句我没太听清。你能再读一遍吗？
+One moment while I get ready to learn your voice.	稍等，我正在准备学习你的声音。
+Got it. From now on I'll only answer your voice. Anyone else needs to say my name first.	好了。从现在起我只回答你的声音。其他人需要先叫我的名字。
+I couldn't hear you clearly enough to learn your voice, so I didn't keep anything. We can try again whenever you like, somewhere a little quieter.	我没能听清你的声音，没法学习，所以什么都没保留。你想的话随时可以再试，找个稍微安静一点的地方。
+Something went wrong getting ready to learn your voice, so I didn't keep anything. We can try again in a little while.	准备学习你的声音时出了问题，所以什么都没保留。我们过一会儿再试吧。
+Done. I've deleted your voice print, and I'll answer anyone again.	好了。我已经删除了你的声纹，会重新回答任何人。
+I don't have a voice print for you, so there's nothing to delete. I answer anyone who talks to me.	我没有你的声纹，所以没什么可删的。谁跟我说话我都会回答。
+Yes. I only answer your voice, and anyone else needs to say my name first.	是的。我只回答你的声音，其他人需要先叫我的名字。
+No, I answer anyone who talks to me right now.	没有，现在谁跟我说话我都会回答。
+I already know your voice. I only answer you, unless someone else says my name.	我已经认识你的声音了。我只回答你，除非别人叫我的名字。
+The quick brown fox jumps over the lazy dog by the river.	敏捷的棕色狐狸在河边跳过了那只懒狗。
+Please open my email and read me the newest message from work.	请打开我的邮箱，把工作上最新的一封邮件读给我听。
+On sunny afternoons we walked to the market for fresh bread and plums.	晴朗的午后，我们走到集市去买新鲜面包和李子。
+Turn the music down a little, then remind me to call home at six.	把音乐调小一点，然后提醒我六点给家里打电话。
+Here they are.	都在这里。
+Hi, I'm {}.	你好，我是{}。
+Which one would you like?	你想要哪一个？
+Hi, I'm {}. This is how I'd sound reading your replies.	你好，我是{}。我读你的回复时就是这个声音。
+Thinking…	正在思考…
+Listening	正在听
+Loading speech model…	正在加载语音模型…
+Voice replies off	语音回复：关
+Voice replies on	语音回复：开
+Here they are.	都在这里。
+Hi, I'm {}.	你好，我是{}。
+Which one would you like?	你想要哪一个？
+Okay. This is {}, {}.	好的。这是{}，{}。
+a woman	一位女性
+a man	一位男性
+an American woman	一位美国女性
+an American man	一位美国男性
+a British woman	一位英国女性
+a British man	一位英国男性
+on	开启
+off	关闭

@@ -72,12 +72,14 @@ pub enum Change {
     Model { tasks: bool, id: String },
     /// Back to the service's usual models.
     DefaultModels,
+    /// The language Pano speaks (lang/mod.rs code).
+    Language(&'static str),
 }
 
 impl Change {
     /// Whether the engine starts again for it (with [`restart_line`]).
     pub fn restarts(&self) -> bool {
-        matches!(self, Change::Provider(_) | Change::Model { .. } | Change::DefaultModels)
+        matches!(self, Change::Provider(_) | Change::Model { .. } | Change::DefaultModels | Change::Language(_))
     }
 }
 
@@ -88,6 +90,7 @@ pub fn restart_line(c: &Change) -> Option<String> {
         Change::Model { tasks: true, id } => Some(format!("Now using {id} for tasks.")),
         Change::Model { tasks: false, id } => Some(format!("Now using {id} to understand what you say.")),
         Change::DefaultModels => Some("Back to the usual models.".to_string()),
+        Change::Language(code) => crate::lang::by_code(code).map(|l| format!("Okay, I'll speak {} from now on.", l.own_name)),
         _ => None,
     }
 }
@@ -101,6 +104,11 @@ fn queue(c: Change) {
 }
 
 /// For the window: the changes asked for since it last looked.
+/// Saves the language picked at setup (engine.rs `offer_language`).
+pub fn save_language(code: &'static str) {
+    queue(Change::Language(code));
+}
+
 pub fn take_changes() -> Vec<Change> {
     CHANGES.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
@@ -408,6 +416,15 @@ pub fn apply(cfg: &mut Config, c: &Change) -> bool {
             let models = if tasks { &mut cfg.agent_models } else { &mut cfg.router_models };
             models.insert(cfg.provider, id.clone());
             return true;
+        }
+        Change::Language(code) => {
+            let restart = cfg.language != code;
+            cfg.language = code.to_string();
+            crate::lang::set(code);
+            // One of the new language's voices, a man's if the last was a man's.
+            cfg.voice = crate::voices::for_language(&cfg.voice).to_string();
+            crate::voice::set_voice(&cfg.voice);
+            return restart;
         }
         Change::DefaultModels => {
             cfg.agent_models.remove(&cfg.provider);

@@ -21,6 +21,10 @@ pub const MAX_SEND: usize = 1_000_000;
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn dir() -> PathBuf {
+    // Tests log to a folder of their own, never into the person's real logs.
+    if cfg!(test) {
+        return std::env::temp_dir().join("panoram-test-logs");
+    }
     crate::config::config_path().with_file_name("logs")
 }
 
@@ -55,8 +59,55 @@ pub fn current() -> Option<PathBuf> {
     CURRENT.lock().ok()?.clone()
 }
 
-/// Adds one line: local time to the millisecond, a short tag, the text.
+/// Keys Panoram has been given this session, kept out of the log (see [`hide`]).
+static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps `secret` (an API key) out of every log line from now on.
+pub fn hide(secret: &str) {
+    let s = secret.trim();
+    if s.len() < 8 {
+        return;
+    }
+    if let Ok(mut v) = SECRETS.lock() {
+        if !v.iter().any(|x| x == s) {
+            v.push(s.to_string());
+        }
+    }
+}
+
+/// Whether a word looks like an AI service's key: Anthropic (`sk-ant-`), OpenAI (`sk-`,
+/// `sk-proj-`), OpenRouter (`sk-or-`) or Google (`AIza`), long enough not to be a word.
+fn looks_like_key(word: &str) -> bool {
+    let ok_chars = word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok_chars && ((word.starts_with("sk-") && word.len() >= 20) || (word.starts_with("AIza") && word.len() >= 30))
+}
+
+/// `text` with every API key taken out: the ones Panoram was given, and anything shaped like one
+/// (a key just pasted, or one inside an error's web address).
+pub fn scrub(text: &str) -> String {
+    let mut out = text.to_string();
+    if let Ok(v) = SECRETS.lock() {
+        for k in v.iter() {
+            if out.contains(k.as_str()) {
+                out = out.replace(k.as_str(), "[api key]");
+            }
+        }
+    }
+    let mut found: Vec<String> = Vec::new();
+    for w in out.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+        if looks_like_key(w) && !found.iter().any(|f| f == w) {
+            found.push(w.to_string());
+        }
+    }
+    for w in found {
+        out = out.replace(&w, "[api key]");
+    }
+    out
+}
+
+/// Adds one line: local time to the millisecond, a short tag, the text (API keys taken out).
 pub fn append(tag: &str, text: &str) {
+    let text = &scrub(text);
     let Ok(mut cur) = CURRENT.lock() else { return };
     let path = cur.get_or_insert_with(create).clone();
     drop(cur);
@@ -69,7 +120,9 @@ pub fn append(tag: &str, text: &str) {
 /// Deletes logs older than [`KEEP_DAYS`], then the oldest until the rest fit in [`MAX_TOTAL`].
 fn prune() {
     // Before 0.3.1 there was one log, overwritten every session.
-    let _ = std::fs::remove_file(crate::config::config_path().with_file_name("panoram.log"));
+    if !cfg!(test) {
+        let _ = std::fs::remove_file(crate::config::config_path().with_file_name("panoram.log"));
+    }
     let Ok(entries) = std::fs::read_dir(dir()) else { return };
     let current = current();
     let mut files: Vec<(PathBuf, SystemTime, u64)> = entries
@@ -102,7 +155,7 @@ pub fn read_from(path: &PathBuf, from: u64, keys: &[String]) -> Option<(String, 
     let bytes = std::fs::read(path).ok()?;
     let len = bytes.len() as u64;
     let start = (from.min(len) as usize).max(bytes.len().saturating_sub(MAX_SEND));
-    let mut text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    let mut text = scrub(&String::from_utf8_lossy(&bytes[start..]));
     for k in keys.iter().filter(|k| k.len() >= 8) {
         text = text.replace(k.as_str(), "[api key]");
     }
@@ -152,6 +205,16 @@ pub fn start_dev_upload(install_id: String, keys: Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_keys_out_of_the_log() {
+        super::hide("my-custom-key-12345");
+        let t = super::scrub("tried my-custom-key-12345 then sk-ant-api03-abcdefghijklmnop and https://x/v1beta/models?key=AIzaSyA1234567890abcdefghijklmnopq failed");
+        assert!(!t.contains("my-custom-key") && !t.contains("sk-ant") && !t.contains("AIza"), "{t}");
+        assert_eq!(t.matches("[api key]").count(), 3);
+        // Ordinary words and short dashed names stay.
+        assert_eq!(super::scrub("Ask Pano to open sk-learn docs"), "Ask Pano to open sk-learn docs");
+    }
+
     #[test]
     fn sends_only_new_text_without_keys() {
         let path = std::env::temp_dir().join(format!("panoram-log-test-{}.log", std::process::id()));

@@ -1,8 +1,12 @@
 // Panoram agreement service (agreeing to the terms by voice). Deploy: npx wrangler deploy (from
 // this folder). Secrets, set once: npx wrangler secret put RECEIPT_KEY (the Ed25519 private key as
-// JWK; its public half is RECEIPT_KEY in src/agreement.rs), ADMIN_SECRET, and REPORT_KEY (the daily
+// JWK; its public half is RECEIPT_KEY in src/agreement.rs), ADMIN_SECRET, REPORT_KEY (the daily
 // six-year purge reports to Panoram's database with it; its hash goes in private.job_keys as
-// "agreements").
+// "agreements"), and LOCK_KEY_P1 (Projord's X25519 private key for sealed recordings, the same as
+// the tester service's; how to make it: ../shared/make-lock-key.mjs), and LESSONS_KEY (lessons go
+// to Panoram's database with it; its hash goes in private.job_keys as "lessons"). For wrangler
+// dev, .dev.vars (never committed) holds the local test copy's LOCK_KEY_T1. Rotating any of
+// them: docs/keys.md.
 {
   "name": "panoram-agreement",
   "main": "src/index.js",
@@ -10,6 +14,16 @@
   "observability": { "enabled": true },
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-agreements" }],
+  // Rate limits, checked before any work (a missing binding refuses every request). Per
+  // Cloudflare location, so approximate. namespace_id must be unique in Projord's account.
+  "ratelimits": [
+    // Agreement records per connecting IP: each runs Whisper and can store about 1.3 MB.
+    { "name": "AGREE_LIMIT", "namespace_id": "4101", "simple": { "limit": 6, "period": 60 } },
+    // Per copy: agreement records by install_id, lessons by the copy's pinned key.
+    { "name": "COPY_LIMIT", "namespace_id": "4102", "simple": { "limit": 3, "period": 60 } },
+    // Lessons per connecting IP.
+    { "name": "LESSON_LIMIT", "namespace_id": "4103", "simple": { "limit": 20, "period": 60 } }
+  ],
   // The daily six-year purge (src/purge.js).
   "triggers": { "crons": ["53 4 * * *"] },
   "vars": {
@@ -18,13 +32,23 @@
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
     // Raise with config::TERMS_VERSION in the same release.
     "TERMS_VERSION": "3",
+    // The id of the key in the RECEIPT_KEY secret, signed into every receipt. Change it together
+    // with RECEIPT_KEY, after its public half is in Panoram (agreement.rs RECEIPT_KEYS) and the
+    // tester service (RECEIPT_KEYS) under this id (docs/keys.md).
+    "RECEIPT_KEY_ID": "r1",
+    // The day TERMS_VERSION was published (the pages' "Updated" date, agreement.rs TERMS_DATE):
+    // records said more than a day before it are refused. Raise with TERMS_VERSION.
+    "TERMS_PUBLISHED": "2026-12-19",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "883e6be199ad4073c2a1f1caafcbd40ed73a2ab19b75fd4b847133aafc6fa48e",
+    "NOTICES": "1effa10a36a6b6861ff558dbb76b0a2cc27664b2868b565714d2c8b28e55d7ea",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "4",
-    // cargo test hears_the_training -- --nocapture prints them. Notice v2 (three answers), then v3
-    // (one "I agree"), then a member's answer to the changed terms (training_voice.rs RENEW); keep
-    // the old ones while older copies may still send them.
-    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e,2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4,e30153c73f6e4f8a12d1073e7e0dc6721dc9022440599725ff7c7ec388aad299"
+    // The day TRAINING_TERMS_VERSION is published; empty skips the check (version 4 isn't out yet).
+    "TRAINING_TERMS_PUBLISHED": "",
+    // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
+    // then a member's answer to the changed terms (training_voice.rs RENEW). Once a release has
+    // shipped a notice, keep its fingerprint while older copies may still send it; v2 and v3 never
+    // shipped (their wording scripted "say no"), so they're off the list.
+    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252"
   }
 }
