@@ -254,28 +254,81 @@ pub fn looks_like_key(p: Provider, key: &str) -> bool {
 /// Opens a page in the browser (a service's key page, or where to get a model program).
 /// On Windows this asks the shell to open it in the default browser (ShellExecute), the same way a
 /// link clicked anywhere else opens: `explorer <url>` doesn't reliably open a browser on Windows 11.
-pub fn open_page(url: &str) {
+/// False when no browser took it (none installed, or none set as the default).
+pub fn open_page(url: &str) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
         let (verb, target) = (wide("open"), wide(url));
+        let before = browser_windows();
         // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns.
         let done = unsafe {
             ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
         };
-        // Above 32 means it opened; otherwise fall back to the old way.
-        if done as isize > 32 {
-            return;
+        // Above 32 means it opened. Otherwise (31: nothing set to open web pages) no browser will.
+        if done as isize <= 32 {
+            return false;
         }
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
+        bring_browser_forward(before);
+        true
     }
     #[cfg(not(windows))]
     {
+        // Both hand the page over and return at once; they fail when nothing can open it.
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(url).spawn();
+        std::process::Command::new(opener).arg(url).status().is_ok_and(|s| s.success())
     }
+}
+
+/// When no browser opened the sign-in page: the address and code, for a phone or another computer.
+pub fn no_browser_line(verify_url: &str, code: &str) -> (String, String) {
+    let page = verify_url.split('?').next().unwrap_or(verify_url).trim_start_matches("https://").trim_start_matches("http://");
+    let line = |c: &str, p: &str| {
+        format!("I couldn't open a web browser on this computer. On your phone or another computer, go to {p} and enter the code {c}. I'll carry on once you're in.")
+    };
+    (line(code, page), line(&crate::account::spoken_code(code), &page.replace('.', " dot ").replace('/', " slash ")))
+}
+
+#[cfg(windows)]
+const BROWSERS: &[&str] = &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "iexplore", "waterfox", "librewolf"];
+
+/// The browsers' windows, front first: (id, title).
+#[cfg(windows)]
+fn browser_windows() -> Vec<(u32, String)> {
+    let Ok(all) = xcap::Window::all() else { return vec![] };
+    all.into_iter()
+        .filter(|w| {
+            let app = w.app_name().unwrap_or_default().to_lowercase();
+            let stem = std::path::Path::new(app.trim()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            BROWSERS.iter().any(|b| stem == *b || stem.contains(b))
+        })
+        .filter_map(|w| Some((w.id().ok()?, w.title().unwrap_or_default())))
+        .filter(|(_, t)| !t.trim().is_empty())
+        .collect()
+}
+
+/// A page opened in a browser that's already running lands in a tab behind the window in front,
+/// as Windows won't let the browser take the front itself: it looked as if nothing opened. Bring
+/// forward the browser window that changed (a new window, or a new tab's title), or else the
+/// front one, once the page has had a moment to load.
+#[cfg(windows)]
+fn bring_browser_forward(before: Vec<(u32, String)>) {
+    std::thread::spawn(move || {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = browser_windows();
+            if let Some((id, _)) = now.iter().find(|w| !before.contains(w)) {
+                let _ = crate::desktop::raise(*id);
+                return;
+            }
+        }
+        if let Some((id, _)) = browser_windows().first() {
+            let _ = crate::desktop::raise(*id);
+        }
+    });
 }
 
 /// The text on the clipboard, once. Not logged anywhere.
@@ -394,6 +447,13 @@ pub const SIGNED_IN_OWN_AI: &str = "You're signed in to Projord. I'll keep using
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_browser_gives_the_address() {
+        let (shown, said) = no_browser_line("https://accounts.projord.com/device?code=WDJB-MJHT", "WDJB-MJHT");
+        assert!(shown.contains("go to accounts.projord.com/device and enter the code WDJB-MJHT"), "{shown}");
+        assert!(said.contains("accounts dot projord dot com slash device"), "{said}");
+    }
 
     #[test]
     fn opens_the_sign_in_page_again() {
