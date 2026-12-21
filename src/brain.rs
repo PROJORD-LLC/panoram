@@ -57,6 +57,7 @@ pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
             s: s.clone(),
             system,
             contents: vec![],
+            grid: None,
         }),
         Provider::OpenRouter | Provider::Local => {
             // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
@@ -532,11 +533,13 @@ struct Compat {
 }
 
 /// Models that point on a 0-1000 grid whatever they're told: the Qwen3 family (Qwen3-VL,
-/// Qwen3.5 and later). Measured 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test
-/// screen read as 0-1000, and 1-2 of 25 read as pixels.
+/// Qwen3.5 and later), and Google's Gemini models, direct or through OpenRouter. Measured
+/// 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test screen read as 0-1000, and 1-2
+/// of 25 read as pixels. Gemini 3.8 Flash and 3.5 Flash-Lite answered on the grid in the task set
+/// (December 2026), as Google documents for its models' points and boxes.
 fn uses_grid(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
-    m.contains("qwen3")
+    m.contains("qwen3") || m.contains("gemini")
 }
 
 /// Width and height of a base64 PNG or JPEG, from its header.
@@ -744,6 +747,39 @@ struct Gemini {
     s: RunSettings,
     system: String,
     contents: Vec<Value>,
+    /// The screenshot's size, to turn the model's 0-1000 grid answers into screenshot pixels
+    /// (see [`uses_grid`]). Set from the first screenshot.
+    grid: Option<(f64, f64)>,
+}
+
+/// The calls in a Gemini answer, with grid numbers turned into pixels when `grid` is set. Only
+/// the copy handed to Panoram changes: the model's own turn is sent back as it was.
+fn gemini_calls(content: &Value, grid: Option<(f64, f64)>) -> Vec<Call> {
+    let mut calls = vec![];
+    for (i, p) in content["parts"].as_array().into_iter().flatten().enumerate() {
+        let fc = &p["functionCall"];
+        if fc.is_null() {
+            continue;
+        }
+        let name = fc["name"].as_str().unwrap_or("").to_string();
+        let mut args = fc["args"].clone();
+        if let Some(size) = grid {
+            grid_to_pixels(&name, &mut args, size);
+        }
+        let action = if name == "computer" {
+            args["action"].as_str().unwrap_or("").to_string()
+        } else {
+            name.clone()
+        };
+        calls.push(Call {
+            id: fc["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("call{i}")),
+            fn_name: name,
+            action,
+            input: args,
+            toolset: None,
+        });
+    }
+    calls
 }
 
 impl Gemini {
@@ -777,37 +813,19 @@ impl Gemini {
         // Keep the model turn verbatim: Gemini requires its thought signatures to be sent back.
         self.contents.push(content.clone());
 
-        let mut turn = Turn {
+        Ok(Turn {
             text: llm::gemini_text(&v),
-            calls: vec![],
+            calls: gemini_calls(&content, self.grid),
             stop_note: None,
-        };
-        for (i, p) in content["parts"].as_array().into_iter().flatten().enumerate() {
-            let fc = &p["functionCall"];
-            if fc.is_null() {
-                continue;
-            }
-            let name = fc["name"].as_str().unwrap_or("").to_string();
-            let args = fc["args"].clone();
-            let action = if name == "computer" {
-                args["action"].as_str().unwrap_or("").to_string()
-            } else {
-                name.clone()
-            };
-            turn.calls.push(Call {
-                id: fc["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("call{i}")),
-                fn_name: name,
-                action,
-                input: args,
-                toolset: None,
-            });
-        }
-        Ok(turn)
+        })
     }
 }
 
 impl Session for Gemini {
     fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
+        if uses_grid(&self.s.agent_model) {
+            self.grid = image_size(png_b64);
+        }
         self.contents.push(json!({
             "role": "user",
             "parts": [
@@ -875,6 +893,38 @@ mod tests {
         let mut d = json!({ "strokes": [{ "points": [[0, 0], [1000, 500]] }] });
         grid_to_pixels("draw", &mut d, (1366.0, 768.0));
         assert_eq!(d["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
+    }
+
+    /// Gemini answers on the 0-1000 grid: its points become screenshot pixels once, in the copy
+    /// Panoram acts on, and the turn sent back to Gemini keeps its own numbers.
+    #[test]
+    fn gemini_points_become_pixels() {
+        for m in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "google/gemini-3.8-flash"] {
+            assert!(uses_grid(m), "{m}");
+        }
+        for m in ["claude-sonnet-5-5", "gpt-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "llama-4"] {
+            assert!(!uses_grid(m), "{m}");
+        }
+        let content = json!({ "role": "model", "parts": [
+            { "text": "Clicking Save." },
+            { "functionCall": { "name": "computer", "args": { "action": "left_click", "coordinate": [817, 929] } } },
+            { "functionCall": { "name": "computer", "args": { "action": "zoom", "region": [500, 500, 1000, 1000] } } },
+            { "functionCall": { "name": "draw", "args": { "strokes": [{ "points": [[0, 0], [1000, 500]] }] } } },
+            { "functionCall": { "name": "remember", "args": { "app": "Excel", "lesson": "x" } } },
+        ]});
+        let size = (1366.0, 768.0);
+        let calls = gemini_calls(&content, Some(size));
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[0].action, "left_click");
+        assert_eq!(calls[0].input["coordinate"], json!([1116, 713]));
+        assert_eq!(calls[1].input["region"], json!([683, 384, 1366, 768]));
+        assert_eq!(calls[2].input["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
+        assert_eq!(calls[3].input, json!({ "app": "Excel", "lesson": "x" }));
+        // Not twice: the model's turn is untouched, so reading it again gives the same pixels.
+        assert_eq!(content["parts"][1]["functionCall"]["args"]["coordinate"], json!([817, 929]));
+        assert_eq!(gemini_calls(&content, Some(size))[0].input["coordinate"], json!([1116, 713]));
+        // A model that answers in pixels keeps its numbers.
+        assert_eq!(gemini_calls(&content, None)[0].input["coordinate"], json!([817, 929]));
     }
 
     #[test]
