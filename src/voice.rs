@@ -180,7 +180,9 @@ pub fn set_voice(id: &str) {
 }
 
 pub fn voice() -> String {
-    VOICE.lock().ok().filter(|v| !v.is_empty()).map(|v| v.clone()).unwrap_or_else(|| crate::voices::DEFAULT_VOICE.to_string())
+    let chosen = VOICE.lock().ok().filter(|v| !v.is_empty()).map(|v| v.clone()).unwrap_or_else(|| crate::voices::DEFAULT_VOICE.to_string());
+    // One of the current language's voices (plan part I).
+    crate::voices::for_language(&chosen).to_string()
 }
 
 /// "Talk like an old computer": every reply in the old formant voice (daisy.rs) until the
@@ -204,6 +206,10 @@ pub fn model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, Strin
         .get_or_init(|| {
             let dir = crate::voices::dir();
             crate::voices::ensure(&dir, status).map_err(|e| format!("couldn't download Pano's voice: {e:#}"))?;
+            let lang = crate::lang::current();
+            if lang.code != "en" {
+                crate::voices::ensure_pack(lang.code, status).map_err(|e| format!("couldn't download Pano's {} voice: {e:#}", lang.english_name))?;
+            }
             let t = Instant::now();
             let m = crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?;
             m.warm(&voice());
@@ -394,9 +400,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 let mut voiced: Option<Vec<(String, String)>> = first_text.strip_prefix(IN_VOICE).map(|body| {
                     body.lines()
                         .filter_map(|l| l.split_once('\u{1f}'))
-                        .map(|(v, t)| (v.to_string(), t.to_string()))
+                        .map(|(v, t)| (v.to_string(), crate::lang::tr(t).into_owned()))
                         .collect()
                 });
+                // Pano's own lines in the current language (lang/mod.rs); a reply being streamed
+                // is the AI's, already in it.
+                let first_text = if streamed { first_text } else { crate::lang::tr(&first_text).into_owned() };
                 let mut buf = if voiced.is_some() { String::new() } else { crate::profile::fill(&first_text) };
                 let mut done = !streamed;
                 // One sentence at a time: the first plays while the next is made (and, for a

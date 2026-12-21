@@ -269,6 +269,7 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::connectors::ask(p).is_some()
         || crate::media::ask(p).is_some()
         || crate::voiceprint::ask(p).is_some()
+        || crate::lang::asks_switch(p).is_some()
 }
 
 // ─────────────────────────────── Instant answers ───────────────────────────────

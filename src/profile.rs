@@ -41,6 +41,9 @@ struct Stored {
     /// The Training Terms version a member was last asked to agree to (when they changed).
     #[serde(default)]
     training_renew_asked: u32,
+    /// The computer's language was offered at setup (plan part I), either answer.
+    #[serde(default)]
+    language_offered: bool,
 }
 
 static CACHE: Mutex<Option<Stored>> = Mutex::new(None);
@@ -98,6 +101,14 @@ pub fn name_asked() -> bool {
 /// The name question was skipped: no name, and it isn't asked again.
 pub fn skip_name() {
     with(|s| s.name_asked = true, true);
+}
+
+pub fn language_offered() -> bool {
+    with(|s| s.language_offered, false)
+}
+
+pub fn set_language_offered() {
+    with(|s| s.language_offered = true, true);
 }
 
 pub fn training_asked() -> bool {
