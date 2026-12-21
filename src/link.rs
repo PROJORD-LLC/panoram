@@ -88,15 +88,9 @@ mod imp {
     };
 
     /// One per user session (`Local\`), so two people signed in to one computer each have their own.
-    #[cfg(not(feature = "local-servers"))]
+    /// The local test copy shares it: only one Panoram runs at a time, whichever it is.
     const MUTEX: &str = "Local\\com.projord.panoram.one";
-    #[cfg(not(feature = "local-servers"))]
     const CLASS: &str = "PanoramOneCopy";
-    // The local test copy runs beside the normal one (local_servers.rs).
-    #[cfg(feature = "local-servers")]
-    const MUTEX: &str = "Local\\com.projord.panoram-local.one";
-    #[cfg(feature = "local-servers")]
-    const CLASS: &str = "PanoramLocalOneCopy";
     const SHOW_MSG: u32 = WM_APP + 1;
 
     fn wide(s: &str) -> Vec<u16> {
