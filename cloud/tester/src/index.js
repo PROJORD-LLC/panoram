@@ -1,3 +1,5 @@
+import { purge, report } from "./purge.js";
+
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
 // trained skills for Panoram to download, and gives the trainer (training/) its work.
@@ -7,6 +9,7 @@
 //   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, detail.h264 if any, frames.jsonl, then meta.json)
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
+//   POST   /v1/terms                     a member agrees to the current Training Terms
 //   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates)
 //
 // When a recording's meta.json arrives the recording is complete: it's checked for quality (junk
@@ -17,6 +20,10 @@
 //   GET    /v1/admin/object?key=            read one
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
+//
+// Once a day (the cron trigger) the purge in purge.js deletes unfinished uploads, recordings past
+// three years, and recordings of members who didn't agree to version 4 in time, then reports to
+// Panoram's database, with when the trainer last checked in (trainer/last-check.json).
 //
 // Models (models/, skills/) are kept apart from recordings: deleting recordings never touches them.
 // The bucket is private: nothing in it is reachable except through these routes, and members'
@@ -32,7 +39,11 @@ const FILES = new Set(["video.h264", "detail.h264", "frames.jsonl", "meta.json"]
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
-const TERMS_VERSION = 3;
+// Raise with Panoram's tester::TERMS_VERSION (and the agreement service's TRAINING_TERMS_VERSION).
+// From version 4, recordings are kept while the member stays (up to three years): a member who
+// agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
+// until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
+const TERMS_VERSION = 4;
 // The agreement service's public key (RECEIPT_KEY in Panoram's agreement.rs): joining by voice
 // comes with its signed receipt, checked here.
 const RECEIPT_KEY = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
@@ -71,7 +82,7 @@ async function sign(env, id) {
   return `${id}.${b64url(await crypto.subtle.sign("HMAC", await key(env), enc.encode(id)))}`;
 }
 
-/** The tester id from a valid token, else null. */
+/** The member from a valid token ({ id, terms }), else null. */
 async function tester(request, env) {
   const m = /^Bearer ([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(request.headers.get("authorization") || "");
   if (!m) return null;
@@ -84,8 +95,17 @@ async function tester(request, env) {
   const ok = await crypto.subtle.verify("HMAC", await key(env), sig, enc.encode(m[1]));
   if (!ok) return null;
   // Someone who left has no record any more: their old token is dead too.
-  return (await env.BUCKET.head(`testers/${m[1]}.json`)) ? m[1] : null;
+  const rec = await env.BUCKET.head(`testers/${m[1]}.json`);
+  return rec ? { id: m[1], terms: Number(rec.customMetadata?.terms) || 0 } : null;
 }
+
+/** Writes a member's record, with the terms version they agreed to in its metadata (so the purge
+ * and the trainer can list it without reading every record). */
+const putMember = (env, id, record) =>
+  env.BUCKET.put(`testers/${id}.json`, JSON.stringify(record), {
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { terms: String(record.terms) },
+  });
 
 const country = (request) => (request.cf && request.cf.country) || "XX";
 const today = () => new Date().toISOString().slice(0, 10);
@@ -142,13 +162,20 @@ async function adminRoute(request, env, url, op) {
   const key = url.searchParams.get("key") || "";
   if (key.includes("..") || key.startsWith("/")) return fail(400, "bad key");
   if (op === "list" && request.method === "GET") {
+    const meta = url.searchParams.get("meta") === "1";
     const list = await env.BUCKET.list({
       prefix: url.searchParams.get("prefix") || "",
       cursor: url.searchParams.get("cursor") || undefined,
       limit: 1000,
+      ...(meta ? { include: ["customMetadata"] } : {}),
     });
     return json({
-      objects: list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })),
+      objects: list.objects.map((o) => ({
+        key: o.key,
+        size: o.size,
+        uploaded: o.uploaded,
+        ...(meta ? { meta: o.customMetadata || {} } : {}),
+      })),
       cursor: list.truncated ? list.cursor : null,
     });
   }
@@ -170,7 +197,28 @@ async function adminRoute(request, env, url, op) {
   return fail(404, "not found");
 }
 
+/** The daily purge (purge.js), then reports: the purge, and when the trainer last checked in. */
+async function daily(env) {
+  const released = env.TERMS_RELEASED ? Date.parse(env.TERMS_RELEASED) : null;
+  try {
+    const counts = await purge(env.BUCKET, { termsVersion: TERMS_VERSION, released: Number.isNaN(released) ? null : released });
+    console.log("purge", JSON.stringify(counts));
+    await report(env, "training", true, JSON.stringify(counts));
+  } catch (e) {
+    console.error("purge failed", e);
+    await report(env, "training", false, `purge failed: ${e.message}`).catch(() => {});
+  }
+  const beat = await env.BUCKET.head("trainer/last-check.json");
+  await report(env, "trainer", !!beat, beat ? "last check-in" : "never checked in", 0, beat ? beat.uploaded : new Date(0)).catch((e) =>
+    console.error("trainer report failed", e),
+  );
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(daily(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
@@ -206,9 +254,7 @@ export default {
         app_version: String(body.app_version || "").slice(0, 32),
         ...(agreed ? { agreement: { record_id: body.agreement.record_id, install_id: body.agreement.install_id } } : {}),
       };
-      await env.BUCKET.put(`testers/${id}.json`, JSON.stringify(record), {
-        httpMetadata: { contentType: "application/json" },
-      });
+      await putMember(env, id, record);
       return json({ tester: id, token: await sign(env, id) });
     }
 
@@ -223,8 +269,30 @@ export default {
       return new Response(request.method === "HEAD" ? null : o.body, { headers });
     }
 
-    const id = await tester(request, env);
-    if (!id) return fail(401, "Not a tester (or you left).");
+    const member = await tester(request, env);
+    if (!member) return fail(401, "Not a tester (or you left).");
+    const id = member.id;
+
+    if (parts[1] === "terms" && request.method === "POST" && parts.length === 2) {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return fail(400, "bad request");
+      }
+      if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
+      const agreed = body.agreement != null;
+      if (agreed && !(await joiningReceiptOk(body.agreement)))
+        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      const o = await env.BUCKET.get(`testers/${id}.json`);
+      const record = o ? await o.json() : {};
+      const now = new Date().toISOString();
+      record.agreed = [...(record.agreed || []), { terms: TERMS_VERSION, at: now, country: where }];
+      record.terms = TERMS_VERSION;
+      if (agreed) record.agreement = { record_id: body.agreement.record_id, install_id: body.agreement.install_id };
+      await putMember(env, id, record);
+      return json({ terms: TERMS_VERSION });
+    }
 
     if (parts[1] === "me" && parts.length === 2) {
       if (request.method === "GET")
@@ -250,6 +318,7 @@ export default {
       const [, , session, file] = parts;
       if (!SESSION.test(session) || !FILES.has(file)) return fail(400, "bad name");
       if (BLOCKED.has(where)) return fail(451, "Uploads aren't accepted from the EU, UK or Switzerland.");
+      if (member.terms < TERMS_VERSION) return fail(409, "The Training Terms changed: agree to the new ones to send recordings.");
       const size = Number(request.headers.get("content-length"));
       if (!Number.isFinite(size) || size <= 0) return fail(411, "size needed");
       if (size > MAX_FILE) return fail(413, "file too large");

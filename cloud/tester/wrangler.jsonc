@@ -1,9 +1,23 @@
 // Panoram tester service. Deploy: npx wrangler deploy (from this folder).
-// The token secret is set once with: npx wrangler secret put TOKEN_SECRET
+// Secrets, set once: npx wrangler secret put TOKEN_SECRET, ADMIN_SECRET (the trainer's), and
+// REPORT_KEY (the daily purge reports to Panoram's database with it; its hash goes in
+// private.job_keys for the jobs "training" and "trainer").
 {
   "name": "panoram-tester",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-training" }]
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-training" }],
+  // The daily purge (src/purge.js).
+  "triggers": { "crons": ["29 4 * * *"] },
+  "vars": {
+    "SUPABASE_URL": "https://asjkxwosqbjttagtycwv.supabase.co",
+    // The publishable key (telemetry.rs PUBLISHABLE_KEY): it may only call panoram_job_report.
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
+    // The one place the date version 4 of the Training Terms was released is set: set it (as
+    // 2027-01-15T00:00:00Z) when that release ships. Members who joined before and haven't agreed
+    // to version 4 have their earlier recordings deleted 30 days after it. Empty: nothing is
+    // deleted for that reason.
+    "TERMS_RELEASED": ""
+  }
 }
