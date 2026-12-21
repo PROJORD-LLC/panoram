@@ -47,12 +47,12 @@
 //   GET /v1/admin/object?key=              read one stored object
 //
 // Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET,
-// AUDIO_KEYS (Projord's X25519 private keys for locked recordings, ../shared/lock.js).
+// LOCK_KEY_<ID> (Projord's X25519 private keys for sealed recordings, ../shared/lock.js; LOCK_KEY_P1 at launch).
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
 // comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES.
 
 import { purge, report } from "./purge.js";
-import { open } from "../../shared/lock.js";
+import { isSealed, openBytes } from "../../shared/lock.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
@@ -223,12 +223,27 @@ export async function sealHolds(rec) {
   }
 }
 
-/** What the recording's lock is bound to (agreement.rs audio_aad). */
-export const audioAad = (kid, audioSha256) => `panoram-audio-v1|${kid}|${audioSha256}`;
+/** The key id written in a sealed file's header (../shared/lock.js), or null. */
+export function sealedKeyId(b) {
+  if (!isSealed(b) || b.length < 6) return null;
+  const n = b[5];
+  return b.length > 6 + n ? new TextDecoder().decode(b.slice(6, 6 + n)) : null;
+}
 
 /** The plain recording, from a locked one (or an older copy's plain one), or null. */
 export async function recording(rec, env) {
-  if (rec.audio_locked) return open(rec.audio_locked, rec.audio_key_id, audioAad(rec.audio_key_id, rec.audio_sha256), env.AUDIO_KEYS, MAX_WAV);
+  // Sealed to the key the record names (its seal covers audio_key_id); the caller checks the
+  // opened recording against audio_sha256.
+  if (rec.audio_locked) {
+    const b = fromB64(rec.audio_locked);
+    if (!b || b.length > MAX_WAV + 4096 || sealedKeyId(b) !== rec.audio_key_id) return null;
+    try {
+      const wav = await openBytes(env, b);
+      return wav.length <= MAX_WAV ? wav : null;
+    } catch {
+      return null;
+    }
+  }
   const wav = fromB64(rec.audio_wav);
   return wav && wav.length <= MAX_WAV ? wav : null;
 }

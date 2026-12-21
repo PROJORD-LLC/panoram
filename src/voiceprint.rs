@@ -6,15 +6,18 @@
 //! afterwards gets the same 256 numbers and is compared with the print; a voice that doesn't match
 //! is ignored unless it says Pano's name.
 //!
-//! The print stays in one file on this computer ([`path`]) and is never sent anywhere: not in the
-//! log Panoram sends, usage data, Training Program uploads or anything else. Nothing here touches
-//! the network except downloading the model. Turning it off deletes the file at once.
+//! The print stays in one file on this computer ([`path`]), locked with a key kept in the system's
+//! credential store, and is never sent anywhere: not in the log Panoram sends, usage data,
+//! Training Program uploads or anything else. Nothing here touches the network except downloading
+//! the model. Turning it off deletes the file and its key at once.
 //!
 //! It's offered only where the law makes it workable: never in a place in [`BLOCKED`], and only
 //! when both the computer's own region setting and the place Projord's server saw on a request
 //! Panoram made anyway ([`note_place`]) are known.
 
 use crate::config::app_dir;
+use crate::lock;
+use base64::Engine as _;
 use anyhow::{anyhow, bail, Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
@@ -192,8 +195,7 @@ pub fn country_from_locale(locale: &str) -> Option<String> {
 // ---------------------------------------------------------------------------------------------
 // The stored print
 
-/// The consent and the print, in one file on this computer.
-#[derive(Serialize, Deserialize)]
+/// The consent and the print.
 pub struct Stored {
     /// The notice agreed to, by [`NOTICE_VERSION`].
     pub notice_version: u32,
@@ -205,6 +207,27 @@ pub struct Stored {
     pub print: Vec<f32>,
 }
 
+/// voiceprint.json: the consent in the open, the print locked (AES-256-GCM, lock.rs) with a key
+/// kept in the system's credential store (vault.rs), so a copy of the file alone, or a backup of
+/// it, can't be read.
+#[derive(Serialize, Deserialize)]
+struct OnDisk {
+    notice_version: u32,
+    agreed_at_ms: u64,
+    agreed_words: String,
+    model: String,
+    /// The print, locked, base64.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    locked: String,
+    /// Files from before locking had the print in the open; moved to `locked` when read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    print: Vec<f32>,
+}
+
+/// The credential store entry for the print's key. A new one is made with each new print, and
+/// deleted with it.
+const KEY_ENTRY: &str = "voiceprint-key";
+
 pub fn path() -> PathBuf {
     app_dir().join("voiceprint.json")
 }
@@ -213,12 +236,17 @@ static ON: OnceLock<AtomicBool> = OnceLock::new();
 
 fn on_flag() -> &'static AtomicBool {
     ON.get_or_init(|| {
-        let ok = load().is_some();
-        // A print made with another model, or agreed to under an older notice, isn't used: it's
-        // deleted, and the person can ask for a new one.
-        if !ok && path().exists() {
-            let _ = std::fs::remove_file(path());
-        }
+        let ok = match read(&path()) {
+            Found::Print(_) => true,
+            // A print made with another model, agreed to under an older notice, or whose key is
+            // gone, isn't used: it's deleted, and the person can ask for a new one.
+            Found::Useless => {
+                lock::shred(&path());
+                false
+            }
+            // Kept for when the credential store is back; no voice print until then.
+            Found::None | Found::StoreAway => false,
+        };
         AtomicBool::new(ok)
     })
 }
@@ -228,16 +256,108 @@ pub fn on() -> bool {
     on_flag().load(Ordering::Relaxed)
 }
 
+enum Found {
+    None,
+    Print(Stored),
+    /// Can't ever be used: wrong model or notice, key gone, or changed.
+    Useless,
+    /// The credential store can't be reached: the print can't be read for now.
+    StoreAway,
+}
+
+fn b64() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::STANDARD
+}
+
+fn aad(d: &OnDisk) -> Vec<u8> {
+    format!("panoram-voiceprint-v1|{}|{}|{}|{}", d.model, d.notice_version, d.agreed_at_ms, d.agreed_words).into_bytes()
+}
+
+fn key_from(text: &str) -> Option<[u8; 32]> {
+    b64().decode(text.trim()).ok()?.try_into().ok()
+}
+
+fn read(at: &Path) -> Found {
+    let Ok(bytes) = std::fs::read(at) else { return Found::None };
+    let Ok(d) = serde_json::from_slice::<OnDisk>(&bytes) else { return Found::Useless };
+    if d.model != MODEL || d.notice_version != NOTICE_VERSION {
+        return Found::Useless;
+    }
+    if !d.print.is_empty() {
+        // From before locking: locked now, and the open copy overwritten.
+        if d.print.len() != DIM {
+            return Found::Useless;
+        }
+        let s = Stored { notice_version: d.notice_version, agreed_at_ms: d.agreed_at_ms, agreed_words: d.agreed_words, model: d.model, print: d.print };
+        return match write(at, &s) {
+            Ok(()) => Found::Print(s),
+            Err(_) if !crate::vault::available() => Found::StoreAway,
+            Err(_) => Found::Useless,
+        };
+    }
+    let key = match crate::vault::get(KEY_ENTRY) {
+        Ok(Some(k)) => key_from(&k),
+        Ok(None) => None,
+        Err(_) => return Found::StoreAway,
+    };
+    let Some(key) = key else { return Found::Useless };
+    match unlock(&d, &key) {
+        Some(print) => Found::Print(Stored { notice_version: d.notice_version, agreed_at_ms: d.agreed_at_ms, agreed_words: d.agreed_words, model: d.model, print }),
+        None => Found::Useless,
+    }
+}
+
+/// The print from the file's locked field, if `key` opens it and nothing was changed.
+fn unlock(d: &OnDisk, key: &[u8; 32]) -> Option<Vec<f32>> {
+    let locked = b64().decode(&d.locked).ok()?;
+    let plain = lock::unlock_bytes(key, &locked).ok()?;
+    let (tag, nums) = plain.split_at_checked(aad(d).len())?;
+    if tag != aad(d) || nums.len() != DIM * 4 {
+        return None;
+    }
+    Some(nums.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+}
+
+/// Writes the print locked, with the key in the credential store (made if there's none). Fails,
+/// keeping nothing, if the store can't be reached: the print is never kept in the open.
+fn write(at: &Path, s: &Stored) -> Result<()> {
+    let key = match crate::vault::get(KEY_ENTRY)?.as_deref().and_then(key_from) {
+        Some(k) => k,
+        None => {
+            let k = lock::new_key()?;
+            crate::vault::set(KEY_ENTRY, &b64().encode(k))?;
+            k
+        }
+    };
+    let mut d = OnDisk { notice_version: s.notice_version, agreed_at_ms: s.agreed_at_ms, agreed_words: s.agreed_words.clone(), model: s.model.clone(), locked: String::new(), print: vec![] };
+    // The consent fields are bound into what's locked, so they can't be swapped onto another print.
+    let mut plain = aad(&d);
+    plain.extend(s.print.iter().flat_map(|f| f.to_le_bytes()));
+    d.locked = b64().encode(lock::lock_bytes(&key, &plain)?);
+    if let Some(dir) = at.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = at.with_extension("part");
+    std::fs::write(&tmp, serde_json::to_vec(&d)?)?;
+    // What was there before (an open print from an older version) is overwritten before it goes.
+    if at.exists() {
+        if let Ok(len) = std::fs::metadata(at).map(|m| m.len()) {
+            let _ = std::fs::write(at, vec![0u8; len as usize]);
+        }
+    }
+    std::fs::rename(&tmp, at)?;
+    Ok(())
+}
+
 fn load() -> Option<Stored> {
-    let s: Stored = serde_json::from_slice(&std::fs::read(path()).ok()?).ok()?;
-    (s.model == MODEL && s.print.len() == DIM && s.notice_version == NOTICE_VERSION).then_some(s)
+    match read(&path()) {
+        Found::Print(s) => Some(s),
+        _ => None,
+    }
 }
 
 fn save(s: &Stored) -> Result<()> {
-    std::fs::create_dir_all(app_dir())?;
-    let tmp = path().with_extension("part");
-    std::fs::write(&tmp, serde_json::to_vec(s)?)?;
-    std::fs::rename(&tmp, path())?;
+    write(&path(), s)?;
     if let Ok(mut p) = PRINT.lock() {
         *p = Some(s.print.clone());
     }
@@ -245,21 +365,23 @@ fn save(s: &Stored) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the print and the consent with it, at once. True if there was one.
+/// Deletes the print and the consent with it, at once, and its key. True if there was one.
 pub fn forget() -> bool {
     let had = path().exists();
-    // Overwritten first, so the numbers don't linger on the disk where the file was.
-    if had {
-        if let Ok(len) = std::fs::metadata(path()).map(|m| m.len()) {
-            let _ = std::fs::write(path(), vec![0u8; len as usize]);
-        }
-    }
-    let _ = std::fs::remove_file(path());
+    remove(&path());
     if let Ok(mut p) = PRINT.lock() {
         *p = None;
     }
     on_flag().store(false, Ordering::Relaxed);
     had
+}
+
+/// Overwrites the file before deleting it, so the numbers don't linger on the disk where it was,
+/// and deletes the key, so any copy left (a backup) can't be opened.
+fn remove(at: &Path) {
+    lock::shred(at);
+    lock::shred(&at.with_extension("part"));
+    let _ = crate::vault::delete(KEY_ENTRY);
 }
 
 static PRINT: Mutex<Option<Vec<f32>>> = Mutex::new(None);
@@ -1081,5 +1203,122 @@ mod tests {
         assert_eq!(*long.last().unwrap(), 1900);
         assert_eq!(windows(2000, 2), vec![0, 1900]);
         assert_eq!(windows(300, 1), vec![100]);
+    }
+}
+
+#[cfg(test)]
+mod locked_tests {
+    use super::*;
+    use crate::vault::store;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("panoram-vp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("voiceprint.json")
+    }
+
+    fn sample() -> Stored {
+        let print = unit((0..DIM).map(|i| ((i * 37 % 101) as f32 - 50.0) / 7.0).collect());
+        Stored { notice_version: NOTICE_VERSION, agreed_at_ms: 1_766_000_000_000, agreed_words: "I agree.".into(), model: MODEL.into(), print }
+    }
+
+    fn print_bytes(s: &Stored) -> Vec<u8> {
+        s.print.iter().flat_map(|f| f.to_le_bytes()).collect()
+    }
+
+    /// The print is locked on disk: no number of it in the file, and it reads back the same.
+    #[test]
+    fn locked_round_trip() {
+        store::set_available(true);
+        let at = temp("round");
+        let s = sample();
+        write(&at, &s).unwrap();
+        let bytes = std::fs::read(&at).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("\"print\""), "{text}");
+        assert!(!bytes.windows(16).any(|w| w == &print_bytes(&s)[..16]));
+        assert!(!text.contains(&format!("{}", s.print[0])), "a number of the print shows");
+        assert!(!at.with_extension("part").exists(), "no plain or partial file left behind");
+        crate::vault::reset_session();
+        let Found::Print(back) = read(&at) else { panic!("didn't read back") };
+        assert_eq!(back.print, s.print);
+        assert_eq!(back.agreed_words, "I agree.");
+        let _ = std::fs::remove_dir_all(at.parent().unwrap());
+    }
+
+    /// The wrong key, no key, a changed file or no credential store: no voice print, no crash.
+    #[test]
+    fn wrong_key_or_no_store() {
+        store::set_available(true);
+        let at = temp("wrong");
+        write(&at, &sample()).unwrap();
+
+        crate::vault::set(KEY_ENTRY, &b64().encode(lock::new_key().unwrap())).unwrap();
+        assert!(matches!(read(&at), Found::Useless), "another key");
+
+        crate::vault::delete(KEY_ENTRY).unwrap();
+        assert!(matches!(read(&at), Found::Useless), "no key");
+
+        write(&at, &sample()).unwrap();
+        let mut d: OnDisk = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+        d.agreed_words = "something else".into();
+        std::fs::write(&at, serde_json::to_vec(&d).unwrap()).unwrap();
+        assert!(matches!(read(&at), Found::Useless), "consent changed after locking");
+
+        write(&at, &sample()).unwrap();
+        store::set_available(false);
+        assert!(matches!(read(&at), Found::StoreAway), "store away: not read, but kept");
+        assert!(at.exists());
+        let other = temp("nostore");
+        assert!(write(&other, &sample()).is_err(), "never kept in the open");
+        assert!(!other.exists() || !String::from_utf8_lossy(&std::fs::read(&other).unwrap()).contains("print"));
+        store::set_available(true);
+        let _ = std::fs::remove_dir_all(at.parent().unwrap());
+        let _ = std::fs::remove_dir_all(other.parent().unwrap());
+    }
+
+    /// A file from before locking is locked when read, and its open copy is gone.
+    #[test]
+    fn migrates_an_open_print() {
+        store::set_available(true);
+        let at = temp("migrate");
+        let s = sample();
+        let old = serde_json::json!({
+            "notice_version": s.notice_version, "agreed_at_ms": s.agreed_at_ms, "agreed_words": s.agreed_words,
+            "model": s.model, "print": s.print,
+        });
+        std::fs::write(&at, old.to_string()).unwrap();
+        let Found::Print(back) = read(&at) else { panic!("not migrated") };
+        assert_eq!(back.print, s.print);
+        let text = std::fs::read_to_string(&at).unwrap();
+        assert!(text.contains("\"locked\"") && !text.contains("\"print\""), "{text}");
+        assert!(!at.with_extension("part").exists());
+        let names: Vec<String> = std::fs::read_dir(at.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(names, ["voiceprint.json"], "nothing else left behind");
+        crate::vault::reset_session();
+        assert!(matches!(read(&at), Found::Print(_)));
+
+        // Without a credential store the open file isn't used, and stays for later.
+        let at2 = temp("migrate-away");
+        std::fs::write(&at2, old.to_string()).unwrap();
+        store::set_available(false);
+        assert!(matches!(read(&at2), Found::StoreAway));
+        store::set_available(true);
+        let _ = std::fs::remove_dir_all(at.parent().unwrap());
+        let _ = std::fs::remove_dir_all(at2.parent().unwrap());
+    }
+
+    /// Forgetting shreds the file and deletes the key.
+    #[test]
+    fn remove_deletes_file_and_key() {
+        store::set_available(true);
+        let at = temp("remove");
+        write(&at, &sample()).unwrap();
+        assert!(store::peek(KEY_ENTRY).is_some());
+        remove(&at);
+        assert!(!at.exists());
+        assert!(store::peek(KEY_ENTRY).is_none());
+        let _ = std::fs::remove_dir_all(at.parent().unwrap());
     }
 }
