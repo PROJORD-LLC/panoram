@@ -305,6 +305,24 @@ impl Inputs {
         }
     }
 
+    /// Mouse buttons that went down since the last frame, by name.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn clicked(&self) -> Vec<&'static str> {
+        (0..5).filter(|i| self.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i]).collect()
+    }
+
+    /// Key presses since the last frame (repeats included).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn key_presses(&self) -> usize {
+        self.tapped.len()
+    }
+
+    /// The scroll wheel since the last frame (120 per notch).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn wheel(&self) -> i64 {
+        self.wheel
+    }
+
     /// Who acted in this frame: whoever made its events, else whoever holds what's held, else
     /// whoever Pano is acting for (choosing to wait is a step too), else the person.
     pub(crate) fn step_actors(&self, acting: Option<String>) -> Vec<String> {
@@ -715,8 +733,9 @@ mod imp {
         no_stream: Option<(u32, u32, u32, u32)>,
         /// Pictures a second the stream delivers.
         fps: u32,
-        /// The last picture at full size, kept when asked for (grab_detail).
-        full: Option<image::RgbaImage>,
+        /// The last picture at full size, kept when asked for (grab_detail). Shared, so the
+        /// Training Program can keep it for a keyframe without copying it.
+        full: Option<std::sync::Arc<image::RgbaImage>>,
         keep_full: bool,
         /// The last grab got a picture the screen hadn't shown before (or copied one).
         fresh: bool,
@@ -779,7 +798,12 @@ mod imp {
 
         /// The last picture at full size, when kept (after grab_detail).
         pub fn full(&self) -> Option<&image::RgbaImage> {
-            self.full.as_ref()
+            self.full.as_deref()
+        }
+
+        /// The same picture, shared (no copy).
+        pub fn full_shared(&self) -> Option<std::sync::Arc<image::RgbaImage>> {
+            self.full.clone()
         }
 
         /// The picture inside `rect` (screen pixels) at `w`x`h`, and the size captured.
@@ -836,7 +860,7 @@ mod imp {
                     if let Some(img) = image::RgbaImage::from_raw(f.width, f.height, f.raw) {
                         s.last = Some((super::shrink(&img, w, h), (w, h)));
                         if self.keep_full {
-                            self.full = Some(img);
+                            self.full = Some(std::sync::Arc::new(img));
                         }
                     }
                 }
@@ -855,7 +879,7 @@ mod imp {
             self.fresh = true;
             let out = super::shrink(&img, w, h);
             if self.keep_full {
-                self.full = Some(img);
+                self.full = Some(std::sync::Arc::new(img));
             }
             Some((out, (cw, ch)))
         }
@@ -873,7 +897,7 @@ mod imp {
         ) -> Option<(Vec<u8>, (Vec<u8>, [f64; 2]), (u32, u32))> {
             self.keep_full = true;
             let (rgb, captured) = self.grab(rect, w, h)?;
-            let detail = super::square(self.full.as_ref()?, center, share, size);
+            let detail = super::square(self.full.as_deref()?, center, share, size);
             Some((rgb, detail, captured))
         }
     }
@@ -897,6 +921,8 @@ mod imp {
         /// Time actually recorded, in ms: the time between kept frames, not counting gaps.
         pub active_ms: u64,
         last_t: Option<u64>,
+        /// The last frame line's "t".
+        pub last_line_t: u64,
         /// Marks written on the next frame's line as `"<mark>": true`, then cleared (the Training
         /// Program's "autoplay" and "after_takeover").
         pub marks: Vec<&'static str>,
@@ -917,6 +943,11 @@ mod imp {
         /// Seconds actually recorded (frames can come slower than FPS when the computer is busy).
         pub fn seconds(&self) -> f64 {
             self.active_ms as f64 / 1000.0
+        }
+
+        /// Milliseconds since the clip started: the clock of frames.jsonl's "t".
+        pub fn now_ms(&self) -> u64 {
+            self.t0.elapsed().as_millis() as u64
         }
 
         /// Frames a second actually kept.
@@ -965,6 +996,7 @@ mod imp {
                 bytes: 0,
                 active_ms: 0,
                 last_t: None,
+                last_line_t: 0,
                 marks: Vec::new(),
                 actor_frames: Default::default(),
                 restricted_frames: 0,
@@ -1038,9 +1070,10 @@ mod imp {
                 .map(|k| key_name(*k))
                 .chain((0..5).filter(|i| inputs.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i].to_string()))
                 .collect();
+            self.last_line_t = self.t0.elapsed().as_millis() as u64;
             let line = serde_json::json!({
                 "i": self.frames,
-                "t": self.t0.elapsed().as_millis() as u64,
+                "t": self.last_line_t,
                 "keys": keys,
                 "buttons": buttons,
                 "pressed": pressed,
