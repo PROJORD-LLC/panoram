@@ -65,6 +65,10 @@ mod updater;
 mod usage;
 mod userinput;
 mod voice;
+mod voices;
+mod speaker;
+mod daisy;
+mod interrupt;
 mod whisper;
 mod pronounce;
 mod profile;
@@ -501,6 +505,7 @@ impl App {
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
         voice::set_enabled(cfg.speak_replies);
+        voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
         // The agreement record names this copy, so it has an ID from the start.
         if cfg.install_id.is_empty() {
@@ -1014,7 +1019,7 @@ impl App {
             self.popups.push(Pop::Training);
         }
         ui.add_space(4.0);
-        // Spoken replies: off by default. Saying "turn on voice replies" or "be quiet" flips it too.
+        // Spoken replies: on by default. Saying "turn on voice replies" or "be quiet" flips it too.
         let mut speak = self.cfg.speak_replies;
         if ui
             .checkbox(&mut speak, "Speak replies")
@@ -1357,6 +1362,10 @@ impl eframe::App for App {
             self.ui.status(format!("Off ({reason})"));
         }
         // Voice replies switched by voice: keep the checkbox and the saved setting in step.
+        if voice::voice() != self.cfg.voice {
+            self.cfg.voice = voice::voice();
+            self.cfg.save();
+        }
         if voice::enabled() != self.cfg.speak_replies {
             self.cfg.speak_replies = voice::enabled();
             self.cfg.save();

@@ -1,0 +1,233 @@
+//! Plays Pano's voice on the default speakers: 24 kHz samples queued as they're made, resampled
+//! to the device's rate. It can fade the voice down and back up, and stop at a given sample with
+//! a short fade (never a click), which is how Pano stops when it's interrupted (interrupt.rs).
+//! It also keeps the last few seconds it played, so the ears can tell Pano's voice coming back
+//! through the mic from the user's.
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const RATE: usize = crate::neural::kokoro::RATE as usize;
+/// The fade at a stop: 12 ms, short enough to sound like a stop and long enough not to click.
+const STOP_FADE: usize = RATE * 12 / 1000;
+/// Played samples kept for comparing with the microphone.
+const KEEP: usize = RATE * 3;
+
+struct State {
+    /// Samples from index `start` on: played ones (kept for comparing) and the ones still to play.
+    buf: VecDeque<f32>,
+    start: u64,
+    /// Where playback is, in 24 kHz samples (fractional for resampling).
+    pos: f64,
+    gain: f32,
+    target: f32,
+    /// Change in gain per 24 kHz sample.
+    step: f32,
+    /// Silence from this sample on (with the stop fade before it).
+    stop_at: Option<u64>,
+    /// Allowed places to stop (ends of syllables and words), as sample indices, in order.
+    marks: VecDeque<u64>,
+}
+
+impl State {
+    fn end(&self) -> u64 {
+        self.start + self.buf.len() as u64
+    }
+
+    fn next(&mut self) -> f32 {
+        let i = self.pos as u64;
+        if i + 1 >= self.end() || self.stop_at.is_some_and(|s| i >= s) {
+            if self.stop_at.is_some_and(|s| i >= s) {
+                // Everything after the stop is dropped.
+                let keep = (i.saturating_sub(self.start)) as usize;
+                self.buf.truncate(keep.min(self.buf.len()));
+                self.stop_at = None;
+                self.marks.clear();
+                self.gain = 1.0;
+                self.target = 1.0;
+            }
+            return 0.0;
+        }
+        let f = (self.pos - i as f64) as f32;
+        let a = self.buf[(i - self.start) as usize];
+        let b = self.buf[(i + 1 - self.start) as usize];
+        let mut v = a + (b - a) * f;
+        if self.gain != self.target {
+            self.gain = if self.gain < self.target { (self.gain + self.step).min(self.target) } else { (self.gain - self.step).max(self.target) };
+        }
+        v *= self.gain;
+        if let Some(s) = self.stop_at {
+            let left = s.saturating_sub(i) as f32;
+            if left < STOP_FADE as f32 {
+                v *= left / STOP_FADE as f32;
+            }
+        }
+        v
+    }
+}
+
+/// The speakers, while this is kept: the stream stays on the thread that opened it.
+pub struct Speaker {
+    pub ctl: Control,
+    _stream: cpal::Stream,
+}
+
+/// What other threads use to queue, fade and stop the voice.
+#[derive(Clone)]
+pub struct Control {
+    state: Arc<Mutex<State>>,
+    /// Samples handed to the device so far, and when the last were.
+    played: Arc<AtomicU64>,
+    last_call: Arc<Mutex<Instant>>,
+}
+
+impl Speaker {
+    /// Opens the default speakers. None when there are none, or they refuse.
+    pub fn open() -> Option<Speaker> {
+        let device = cpal::default_host().default_output_device()?;
+        let config = device.default_output_config().ok()?;
+        let format = config.sample_format();
+        let config = config.config();
+        let ch = config.channels as usize;
+        let step = RATE as f64 / config.sample_rate as f64;
+        let state = Arc::new(Mutex::new(State {
+            buf: VecDeque::new(),
+            start: 0,
+            pos: 0.0,
+            gain: 1.0,
+            target: 1.0,
+            step: 0.0,
+            stop_at: None,
+            marks: VecDeque::new(),
+        }));
+        let played = Arc::new(AtomicU64::new(0));
+        let last_call = Arc::new(Mutex::new(Instant::now()));
+        let fill = {
+            let (state, played, last_call) = (state.clone(), played.clone(), last_call.clone());
+            move |out: &mut dyn FnMut(usize, f32), len: usize| {
+                let Ok(mut s) = state.lock() else { return };
+                for n in 0..len / ch.max(1) {
+                    let v = s.next();
+                    if (s.pos as u64) + 1 < s.end() {
+                        s.pos += step;
+                    }
+                    for c in 0..ch {
+                        out(n * ch + c, v);
+                    }
+                }
+                // Forget what's long past.
+                let done = (s.pos as u64).saturating_sub(s.start) as usize;
+                if done > KEEP {
+                    let drop = done - KEEP;
+                    s.buf.drain(..drop);
+                    s.start += drop as u64;
+                }
+                played.store(s.pos as u64, Ordering::Relaxed);
+                if let Ok(mut t) = last_call.lock() {
+                    *t = Instant::now();
+                }
+            }
+        };
+        let stream = match format {
+            cpal::SampleFormat::F32 => device.build_output_stream(
+                config,
+                move |d: &mut [f32], _: &_| {
+                    let len = d.len();
+                    fill(&mut |i, v| d[i] = v, len)
+                },
+                |_| {},
+                None,
+            ),
+            cpal::SampleFormat::I16 => device.build_output_stream(
+                config,
+                move |d: &mut [i16], _: &_| {
+                    let len = d.len();
+                    fill(&mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16, len)
+                },
+                |_| {},
+                None,
+            ),
+            cpal::SampleFormat::U16 => device.build_output_stream(
+                config,
+                move |d: &mut [u16], _: &_| {
+                    let len = d.len();
+                    fill(&mut |i, v| d[i] = ((v.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
+                },
+                |_| {},
+                None,
+            ),
+            _ => return None,
+        }
+        .ok()?;
+        stream.play().ok()?;
+        Some(Speaker { ctl: Control { state, played, last_call }, _stream: stream })
+    }
+}
+
+impl Control {
+
+    /// Queues samples, with the places it may stop at (absolute indices from [`Speaker::end`]).
+    pub fn push(&self, samples: &[f32], marks: &[u64]) {
+        if let Ok(mut s) = self.state.lock() {
+            // Nothing queued: start right away rather than where the last sound ended long ago.
+            if (s.pos as u64) + 1 >= s.end() {
+                s.pos = s.end() as f64;
+            }
+            s.buf.extend(samples.iter().copied());
+            s.marks.extend(marks.iter().copied());
+        }
+    }
+
+    /// The index the next pushed sample gets.
+    pub fn end(&self) -> u64 {
+        self.state.lock().map(|s| s.end().max(s.pos as u64)).unwrap_or(0)
+    }
+
+    /// Whether anything is still to play.
+    pub fn playing(&self) -> bool {
+        self.state.lock().map(|s| (s.pos as u64) + 1 < s.end() && s.stop_at.is_none_or(|a| (s.pos as u64) < a)).unwrap_or(false)
+    }
+
+    /// Fades to `gain` (1 is full) over `ms`.
+    pub fn fade_to(&self, gain: f32, ms: u32) {
+        if let Ok(mut s) = self.state.lock() {
+            s.target = gain;
+            s.step = (s.gain - gain).abs().max(1e-3) / (RATE as f32 * ms.max(1) as f32 / 1000.0);
+        }
+    }
+
+    /// Stops now, with the short fade.
+    pub fn stop(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            let at = s.pos as u64 + STOP_FADE as u64;
+            s.stop_at = Some(s.stop_at.map_or(at, |a| a.min(at)));
+        }
+    }
+
+    /// Stops at the next place it may (the end of the syllable or word it's in), at least `ahead`
+    /// samples on so the fade fits; returns how many samples away that is.
+    pub fn stop_at_mark(&self, ahead: u64) -> u64 {
+        let Ok(mut s) = self.state.lock() else { return 0 };
+        let now = s.pos as u64;
+        let at = s.marks.iter().copied().find(|&m| m >= now + ahead).unwrap_or_else(|| s.end()).max(now + STOP_FADE as u64);
+        s.stop_at = Some(s.stop_at.map_or(at, |a| a.min(at)));
+        at - now
+    }
+
+    /// What it played from `ago` before now, for `len`: (samples at 24 kHz). Empty if it wasn't
+    /// playing then.
+    pub fn played_around(&self, at: Instant, len: Duration) -> Vec<f32> {
+        let Ok(s) = self.state.lock() else { return vec![] };
+        let last = self.last_call.lock().map(|t| *t).unwrap_or_else(|_| Instant::now());
+        let now = self.played.load(Ordering::Relaxed) as i64;
+        let back = (last.saturating_duration_since(at).as_secs_f64() * RATE as f64) as i64 - (at.saturating_duration_since(last).as_secs_f64() * RATE as f64) as i64;
+        let from = now - back;
+        let n = (len.as_secs_f64() * RATE as f64) as i64;
+        (from..from + n)
+            .map(|i| if i >= s.start as i64 && i < s.end() as i64 { s.buf[(i - s.start as i64) as usize] } else { 0.0 })
+            .collect()
+    }
+}
