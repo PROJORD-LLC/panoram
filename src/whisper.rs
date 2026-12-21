@@ -265,6 +265,8 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
 /// one is given.
 fn download(repos: &[&str], file: &str, to: &Path, sha256: Option<&str>, ui: &UiHandle) -> Result<()> {
     use sha2::{Digest, Sha256};
+    // The orb splits into six while it downloads (part P).
+    let _orb = crate::orb::transfer();
     let mut last = anyhow!("no source for {file}");
     for repo in repos {
         let url = format!("{repo}/{file}");
