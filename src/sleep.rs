@@ -267,6 +267,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
         &meter,
         |_| {},
         |_, _, has_pitch| pitched.set(pitched.get() + has_pitch as usize),
+        |_: &[f32]| {},
         |utterance, last_chance| {
             let voiced = pitched.replace(0);
             let pcm16 = ears::resample_to_16k(utterance, rate);
@@ -282,7 +283,9 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                 }
                 Step::Wake(text) => {
                     let bar = waking.bar.take().unwrap_or_else(|| Arc::new(Overlay::show(meter.clone(), ui.captions())));
-                    let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, doubtful: false });
+                    // Waking takes Pano's name, which any voice may use even with the voice print
+                    // on (voiceprint.rs), so there's no voice to check here.
+                    let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, doubtful: false, mine: None });
                     ui.log("Heard Pano's name: awake.");
                     running.store(false, Ordering::Relaxed);
                     end(Woke::Name { bar: (bar, meter.clone()), first });
@@ -548,6 +551,7 @@ pub fn wake_bench() -> Result<String> {
         &meter,
         |_| {},
         |_, _, p| pitched.set(pitched.get() + p as usize),
+        |_: &[f32]| {},
         |utterance, _| {
             stretches += 1;
             if pitched.replace(0) >= TALKING_FRAMES {

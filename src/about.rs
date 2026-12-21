@@ -70,6 +70,7 @@ const VOICE: &[(&str, &str)] = &[
     ("On Projord's AI, Pano says what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Pano signs in to a Projord account when asked: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Pano tells people about Projord's plans and prices, and opens the plans page when asked.", "what plans are there"),
+    ("Where the law allows it, Pano learns the user's voice when asked, from four sentences they read, and then answers only them; other voices need to say Pano's name. The voice print stays on this computer, is never sent anywhere, and is deleted at once when the user asks Pano to forget their voice.", "only answer my voice"),
     ("When Pano asks before placing an order, sending or deleting something, it goes ahead only when the user agrees, in any words, and a no or a minute of silence cancels it.", "yes"),
 ];
 
@@ -258,6 +259,7 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::settings::model_change(p, Some(models)).is_some()
         || crate::recorder::voice(p, &[]).is_some()
         || crate::screen_guard::answer(p).is_some()
+        || crate::voiceprint::ask(p).is_some()
 }
 
 // ─────────────────────────────── Instant answers ───────────────────────────────
@@ -521,6 +523,7 @@ mod tests {
         assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
         assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
         assert_eq!(crate::screen_guard::answer("no"), Some(false));
+        assert_eq!(crate::voiceprint::ask("forget my voice"), Some(crate::voiceprint::Ask::Off));
     }
 
     /// Pano's lines say what's possible and never give the words to say ("Say \u{201c}stop\u{201d}"):

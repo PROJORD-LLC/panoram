@@ -711,6 +711,160 @@ fn offer_training(
     None
 }
 
+/// Making a voice print (voiceprint.rs), only when the person asked for it: where it's offered,
+/// Pano says what it is and how it's kept, the person agrees with the exact words "I agree", then
+/// reads four sentences. Nothing is kept until the print is made; turning Panoram off (Esc) at any
+/// point keeps nothing. Returns something said that wasn't part of it, to handle as usual.
+fn voice_print_by_voice(
+    ui: &UiHandle,
+    rx: &crossbeam_channel::Receiver<ears::Heard>,
+    say: &dyn Fn(&str),
+    running: &Arc<AtomicBool>,
+) -> Option<ears::Heard> {
+    use crate::voiceprint::{self as vp, Offer};
+    match vp::offered() {
+        Offer::Yes => {}
+        o => {
+            let (line, why) = if o == Offer::NotHere {
+                (vp::NOT_HERE, "not offered in this place")
+            } else {
+                (vp::UNKNOWN, "can't tell where this computer is")
+            };
+            ui.log(format!("Voice print asked for: {why}."));
+            ui.message(line);
+            say(line);
+            return None;
+        }
+    }
+    ui.log("Asking about a voice print.");
+    ui.notice(vp::NOTICE, Tone::Normal, vp::LINKS);
+    say(vp::NOTICE);
+    while rx.try_recv().is_ok() {}
+    // The next thing said, or None when Panoram was turned off or nothing came for `wait`.
+    let next = |wait: Duration| -> Option<ears::Heard> {
+        let started = Instant::now();
+        loop {
+            if !running.load(Ordering::Relaxed) {
+                return None;
+            }
+            match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(h) if h.over_pano || h.doubtful => ui.clear_caption(),
+                Ok(h) => return Some(h),
+                Err(RecvTimeoutError::Timeout) if started.elapsed() > wait => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    };
+    let agreed = {
+        let _hear = crate::whisper::hint("I agree.");
+        let mut asked_again = false;
+        loop {
+            let Some(h) = next(Duration::from_secs(120)) else {
+                ui.clear_caption();
+                return None;
+            };
+            if router::is_turn_off(&h.text) {
+                return Some(h);
+            }
+            if vp::is_agreement(&h.text) {
+                ui.user(h.text.clone());
+                break h.text;
+            }
+            if vp::is_no(&h.text) {
+                ui.user(h.text.clone());
+                ui.message(vp::CANCELLED);
+                say(vp::CANCELLED);
+                return None;
+            }
+            // A command, or a second answer that isn't one: nothing is made, and it's handled
+            // as usual.
+            if asked_again || router::obvious_command(&h.text).is_some() {
+                ui.clear_caption();
+                ui.log("No voice print: the answer wasn't \u{201c}I agree\u{201d}.");
+                return Some(h);
+            }
+            ui.user(h.text.clone());
+            asked_again = true;
+            ui.notice(vp::NOTICE_AGAIN, Tone::Normal, vp::LINKS);
+            say(vp::NOTICE_AGAIN);
+        }
+    };
+    ui.log("Agreed to a voice print.");
+    {
+        let _busy = ui.busy();
+        if !vp::dir().join(vp::FILE).exists() {
+            ui.message(vp::PREPARING);
+            say(vp::PREPARING);
+        }
+        if let Err(e) = vp::ensure(&vp::dir(), &|s| ui.status(s)) {
+            ui.error(format!("Voice print model: {e:#}"));
+            ui.warning(vp::BROKEN);
+            say(vp::BROKEN);
+            return None;
+        }
+        ui.status("Listening");
+    }
+    let mut readings = vec![];
+    for (i, sentence) in vp::READINGS.iter().enumerate() {
+        say(if i == 0 { vp::READ_INTRO } else { vp::READ_NEXT });
+        ui.message(format!("\u{201c}{sentence}\u{201d}"));
+        let _hear = crate::whisper::hint(*sentence);
+        let mut tries = 0;
+        loop {
+            let Some(h) = next(Duration::from_secs(60)) else {
+                ui.clear_caption();
+                if running.load(Ordering::Relaxed) {
+                    ui.message(vp::FAILED);
+                    say(vp::FAILED);
+                }
+                return None;
+            };
+            if router::is_turn_off(&h.text) {
+                return Some(h);
+            }
+            if vp::is_no(&h.text) && !vp::read_well(sentence, &h.text) {
+                ui.user(h.text.clone());
+                ui.message(vp::CANCELLED);
+                say(vp::CANCELLED);
+                return None;
+            }
+            // Read, and long enough to learn from (a second and a half).
+            if vp::read_well(sentence, &h.text) && h.audio.len() >= 24_000 {
+                ui.clear_caption();
+                readings.push(h.audio);
+                break;
+            }
+            tries += 1;
+            if tries >= 3 {
+                break;
+            }
+            ui.clear_caption();
+            say(vp::READ_AGAIN);
+            ui.message(format!("\u{201c}{sentence}\u{201d}"));
+        }
+    }
+    let _busy = ui.busy();
+    match vp::make(&readings, &agreed) {
+        Ok(true) => {
+            ui.log("Voice print made: only your voice is answered now.");
+            ui.success(vp::DONE);
+            say(vp::DONE);
+        }
+        Ok(false) => {
+            ui.log("No voice print: the readings didn't agree well enough.");
+            ui.warning(vp::FAILED);
+            say(vp::FAILED);
+        }
+        Err(e) => {
+            ui.error(format!("Voice print: {e:#}"));
+            ui.warning(vp::BROKEN);
+            say(vp::BROKEN);
+        }
+    }
+    None
+}
+
 /// Connecting an AI service by voice (connect.rs): Pano lists the choices, you say one. A key is
 /// made on the service's page in your browser and read from the clipboard when you say you've
 /// copied it; a model on this computer is found by itself. Ends once connected (green), handing
@@ -1224,6 +1378,8 @@ fn controller(
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
+    // The voice print's model, loaded now rather than on the first thing said.
+    crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
     // Never asked what to call them (set up before this was asked): ask now, once.
     if !crate::profile::name_asked() && crate::agreement::accepted() {
@@ -1324,7 +1480,15 @@ fn controller(
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
         let (raw, sure) = match next {
             Ok(h) => {
-                let sure = !h.over_pano && !h.doubtful;
+                // With the voice print on, another voice is ignored unless it says Pano's name
+                // (voiceprint.rs). What it said isn't kept or shown.
+                if h.mine == Some(false) && !crate::voiceprint::says_name(&h.text) {
+                    ui.log("Ignored a voice that isn't yours (it didn't say my name).");
+                    ui.clear_caption();
+                    ui.status("Listening");
+                    continue;
+                }
+                let sure = !h.over_pano && !h.doubtful && h.mine != Some(false);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -1413,6 +1577,38 @@ fn controller(
         if crate::screen_guard::hear(&raw, sure) == crate::screen_guard::Heard::Answered {
             ui.user(raw.clone());
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // "Only answer my voice" / "forget my voice" / "is voice print on?" (voiceprint.rs): asked
+        // for only by the person, never prompted. Usage data gets only that it was asked.
+        if let Some(asked) = crate::voiceprint::ask(&raw) {
+            use crate::voiceprint::{self as vp, Ask};
+            ui.user(raw.clone());
+            echo.hush();
+            telemetry::utterance("(about the voice print)", "voiceprint", None);
+            let said = match asked {
+                Ask::Off => {
+                    if vp::forget() {
+                        ui.log("Voice print deleted by voice.");
+                        vp::OFF
+                    } else {
+                        vp::OFF_NONE
+                    }
+                }
+                Ask::Status if vp::on() => vp::STATUS_ON,
+                Ask::Status => vp::STATUS_OFF,
+                Ask::On if vp::on() => vp::ALREADY,
+                Ask::On => {
+                    let say = |text: &str| {
+                        let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+                    };
+                    handed_back = voice_print_by_voice(&ui, &utt_rx, &say, &running);
+                    continue;
+                }
+            };
+            ui.message(said);
+            let _ = speak.send(said.to_string());
             continue;
         }
 
@@ -2029,7 +2225,7 @@ fn controller(
                 ui.log(format!("Understood as \"{phrase}\"."));
                 settle(&ui, &current);
                 replay = Some(text.clone());
-                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, doubtful: false });
+                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, doubtful: false, mine: None });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);

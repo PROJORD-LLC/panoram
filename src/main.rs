@@ -80,6 +80,7 @@ mod pronounce;
 mod profile;
 mod projord;
 mod voice_check;
+mod voiceprint;
 mod fetch;
 mod bundle;
 mod free_model;
