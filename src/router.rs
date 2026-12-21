@@ -641,6 +641,13 @@ pub fn is_turn_off(text: &str) -> bool {
     OFF.contains(&phrase.as_str()) || named && NAMED_OFF.contains(&phrase.as_str())
 }
 
+/// During setup's own questions (how to connect, signing in), no other app is being talked
+/// about, so a bare "close", "quit" or "exit" means Pano too, as if said with its name. Without
+/// this the small model there read "close" as "Claude".
+pub fn is_turn_off_in_setup(text: &str) -> bool {
+    is_turn_off(text) || is_turn_off(&format!("pano {text}"))
+}
+
 /// Local, zero-latency check for "stop"-style interruptions, so halting never waits on the network.
 pub fn is_stop_phrase(text: &str) -> bool {
     let norm: String = text
@@ -943,7 +950,7 @@ mod voice_toggle_tests {
 
 #[cfg(test)]
 mod turn_off_tests {
-    use super::is_turn_off;
+    use super::{is_turn_off, is_turn_off_in_setup};
 
     /// The owner's log: "Can you close yourself?" went to the router and was taken as "you're in
     /// the way". Closing, quitting or shutting Pano down turns it off, here, before the router.
@@ -956,6 +963,17 @@ mod turn_off_tests {
             assert!(!is_turn_off(t), "{t}");
         }
         assert_eq!(super::bar_command("Can you close yourself?", true), None);
+    }
+
+    #[test]
+    fn close_alone_turns_off_during_setup() {
+        for s in ["Close.", "close", "Quit", "Exit.", "Turn off"] {
+            assert!(is_turn_off_in_setup(s), "{s}");
+        }
+        for s in ["Claude", "Close the tab", "Use Claude", "Sign in"] {
+            assert!(!is_turn_off_in_setup(s), "{s}");
+        }
+        assert!(!is_turn_off("Close."), "alone, outside setup, it may be about the app in front");
     }
 
     #[test]

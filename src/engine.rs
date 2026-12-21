@@ -1036,7 +1036,7 @@ fn connect_by_voice(
             ui.clear_caption();
             continue;
         }
-        if router::is_turn_off(&heard.text) {
+        if router::is_turn_off_in_setup(&heard.text) {
             // Turning off by voice ends on the same chime as quitting.
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
@@ -1311,8 +1311,11 @@ fn sign_in_by_voice(
             return SignedIn::No;
         }
     };
-    connect::open_page(&d.verify_url);
-    tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    if connect::open_page(&d.verify_url) {
+        tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    } else {
+        tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+    }
     let until = Instant::now() + d.expires_in;
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
@@ -1368,7 +1371,7 @@ fn sign_in_by_voice(
             ui.clear_caption();
             continue;
         }
-        if router::is_turn_off(&heard.text) {
+        if router::is_turn_off_in_setup(&heard.text) {
             // Turning off by voice ends on the same chime as quitting.
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
@@ -1380,8 +1383,11 @@ fn sign_in_by_voice(
             return SignedIn::Cancelled;
         }
         if connect::wants_page_again(&heard.text) {
-            connect::open_page(&d.verify_url);
-            tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+            if connect::open_page(&d.verify_url) {
+                tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+            } else {
+                tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+            }
             continue;
         }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
