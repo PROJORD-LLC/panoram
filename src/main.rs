@@ -1136,6 +1136,11 @@ impl App {
         greeting: Option<String>,
         first: Option<ears::Heard>,
     ) {
+        // Nothing but setup until the terms are agreed and an AI is connected (setup_ai.rs).
+        if !setup_ai::ai_ready(&self.cfg) {
+            self.error = Some("Finish setting up first: agree to the terms and connect an AI.".into());
+            return;
+        }
         let mut s = self.cfg.run_settings();
         if s.provider.needs_key() && s.api_key.is_empty() && !s.projord {
             self.error = Some("Enter an API key first.".into());
@@ -2138,7 +2143,6 @@ impl eframe::App for App {
         tester::shutdown();
         // The free model's server, if Panoram started it (and only that one).
         free_model::stop();
-        setup_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play), unless it already
         // played while the bar closed.
         if self.leaving.is_none() {
