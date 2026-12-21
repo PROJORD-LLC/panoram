@@ -1,5 +1,6 @@
-//! The full build: the speech model and Pano's voice carried in the download from the website,
-//! so Pano hears and speaks at first start, offline. Updates come as the lighter build without
+//! The full build: the speech model, Pano's voice and the program that runs models on this
+//! computer (llama.cpp's server, without a model) carried in the download from the website, so
+//! Pano hears and speaks at first start, and a model file already on the computer runs, offline. Updates come as the lighter build without
 //! them (the same program), and those files download only when their SHA-256 changes (fetch.rs).
 //!
 //! Where the full build keeps them:
@@ -155,10 +156,13 @@ pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crat
         ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
         ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
     ];
-    // Pano's setup model and llama.cpp to run it, once a version is approved (setup_model.rs).
+    // llama.cpp's server for this platform (none for Intel Macs), so Pano's setup model and a
+    // model file found on the computer run without the internet (local.rs). The archive, as
+    // downloaded: free_model.rs unpacks it the first time it's needed.
+    out.extend(crate::free_model::bundled_engine_files(models));
+    // Pano's setup model, once a version is approved (setup_model.rs).
     if let Some(files) = crate::setup_model::files_for_bundle(models) {
         out.push(("Pano's setup model", crate::setup_model::SOURCES.to_vec(), files)); // gate: a list of addresses
-        out.push(("llama.cpp", crate::free_model::ENGINE_SOURCES.to_vec(), crate::free_model::engine_files_for_bundle(models)));
     }
     out
 }

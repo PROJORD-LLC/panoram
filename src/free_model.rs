@@ -6,6 +6,9 @@
 //!
 //! Panoram starts that server again each time it opens with the free model chosen, and stops it
 //! when it quits. It never stops a server it didn't start.
+//!
+//! The same server also runs a model file the person already had (local.rs finds it): [`Weights`]
+//! says which model it runs, and [`start`] starts whatever the settings chose.
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -61,7 +64,7 @@ pub(crate) fn engine_dir() -> PathBuf {
     crate::config::models_dir().join("llama.cpp").join(ENGINE)
 }
 
-fn model_dir() -> PathBuf {
+pub(crate) fn model_dir() -> PathBuf {
     crate::config::models_dir().join(MODEL_DIR)
 }
 
@@ -88,7 +91,7 @@ pub enum Fit {
 pub fn download_size() -> u64 {
     let (_, vulkan) = crate::device::cards();
     let mut n = 0;
-    if !engine_ready() {
+    if !engine_ready() && engine_bundled().is_none() {
         n += engine_archive(vulkan).map(|a| a.2).unwrap_or(0);
     }
     for (f, size) in model_files().iter().zip([MODEL.2, VISION.2, 0]) {
@@ -174,6 +177,23 @@ pub fn answer(text: &str) -> Option<bool> {
     }
 }
 
+/// The engine's files as the full build carries them, laid out under `models` (bundle.rs).
+pub fn bundled_engine_files(models: &Path) -> Option<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
+    let (name, sha, _) = engine_archive(true)?;
+    let dir = models.join("llama.cpp").join(ENGINE);
+    Some((
+        "the program that runs models",
+        ENGINE_SOURCES.to_vec(),
+        vec![crate::fetch::File::new(name, dir.join(name), sha), crate::fetch::File::new(ENGINE_LICENSE.0, dir.join("LICENSE"), ENGINE_LICENSE.1)],
+    ))
+}
+
+/// Installs the engine alone, for running a model file found on the computer: unpacked from
+/// the first download if it's there, otherwise downloaded (about 20 to 30 MB).
+pub fn ensure_engine() -> Result<()> {
+    install_engine(&AtomicBool::new(false), &|_| {})
+}
+
 /// Everything is here and checked (no download needed to start).
 pub fn installed() -> bool {
     engine_ready() && model_files().iter().all(crate::fetch::is_checked)
@@ -214,18 +234,16 @@ fn find(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     dirs.iter().find_map(|d| find(d, name, depth - 1))
 }
 
-/// The llama.cpp archive for this computer: the one this copy of Panoram carries, if it carries
-/// one (for Pano's setup model, setup_model.rs), otherwise the one that fits its graphics card.
-fn engine_choice() -> Option<(&'static str, &'static str, u64)> {
-    let carried = [true, false].into_iter().filter_map(engine_archive).find(|a| crate::bundle::has(a.1));
-    carried.or_else(|| engine_archive(crate::device::cards().1))
+/// The engine archive this copy of Panoram carries in its first download (bundle.rs), if any.
+fn engine_bundled() -> Option<(&'static str, &'static str, u64)> {
+    [true, false].into_iter().filter_map(engine_archive).find(|a| crate::bundle::has(a.1))
 }
 
-/// The llama.cpp archive the full build carries, with its licence (bundle.rs).
-pub fn engine_files_for_bundle(models: &Path) -> Vec<crate::fetch::File> {
-    let dir = models.join("llama.cpp").join(ENGINE);
-    let Some((name, sha, _)) = engine_archive(true) else { return vec![] };
-    vec![crate::fetch::File::new(name, dir.join(name), sha), crate::fetch::File::new(ENGINE_LICENSE.0, dir.join("LICENSE"), ENGINE_LICENSE.1)]
+/// The llama.cpp archive for this computer: the one this copy of Panoram carries, if it carries
+/// one (on Windows the Vulkan build, which runs on the processor when there's no Vulkan),
+/// otherwise the one that fits its graphics card.
+fn engine_choice() -> Option<(&'static str, &'static str, u64)> {
+    engine_bundled().or_else(|| engine_archive(crate::device::cards().1))
 }
 
 pub(crate) fn install_engine(cancel: &AtomicBool, report: &dyn Fn(&crate::fetch::Progress)) -> Result<()> {
@@ -267,22 +285,55 @@ pub(crate) fn no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 pub(crate) fn no_window(_: &mut Command) {}
 
-/// The server Panoram started, and its address.
-static SERVER: Mutex<Option<(Child, String)>> = Mutex::new(None);
+/// The model Panoram's server runs: its free model, or a file found on the computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Weights {
+    pub model: PathBuf,
+    /// The image part, so it can see the screen.
+    pub mmproj: Option<PathBuf>,
+    /// The name the server gives the model.
+    pub alias: String,
+}
+
+impl Weights {
+    pub fn free() -> Weights {
+        let d = model_dir();
+        Weights { model: d.join(MODEL.0), mmproj: Some(d.join(VISION.0)), alias: ALIAS.to_string() }
+    }
+
+    pub fn file(model: &Path, mmproj: Option<&Path>) -> Weights {
+        let alias = model.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_else(|| "local".into());
+        Weights { model: model.to_path_buf(), mmproj: mmproj.map(Path::to_path_buf), alias }
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.model == Weights::free().model
+    }
+}
+
+/// The server Panoram started, its address, and the model it runs.
+static SERVER: Mutex<Option<(Child, String, Weights)>> = Mutex::new(None);
 
 /// The address of the server Panoram started, if it's running.
 pub fn running_url() -> Option<String> {
     let mut s = SERVER.lock().ok()?;
-    let (child, url) = s.as_mut()?;
+    let (child, url, _) = s.as_mut()?;
     match child.try_wait() {
         Ok(None) => Some(url.clone()),
         _ => None,
     }
 }
 
-/// Whether `url` is the free model's server (Panoram's own).
+/// The model Panoram's server runs, while it's running.
+pub fn running_weights() -> Option<Weights> {
+    running_url()?;
+    SERVER.lock().ok()?.as_ref().map(|(_, _, w)| w.clone())
+}
+
+/// Whether `url` is a server Panoram started: its own llama-server (the free model or a file it
+/// found), or Ollama or LM Studio it started (local.rs).
 pub fn is_ours(url: &str) -> bool {
-    running_url().is_some_and(|u| u == url)
+    running_url().is_some_and(|u| u == url) || crate::local::started(url)
 }
 
 fn answers(url: &str) -> bool {
@@ -299,10 +350,33 @@ fn port_free(port: u16) -> bool {
 /// Held while starting, so two starts at once (Panoram opening, Pano turning on) can't run two servers.
 static START_LOCK: Mutex<()> = Mutex::new(());
 
+/// Starts what the settings chose for Panoram to run (config.rs `local_start`): a model file it
+/// found, Ollama or LM Studio, or else the free model.
 pub fn start() -> Result<String> {
+    match crate::config::Config::load().local_start {
+        Some(crate::config::LocalStart::File { model, mmproj }) => start_weights(&Weights::file(&model, mmproj.as_deref())),
+        Some(program) => crate::local::start_program(&program),
+        None => start_free(),
+    }
+}
+
+/// Starts the free model.
+pub fn start_free() -> Result<String> {
+    start_weights(&Weights::free())
+}
+
+/// Starts llama-server with `w` (if it isn't running that model already; another model is
+/// stopped first) and waits until it answers.
+pub fn start_weights(w: &Weights) -> Result<String> {
     let _one = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(url) = running_url() {
-        return Ok(url);
+        if running_weights().as_ref() == Some(w) {
+            return Ok(url);
+        }
+        stop_engine();
+    }
+    if !w.model.is_file() {
+        bail!("the model file {} isn't there any more", w.model.display());
     }
     let server = server_path().ok_or_else(|| anyhow!("llama.cpp isn't installed"))?;
     let port = if port_free(PORT) {
@@ -311,23 +385,22 @@ pub fn start() -> Result<String> {
         std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port()
     };
     let url = format!("http://127.0.0.1:{port}/v1");
-    let d = model_dir();
     let log = std::fs::File::create(engine_dir().join("server.log"))?;
     let mut cmd = Command::new(&server);
-    cmd.arg("-m")
-        .arg(d.join(MODEL.0))
-        .arg("--mmproj")
-        .arg(d.join(VISION.0))
-        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--alias", ALIAS, "-c", "16384", "-ngl", "99", "--jinja"])
+    cmd.arg("-m").arg(&w.model);
+    if let Some(m) = &w.mmproj {
+        cmd.arg("--mmproj").arg(m);
+    }
+    cmd.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--alias", &w.alias, "-c", "16384", "-ngl", "99", "--jinja"])
         .current_dir(server.parent().unwrap_or(Path::new(".")))
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
     no_window(&mut cmd);
     let child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
-    crate::logs::append("free model", &format!("started llama-server (pid {}) on port {port}", child.id()));
+    crate::logs::append("free model", &format!("started llama-server (pid {}) on port {port} with {}", child.id(), w.alias));
     if let Ok(mut s) = SERVER.lock() {
-        *s = Some((child, url.clone()));
+        *s = Some((child, url.clone(), w.clone()));
     }
     // Loading the model takes a few seconds, longer the first time.
     let t = Instant::now();
@@ -338,12 +411,12 @@ pub fn start() -> Result<String> {
         if running_url().is_none() {
             let tail = std::fs::read_to_string(engine_dir().join("server.log")).unwrap_or_default();
             let tail: Vec<&str> = tail.lines().rev().take(5).collect();
-            stop();
+            stop_engine();
             bail!("llama-server stopped while starting: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" / "));
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    stop();
+    stop_engine();
     bail!("llama-server didn't answer within 3 minutes")
 }
 
@@ -367,7 +440,7 @@ pub fn start_for_pano(failed: impl FnOnce(String) + Send + 'static) {
                 if answers(&url) {
                     return Ok(url);
                 }
-                if running_url().is_none() {
+                if running_url().is_none() && !crate::local::started(&url) {
                     bail!("llama-server stopped while loading the model");
                 }
                 std::thread::sleep(Duration::from_millis(500));
@@ -390,8 +463,17 @@ pub fn take_ready_for_pano() -> bool {
     READY_FOR_PANO.swap(false, Ordering::SeqCst)
 }
 
+/// Stops what Panoram started for the model on this computer (on quitting): its llama-server,
+/// and Ollama or LM Studio's server if Panoram started them (local.rs). Never touches a server
+/// it didn't start.
 pub fn stop() {
-    if let Some((mut child, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
+    stop_engine();
+    crate::local::stop_started();
+}
+
+/// Stops Panoram's own llama-server, if it's running.
+pub fn stop_engine() {
+    if let Some((mut child, _, _)) = SERVER.lock().ok().and_then(|mut s| s.take()) {
         let _ = child.kill();
         let _ = child.wait();
         crate::logs::append("free model", "stopped llama-server");
@@ -417,7 +499,7 @@ impl Setup {
                 // 0 to 100 once.
                 let total = download_size();
                 let (_, vulkan) = crate::device::cards();
-                let engine = if engine_ready() { 0 } else { engine_archive(vulkan).map(|a| a.2).unwrap_or(0) };
+                let engine = if engine_ready() || engine_bundled().is_some() { 0 } else { engine_archive(vulkan).map(|a| a.2).unwrap_or(0) };
                 let whole = |before: u64| {
                     let report = &report;
                     move |p: &crate::fetch::Progress| {
@@ -429,7 +511,7 @@ impl Setup {
                 if c.load(Ordering::Relaxed) {
                     return Err(crate::fetch::Cancelled.into());
                 }
-                start()
+                start_free()
             };
             let out = run().map_err(|e| {
                 crate::logs::append("free model", &format!("{e:#}"));

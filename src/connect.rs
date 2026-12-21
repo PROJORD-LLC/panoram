@@ -466,8 +466,9 @@ pub fn apply(cfg: &mut crate::config::Config, c: &Connection) {
         Connection::Local(url) => {
             cfg.local_url = url.clone();
             cfg.provider = Provider::Local;
-            // Panoram's own server for the free model: started again each time Panoram opens.
-            cfg.free_model = crate::free_model::is_ours(url);
+            // A server Panoram started (the free model, a model file it found, Ollama or LM
+            // Studio): started again each time Panoram opens (local.rs).
+            crate::local::remember(cfg, url);
         }
         // Projord's AI follows from being signed in with no AI of your own (config.rs).
         Connection::Projord => {}
