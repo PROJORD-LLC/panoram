@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+#[cfg(test)]
+mod reply_speed;
 mod lang;
 mod account;
 mod agreement;

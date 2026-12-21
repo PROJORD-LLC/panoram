@@ -23,6 +23,9 @@ mod ja;
 mod pt;
 mod zh;
 
+#[cfg(test)]
+mod check;
+
 /// A move of Pano's bar, word by word: the English word each of these words stands for, so the
 /// English matcher (router.rs `bar_command`) reads the sentence.
 pub type Gloss = &'static [(&'static str, &'static str)];
@@ -130,6 +133,11 @@ pub fn norm(text: &str, spaced: bool) -> String {
 /// Combining marks (Devanagari's vowel signs and virama, Japanese sound marks): part of the word.
 fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963 | 0x3099..=0x309C)
+}
+
+#[cfg(test)]
+pub(crate) fn is_mark_pub(c: char) -> bool {
+    is_mark(c)
 }
 
 /// `text` without the language's filler words (or, without spaces, filler at either end).

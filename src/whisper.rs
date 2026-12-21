@@ -244,7 +244,7 @@ pub struct Stt {
 /// The multilingual speech model of the same size, downloaded only when another language is
 /// picked (plan part I): Projord's half-precision copy, then OpenAI's original on Hugging Face.
 pub const DIR_MULTI: &str = "whisper-base";
-const OWN_REPO_MULTI: &str = "https://builds.projord.com/models/whisper-base-f16";
+pub const OWN_REPO_MULTI: &str = "https://builds.projord.com/models/whisper-base-f16";
 const REPO_MULTI: &str = "https://huggingface.co/openai/whisper-base/resolve/main";
 const MULTI_CONFIG_SHA256: &str = "a153c53883a6799b6f056b4a8d1a515c9926d03994682ba88a7616618d7da0c1";
 const MULTI_TOKENIZER_SHA256: &str = "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566";
@@ -255,6 +255,16 @@ pub fn dir_for(lang: &crate::lang::Language) -> std::path::PathBuf {
     crate::config::models_dir().join(if lang.code == "en" { DIR } else { DIR_MULTI })
 }
 
+/// The multilingual model's files in `dir`; the half-precision weights are "model.safetensors"
+/// on the server.
+pub fn multi_files(dir: &Path) -> Vec<crate::fetch::File> {
+    vec![
+        crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
+        crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
+        crate::fetch::File::new("model.safetensors", dir.join(HALF_FILE), MULTI_HALF_SHA256),
+    ]
+}
+
 /// Downloads the speech model for a language, when it's missing or changed.
 pub fn ensure_for(lang: &crate::lang::Language, ui: &UiHandle) -> Result<()> {
     let dir = dir_for(lang);
@@ -262,12 +272,9 @@ pub fn ensure_for(lang: &crate::lang::Language, ui: &UiHandle) -> Result<()> {
         return ensure_model(&dir, ui);
     }
     std::fs::create_dir_all(&dir)?;
-    let all = vec![
-        crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
-        crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
-        crate::fetch::File::new("model.safetensors", dir.join(HALF_FILE), MULTI_HALF_SHA256),
-    ];
-    if all.iter().all(crate::fetch::is_checked) || dir.join("model.safetensors").exists() && !dir.join(HALF_FILE).exists() {
+    let all = multi_files(&dir);
+    // OpenAI's original, from the fallback below, is narrowed to half precision when it loads.
+    if all.iter().all(crate::fetch::is_checked) || dir.join("model.safetensors").exists() {
         return Ok(());
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
