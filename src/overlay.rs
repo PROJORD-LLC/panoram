@@ -18,8 +18,13 @@
 //! program comes to the front it's put back on top, so full-screen games don't cover it. It draws
 //! only while something changes, and sleeps while hidden until speech or a caption wakes it.
 //!
+//! macOS and Linux: the same bar in the window bar_window.rs makes there (a panel on macOS, an
+//! X11 window on Linux), driven by the same steps in [`other`]. See bar_window for how each one
+//! lets clicks through and stays out of Panoram's screen pictures.
+//!
 //! The drawing ([`Bar`]) is plain Rust into a pixel buffer, the same on every platform; only the
-//! window around it is per platform. macOS and Linux get a window in part F of the plan.
+//! window around it is per platform. tests/bar holds pictures of its states, which every
+//! platform's tests compare against (bar_snapshots.rs).
 
 use crate::meter::Reading;
 use crate::ui_state::{BarCommand, Col, Links, Shown, Tone};
