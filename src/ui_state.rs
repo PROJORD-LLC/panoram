@@ -36,6 +36,8 @@ pub struct Entry {
 pub struct UiData {
     pub status: String,
     pub log: Vec<Entry>,
+    /// Leave the next [`UiHandle::user`] out of the chat (see [`UiHandle::skip_next_user`]).
+    skip_user: bool,
 }
 
 impl UiHandle {
@@ -44,6 +46,7 @@ impl UiHandle {
             inner: Arc::new(Mutex::new(UiData {
                 status: "Idle".into(),
                 log: Vec::new(),
+                skip_user: false,
             })),
             captions: Arc::new(Captions {
                 ctx: Mutex::new(Some(ctx.clone())),
@@ -152,7 +155,18 @@ impl UiHandle {
 
     /// What the user said.
     pub fn user(&self, text: impl Into<String>) {
+        if self.inner.lock().is_ok_and(|mut d| std::mem::take(&mut d.skip_user)) {
+            return;
+        }
         self.push(Kind::User, text.into());
+    }
+
+    /// Whether to leave the next [`UiHandle::user`] out of the chat: the engine's own rewording
+    /// of what was said, already shown in the user's words (router.rs "pano").
+    pub fn skip_next_user(&self, skip: bool) {
+        if let Ok(mut d) = self.inner.lock() {
+            d.skip_user = skip;
+        }
     }
 
     /// What Panoram said back.

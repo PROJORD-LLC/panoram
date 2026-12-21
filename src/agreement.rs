@@ -102,12 +102,12 @@ pub fn notice_fingerprint() -> String {
 }
 
 /// Said to a question about the terms before agreeing: no AI is connected yet to answer it.
-pub const ABOUT_TERMS: &str = "Good question. The Terms of Use and Privacy Policy are linked right here, and they explain it in full. When you're ready, say \u{201c}I agree\u{201d}, or \u{201c}I don't agree\u{201d} to close Panoram.";
+pub const ABOUT_TERMS: &str = "Good question. The Terms of Use and Privacy Policy are linked right here, and they explain it in full. When you're ready, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.";
 
 /// What's said when the answer wasn't a clear "I agree".
 /// Short, and ending on what to say, so the answer comes after Pano stops talking: words said
 /// over Pano's voice that match its own are taken for its echo.
-pub const UNCLEAR: &str = "Nothing is accepted yet. To hear the terms again, say \u{201c}read it again\u{201d}. Otherwise, say \u{201c}I agree\u{201d} or \u{201c}I don't agree\u{201d}.";
+pub const UNCLEAR: &str = "Nothing is accepted yet. I can read the terms again, or close Panoram if you don't agree. If you do, say \u{201c}I agree\u{201d}.";
 
 fn normalize(heard: &str) -> String {
     let lower = heard.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -149,7 +149,8 @@ pub fn is_clear_decline(heard: &str) -> bool {
     const PHRASES: &[&str] = &[
         "i don't agree", "i do not agree", "no i don't agree", "no i do not agree", "i disagree", "no i disagree",
         "no", "no i don't", "nope", "no thanks", "no thank you", "i decline", "i don't accept", "i do not accept",
-        "no i don't accept", "i refuse", "i don't agree to the terms", "i don't agree to them",
+        "no i don't accept", "i refuse", "i don't agree to the terms", "i don't agree to them", "i'd rather not",
+        "no i'd rather not", "i don't want to", "no i don't want to", "no i don't want to agree",
     ];
     PHRASES.contains(&normalize(heard).as_str())
 }
@@ -452,7 +453,7 @@ pub fn waiting_line(o: &Outcome) -> &'static str {
     match o {
         Outcome::Offline => "I heard you agree, but this computer isn't connected to the internet, so Projord can't confirm it yet. Panoram can't be used until it does. I'll send it as soon as you're back online.",
         Outcome::ProjordDown => "I heard you agree, but Projord's servers aren't answering, so it can't be confirmed yet. Panoram can't be used until it is. I'll keep trying.",
-        Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. Say \u{201c}I agree\u{201d} to try again, or \u{201c}I don't agree\u{201d} to close Panoram.",
+        Outcome::Rejected => "I couldn't confirm your agreement, so it isn't accepted yet. To try again, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.",
         Outcome::Outdated => "The terms have changed since this copy of Panoram was made. Update Panoram, then I'll show you the new ones.",
         Outcome::Confirmed(_) => "",
     }
@@ -505,7 +506,7 @@ mod tests {
 
     #[test]
     fn only_a_clear_no_declines() {
-        for no in ["I don't agree.", "I disagree.", "No.", "No, I don't agree.", "Nope.", "No thanks.", "I do not accept.", "Pano, I don't agree."] {
+        for no in ["I don't agree.", "I disagree.", "No.", "No, I don't agree.", "Nope.", "No thanks.", "I do not accept.", "Pano, I don't agree.", "I'd rather not.", "No, I don't want to."] {
             assert!(is_clear_decline(no), "{no:?} should decline");
         }
         for not in ["I agree.", "Know.", "No, wait.", "Not yet.", "What?", "", "I don't know."] {
@@ -519,7 +520,8 @@ mod tests {
         assert!(!again.contains(&GREETING.to_string()));
         assert_eq!(again.last(), Some(&question()));
         assert!(question().contains("I agree") && question().contains("I don't agree"));
-        assert!(UNCLEAR.contains("I agree") && UNCLEAR.contains("I don't agree"));
+        assert!(UNCLEAR.contains("I agree") && UNCLEAR.contains("don't agree"));
+        assert!(UNCLEAR.ends_with("say \u{201c}I agree\u{201d}."));
     }
 
     #[test]
