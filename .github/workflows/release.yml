@@ -279,8 +279,10 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: bar-linux, path: bar-linux, if-no-files-found: ignore }
-      # The island bar's X11 window (on a virtual screen) and the tray icon's menu over D-Bus.
+      # The island bar's X11 window (on a virtual screen) and the tray icon's menu over D-Bus,
+      # checked even when another test failed (the build above is all they need).
       - name: The bar's window and the tray menu
+        if: success() || failure()
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" target/release/Panoram --bar-check
           dbus-run-session -- cargo test --release --locked menu_over_dbus -- --ignored
