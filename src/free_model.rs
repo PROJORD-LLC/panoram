@@ -25,7 +25,7 @@ pub const ALIAS: &str = "qwen3.5-4b";
 
 /// llama.cpp's server (MIT), the same release on Projord's server and on GitHub.
 const ENGINE: &str = "b13559";
-const ENGINE_SOURCES: [&str; 2] =
+pub const ENGINE_SOURCES: [&str; 2] =
     ["https://builds.projord.com/engines/llama.cpp/b13559", "https://github.com/ggml-org/llama.cpp/releases/download/b13559"];
 const ENGINE_LICENSE: (&str, &str) = ("LICENSE", "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d");
 
@@ -57,7 +57,7 @@ const MIN_MEMORY_MB: u64 = 7_500;
 /// Room left on the disk after the download.
 const SPARE: u64 = 1_000_000_000;
 
-fn engine_dir() -> PathBuf {
+pub(crate) fn engine_dir() -> PathBuf {
     crate::config::models_dir().join("llama.cpp").join(ENGINE)
 }
 
@@ -193,7 +193,7 @@ fn server_name() -> &'static str {
 }
 
 /// Where llama-server is once unpacked (the archives keep it at the top or in build/bin).
-fn server_path() -> Option<PathBuf> {
+pub(crate) fn server_path() -> Option<PathBuf> {
     find(&engine_dir().join("bin"), server_name(), 4)
 }
 
@@ -214,12 +214,25 @@ fn find(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     dirs.iter().find_map(|d| find(d, name, depth - 1))
 }
 
-fn install_engine(cancel: &AtomicBool, report: &dyn Fn(&crate::fetch::Progress)) -> Result<()> {
+/// The llama.cpp archive for this computer: the one this copy of Panoram carries, if it carries
+/// one (for Pano's setup model, setup_model.rs), otherwise the one that fits its graphics card.
+fn engine_choice() -> Option<(&'static str, &'static str, u64)> {
+    let carried = [true, false].into_iter().filter_map(engine_archive).find(|a| crate::bundle::has(a.1));
+    carried.or_else(|| engine_archive(crate::device::cards().1))
+}
+
+/// The llama.cpp archive the full build carries, with its licence (bundle.rs).
+pub fn engine_files_for_bundle(models: &Path) -> Vec<crate::fetch::File> {
+    let dir = models.join("llama.cpp").join(ENGINE);
+    let Some((name, sha, _)) = engine_archive(true) else { return vec![] };
+    vec![crate::fetch::File::new(name, dir.join(name), sha), crate::fetch::File::new(ENGINE_LICENSE.0, dir.join("LICENSE"), ENGINE_LICENSE.1)]
+}
+
+pub(crate) fn install_engine(cancel: &AtomicBool, report: &dyn Fn(&crate::fetch::Progress)) -> Result<()> {
     if engine_ready() {
         return Ok(());
     }
-    let (_, vulkan) = crate::device::cards();
-    let (name, sha, _) = engine_archive(vulkan).ok_or_else(|| anyhow!("no llama.cpp build for this computer"))?;
+    let (name, sha, _) = engine_choice().ok_or_else(|| anyhow!("no llama.cpp build for this computer"))?;
     let dir = engine_dir();
     let files = [crate::fetch::File::new(name, dir.join(name), sha), crate::fetch::File::new(ENGINE_LICENSE.0, dir.join("LICENSE"), ENGINE_LICENSE.1)];
     crate::fetch::get("the free model", &ENGINE_SOURCES, &files, cancel, report)?;
@@ -245,14 +258,14 @@ fn install_engine(cancel: &AtomicBool, report: &dyn Fn(&crate::fetch::Progress))
 }
 
 #[cfg(windows)]
-fn no_window(cmd: &mut Command) {
+pub(crate) fn no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn no_window(_: &mut Command) {}
+pub(crate) fn no_window(_: &mut Command) {}
 
 /// The server Panoram started, and its address.
 static SERVER: Mutex<Option<(Child, String)>> = Mutex::new(None);

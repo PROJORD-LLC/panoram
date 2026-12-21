@@ -94,6 +94,14 @@ fn read_appended(exe: &Path) -> Result<Option<Index>> {
     Ok(Some(serde_json::from_slice(&list)?))
 }
 
+/// Whether this copy of Panoram carries the file with this SHA-256.
+pub fn has(sha256: &str) -> bool {
+    store().is_some_and(|s| {
+        let (Store::Exe(_, index) | Store::Folder(_, index)) = s;
+        index.files.iter().any(|i| i.sha256.eq_ignore_ascii_case(sha256))
+    })
+}
+
 /// If this copy of Panoram carries the file with this SHA-256, copies it to `to` (checked as it's
 /// copied) and says true.
 pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
@@ -143,10 +151,16 @@ pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
 /// Everything the full build carries: (what, sources, files), with each file's place under
 /// `models`.
 pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
-    vec![
+    let mut out = vec![
         ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
         ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
-    ]
+    ];
+    // Pano's setup model and llama.cpp to run it, once a version is approved (setup_model.rs).
+    if let Some(files) = crate::setup_model::files_for_bundle(models) {
+        out.push(("Pano's setup model", crate::setup_model::SOURCES.to_vec(), files));
+        out.push(("llama.cpp", crate::free_model::ENGINE_SOURCES.to_vec(), crate::free_model::engine_files_for_bundle(models)));
+    }
+    out
 }
 
 /// `Panoram --fetch-models <dir>`: downloads what the full build carries into `dir`, laid out as
