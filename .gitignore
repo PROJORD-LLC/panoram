@@ -11,3 +11,6 @@ supabase/.temp
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# eval_served.py results and saved requests (cloud/projord-model/COST.md)
+/eval/
