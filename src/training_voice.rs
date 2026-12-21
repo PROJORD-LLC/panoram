@@ -123,7 +123,7 @@ pub fn status() -> String {
     lines.push(if !tester::terms_current() {
         "\u{2022} The Training Terms changed: nothing records until you agree to them. Ask me to start training to hear what changed.".to_string()
     } else if tester::paused() {
-        "\u{2022} Recording is paused. Say \u{201c}resume recording\u{201d} to go on.".to_string()
+        "\u{2022} Recording is paused until you tell me to go on.".to_string()
     } else {
         match (&live.recording, &live.why_not) {
             (Some(p), _) => format!("\u{2022} Recording {p} now."),
@@ -248,7 +248,7 @@ fn fingerprint(text: &str) -> String {
 /// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
 /// stops training and deletes what they sent. The agreement service checks its fingerprint too.
 pub const RENEW: &str = "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u{201c}I agree\u{201d}. If not, just say no, and I'll stop and delete everything you've sent.";
-pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If not, just say no, and I'll stop and delete what you've sent.";
+pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
 pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
 
@@ -270,8 +270,8 @@ pub const DECLINED: &str = "No problem. If you change your mind, just let me kno
 pub const HEAR: &str = "I agree. Yes, I agree. No. No thanks. Not now.";
 
 /// Said to a question about training before answering.
-pub const ABOUT: &str = "I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
-pub const HINT: &str = "To help train me, say \u{201c}I agree\u{201d}. Otherwise, just say no.";
+pub const ABOUT: &str = "I'd learn from recordings of the app in front: the screen, your keys and your mouse. I'm built to avoid passwords and private windows, you can pause me anytime, and if you stop, I delete what you've sent. The Training Terms linked here have the details. To help, say \u{201c}I agree\u{201d}. If you'd rather not, that's fine too.";
+pub const HINT: &str = "To help train me, say \u{201c}I agree\u{201d}. If you'd rather not, that's fine too.";
 pub const NOT_HERE: &str = "Sorry, training isn't open where you live yet.";
 
 /// Words for comparing answers: lower case, no punctuation, fillers and a leading "Pano" left

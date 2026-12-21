@@ -366,6 +366,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                     say(agreement::ABOUT_TERMS);
                 }
                 _ => {
+                    crate::orb::unclear();
                     ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
                     say(agreement::UNCLEAR);
                 }
@@ -484,7 +485,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     Confirm::Unclear => {
                         unclear += 1;
                         ask(&if unclear % 2 == 1 {
-                            format!("Should I call you {n}? Just say yes or no.")
+                            format!("Sorry, I missed that. Should I call you {n}?")
                         } else {
                             format!("Sorry, was that a yes or a no for {n}?")
                         });
@@ -498,7 +499,10 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     checks += 1;
                     checking = Some((n, false));
                 }
-                None => ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier."),
+                None => {
+                    crate::orb::unclear();
+                    ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.")
+                }
             },
         }
     }
@@ -847,7 +851,9 @@ fn connect_by_voice(
             Wait::Own => connect::ordinal(&heard.text, true),
             _ => None,
         }
-        .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
+        .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"))
+        // "Try again" after the sign-in page timed out, was turned down or couldn't open.
+        .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
         // What was meant: the set phrases, with the small model on this computer behind them.
         let meant = first.or_else(|| connect::meant(&heard.text));
         if meant == Some("sign_in") {
@@ -882,7 +888,7 @@ fn connect_by_voice(
             match wait {
                 Wait::Choice => connect::NEXT_CHOICE.to_string(),
                 Wait::Own => connect::OWN.to_string(),
-                Wait::Key(p) => format!("When you're ready, copy your {} key and say \u{201c}I've copied my key\u{201d}.", connect::name(*p)),
+                Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
                 Wait::FreeModel => "Should I download the free model?".to_string(),
                 Wait::Downloading => crate::free_model::busy_line(),
             }
@@ -923,7 +929,7 @@ fn connect_by_voice(
                 Wait::Key(p) if matches!(meant, Some("copied" | "done")) => {
                     let key = connect::clipboard_text().unwrap_or_default();
                     if !connect::looks_like_key(p, &key) {
-                        ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then say \u{201c}I've copied my key\u{201d}.", connect::name(p)), Tone::Warning);
+                        ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.", connect::name(p)), Tone::Warning);
                     } else {
                         let _busy = ui.busy();
                         ui.status("Checking the key");
@@ -931,14 +937,19 @@ fn connect_by_voice(
                             Ok(()) => done = Some(Connection::Key(p, key)),
                             Err(e) => {
                                 ui.log(format!("{} didn't accept the key: {e:#}", connect::name(p)));
-                                ask(&format!("{} didn't accept that key. Copy it again, then say \u{201c}I've copied my key\u{201d}.", connect::name(p)), Tone::Warning);
+                                ask(&format!("{} didn't accept that key. Copy it again, then let me know.", connect::name(p)), Tone::Warning);
                             }
                         }
                     }
                 }
-
-                Wait::Choice => ask(connect::UNCLEAR, Tone::Warning),
-                Wait::Own => ask(connect::UNCLEAR_OWN, Tone::Warning),
+                Wait::Choice => {
+                    crate::orb::unclear();
+                    ask(connect::UNCLEAR, Tone::Warning)
+                }
+                Wait::Own => {
+                    crate::orb::unclear();
+                    ask(connect::UNCLEAR_OWN, Tone::Warning)
+                }
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
@@ -1237,6 +1248,9 @@ fn controller(
     let mut last_heard = Instant::now();
     // Something said while the training question was up that wasn't an answer: handled next.
     let mut handed_back: Option<ears::Heard> = None;
+    // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
+    // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
+    let mut replay: Option<String> = None;
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
@@ -1275,10 +1289,12 @@ fn controller(
     }
 
     while running.load(Ordering::Relaxed) {
-        let next = match handed_back.take() {
-            Some(h) => Ok(h),
-            None => utt_rx.recv_timeout(Duration::from_millis(200)),
+        let (next, replayed) = match handed_back.take() {
+            Some(h) => (Ok(h), replay.take()),
+            None => (utt_rx.recv_timeout(Duration::from_millis(200)), None),
         };
+        // The router's phrase isn't what the user said: the chat keeps their own words.
+        ui.skip_next_user(replayed.is_some());
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
         let (raw, sure) = match next {
@@ -1501,7 +1517,7 @@ fn controller(
                 }
                 Ask::What => match crate::profile::name() {
                     Some(n) => format!("I call you {n}. If you'd like something else, just tell me."),
-                    None => "You haven't told me your name. If you'd like, say \u{201c}call me\u{201d} and your name.".to_string(),
+                    None => "You haven't told me your name. If you'd like me to use it, just tell me what to call you.".to_string(),
                 },
                 Ask::Forget => {
                     crate::profile::forget_name();
@@ -1723,7 +1739,7 @@ fn controller(
                     Ok(()) => {
                         let game = if game.is_empty() { "the game".to_string() } else { game };
                         ui.log(format!("Recording training data: {game}."));
-                        format!("Recording. Switch to {game} and play; say \"stop recording\" when you're done.")
+                        format!("Recording. Switch to {game} and play, and tell me when you're done.")
                     }
                     Err(e) => format!("{e:#}"),
                 },
@@ -1742,7 +1758,7 @@ fn controller(
                 crate::recorder::Voice::Pause => {
                     crate::tester::set_paused(true);
                     ui.log("Tester recording paused.");
-                    "Recording paused. Say \"resume recording\" to go on.".to_string()
+                    "Recording paused. Let me know when you'd like me to go on.".to_string()
                 }
                 crate::recorder::Voice::Resume => {
                     crate::tester::set_paused(false);
@@ -1849,6 +1865,9 @@ fn controller(
         };
         let routed = Instant::now();
         let intent = match fast {
+            // The router's phrase for one of Pano's controls that nothing here took after all:
+            // what the user said goes to the AI, as it would have without the phrase.
+            _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
             None => router::classify(
@@ -1936,14 +1955,18 @@ fn controller(
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
                     let _busy = ui.busy();
-                    match crate::ask::answer(&settings, &q) {
-                        Ok(a) => {
+                    if q.web && settings.provider != crate::config::Provider::Local {
+                        ui.caption("Searching the web");
+                    }
+                    match crate::ask::answer_with_sources(&settings, &q) {
+                        Ok((a, sources)) => {
                             // The first time it moved from their own key to Projord's AI: said once, first.
                             let a = match crate::projord::take_switch_line() {
                                 Some(line) => format!("{line} {a}"),
                                 None => a,
                             };
-                            ui.message(a.clone());
+                            // A searched answer starts with its sites' icons (part P).
+                            ui.message_from(a.clone(), sources);
                             let _ = speak.send(a);
                         }
                         Err(e) if crate::projord::is_out(&e) => {
@@ -1954,6 +1977,14 @@ fn controller(
                         Err(e) => ui.error(format!("Couldn't answer that: {e:#}")),
                     }
                 });
+            }
+            // One of Pano's own controls in other words ("could you quit talking out loud"): the
+            // router's phrase for it goes back through the phrases above, next time round.
+            Intent::Pano(phrase) => {
+                ui.log(format!("Understood as \"{phrase}\"."));
+                settle(&ui, &current);
+                replay = Some(text.clone());
+                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, doubtful: false });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
@@ -2067,7 +2098,7 @@ fn controller(
                                 report.summary
                             );
                             ui2.log("You took over: the task stopped.");
-                            ui2.message("Stopped: you took over. Say \"keep going\" to let me continue.");
+                            ui2.message("Stopped: you took over. I can pick up where I left off whenever you like.");
                             ui2.status("Listening");
                         }
                         telemetry::task(

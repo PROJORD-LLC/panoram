@@ -109,8 +109,11 @@ impl Speaker {
             let (state, played, last_call) = (state.clone(), played.clone(), last_call.clone());
             move |out: &mut dyn FnMut(usize, f32), len: usize| {
                 let Ok(mut s) = state.lock() else { return };
-                for n in 0..len / ch.max(1) {
+                let mut sum = 0f32;
+                let frames = len / ch.max(1);
+                for n in 0..frames {
                     let v = s.next();
+                    sum += v * v;
                     if (s.pos as u64) + 1 < s.end() {
                         s.pos += step;
                     }
@@ -126,6 +129,8 @@ impl Speaker {
                     s.start += drop as u64;
                 }
                 played.store(s.pos as u64, Ordering::Relaxed);
+                // How loud Pano is right now: the orb's edge ripples with it (part P).
+                crate::orb::speaking(crate::orb::level_of((sum / frames.max(1) as f32).sqrt()));
                 if let Ok(mut t) = last_call.lock() {
                     *t = Instant::now();
                 }

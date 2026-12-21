@@ -105,6 +105,8 @@ struct Job {
 struct Shown<'a> {
     job: Arc<Job>,
     report: &'a dyn Fn(&Progress),
+    /// The orb splits into six while a real download runs (part P, orb.rs).
+    _orb: Option<crate::orb::Activity>,
 }
 
 impl<'a> Shown<'a> {
@@ -114,7 +116,7 @@ impl<'a> Shown<'a> {
             j.push(job.clone());
         }
         wake();
-        Shown { job, report }
+        Shown { job, report, _orb: (!quiet).then(crate::orb::transfer) }
     }
 
     fn add_total(&self, n: u64) {

@@ -721,14 +721,14 @@ mod imp {
                     held.release(&mut enigo);
                     net.reset();
                     paused = true;
-                    ui.status("Paused: the game isn't in front · say \"stop\" to end");
+                    ui.status("Paused: the game isn't in front · stop me anytime");
                 }
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             };
             if paused {
                 paused = false;
-                ui.status("Playing with the learned model · say \"stop\" to end");
+                ui.status("Playing with the learned model · stop me anytime");
             }
             let pointer = cursor_in(rect);
             let center = pointer.unwrap_or([0.5, 0.5]);

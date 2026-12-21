@@ -36,6 +36,8 @@ pub struct Entry {
 pub struct UiData {
     pub status: String,
     pub log: Vec<Entry>,
+    /// Leave the next [`UiHandle::user`] out of the chat (see [`UiHandle::skip_next_user`]).
+    skip_user: bool,
 }
 
 impl UiHandle {
@@ -44,6 +46,7 @@ impl UiHandle {
             inner: Arc::new(Mutex::new(UiData {
                 status: "Idle".into(),
                 log: Vec::new(),
+                skip_user: false,
             })),
             captions: Arc::new(Captions {
                 ctx: Mutex::new(Some(ctx.clone())),
@@ -57,6 +60,13 @@ impl UiHandle {
     /// stays up long enough to read, instead of being replaced by the next status line.
     pub fn message(&self, text: impl Into<String>) {
         self.captions.set_message(text.into());
+        self.ctx.request_repaint();
+    }
+
+    /// A message from a source (a website Pano searched, a connection): `sources` are icons.rs
+    /// keys, whose icons start the text.
+    pub fn message_from(&self, text: impl Into<String>, sources: Vec<String>) {
+        self.captions.set_message_from(text.into(), sources);
         self.ctx.request_repaint();
     }
 
@@ -145,7 +155,18 @@ impl UiHandle {
 
     /// What the user said.
     pub fn user(&self, text: impl Into<String>) {
+        if self.inner.lock().is_ok_and(|mut d| std::mem::take(&mut d.skip_user)) {
+            return;
+        }
         self.push(Kind::User, text.into());
+    }
+
+    /// Whether to leave the next [`UiHandle::user`] out of the chat: the engine's own rewording
+    /// of what was said, already shown in the user's words (router.rs "pano").
+    pub fn skip_next_user(&self, skip: bool) {
+        if let Ok(mut d) = self.inner.lock() {
+            d.skip_user = skip;
+        }
     }
 
     /// What Panoram said back.
@@ -223,6 +244,9 @@ pub struct Shown {
     pub links: Links,
     /// Stays up until replaced, however long it takes to answer (the terms notice).
     pub pinned: bool,
+    /// Where a message came from (icons.rs keys: a website's or a connection's): their icons
+    /// start the text. Empty for Pano's own replies.
+    pub sources: Vec<String>,
 }
 
 /// Moves for the island bar, asked for by voice (router.rs `bar_command`).
@@ -317,7 +341,17 @@ impl Captions {
         self.put_full(text, message, tone, &[], false);
     }
 
+    /// A message that came from somewhere (a website searched, a connection): its sources'
+    /// icons start the text (icons.rs keys, at most three shown).
+    pub fn set_message_from(&self, text: String, sources: Vec<String>) {
+        self.put_sources(text, true, Tone::Normal, &[], false, sources);
+    }
+
     fn put_full(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool) {
+        self.put_sources(text, message, tone, links, pinned, Vec::new());
+    }
+
+    fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         let text = crate::profile::fill(&text);
         if let Ok(mut l) = self.latest.lock() {
@@ -327,6 +361,7 @@ impl Captions {
             l.tone = tone;
             l.links = links;
             l.pinned = pinned;
+            l.sources = sources;
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());
