@@ -165,6 +165,10 @@ pub struct Config {
     /// The user turned off starting Panoram with the computer (part K); on by default.
     #[serde(default)]
     pub autostart_off: bool,
+    /// Pano has said that Panoram starts with the computer (sleep.rs `start_notice`); it's set to
+    /// start with the computer only after that.
+    #[serde(default)]
+    pub start_told: bool,
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,
