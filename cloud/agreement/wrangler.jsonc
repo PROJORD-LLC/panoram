@@ -1,6 +1,8 @@
 // Panoram agreement service (agreeing to the terms by voice). Deploy: npx wrangler deploy (from
 // this folder). Secrets, set once: npx wrangler secret put RECEIPT_KEY (the Ed25519 private key as
-// JWK; its public half is RECEIPT_KEY in src/agreement.rs) and npx wrangler secret put ADMIN_SECRET.
+// JWK; its public half is RECEIPT_KEY in src/agreement.rs), ADMIN_SECRET, and REPORT_KEY (the daily
+// six-year purge reports to Panoram's database with it; its hash goes in private.job_keys as
+// "agreements").
 {
   "name": "panoram-agreement",
   "main": "src/index.js",
@@ -8,15 +10,21 @@
   "observability": { "enabled": true },
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-agreements" }],
+  // The daily six-year purge (src/purge.js).
+  "triggers": { "crons": ["53 4 * * *"] },
   "vars": {
+    "SUPABASE_URL": "https://asjkxwosqbjttagtycwv.supabase.co",
+    // The publishable key (telemetry.rs PUBLISHABLE_KEY): it may only call panoram_job_report.
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
     // Raise with config::TERMS_VERSION in the same release.
     "TERMS_VERSION": "3",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
     "NOTICES": "883e6be199ad4073c2a1f1caafcbd40ed73a2ab19b75fd4b847133aafc6fa48e",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
-    "TRAINING_TERMS_VERSION": "3",
-    // cargo test hears_the_training -- --nocapture prints it. Notice v2 (three answers), then v3
-    // (one "I agree"); keep the old ones while older copies may still send them.
-    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e,2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4"
+    "TRAINING_TERMS_VERSION": "4",
+    // cargo test hears_the_training -- --nocapture prints them. Notice v2 (three answers), then v3
+    // (one "I agree"), then a member's answer to the changed terms (training_voice.rs RENEW); keep
+    // the old ones while older copies may still send them.
+    "TRAINING_NOTICES": "434b1d8dfec610085ec759fa140f0ad3cf0ea37f1507ea07ac6d33ab69026b0e,2d60ac138fc8bdc04ba838b6983eec4098a6049641cb9dd9a4fb171351155dc4,e30153c73f6e4f8a12d1073e7e0dc6721dc9022440599725ff7c7ec388aad299"
   }
 }

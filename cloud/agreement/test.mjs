@@ -70,3 +70,47 @@ const oldEnv = { ...env, TRAINING_NOTICES: `${env.TRAINING_NOTICES},${sha(OLD)}`
 assert.equal(await problem(rec(OLD, 2, "I'm 18 or older. I live outside them. I agree."), oldEnv), null);
 assert.equal(await problem(rec(OLD, 2, "I agree."), oldEnv), "the transcript isn't a clear agreement");
 console.log("ok");
+
+// The six-year purge: a copy's records all go once its newest is six years old, and a pass that
+// runs out of pages carries on next time without skipping anyone.
+{
+  const { purge, KEEP_MS } = await import("./src/purge.js");
+  const DAY = 24 * 3600 * 1000;
+  const now = Date.UTC(2035, 0, 1);
+  const store = new Map();
+  const put = (key, ms) => store.set(key, { key, uploaded: new Date(ms).toISOString() });
+  const bucket = {
+    async get(key) {
+      const o = store.get(key);
+      return o && o.body ? { json: async () => JSON.parse(o.body) } : null;
+    },
+    async put(key, body) {
+      store.set(key, { key, body, uploaded: new Date(now).toISOString() });
+    },
+    async delete(keys) {
+      for (const k of [].concat(keys)) store.delete(k);
+    },
+    async list({ prefix, startAfter, limit }) {
+      const keys = [...store.keys()].filter((k) => k.startsWith(prefix) && (!startAfter || k > startAfter)).sort();
+      return { objects: keys.slice(0, limit).map((k) => store.get(k)), truncated: keys.length > limit };
+    },
+  };
+  const old = now - KEEP_MS - DAY;
+  for (let i = 0; i < 5; i++) {
+    put(`agreements/old${i}/a.json`, old);
+    put(`agreements/old${i}/a.wav`, old);
+  }
+  // Agreed long ago, and again recently: still in use, so both stay.
+  put("agreements/used/1.json", old);
+  put("agreements/used/2.json", now - DAY);
+  put("training/old9/t.json", old);
+  put("versions/terms-3.html", old);
+  // Two keys a page, one page a run: several runs make one pass.
+  const small = { ...bucket, list: (o) => bucket.list({ ...o, limit: 2 }) };
+  let done = false;
+  for (let run = 0; run < 20 && !done; run++) done = (await purge(small, { now, pages: 1 })).done;
+  assert.ok(done);
+  const left = [...store.keys()].filter((k) => !k.startsWith("purge/")).sort();
+  assert.deepEqual(left, ["agreements/used/1.json", "agreements/used/2.json", "versions/terms-3.html"]);
+  console.log("purge ok");
+}

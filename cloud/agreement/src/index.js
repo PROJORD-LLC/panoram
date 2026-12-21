@@ -24,7 +24,8 @@
 //   training/<install_id>/<record_id>.json|.wav|.receipt.json   joining the Training Program
 //   versions/tester-terms-<version>.html       each Training Program Terms page as served, once
 // A record that doesn't check out is not kept. "Delete my data" doesn't delete agreements: they're
-// kept for the period in the Privacy Policy, to show the terms were agreed to.
+// kept for the period in the Privacy Policy, to show the terms were agreed to. Once a day (the
+// cron trigger) purge.js deletes every record of a copy whose newest is six years old.
 //
 // For Projord only, with the ADMIN_SECRET as bearer token:
 //   GET /v1/admin/agreements?install_id=   every agreement from one copy of Panoram
@@ -33,6 +34,8 @@
 // Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET.
 // Vars (wrangler.jsonc): TERMS_VERSION, NOTICES (allowed notice fingerprints, comma-separated),
 // TRAINING_TERMS_VERSION, TRAINING_NOTICES.
+
+import { purge, report } from "./purge.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
@@ -310,7 +313,23 @@ async function adminRoute(request, env, url) {
   return fail(404, "not found");
 }
 
+/** The daily six-year purge, reported for legal_checks(). */
+async function daily(env) {
+  try {
+    const r = await purge(env.BUCKET);
+    console.log("purge", JSON.stringify(r));
+    await report(env, "agreements", r.done, `${r.deleted} records of ${r.copies} copies deleted${r.done ? ", full pass" : ", pass continues tomorrow"}`);
+  } catch (e) {
+    console.error("purge failed", e);
+    await report(env, "agreements", false, `purge failed: ${e.message}`).catch(() => {});
+  }
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(daily(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
