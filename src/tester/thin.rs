@@ -10,15 +10,18 @@
 //!
 //! A clip's detail squares (detail.h264, one per frame) are thinned the same way.
 //!
-//! The thinned files are written next to the originals and swapped in at the end, with meta.json
-//! last; if Panoram closes partway, the next try finishes or redoes it.
+//! The thinned files are written next to the originals, sealed for Projord (lock.rs) as they're
+//! written, and swapped in at the end, with meta.json last (tester.rs `prepare`). The originals are
+//! read with the clip's key, which is held in memory only.
 
 use anyhow::{anyhow, bail, Result};
 use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
 use openh264::OpenH264API;
 use serde_json::{json, Value};
+use crate::lock::{read_file, FileOut, To};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The calm rate: a frame is kept when this long has passed since the last kept one.
 const CALM_MS: f64 = 45.0;
@@ -115,20 +118,33 @@ fn encoder(bitrate: u32, kept_fps: f64, capture_fps: f64) -> Result<Encoder> {
     Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))
 }
 
-/// Thins the clip in `dir` unless that's done already. Returns frames before and after.
-/// `bitrate` and `detail_bitrate` are for about 20 frames a second, raised when more are kept.
+/// Thins a plain clip in `dir` in place, unless that's done already (tests). Returns frames before
+/// and after.
+#[cfg(test)]
 pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64, u64)>> {
     if dir.join("meta.thin.json").exists() {
         finish(dir)?;
         return Ok(None);
     }
-    let mut meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json"))?)?;
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json"))?)?;
     if meta.get("thinned").is_some() {
         return Ok(None);
     }
+    let (meta, before, after) = thin_to(dir, &meta, bitrate, detail_bitrate, None, &To::Plain, &AtomicBool::new(false))?;
+    std::fs::write(dir.join("meta.thin.json"), serde_json::to_string_pretty(&meta)?)?;
+    finish(dir)?;
+    Ok(Some((before, after)))
+}
+
+/// Thins the clip in `dir`, whose files are locked with `key` (or plain, from before locking),
+/// into `*.thin.*` files written as `to` says. Returns the new meta.json (not written: the caller
+/// writes it last) and frames before and after. Stops early, with an error, once `stop` is set.
+/// `bitrate` and `detail_bitrate` are for about 20 frames a second, raised when more are kept.
+pub fn thin_to(dir: &Path, meta: &Value, bitrate: u32, detail_bitrate: u32, key: Option<&[u8; 32]>, to: &To, stop: &AtomicBool) -> Result<(Value, u64, u64)> {
+    let mut meta = meta.clone();
     // Clips from before capture followed the screen say 40.
     let capture_fps = meta["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(40.0);
-    let rows: Vec<Option<Value>> = std::fs::read_to_string(dir.join("frames.jsonl"))?
+    let rows: Vec<Option<Value>> = String::from_utf8(read_file(&dir.join("frames.jsonl"), key)?)?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str::<Value>(l).ok().filter(|v| v["gap"] != true))
@@ -140,22 +156,25 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
     let kept_fps = kept as f64 / seconds;
 
     // The video, re-encoded with only the kept frames.
-    let stream = std::fs::read(dir.join("video.h264"))?;
+    let stream = read_file(&dir.join("video.h264"), key)?;
     let mut dec = openh264::decoder::Decoder::new().map_err(|e| anyhow!("video decoder: {e}"))?;
     let mut enc = encoder(bitrate, kept_fps, capture_fps)?;
-    let mut video = std::io::BufWriter::new(std::fs::File::create(dir.join("video.thin.h264"))?);
+    let mut video = FileOut::create(&dir.join("video.thin.h264"), to)?;
     // The detail squares, decoded in step with the frames.
-    let squares = std::fs::read(dir.join("detail.h264")).ok();
+    let squares = match dir.join("detail.h264").exists() {
+        true => Some(read_file(&dir.join("detail.h264"), key)?),
+        false => None,
+    };
     let mut detail = match &squares {
         Some(bytes) => Some((
             openh264::nal_units(bytes),
             openh264::decoder::Decoder::new().map_err(|e| anyhow!("video decoder: {e}"))?,
             encoder(detail_bitrate, kept_fps, capture_fps)?,
-            std::io::BufWriter::new(std::fs::File::create(dir.join("detail.thin.h264"))?),
+            FileOut::create(&dir.join("detail.thin.h264"), to)?,
         )),
         None => None,
     };
-    let mut lines = std::io::BufWriter::new(std::fs::File::create(dir.join("frames.thin.jsonl"))?);
+    let mut lines = FileOut::create(&dir.join("frames.thin.jsonl"), to)?;
 
     // Row indexes of the frames, in video order.
     let order: Vec<usize> = rows.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|_| i)).collect();
@@ -177,6 +196,9 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
     }
     let mut pending_gap: Option<Value> = None;
     for nal in openh264::nal_units(&stream) {
+        if stop.load(Ordering::Relaxed) {
+            bail!("Panoram is closing");
+        }
         let Ok(Some(pic)) = dec.decode(nal) else { continue };
         let Some(&i) = order.get(picture) else { break };
         picture += 1;
@@ -268,12 +290,11 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
         writeln!(lines, "{out}")?;
         written += 1;
     }
-    video.flush()?;
-    lines.flush()?;
-    if let Some((_, _, _, mut dout)) = detail.take() {
-        dout.flush()?;
+    video.finish()?;
+    lines.finish()?;
+    if let Some((_, _, _, dout)) = detail.take() {
+        dout.finish()?;
     }
-    drop((video, lines));
 
     meta["frames"] = json!(written);
     meta["fps_kept"] = json!((written as f64 / seconds * 10.0).round() / 10.0);
@@ -282,13 +303,11 @@ pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64
         "captured_fps": capture_fps,
         "busy_frames": busy_kept,
     });
-    std::fs::write(dir.join("meta.thin.json"), serde_json::to_string_pretty(&meta)?)?;
-    finish(dir)?;
-    Ok(Some((captured, written)))
+    Ok((meta, captured, written))
 }
 
 /// Swaps the thinned files in, meta.json last.
-fn finish(dir: &Path) -> Result<()> {
+pub fn finish(dir: &Path) -> Result<()> {
     for (from, to) in [
         ("video.thin.h264", "video.h264"),
         ("detail.thin.h264", "detail.h264"),

@@ -415,6 +415,7 @@ mod imp {
     use openh264::formats::{RgbSliceU8, YUVBuffer};
     use openh264::OpenH264API;
     use std::io::Write;
+    use crate::lock::FileOut;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -879,8 +880,11 @@ mod imp {
     /// One recording being written: `video.h264` and `frames.jsonl`, one line per video frame.
     pub struct Clip {
         encoder: Encoder,
-        video: std::io::BufWriter<std::fs::File>,
-        lines: std::io::BufWriter<std::fs::File>,
+        video: FileOut,
+        lines: FileOut,
+        /// How its files are written: in the open, or locked with a key held only in memory
+        /// (the Training Program's clips, until they're sealed for Projord).
+        to: crate::lock::To,
         yuv: YUVBuffer,
         size: (u32, u32),
         /// The detail squares' video (`detail.h264`), one square per frame, when recorded.
@@ -904,7 +908,7 @@ mod imp {
 
     struct Detail {
         encoder: Encoder,
-        video: std::io::BufWriter<std::fs::File>,
+        video: FileOut,
         yuv: YUVBuffer,
         size: u32,
     }
@@ -932,6 +936,12 @@ mod imp {
 
         /// A clip recorded at `fps` frames a second.
         pub fn create_at(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64) -> Result<Clip> {
+            Clip::create_to(folder, w, h, bitrate, fps, crate::lock::To::Plain)
+        }
+
+        /// A clip whose files are written as `to` says (locked with a key in memory, for the
+        /// Training Program).
+        pub fn create_to(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64, to: crate::lock::To) -> Result<Clip> {
             std::fs::create_dir_all(folder)?;
             let config = EncoderConfig::new()
                 .bitrate(BitRate::from_bps(bitrate))
@@ -942,8 +952,9 @@ mod imp {
             let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
             Ok(Clip {
                 encoder,
-                video: std::io::BufWriter::new(std::fs::File::create(folder.join("video.h264"))?),
-                lines: std::io::BufWriter::new(std::fs::File::create(folder.join("frames.jsonl"))?),
+                video: FileOut::create(&folder.join("video.h264"), &to)?,
+                lines: FileOut::create(&folder.join("frames.jsonl"), &to)?,
+                to,
                 yuv: YUVBuffer::new(w as usize, h as usize),
                 size: (w, h),
                 detail: None,
@@ -971,7 +982,7 @@ mod imp {
             let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
             self.detail = Some(Detail {
                 encoder,
-                video: std::io::BufWriter::new(std::fs::File::create(folder.join("detail.h264"))?),
+                video: FileOut::create(&folder.join("detail.h264"), &self.to)?,
                 yuv: YUVBuffer::new(size as usize, size as usize),
                 size,
             });
@@ -1103,11 +1114,16 @@ mod imp {
             })
         }
 
-        pub fn finish(mut self) -> Result<()> {
-            self.video.flush()?;
-            self.lines.flush()?;
-            if let Some(d) = self.detail.as_mut() {
-                d.video.flush()?;
+        /// The key its files are locked with, if they are.
+        pub fn local_key(&self) -> Option<[u8; 32]> {
+            self.to.local_key().copied()
+        }
+
+        pub fn finish(self) -> Result<()> {
+            self.video.finish()?;
+            self.lines.finish()?;
+            if let Some(d) = self.detail {
+                d.video.finish()?;
             }
             Ok(())
         }
