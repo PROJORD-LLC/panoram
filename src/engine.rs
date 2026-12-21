@@ -379,6 +379,9 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             }
             continue;
         }
+        if base_command(ui, &heard.text, &say) {
+            continue;
+        }
         if router::is_turn_off(&heard.text) {
             // Turning off by voice ends on the same chime as quitting.
             crate::chime::play(crate::chime::Sound::Quit);
@@ -494,6 +497,9 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             return;
         }
         last = Instant::now();
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
         if profile::is_skip(&heard.text) {
             profile::skip_name();
@@ -658,6 +664,9 @@ fn offer_training(
         }
         if router::is_turn_off(&heard.text) {
             return Some(heard);
+        }
+        if base_command(ui, &heard.text, say) {
+            continue;
         }
         match tv::answer(&heard.text) {
             Answer::Yes => {
@@ -1090,6 +1099,9 @@ fn connect_by_voice(
             running.store(false, Ordering::Relaxed);
             return false;
         }
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
         // While the free model downloads: stopping it, or how far along it is.
         if matches!(wait, Wait::Downloading) {
@@ -1298,6 +1310,9 @@ fn agree_again_by_voice(
             running.store(false, Ordering::Relaxed);
             return Agreed::Off;
         }
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
         if crate::agreement::is_clear_agreement(&heard.text) {
             let result = {
@@ -1449,6 +1464,9 @@ fn sign_in_by_voice(
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return SignedIn::Off;
+        }
+        if base_command(ui, &heard.text, say) {
+            continue;
         }
         ui.user(heard.text.clone());
         if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
@@ -2711,6 +2729,58 @@ fn stale(asked: u64, now: u64, waiting: bool) -> bool {
 
 fn push_transcript(t: &mut crate::conversation::Recent, text: String) {
     t.push(text);
+}
+
+/// Pano's own controls, which work in every step, with or without an AI connected: moving or
+/// clearing the bar, spoken replies on or off, its voices and the old computer voice, and
+/// questions about Panoram itself. True when `text` was one of them (done and answered here).
+fn base_command(ui: &UiHandle, text: &str, say: &dyn Fn(&str)) -> bool {
+    use crate::ui_state::BarCommand;
+    let reply = |line: &str| {
+        ui.message(line.to_string());
+        say(line);
+    };
+    if let Some(cmd) = router::bar_command(text, true) {
+        ui.user(text.to_string());
+        let cmd = match cmd {
+            BarCommand::OutOfTheWay => away_from_what_is_in_front().unwrap_or(BarCommand::OutOfTheWay),
+            c => c,
+        };
+        ui.captions().command(cmd);
+        ui.log(format!("Bar: {cmd:?}"));
+        return true;
+    }
+    if let Some(on) = router::voice_toggle(text) {
+        ui.user(text.to_string());
+        voice::set_enabled(on);
+        ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
+        if on {
+            reply("Voice replies are on.");
+        } else {
+            ui.message("Voice replies off");
+        }
+        return true;
+    }
+    if let Some(v) = crate::voices::asks_switch(text) {
+        ui.user(text.to_string());
+        voice::set_voice(v.id);
+        voice::set_old_computer(false);
+        ui.log(format!("Voice changed by voice to {}.", v.id));
+        reply(&format!("Okay. This is {}, {}.", v.name, v.who));
+        return true;
+    }
+    if let Some(on) = crate::daisy::asks_old_voice(text) {
+        ui.user(text.to_string());
+        voice::set_old_computer(on);
+        reply(if on { "Okay. I'll talk like an old computer until we're done." } else { "Okay, back to my normal voice." });
+        return true;
+    }
+    if let Some(answer) = crate::about::instant(text) {
+        ui.user(text.to_string());
+        reply(&answer);
+        return true;
+    }
+    false
 }
 
 /// The bar's move out of the way of the window in front and the pointer, in the bar's pixels.

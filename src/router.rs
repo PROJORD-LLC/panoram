@@ -497,6 +497,8 @@ pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::
         "move out of the way", "out of the way", "you're blocking", "you're blocking this",
         "you're covering", "you're covering this", "move",
     ];
+    // "Out of that way", "out of my way": as heard, the same as "out of the way".
+    let phrase = phrase.replace("out of that way", "out of the way").replace("out of my way", "out of the way");
     if IN_THE_WAY.contains(&phrase.as_str()) || moves_away(&words) {
         return Some(BarCommand::OutOfTheWay);
     }
