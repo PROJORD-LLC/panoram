@@ -122,8 +122,11 @@ impl Watch {
         // interrupts in the first tenth of a second), then any frame close to what's known.
         let learning = self.learned < 5 && echo > 1e-3;
         let someone = voiced && !learning && (echo <= 1e-4 || mic_rms > OVER_ECHO * self.coupling.max(0.01) * echo);
-        if voiced && echo > 1e-3 && !someone && ratio.is_finite() {
-            self.coupling = if self.learned == 0 { ratio } else { self.coupling * 0.9 + ratio.min(self.coupling * 2.0) * 0.1 };
+        // Only from frames close to the echo already known: quieter talking nearby (louder than the
+        // echo, under the "someone" line) taught it a louder echo each time, until talking over
+        // Pano no longer stopped it.
+        if voiced && echo > 1e-3 && !someone && ratio.is_finite() && (self.learned < 5 || ratio <= self.coupling * 1.5) {
+            self.coupling = if self.learned == 0 { ratio } else { self.coupling * 0.9 + ratio.min(self.coupling * 1.5) * 0.1 };
             self.learned += 1;
         }
         if someone {
@@ -225,6 +228,26 @@ mod tests {
             w.frame(echo * 8.0, true, true, &played, None);
         }
         assert!(w.pitched >= STOP_PITCHED);
+    }
+
+    /// Quieter talking nearby (under the "someone" line) for a long while mustn't teach it that
+    /// the echo is louder: then a voice over Pano no longer stopped it at all.
+    #[test]
+    fn talk_nearby_doesnt_raise_the_bar() {
+        let played = tone(0.3);
+        let echo = 0.3 * 0.707 * 0.1;
+        let mut w = Watch::new(Mode::Syllable);
+        for _ in 0..20 {
+            w.frame(echo, true, true, &played, None);
+        }
+        for _ in 0..400 {
+            w.frame(echo * 3.0, true, true, &played, None);
+        }
+        w.reset();
+        for _ in 0..DUCK_FRAMES {
+            w.frame(echo * 6.0, true, true, &played, None);
+        }
+        assert!(w.other >= DUCK_FRAMES, "a voice over Pano wasn't heard as someone");
     }
 
     /// A phone set down on the desk: loud, short, no pitch. Pano doesn't even fade.

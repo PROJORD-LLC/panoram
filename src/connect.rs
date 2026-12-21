@@ -108,7 +108,10 @@ pub fn choice(heard: &str) -> Option<Choice> {
     let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
     let service = if has(&["openrouter", "open router"]) {
         Some(Provider::OpenRouter)
-    } else if has(&["anthropic", "claude", "clod", "cloud key"]) {
+    } else if has(&["anthropic", "claude", "clod", "cloud key"])
+        // However the speech model spells it: "antheropic", "anthropics", "anthro pic".
+        || w.split_whitespace().any(|x| x.starts_with("anthro") || x.starts_with("anthero") || x.starts_with("antro"))
+    {
         Some(Provider::Anthropic)
     } else if has(&["openai", "open ai", "chatgpt", "chat gpt", "gpt"]) {
         Some(Provider::OpenAI)
@@ -284,6 +287,8 @@ pub fn open_sign_in_page(url: &str) -> bool {
 
 /// `title`: part of the page's title, to find its window by.
 fn open_page_titled(url: &str, title: Option<&'static str>) -> bool {
+    // The bar keeps off the page for a while (uncover.rs).
+    crate::uncover::page_opened();
     #[cfg(not(windows))]
     let _ = title;
     #[cfg(windows)]
@@ -531,6 +536,12 @@ mod tests {
         assert_eq!(choice("Ollama"), Some(Choice::Local));
         assert_eq!(choice("My own key."), Some(Choice::OwnKey));
         assert_eq!(choice("What's the weather?"), None);
+        // Switching while on another service's page, however the speech model spells it.
+        assert_eq!(choice("Can we actually do antheropic?"), Some(Choice::Service(Provider::Anthropic)));
+        assert_eq!(choice("Anthropics, please."), Some(Choice::Service(Provider::Anthropic)));
+        // A move is Pano's own control (engine.rs base_command), never a choice here.
+        assert_eq!(rules_label("Can you move out of that way?"), None);
+        assert!(crate::router::bar_command("Can you move out of that way?", true).is_some(), "a move");
     }
 
     #[test]
