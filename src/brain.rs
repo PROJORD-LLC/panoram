@@ -11,6 +11,7 @@ use crate::screen::mime_of;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
+#[derive(Clone)]
 pub struct Call {
     pub id: String,
     /// Name of the function/tool as the provider sent it (needed to answer Gemini).
@@ -29,6 +30,7 @@ pub struct Turn {
     pub stop_note: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct ToolOut {
     pub text: String,
     /// Images returned with the result: a screenshot, or the areas of the screen that changed.
@@ -108,7 +110,7 @@ fn draw_schema() -> Value {
     })
 }
 
-const FOCUS_DESC: &str = "Bring an open window to the front (restoring it if minimized), by its id from <open_windows>. Returns a screenshot.";
+const FOCUS_DESC: &str = "Bring an open window to the front (restoring it if minimized), by its id from <open_windows>. Only ids listed there work, and only the window of the app asked for; an app that isn't listed isn't running, so start it instead. Returns a screenshot.";
 
 fn focus_schema() -> Value {
     json!({

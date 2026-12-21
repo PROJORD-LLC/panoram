@@ -840,6 +840,13 @@ impl Bar {
                 self.anchor = Anchor { grow, top, ax, ay: if top { a.t + g } else { a.b - g } };
             }
             BarCommand::Nudge { dx, dy } => self.nudge(dx, dy),
+            BarCommand::Away { avoid, pointer } => {
+                let avoid = avoid.map(|r| r.map(|v| v as f32));
+                let pointer = pointer.map(|p| (p.0 as f32, p.1 as f32));
+                if !self.away(avoid, pointer) {
+                    self.apply(BarCommand::OutOfTheWay);
+                }
+            }
             BarCommand::OutOfTheWay => {
                 // Toward the side with more room. (Finding what the bar covers comes later: plan E.)
                 let (x, w) = (self.x.p, self.w.p);
@@ -848,6 +855,57 @@ impl Bar {
             }
         }
         self.spot_changed = true;
+    }
+
+    /// Out of the way: to the one of the six spots (top or bottom; left, middle or right) that
+    /// covers least of the window in front, keeps clear of the pointer, and isn't where the bar is
+    /// now. False when there's nothing to go by.
+    fn away(&mut self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>) -> bool {
+        if avoid.is_none() && pointer.is_none() {
+            return false;
+        }
+        let (a, g, dpi) = (self.area, EDGE_GAP * self.dpi, self.dpi);
+        // The bar as it will be with a message in it: at least a usual message's size.
+        let w = self.w.p.max(360.0 * dpi).min((a.r - a.l - 2.0 * g).max(1.0));
+        let h = self.h.p.max(48.0 * dpi);
+        let now = (self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0);
+        let diag = ((a.r - a.l).powi(2) + (a.b - a.t).powi(2)).sqrt().max(1.0);
+        let mut best: Option<(f32, bool, Col)> = None;
+        for top in [true, false] {
+            for col in [Col::Left, Col::Middle, Col::Right] {
+                let x0 = match col {
+                    Col::Left => a.l + g,
+                    Col::Middle => (a.l + a.r) / 2.0 - w / 2.0,
+                    Col::Right => a.r - g - w,
+                };
+                let y0 = if top { a.t + g } else { a.b - g - h };
+                let r = [x0, y0, x0 + w, y0 + h];
+                let mut cost = 0.0;
+                if let Some(v) = avoid {
+                    let ow = (r[2].min(v[2]) - r[0].max(v[0])).max(0.0);
+                    let oh = (r[3].min(v[3]) - r[1].max(v[1])).max(0.0);
+                    cost += 10.0 * ow * oh / (w * h);
+                }
+                if let Some(p) = pointer {
+                    let m = 60.0 * dpi;
+                    if p.0 >= r[0] - m && p.0 <= r[2] + m && p.1 >= r[1] - m && p.1 <= r[3] + m {
+                        cost += 20.0;
+                    }
+                    let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                    cost += 2.0 * (1.0 - ((c.0 - p.0).powi(2) + (c.1 - p.1).powi(2)).sqrt() / diag);
+                }
+                // A move: not where it is now.
+                if ((r[0] + r[2]) / 2.0 - now.0).abs() < w / 2.0 && ((r[1] + r[3]) / 2.0 - now.1).abs() < h {
+                    cost += 50.0;
+                }
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, top, col));
+                }
+            }
+        }
+        let Some((_, top, col)) = best else { return false };
+        self.apply(BarCommand::Spot { top, col });
+        true
     }
 
     /// "A little" in a direction: one bar-width (or height) and a gap, kept on screen.
@@ -2575,6 +2633,34 @@ mod tests {
         run(&mut bar, 3.0, QUIET, false, &m);
         assert!(bar.shown());
         assert!(!bar.animating(), "a still message shouldn't redraw");
+    }
+
+    /// "Move out of the way": the spot that covers least of the window in front, clear of the
+    /// pointer, and somewhere new. With nothing to go by, the old nudge.
+    #[test]
+    fn moves_out_of_the_way_of_the_window_and_pointer() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Delete it?", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        // A window over the left two-thirds, the pointer in it: the right side, and not the
+        // top middle, where the bar is now.
+        bar.apply(BarCommand::Away { avoid: Some([0, 0, 1200, 1032]), pointer: Some((300, 200)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert_eq!(bar.anchor.grow, Grow::Left, "to the right side");
+        assert!(bar.x.p > 1200.0, "clear of the window: {}", bar.x.p);
+        // A maximized window: the pointer decides. Bottom right, pointer there: away from it.
+        bar.apply(BarCommand::Away { avoid: Some([-8, -8, 1928, 1040]), pointer: Some((1800, 1000)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!(bar.x.p < 960.0 || bar.y.p < 500.0, "away from the pointer: {}, {}", bar.x.p, bar.y.p);
+        let (x, y) = (bar.x.p, bar.y.p);
+        // Asked again, with the same window: it moves again.
+        bar.apply(BarCommand::Away { avoid: Some([-8, -8, 1928, 1040]), pointer: Some((1800, 1000)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!((bar.x.p - x).abs() > 50.0 || (bar.y.p - y).abs() > 50.0, "it stayed put");
+        // Nothing known: still moves (toward the side with more room).
+        let before = bar.anchor;
+        bar.apply(BarCommand::Away { avoid: None, pointer: None });
+        assert_ne!(bar.anchor, before);
     }
 
     #[test]

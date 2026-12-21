@@ -1438,6 +1438,8 @@ fn controller(
     // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
+    // When Pano asked where to move its bar: the next answer can be just a place.
+    let mut asked_where: Option<Instant> = None;
 
     let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
@@ -2014,12 +2016,50 @@ fn controller(
             continue;
         }
 
-        // "Pano, clear" / "move to the bottom right": the island bar, handled here at once.
-        if let Some(cmd) = router::bar_command(&raw, ui.captions().spoke_recently()) {
+        // Pano offered to open windows that closed during its task (truth.rs): a yes opens them.
+        if crate::truth::offer_waiting() {
+            if let Some(yes) = crate::screen_guard::answer(&raw) {
+                ui.user(raw.clone());
+                let wins = crate::truth::take_offer();
+                let said = if yes { crate::truth::reopen(&wins) } else { "Okay, I'll leave them closed.".to_string() };
+                ui.message(said.clone());
+                let _ = speak.send(said);
+                telemetry::utterance(&raw, "reopen", None);
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+        }
+        // "Pano, clear" / "move to the bottom right": the island bar, handled here at once. A
+        // move the router recognised but whose spot nothing here could read ("pano move to the
+        // …") is out of the way: moving Pano is never a task for the AI.
+        let where_answer = asked_where
+            .take()
+            .filter(|t| t.elapsed() < Duration::from_secs(30))
+            .and_then(|_| router::bar_command(&format!("pano move {raw}"), true))
+            .filter(|c| *c != crate::ui_state::BarCommand::OutOfTheWay);
+        let bar = router::bar_command(&raw, ui.captions().spoke_recently())
+            .or(where_answer)
+            .or_else(|| (replayed.is_some() && raw.to_lowercase().starts_with("pano move")).then_some(crate::ui_state::BarCommand::OutOfTheWay));
+        if let Some(cmd) = bar {
             ui.user(raw.clone());
+            telemetry::utterance(&raw, "bar", None);
+            let cmd = match cmd {
+                crate::ui_state::BarCommand::OutOfTheWay => match away_from_what_is_in_front() {
+                    Some(c) => c,
+                    None => {
+                        // Nothing to go by (no window or pointer could be read): ask.
+                        let q = "Where would you like me to go?".to_string();
+                        asked_where = Some(Instant::now());
+                        ui.message(q.clone());
+                        let _ = speak.send(q);
+                        push_transcript(&mut transcript, raw);
+                        continue;
+                    }
+                },
+                c => c,
+            };
             ui.captions().command(cmd);
             ui.log(format!("Bar: {cmd:?}"));
-            telemetry::utterance(&raw, "bar", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2087,6 +2127,16 @@ fn controller(
         ui.user(text.clone());
         if text != raw {
             ui.log(format!("Heard the same words repeated; treating them as one: \"{text}\""));
+        }
+        // "Why did you close my Chrome?" / "what did you just do?": answered from the record of
+        // Pano's last task (truth.rs), with no AI: it can't guess, and no undo picks it up.
+        if router::asks_what_pano_did(&text) {
+            let answer = crate::truth::what_i_did(&text);
+            telemetry::utterance(&raw, "what_i_did", None);
+            ui.message(answer.clone());
+            push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
+            let _ = speak.send(answer);
+            continue;
         }
         // About Panoram itself ("what version are you?"): answered here, with no network call.
         if let Some(answer) = crate::about::instant(&text) {
@@ -2435,4 +2485,16 @@ fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
     {
         t.pop_front();
     }
+}
+
+/// The bar's move out of the way of the window in front and the pointer, in the bar's pixels.
+/// None when neither can be read.
+fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
+    use enigo::Mouse;
+    let ipp = crate::screen::input_per_pixel();
+    let px = |v: i32| (v as f64 / ipp).round() as i32;
+    // xcap's window places are in input units on a Mac (points) and pixels elsewhere.
+    let avoid = crate::desktop::front_rect().map(|r| if cfg!(target_os = "macos") { r.map(px) } else { r });
+    let pointer = enigo::Enigo::new(&enigo::Settings::default()).ok().and_then(|e| e.location().ok()).map(|(x, y)| (px(x), px(y)));
+    (avoid.is_some() || pointer.is_some()).then_some(crate::ui_state::BarCommand::Away { avoid, pointer })
 }

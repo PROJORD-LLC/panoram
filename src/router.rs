@@ -43,12 +43,12 @@ For the NEW utterance, decide:
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, or asking in general what it can do ("what can you do?"). People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message, putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies and voice, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is Heart, Fenrir, Isabella or Fable, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner or side, such as "bottom right". Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; being called something else is "name".
 - "ignore": anything not directed at the assistant, or too fragmentary to act on.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
 
-The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job") and don't turn them into steps in an app, such as Ctrl+Z or Save As.
+The assistant can also fill a spreadsheet from a data file, undo its last fill, save a fill as a named job and run a saved job. "Undo that", "save that as the weekly orders job" and "run the weekly job" are requests to the assistant itself: keep the user's words ("Undo the last thing you did", "Save that as the weekly orders job"); a question about why Pano did something isn't an undo and don't turn them into steps in an app, such as Ctrl+Z or Save As.
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored because they were incomplete on their own (oldest first). If the new utterance continues or completes them ("open Spotify and" then "play my liked songs"), join them and judge the whole thing as one request. If the new utterance is unrelated, ignore those pieces.
 
@@ -77,7 +77,7 @@ pub const CONTROLS: &[&str] = &[
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
-    "close the checkout", "only answer my voice", "forget my voice", "is voice print on",
+    "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on",
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them.
@@ -479,7 +479,7 @@ pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::
         "move out of the way", "out of the way", "you're blocking", "you're blocking this",
         "you're covering", "you're covering this", "move",
     ];
-    if IN_THE_WAY.contains(&phrase.as_str()) {
+    if IN_THE_WAY.contains(&phrase.as_str()) || moves_away(&words) {
         return Some(BarCommand::OutOfTheWay);
     }
     // Moves start with a moving word; everything after it must be about places.
@@ -521,6 +521,39 @@ pub fn bar_command(text: &str, spoke_recently: bool) -> Option<crate::ui_state::
     let col = if left { Col::Left } else if right { Col::Right } else { Col::Middle };
     // "Move left" stays on the row it's on; top unless it says bottom.
     Some(BarCommand::Spot { top: !down, col })
+}
+
+/// "Move here out of the way of the VS Code thing", "scoot over here", "move somewhere else",
+/// and the router's "pano move to the PLACE" with no place filled in: a move with no clear spot,
+/// so out of the way. Whatever follows "out of the way of" is what's being covered, not where to
+/// go. Every other word must be about moving, so "move the window out of the way" isn't one.
+fn moves_away(words: &[&str]) -> bool {
+    let cut = words.windows(4).position(|w| w == ["out", "of", "the", "way"]).map(|i| i + 4).unwrap_or(words.len());
+    let words = &words[..cut];
+    const MOVING: &[&str] = &["move", "scoot", "slide", "shift", "get", "go", "step"];
+    const AWAY: &[&str] = &[
+        "here", "over", "there", "out", "of", "the", "way", "to", "place", "somewhere", "else", "away", "a", "bit", "little",
+        "from", "my", "this", "elsewhere", "aside", "side", "spot", "different", "another", "other",
+    ];
+    const MARKS: &[&str] = &["here", "way", "place", "away", "else", "elsewhere", "aside", "somewhere"];
+    words.first().is_some_and(|w| MOVING.contains(w))
+        && words.len() >= 2
+        && words[1..].iter().all(|w| AWAY.contains(w))
+        && words.iter().any(|w| MARKS.contains(w))
+}
+
+/// "Why did you close my Chrome?", "what did you just do?", "where did my window go?": a question
+/// about what Pano just did, answered from the record of its last task (truth.rs), never handed
+/// to the AI as a new task.
+pub fn asks_what_pano_did(text: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\bwhy(?: did|'d| would| have) you (?:just )?(?:close|closed|quit|minimi[sz]e|move|click|press|delete|shut|kill|hide)\b|\bwhat (?:did|have) you (?:just )?(?:do|done|change|changed|click|clicked|close|closed)\b|\bwhat just happened\b|\bdid you (?:just )?(?:close|quit|minimi[sz]e|shut|kill|hide)\b|\bwhere did (?:my |the )?[\w ]{1,30} go\b|\bwhy (?:is|are) (?:my |the )?[\w ]{1,30} (?:closed|gone)\b|\byou closed (?:my|the)\b",
+        )
+        .expect("what pano did")
+    });
+    re.is_match(&text.replace('\u{2019}', "'"))
 }
 
 pub fn voice_toggle(text: &str) -> Option<bool> {
@@ -800,6 +833,36 @@ mod bar_command_tests {
             ("Move the message to the top left", spot(true, Col::Left)),
         ] {
             assert_eq!(bar_command(t, false), want, "{t}");
+        }
+    }
+
+    /// The owner's log: "Can you move here out of the way of the VS code thing?" went to the AI,
+    /// which clicked the title bars and closed two programs. A move with no clear spot is the bar's.
+    #[test]
+    fn moves_with_no_clear_spot_go_out_of_the_way() {
+        for t in [
+            "Can you move here out of the way of the VS code thing?",
+            "pano move to the place",
+            "Pano, move over here",
+            "Pano, move somewhere else",
+            "Pano, get out of the way of my email",
+            "Pano, scoot over a bit out of the way",
+        ] {
+            assert_eq!(bar_command(t, true), Some(BarCommand::OutOfTheWay), "{t}");
+        }
+        assert_eq!(bar_command("pano move to the place", false), Some(BarCommand::OutOfTheWay));
+        for t in ["Move the window out of the way", "Move this file somewhere else", "Move it over here", "Move the chair out of the way of the door"] {
+            assert_eq!(bar_command(t, true), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn questions_about_what_pano_did() {
+        for t in ["Why did you close my Chrome?", "What did you just do?", "Did you close VS Code?", "Where did my Chrome go?", "Why is my browser gone?", "You closed my window!", "Why’d you minimize that?", "What just happened?"] {
+            assert!(super::asks_what_pano_did(t), "{t}");
+        }
+        for t in ["Close Chrome", "What did the email say?", "Open Chrome", "Why did the build fail?", "Undo that"] {
+            assert!(!super::asks_what_pano_did(t), "{t}");
         }
     }
 
