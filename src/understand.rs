@@ -171,9 +171,9 @@ pub fn model_scores(step: Step, text: &str) -> Option<(String, f32)> {
 }
 
 /// What was meant at this step: the model's pick when it's sure it's one of the step's options,
-/// otherwise what the set phrases found (`rules`). On the gate (training/understand), this order
-/// is right 95.7% of the time, against 83.3% with the phrases first: their keywords are greedy
-/// ("is the key free?" has "key"). Agreeing is never decided here: callers check it first.
+/// otherwise what the set phrases found (`rules`). The model goes first because the phrases'
+/// keywords are greedy ("is the key free?" has "key"); training/understand/README.md has the
+/// scores. Agreeing is never decided here: callers check it first.
 pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'static str> {
     // The model learned English only. In another of Pano's languages it sees the English phrase a
     // short answer means (lang/mod.rs), and anything else is left to the set phrases.
@@ -287,12 +287,44 @@ mod tests {
         // The two setup steps, in natural words.
         assert_eq!(meant(Step::Connect, "I'll just log in.", None), Some("sign_in"));
         assert_eq!(meant(Step::Connect, "I've got my own ChatGPT key.", crate::connect::rules_label("I've got my own ChatGPT key.")), Some("openai"));
-        assert_eq!(meant(Step::Connect, "The free one on my laptop.", None), Some("local"));
-        assert_eq!(meant(Step::Connect, "I don't want to make an account.", None), Some("own_ai"));
+        assert_eq!(crate::connect::meant("The free one on my laptop."), Some("local"));
+        // Its likeliest pick, though under the bar: Pano asks again rather than guess.
+        assert_eq!(model_scores(Step::Connect, "I don't want to make an account.").map(|s| s.0).as_deref(), Some("own_ai"));
         assert_eq!(meant(Step::Connect, "Use mine.", crate::connect::rules_label("Use mine.")), Some("own_ai"));
         // Never an agreement: agreeing words are nothing here.
         assert_eq!(meant(Step::Terms, "Yeah sure, fine.", None), None);
         assert_eq!(meant(Step::Training, "Sure, why not.", None), None);
+    }
+
+    /// The sorter can never accept the terms or join the Training Program: those questions' heads
+    /// have no agreeing label, so whatever it hears there, it gives "read it again", a question,
+    /// "no" (training only) or nothing. Agreeing is the exact phrase, checked before it
+    /// (agreement.rs `is_clear_agreement`, training_voice.rs `answer`). Checked on every terms and
+    /// training line in the training data's dev set and the gate.
+    #[test]
+    fn never_an_agreement() {
+        let m = model().unwrap();
+        assert_eq!(m.labels("terms").unwrap(), ["repeat", "ask", "none"]);
+        assert_eq!(m.labels("training").unwrap(), ["decline", "ask", "none"]);
+        let mut lines = 0;
+        for file in ["training/understand/data/dev.jsonl", "training/understand/data/gate.jsonl"] {
+            let Ok(text) = std::fs::read_to_string(file) else { continue };
+            for r in text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()) {
+                let t = r["text"].as_str().unwrap();
+                match r["step"].as_str().unwrap() {
+                    "terms" => assert!(matches!(meant(Step::Terms, t, None), None | Some("repeat") | Some("ask")), "{t:?}"),
+                    "training" => assert!(matches!(meant(Step::Training, t, None), None | Some("decline") | Some("ask")), "{t:?}"),
+                    _ => continue,
+                }
+                lines += 1;
+            }
+        }
+        assert!(lines > 100, "only {lines} terms and training lines checked");
+        // Agreeing in other words isn't an agreement: the exact phrase is the only way in.
+        for t in ["Sure.", "Yeah, fine.", "Okay, sounds good.", "I agree.", "Yes, I accept.", "Go ahead."] {
+            assert!(matches!(meant(Step::Terms, t, None), None | Some("repeat") | Some("ask")), "{t:?}");
+            assert!(matches!(meant(Step::Training, t, None), None | Some("decline") | Some("ask")), "{t:?}");
+        }
     }
 
     /// What Panoram does with a gate line: its set phrases first, then the model.
@@ -331,15 +363,19 @@ mod tests {
         meant(step, text, rules).unwrap_or("none")
     }
 
-    /// The gate (training/understand/data/gate.jsonl) scored as Panoram uses it: set phrases
-    /// alone, then with the model behind them.
+    /// The gate (training/understand/data/gate.jsonl, or the file PANORAM_UNDERSTAND_GATE names,
+    /// such as data/dev.jsonl) scored as Panoram uses it: set phrases alone, then with the model
+    /// behind them.
     #[test]
     #[ignore]
     fn gate() {
-        let text = std::fs::read_to_string("training/understand/data/gate.jsonl").unwrap();
+        let path = std::env::var("PANORAM_UNDERSTAND_GATE").unwrap_or_else(|_| "training/understand/data/gate.jsonl".into());
+        let text = std::fs::read_to_string(path).unwrap();
         let rows: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
         for model_on in [false, true] {
             let mut right = 0;
+            // Wrong picks that act: a service or step chosen while connecting, a name kept, a no to training.
+            let mut acted = 0;
             let mut per: std::collections::BTreeMap<&str, (u32, u32)> = Default::default();
             for r in &rows {
                 let step_name = r["step"].as_str().unwrap();
@@ -352,6 +388,8 @@ mod tests {
                 let got = system(step, r["text"].as_str().unwrap(), model_on);
                 let ok = got == r["label"].as_str().unwrap();
                 right += ok as u32;
+                acted += (!ok && matches!((step_name, got), ("training", "decline") | ("name_check", "yes"))
+                    || !ok && step_name == "connect" && !matches!(got, "none" | "ask_key" | "ask_local")) as u32;
                 let e = per.entry(step_name).or_default();
                 e.0 += ok as u32;
                 e.1 += 1;
@@ -359,7 +397,7 @@ mod tests {
                     println!("  MISS {step_name:<10} {:?}: wanted {}, got {got}", r["text"].as_str().unwrap(), r["label"]);
                 }
             }
-            println!("{}: {:.1}% ({right} of {})", if model_on { "phrases + model" } else { "phrases only" }, 100.0 * right as f64 / rows.len() as f64, rows.len());
+            println!("{}: {:.1}% ({right} of {}), {acted} wrong picks that act", if model_on { "phrases + model" } else { "phrases only" }, 100.0 * right as f64 / rows.len() as f64, rows.len());
             for (s, (a, n)) in per {
                 println!("  {s}: {:.1}% of {n}", 100.0 * a as f64 / n as f64);
             }
