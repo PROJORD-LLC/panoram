@@ -26,6 +26,12 @@ const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
 
 /// The answer to show and say, or an error to show.
 pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
+    answer_counted(s, q).map(|(a, _, _)| a)
+}
+
+/// [`answer`], plus how many web searches the service ran and how many pages it cited (for the
+/// task set's cost and grading, taskset.rs).
+pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u64, usize)> {
     let model = answer_model(s);
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
@@ -45,7 +51,17 @@ pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
         a.push(' ');
         a.push_str(NO_WEB);
     }
-    Ok(a)
+    Ok((a, searches(s.provider, &v), sources.len()))
+}
+
+/// The web searches one reply ran, each billed by the service.
+fn searches(provider: Provider, v: &Value) -> u64 {
+    match provider {
+        Provider::Anthropic => v["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or(0),
+        Provider::OpenAI => v["output"].as_array().map_or(0, |o| o.iter().filter(|i| i["type"] == "web_search_call").count() as u64),
+        Provider::Gemini => v["candidates"][0]["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len() as u64),
+        Provider::OpenRouter | Provider::Local => 0,
+    }
 }
 
 /// The fast model: Auto's quick-command model, or the service's fast one when the user picked an
