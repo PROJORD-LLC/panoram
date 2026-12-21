@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "local-servers"))]
 const URL: &str = "https://asjkxwosqbjttagtycwv.supabase.co/rest/v1/rpc/panoram_notes";
+#[cfg(feature = "local-servers")]
+const URL: &str = crate::local_servers::NOWHERE;
 /// The project's publishable key (the same one telemetry.rs uses).
 const PUBLISHABLE_KEY: &str = "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz";
 /// Check for changes this often while Panoram is open.

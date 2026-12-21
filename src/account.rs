@@ -17,11 +17,17 @@ use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[cfg(not(feature = "local-servers"))]
 pub const ACCOUNTS_URL: &str = "https://accounts.projord.com";
+#[cfg(feature = "local-servers")]
+pub const ACCOUNTS_URL: &str = crate::local_servers::ACCOUNTS_URL;
 /// What the service calls Panoram: its emails then say "Panoram" and sessions record it.
 const PRODUCT: &str = "panoram";
 /// The credential store entry.
+#[cfg(not(feature = "local-servers"))]
 const SERVICE: &str = "Panoram";
+#[cfg(feature = "local-servers")]
+const SERVICE: &str = crate::local_servers::APP_NAME;
 const ENTRY: &str = "projord-account";
 /// An access token this close to expiring is refreshed first.
 const REFRESH_BEFORE_S: i64 = 60;

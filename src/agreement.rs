@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Projord's agreement service.
+#[cfg(not(feature = "local-servers"))]
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
+#[cfg(feature = "local-servers")]
+pub const SERVICE: &str = crate::local_servers::AGREEMENT_URL;
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
 pub const NOTICE_VERSION: u32 = 4;
@@ -33,7 +36,10 @@ pub const TERMS_DATE: &str = "December 19, 2026";
 
 /// Projord's public key for receipts (Ed25519). The private half is a secret of the agreement
 /// service only.
+#[cfg(not(feature = "local-servers"))]
 const RECEIPT_KEY: &str = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
+#[cfg(feature = "local-servers")]
+const RECEIPT_KEY: &str = crate::local_servers::RECEIPT_KEY;
 
 /// The only clickable words in the bar.
 pub const LINKS: Links = &[("Terms of Use", config::TERMS_URL), ("Privacy Policy", config::PRIVACY_URL)];

@@ -169,7 +169,10 @@ pub struct Tokens {
     pub scope: Option<String>,
 }
 
+#[cfg(not(feature = "local-servers"))]
 const SERVICE: &str = "Panoram";
+#[cfg(feature = "local-servers")]
+const SERVICE: &str = crate::local_servers::APP_NAME;
 /// Each piece kept under the Windows credential store's size limit (2,560 bytes).
 const PIECE: usize = 1000;
 
