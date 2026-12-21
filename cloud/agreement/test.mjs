@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText } from "./src/index.js";
+import worker, { fromB64, toB64, sealedText, sealHolds, recording, clockProblem, readCapped, audioAad, SKEW_MS } from "./src/index.js";
+import { open } from "../shared/lock.js";
 
 for (const yes of ["I agree.", "Yes, I agree.", "I accept.", "Pano, I agree.", "Um, I agree.", "I AGREE!", "I agree to the terms."])
   assert.ok(isClearAgreement(yes), yes);
@@ -13,7 +15,9 @@ const wav = new Uint8Array(44 + 32000);
 const v = new DataView(wav.buffer);
 wav.set([..."RIFF"].map((c) => c.charCodeAt(0)), 0);
 wav.set([..."WAVEfmt "].map((c) => c.charCodeAt(0)), 8);
-v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint16(34, 16, true);
+// Every header field as agreement.rs wav_16k writes it (the service checks them all).
+v.setUint32(4, 36 + 32000, true); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
 wav.set([..."data"].map((c) => c.charCodeAt(0)), 36);
 v.setUint32(40, 32000, true);
 assert.equal(wavSeconds(wav), 1);
@@ -113,4 +117,135 @@ console.log("ok");
   const left = [...store.keys()].filter((k) => !k.startsWith("purge/")).sort();
   assert.deepEqual(left, ["agreements/used/1.json", "agreements/used/2.json", "versions/terms-3.html"]);
   console.log("purge ok");
+}
+
+// --- Offline agreement: locked recordings, seals, and hostile input --------------------------------
+{
+  const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+  const testKey = fixture("test-key.json");
+  const KEYS = JSON.stringify({ "test-1": testKey.private_jwk });
+
+  // A recording locked by Panoram (src/lock.rs) opens here, and only unchanged, with its key and context.
+  const L = fixture("locked-audio.json");
+  const aad = audioAad(L.kid, L.audio_sha256);
+  const plain = await open(L.audio_locked, L.kid, aad, KEYS, 2e6);
+  assert.ok(plain, "the locked recording should open");
+  assert.equal(toB64(plain), L.wav_b64);
+  assert.equal(createHash("sha256").update(plain).digest("hex"), L.audio_sha256);
+  const flip = (b64, at) => {
+    const b = fromB64(b64);
+    b[at] ^= 1;
+    return toB64(b);
+  };
+  assert.equal(await open(flip(L.audio_locked, 50), L.kid, aad, KEYS, 2e6), null, "changed ciphertext");
+  assert.equal(await open(flip(L.audio_locked, 3), L.kid, aad, KEYS, 2e6), null, "changed one-time key");
+  assert.equal(await open(L.audio_locked, "dev-1", aad, KEYS, 2e6), null, "unknown key id");
+  assert.equal(await open(L.audio_locked, "test-1", audioAad("dev-1", L.audio_sha256), KEYS, 2e6), null, "another key id's context");
+  assert.equal(await open(L.audio_locked, L.kid, audioAad(L.kid, "0".repeat(64)), KEYS, 2e6), null, "another fingerprint");
+  assert.equal(await open(L.audio_locked, "__proto__", aad, KEYS, 2e6), null);
+  assert.equal(await open(L.audio_locked, L.kid, aad, KEYS, 1000), null, "over the size cap");
+  assert.equal(await open("not base64!", L.kid, aad, KEYS, 2e6), null);
+  assert.equal(await open(L.audio_locked, L.kid, aad, "not json", 2e6), null);
+  const other = crypto.subtle && (await import("node:crypto")).generateKeyPairSync("x25519").privateKey.export({ format: "jwk" });
+  assert.equal(await open(L.audio_locked, L.kid, aad, JSON.stringify({ "test-1": other }), 2e6), null, "another private key");
+
+  // The seal: the same text as Panoram's, checked with the record's key.
+  const R = fixture("sealed-record.json");
+  assert.equal(await sealedText(R.record), R.sealed_text);
+  assert.ok(await sealHolds(R.record));
+  for (const [field, value] of [["transcript", "I accept."], ["said_at_ms", R.record.said_at_ms - 1], ["audio_locked", flip(R.record.audio_locked, 60)], ["audio_key_id", "p1"]])
+    assert.ok(!(await sealHolds({ ...R.record, [field]: value })), `a changed ${field} breaks the seal`);
+  assert.ok(!(await sealHolds({ ...R.record, seal: "AAAA" })));
+  const envLocked = { AUDIO_KEYS: KEYS };
+  const wav = await recording(R.record, envLocked);
+  assert.ok(wav && wavSeconds(wav) === 1);
+
+  // Strict parsing.
+  assert.equal(fromB64("AAA A"), null);
+  assert.equal(fromB64("AAA"), null);
+  assert.equal(fromB64(5), null);
+  const good = fromB64(L.wav_b64);
+  assert.equal(wavSeconds(good), 1);
+  const longer = new Uint8Array(good.length + 2);
+  longer.set(good);
+  assert.equal(wavSeconds(longer), null, "bytes after the samples");
+  const lying = good.slice();
+  new DataView(lying.buffer).setUint32(40, 1 << 30, true);
+  assert.equal(wavSeconds(lying), null, "a data length that isn't the file's");
+  const stereo = good.slice();
+  new DataView(stereo.buffer).setUint16(22, 2, true);
+  assert.equal(wavSeconds(stereo), null);
+  assert.equal(wavSeconds("RIFF"), null);
+
+  // The clock.
+  const env0 = { TERMS_VERSION: "3", TERMS_PUBLISHED: "2026-12-19" };
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  assert.equal(clockProblem({ terms_version: 3, said_at_ms: now }, env0, now), null);
+  assert.equal(clockProblem({ terms_version: 3, said_at_ms: now + SKEW_MS + 1 }, env0, now), "said in the future");
+  assert.equal(clockProblem({ terms_version: 3, said_at_ms: Date.parse("2026-12-01") }, env0, now), "said before these terms were published");
+  assert.equal(clockProblem({ terms_version: 2, said_at_ms: Date.parse("2026-12-01") }, env0, now), null);
+  assert.equal(clockProblem({ terms_version: 3, said_at_ms: Date.parse("2026-12-01") }, { ...env0, TERMS_PUBLISHED: "" }, now), null);
+
+  // A body is read no further than the cap, with or without a length.
+  const stream = (n) => new Request("https://x/v1/agreement", { method: "POST", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(n)); c.close(); } }), duplex: "half" });
+  assert.equal(await readCapped(stream(10), 5), null);
+  assert.equal((await readCapped(stream(5), 5)).length, 5);
+
+  // The whole service, with storage, hearing and pages stood in for.
+  const store = new Map();
+  const BUCKET = {
+    async head(k) { return store.has(k) ? {} : null; },
+    async get(k) { const v = store.get(k); return v == null ? null : { json: async () => JSON.parse(v), text: async () => String(v) }; },
+    async put(k, v) { store.set(k, typeof v === "string" ? v : v); },
+  };
+  const { privateKey: receiptKey } = (await import("node:crypto")).generateKeyPairSync("ed25519");
+  const env = {
+    ...env0,
+    NOTICES: vars.match(/"NOTICES": "([^"]*)"/)[1],
+    TRAINING_NOTICES: vars.match(/"TRAINING_NOTICES": "([^"]*)"/)[1],
+    TRAINING_TERMS_VERSION: "4",
+    AUDIO_KEYS: KEYS,
+    RECEIPT_KEY: JSON.stringify(receiptKey.export({ format: "jwk" })),
+    BUCKET,
+    AI: { run: async () => ({ text: "I agree." }) },
+  };
+  globalThis.fetch = async () => new Response("<html>terms</html>");
+  const post = (body) => worker.fetch(new Request("https://x/v1/agreement", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }), env);
+  const res = await post(R.record);
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.receipt.record_id, R.record.record_id);
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  const base = `agreements/${R.record.install_id}/${R.record.record_id}`;
+  assert.ok(store.has(`${base}.wav`) && store.has(`agreements/${R.record.install_id}/seal-key.json`));
+  const kept = JSON.parse(store.get(`${base}.json`));
+  assert.ok(kept.audio_was_locked && !("audio_locked" in kept) && !("audio_wav" in kept));
+  // Unknown fields aren't kept.
+  const extra = await post({ ...R.record, record_id: "00000000-0000-4000-8000-0000000000aa", evil: "x".repeat(100) });
+  assert.equal(extra.status, 422, "a changed record_id breaks the seal");
+  // Another key for the same copy: refused, sealed or not.
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const k2 = generateKeyPairSync("ed25519");
+  const resealed = { ...R.record, record_id: "00000000-0000-4000-8000-0000000000bb" };
+  resealed.seal_key = Buffer.from(k2.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64");
+  resealed.seal = sign(null, Buffer.from(await sealedText(resealed)), k2.privateKey).toString("base64");
+  assert.ok(await sealHolds(resealed));
+  let r = await post(resealed);
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).error, "seal key changed");
+  const { seal, seal_key, ...unsealed } = resealed;
+  assert.equal((await post(unsealed)).status, 409);
+  // Hostile input.
+  assert.equal((await post({ ...R.record, install_id: "../../versions/x" })).status, 422);
+  assert.equal((await post({ ...R.record, audio_key_id: "dev-1" })).status, 422);
+  assert.equal((await post({ ...R.record, audio_key_id: "../x" })).status, 422);
+  assert.equal((await post({ ...R.record, audio_wav: "AAAA" })).status, 422, "both a plain and a locked recording");
+  assert.equal((await post({ ...R.record, said_at_ms: Date.now() + 2 * SKEW_MS })).status, 422);
+  assert.equal((await post("x".repeat(4 * 1024 * 1024))).status, 413);
+  assert.equal((await post("{")).status, 400);
+  assert.equal((await post("null")).status, 422);
+  assert.equal((await post([])).status, 422);
+  // A path with ../ is resolved before routing: it reaches the admin check, which refuses it.
+  assert.equal((await worker.fetch(new Request("https://x/v1/agreement/../admin/object?key=a"), env)).status, 401);
+  console.log("offline agreement ok");
 }

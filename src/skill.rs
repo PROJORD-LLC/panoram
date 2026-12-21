@@ -131,7 +131,9 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
         .into();
-    let mut req = agent.get(format!("{}/v1/skills/{slug}", crate::tester::SERVICE));
+    let url = format!("{}/v1/skills/{slug}", crate::tester::SERVICE);
+    crate::gate::check(&url)?;
+    let mut req = agent.get(url);
     if let Some(t) = &tag {
         req = req.header("if-none-match", t.trim());
     }

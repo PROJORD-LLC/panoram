@@ -176,9 +176,9 @@ impl Drop for Engine {
     }
 }
 
-/// Shows and reads the terms notice, waits for a clear "I agree", sends the record to Projord
-/// and keeps trying until Projord confirms. A clear "I don't agree" closes Panoram, with nothing
-/// more said. Asking to hear it again repeats the terms (without the hello).
+/// Shows and reads the terms notice and waits for a clear "I agree": the record is kept here
+/// (agreement::agree_here) and sent to Projord; if it can't be confirmed yet, setup carries on and
+/// it's sent in the background. A clear "I don't agree" closes Panoram, with nothing more said. Asking to hear it again repeats the terms (without the hello).
 fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
     // Not over the start's intro sound.
@@ -245,62 +245,16 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         running.store(false, Ordering::Relaxed);
         return;
     }
-    // An agreement already given, not yet confirmed (offline last time): send it again.
-    let mut pending = agreement::load_pending();
-    if pending.is_none() {
-        show_notice(agreement::steps());
-    }
-    let mut attempt = 0u32;
-    let mut next_try = Instant::now();
-    while running.load(Ordering::Relaxed) {
-        if let Some(rec) = pending.clone() {
-            if Instant::now() >= next_try {
-                let _busy = ui.busy();
-                ui.status("Confirming with Projord");
-                let outcome = agreement::submit(&rec);
-                ui.log(format!("Agreement sent to Projord: {outcome:?}"));
-                match outcome {
-                    Outcome::Confirmed(r) => {
-                        agreement::clear_pending();
-                        agreement::deliver(r);
-                        let line = agreement::confirmed_line();
-                        ui.success(line.clone());
-                        say(&line);
-                        // Leave the green line up for its reading time, then ask what to call them.
-                        // Then hand over: Pano starts and asks what to do (main.rs), in the same
-                        // bar. With no AI service yet, say what's next instead.
-                        std::thread::sleep(Duration::from_millis(3500));
-                        ears::take_doubtful(false);
-                        while rx.try_recv().is_ok() {}
-                        if !crate::profile::name_asked() {
-                            name_by_voice(ui, &rx, &say, running);
-                        }
-                        if !connected && running.load(Ordering::Relaxed) {
-                            while rx.try_recv().is_ok() {}
-                            connect_by_voice(ui, &rx, &say, running, None);
-                        }
-                        running.store(false, Ordering::Relaxed);
-                        return;
-                    }
-                    Outcome::Offline | Outcome::ProjordDown => {
-                        if attempt == 0 {
-                            ui.notice(agreement::waiting_line(&outcome), Tone::Warning, &[]);
-                            say(agreement::waiting_line(&outcome));
-                        }
-                        next_try = Instant::now() + agreement::retry_delay(attempt);
-                        attempt += 1;
-                    }
-                    Outcome::Rejected | Outcome::Outdated => {
-                        agreement::clear_pending();
-                        pending = None;
-                        attempt = 0;
-                        let links = if outcome == Outcome::Rejected { agreement::LINKS } else { &[] };
-                        ui.notice(agreement::waiting_line(&outcome), Tone::Warning, links);
-                        say(agreement::waiting_line(&outcome));
-                    }
-                }
-            }
+    // Asked again because Projord didn't confirm an agreement given here earlier: say why.
+    match agreement::take_ask_again() {
+        Some(why) => {
+            let links = if why == Outcome::Outdated { &[][..] } else { agreement::LINKS };
+            ui.notice(agreement::waiting_line(&why), Tone::Warning, links);
+            say(agreement::waiting_line(&why));
         }
+        None => show_notice(agreement::steps()),
+    }
+    while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -309,16 +263,6 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         // Said over Pano's own voice: it may be Pano saying "I agree" in the notice. Never counts.
         if heard.over_pano {
             ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
-            ui.clear_caption();
-            continue;
-        }
-        if pending.is_some() {
-            // Already agreed; waiting for Projord. Only turning off is still heard.
-            if !heard.doubtful && router::is_turn_off(&heard.text) {
-                running.store(false, Ordering::Relaxed);
-                ui.status("Off");
-                break;
-            }
             ui.clear_caption();
             continue;
         }
@@ -347,14 +291,53 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         }
         ui.user(heard.text.clone());
         if agreement::is_clear_agreement(&heard.text) {
-            let rec = agreement::Record::new(install_id, &heard.text, &heard.audio);
-            if let Err(e) = agreement::save_pending(&rec) {
-                ui.error(format!("Couldn't keep the agreement on this computer: {e:#}"));
-            }
             ui.log(format!("Heard a clear agreement: \"{}\"", heard.text));
-            pending = Some(rec);
-            attempt = 0;
-            next_try = Instant::now();
+            // Kept here (sealed, the recording locked), so Panoram can be used from now on, even
+            // offline. Sent at once; if it can't be confirmed yet, it's sent in the background.
+            agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
+            let outcome = {
+                let _busy = ui.busy();
+                ui.status("Confirming with Projord");
+                agreement::send_answer_now()
+            };
+            ui.log(format!("Agreement sent to Projord: {outcome:?}"));
+            let line = match &outcome {
+                Some(Outcome::Confirmed(_)) | None => {
+                    let line = agreement::confirmed_line();
+                    ui.success(line.clone());
+                    line
+                }
+                Some(o @ (Outcome::Offline | Outcome::ProjordDown)) => {
+                    agreement::send_in_background();
+                    let line = agreement::later_line(o).to_string();
+                    ui.message(line.clone());
+                    line
+                }
+                // The window gives this copy a new ID and asks again (main.rs).
+                Some(Outcome::KeyChanged) => continue,
+                Some(o) => {
+                    let links = if *o == Outcome::Outdated { &[][..] } else { agreement::LINKS };
+                    ui.notice(agreement::waiting_line(o), Tone::Warning, links);
+                    say(agreement::waiting_line(o));
+                    continue;
+                }
+            };
+            say(&line);
+            // Leave the line up for its reading time, then ask what to call them. Then hand over:
+            // Pano starts and asks what to do (main.rs), in the same bar. With no AI service yet,
+            // say what's next instead.
+            std::thread::sleep(Duration::from_millis(3500));
+            ears::take_doubtful(false);
+            while rx.try_recv().is_ok() {}
+            if !crate::profile::name_asked() {
+                name_by_voice(ui, &rx, &say, running);
+            }
+            if !connected && running.load(Ordering::Relaxed) {
+                while rx.try_recv().is_ok() {}
+                connect_by_voice(ui, &rx, &say, running, None);
+            }
+            running.store(false, Ordering::Relaxed);
+            return;
         } else {
             // The set phrase, or the small model on this computer: "read it again" or a question.
             // It never decides an agreement: that's the exact phrase above.
@@ -675,7 +658,7 @@ fn offer_training(
                 continue;
             }
             Outcome::Offline | Outcome::ProjordDown => "I still can't reach Projord, so training hasn't started. Ask me again later.".to_string(),
-            Outcome::Rejected => "Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.".to_string(),
+            Outcome::Rejected | Outcome::KeyChanged => "Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.".to_string(),
             Outcome::Outdated => "The Training Terms changed since this version of Panoram. Once it updates, ask me again.".to_string(),
         };
         ui.warning(line.clone());
