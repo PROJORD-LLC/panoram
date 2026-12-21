@@ -1374,13 +1374,15 @@ fn sign_in_by_voice(
             return SignedIn::No;
         }
     };
-    if connect::open_page(&d.verify_url) {
+    if connect::open_sign_in_page(&d.verify_url) {
         tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
     } else {
         tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
     }
     let until = Instant::now() + d.expires_in;
     let mut chatter = ChatterCount::new(false);
+    // They said it's done: if Projord doesn't have it yet, say so (once).
+    let mut claimed = false;
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
     let mut failures = 0u32;
@@ -1395,7 +1397,12 @@ fn sign_in_by_voice(
                     ui.log("Signed in to Projord by voice.");
                     return SignedIn::Yes;
                 }
-                Ok(DevicePoll::Pending) => failures = 0,
+                Ok(DevicePoll::Pending) => {
+                    failures = 0;
+                    if std::mem::take(&mut claimed) {
+                        tell(connect::sign_in_not_yet(&d.user_code), Tone::Normal);
+                    }
+                }
                 Ok(DevicePoll::SlowDown) => gap += Duration::from_secs(5),
                 Ok(DevicePoll::Expired) => {
                     warn(connect::SIGN_IN_EXPIRED);
@@ -1447,11 +1454,18 @@ fn sign_in_by_voice(
             return SignedIn::Cancelled;
         }
         if connect::wants_page_again(&heard.text) {
-            if connect::open_page(&d.verify_url) {
+            if connect::open_sign_in_page(&d.verify_url) {
                 tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
             } else {
                 tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
             }
+            continue;
+        }
+        // "Approved" / "I'm in": ask Projord now, and say so if it isn't done yet.
+        if connect::says_signed_in(&heard.text) {
+            chatter.heard(true);
+            claimed = true;
+            next = Instant::now();
             continue;
         }
         // Anything else: reminded once, then left alone (they may be signing in while talking).

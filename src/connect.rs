@@ -205,6 +205,23 @@ pub fn says_copied(heard: &str) -> bool {
 }
 
 /// "Done" after installing a model program.
+/// "Approved", "I'm signed in", "done": they think the sign-in is finished, so check now.
+pub fn says_signed_in(heard: &str) -> bool {
+    let w = words(heard);
+    [
+        "approved", "approve", "approve it", "signed in", "logged in", "i m in", "im in", "i m signed", "done", "finished", "did it", "all set",
+        "pressed it", "clicked it", "it worked", "ok", "okay",
+    ]
+    .iter()
+    .any(|p| w.contains(&format!(" {p} ")))
+}
+
+/// They said they'd finished signing in, but Projord hasn't heard yet.
+pub fn sign_in_not_yet(code: &str) -> (String, String) {
+    let line = "Not yet. Sign in, and if it shows this code, press Approve.";
+    with_code(line.to_string(), line.to_string(), code)
+}
+
 pub fn says_done(heard: &str) -> bool {
     let w = words(heard);
     ["done", "ready", "installed", "it's running", "try again", "check again", "okay", "ok"].iter().any(|p| w.contains(&format!(" {p} ")))
@@ -256,6 +273,19 @@ pub fn looks_like_key(p: Provider, key: &str) -> bool {
 /// link clicked anywhere else opens: `explorer <url>` doesn't reliably open a browser on Windows 11.
 /// False when no browser took it (none installed, or none set as the default).
 pub fn open_page(url: &str) -> bool {
+    open_page_titled(url, None)
+}
+
+/// Projord's sign-in page. Opened again while a tab of it is already showing, no browser window
+/// changes title, so the window showing Projord's page is the one brought forward.
+pub fn open_sign_in_page(url: &str) -> bool {
+    open_page_titled(url, Some("Projord"))
+}
+
+/// `title`: part of the page's title, to find its window by.
+fn open_page_titled(url: &str, title: Option<&'static str>) -> bool {
+    #[cfg(not(windows))]
+    let _ = title;
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -271,7 +301,7 @@ pub fn open_page(url: &str) -> bool {
         if done as isize <= 32 {
             return false;
         }
-        bring_browser_forward(before);
+        bring_browser_forward(before, title);
         true
     }
     #[cfg(not(windows))]
@@ -321,15 +351,24 @@ fn browser_windows() -> Vec<(u32, String)> {
 /// forward the browser window that changed (a new window, or a new tab's title), or else the
 /// front one, once the page has had a moment to load.
 #[cfg(windows)]
-fn bring_browser_forward(before: Vec<(u32, String)>) {
+fn bring_browser_forward(before: Vec<(u32, String)>, title: Option<&'static str>) {
     std::thread::spawn(move || {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let until = start + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let now = browser_windows();
             if let Some((id, _)) = now.iter().find(|w| !before.contains(w)) {
                 let _ = crate::desktop::raise(*id);
                 return;
+            }
+            // The page was already open, so nothing changed: its window, once the browser has
+            // had a moment to switch to the tab.
+            if let Some(t) = title.filter(|_| start.elapsed() > std::time::Duration::from_millis(600)) {
+                if let Some((id, _)) = now.iter().find(|(_, wt)| wt.contains(t)) {
+                    let _ = crate::desktop::raise(*id);
+                    return;
+                }
             }
         }
         if let Some((id, _)) = browser_windows().first() {
@@ -417,7 +456,7 @@ pub fn connected_line(c: &Connection) -> String {
 
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
-    let line = "I've opened the sign-in page. Once you're in, check it shows this code and approve it.";
+    let line = "I've opened the sign-in page. Sign in, and if it shows this code, press Approve.";
     with_code(line.to_string(), line.to_string(), code)
 }
 
@@ -450,6 +489,18 @@ pub const SIGNED_IN_OWN_AI: &str = "You're signed in to Projord. I'll keep using
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hears_that_signing_in_is_done() {
+        for s in ["Approved.", "I approved it", "I'm signed in", "I'm in.", "Done", "Logged in"] {
+            assert!(says_signed_in(s), "{s}");
+        }
+        for s in ["Where's the page?", "Never mind", "What's the weather"] {
+            assert!(!says_signed_in(s), "{s}");
+        }
+        let (shown, said) = sign_in_not_yet("WDJB-MJHT");
+        assert_eq!(crate::overlay::without_codes(&shown), said);
+    }
 
     #[test]
     fn no_browser_gives_the_address() {
