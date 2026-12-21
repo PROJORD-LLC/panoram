@@ -74,11 +74,25 @@ static INTRO: std::sync::Mutex<Option<(f32, bool)>> = std::sync::Mutex::new(None
 /// that moves it off what matters (uncover.rs).
 static BAR_RECT: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
 
-/// Something that matters which the bar covers (pixels), for the bar to move off.
-static UNCOVER: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+/// The bar's six spots while it shows (see [`Bar::spots`]), in pixels.
+static SPOTS: std::sync::Mutex<Vec<(bool, Col, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// A move asked for by the watch (uncover.rs): off a place, or to a spot.
+#[derive(Clone, Copy)]
+enum Uncover {
+    Off([i32; 4]),
+    To(bool, Col),
+}
+
+static UNCOVER: std::sync::Mutex<Option<Uncover>> = std::sync::Mutex::new(None);
 
 pub fn bar_rect() -> Option<[i32; 4]> {
     BAR_RECT.lock().ok().and_then(|r| *r)
+}
+
+/// The bar's six spots (top or bottom; left, middle or right) and where each is, in pixels.
+pub fn spots() -> Vec<(bool, Col, [i32; 4])> {
+    SPOTS.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
 fn publish(bar: &Bar) {
@@ -90,17 +104,31 @@ fn publish(bar: &Bar) {
     if let Ok(mut s) = BAR_RECT.lock() {
         *s = r;
     }
+    if let Ok(mut s) = SPOTS.lock() {
+        s.clear();
+        if r.is_some() {
+            s.extend(bar.spots().into_iter().map(|(top, col, q)| (top, col, q.map(|v| v as i32))));
+        }
+    }
 }
 
 /// Asks the bar to move off this place (pixels). It stays if the user has it in hand.
 pub fn uncover(r: [i32; 4]) {
     if let Ok(mut s) = UNCOVER.lock() {
-        *s = Some(r);
+        *s = Some(Uncover::Off(r));
     }
     wake();
 }
 
-fn take_uncover() -> Option<[i32; 4]> {
+/// Asks the bar to go to this spot (it stays if the user has it in hand).
+pub fn uncover_to(top: bool, col: Col) {
+    if let Ok(mut s) = UNCOVER.lock() {
+        *s = Some(Uncover::To(top, col));
+    }
+    wake();
+}
+
+fn take_uncover() -> Option<Uncover> {
     UNCOVER.lock().ok()?.take()
 }
 
@@ -955,10 +983,7 @@ impl Bar {
     /// bar in hand: holding or dragging it, the pointer on it (`pointer_over`), or put it there in
     /// the last [`PLACED_HOLD`] seconds. Not during the start's intro. True when it moved.
     pub fn uncover(&mut self, avoid: [f32; 4], pointer_over: bool) -> bool {
-        if self.drag.is_some() || pointer_over || self.hovered || self.closing || !self.shown || self.intro_until.is_some() {
-            return false;
-        }
-        if self.placed_at.is_some_and(|t| self.t - t < PLACED_HOLD) {
+        if self.in_hand(pointer_over) {
             return false;
         }
         let cover = |a: [f32; 4], b: [f32; 4]| {
@@ -1087,20 +1112,18 @@ impl Bar {
         self.spot_changed = true;
     }
 
-    /// Out of the way: to the one of the six spots (top or bottom; left, middle or right) that
-    /// covers least of the window in front, keeps clear of the pointer, and isn't where the bar is
-    /// now. False when there's nothing to go by.
-    fn away(&mut self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>) -> bool {
-        if avoid.is_none() && pointer.is_none() {
-            return false;
-        }
+    /// The bar's size as it will be with a message in it: at least a usual message's size.
+    fn spot_size(&self) -> (f32, f32) {
         let (a, g, dpi) = (self.area, EDGE_GAP * self.dpi, self.dpi);
-        // The bar as it will be with a message in it: at least a usual message's size.
-        let w = self.w.p.max(360.0 * dpi).min((a.r - a.l - 2.0 * g).max(1.0));
-        let h = self.h.p.max(48.0 * dpi);
-        let now = (self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0);
-        let diag = ((a.r - a.l).powi(2) + (a.b - a.t).powi(2)).sqrt().max(1.0);
-        let mut best: Option<(f32, bool, Col)> = None;
+        (self.w.p.max(360.0 * dpi).min((a.r - a.l - 2.0 * g).max(1.0)), self.h.p.max(48.0 * dpi))
+    }
+
+    /// The six spots the bar can go to (top or bottom; left, middle or right), each with the
+    /// place it takes on screen (left, top, right, bottom).
+    pub fn spots(&self) -> Vec<(bool, Col, [f32; 4])> {
+        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (w, h) = self.spot_size();
+        let mut out = Vec::with_capacity(6);
         for top in [true, false] {
             for col in [Col::Left, Col::Middle, Col::Right] {
                 let x0 = match col {
@@ -1109,7 +1132,54 @@ impl Bar {
                     Col::Right => a.r - g - w,
                 };
                 let y0 = if top { a.t + g } else { a.b - g - h };
-                let r = [x0, y0, x0 + w, y0 + h];
+                out.push((top, col, [x0, y0, x0 + w, y0 + h]));
+            }
+        }
+        out
+    }
+
+    /// Whether the user has the bar in hand: holding or dragging it, the pointer on it, or just
+    /// put it somewhere. It isn't moved on its own then, nor while it opens or closes.
+    fn in_hand(&self, pointer_over: bool) -> bool {
+        self.drag.is_some()
+            || pointer_over
+            || self.hovered
+            || self.closing
+            || !self.shown
+            || self.intro_until.is_some()
+            || self.placed_at.is_some_and(|t| self.t - t < PLACED_HOLD)
+    }
+
+    /// To a spot that covers less of what matters (uncover.rs read what's under each), unless the
+    /// user has the bar in hand, or moved it back after it last moved on its own (for 2 minutes).
+    pub fn uncover_to(&mut self, top: bool, col: Col, pointer_over: bool) -> bool {
+        if self.in_hand(pointer_over) {
+            return false;
+        }
+        if let (Some((at, _)), Some(placed)) = (self.uncovered, self.placed_at) {
+            if placed > at && self.t - placed < 120.0 {
+                return false;
+            }
+        }
+        self.uncovered = Some((self.t, [self.x.p, self.y.p, self.x.p + self.w.p, self.y.p + self.h.p]));
+        self.apply(BarCommand::Spot { top, col });
+        self.spot_changed = false;
+        true
+    }
+    /// Out of the way: to the one of the six spots (top or bottom; left, middle or right) that
+    /// covers least of the window in front, keeps clear of the pointer, and isn't where the bar is
+    /// now. False when there's nothing to go by.
+    fn away(&mut self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>) -> bool {
+        if avoid.is_none() && pointer.is_none() {
+            return false;
+        }
+        let (a, dpi) = (self.area, self.dpi);
+        let (w, h) = self.spot_size();
+        let now = (self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0);
+        let diag = ((a.r - a.l).powi(2) + (a.b - a.t).powi(2)).sqrt().max(1.0);
+        let mut best: Option<(f32, bool, Col)> = None;
+        for (top, col, r) in self.spots() {
+            {
                 let mut cost = 0.0;
                 if let Some(v) = avoid {
                     let ow = (r[2].min(v[2]) - r[0].max(v[0])).max(0.0);
@@ -2178,8 +2248,14 @@ mod imp {
                     bar.placed();
                 }
             }
-            if let Some(r) = super::take_uncover() {
-                bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+            match super::take_uncover() {
+                Some(super::Uncover::Off(r)) => {
+                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+                }
+                Some(super::Uncover::To(top, col)) => {
+                    bar.uncover_to(top, col, bar.hit(mx, my));
+                }
+                None => {}
             }
             if let Some((hold, first)) = super::take_intro() {
                 bar.intro(hold, first);
@@ -2539,8 +2615,14 @@ mod other {
                     bar.placed();
                 }
             }
-            if let Some(r) = super::take_uncover() {
-                bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+            match super::take_uncover() {
+                Some(super::Uncover::Off(r)) => {
+                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+                }
+                Some(super::Uncover::To(top, col)) => {
+                    bar.uncover_to(top, col, bar.hit(mx, my));
+                }
+                None => {}
             }
             if let Some((hold, first)) = super::take_intro() {
                 bar.intro(hold, first);
