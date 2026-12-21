@@ -754,6 +754,10 @@ pub(crate) struct Bar {
     /// On screen at all (from the circle growing in until it has shrunk away).
     shown: bool,
     closing: bool,
+    /// Where the bubble's middle was when it last shrank back to the circle, for the spot it was
+    /// at: the circle settles there instead of in the bubble's anchored corner. Cleared when it
+    /// grows again or the spot changes.
+    collapsed: Option<(Anchor, f32, f32)>,
     /// Panoram is quitting ([`LEAVING`]): it closes and stays closed.
     leaving: bool,
     /// The circle growing in (0 to 1) and shrinking away (0 to 1).
@@ -823,6 +827,7 @@ impl Bar {
             target: (0.0, 0.0, circle, circle),
             shown: false,
             closing: false,
+            collapsed: None,
             leaving: false,
             grow_in: 1.0,
             shrink: 0.0,
@@ -1532,6 +1537,19 @@ impl Bar {
                 Grow::Left => an.ax - tw,
             };
             let y = if an.top { an.ay } else { an.ay - th };
+            // Shrinking from a bubble to the circle: the circle goes to where the bubble's middle
+            // was, not to its anchored corner. Growing again goes back to the spot.
+            let to_circle = tw <= circle + 0.5 && th <= circle + 0.5;
+            if !to_circle {
+                self.collapsed = None;
+            } else if self.collapsed.is_none_or(|(at, _, _)| at != an) {
+                let bigger = self.w.p > circle * 1.3 || self.h.p > circle * 1.3;
+                self.collapsed = bigger.then(|| (an, self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0));
+            }
+            let (x, y) = match self.collapsed {
+                Some((_, cx, cy)) if to_circle => (cx - tw / 2.0, cy - th / 2.0),
+                _ => (x, y),
+            };
             (x.clamp(a.l + g, (a.r - g - tw).max(a.l + g)), y.clamp(a.t + g, (a.b - g - th).max(a.t + g)))
         };
         // Panoram's start: held in the middle as the circle, then off to its spot on the same
@@ -1560,7 +1578,7 @@ impl Bar {
                 self.hole = 1.0;
             }
         }
-        // Closing, position and size share the no-bounce spring, so the anchored side stays put.
+        // Closing, position and size share the no-bounce spring, so it shrinks evenly into its middle.
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
         self.y.step(ty, dt, mk, mz);
@@ -1592,6 +1610,7 @@ impl Bar {
             if self.fade <= 0.0 || self.shrink >= 1.0 {
                 self.shown = false;
                 self.closing = false;
+                self.collapsed = None;
                 self.backdrop = None;
                 self.content = None;
                 self.held = None;
@@ -3140,6 +3159,29 @@ mod tests {
         assert!(bar.shown() && bar.closing, "it closes, not vanishes");
         run(&mut bar, 2.0, TALK, true, &m);
         assert!(!bar.shown(), "gone after its animation");
+    }
+
+    /// Shrinking from a bubble back to the circle: the circle ends up in the bubble's middle, not
+    /// in its anchored corner, at every spot.
+    #[test]
+    fn shrinks_into_its_middle() {
+        for (top, col) in [(true, Col::Left), (false, Col::Right), (true, Col::Middle)] {
+            let mut bar = Bar::new(1.0, AREA);
+            bar.apply(BarCommand::Spot { top, col });
+            let m = shown(1, "A longer message that makes the bubble wide and tall enough to notice where it shrinks to.", true, Tone::Normal);
+            run(&mut bar, 1.5, QUIET, false, &m);
+            let mid = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
+            assert!(bar.w.p > CIRCLE * 2.0, "a bubble first");
+            bar.leaving = true;
+            let mut steps = 0;
+            while bar.w.p > CIRCLE + 1.0 && steps < 600 {
+                bar.step(1.0 / 120.0, QUIET, false, &m);
+                steps += 1;
+            }
+            assert!(bar.shown(), "caught while it's the circle");
+            let now = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
+            assert!((now.0 - mid.0).abs() < 4.0 && (now.1 - mid.1).abs() < 4.0, "{top} {col:?}: {now:?} vs {mid:?}");
+        }
     }
 
     /// "Move out of the way": the spot that covers least of the window in front, clear of the
