@@ -587,6 +587,9 @@ struct App {
     taskbar_armed: bool,
     /// Quit was chosen: the window really closes.
     quitting: bool,
+    /// Quitting from the tray: when the bar started closing and the quit chime started. Panoram
+    /// closes once the bar is gone and the chime is over.
+    leaving: Option<std::time::Instant>,
     /// Asleep: listening for Pano's name only (sleep.rs).
     sleeper: Option<sleep::Sleeper>,
     /// What the last "Delete my data" said, if it was used.
@@ -747,6 +750,7 @@ impl App {
             taskbar_button: taskbar_button_wanted(),
             taskbar_armed: false,
             quitting: false,
+            leaving: None,
             sleeper: None,
             forget_msg: Default::default(),
             tester_adult: false,
@@ -1601,13 +1605,32 @@ impl eframe::App for App {
         if self.taskbar_button {
             self.taskbar_button(ctx, frame);
         }
+        if let Some(t) = self.leaving {
+            let chimed = t.elapsed() >= chime::Sound::Quit.length();
+            // At most a second past the chime, in case the bar can't finish closing.
+            let late = t.elapsed() >= chime::Sound::Quit.length() + std::time::Duration::from_secs(1);
+            if !self.quitting && (chimed && !overlay::showing() || late) {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.quitting {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
         for action in tray::take_actions() {
             match action {
-                tray::Action::Quit => {
-                    self.quitting = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                tray::Action::Quit if self.leaving.is_none() => {
+                    if overlay::showing() {
+                        // The bar closes as it always does while the chime plays, then Panoram quits.
+                        overlay::leave();
+                        chime::play(chime::Sound::Quit);
+                        self.leaving = Some(std::time::Instant::now());
+                    } else {
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
+                tray::Action::Quit => {}
                 tray::Action::TurnOff => {
                     self.turn_off();
                     chime::play(chime::Sound::Quit);
@@ -2079,8 +2102,11 @@ impl eframe::App for App {
         tester::shutdown();
         // The free model's server, if Panoram started it (and only that one).
         free_model::stop();
-        // Closing normally ends on the quit chime (skipped if it can't play).
-        chime::play_and_wait(chime::Sound::Quit);
+        // Closing normally ends on the quit chime (skipped if it can't play), unless it already
+        // played while the bar closed.
+        if self.leaving.is_none() {
+            chime::play_and_wait(chime::Sound::Quit);
+        }
     }
 }
 
