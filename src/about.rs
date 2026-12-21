@@ -61,6 +61,8 @@ const VOICE: &[(&str, &str)] = &[
     ("Say \u{201c}show the chat\u{201d} to see what was said, and \u{201c}earlier\u{201d} to go further back.", "show the chat"),
     ("Say \u{201c}record me playing\u{201d} and a game's name to record it, and \u{201c}stop recording\u{201d} to end it.", "stop recording"),
     ("Ask \u{201c}how's training going?\u{201d} about the Training Program, or join or leave it by voice.", "how's training going"),
+    ("On Projord's AI, ask \u{201c}how much usage do I have left?\u{201d} for what's left of today's usage and when it resets.", "how much usage do i have left"),
+    ("Ask \u{201c}what plans are there?\u{201d} or \u{201c}how much is Pro?\u{201d} about Projord's plans, and say \u{201c}show me the plans\u{201d} to open the plans page.", "what plans are there"),
 ];
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,
@@ -69,7 +71,7 @@ fn limits() -> Vec<String> {
     vec![
         format!("Understand languages other than English: the speech model ({}) is English-only.", speech_model()),
         "See more than the main screen: screenshots are of the primary display only.".to_string(),
-        "Carry out commands without an AI service connected (only the voice commands above work without one).".to_string(),
+        "Carry out commands without an AI service connected or a signed-in Projord account (only the voice commands above work without one).".to_string(),
         "Remember the chat after Panoram closes: it's kept in memory only while Panoram runs. Lessons about apps are kept.".to_string(),
         "Hear or act while turned off.".to_string(),
     ]
@@ -150,7 +152,14 @@ pub fn facts() -> String {
     if cfg.connected() {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
-        let mut ai = format!("AI service: {}. ", cfg.provider.label());
+        let mut ai = if s.projord {
+            format!(
+                "AI service: Projord's AI, with the user's Projord account. It picks a model for each request: the model on this computer for simple ones when one is installed, otherwise models Projord runs ({} for now), counted against the account's daily usage (ask \u{201c}how much usage do I have left?\u{201d}). The user's own AI key or a chosen model on this computer would be used instead. ",
+                s.provider.label()
+            )
+        } else {
+            format!("AI service: {}. ", cfg.provider.label())
+        };
         match &s.fast_model {
             Some(fast) => ai.push_str(&format!(
                 "Models: {} for quick commands, {} for longer tasks, {} to understand what was said.",
@@ -454,6 +463,7 @@ mod tests {
                 || crate::history::wants_chat(p)
                 || crate::recorder::voice(p, &[]).is_some()
                 || crate::training_voice::ask(p).is_some()
+                || crate::projord::ask(p).is_some()
         };
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
@@ -465,6 +475,8 @@ mod tests {
         assert!(crate::router::bar_command("you're in the way", true).is_some());
         assert!(crate::history::wants_earlier("earlier"));
         assert!(crate::recorder::voice("record me playing Minecraft", &[]).is_some());
+        assert_eq!(crate::projord::ask("how much is Pro"), Some(crate::projord::Ask::Price("pro".into())));
+        assert_eq!(crate::projord::ask("show me the plans"), Some(crate::projord::Ask::ShowPlans));
     }
 
     #[test]

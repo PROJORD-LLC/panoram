@@ -8,7 +8,8 @@
 //! minutes and is kept in memory only.
 //!
 //! Used for "Sign in" on the first screen, to make a signed-in copy's note results count more
-//! (notes.rs), and later the AI that comes with a paid Projord account.
+//! (notes.rs), and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
+//! account's daily usage, used when there's no AI key or model of the person's own.
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,27 @@ struct Access {
 /// One lock for the whole session, so two refreshes never race: the second would present a
 /// refresh token that has just been replaced.
 static SESSION: Mutex<Option<Access>> = Mutex::new(None);
+
+/// Whether someone is signed in on this computer, read from the credential store once and kept
+/// in step by signing in and out, so it can be asked every frame (config.rs picks Projord's AI
+/// with it). 0: not read yet, 1: no, 2: yes.
+static SIGNED_IN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn set_signed_in(on: bool) {
+    SIGNED_IN.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether someone is signed in on this computer. Cheap after the first call.
+pub fn is_signed_in() -> bool {
+    match SIGNED_IN.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let on = load().is_some();
+            set_signed_in(on);
+            on
+        }
+        n => n == 2,
+    }
+}
 
 /// An answer from the service that people should see, such as "That email and password don't match."
 #[derive(Debug)]
@@ -131,6 +153,7 @@ fn forget() {
     if let Ok(e) = entry() {
         let _ = e.delete_credential();
     }
+    set_signed_in(false);
 }
 
 /// Keeps a session the service just started or refreshed.
@@ -145,6 +168,7 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
     }
     let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| now_s() + session["expires_in"].as_i64().unwrap_or(0));
     store(&Stored { refresh_token, user: user.clone() })?;
+    set_signed_in(true);
     *access = Some(Access { token, expires_at });
     Ok(user)
 }
@@ -216,6 +240,12 @@ pub fn access_token() -> Result<Option<String>> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// Drops the access token in memory, so the next [`access_token`] refreshes it: for a service
+/// that refused it (expired early, or the session changed).
+pub fn drop_access_token() {
+    *lock() = None;
 }
 
 /// Asks the service whether the session is still open (a token alone stays valid for up to

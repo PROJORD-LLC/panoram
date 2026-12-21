@@ -234,8 +234,12 @@ fn start_session(
     let mut session = brain::new_session(&settings, system.clone());
     match session.start(text, png_b64) {
         Ok(turn) => Ok((settings, session, turn)),
+        // Out of Projord usage: nothing else to try.
+        Err(e) if crate::projord::is_out(&e) => Err(e),
         Err(e) if !cancelled(ctx) => {
             let other = match &ctx.settings.fast_model {
+                // Projord's AI only steps up, from the everyday model to the hard one.
+                Some(_) if ctx.settings.projord && settings.agent_model == ctx.settings.agent_model => return Err(e),
                 Some(fast) if *fast != settings.agent_model => fast.clone(),
                 Some(_) => ctx.settings.agent_model.clone(),
                 None => return Err(e),
@@ -264,6 +268,12 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
         Err(e) => {
             if ctx.cancel.load(Ordering::Relaxed) {
                 ("Stopped.".into(), "stopped")
+            } else if crate::projord::is_out(&e) {
+                // Projord's AI ran out of today's usage partway: say so once, with the ways on.
+                let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
+                ctx.ui.warning(line.clone());
+                let _ = ctx.speak.send(line);
+                ("Stopped: out of today's Projord usage.".into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
                 ctx.ui.warning("Something went wrong talking to the AI service.");
@@ -853,6 +863,8 @@ mod tests {
             agent_model: model.clone(),
             fast_model: None,
             router_model: model,
+            projord: false,
+            simple_local: None,
         };
         let started = std::time::Instant::now();
         let mut session = crate::brain::new_session(&s, super::system_prompt(1366, 768));

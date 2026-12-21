@@ -1,0 +1,798 @@
+//! Projord's AI (plan part H): AI that Projord pays for, counted against the person's Projord
+//! usage, for anyone signed in with no AI key or local model of their own (config.rs
+//! `without_own_ai`); their own always wins and is never counted. It picks a model for each
+//! request by how hard it is ([`Level`], [`ROUTES`], [`pick`]), and says which only when asked.
+//!
+//! - **The relay.** Requests go to accounts.projord.com/api/ai/<service>/... instead of the AI
+//!   company, with the Projord sign-in in place of a key. The body and the answer are the
+//!   service's own; only the address and the sign-in header change ([`relay`]). Gemini is the
+//!   first service carried ([`PROVIDER`]). Each answer carries what's
+//!   left of today's usage, which the bar's ring shows (overlay.rs).
+//! - **Usage.** "How much usage do I have left?" asks accounts.projord.com/api/usage. Shown as a
+//!   share of today's, never in dollars (projord-accounts docs/USAGE.md).
+//! - **Running out.** Something already running finishes. The next request gets one line saying
+//!   when usage resets, offering the plans, the person's own key or a local model.
+//! - **Plans.** "What plans are there?" and "how much is Pro?" are answered from Projord's own plan
+//!   list, fetched live each time, so nothing about plans or prices is built into the app.
+
+use crate::account::ACCOUNTS_URL;
+use crate::config::Provider;
+use anyhow::{anyhow, Result};
+use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+// --- Which AI answers -----------------------------------------------------------------------------
+
+/// How hard a request is. Projord's AI picks the model for each (owner, Dec 20, 2026): simple ones
+/// on the model on this computer when one is installed, everyday ones on a cheap fast model
+/// through the relay, hard ones on a stronger one, and a request that gets stuck steps up a level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Level {
+    /// Understanding what was said (the router) and other short, text-only steps.
+    Simple,
+    /// Quick commands and questions.
+    Everyday,
+    /// Tasks of several steps or judgement, and anything an everyday model got stuck on.
+    Hard,
+}
+
+impl Level {
+    /// The next level up, for a request that got stuck.
+    pub fn step_up(self) -> Option<Level> {
+        match self {
+            Level::Simple => Some(Level::Everyday),
+            Level::Everyday => Some(Level::Hard),
+            Level::Hard => None,
+        }
+    }
+}
+
+/// A model through the relay.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Route {
+    pub provider: Provider,
+    pub model: &'static str,
+}
+
+/// The relay's model for each level: the one table to change once the models are measured (a
+/// separate comparison of quality and cost is running). Placeholders: Gemini 3.8 Flash for all
+/// three for now. A level whose service the relay doesn't carry yet ([`relay_url`]) won't work.
+pub const ROUTES: [(Level, Route); 3] = [
+    (Level::Simple, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
+    (Level::Everyday, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
+    (Level::Hard, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
+];
+
+/// The relay's model for a level.
+pub fn route(level: Level) -> Route {
+    ROUTES.iter().find(|(l, _)| *l == level).map(|(_, r)| *r).unwrap_or(ROUTES[1].1)
+}
+
+/// Where a level's requests go: the model on this computer for simple ones when one is installed
+/// (never counted), else the relay (always counted).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Local,
+    Relay(Route),
+}
+
+pub fn pick(level: Level, local_installed: bool) -> Pick {
+    if level == Level::Simple && local_installed {
+        Pick::Local
+    } else {
+        Pick::Relay(route(level))
+    }
+}
+
+/// The service all of Projord's AI requests in one session go to. Per-level services (a Claude
+/// model for hard tasks, say) need the relay to carry them and a session per level; until then
+/// the levels share the everyday level's service.
+pub const PROVIDER: Provider = ROUTES[1].1.provider;
+/// The everyday model.
+pub const MODEL: &str = ROUTES[1].1.model;
+/// The plans page, where paying happens.
+pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
+
+/// The relay's address for a service and model: `/api/ai/<service>/...`, then that service's
+/// own path. None for a service the relay doesn't carry yet.
+pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
+    match provider {
+        Provider::Gemini => Some(format!("{ACCOUNTS_URL}/api/ai/gemini/{model}:generateContent")),
+        _ => None,
+    }
+}
+
+/// The relay's address and headers for a request to `provider`: the person's Projord sign-in
+/// in place of their own key.
+pub fn relay(provider: Provider, model: &str) -> Result<(String, Vec<(String, String)>)> {
+    let url = relay_url(provider, model).ok_or_else(|| anyhow!("Projord's AI doesn't carry {} yet", provider.label()))?;
+    let token = crate::account::access_token()?
+        .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again, or add your own AI key."))?;
+    Ok((url, vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())]))
+}
+
+/// Whether a request goes to Projord's relay (its answers carry usage, and 429 can mean out of
+/// usage).
+pub fn is_relay(url: &str) -> bool {
+    url.starts_with(&format!("{ACCOUNTS_URL}/api/ai/"))
+}
+
+// --- What's left ---------------------------------------------------------------------------------
+
+/// Today's usage left, 0 to 1, as f32 bits; UNKNOWN until Projord says.
+static LEFT: AtomicU32 = AtomicU32::new(UNKNOWN);
+const UNKNOWN: u32 = u32::MAX;
+/// When today's usage resets.
+static RESETS: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
+/// Set when the relay said usage is out (HTTP 429, `out_of_usage`): until this time, new
+/// requests get the line instead of being sent. Cleared by any answer that went through.
+static OUT_UNTIL: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
+/// The running engine uses Projord's AI: only then does the bar show the ring.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The last share of usage said in the bar from a quarter down (in 5% steps), so each step is
+/// said once.
+static LOW_SAID: AtomicU32 = AtomicU32::new(UNKNOWN);
+/// Where the "15% of today's usage left" notice goes: the running engine's bar.
+static UI: Mutex<Option<crate::ui_state::UiHandle>> = Mutex::new(None);
+
+/// Called when an engine starts: whether it uses Projord's AI, and its bar.
+pub fn set_active(on: bool, ui: Option<crate::ui_state::UiHandle>) {
+    ACTIVE.store(on, Ordering::Relaxed);
+    if let Ok(mut u) = UI.lock() {
+        *u = if on { ui } else { None };
+    }
+    crate::overlay::wake();
+}
+
+/// What the bar's ring shows: today's usage left, while Projord's AI is in use and Projord has
+/// said. None otherwise (no ring).
+pub fn ring_fraction() -> Option<f32> {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return None;
+    }
+    match LEFT.load(Ordering::Relaxed) {
+        UNKNOWN => None,
+        bits => Some(f32::from_bits(bits)),
+    }
+}
+
+/// Keeps what Projord said is left.
+fn set_left(left: f32, resets: Option<DateTime<Utc>>) {
+    let left = if left.is_finite() { left.clamp(0.0, 1.0) } else { return };
+    LEFT.store(left.to_bits(), Ordering::Relaxed);
+    if let (Some(r), Ok(mut slot)) = (resets, RESETS.lock()) {
+        *slot = Some(r);
+    }
+    crate::overlay::wake();
+    if let Some(text) = low_notice(left) {
+        if let Some(ui) = UI.lock().ok().and_then(|u| u.clone()) {
+            ui.message(text);
+        }
+    }
+}
+
+/// "15% of today's usage left", from a quarter down, once for each 5% step (approved mock-up:
+/// colour is never the only sign). None above a quarter, or when this step was already said.
+fn low_notice(left: f32) -> Option<String> {
+    let before = LOW_SAID.load(Ordering::Relaxed);
+    let (now, said) = low_step(left, before);
+    LOW_SAID.store(now, Ordering::Relaxed);
+    said
+}
+
+/// [`low_notice`] without the stored step: the step to keep, and what to say.
+fn low_step(left: f32, before: u32) -> (u32, Option<String>) {
+    if left > 0.25 {
+        return (UNKNOWN, None);
+    }
+    if left <= 0.0 {
+        return (before, None);
+    }
+    let step = ((left * 20.0).ceil() as u32).max(1);
+    if before == UNKNOWN || step < before {
+        (step, Some(format!("{} of today's usage left.", percent(left))))
+    } else {
+        (before, None)
+    }
+}
+
+/// Reads the usage the relay's answer carries (`x-projord-usage-left`, `x-projord-usage-resets`).
+pub fn read_headers(left: Option<&str>, resets: Option<&str>) {
+    let Some(left) = left.and_then(|l| l.trim().parse::<f32>().ok()) else { return };
+    set_left(left, resets.and_then(parse_time));
+    if let Ok(mut o) = OUT_UNTIL.lock() {
+        *o = None;
+    }
+}
+
+fn parse_time(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s.trim()).ok().map(|t| t.with_timezone(&Utc))
+}
+
+/// The relay refused a request because today's usage and any credit packs are used up.
+#[derive(Debug)]
+pub struct OutOfUsage {
+    pub resets_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Display for OutOfUsage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&out_line(self.resets_at))
+    }
+}
+
+impl std::error::Error for OutOfUsage {}
+
+/// A 429 from the relay: Some when it says usage is out (and keeps that), None for any other
+/// 429 (a rate limit, retried as usual).
+pub fn out_of_usage(body: &str) -> Option<OutOfUsage> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let err = &v["error"];
+    if err["code"] != "out_of_usage" {
+        return None;
+    }
+    let resets_at = err["resets_at"].as_str().and_then(parse_time).or_else(|| RESETS.lock().ok().and_then(|r| *r));
+    set_left(0.0, resets_at);
+    if let Ok(mut o) = OUT_UNTIL.lock() {
+        // Unknown reset: held for a minute, then the relay is asked again.
+        *o = Some(resets_at.unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(1)));
+    }
+    Some(OutOfUsage { resets_at })
+}
+
+/// Whether an error (anywhere in its chain) is the relay saying usage is out.
+pub fn is_out(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<OutOfUsage>().is_some())
+}
+
+/// Before a new request on Projord's AI: the line to say instead, if the relay already said
+/// usage is out and it hasn't reset yet. Something already running isn't stopped by this.
+pub fn out_now() -> Option<String> {
+    let mut o = OUT_UNTIL.lock().ok()?;
+    let until = (*o)?;
+    if Utc::now() >= until {
+        *o = None;
+        return None;
+    }
+    let resets = RESETS.lock().ok().and_then(|r| *r).or(Some(until));
+    Some(out_line(resets))
+}
+
+/// Said once usage is out.
+pub fn out_line(resets_at: Option<DateTime<Utc>>) -> String {
+    let until = match resets_at {
+        Some(at) => format!(" until {}", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())),
+        None => String::new(),
+    };
+    format!(
+        "That's all of today's usage{until}. You can say \u{201c}show me the plans\u{201d}, add your own AI key, or use a model on this computer."
+    )
+}
+
+/// A time later today said the way people say it ("4 pm", "4:30 pm", "noon"), or "tomorrow at
+/// 1 am" when it's another day.
+pub fn spoken_time<Tz: TimeZone>(at: DateTime<Tz>, now: DateTime<Tz>) -> String {
+    let (h, m) = (at.hour(), at.minute());
+    let clock = match (h, m) {
+        (0, 0) => "midnight".to_string(),
+        (12, 0) => "noon".to_string(),
+        _ => {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            let half = if h < 12 { "am" } else { "pm" };
+            if m == 0 { format!("{h12} {half}") } else { format!("{h12}:{m:02} {half}") }
+        }
+    };
+    let days = at.date_naive().num_days_from_ce() - now.date_naive().num_days_from_ce();
+    match days {
+        d if d <= 0 => clock,
+        // Midnight tonight is said as "midnight", not "tomorrow at midnight".
+        1 if (h, m) == (0, 0) => clock,
+        1 => format!("tomorrow at {clock}"),
+        _ => format!("{} at {clock}", at.weekday()),
+    }
+}
+
+/// "20%", or "less than 1%" when a little is left.
+fn percent(left: f32) -> String {
+    let p = (left * 100.0).round() as u32;
+    if p == 0 && left > 0.0 {
+        "Less than 1%".to_string()
+    } else {
+        format!("{p}%")
+    }
+}
+
+// --- The accounts service ------------------------------------------------------------------------
+
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(8)))
+            .build()
+            .into()
+    })
+}
+
+/// A GET from accounts.projord.com, with the sign-in when `signed_in`.
+fn get(path: &str, signed_in: bool) -> Result<Value> {
+    let mut req = agent().get(format!("{ACCOUNTS_URL}{path}"));
+    if signed_in {
+        let token = crate::account::access_token()?.ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let mut res = req.call().map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
+    let status = res.status().as_u16();
+    if status == 401 && signed_in {
+        crate::account::drop_access_token();
+    }
+    if !(200..300).contains(&status) {
+        return Err(anyhow!("Projord answered HTTP {status}"));
+    }
+    Ok(res.body_mut().read_json()?)
+}
+
+/// What `GET /api/usage` says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Usage {
+    pub left: f32,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// Credit packs, as days of Free's usage.
+    pub packs_days: f32,
+}
+
+fn parse_usage(v: &Value) -> Option<Usage> {
+    Some(Usage {
+        left: v["left_fraction"].as_f64()? as f32,
+        resets_at: v["resets_at"].as_str().and_then(parse_time),
+        packs_days: v["packs_days_of_free"].as_f64().unwrap_or(0.0) as f32,
+    })
+}
+
+/// Asks Projord what's left (and keeps it for the ring).
+pub fn fetch_usage() -> Result<Usage> {
+    let v = get("/api/usage", true)?;
+    let u = parse_usage(&v).ok_or_else(|| anyhow!("Projord sent a usage answer Panoram doesn't understand"))?;
+    set_left(u.left, u.resets_at);
+    if u.left > 0.0 || u.packs_days > 0.0 {
+        if let Ok(mut o) = OUT_UNTIL.lock() {
+            *o = None;
+        }
+    }
+    Ok(u)
+}
+
+/// "20% of today's usage left. It resets at 4 pm."
+pub fn usage_line(u: &Usage) -> String {
+    let mut s = format!("{} of today's usage left.", percent(u.left));
+    if let Some(at) = u.resets_at {
+        s.push_str(&format!(" It resets at {}.", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())).replace("at tomorrow at", "tomorrow at"));
+    }
+    if u.packs_days >= 1.0 {
+        s.push_str(&format!(" Your credit packs add about {} more days of Free usage.", u.packs_days.round() as u32));
+    }
+    s
+}
+
+/// The answer to "how much usage do I have left?".
+pub fn usage_answer(on_projord: bool) -> String {
+    if !on_projord {
+        return "You're using your own AI, so nothing counts toward Projord usage. Ask \u{201c}how much have I spent?\u{201d} for this session's cost.".to_string();
+    }
+    match fetch_usage() {
+        Ok(u) => usage_line(&u),
+        Err(e) => {
+            crate::logs::append("projord", &format!("usage: {e:#}"));
+            "I can't check your usage right now. Try again in a moment.".to_string()
+        }
+    }
+}
+
+// --- Plans ---------------------------------------------------------------------------------------
+
+/// One plan, from Projord's plan list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub id: String,
+    pub name: String,
+    /// Prices in cents; None for a plan priced by contract (Enterprise).
+    pub month: Option<u64>,
+    pub year: Option<u64>,
+    /// Usage as a multiple of Free's.
+    pub multiple: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pack {
+    pub cents: u64,
+    /// Usage it adds, as days of Free's.
+    pub free_days: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plans {
+    pub plans: Vec<Plan>,
+    pub packs: Vec<Pack>,
+    /// False while plans can't be bought yet ("Coming soon" on the plans page).
+    pub on_sale: Option<bool>,
+}
+
+/// Projord's public plan list, `GET /api/plans`: the same list the plans page shows.
+pub fn parse_plans(v: &Value) -> Option<Plans> {
+    let plans: Vec<Plan> = v["plans"]
+        .as_array()?
+        .iter()
+        .filter_map(|p| {
+            let name = p["name"].as_str()?.to_string();
+            Some(Plan {
+                id: p["id"].as_str().unwrap_or(&name).to_lowercase(),
+                month: p["price_cents"]["month"].as_u64(),
+                year: p["price_cents"]["year"].as_u64(),
+                multiple: p["free_multiple"].as_f64(),
+                name,
+            })
+        })
+        .collect();
+    if plans.is_empty() {
+        return None;
+    }
+    let packs = v["packs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some(Pack { cents: p["price_cents"].as_u64()?, free_days: p["free_days"].as_f64() }))
+        .collect();
+    Some(Plans { plans, packs, on_sale: v["sales_open"].as_bool() })
+}
+
+fn fetch_plans() -> Result<Plans> {
+    let v = get("/api/plans", false)?;
+    parse_plans(&v).ok_or_else(|| anyhow!("Projord sent a plan list Panoram doesn't understand"))
+}
+
+/// "$10", or "$9.50".
+fn dollars(cents: u64) -> String {
+    if cents % 100 == 0 {
+        format!("${}", cents / 100)
+    } else {
+        format!("${}.{:02}", cents / 100, cents % 100)
+    }
+}
+
+/// "4", or "2.5".
+fn number(x: f64) -> String {
+    if (x - x.round()).abs() < 0.01 {
+        format!("{}", x.round() as i64)
+    } else {
+        format!("{x:.1}")
+    }
+}
+
+/// "a, b and c".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+const SHOW: &str = "Say \u{201c}show me the plans\u{201d} to see them.";
+const CANT_CHECK: &str = "I can't check the plans right now. Say \u{201c}show me the plans\u{201d} to open the page.";
+
+/// The answer to "what plans are there?".
+pub fn plans_line(p: &Plans) -> String {
+    let free = p.plans.iter().find(|x| x.month == Some(0));
+    let paid: Vec<&Plan> = p.plans.iter().filter(|x| x.month.is_some_and(|m| m > 0)).collect();
+    let contract: Vec<&Plan> = p.plans.iter().filter(|x| x.month.is_none()).collect();
+    let mut parts = Vec::new();
+    for (i, x) in paid.iter().enumerate() {
+        let price = dollars(x.month.unwrap_or(0));
+        let usage = match x.multiple {
+            Some(m) if i == 0 => format!(" for {} times Free's usage", number(m)),
+            Some(m) => format!(" for {} times", number(m)),
+            None => String::new(),
+        };
+        let a_month = if i == 0 { " a month" } else { "" };
+        parts.push(format!("{} is {price}{a_month}{usage}", x.name));
+    }
+    let mut s = match (free, paid.is_empty()) {
+        (Some(f), false) => format!("There's {}, and {}. ", f.name, and_list(&parts)),
+        (None, false) => format!("{}. ", and_list(&parts)),
+        (Some(f), true) => format!("There's {}. ", f.name),
+        (None, true) => String::new(),
+    };
+    // "A year costs ten months' price", when it's the same for every paid plan.
+    let months: Vec<Option<u64>> = paid
+        .iter()
+        .map(|x| match (x.month, x.year) {
+            (Some(m), Some(y)) if m > 0 && y % m == 0 => Some(y / m),
+            _ => None,
+        })
+        .collect();
+    if let Some(Some(n)) = months.first() {
+        if *n < 12 && months.iter().all(|k| *k == Some(*n)) {
+            s.push_str(&format!("Paying for a year costs {n} months' price. "));
+        }
+    }
+    for x in contract {
+        s.push_str(&format!("{} is priced by contract. ", x.name));
+    }
+    if p.on_sale == Some(false) {
+        s.push_str("They go on sale soon. ");
+    }
+    s.push_str(SHOW);
+    s
+}
+
+/// The answer to "how much is Pro?". `name` as said.
+pub fn plan_price_line(p: &Plans, name: &str) -> String {
+    let Some(x) = p.plans.iter().find(|x| x.name.eq_ignore_ascii_case(name) || x.id.eq_ignore_ascii_case(name)) else {
+        let names: Vec<String> = p.plans.iter().map(|x| x.name.clone()).collect();
+        return format!("There's no plan called {name}. The plans are {}. {SHOW}", and_list(&names).replace(", and", " and"));
+    };
+    let usage = x.multiple.filter(|_| x.month != Some(0)).map(|m| format!(" for {} times Free's usage", number(m))).unwrap_or_default();
+    let mut s = match (x.month, x.year) {
+        (Some(0), _) => format!("{} costs nothing.", x.name),
+        (Some(m), Some(y)) if y > 0 => format!("{} is {} a month, or {} a year{usage}.", x.name, dollars(m), dollars(y)),
+        (Some(m), _) => format!("{} is {} a month{usage}.", x.name, dollars(m)),
+        (None, _) => format!("{} is priced by contract.", x.name),
+    };
+    if p.on_sale == Some(false) && x.month.is_some_and(|m| m > 0) {
+        s.push_str(" It goes on sale soon.");
+    }
+    s.push(' ');
+    s.push_str(SHOW);
+    s
+}
+
+/// The answer to "how much are credit packs?".
+pub fn packs_line(p: &Plans) -> String {
+    if p.packs.is_empty() {
+        return format!("There are no credit packs right now. {SHOW}");
+    }
+    let prices: Vec<String> = p.packs.iter().map(|k| dollars(k.cents)).collect();
+    let mut s = format!("Credit packs are {}", and_list(&prices).replace(", and", " and"));
+    let days: Vec<String> = p.packs.iter().filter_map(|k| k.free_days.map(number)).collect();
+    if days.len() == p.packs.len() {
+        s.push_str(&format!(", adding about {} days of Free usage", and_list(&days).replace(", and", " and")));
+    }
+    s.push_str(". They're used once the day's usage runs out. ");
+    s.push_str(SHOW);
+    s
+}
+
+/// The answer to a plans question, fetched live.
+pub fn answer(asked: &Ask) -> String {
+    match asked {
+        Ask::UsageLeft => usage_answer(true),
+        Ask::ShowPlans => {
+            crate::connect::open_page(PLANS_PAGE);
+            "I've opened the plans page.".to_string()
+        }
+        Ask::Plans | Ask::Price(_) | Ask::Packs => match fetch_plans() {
+            Ok(p) => match asked {
+                Ask::Price(name) => plan_price_line(&p, name),
+                Ask::Packs => packs_line(&p),
+                _ => plans_line(&p),
+            },
+            Err(e) => {
+                crate::logs::append("projord", &format!("plans: {e:#}"));
+                CANT_CHECK.to_string()
+            }
+        },
+    }
+}
+
+// --- By voice ------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    UsageLeft,
+    Plans,
+    /// A plan's price, by the name said.
+    Price(String),
+    Packs,
+    ShowPlans,
+}
+
+fn phrase(text: &str) -> String {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    const FILLER: &[&str] = &[
+        "hey", "pano", "panno", "panoram", "please", "can", "could", "would", "you", "now", "ok", "okay", "just", "so",
+        "um", "uh", "tell", "me",
+    ];
+    lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '%'))
+        .filter(|w| !w.is_empty() && !FILLER.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Plan names heard without the word "plan" ("how much is Pro?"). Only for hearing the question:
+/// the answer always comes from Projord's live list.
+const PLAN_WORDS: &[&str] = &["free", "plus", "pro", "max", "enterprise"];
+
+/// What was asked, if it's about usage or plans.
+pub fn ask(text: &str) -> Option<Ask> {
+    let p = phrase(text);
+    let p = p.as_str();
+    if matches!(
+        p,
+        "how much usage do i have left" | "how much usage have i got left" | "how much usage is left" | "how much usage left"
+            | "how much usage do i have" | "how much usage have i got" | "usage left" | "my usage" | "what's my usage"
+            | "what is my usage" | "check my usage" | "how much do i have left" | "how much have i got left"
+            | "how much is left" | "how much usage i have left" | "what's left of my usage" | "is my usage running out"
+            | "when does my usage reset" | "when does usage reset"
+    ) {
+        return Some(Ask::UsageLeft);
+    }
+    if matches!(
+        p,
+        "show the plans" | "show plans" | "show my plan" | "show plan" | "open the plans" | "open plans" | "open the plans page"
+            | "open plans page" | "show the plans page" | "see the plans" | "i want to see the plans" | "upgrade"
+            | "upgrade my plan" | "upgrade plan" | "buy more usage" | "get more usage" | "buy credits" | "buy a credit pack"
+            | "buy credit pack" | "buy a plan" | "change my plan"
+    ) {
+        return Some(Ask::ShowPlans);
+    }
+    if matches!(
+        p,
+        "what plans are there" | "what are the plans" | "what plans do you have" | "which plans are there" | "plans"
+            | "the plans" | "what plans" | "what plans can i get" | "what plans does projord have" | "projord plans"
+            | "what do the plans cost" | "how much are the plans" | "how much do the plans cost" | "plans and prices"
+            | "what are your plans" | "about the plans"
+    ) {
+        return Some(Ask::Plans);
+    }
+    if matches!(
+        p,
+        "credit packs" | "how much are credit packs" | "how much are the credit packs" | "what credit packs are there"
+            | "what are credit packs" | "how much do credit packs cost" | "credits" | "how much are credits"
+    ) {
+        return Some(Ask::Packs);
+    }
+    // "How much is (the) Pro (plan)?", "what does Max cost?", "price of the Plus plan".
+    let w: Vec<&str> = p.split(' ').filter(|w| !matches!(*w, "the" | "a")).collect();
+    let name = match w.as_slice() {
+        ["how", "much", "is" | "does" | "for", n, "plan", ..] | ["what", "does", n, "plan", "cost"] | ["price" | "cost", "of", n, "plan"] => {
+            Some(*n)
+        }
+        ["how", "much", "is" | "for", n] | ["what", "does", n, "cost"] | ["how", "much", "does", n, "cost"] | ["price" | "cost", "of", n]
+            if PLAN_WORDS.contains(n) =>
+        {
+            Some(*n)
+        }
+        _ => None,
+    };
+    name.map(|n| Ask::Price(n.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::FixedOffset;
+    use serde_json::json;
+
+    #[test]
+    fn hears_usage_and_plans() {
+        assert_eq!(ask("How much usage do I have left?"), Some(Ask::UsageLeft));
+        assert_eq!(ask("Pano, what's my usage?"), Some(Ask::UsageLeft));
+        assert_eq!(ask("What plans are there?"), Some(Ask::Plans));
+        assert_eq!(ask("How much is Pro?"), Some(Ask::Price("pro".into())));
+        assert_eq!(ask("How much is the Max plan?"), Some(Ask::Price("max".into())));
+        assert_eq!(ask("What does Plus cost?"), Some(Ask::Price("plus".into())));
+        assert_eq!(ask("Show me the plans."), Some(Ask::ShowPlans));
+        assert_eq!(ask("How much are credit packs?"), Some(Ask::Packs));
+        assert_eq!(ask("How much is bitcoin?"), None);
+        assert_eq!(ask("Open Chrome"), None);
+        assert_eq!(ask("Show me the weather"), None);
+    }
+
+    fn list() -> Plans {
+        parse_plans(&json!({
+            "plans": [
+                { "id": "free", "name": "Free", "price_cents": { "month": 0, "year": 0 }, "free_multiple": 1 },
+                { "id": "plus", "name": "Plus", "price_cents": { "month": 1000, "year": 10000 }, "free_multiple": 4 },
+                { "id": "pro", "name": "Pro", "price_cents": { "month": 2000, "year": 20000 }, "free_multiple": 7 },
+                { "id": "max", "name": "Max", "price_cents": { "month": 6000, "year": 60000 }, "free_multiple": 20 },
+                { "id": "enterprise", "name": "Enterprise" }
+            ],
+            "packs": [
+                { "id": "credits-5", "price_cents": 500, "free_days": 50 },
+                { "id": "credits-10", "price_cents": 1000, "free_days": 100 },
+                { "id": "credits-25", "price_cents": 2500, "free_days": 250 }
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn answers_from_the_list() {
+        let p = list();
+        assert_eq!(
+            plans_line(&p),
+            "There's Free, and Plus is $10 a month for 4 times Free's usage, Pro is $20 for 7 times, and Max is $60 for 20 times. \
+Paying for a year costs 10 months' price. Enterprise is priced by contract. Say \u{201c}show me the plans\u{201d} to see them."
+        );
+        assert_eq!(
+            plan_price_line(&p, "pro"),
+            "Pro is $20 a month, or $200 a year for 7 times Free's usage. Say \u{201c}show me the plans\u{201d} to see them."
+        );
+        assert!(plan_price_line(&p, "ultra").starts_with("There's no plan called ultra. The plans are Free, Plus, Pro, Max and Enterprise."));
+        assert_eq!(
+            packs_line(&p),
+            "Credit packs are $5, $10 and $25, adding about 50, 100 and 250 days of Free usage. They're used once the day's usage runs out. Say \u{201c}show me the plans\u{201d} to see them."
+        );
+        let mut soon = p.clone();
+        soon.on_sale = Some(false);
+        assert!(plan_price_line(&soon, "Max").contains("It goes on sale soon."));
+        assert!(parse_plans(&json!({ "plans": [] })).is_none());
+    }
+
+    #[test]
+    fn says_times() {
+        let tz = FixedOffset::west_opt(5 * 3600).unwrap();
+        let now = tz.with_ymd_and_hms(2026, 12, 20, 10, 0, 0).unwrap();
+        assert_eq!(spoken_time(tz.with_ymd_and_hms(2026, 12, 20, 16, 0, 0).unwrap(), now), "4 pm");
+        assert_eq!(spoken_time(tz.with_ymd_and_hms(2026, 12, 20, 16, 30, 0).unwrap(), now), "4:30 pm");
+        assert_eq!(spoken_time(tz.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap(), now), "noon");
+        assert_eq!(spoken_time(tz.with_ymd_and_hms(2026, 12, 21, 0, 0, 0).unwrap(), now), "midnight");
+        assert_eq!(spoken_time(tz.with_ymd_and_hms(2026, 12, 21, 1, 0, 0).unwrap(), now), "tomorrow at 1 am");
+    }
+
+    #[test]
+    fn reads_usage_and_running_out() {
+        let u = parse_usage(&json!({ "left_fraction": 0.2, "resets_at": "2026-12-21T00:00:00Z", "packs_days_of_free": 0 })).unwrap();
+        assert!((u.left - 0.2).abs() < 1e-6);
+        let line = usage_line(&u);
+        assert!(line.starts_with("20% of today's usage left. It resets at "), "{line}");
+        let packs = Usage { left: 0.004, resets_at: None, packs_days: 49.6 };
+        assert_eq!(usage_line(&packs), "Less than 1% of today's usage left. Your credit packs add about 50 more days of Free usage.");
+        assert!(out_of_usage(r#"{"error":{"code":"rate_limited","message":"slow down"}}"#).is_none());
+        let out = out_of_usage(r#"{"error":{"code":"out_of_usage","message":"Out","resets_at":"2099-01-01T00:00:00Z"}}"#).unwrap();
+        assert!(out.to_string().starts_with("That's all of today's usage until "));
+        assert!(out_now().is_some(), "new requests wait for the reset");
+        assert!(is_out(&anyhow::Error::new(out).context("asking")));
+        read_headers(Some("0.6"), None);
+        assert!(out_now().is_none(), "an answer that went through clears it");
+        assert!(out_line(None).ends_with("add your own AI key, or use a model on this computer."));
+    }
+
+    #[test]
+    fn says_low_usage_once_per_step() {
+        assert_eq!(low_step(0.6, 3), (UNKNOWN, None));
+        let (step, said) = low_step(0.24, UNKNOWN);
+        assert_eq!(said.as_deref(), Some("24% of today's usage left."));
+        assert_eq!(low_step(0.23, step).1, None, "same 5% step");
+        assert_eq!(low_step(0.18, step).1.as_deref(), Some("18% of today's usage left."));
+        assert_eq!(low_step(0.0, step), (step, None));
+    }
+
+    #[test]
+    fn picks_a_model_by_level() {
+        assert_eq!(pick(Level::Simple, true), Pick::Local, "simple ones on this computer when there's a model");
+        assert_eq!(pick(Level::Simple, false), Pick::Relay(route(Level::Simple)));
+        assert_eq!(pick(Level::Hard, true), Pick::Relay(route(Level::Hard)), "local only for simple ones");
+        assert_eq!(Level::Simple.step_up(), Some(Level::Everyday));
+        assert_eq!(Level::Everyday.step_up(), Some(Level::Hard));
+        assert_eq!(Level::Hard.step_up(), None);
+    }
+
+    #[test]
+    fn knows_the_relay() {
+        let url = relay_url(Provider::Gemini, "gemini-3.8-flash").unwrap();
+        assert_eq!(url, "https://accounts.projord.com/api/ai/gemini/gemini-3.8-flash:generateContent");
+        assert!(is_relay(&url));
+        for (_, r) in ROUTES {
+            assert!(relay_url(r.provider, r.model).is_some(), "the relay carries {:?}", r.provider);
+            assert_eq!(r.provider, PROVIDER, "one service a session for now");
+        }
+        assert!(!is_relay("https://accounts.projord.com/api/usage"));
+        assert!(!is_relay(&crate::llm::gemini_url(MODEL)));
+    }
+}

@@ -823,13 +823,25 @@ fn controller(
         settings.provider.label()
     ));
     crate::llm::set_endpoint(&match settings.provider {
+        p if settings.projord => crate::projord::relay_url(p, &settings.agent_model).unwrap_or_default(),
         crate::config::Provider::Anthropic => crate::llm::ANTHROPIC_URL.to_string(),
         crate::config::Provider::OpenAI => crate::llm::OPENAI_URL.to_string(),
         crate::config::Provider::Gemini => crate::llm::gemini_url(&settings.agent_model),
         crate::config::Provider::OpenRouter | crate::config::Provider::Local => crate::llm::chat_url(&settings.base_url),
     });
-    // A model on this computer costs nothing per request.
-    crate::usage::set_free(crate::llm::is_local(&settings.base_url));
+    // A model on this computer costs nothing per request, and Projord's AI costs the person
+    // nothing (it's counted as Projord usage instead).
+    crate::usage::set_free(crate::llm::is_local(&settings.base_url) || settings.projord);
+    // Projord's AI: the ring shows what's left of today's usage, asked for once now so it's right
+    // from the start; each answer updates it after.
+    crate::projord::set_active(settings.projord, Some(ui.clone()));
+    if settings.projord {
+        let _ = std::thread::Builder::new().name("usage".into()).spawn(|| {
+            if let Err(e) = crate::projord::fetch_usage() {
+                crate::logs::append("projord", &format!("usage at start: {e:#}"));
+            }
+        });
+    }
     let echo = Arc::new(voice::Echo::default());
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
@@ -902,13 +914,19 @@ fn controller(
     {
         let (out, p) = (model_list.clone(), settings.provider);
         let key = if p == crate::config::Provider::Local { settings.base_url.clone() } else { settings.api_key.clone() };
-        let _ = std::thread::Builder::new().name("models".into()).spawn(move || {
+        // Projord's AI has the one model Projord runs.
+        if settings.projord {
+            if let Ok(mut l) = out.lock() {
+                *l = Some(vec![settings.agent_model.clone()]);
+            }
+        }
+        let _ = (!settings.projord).then(|| std::thread::Builder::new().name("models".into()).spawn(move || {
             if let Ok(list) = crate::models::list(p, &key) {
                 if let Ok(mut l) = out.lock() {
                     *l = Some(list);
                 }
             }
-        });
+        }));
     }
 
     while running.load(Ordering::Relaxed) {
@@ -1092,6 +1110,24 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
+        // "How much usage do I have left?", "what plans are there?", "how much is Pro?", "show
+        // me the plans" (projord.rs). Fetched live, so answered in the background.
+        if let Some(asked) = crate::projord::ask(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "plans", None);
+            push_transcript(&mut transcript, raw);
+            let (ui, speak, on_projord) = (ui.clone(), speak.clone(), settings.projord);
+            let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
+                let _busy = ui.busy();
+                let said = match asked {
+                    crate::projord::Ask::UsageLeft => crate::projord::usage_answer(on_projord),
+                    a => crate::projord::answer(&a),
+                };
+                ui.message(said.clone());
+                let _ = speak.send(said);
+            });
+            continue;
+        }
         // "Send my log", "delete my data", "show my lessons", "how much have I spent?" (care.rs).
         if let Some(asked) = crate::care::ask(&raw) {
             use crate::care::Ask;
@@ -1106,6 +1142,8 @@ fn controller(
                     crate::care::DELETE_QUESTION.to_string()
                 }
                 Ask::Lessons => crate::care::open_lessons(),
+                // On Projord's AI nothing is spent: what's left of today's usage instead.
+                Ask::Spending if settings.projord => crate::projord::usage_answer(true),
                 Ask::Spending => crate::care::spending_line(),
             };
             ui.message(said.clone());
@@ -1290,6 +1328,15 @@ fn controller(
             let _ = speak.send(answer);
             continue;
         }
+        // Projord's AI with today's usage used up: one line instead of a request that would be
+        // refused. Anything already running carries on.
+        if let Some(line) = settings.projord.then(crate::projord::out_now).flatten() {
+            telemetry::utterance(&raw, "out_of_usage", None);
+            push_transcript(&mut transcript, text.clone());
+            ui.warning(line.clone());
+            let _ = speak.send(line);
+            continue;
+        }
         ui.status("Thinking…");
 
         let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
@@ -1354,6 +1401,14 @@ fn controller(
         };
         let intent = match intent {
             Ok(i) => i,
+            Err(e) if crate::projord::is_out(&e) => {
+                telemetry::utterance(&raw, "out_of_usage", None);
+                settle(&ui, &current);
+                let line = e.to_string();
+                ui.warning(line.clone());
+                let _ = speak.send(line);
+                continue;
+            }
             Err(e) => {
                 ui.error(format!("Router error: {e:#}"));
                 telemetry::utterance(&raw, "router_error", Some(&format!("{e:#}")));
@@ -1395,6 +1450,11 @@ fn controller(
                         Ok(a) => {
                             ui.message(a.clone());
                             let _ = speak.send(a);
+                        }
+                        Err(e) if crate::projord::is_out(&e) => {
+                            let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
+                            ui.warning(line.clone());
+                            let _ = speak.send(line);
                         }
                         Err(e) => ui.error(format!("Couldn't answer that: {e:#}")),
                     }

@@ -30,8 +30,15 @@ pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let system = system_prompt(&today(), q, search, &facts);
-    let req = request(s, &model, &system, &q.text, search);
-    let v = send(s.provider, req)?;
+    let req = request(s, &model, &system, &q.text, search)?;
+    let v = match send(s.provider, req) {
+        // Through Projord, a sign-in the relay refused is refreshed once.
+        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+            crate::account::drop_access_token();
+            send(s.provider, request(s, &model, &system, &q.text, search)?)?
+        }
+        r => r?,
+    };
     let (text, sources) = read(s.provider, &v);
     let mut a = tidy(&text);
     if a.is_empty() {
@@ -97,9 +104,9 @@ struct Request {
     body: Value,
 }
 
-fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Request {
+fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Result<Request> {
     let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    match s.provider {
+    Ok(match s.provider {
         Provider::Anthropic => {
             let mut body = json!({
                 "model": model,
@@ -143,11 +150,9 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "google_search": {} }]);
             }
-            Request {
-                url: llm::gemini_url(model),
-                headers: h(&[("x-goog-api-key", &s.api_key), ("content-type", "application/json")]),
-                body,
-            }
+            // Google with the person's key, or Projord's relay with their sign-in.
+            let (url, headers) = llm::gemini_endpoint(s, model)?;
+            Request { url, headers, body }
         }
         Provider::OpenRouter | Provider::Local => {
             let mut body = json!({
@@ -164,7 +169,7 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             }
             Request { url: llm::chat_url(&s.base_url), headers: llm::compat_headers(s), body }
         }
-    }
+    })
 }
 
 /// Sends the request. If the service refuses the thinking setting as a bad request (a model that
@@ -434,28 +439,30 @@ mod tests {
             agent_model: "strong".into(),
             fast_model: Some("fast".into()),
             router_model: "router".into(),
+            projord: false,
+            simple_local: None,
         }
     }
 
     #[test]
     fn each_service_uses_its_own_search() {
-        let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, llm::ANTHROPIC_URL);
         assert_eq!(r.body["tools"][0]["type"], "web_search_20260318");
         assert_eq!(r.body["tools"][0]["name"], "web_search");
         assert_eq!(r.body["system"], "sys");
         assert_eq!(r.body["messages"][0]["content"], "q");
 
-        let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, llm::OPENAI_URL);
         assert_eq!(r.body["tools"][0]["type"], "web_search");
         assert_eq!(r.body["instructions"], "sys");
 
-        let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true).unwrap();
         assert!(r.url.contains("models/fast:generateContent"));
         assert!(r.body["tools"][0]["google_search"].is_object());
 
-        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, "https://openrouter.ai/api/v1/chat/completions");
         assert_eq!(r.body["plugins"][0]["id"], "web");
         assert_eq!(r.body["messages"][0]["role"], "system");
@@ -464,11 +471,11 @@ mod tests {
     #[test]
     fn no_search_unless_asked() {
         for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
-            let r = request(&settings(p), "m", "sys", "q", false);
+            let r = request(&settings(p), "m", "sys", "q", false).unwrap();
             assert!(r.body.get("tools").is_none() && r.body.get("plugins").is_none(), "{p:?}");
         }
         // A local server gets no plugins even if asked, and thinking is off.
-        let r = request(&settings(Provider::Local), "m", "sys", "q", true);
+        let r = request(&settings(Provider::Local), "m", "sys", "q", true).unwrap();
         assert!(r.body.get("plugins").is_none());
         assert_eq!(r.body["chat_template_kwargs"]["enable_thinking"], false);
     }
