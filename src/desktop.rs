@@ -240,3 +240,141 @@ fn focus_window(id: u32, _w: &xcap::Window) -> Result<()> {
     }
     bail!("couldn't focus the window (install wmctrl or xdotool); click it in the panel or dock instead")
 }
+
+/// The top window under a point (input coordinates), not counting Panoram's own: its left, top,
+/// right and bottom. For the screen guard's title-bar check (screen_guard/read.rs).
+pub fn window_at(p: (i32, i32)) -> Option<[i32; 4]> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindowRect, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT};
+        let h = WindowFromPoint(POINT { x: p.0, y: p.1 });
+        if h.is_null() {
+            return None;
+        }
+        let root = GetAncestor(h, GA_ROOT);
+        let root = if root.is_null() { h } else { root };
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(root, &mut pid);
+        if pid == std::process::id() {
+            return None;
+        }
+        let mut r: RECT = std::mem::zeroed();
+        if GetWindowRect(root, &mut r) == 0 {
+            return None;
+        }
+        Some([r.left, r.top, r.right, r.bottom])
+    }
+    #[cfg(not(windows))]
+    {
+        // xcap's coordinates are the input's: points on a Mac, pixels on Linux.
+        let me = std::process::id();
+        let mut all = xcap::Window::all().ok()?;
+        all.sort_by_key(|w| std::cmp::Reverse(w.z().unwrap_or(0)));
+        all.into_iter().filter(|w| !w.pid().is_ok_and(|x| x == me) && !w.is_minimized().unwrap_or(false)).find_map(|w| {
+            let (x, y, wd, ht) = (w.x().ok()?, w.y().ok()?, w.width().ok()? as i32, w.height().ok()? as i32);
+            (wd >= 120 && ht >= 80 && p.0 >= x && p.0 < x + wd && p.1 >= y && p.1 < y + ht).then_some([x, y, x + wd, y + ht])
+        })
+    }
+}
+
+/// One open window, as [`snapshot`] saw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Win {
+    pub id: u32,
+    /// The program's name ("chrome", "Code"), and on Windows its full path, to start it again.
+    pub app: String,
+    pub path: String,
+    pub title: String,
+    pub minimized: bool,
+    /// Left, top, right, bottom in screen pixels (xcap's units).
+    pub rect: [i32; 4],
+    pub focused: bool,
+}
+
+/// The open windows other than Panoram's, front to back. Empty when they can't be listed.
+pub fn snapshot() -> Vec<Win> {
+    let me = std::process::id();
+    let Ok(mut all) = xcap::Window::all() else { return vec![] };
+    all.sort_by_key(|w| std::cmp::Reverse(w.z().unwrap_or(0)));
+    all.into_iter()
+        .filter(|w| !w.pid().is_ok_and(|p| p == me))
+        .filter_map(|w| {
+            let title = w.title().unwrap_or_default().trim().to_string();
+            let minimized = w.is_minimized().unwrap_or(false);
+            let (wd, ht) = (w.width().unwrap_or(0) as i32, w.height().unwrap_or(0) as i32);
+            if title.is_empty() || (!minimized && (wd < 120 || ht < 80)) {
+                return None;
+            }
+            let path = w.app_name().unwrap_or_default().trim().to_string();
+            let (x, y) = (w.x().unwrap_or(0), w.y().unwrap_or(0));
+            Some(Win { id: w.id().ok()?, app: app_label(&path), path, title, minimized, rect: [x, y, x + wd, y + ht], focused: w.is_focused().unwrap_or(false) })
+        })
+        .collect()
+}
+
+/// "C:\...\chrome.exe" → "chrome"; "Google Chrome" stays.
+pub fn app_label(path: &str) -> String {
+    if path.contains(['\\', '/']) {
+        std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        path.trim_end_matches(".exe").to_string()
+    }
+}
+
+/// The window in front (not Panoram's), in screen pixels.
+pub fn front_rect() -> Option<[i32; 4]> {
+    snapshot().into_iter().find(|w| w.focused && !w.minimized).map(|w| w.rect)
+}
+
+/// How people call a program: "chrome" → "Google Chrome", "Code" → "Visual Studio Code".
+pub fn friendly_app(app: &str) -> String {
+    const NAMES: &[(&str, &str)] = &[
+        ("chrome", "Google Chrome"), ("google chrome", "Google Chrome"), ("msedge", "Microsoft Edge"), ("firefox", "Firefox"),
+        ("code", "Visual Studio Code"), ("explorer", "File Explorer"), ("docker desktop", "Docker Desktop"),
+        ("winword", "Word"), ("excel", "Excel"), ("powerpnt", "PowerPoint"), ("outlook", "Outlook"), ("olk", "Outlook"),
+        ("ms-teams", "Teams"), ("spotify", "Spotify"), ("discord", "Discord"), ("slack", "Slack"), ("notepad", "Notepad"),
+        ("mspaint", "Paint"), ("windowsterminal", "Terminal"), ("brave", "Brave"),
+    ];
+    let a = app.trim();
+    NAMES.iter().find(|(k, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string()).unwrap_or_else(|| a.to_string())
+}
+
+/// Starts a program again after it closed, with what it had open where the program allows it
+/// (Chrome, Edge and Brave reopen their last tabs; Visual Studio Code reopens its folders by
+/// itself). `path` is from [`Win::path`].
+pub fn reopen(app: &str, path: &str) -> Result<()> {
+    let chromium = ["chrome", "msedge", "brave", "google chrome", "microsoft edge", "chromium", "brave browser", "google-chrome"]
+        .iter()
+        .any(|c| app.eq_ignore_ascii_case(c));
+    let args: &[&str] = if chromium { &["--restore-last-session"] } else { &[] };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = path;
+        let mut c = std::process::Command::new("open");
+        c.arg("-a").arg(app);
+        if !args.is_empty() {
+            c.arg("--args").args(args);
+        }
+        c.spawn()?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let program = if std::path::Path::new(path).is_file() { path.to_string() } else { app.to_lowercase() };
+        std::process::Command::new(program).args(args).spawn()?;
+        Ok(())
+    }
+}
+
+/// Apps named in what was asked, each as the words that find its windows (lowercase): "open my
+/// Chrome" names Chrome. Only names that can't mean anything else.
+pub fn apps_named(text: &str) -> Vec<&'static [&'static str]> {
+    const APPS: &[&[&str]] = &[
+        &["chrome"], &["firefox"], &["microsoft edge", "msedge"], &["brave"], &["vs code", "vscode", "visual studio code"],
+        &["file explorer", "explorer"], &["docker"], &["spotify"], &["discord"], &["slack"], &["outlook"], &["excel"],
+        &["powerpoint"], &["notepad"], &["terminal"], &["teams"], &["steam"], &["finder"], &["safari"],
+    ];
+    let t = format!(" {} ", text.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>());
+    APPS.iter().copied().filter(|names| names.iter().any(|n| t.contains(&format!(" {n} ")))).collect()
+}

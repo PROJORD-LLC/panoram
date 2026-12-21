@@ -440,6 +440,18 @@ fn task_id() -> Option<String> {
     TASK.with(|t| t.borrow().clone())
 }
 
+/// This thread's relay context (the task id and the step deadline), for a helper thread that
+/// makes the task's request (agent.rs, so Stop needn't wait for it).
+pub fn thread_context() -> (Option<String>, Option<Duration>) {
+    (task_id(), step_deadline())
+}
+
+/// Takes on another thread's relay context ([`thread_context`]).
+pub fn adopt(c: (Option<String>, Option<Duration>)) {
+    TASK.with(|t| *t.borrow_mut() = c.0);
+    STEP_DEADLINE.with(|d| d.set(c.1));
+}
+
 /// Whether a request goes to Projord's relay (its answers carry usage, and 429 can mean out of
 /// usage).
 pub fn is_relay(url: &str) -> bool {

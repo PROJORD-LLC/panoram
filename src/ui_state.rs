@@ -260,6 +260,9 @@ pub enum BarCommand {
     Nudge { dx: i8, dy: i8 },
     /// "You're in the way": out of the way, nearby.
     OutOfTheWay,
+    /// Out of the way of the window in front and the pointer (screen pixels, the bar's units):
+    /// to whichever of the six spots covers them least (engine.rs fills these in).
+    Away { avoid: Option<[i32; 4]>, pointer: Option<(i32, i32)> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

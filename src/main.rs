@@ -73,6 +73,7 @@ mod stream;
 mod takeover;
 mod telemetry;
 mod tester;
+mod truth;
 mod theme;
 mod touch;
 mod ui_state;
