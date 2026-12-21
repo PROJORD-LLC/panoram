@@ -112,7 +112,7 @@ const INSPECT_DESC: &str = "Look at where rows would go: the sheets, tables and 
 const PREVIEW_DESC: &str = "Prepare a fill: read every row of the source file, build destination rows with the plan (done in code, so it works for thousands of rows) and line them up under the destination's headers. Nothing is written. Returns a preview: row count, the first rows, columns left blank, rows dropped. Tell the user the preview in a short sentence and ask them to confirm; then finish. Plan columns' `to` must match destination headers (case and punctuation ignored); if the destination sheet is empty, they become its headers. Cleaning steps: STEPS.";
 const CONFIRM_DESC: &str = "Write the previewed rows, only after the user said yes in a new request. Rows are added below the existing ones (inside the table when there is one).";
 const UNDO_DESC: &str = "Undo the last fill: removes the rows it added (or restores the file from the backup copy made before writing).";
-const SAVE_JOB_DESC: &str = "Save the last fill as a named job, so the user can later say \"run the NAME job\" or \"do the same with this week's file\". Use it when the user asks to save or reuse a fill.";
+const SAVE_JOB_DESC: &str = "Save the last fill as a named job, so the user can later ask for it again by name, or on a newer file. Use it when the user asks to save or reuse a fill.";
 const RUN_JOB_DESC: &str = "Repeat a saved job on the newest matching file (or the file given): it prepares a preview like fill_preview, then ask the user to confirm.";
 
 pub fn tools() -> Vec<(&'static str, String, Value)> {
@@ -494,7 +494,7 @@ fn preview(spec: JobSpec) -> Result<Outcome> {
     Ok(Outcome {
         text,
         log: Some(format!("Ready to add {n} rows to {label}")),
-        caption: Some(format!("Ready to add {n} rows to {label}. Say yes to write them.")),
+        caption: Some(format!("Ready to add {n} rows to {label}. Should I go ahead?")),
     })
 }
 
@@ -727,7 +727,7 @@ fn save_job(name: &str) -> Result<Outcome> {
     std::fs::create_dir_all(jobs_dir())?;
     std::fs::write(jobs_dir().join(format!("{key}.json")), serde_json::to_string_pretty(&job)?)?;
     Ok(Outcome {
-        text: format!("Saved the job \"{name}\". Next time the user can say \"run the {name} job\" and it uses the newest file like {}.", file_name(&src)),
+        text: format!("Saved the job \"{name}\". Next time the user can ask for the {name} job in any words, and it uses the newest file like {}.", file_name(&src)),
         log: Some(format!("Saved job \"{name}\"")),
         caption: None,
     })

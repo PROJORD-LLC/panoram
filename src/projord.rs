@@ -594,7 +594,7 @@ pub fn out_line(resets_at: Option<DateTime<Utc>>) -> String {
         None => String::new(),
     };
     format!(
-        "That's all of today's usage{until}. You can say \u{201c}show me the plans\u{201d}, add your own AI key, or use a model on this computer."
+        "That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer."
     )
 }
 
@@ -712,7 +712,7 @@ pub fn usage_line(u: &Usage) -> String {
 /// The answer to "how much usage do I have left?".
 pub fn usage_answer(on_projord: bool) -> String {
     if !on_projord {
-        return "You're using your own AI, so nothing counts toward Projord usage. Ask \u{201c}how much have I spent?\u{201d} for this session's cost.".to_string();
+        return "You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.".to_string();
     }
     match fetch_usage() {
         Ok(u) => usage_line(&u),
@@ -825,8 +825,8 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-const SHOW: &str = "Say \u{201c}show me the plans\u{201d} to see them.";
-const CANT_CHECK: &str = "I can't check the plans right now. Say \u{201c}show me the plans\u{201d} to open the page.";
+const SHOW: &str = "I can open the plans page if you'd like to see them.";
+const CANT_CHECK: &str = "I can't check the plans right now, but I can open the plans page for you.";
 
 /// The answer to "what plans are there?".
 pub fn plans_line(p: &Plans) -> String {
@@ -1069,16 +1069,16 @@ mod tests {
         assert_eq!(
             plans_line(&p),
             "There's Free. Plus is $10 a month, with 4 times Free's usage. Pro is $20, with 7 times. Max is $60, with 20 times. \
-Paying for a year costs 10 months' price. Enterprise is priced by contract. Say \u{201c}show me the plans\u{201d} to see them."
+Paying for a year costs 10 months' price. Enterprise is priced by contract. I can open the plans page if you'd like to see them."
         );
         assert_eq!(
             plan_price_line(&p, "pro"),
-            "Pro is $20 a month, or $200 a year, with 7 times Free's usage. Say \u{201c}show me the plans\u{201d} to see them."
+            "Pro is $20 a month, or $200 a year, with 7 times Free's usage. I can open the plans page if you'd like to see them."
         );
         assert!(plan_price_line(&p, "ultra").starts_with("There's no plan called ultra. The plans are Free, Plus, Pro, Max and Enterprise."));
         assert_eq!(
             packs_line(&p),
-            "The $5 pack gives 5,000 credits, the $10 pack 10,000 credits and the $25 pack 25,000 credits. Credits are used once the day's usage runs out. Say \u{201c}show me the plans\u{201d} to see them."
+            "The $5 pack gives 5,000 credits, the $10 pack 10,000 credits and the $25 pack 25,000 credits. Credits are used once the day's usage runs out. I can open the plans page if you'd like to see them."
         );
         let mut soon = p.clone();
         soon.on_sale = Some(false);
@@ -1114,7 +1114,7 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
         assert!(is_out(&anyhow::Error::new(out).context("asking")));
         read_headers(Some("0.6"), None);
         assert!(out_now().is_none(), "an answer that went through clears it");
-        assert!(out_line(None).ends_with("add your own AI key, or use a model on this computer."));
+        assert!(out_line(None).ends_with("add your own AI key or use a model on this computer."));
     }
 
     #[test]
