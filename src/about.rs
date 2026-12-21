@@ -15,7 +15,7 @@ use std::sync::Mutex;
 const CAPABILITIES: &[(&[&str], &str)] = &[
     (
         &["computer", "focus_window", "wait_for_screen_change"],
-        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete or give access, Panoram itself stops and asks out loud, and goes ahead only when the user says yes. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too.",
+        "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete, give access, close a window or quit an app, or close a tab it isn't sure the user asked to close (one with unsaved work, or one the user didn't name), Panoram itself stops and asks out loud, and goes ahead only when the user says yes; it asks before minimizing or maximizing a window too, unless the user asked for that. It switches only to windows it was shown, of the app it was asked about. Its reply says what it really did: a claim no step backs up is replaced by the steps it took. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too.",
     ),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
@@ -64,7 +64,8 @@ const VOICE: &[(&str, &str)] = &[
     ("Pano has four voices, two American and two British. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
     ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
     ("Asked for a song, Pano sings Daisy Bell, and it can talk like an old computer until the conversation ends.", "talk like an old computer"),
-    ("Pano hides its message when asked, and moves it, to a corner or out of the way.", "pano clear"),
+    ("Pano hides its message when asked, and moves it, to a corner or out of the way: away from the window in front and the pointer, or it asks where when it can't tell.", "pano clear"),
+    ("Asked what it just did, or why something closed, Pano says the steps of its last task and which windows closed, and offers to open them again (Chrome, Edge and Brave come back with their tabs).", "what did you just do"),
     ("Pano reads out its settings and changes any of them when asked.", "settings"),
     ("Pano connects another AI service when asked.", "connect another ai service"),
     ("Panoram starts with the computer, asleep, unless asked not to, and Pano changes that whenever asked.", "don't start with my computer"),
@@ -100,7 +101,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "3be5f9ad555ab15f";
+const CHECKED_TOOLS: &str = "153cce39ca4df996";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
@@ -279,6 +280,7 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::daisy::asks_song(p)
         || crate::daisy::asks_old_voice(p).is_some()
         || crate::router::bar_command(p, false).is_some()
+        || crate::router::asks_what_pano_did(p)
         || crate::profile::ask(p).is_some()
         || crate::training_voice::ask(p).is_some()
         || crate::projord::ask(p).is_some()
