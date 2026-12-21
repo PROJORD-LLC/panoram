@@ -323,6 +323,31 @@ impl Inputs {
         self.wheel
     }
 
+    /// Records typing without what was typed: every key that types a character becomes "typed"
+    /// (HIDDEN_KEY). Enter, Tab, Backspace, arrows, function keys and shortcuts (with Ctrl, Alt
+    /// or the Windows key held, but not Ctrl+Alt, which types characters on some keyboards) stay.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn hide_typing(&mut self) {
+        let held = |vks: &[u16]| self.keys.iter().any(|k| vks.contains(k));
+        let (ctrl, alt, win) = (held(&[0x11, 0xa2, 0xa3]), held(&[0x12, 0xa4, 0xa5]), held(&[0x5b, 0x5c]));
+        if (ctrl || alt || win) && !(ctrl && alt) {
+            return;
+        }
+        let hide = |vk: &mut u16| {
+            if types_character(*vk) {
+                *vk = HIDDEN_KEY;
+            }
+        };
+        self.tapped.iter_mut().for_each(hide);
+        self.keys.iter_mut().for_each(hide);
+        self.keys.dedup();
+        let held_by: Vec<(u16, String)> = self.held_by.drain().collect();
+        for (mut k, who) in held_by {
+            hide(&mut k);
+            self.held_by.insert(k, who);
+        }
+    }
+
     /// Who acted in this frame: whoever made its events, else whoever holds what's held, else
     /// whoever Pano is acting for (choosing to wait is a step too), else the person.
     pub(crate) fn step_actors(&self, acting: Option<String>) -> Vec<String> {
@@ -340,9 +365,18 @@ impl Inputs {
     }
 }
 
+/// A key that typed a character in a field whose text isn't recorded: named "typed".
+const HIDDEN_KEY: u16 = 0xFE00;
+
+/// Keys that type a character: space, digits, letters, the number pad and punctuation.
+fn types_character(vk: u16) -> bool {
+    matches!(vk, 0x20 | 0x30..=0x39 | 0x41..=0x5a | 0x60..=0x6f | 0xba..=0xc0 | 0xdb..=0xdf | 0xe2)
+}
+
 /// A key's name in the data.
 fn key_name(vk: u16) -> String {
     match vk {
+        HIDDEN_KEY => "typed".into(),
         0x08 => "backspace".into(),
         0x09 => "tab".into(),
         0x0d => "enter".into(),
@@ -804,6 +838,14 @@ mod imp {
         /// The same picture, shared (no copy).
         pub fn full_shared(&self) -> Option<std::sync::Arc<image::RgbaImage>> {
             self.full.clone()
+        }
+
+        /// Changes the last full-size picture in place (the Training Program blacks out what's
+        /// private in it), so everything taken from it afterwards has the change. A copy shared
+        /// earlier keeps the picture it had.
+        pub fn edit_full(&mut self, f: impl FnOnce(&mut image::RgbaImage)) -> Option<&image::RgbaImage> {
+            f(std::sync::Arc::make_mut(self.full.as_mut()?));
+            self.full.as_deref()
         }
 
         /// The picture inside `rect` (screen pixels) at `w`x`h`, and the size captured.
@@ -1316,6 +1358,25 @@ pub(crate) use imp::{app_name, change, client_rect, cursor_in, exe_path, refresh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_what_was_typed() {
+        let mut i = Inputs { keys: vec![0x41], tapped: vec![0x48, 0x49, 0x0d, 0x08, 0x31, 0x25], ..Default::default() };
+        i.held_by.insert(0x41, "person".into());
+        i.hide_typing();
+        let names: Vec<String> = i.tapped.iter().map(|k| key_name(*k)).collect();
+        assert_eq!(names, ["typed", "typed", "enter", "backspace", "typed", "left"]);
+        assert_eq!(i.keys, [HIDDEN_KEY]);
+        assert!(i.held_by.contains_key(&HIDDEN_KEY) && !i.held_by.contains_key(&0x41));
+        // Shortcuts stay: Ctrl+C is a command, not text.
+        let mut c = Inputs { keys: vec![0xa2, 0x43], tapped: vec![0x43], ..Default::default() };
+        c.hide_typing();
+        assert_eq!(c.tapped, [0x43]);
+        // Ctrl+Alt types characters on some keyboards: hidden.
+        let mut g = Inputs { keys: vec![0xa2, 0xa4, 0x51], tapped: vec![0x51], ..Default::default() };
+        g.hide_typing();
+        assert_eq!(g.tapped, [HIDDEN_KEY]);
+    }
 
     #[test]
     fn shrinks_frames() {
