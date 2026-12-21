@@ -152,6 +152,8 @@ pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
 fn download(url: &str, to: &Path, sha256: &str, say: &dyn Fn(String)) -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
+    // The orb splits into six while it downloads (part P).
+    let _orb = crate::orb::transfer();
     let resp = ureq::get(url).call().map_err(|e| anyhow!("download {url}: {e}"))?;
     let total: u64 = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
     let tmp = to.with_extension("part");
