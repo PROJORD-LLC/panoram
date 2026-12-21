@@ -354,8 +354,19 @@ impl Setup {
         let (c, r) = (cancel.clone(), result.clone());
         let _ = std::thread::Builder::new().name("free model".into()).spawn(move || {
             let run = || -> Result<String> {
-                install_engine(&c, &report)?;
-                crate::fetch::get("the free model", &MODEL_SOURCES, &model_files(), &c, &report)?;
+                // One count for the program and the model together, so the bar's line goes from
+                // 0 to 100 once.
+                let total = download_size();
+                let (_, vulkan) = crate::device::cards();
+                let engine = if engine_ready() { 0 } else { engine_archive(vulkan).map(|a| a.2).unwrap_or(0) };
+                let whole = |before: u64| {
+                    let report = &report;
+                    move |p: &crate::fetch::Progress| {
+                        report(&crate::fetch::Progress { what: p.what.clone(), done: (before + p.done).min(total), total })
+                    }
+                };
+                install_engine(&c, &whole(0))?;
+                crate::fetch::get("the free model", &MODEL_SOURCES, &model_files(), &c, &whole(engine))?;
                 if c.load(Ordering::Relaxed) {
                     return Err(crate::fetch::Cancelled.into());
                 }
