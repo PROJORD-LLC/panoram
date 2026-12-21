@@ -4160,6 +4160,7 @@ dependencies = [
  "libc",
  "num2words",
  "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "openh264",
  "ort",
  "pollster",
@@ -4183,6 +4184,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "xcap",
+ "zbus 5.19.0",
 ]
 
 [[package]]

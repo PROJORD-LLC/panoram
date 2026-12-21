@@ -34,10 +34,10 @@ pub const OWN: &str = "You can connect a key from Anthropic, OpenAI, Google Gemi
 pub const HEAR: &str = "Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.";
 
 /// Step 1, not understood.
-pub const UNCLEAR: &str = "I didn't catch that. Say \u{201c}sign in\u{201d} to use your Projord account, or \u{201c}my own AI\u{201d} to connect your own.";
+pub const UNCLEAR: &str = "Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?";
 
 /// Step 2, not understood.
-pub const UNCLEAR_OWN: &str = "I didn't catch which one. Say Anthropic, OpenAI, Google Gemini, OpenRouter, or \u{201c}this computer\u{201d}.";
+pub const UNCLEAR_OWN: &str = "Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.";
 
 /// After answering a question at step 1: what's needed next.
 pub const NEXT_CHOICE: &str = "Would you like to sign in to your Projord account, or connect your own AI?";
@@ -51,6 +51,15 @@ pub fn wants_sign_in(heard: &str) -> bool {
         "sign in", "sign me in", "sign into", "sign me into", "signing in", "log in", "log me in", "log into", "log me into", "login", "logging in", "sign on", "projord", "pro jord",
         "progord", "pro george", "progeorge", "projor", "pro jor", "my account",
     ])
+}
+
+/// "Try again", "let's try that again": back to signing in, after it timed out, was turned down or
+/// couldn't reach Projord (those lines offer to try again).
+pub fn wants_retry(heard: &str) -> bool {
+    let w = words(heard);
+    ["try again", "try it again", "try that again", "retry", "give it another go", "another try"]
+        .iter()
+        .any(|p| w.contains(&format!(" {p} ")))
 }
 
 /// "Sign in to Projord" while Pano is running: both the signing in and Projord named, so
@@ -164,18 +173,18 @@ pub fn wants_other(heard: &str) -> bool {
 
 pub const OTHER: &str = "Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?";
 
-pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it, load a model that can see images, like Qwen3.5 9B, then say \u{201c}done\u{201d}.";
+pub const NO_LOCAL: &str = "I don't see a program running a model on this computer. I've opened Ollama's download page: install it and load a model that can see images, like Qwen3.5 9B. Let me know when it's ready.";
 
 /// Said to anything else while waiting for a copied key: no AI is connected yet to answer it.
 pub fn waiting_key_line(p: Provider) -> String {
     format!(
-        "I can answer once an AI is connected. Copy your {} key from the page I opened, then say \u{201c}I've copied my key\u{201d}.",
+        "I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.",
         name(p)
     )
 }
 
 /// Said to anything else while waiting for a model program on this computer.
-pub const WAITING_LOCAL: &str = "I can answer once an AI is connected. When a model is loaded in Ollama, LM Studio or llama.cpp, say \u{201c}done\u{201d}.";
+pub const WAITING_LOCAL: &str = "I can answer once an AI is connected. Let me know when a model is loaded in Ollama, LM Studio or llama.cpp.";
 
 pub const CANCELLED: &str = "Okay, I'll leave the AI service as it is.";
 
@@ -190,7 +199,10 @@ pub fn is_cancel(heard: &str) -> bool {
 /// "I've copied my key", "done", "got it".
 pub fn says_copied(heard: &str) -> bool {
     let w = words(heard);
-    ["copied", "copy it", "got it", "done", "ready", "i have it", "i've got it", "pasted", "it's copied"]
+    [
+        "copied", "copy it", "got it", "done", "ready", "i have it", "i've got it", "pasted", "it's copied", "all set", "here it is",
+        "here you go", "i've got the key", "i have the key", "got the key", "finished",
+    ]
         .iter()
         .any(|p| w.contains(&format!(" {p} ")))
 }
@@ -211,7 +223,7 @@ pub fn key_page_line(p: Provider) -> String {
         Provider::Local => "",
     };
     format!(
-        "I've opened {}'s page for making a key in your browser. {tip} Copy the key, then say \u{201c}I've copied my key\u{201d}.",
+        "I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.",
         name(p)
     )
 }
@@ -334,13 +346,13 @@ pub fn sign_in_page_line(code: &str) -> (String, String) {
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
     let line = |c: &str| {
-        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. Say \u{201c}never mind\u{201d} to choose another way.")
+        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. If you'd rather choose another way, just tell me.")
     };
     (line(code), line(&crate::account::spoken_code(code)))
 }
 
-pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. Say \u{201c}sign in\u{201d} to try again, or choose another way.";
-pub const SIGN_IN_DENIED: &str = "The sign-in was turned down on the page. Say \u{201c}sign in\u{201d} to try again, or choose another way.";
+pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again, or you can choose another way.";
+pub const SIGN_IN_DENIED: &str = "The sign-in was turned down on the page. We can try again, or you can choose another way.";
 pub const SIGN_IN_FAILED: &str = "I can't reach Projord to sign in right now. Try again in a moment, or choose another way.";
 pub const SIGN_IN_CANCELLED: &str = "Okay, I won't sign in.";
 pub const ALREADY_SIGNED_IN: &str = "You're already signed in to Projord.";
@@ -400,6 +412,11 @@ mod tests {
     fn hears_when_the_key_is_copied() {
         assert!(says_copied("I've copied my key."));
         assert!(says_copied("Okay, got it."));
+        assert!(says_copied("All set, here you go."));
+        assert!(says_copied("I've got the key now"));
+        assert!(wants_retry("Let's try that again."));
+        assert!(!wants_retry("Gemini"));
+        assert!(!wants_retry("What were the options again?"));
         assert!(!says_copied("Wait a second."));
     }
 
@@ -425,12 +442,12 @@ pub fn agreement_line(a: &crate::account::Agreement) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
-    format!("Projord has updated its {names}. They're linked here. To keep using Projord's AI, say \u{201c}I agree\u{201d}. Otherwise, say \u{201c}no\u{201d}.")
+    format!("Projord has updated its {names}. They're linked here. To keep using Projord's AI, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.")
 }
 
 pub const AGREED: &str = "Thanks, that's recorded.";
 pub const AGREEMENT_DECLINED: &str = "Okay. I won't use Projord's AI until you agree. You can keep going with your own AI key or a model on this computer, or delete your Projord account at accounts.projord.com.";
-pub const AGREEMENT_UNCLEAR: &str = "To keep using Projord's AI, say \u{201c}I agree\u{201d}. Otherwise, say \u{201c}no\u{201d}.";
+pub const AGREEMENT_UNCLEAR: &str = "To keep using Projord's AI, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.";
 pub const AGREEMENT_FAILED: &str = "I couldn't reach Projord to record that. Say \u{201c}I agree\u{201d} again in a moment.";
 
 /// The pages as links for the bar (the only clickable words there).
