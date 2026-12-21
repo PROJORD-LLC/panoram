@@ -4,7 +4,7 @@
 //! asks for is done: each action is checked against the task's expected steps, and the next
 //! saved screen is sent back. Nothing on this computer is ever clicked or typed.
 //!
-//! `Panoram --task-check <anthropic|openai|gemini|local> <model> [--level L] [--ids a,b]
+//! `Panoram --task-check <anthropic|openai|gemini|local|projord> <model> [--level L] [--ids a,b]
 //! [--limit N] [--out results.jsonl]`, and `Panoram --route-check <service> <model>` for how
 //! well the router sorts the same requests into levels. Grading rules: tests/tasks/README.md.
 
@@ -81,8 +81,24 @@ fn settings(provider: &str, model: &str) -> Result<RunSettings> {
         "gemini" | "google" => Provider::Gemini,
         "local" => Provider::Local,
         "openrouter" => Provider::OpenRouter,
+        // Projord's own model straight from its server (cloud/projord-model), not through the
+        // relay: PANORAM_TASK_URL (the server's address plus /v1) and PANORAM_TASK_KEY.
+        "projord" => Provider::Projord,
         other => bail!("unknown service {other}"),
     };
+    if p == Provider::Projord {
+        let url = std::env::var("PANORAM_TASK_URL").map_err(|_| anyhow!("set PANORAM_TASK_URL to the server's address plus /v1"))?;
+        return Ok(RunSettings {
+            provider: p,
+            api_key: std::env::var("PANORAM_TASK_KEY").unwrap_or_default(),
+            base_url: url.trim_end_matches('/').to_string(),
+            agent_model: model.into(),
+            fast_model: Some(model.into()),
+            router_model: model.into(),
+            projord: false,
+            simple_local: None,
+        });
+    }
     let with_keys = crate::config::app_dir().join("config.with-keys.json");
     let cfg: Config = std::fs::read_to_string(&with_keys)
         .ok()
@@ -310,7 +326,7 @@ struct Outcome {
 
 fn cost(s: &RunSettings, before: crate::usage::Totals, after: crate::usage::Totals, searches: u64) -> f64 {
     let (input, cached, output) = (after.input - before.input, after.cached - before.cached, after.output - before.output);
-    let tokens = if s.provider == Provider::Local {
+    let tokens = if matches!(s.provider, Provider::Local | Provider::Projord) {
         0.0
     } else if let Some((i, c, o)) = price(&s.agent_model) {
         ((input - cached) as f64 * i + cached as f64 * c + output as f64 * o) / 1e6
@@ -321,6 +337,15 @@ fn cost(s: &RunSettings, before: crate::usage::Totals, after: crate::usage::Tota
     tokens + searches as f64 * search_price(s.provider)
 }
 
+/// An experiment (PANORAM_TASK_STABLE_PREFIX=1), not what Panoram sends: the screen size moved
+/// out of the instructions into the request, so the instructions and tools are the same for every
+/// screen and can be cached once on a server for everyone.
+fn stable_prefix(system: String, text: String) -> (String, String) {
+    let size = "You see the primary display through screenshots that are 1366x768 pixels; all coordinates you give are in that pixel space.";
+    let system = system.replace(&format!(" {size}"), " You see the primary display through screenshots; <screen> in the request says their size.");
+    (system, format!("<screen>Screenshots are 1366x768 pixels; all coordinates you give are in that pixel space.</screen>\n{text}"))
+}
+
 /// Runs one screen task: the model acts, each action is checked, nothing is executed.
 fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
     let step = &task["steps"][0];
@@ -329,8 +354,12 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
     let alts: Vec<Vec<Value>> = step["expect"].as_array().map(|a| a.iter().map(|x| x.as_array().cloned().unwrap_or_default()).collect()).unwrap_or_default();
     let strict_after = task["forbid"].is_array() || task["no_enter"] == true || task["no_send_keys"] == true;
     let mut judge = Judge { set, screen: start.clone(), cursor: None };
-    let mut session = brain::new_session(s, crate::agent::system_prompt(1366, 768));
-    let text = request_text(set, task);
+    let (system, text) = if std::env::var_os("PANORAM_TASK_STABLE_PREFIX").is_some() {
+        stable_prefix(crate::agent::system_prompt(1366, 768), request_text(set, task))
+    } else {
+        (crate::agent::system_prompt(1366, 768), request_text(set, task))
+    };
+    let mut session = brain::new_session(s, system);
     let mut out = Outcome::default();
     let t0 = Instant::now();
     let mut turn = session.start(&text, &screen_b64(set, &start)?)?;
@@ -511,13 +540,22 @@ pub fn check(args: &[String]) -> Result<()> {
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     require_terms()?;
     let s = settings(provider, model)?;
-    crate::usage::set_free(s.provider == Provider::Local);
+    // Projord's own model is paid by the GPU-hour, not the token: its cost is the server's bill.
+    crate::usage::set_free(matches!(s.provider, Provider::Local | Provider::Projord));
     let set = load(&dir())?;
     let level = opt("--level");
     let ids: Option<Vec<String>> = opt("--ids").map(|v| v.split(',').map(str::to_string).collect());
     let limit: usize = opt("--limit").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
     let every: usize = opt("--every").and_then(|v| v.parse().ok()).unwrap_or(1);
     let out_path = opt("--out");
+    // --save-requests DIR: a copy of each request in the OpenAI format (Projord's own model, a
+    // local server, OpenRouter), for eval_served.py's load test.
+    if let Some(t) = opt("--temperature").and_then(|v| v.parse().ok()) {
+        *brain::TEMPERATURE.lock().map_err(|_| anyhow!("lock"))? = Some(t);
+    }
+    if let Some(d) = opt("--save-requests") {
+        *brain::SAVE_REQUESTS.lock().map_err(|_| anyhow!("lock"))? = Some(PathBuf::from(d));
+    }
     let mut file = match &out_path {
         Some(p) => Some(std::fs::OpenOptions::new().create(true).append(true).open(p)?),
         None => None,

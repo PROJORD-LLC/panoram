@@ -1,75 +1,160 @@
 """Projord's own model, served on Modal (projord-accounts docs/PROJORD-MODEL.md).
 
-Not deployed yet. An OpenAI-compatible API (vLLM) on one H100, which the relay at
+Not deployed yet. An OpenAI-compatible API (vLLM), which the relay at
 accounts.projord.com/api/ai/projord/ forwards to with PROJORD_MODEL_URL (this app's URL plus /v1)
-and PROJORD_MODEL_KEY. Nothing else should call it.
+and PROJORD_MODEL_KEY. Nothing else should call it, except eval_served.py while measuring.
 
-    modal deploy serve.py      put it live (scales to zero when idle)
-    modal serve serve.py       a temporary copy for measuring
+    modal run serve.py::download                      weights into the volume, once per model
+    PROJORD_SETUP=int4-l40s modal serve serve.py      a temporary copy for measuring
+    PROJORD_SETUP=int4-l40s modal deploy serve.py     put it live (scales to zero when idle)
+
+PROJORD_SETUP picks the model, its quantization and the card (SETUPS below). COST.md (this
+folder) says which to measure, what the measuring costs and the rule for switching. Swapping is a
+redeploy with a new setup; the relay and Panoram don't change, and the name served stays
+"projord-1".
 
 The key is the Modal secret "projord-model" (PROJORD_MODEL_KEY, the same value as the Worker's).
-WEIGHTS picks what runs: the base model from Hugging Face, or a fine-tuned one saved in the
-"projord-model-weights" volume (a folder name there). Swapping is a redeploy with a new WEIGHTS;
-the relay and Panoram don't change.
 
 Privacy: recent vLLM logs prompts and replies only when started with --enable-log-requests, which
 this never passes; check the container's log on the version measured before switching it on.
 Requests live in the container's memory while they're answered, and the volume holds only model
-weights.
+weights and vLLM's compile cache.
 """
 
+import json
 import os
 import subprocess
+import threading
+import time
+import urllib.request
 
 import modal
 
-# The base model: Qwen3.5-35B-A3B (Apache 2.0), FP8 so it fits one 80 GB card. A folder in the
-# volume instead (for example "projord-1-ft1") serves a fine-tuned copy.
-WEIGHTS = os.environ.get("PROJORD_WEIGHTS", "Qwen/Qwen3.5-35B-A3B-FP8")
+# What can be served. Each is a model (a Hugging Face id, or a folder in the volume for a
+# fine-tuned copy), how vLLM loads it, the card, and how many requests one card answers at once.
+SETUPS = {
+    # The first choice (December 2026): the 35B MoE in FP8 on an H100.
+    "fp8-h100": {"model": "Qwen/Qwen3.5-35B-A3B-FP8", "gpu": "H100", "max_seqs": 32},
+    # The same model, Qwen's own 4-bit (GPTQ-Int4, about 20 GB) on a card at under half the price.
+    "int4-l40s": {"model": "Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", "gpu": "L40S", "max_seqs": 24},
+    # The 4-bit model on an H100: more steps an hour than FP8, for when the card is busy.
+    "int4-h100": {"model": "Qwen/Qwen3.5-35B-A3B-GPTQ-Int4", "gpu": "H100", "max_seqs": 48},
+    # The smaller 9B (dense), FP8 made by vLLM as it loads (Qwen publishes no 4-bit 9B).
+    "9b-l4": {"model": "Qwen/Qwen3.5-9B", "quant": "fp8", "gpu": "L4", "max_seqs": 8},
+    "9b-l40s": {"model": "Qwen/Qwen3.5-9B", "quant": "fp8", "gpu": "L40S", "max_seqs": 24},
+    # The 9B with Projord's fine-tune (training/projord_ai, branch projord-ai-training): the LoRA
+    # adapter saved in the volume as "projord-1-ft1", served under the same name.
+    "9b-ft-l40s": {"model": "Qwen/Qwen3.5-9B", "quant": "fp8", "adapter": "projord-1-ft1", "gpu": "L40S", "max_seqs": 24},
+}
+SETUP = os.environ.get("PROJORD_SETUP", "fp8-h100")
+CHOSEN = dict(SETUPS[SETUP])
+# A fine-tuned folder in the volume instead of the setup's model (merged weights).
+if os.environ.get("PROJORD_WEIGHTS"):
+    CHOSEN["model"] = os.environ["PROJORD_WEIGHTS"]
+
 # The name the relay sends (PROJORD_MODEL_SERVED in the Worker).
 SERVED = "projord-1"
 # vLLM's Qwen3.5 recipe needs at least 0.17.0. Raise it to the version measured.
 VLLM = "vllm==0.17.0"
-# Screen steps are short: the instructions, a few screenshots and the step so far.
+# A task's conversation: the instructions and tools (about 5,000 tokens), up to 8 screenshots
+# (Panoram keeps 3 once there are more than 8, brain.rs prune_images) and the steps between.
 MAX_LEN = 32768
+# Seconds a card stays up after its last request. Panoram moves a step that waits too long to the
+# next model (projord.rs), so a cold start costs a slower answer, not a failed one; a short window
+# saves the idle tail after each burst of tasks.
+IDLE = int(os.environ.get("PROJORD_IDLE", "120"))
 
 app = modal.App("projord-model")
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(VLLM, "huggingface_hub[hf_transfer]")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": "/weights/hf"})
+    .env({
+        "HF_HUB_ENABLE_HF_TRANSFER": "1",
+        "HF_HOME": "/weights/hf",
+        # Reads weights from the volume, never from the internet once download has run.
+        "HF_HUB_OFFLINE": "1",
+        # vLLM's compiled kernels kept between starts: a later cold start skips compiling.
+        "VLLM_CACHE_ROOT": "/weights/vllm-cache",
+    })
 )
 weights = modal.Volume.from_name("projord-model-weights", create_if_missing=True)
 secret = modal.Secret.from_name("projord-model")
 
 
+@app.function(image=image, volumes={"/weights": weights}, timeout=3600, env={"HF_HUB_OFFLINE": "0"})
+def download(model: str = ""):
+    """Saves a model's weights in the volume, so starting a card never waits on a download."""
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(model or CHOSEN["model"])
+    weights.commit()
+
+
+def _args() -> list:
+    m = CHOSEN["model"]
+    path = m if "/" in m else f"/weights/{m}"
+    args = [
+        "vllm", "serve", path,
+        "--host", "0.0.0.0", "--port", "8000",
+        "--api-key", os.environ["PROJORD_MODEL_KEY"],
+        "--max-model-len", str(MAX_LEN),
+        # The instructions and tools are the same for every task, and each step resends the task
+        # so far: both are read once and reused while they stay in the cache.
+        # Qwen3.5 mixes attention with Gated DeltaNet layers, whose cache vLLM keeps only every
+        # few hundred tokens ("align" mode, its default for these models): a long shared start
+        # still hits. The answer's usage says how much came from the cache (eval_served.py load).
+        "--enable-prefix-caching",
+        "--enable-prompt-tokens-details",
+        # Requests answered together on one card, so it stays busy while any are waiting.
+        "--max-num-seqs", str(CHOSEN["max_seqs"]),
+        "--limit-mm-per-prompt", json.dumps({"image": 10}),
+        "--gpu-memory-utilization", "0.92",
+        # Panoram's tools (the computer, waiting, drawing) as Qwen calls them.
+        "--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder",
+        "--reasoning-parser", "qwen3",
+        # Answers without thinking first unless a request asks (Panoram's steps don't).
+        "--default-chat-template-kwargs", '{"enable_thinking": false}',
+    ]
+    if CHOSEN.get("quant"):
+        args += ["--quantization", CHOSEN["quant"]]
+    if CHOSEN.get("adapter"):
+        # The base model answers under another name; the adapter is "projord-1".
+        args += ["--served-model-name", "base", "--enable-lora", "--max-lora-rank", "64",
+                 "--lora-modules", f"{SERVED}=/weights/{CHOSEN['adapter']}"]
+    else:
+        args += ["--served-model-name", SERVED]
+    return args
+
+
+def _warm_up():
+    """One small request once the server answers, so the first person's step doesn't pay for
+    loading kernels and filling the cache with the instructions."""
+    key = os.environ["PROJORD_MODEL_KEY"]
+    body = json.dumps({"model": SERVED, "max_tokens": 1, "messages": [{"role": "user", "content": "Hi"}]}).encode()
+    for _ in range(900):
+        try:
+            req = urllib.request.Request("http://127.0.0.1:8000/v1/chat/completions", body,
+                                         {"content-type": "application/json", "authorization": f"Bearer {key}"})
+            urllib.request.urlopen(req, timeout=60).read()
+            return
+        except Exception:
+            time.sleep(1)
+
+
 @app.function(
     image=image,
-    gpu="H100",
+    gpu=CHOSEN["gpu"],
     volumes={"/weights": weights},
     secrets=[secret],
-    # Stays up 5 minutes after the last request, then scales to zero (no charge while idle).
-    scaledown_window=300,
+    # No card while nobody's asking (no charge), and up IDLE seconds after the last request.
+    min_containers=0,
+    scaledown_window=IDLE,
     timeout=24 * 3600,
     # The bill's ceiling: at most two cards at once, whatever the traffic.
     max_containers=2,
 )
-@modal.concurrent(max_inputs=32)
+@modal.concurrent(max_inputs=CHOSEN["max_seqs"])
 @modal.web_server(port=8000, startup_timeout=900)
 def serve():
-    path = WEIGHTS if "/" in WEIGHTS else f"/weights/{WEIGHTS}"
-    subprocess.Popen(
-        [
-            "vllm", "serve", path,
-            "--served-model-name", SERVED,
-            "--host", "0.0.0.0", "--port", "8000",
-            "--api-key", os.environ["PROJORD_MODEL_KEY"],
-            "--max-model-len", str(MAX_LEN),
-            "--enable-prefix-caching",
-            # Panoram's tools (the computer, waiting, drawing) as Qwen calls them.
-            "--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder",
-            "--reasoning-parser", "qwen3",
-            # Answers without thinking first unless a request asks (Panoram's steps don't).
-            "--default-chat-template-kwargs", '{"enable_thinking": false}',
-        ]
-    )
+    subprocess.Popen(_args())
+    threading.Thread(target=_warm_up, daemon=True).start()
