@@ -113,17 +113,24 @@ pub struct Spoken {
     pub marks: Vec<usize>,
 }
 
+/// The voice's folder under Panoram's models folder.
+pub const DIR: &str = "voice";
+
 pub fn dir() -> PathBuf {
-    crate::config::models_dir().join("voice")
+    crate::config::models_dir().join(DIR)
 }
 
 /// Where the files come from: Projord's download server (Kokoro-82M's weights with weight norm
-/// folded in, the four voices, and the pronunciation files), with the same files on Hugging Face
-/// when it can't be reached. Each file is checked against its SHA-256 wherever it came from.
+/// folded in, the four voices, and the pronunciation files; the weights in 256 MB parts), with
+/// the same files on Hugging Face when it can't be reached. The full build carries them
+/// (bundle.rs). Each file is checked against its SHA-256 wherever it came from (fetch.rs).
 pub const REPO: &str = "https://builds.projord.com/models/kokoro-82m-panoram";
 pub const BACKUP: &str = "https://huggingface.co/projord/kokoro-82m-panoram/resolve/main";
+pub const SOURCES: [&str; 2] = [REPO, BACKUP];
 
-/// Each file and its SHA-256.
+/// Each file and its SHA-256. The weights are 32-bit until the owner picks 16-bit or 32-bit; to
+/// swap them, upload the other file under the same name (scripts/upload-parts.py) and change its
+/// SHA-256 here. Everyone already set up downloads it once, as the SHA-256 changed.
 pub const FILES: &[(&str, &str)] = &[
     ("kokoro.safetensors", "2ebf36596bc48b5ac3595baccf81fc1bad53951e32a3397c44d77323bcb6f6c4"),
     ("voices.safetensors", "59f431c8ea0e78a8d6c8807d482860d4098e5c80803f27dd1c828431d55441cf"),
@@ -135,55 +142,19 @@ pub const FILES: &[(&str, &str)] = &[
     ("guess_gb.bin", "334188b56eb05159d7359990ae919a8f6200bf5b538f3ab3c1231471a1f2f09c"),
 ];
 
-/// Downloads whatever's missing. `say` gets progress for the status line.
-pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
-    for (f, sha) in FILES {
-        if !dir.join(f).exists() {
-            if let Err(e) = download(&format!("{REPO}/{f}"), &dir.join(f), sha, say) {
-                crate::logs::append("note", &format!("Voice download from Projord failed ({e:#}); trying Hugging Face."));
-                download(&format!("{BACKUP}/{f}"), &dir.join(f), sha, say)?;
-            }
-        }
-    }
-    Ok(())
+/// The files, in `dir`.
+pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
+    FILES.iter().map(|(f, sha)| crate::fetch::File::new(f, dir.join(f), sha)).collect()
 }
 
-fn download(url: &str, to: &Path, sha256: &str, say: &dyn Fn(String)) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
-    // The orb splits into six while it downloads (part P).
-    let _orb = crate::orb::transfer();
-    let resp = ureq::get(url).call().map_err(|e| anyhow!("download {url}: {e}"))?;
-    let total: u64 = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
-    let tmp = to.with_extension("part");
-    let mut out = std::fs::File::create(&tmp)?;
-    let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut hash = Sha256::new();
-    let (mut done, mut next) = (0u64, 10u64);
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
+/// Copies or downloads whatever's missing or changed. `say` gets progress for the status line.
+pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    crate::fetch::get("Pano's voice", &SOURCES, &files(dir), &stop, &|p| {
+        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
+            say(format!("Downloading Pano's voice\u{2026} {n}%"));
         }
-        out.write_all(&buf[..n])?;
-        hash.update(&buf[..n]);
-        done += n as u64;
-        if total > 1_000_000 && done * 100 / total >= next {
-            say(format!("Downloading Pano's voice… {}%", done * 100 / total));
-            next += 10;
-        }
-    }
-    out.flush()?;
-    drop(out);
-    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if got != sha256 {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("{url} isn't the expected file (SHA-256 {got})");
-    }
-    std::fs::rename(&tmp, to)?;
-    Ok(())
+    })
 }
 
 impl Model {

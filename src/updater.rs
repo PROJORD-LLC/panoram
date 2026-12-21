@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The latest release on Projord's download server: { "tag", "files": { name: { url, size,
-/// sha256 } } }, written by the release workflow after the files it lists.
+/// sha256 } }, "downloads": ... }, written by the release workflow after the files it lists.
+/// `files` lists the lighter build for updates under each platform's name; `downloads` the full
+/// build the website offers, with the speech model and voice in it (bundle.rs).
 const OWN_LATEST: &str = "https://builds.projord.com/panoram/latest.json";
 /// The same release on GitHub, when Projord's server can't be reached.
 const LATEST: &str = "https://api.github.com/repos/PROJORD-LLC/panoram/releases/latest";
@@ -41,9 +43,11 @@ fn from_own(v: &Value) -> Option<Found> {
     })
 }
 
-/// Reads GitHub's latest release. None while its files are still being attached.
+/// Reads GitHub's latest release: the lighter build, or the full one for a release from before
+/// there were two. None while its files are still being attached.
 fn from_github(release: &Value) -> Option<Found> {
-    let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == ASSET)?;
+    let assets = release["assets"].as_array()?;
+    let asset = assets.iter().find(|a| a["name"] == UPDATE_ASSET).or_else(|| assets.iter().find(|a| a["name"] == ASSET))?;
     Some(Found {
         tag: release["tag_name"].as_str()?.to_string(),
         url: asset["browser_download_url"].as_str()?.to_string(),
@@ -81,6 +85,14 @@ const ASSET: &str = if cfg!(windows) {
     "Panoram-macOS.zip"
 } else {
     "Panoram-Linux-x86_64.tar.gz"
+};
+/// The lighter build of it on GitHub, without the speech model and voice.
+const UPDATE_ASSET: &str = if cfg!(windows) {
+    "Panoram-update.exe"
+} else if cfg!(target_os = "macos") {
+    "Panoram-macOS-update.zip"
+} else {
+    "Panoram-Linux-x86_64-update.tar.gz"
 };
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -363,6 +375,11 @@ mod tests {
         // A release whose file for this platform isn't up yet is skipped, not an error.
         assert_eq!(from_own(&serde_json::json!({ "tag": "v0.5.0", "files": {} })), None);
         assert_eq!(from_github(&serde_json::json!({ "tag_name": "v0.5.0", "assets": [] })), None);
+        // The lighter build is picked over the full one.
+        let both = serde_json::json!({ "tag_name": "v0.5.0", "assets": [
+            { "name": ASSET, "browser_download_url": "https://github.com/x/full", "size": 500, "digest": "sha256:aa" },
+            { "name": super::UPDATE_ASSET, "browser_download_url": "https://github.com/x/light", "size": 40, "digest": "sha256:bb" }] });
+        assert_eq!(from_github(&both).unwrap().url, "https://github.com/x/light");
     }
 
     #[test]

@@ -37,6 +37,8 @@ pub struct Engine {
     current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// Why it turned itself off: "Escape pressed", or the words that turned it off.
     off_reason: Arc<Mutex<String>>,
+    /// It stopped because "go to sleep" was said (part K, sleep.rs), not to turn off.
+    asleep: Arc<AtomicBool>,
 }
 
 struct Task {
@@ -56,6 +58,18 @@ impl Engine {
         bar: Option<(Arc<Overlay>, Arc<VoiceMeter>)>,
         greeting: Option<String>,
     ) -> Engine {
+        Self::start_woken(settings, ui, bar, greeting, None)
+    }
+
+    /// Like [`Engine::start_with`], with `first` (what was asked with Pano's name while asleep)
+    /// handled as soon as it starts.
+    pub fn start_woken(
+        settings: RunSettings,
+        ui: UiHandle,
+        bar: Option<(Arc<Overlay>, Arc<VoiceMeter>)>,
+        greeting: Option<String>,
+        first: Option<ears::Heard>,
+    ) -> Engine {
         let (overlay, voice_meter) = match bar {
             Some(b) => b,
             None => {
@@ -74,8 +88,10 @@ impl Engine {
             running: running.clone(),
             current_cancel: current_cancel.clone(),
             off_reason: Arc::new(Mutex::new("Escape pressed".into())),
+            asleep: Arc::new(AtomicBool::new(false)),
         };
         let off_reason = engine.off_reason.clone();
+        let asleep = engine.asleep.clone();
 
         // Escape, pressed anywhere, turns Panoram off at once: the task stops mid-action and the
         // window catches up on its next frame (see `is_running`).
@@ -98,7 +114,7 @@ impl Engine {
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting))
+            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting, first, asleep))
             .expect("spawn controller");
         engine
     }
@@ -125,6 +141,7 @@ impl Engine {
             running: running.clone(),
             current_cancel: Arc::new(Mutex::new(None)),
             off_reason: Arc::new(Mutex::new(String::new())),
+            asleep: Arc::new(AtomicBool::new(false)),
         };
         // Escape turns Panoram off here too, as everywhere.
         {
@@ -149,6 +166,11 @@ impl Engine {
     /// False once stopped, including by the Escape key or by voice.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
+    }
+
+    /// Whether it stopped to go to sleep ("Pano, go to sleep"), rather than to turn off.
+    pub fn went_to_sleep(&self) -> bool {
+        self.asleep.load(Ordering::Relaxed)
     }
 
     /// Why it turned itself off, once `is_running` is false.
@@ -864,7 +886,10 @@ fn connect_by_voice(
         /// Step 2: which of their own (a service's key, or this computer).
         Own,
         Key(Provider),
-        LocalProgram,
+        /// Asked whether to download the free model.
+        FreeModel,
+        /// Setting the free model up (free_model.rs).
+        Downloading,
     }
     let ask = |text: &str, tone: Tone| {
         ui.notice(text.to_string(), tone, &[]);
@@ -872,6 +897,31 @@ fn connect_by_voice(
     };
     let _hear = crate::whisper::hint(connect::HEAR);
     let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
+    // The free model, when no model program is running: started if it's here, or offered.
+    let mut setup: Option<crate::free_model::Setup> = None;
+    let begin_free = || {
+        let ui = ui.clone();
+        crate::free_model::Setup::begin(move |p| {
+            if let Some(n) = p.percent() {
+                ui.status(format!("Downloading the free model\u{2026} {n}%"));
+            }
+        })
+    };
+    let offer_free = |setup: &mut Option<crate::free_model::Setup>| -> Wait {
+        if crate::free_model::installed() {
+            ask(crate::free_model::STARTING, Tone::Normal);
+            *setup = Some(begin_free());
+            return Wait::Downloading;
+        }
+        let fit = crate::free_model::fit();
+        let (line, question) = crate::free_model::offer_line(&fit, crate::free_model::download_size());
+        ask(&line, Tone::Normal);
+        if question {
+            Wait::FreeModel
+        } else {
+            Wait::Own
+        }
+    };
     let finish = |c: Connection| {
         ui.log(format!(
             "Connected by voice: {}",
@@ -895,11 +945,7 @@ fn connect_by_voice(
                 finish(c);
                 return true;
             }
-            None => {
-                connect::open_page(Provider::Local.key_url());
-                ask(connect::NO_LOCAL, Tone::Normal);
-                wait = Wait::LocalProgram;
-            }
+            None => wait = offer_free(&mut setup),
         },
         Some(Some(p)) if p != Provider::Local => {
             connect::open_page(p.key_url());
@@ -916,7 +962,24 @@ fn connect_by_voice(
     while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                // The free model, set up in the background: connected once it answers.
+                if let Some(r) = setup.as_ref().and_then(|s| s.result()) {
+                    setup = None;
+                    match r {
+                        Ok(url) => {
+                            finish(Connection::Local(url));
+                            return true;
+                        }
+                        Err(why) if why == "stopped" => {}
+                        Err(why) => {
+                            ask(&crate::free_model::failed_line(&why), Tone::Warning);
+                            wait = Wait::FreeModel;
+                        }
+                    }
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => return false,
         };
         if heard.over_pano {
@@ -928,6 +991,35 @@ fn connect_by_voice(
             return false;
         }
         ui.user(heard.text.clone());
+        // While the free model downloads: stopping it, or how far along it is.
+        if matches!(wait, Wait::Downloading) {
+            if connect::is_cancel(&heard.text) || crate::free_model::answer(&heard.text) == Some(false) {
+                setup = None;
+                ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
+                wait = Wait::Own;
+            } else {
+                ask(&crate::free_model::busy_line(), Tone::Normal);
+            }
+            continue;
+        }
+        // Asked whether to download it: any yes or no. Anything else goes on below (another
+        // choice, or a question).
+        if matches!(wait, Wait::FreeModel) {
+            match crate::free_model::answer(&heard.text) {
+                Some(true) => {
+                    ask(crate::free_model::STARTED, Tone::Normal);
+                    setup = Some(begin_free());
+                    wait = Wait::Downloading;
+                    continue;
+                }
+                Some(false) => {
+                    ask(&format!("{} {}", crate::free_model::DECLINED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                    continue;
+                }
+                None => {}
+            }
+        }
         // "The first one" etc. in the order this step lists them, and signing in to Projord,
         // before the set phrases and the small model on this computer.
         let first = match wait {
@@ -973,7 +1065,8 @@ fn connect_by_voice(
                 Wait::Choice => connect::NEXT_CHOICE.to_string(),
                 Wait::Own => connect::OWN.to_string(),
                 Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
-                Wait::LocalProgram => "Let me know when a model is loaded.".to_string(),
+                Wait::FreeModel => "Should I download the free model?".to_string(),
+                Wait::Downloading => crate::free_model::busy_line(),
             }
         };
         let service = |label: &str| match label {
@@ -986,13 +1079,9 @@ fn connect_by_voice(
         let mut done: Option<Connection> = None;
         // A choice can be (re)made at any point.
         match meant {
-            Some("local") => match find_local() {
+            Some("local") if !matches!(wait, Wait::FreeModel) => match find_local() {
                 Some(c) => done = Some(c),
-                None => {
-                    connect::open_page(Provider::Local.key_url());
-                    ask(connect::NO_LOCAL, Tone::Normal);
-                    wait = Wait::LocalProgram;
-                }
+                None => wait = offer_free(&mut setup),
             },
             Some(label) if service(label).is_some() => {
                 let p = service(label).unwrap();
@@ -1029,10 +1118,6 @@ fn connect_by_voice(
                         }
                     }
                 }
-                Wait::LocalProgram if matches!(meant, Some("done" | "copied")) => match find_local() {
-                    Some(c) => done = Some(c),
-                    None => ask("I still don't see it. Let me know once a model is loaded in Ollama, LM Studio or llama.cpp.", Tone::Warning),
-                },
                 Wait::Choice => {
                     crate::orb::unclear();
                     ask(connect::UNCLEAR, Tone::Warning)
@@ -1044,7 +1129,8 @@ fn connect_by_voice(
                 // Anything else: no AI is connected to answer it, so say what's needed next
                 // (and the bar doesn't stay on "Thinking").
                 Wait::Key(p) => ask(&connect::waiting_key_line(p), Tone::Normal),
-                Wait::LocalProgram => ask(connect::WAITING_LOCAL, Tone::Normal),
+                Wait::FreeModel => ask("Sorry, I didn't catch that. Should I download the free model?", Tone::Normal),
+                Wait::Downloading => ask(&crate::free_model::busy_line(), Tone::Normal),
             },
         }
         if let Some(c) = done {
@@ -1251,6 +1337,8 @@ fn controller(
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
     greeting: Option<String>,
+    first: Option<ears::Heard>,
+    asleep: Arc<AtomicBool>,
 ) {
     let action = match &settings.fast_model {
         Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
@@ -1339,7 +1427,8 @@ fn controller(
     let mut training_check = Instant::now();
     let mut last_heard = Instant::now();
     // Something said while the training question was up that wasn't an answer: handled next.
-    let mut handed_back: Option<ears::Heard> = None;
+    // Woken by name with a request ("Pano, open Chrome", part K): handled first.
+    let mut handed_back: Option<ears::Heard> = first;
     // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
@@ -1442,6 +1531,26 @@ fn controller(
         let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
         if !busy {
             current = None;
+        }
+
+        // "Pano, go to sleep" (part K): the bar closes and Panoram listens for its name only
+        // (sleep.rs, main.rs). Checked before turning off, which shares some of the words.
+        if crate::sleep::asks_sleep(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            if let Some(t) = &current {
+                t.cancel.store(true, Ordering::Relaxed);
+            }
+            asleep.store(true, Ordering::Relaxed);
+            if let Ok(mut r) = off_reason.lock() {
+                *r = "asleep".into();
+            }
+            ui.log("Going to sleep by voice: listening for Pano's name only.");
+            ui.clear_caption();
+            telemetry::utterance(&raw, "sleep", None);
+            running.store(false, Ordering::Relaxed);
+            ui.status("Asleep");
+            break;
         }
 
         // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before
