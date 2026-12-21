@@ -111,6 +111,10 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std", "obj
 # Also the island bar's window (bar_window/x11.rs): its input shape lets clicks through, and RandR
 # finds the main monitor. Both are only more of x11rb's own protocol code.
 x11rb = { version = "0.13", features = ["randr", "shape"] }
+# The island bar on Wayland desktops with layer-shell (bar_window/wayland.rs): the versions winit
+# already brings in.
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-client = "0.31"
 # The accessibility bus (AT-SPI), to read a control's name before Panoram presses it
 # (screen_guard/read.rs). The version eframe's accessibility support already brings in.
 zbus = "5"
