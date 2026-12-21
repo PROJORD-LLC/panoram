@@ -67,7 +67,7 @@ pub fn classify(
 ) -> Result<Intent> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
     let system = format!("{SYSTEM}{}", crate::profile::ai_hint());
-    let reply = llm::complete_text(s, &s.router_model, &system, &user)?;
+    let reply = llm::complete_simple(s, &system, &user)?;
     Ok(parse(&reply, utterance))
 }
 

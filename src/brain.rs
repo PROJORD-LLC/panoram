@@ -332,8 +332,8 @@ impl Anthropic {
             "fallbacks": "default",
             "messages": self.messages,
         });
-        let headers = llm::anthropic_headers(&self.s.api_key, Some("server-side-fallback-2026-07-01"));
-        let v = post_json(llm::ANTHROPIC_URL, &headers, &body)?;
+        let (url, headers) = llm::anthropic_endpoint(&self.s, Some("server-side-fallback-2026-07-01"))?;
+        let v = post_json(&url, &llm::refs(&headers), &body)?;
 
         let content = v["content"].clone();
         // Keep the assistant turn exactly as returned (thinking blocks included).
@@ -428,7 +428,10 @@ struct OpenAi {
 }
 
 impl OpenAi {
-    fn call(&mut self, input: Value) -> Result<Turn> {
+    /// A request. It points back to this session's own last answer only: a session started on
+    /// OpenAI after another company's model (Projord's AI switching models) has none, so it
+    /// starts from the history Panoram sends, never from an answer nobody saw.
+    fn body(&self, input: Value) -> Value {
         let mut body = json!({
             "model": self.s.agent_model,
             "instructions": self.system,
@@ -441,12 +444,14 @@ impl OpenAi {
         if let Some(p) = &self.previous {
             body["previous_response_id"] = json!(p);
         }
-        let auth = format!("Bearer {}", self.s.api_key);
-        let v = post_json(
-            llm::OPENAI_URL,
-            &[("authorization", auth.as_str()), ("content-type", "application/json")],
-            &body,
-        )?;
+        body
+    }
+
+    fn call(&mut self, input: Value) -> Result<Turn> {
+        let body = self.body(input);
+        let (url, headers) = llm::openai_endpoint(&self.s)?;
+        // Kept only once this answer is back: a failed or abandoned request leaves the chain as it was.
+        let v = post_json(&url, &llm::refs(&headers), &body)?;
         self.previous = v["id"].as_str().map(str::to_string);
 
         let mut turn = Turn {
@@ -756,11 +761,7 @@ impl Gemini {
                 .map(|(n, d, s)| json!({ "name": n, "description": d, "parameters": s }))
                 .collect::<Vec<_>>() }],
         });
-        let v = post_json(
-            &llm::gemini_url(&self.s.agent_model),
-            &[("x-goog-api-key", self.s.api_key.as_str()), ("content-type", "application/json")],
-            &body,
-        )?;
+        let v = llm::post_gemini(&self.s, &self.s.agent_model, &body)?;
         let cand = &v["candidates"][0];
         let content = cand["content"].clone();
         if content.is_null() {
@@ -854,6 +855,23 @@ mod tests {
             .flatten()
             .filter(|p| p["type"] == "image_url")
             .count()
+    }
+
+    #[test]
+    fn openai_after_a_switch_starts_from_panorams_history() {
+        // Projord's AI moved a task to OpenAI from another company's model: the new session
+        // (as new_session makes it) points at no stored answer, only at what Panoram sends.
+        let route = crate::projord::chain(crate::projord::Level::Everyday)
+            .into_iter()
+            .find(|s| s.provider == crate::config::Provider::OpenAI)
+            .unwrap();
+        let mut o = OpenAi { s: route, system: "sys".into(), previous: None };
+        let body = o.body(json!([{ "role": "user", "content": "resume from the screen" }]));
+        assert!(body.get("previous_response_id").is_none());
+        assert_eq!(body["input"][0]["content"], "resume from the screen");
+        // Once its own answer is back, the chain points at that one.
+        o.previous = Some("resp_winner".into());
+        assert_eq!(o.body(json!([]))["previous_response_id"], "resp_winner");
     }
 
     #[test]

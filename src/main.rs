@@ -40,6 +40,7 @@ mod lessons;
 mod local;
 mod logs;
 mod meter;
+mod model_stops;
 mod models;
 mod notes;
 mod overlay;
@@ -55,6 +56,7 @@ mod shortcut;
 mod sheets;
 mod skill;
 mod start;
+mod stream;
 mod takeover;
 mod telemetry;
 mod tester;
@@ -68,6 +70,7 @@ mod voice;
 mod whisper;
 mod pronounce;
 mod profile;
+mod projord;
 mod voice_check;
 
 use config::{Config, Provider};
@@ -945,7 +948,7 @@ impl App {
     /// Starts Pano: in the agreement mode's bar if given, saying `greeting` first if given.
     fn start_with(&mut self, bar: Option<(std::sync::Arc<overlay::Overlay>, std::sync::Arc<meter::VoiceMeter>)>, greeting: Option<String>) {
         let mut s = self.cfg.run_settings();
-        if s.provider.needs_key() && s.api_key.is_empty() {
+        if s.provider.needs_key() && s.api_key.is_empty() && !s.projord {
             self.error = Some("Enter an API key first.".into());
             return;
         }
@@ -968,6 +971,23 @@ impl App {
                         return;
                     }
                 }
+            }
+        }
+        // Projord's AI: simple requests on the model on this computer, when one is installed and
+        // has a model loaded (projord.rs `pick`).
+        if s.projord && crate::projord::pick(crate::projord::Level::Simple, !self.cfg.local_url.trim().is_empty()) == crate::projord::Pick::Local {
+            let url = self.cfg.local_url.trim().trim_end_matches('/').to_string();
+            if let Some(m) = models::first_local(&url) {
+                s.simple_local = Some(Box::new(config::RunSettings {
+                    provider: Provider::Local,
+                    api_key: String::new(),
+                    base_url: url,
+                    agent_model: m.clone(),
+                    fast_model: None,
+                    router_model: m,
+                    projord: false,
+                    simple_local: None,
+                }));
             }
         }
         self.error = None;
@@ -1576,7 +1596,7 @@ impl eframe::App for App {
                         }
 
                         // Back to the first screen, while nothing is connected yet.
-                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() && start::offered() {
+                        if !running && !self.cfg.connected() && self.cfg.terms_accepted() {
                             ui.vertical_centered(|ui| {
                                 if link(ui, egui::RichText::new("Other ways to start").small()).clicked() {
                                     self.cfg.chose_start = false;

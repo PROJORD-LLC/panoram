@@ -24,14 +24,125 @@ pub struct Question {
 /// Added to a local model's answer when the question needed the web.
 const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
 
-/// The answer to show and say, or an error to show.
+/// The answer to show and say, or an error to show. See [`answer_stream`].
 pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
+    answer_stream(s, q, &mut |_| {})
+}
+
+/// The answer, streamed: `on_text` gets each new piece of it as it's written, in order (raw:
+/// [`speakable`] turns a finished sentence into plain words to say). Returns the whole answer,
+/// tidied, once it's done. This is where the voice (part N) plugs in, to start speaking the first
+/// sentence while the rest is still coming.
+///
+/// On Projord's AI an everyday request (a hard one when it searches the web), from the first of its models to start answering; a slow
+/// one has the next started beside it, and one that breaks partway is carried on by the next
+/// without a break (stream.rs). With today's usage gone and a model on this computer loaded,
+/// that model answers instead (it isn't counted). With the person's own key, the same streaming
+/// from their service; OpenRouter and a model on this computer answer in one piece.
+pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    // Their own AI out or not answering for now, and signed in: Projord's AI answers.
+    let fallback;
+    let s = if crate::projord::falling_back(s) {
+        fallback = crate::projord::fallback_settings(s);
+        &fallback
+    } else {
+        s
+    };
+    if s.projord {
+        if let (Some(_), Some(local)) = (crate::projord::out_now(), s.simple_local.as_deref()) {
+            crate::logs::append("projord", "today's usage is out; the model on this computer answers");
+            let a = answer_on(local, q)?;
+            on_text(&a);
+            return Ok(a);
+        }
+        let level = crate::projord::question_level(q.web);
+        return stream_on(&crate::projord::chain(level), Some(crate::projord::first_word_wait(level)), q, on_text);
+    }
+    // Signed in: Projord's AI behind their own, carrying on mid-answer if their key's service runs
+    // out or stops answering (stream.rs); not signed in, their own twice.
+    let behind = if crate::projord::can_fall_back(s) { crate::projord::chain(crate::projord::question_level(q.web)) } else { vec![s.clone()] };
+    match s.provider {
+        Provider::Anthropic | Provider::OpenAI | Provider::Gemini => {
+            let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
+            stream_on(&chain, None, q, on_text)
+        }
+        Provider::OpenRouter | Provider::Local => {
+            let a = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, &mut |_| {}) } else { answer_on(c, q) })?;
+            on_text(&a);
+            Ok(a)
+        }
+    }
+}
+
+/// Plain words to say for a piece of a streamed answer (no markdown, links or citation marks).
+#[allow(dead_code)] // For the voice (part N).
+pub fn speakable(text: &str) -> String {
+    tidy(text)
+}
+
+/// Told to a model carrying on from another's answer that broke partway.
+fn carry_on(question: &str, so_far: &str) -> String {
+    format!(
+        "{question}\n\nYou already started answering this, and your answer so far is below. Carry on from exactly \
+where it stops, mid-word if it stops mid-word. Don't repeat any of it: write only the rest.\n<answer_so_far>\n{so_far}\n</answer_so_far>"
+    )
+}
+
+fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    let facts = if q.about_pano { crate::about::facts() } else { String::new() };
+    let start = |i: usize, so_far: &str| -> crate::stream::Attempt {
+        let s = &chain[i];
+        let search = q.web;
+        let system = system_prompt(&today(), q, search, &facts);
+        let question = if so_far.is_empty() { q.text.clone() } else { carry_on(&q.text, so_far) };
+        match request(s, &answer_model(s), &system, &question, search) {
+            Ok(mut req) => {
+                let url = crate::stream::streaming(s.provider, &req.url, &mut req.body);
+                crate::stream::start(s.provider, url, req.headers, req.body)
+            }
+            Err(e) => {
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                let _ = tx.send(crate::stream::Piece::Failed(e));
+                crate::stream::Attempt { rx, cancel: Default::default() }
+            }
+        }
+    };
+    // From their own key to Projord's AI behind it (noted, and said once when it's out or not
+    // answering); between Projord's models, as failover does.
+    let can_switch = |i: usize, e: &anyhow::Error| {
+        if i == 0 && !chain[0].projord && chain.len() > 1 && chain[1].projord {
+            crate::projord::switch_to_projord(&chain[0], e);
+        }
+        crate::projord::fails_over(e)
+    };
+    let (i, done, text) = crate::stream::run(chain.len(), wait, crate::stream::STALL, &start, &can_switch, on_text)?;
+    let (_, sources) = read(chain[i].provider, &done);
+    let mut a = tidy(&text);
+    if a.is_empty() {
+        bail!("the AI service sent back no answer");
+    }
+    if q.web {
+        if let Some(name) = unnamed_source(&a, &sources) {
+            a.push_str(&format!(" That's from {name}."));
+        }
+    }
+    Ok(a)
+}
+
+fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
     let model = answer_model(s);
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let system = system_prompt(&today(), q, search, &facts);
-    let req = request(s, &model, &system, &q.text, search);
-    let v = send(s.provider, req)?;
+    let req = request(s, &model, &system, &q.text, search)?;
+    let v = match send(s.provider, req) {
+        // Through Projord, a sign-in the relay refused is refreshed once.
+        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+            crate::account::drop_access_token();
+            send(s.provider, request(s, &model, &system, &q.text, search)?)?
+        }
+        r => r?,
+    };
     let (text, sources) = read(s.provider, &v);
     let mut a = tidy(&text);
     if a.is_empty() {
@@ -97,9 +208,8 @@ struct Request {
     body: Value,
 }
 
-fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Request {
-    let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    match s.provider {
+fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Result<Request> {
+    Ok(match s.provider {
         Provider::Anthropic => {
             let mut body = json!({
                 "model": model,
@@ -111,11 +221,8 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "type": "web_search_20260318", "name": "web_search", "max_uses": 3 }]);
             }
-            Request {
-                url: llm::ANTHROPIC_URL.into(),
-                headers: h(&llm::anthropic_headers(&s.api_key, None)),
-                body,
-            }
+            let (url, headers) = llm::anthropic_endpoint(s, None)?;
+            Request { url, headers, body }
         }
         Provider::OpenAI => {
             let mut body = json!({
@@ -127,12 +234,8 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "type": "web_search" }]);
             }
-            let auth = format!("Bearer {}", s.api_key);
-            Request {
-                url: llm::OPENAI_URL.into(),
-                headers: h(&[("authorization", &auth), ("content-type", "application/json")]),
-                body,
-            }
+            let (url, headers) = llm::openai_endpoint(s)?;
+            Request { url, headers, body }
         }
         Provider::Gemini => {
             let mut body = json!({
@@ -143,11 +246,9 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search {
                 body["tools"] = json!([{ "google_search": {} }]);
             }
-            Request {
-                url: llm::gemini_url(model),
-                headers: h(&[("x-goog-api-key", &s.api_key), ("content-type", "application/json")]),
-                body,
-            }
+            // Google with the person's key, or Projord's relay with their sign-in.
+            let (url, headers) = llm::gemini_endpoint(s, model)?;
+            Request { url, headers, body }
         }
         Provider::OpenRouter | Provider::Local => {
             let mut body = json!({
@@ -164,7 +265,7 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             }
             Request { url: llm::chat_url(&s.base_url), headers: llm::compat_headers(s), body }
         }
-    }
+    })
 }
 
 /// Sends the request. If the service refuses the thinking setting as a bad request (a model that
@@ -434,28 +535,30 @@ mod tests {
             agent_model: "strong".into(),
             fast_model: Some("fast".into()),
             router_model: "router".into(),
+            projord: false,
+            simple_local: None,
         }
     }
 
     #[test]
     fn each_service_uses_its_own_search() {
-        let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, llm::ANTHROPIC_URL);
         assert_eq!(r.body["tools"][0]["type"], "web_search_20260318");
         assert_eq!(r.body["tools"][0]["name"], "web_search");
         assert_eq!(r.body["system"], "sys");
         assert_eq!(r.body["messages"][0]["content"], "q");
 
-        let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, llm::OPENAI_URL);
         assert_eq!(r.body["tools"][0]["type"], "web_search");
         assert_eq!(r.body["instructions"], "sys");
 
-        let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true).unwrap();
         assert!(r.url.contains("models/fast:generateContent"));
         assert!(r.body["tools"][0]["google_search"].is_object());
 
-        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true);
+        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true).unwrap();
         assert_eq!(r.url, "https://openrouter.ai/api/v1/chat/completions");
         assert_eq!(r.body["plugins"][0]["id"], "web");
         assert_eq!(r.body["messages"][0]["role"], "system");
@@ -464,11 +567,11 @@ mod tests {
     #[test]
     fn no_search_unless_asked() {
         for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
-            let r = request(&settings(p), "m", "sys", "q", false);
+            let r = request(&settings(p), "m", "sys", "q", false).unwrap();
             assert!(r.body.get("tools").is_none() && r.body.get("plugins").is_none(), "{p:?}");
         }
         // A local server gets no plugins even if asked, and thinking is off.
-        let r = request(&settings(Provider::Local), "m", "sys", "q", true);
+        let r = request(&settings(Provider::Local), "m", "sys", "q", true).unwrap();
         assert!(r.body.get("plugins").is_none());
         assert_eq!(r.body["chat_template_kwargs"]["enable_thinking"], false);
     }

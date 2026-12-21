@@ -1,14 +1,16 @@
 //! Signing in with a Projord account: one email and password for every Projord product, through
 //! Projord's sign-in service at accounts.projord.com (design: projord-accounts repo,
-//! docs/DESIGN.md). Panoram uses its own form and calls the service's API; nobody is sent to a
-//! web page to sign in.
+//! docs/DESIGN.md). Two ways: by voice, "sign in to Projord" opens the sign-in page in the browser
+//! and the account comes back to Panoram ([`device_start`]); or the window's own form, which calls
+//! the service's API.
 //!
 //! The refresh token is kept in the system's credential store (Windows Credential Manager, the
 //! macOS Keychain, the Secret Service on Linux), never in config.json. The access token lasts 15
 //! minutes and is kept in memory only.
 //!
 //! Used for "Sign in" on the first screen, to make a signed-in copy's note results count more
-//! (notes.rs), and later the AI that comes with a paid Projord account.
+//! (notes.rs), and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
+//! account's daily usage, used when there's no AI key or model of the person's own.
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -46,6 +48,27 @@ struct Access {
 /// One lock for the whole session, so two refreshes never race: the second would present a
 /// refresh token that has just been replaced.
 static SESSION: Mutex<Option<Access>> = Mutex::new(None);
+
+/// Whether someone is signed in on this computer, read from the credential store once and kept
+/// in step by signing in and out, so it can be asked every frame (config.rs picks Projord's AI
+/// with it). 0: not read yet, 1: no, 2: yes.
+static SIGNED_IN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn set_signed_in(on: bool) {
+    SIGNED_IN.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether someone is signed in on this computer. Cheap after the first call.
+pub fn is_signed_in() -> bool {
+    match SIGNED_IN.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let on = load().is_some();
+            set_signed_in(on);
+            on
+        }
+        n => n == 2,
+    }
+}
 
 /// An answer from the service that people should see, such as "That email and password don't match."
 #[derive(Debug)]
@@ -92,6 +115,9 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
         return Ok((status, body));
     }
     let err = &body["error"];
+    if err["code"] == "agreement_needed" {
+        note_agreement(err);
+    }
     Err(ApiError {
         status,
         code: err["code"].as_str().unwrap_or("server_error").to_string(),
@@ -131,6 +157,7 @@ fn forget() {
     if let Ok(e) = entry() {
         let _ = e.delete_credential();
     }
+    set_signed_in(false);
 }
 
 /// Keeps a session the service just started or refreshed.
@@ -145,6 +172,11 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
     }
     let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| now_s() + session["expires_in"].as_i64().unwrap_or(0));
     store(&Stored { refresh_token, user: user.clone() })?;
+    set_signed_in(true);
+    match session.get("agreement_needed").filter(|a| a.is_object()) {
+        Some(a) => note_agreement(a),
+        None => set_agreement(None),
+    }
     *access = Some(Access { token, expires_at });
     Ok(user)
 }
@@ -190,6 +222,227 @@ pub fn verify(account_id: &str, code: &str) -> Result<User> {
     keep(&body, &mut access)
 }
 
+// --- Agreeing again --------------------------------------------------------------------------------
+//
+// When projord.com's Terms of Service or Privacy Policy change in a way that matters, every
+// account is asked to agree again (projord-accounts docs/DESIGN.md, "Agreeing again"). The
+// service says so with `agreement_needed`: a 403 from signing in and from its signed-in routes
+// (Projord's AI among them), and a field in a refresh or `/api/me`. Panoram keeps the newest
+// ask here; Pano asks by voice (engine.rs `agree_again_by_voice`), and Projord's AI isn't used until
+// it's agreed.
+
+/// One page to agree to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub version: String,
+}
+
+/// What Projord asks to be agreed to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agreement {
+    pub documents: Vec<Document>,
+    pub agree_url: Option<String>,
+}
+
+static AGREEMENT: Mutex<Option<Agreement>> = Mutex::new(None);
+
+fn set_agreement(a: Option<Agreement>) {
+    if let Ok(mut g) = AGREEMENT.lock() {
+        *g = a;
+    }
+}
+
+/// Reads an `agreement_needed` answer. Only Projord's own pages count as links.
+pub fn parse_agreement(v: &serde_json::Value) -> Option<Agreement> {
+    let ours = |u: &str| u.starts_with("https://projord.com/") || u.starts_with(&format!("{ACCOUNTS_URL}/"));
+    let documents: Vec<Document> = v["documents"]
+        .as_array()?
+        .iter()
+        .filter_map(|d| {
+            let url = d["url"].as_str().filter(|u| ours(u))?.to_string();
+            Some(Document {
+                id: d["id"].as_str()?.to_string(),
+                name: d["name"].as_str().unwrap_or("the terms").to_string(),
+                version: match &d["version"] {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    _ => return None,
+                },
+                url,
+            })
+        })
+        .collect();
+    if documents.is_empty() {
+        return None;
+    }
+    Some(Agreement { documents, agree_url: v["agree_url"].as_str().filter(|u| ours(u)).map(str::to_string) })
+}
+
+fn note_agreement(v: &serde_json::Value) {
+    if let Some(a) = parse_agreement(v) {
+        set_agreement(Some(a));
+    }
+}
+
+/// What Projord is waiting for the person to agree to, if anything.
+pub fn agreement_needed() -> Option<Agreement> {
+    AGREEMENT.lock().ok().and_then(|g| g.clone())
+}
+
+/// Whether an error is Projord asking to agree again first.
+pub fn is_agreement_needed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<ApiError>().is_some_and(|a| a.code == "agreement_needed") || c.is::<NeedsAgreement>())
+}
+
+/// Projord's AI refused a request until the updated terms are agreed to.
+#[derive(Debug)]
+pub struct NeedsAgreement;
+
+impl std::fmt::Display for NeedsAgreement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Projord has updated its terms, and they need agreeing to first.")
+    }
+}
+
+impl std::error::Error for NeedsAgreement {}
+
+/// Notes an `agreement_needed` in an answer's raw body (Projord's AI relay). True when it was one.
+pub fn note_agreement_body(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return false };
+    if v["error"]["code"] != "agreement_needed" {
+        return false;
+    }
+    note_agreement(&v["error"]);
+    true
+}
+
+/// How agreeing went.
+#[derive(Debug, PartialEq)]
+pub enum Accepted {
+    Yes,
+    /// The pages changed again since they were shown: these are the new ones, to show instead.
+    Changed(Agreement),
+}
+
+fn versions(a: &Agreement) -> serde_json::Value {
+    serde_json::Value::Object(a.documents.iter().map(|d| (d.id.clone(), serde_json::Value::from(d.version.clone()))).collect())
+}
+
+/// Agrees to the pages as shown: `POST /api/agreements/accept` with their versions, signed in
+/// with the Bearer token or, mid browser sign-in, its device code.
+pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Result<Accepted> {
+    let mut body = serde_json::json!({ "versions": versions(a), "product": PRODUCT });
+    let mut req = agent().post(format!("{ACCOUNTS_URL}/api/agreements/accept"));
+    match signing_in {
+        Some(d) => body["device_code"] = d.device_code.clone().into(),
+        None => {
+            let token = access_token()?.ok_or_else(|| anyhow!("You're no longer signed in to your Projord account."))?;
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+    }
+    let res = req.send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+    match read(res) {
+        Ok(_) => {
+            set_agreement(None);
+            Ok(Accepted::Yes)
+        }
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|x| x.status == 409) => {
+            Ok(Accepted::Changed(agreement_needed().filter(|n| n != a).ok_or(e)?))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// --- Signing in in the browser (by voice) ---------------------------------------------------------
+//
+// "Sign in to Projord" opens accounts.projord.com in the browser, where the person signs in (or
+// makes an account) and approves Panoram, checking the page shows the same short code Pano says.
+// Panoram meanwhile asks the service, every few seconds, with a long device code that never leaves
+// this computer, until the account comes back (the device sign-in of RFC 8628). Nothing comes back
+// through a panoram:// link (they carry nothing, link.rs), and the page's address holds only the
+// short code, which can't sign anyone in on its own.
+
+/// A browser sign-in in progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceSignIn {
+    /// Kept on this computer; sent only to accounts.projord.com to collect the sign-in.
+    device_code: String,
+    /// The short code the page shows, such as "WDJB-MJHT".
+    pub user_code: String,
+    /// The page to open: always on accounts.projord.com.
+    pub verify_url: String,
+    /// How long to wait between asks.
+    pub interval: Duration,
+    /// How long the code lasts.
+    pub expires_in: Duration,
+}
+
+/// Where a browser sign-in is.
+#[derive(Debug, PartialEq)]
+pub enum DevicePoll {
+    /// Not approved yet.
+    Pending,
+    /// Asked too often: wait longer between asks.
+    SlowDown,
+    Done(User),
+    /// The code ran out before it was approved.
+    Expired,
+    /// Turned down on the page.
+    Denied,
+    /// Signed in, but Projord's updated terms must be agreed to first ([`accept_agreement`]
+    /// with this sign-in, then ask again).
+    AgreementNeeded(Agreement),
+}
+
+fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
+    let verify_url = v["verify_url"].as_str()?.to_string();
+    // Only ever opens Projord's own sign-in page.
+    if !verify_url.starts_with(&format!("{ACCOUNTS_URL}/")) {
+        return None;
+    }
+    Some(DeviceSignIn {
+        device_code: v["device_code"].as_str().filter(|c| c.len() >= 20)?.to_string(),
+        user_code: v["user_code"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        verify_url,
+        interval: Duration::from_secs(v["interval"].as_u64().unwrap_or(5).clamp(2, 30)),
+        expires_in: Duration::from_secs(v["expires_in"].as_u64().unwrap_or(600).clamp(60, 1800)),
+    })
+}
+
+/// Starts a browser sign-in: `POST /api/device/start`.
+pub fn device_start() -> Result<DeviceSignIn> {
+    let (_, body) = post("/api/device/start", serde_json::json!({}))?;
+    parse_device_start(&body).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))
+}
+
+/// Asks whether the browser sign-in was approved: `POST /api/device/token`. When it was, the
+/// sign-in is kept as `sign_in` keeps one.
+pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
+    match post("/api/device/token", serde_json::json!({ "device_code": d.device_code })) {
+        Ok((_, body)) => Ok(DevicePoll::Done(keep(&body, &mut lock())?)),
+        Err(e) => match e.downcast_ref::<ApiError>().map(|a| a.code.as_str()) {
+            Some("authorization_pending") => Ok(DevicePoll::Pending),
+            Some("slow_down") => Ok(DevicePoll::SlowDown),
+            Some("expired_token") => Ok(DevicePoll::Expired),
+            Some("access_denied") => Ok(DevicePoll::Denied),
+            Some("agreement_needed") => agreement_needed().map(DevicePoll::AgreementNeeded).ok_or(e),
+            _ => Err(e),
+        },
+    }
+}
+
+/// The short code as Pano says it: "W D J B, M J H T".
+pub fn spoken_code(code: &str) -> String {
+    code.split(['-', ' '])
+        .filter(|p| !p.is_empty())
+        .map(|p| p.chars().map(String::from).collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A current access token for Projord's services, refreshing it when it's about to run out.
 /// Ok(None) when nobody is signed in, or the session ended (signed out elsewhere, password
 /// changed, or 60 days unused); the sign-in on this computer is then forgotten.
@@ -218,6 +471,12 @@ pub fn access_token() -> Result<Option<String>> {
     }
 }
 
+/// Drops the access token in memory, so the next [`access_token`] refreshes it: for a service
+/// that refused it (expired early, or the session changed).
+pub fn drop_access_token() {
+    *lock() = None;
+}
+
 /// Asks the service whether the session is still open (a token alone stays valid for up to
 /// 15 minutes after signing out). For anything that must stop at sign-out.
 pub fn me() -> Result<Option<User>> {
@@ -228,7 +487,14 @@ pub fn me() -> Result<Option<User>> {
         .call()
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
     match read(res) {
-        Ok((_, body)) => Ok(serde_json::from_value(body).ok()),
+        Ok((_, body)) => {
+            match body.get("agreement_needed").filter(|a| a.is_object()) {
+                Some(a) => note_agreement(a),
+                None => set_agreement(None),
+            }
+            Ok(serde_json::from_value(body).ok())
+        }
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 403 && a.code == "agreement_needed") => Ok(signed_in()),
         Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401 || a.status == 403) => {
             forget();
             *lock() = None;
@@ -386,5 +652,51 @@ mod tests {
         let api = err.downcast_ref::<ApiError>().unwrap();
         assert_eq!((api.status, api.code.as_str()), (400, "invalid_credentials"));
         assert_eq!(err.to_string(), "That email and password don't match.");
+    }
+
+    #[test]
+    fn reads_an_agreement_to_ask_for() {
+        let res = ureq::http::Response::builder()
+            .status(403)
+            .body(ureq::Body::builder().data(
+                r#"{"error":{"code":"agreement_needed","message":"We've updated our Terms and Privacy Policy","documents":[
+                    {"id":"terms","name":"Terms of Service","url":"https://projord.com/terms","version":"2"},
+                    {"id":"privacy","name":"Privacy Policy","url":"https://projord.com/privacy","version":3},
+                    {"id":"other","name":"Elsewhere","url":"https://example.com/x","version":"1"}],
+                    "agree_url":"https://accounts.projord.com/sign-in?product=panoram"}}"#,
+            ))
+            .unwrap();
+        let err = read(res).unwrap_err();
+        assert!(is_agreement_needed(&err));
+        assert!(!crate::projord::fails_over(&err), "every model would say the same");
+        assert!(is_agreement_needed(&anyhow::Error::new(NeedsAgreement).context("asking")));
+        let a = agreement_needed().expect("kept to ask by voice");
+        // Only Projord's own pages are shown as links.
+        assert_eq!(a.documents.iter().map(|d| (d.id.as_str(), d.version.as_str())).collect::<Vec<_>>(), [("terms", "2"), ("privacy", "3")]);
+        assert_eq!(versions(&a), serde_json::json!({ "terms": "2", "privacy": "3" }));
+        assert!(parse_agreement(&serde_json::json!({ "documents": [] })).is_none());
+        set_agreement(None);
+    }
+
+    #[test]
+    fn starts_a_browser_sign_in_only_on_projord() {
+        let ok = serde_json::json!({
+            "device_code": "d3v1c3-c0de-that-stays-here-0123456789",
+            "user_code": "WDJB-MJHT",
+            "verify_url": "https://accounts.projord.com/device?code=WDJB-MJHT",
+            "interval": 5,
+            "expires_in": 600
+        });
+        let d = parse_device_start(&ok).unwrap();
+        assert_eq!((d.user_code.as_str(), d.interval, d.expires_in), ("WDJB-MJHT", Duration::from_secs(5), Duration::from_secs(600)));
+        for url in ["https://accounts.projord.com.evil.example/device", "http://accounts.projord.com/device", "panoram://signed-in"] {
+            let mut bad = ok.clone();
+            bad["verify_url"] = url.into();
+            assert!(parse_device_start(&bad).is_none(), "{url}");
+        }
+        let mut short = ok.clone();
+        short["device_code"] = "short".into();
+        assert!(parse_device_start(&short).is_none());
+        assert_eq!(spoken_code("WDJB-MJHT"), "W D J B, M J H T");
     }
 }
