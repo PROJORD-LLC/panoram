@@ -669,9 +669,35 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
     let mut set_at = Instant::now();
     let mut judged: Vec<bool> = vec![];
     let mut last = Instant::now();
+    // The fast player presses keys and clicks many times a second, too fast to ask about each one
+    // (screen_guard.rs). So it holds still whenever the window in front is a checkout, payment,
+    // mail or chat window, checked twice a second on a thread of its own.
+    let blocked = Arc::new(AtomicBool::new(false));
+    let watching = Arc::new(AtomicBool::new(true));
+    {
+        let (blocked, watching) = (blocked.clone(), watching.clone());
+        let _ = std::thread::Builder::new().name("player-guard".into()).spawn(move || {
+            while watching.load(Ordering::Relaxed) {
+                blocked.store(crate::screen_guard::player_blocked(&crate::desktop::front_window()).is_some(), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+    struct StopWatching(Arc<AtomicBool>);
+    impl Drop for StopWatching {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Relaxed);
+        }
+    }
+    let _stop_watching = StopWatching(watching);
 
     while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
         let t0 = Instant::now();
+        if blocked.load(Ordering::Relaxed) {
+            input.release_all();
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
         // New orders?
         {
             let mut s = inner.0.lock().map_err(|_| anyhow!("player state poisoned"))?;
