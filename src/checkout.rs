@@ -110,9 +110,9 @@ pub fn open(url: &str) {
 
 /// What a page the checkout went to means: Some(true) paid, Some(false) cancelled.
 pub fn finished(url: &str) -> Option<bool> {
-    if url.starts_with(DONE) {
+    if url.starts_with(DONE) { // gate: compares an address
         Some(true)
-    } else if url.starts_with(CANCELLED) {
+    } else if url.starts_with(CANCELLED) { // gate: compares an address
         Some(false)
     } else {
         None

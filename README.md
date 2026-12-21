@@ -46,7 +46,9 @@ only when they change.
 
 Talk to it the way you'd talk to someone sitting at your desk: "open Spotify", "go to YouTube",
 "scroll down", "click the first result", "type hello", "what does this error say?". "Hey Panoram",
-"please" and "can you" are all optional. Follow-ups work too: "a little more", "again".
+"please" and "can you" are all optional. Follow-ups work for as long as you stay on the same
+topic: "a little more", "and what about tomorrow?", "do the same for the other window". One request
+can mix asking and doing: "open Spotify and tell me what's playing".
 
 Replies show as short captions. To hear them out loud, tick **Speak replies** in settings (the
 gear) or say "turn on voice replies"; say "be quiet" to switch them off again. The chat button next
@@ -136,16 +138,18 @@ Panoram works your real computer, so:
 - **Your voice stays on your computer.** Speech is turned into text there.
 - **A voice print** is made only if you ask Pano to answer only your voice, and only where the law
   allows it: four sentences you read become a voice print in `voiceprint.json` on your computer,
-  never sent anywhere. Ask Pano to forget your voice and it's deleted at once.
+  encrypted with a key in your computer's credential store, and never sent anywhere. Ask Pano to
+  forget your voice and it's deleted at once.
 - **Your screen:** while Panoram is on, it checks a tiny, low-detail copy of your screen a few times a
   second to notice changes, and that stays on your computer. Screenshots go only to the AI you
   picked, and only while it's working on something you asked for.
 - **What you say, as text,** goes to the AI you picked when Panoram needs to tell whether a sentence
   was meant for it, and with each request, along with a list of your open windows and the lessons
   for the app you're using. With an AI on your own computer, all of this stays there.
-- **Your key** is stored as plain text in `config.json` in Panoram's data folder:
-  `%LOCALAPPDATA%\Panoram` on Windows, `~/Library/Application Support/Panoram` on macOS,
-  `~/.local/share/Panoram` on Linux. Protect that computer as you would a password.
+- **Your key** is kept in your computer's credential store: Windows Credential Manager, the macOS
+  Keychain, or your Linux system's keyring. On a Linux computer without a keyring, it's stored as
+  plain text in `config.json` in `~/.local/share/Panoram`. Either way, anything running under your
+  account can get to it, so protect that computer as you would a password.
 - **Copy counts:** once you've accepted the terms, Panoram tells PROJORD when a copy runs for the first
   time and once on each day it's open. Each message carries only the app version and the operating
   system, with no ID, so they can't be linked to each other or to you.
@@ -212,9 +216,10 @@ automatically (`local.rs`), or to the llama.cpp server Panoram downloads and run
 
 ### Settings for developers
 
-- `PANORAM_NO_UPDATE=1` turns off self-updates. Updates are checked against the SHA-256 digest GitHub
-  publishes for the release file, and each install or failure is written to `update.log` in the data
-  folder.
+- `PANORAM_NO_UPDATE=1` turns off self-updates. An update installs only from a release list signed
+  with PROJORD's update key (`scripts/sign-release.mjs`), whose public half is built in
+  (`UPDATE_KEYS` in `src/updater.rs`); a build without one doesn't update. Each install or failure is
+  written to `update.log` in the data folder.
 - `PANORAM_REAL_MOUSE=1` (Windows) uses the real mouse for everything in place of the virtual touch
   screen and pen.
 - `"dev_upload_logs": true` in `config.json` marks a developer's own copy: it uploads its log as it's
@@ -237,7 +242,7 @@ The binary is `target/release/Panoram.exe` (`target/release/Panoram` on macOS an
 Bump `version` in `Cargo.toml`, then push a matching tag (`git tag v<version> && git push origin
 v<version>`). The release workflow builds Windows, macOS and Linux, attaches the files, and only then
 publishes the release, so installed copies and the projord.com download buttons pick it up once all
-the files are there.
+the files are there. The workflow signs the release list with the `UPDATE_SIGNING_KEY` secret.
 
 ## License
 
@@ -254,3 +259,6 @@ The voice print model is WeSpeaker's ResNet34 trained on VoxCeleb, by the
 Pronunciation (`src/pronounce`) is a fork of misaki-rs by Michele Yin (MIT, see
 [src/pronounce/LICENSE-misaki-rs](src/pronounce/LICENSE-misaki-rs)), with misaki's dictionaries by
 hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).
+Japanese pronunciation reads a dictionary built from UniDic 3.1.0 by the UniDic Consortium (BSD,
+see [src/pronounce/LICENSE-UniDic](src/pronounce/LICENSE-UniDic)) and misaki's Japanese word list
+(Apache 2.0); Mandarin's is built from jieba's word list and pypinyin's readings (both MIT).

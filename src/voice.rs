@@ -118,8 +118,10 @@ impl Echo {
                 .lock()
                 .ok()
                 .and_then(|q| *q)
-                // Allow for room echo and audio latency just after it stopped.
-                .is_some_and(|q| q + Duration::from_millis(400) > started)
+                // Allow for room echo and audio latency just after it stopped. `started` is when
+                // the words began (not the sound kept from before them), so this is only the
+                // echo's tail: longer and quick answers were taken as Pano's own voice.
+                .is_some_and(|q| q + Duration::from_millis(250) > started)
     }
 }
 
@@ -180,7 +182,9 @@ pub fn set_voice(id: &str) {
 }
 
 pub fn voice() -> String {
-    VOICE.lock().ok().filter(|v| !v.is_empty()).map(|v| v.clone()).unwrap_or_else(|| crate::voices::DEFAULT_VOICE.to_string())
+    let chosen = VOICE.lock().ok().filter(|v| !v.is_empty()).map(|v| v.clone()).unwrap_or_else(|| crate::voices::DEFAULT_VOICE.to_string());
+    // One of the current language's voices (plan part I).
+    crate::voices::for_language(&chosen).to_string()
 }
 
 /// "Talk like an old computer": every reply in the old formant voice (daisy.rs) until the
@@ -204,6 +208,10 @@ pub fn model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, Strin
         .get_or_init(|| {
             let dir = crate::voices::dir();
             crate::voices::ensure(&dir, status).map_err(|e| format!("couldn't download Pano's voice: {e:#}"))?;
+            let lang = crate::lang::current();
+            if lang.code != "en" {
+                crate::voices::ensure_pack(lang.code, status).map_err(|e| format!("couldn't download Pano's {} voice: {e:#}", lang.english_name))?;
+            }
             let t = Instant::now();
             let m = crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?;
             m.warm(&voice());
@@ -226,12 +234,13 @@ enum Said {
     Old(Vec<f32>),
 }
 
-fn make(model: &crate::voices::Model, voice: &str, sentence: &str) -> Result<Said, String> {
+/// `contour` is the end's pitch for this piece: the sentence's on its last piece, level before.
+fn make(model: &crate::voices::Model, voice: &str, sentence: &str, contour: crate::intonation::Contour) -> Result<Said, String> {
     if old_computer() {
         let ps = model.phonemes("af_heart", sentence).map_err(|e| format!("{e:#}"))?;
         return Ok(Said::Old(crate::daisy::speak(&ps)));
     }
-    model.say(voice, sentence, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}"))
+    model.say_with(voice, sentence, 1.0, contour).map(Said::Voice).map_err(|e| format!("{e:#}"))
 }
 
 /// Put first in a message that's a piece of a reply still being written (a stream of the AI's
@@ -278,7 +287,9 @@ static STARTING: Mutex<Option<Starting>> = Mutex::new(None);
 
 /// What's compared to tell that a caption and a spoken line are the same words.
 fn key(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).take(48).collect()
+    // A code shown in the bubble isn't spoken (overlay::code).
+    crate::overlay::without_codes(text)
+        .chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).take(48).collect()
 }
 
 fn same_words(a: &str, b: &str) -> bool {
@@ -484,9 +495,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 let mut voiced: Option<Vec<(String, String)>> = first_text.strip_prefix(IN_VOICE).map(|body| {
                     body.lines()
                         .filter_map(|l| l.split_once('\u{1f}'))
-                        .map(|(v, t)| (v.to_string(), t.to_string()))
+                        .map(|(v, t)| (v.to_string(), crate::lang::tr(t).into_owned()))
                         .collect()
                 });
+                // Pano's own lines in the current language (lang/mod.rs); a reply being streamed
+                // is the AI's, already in it.
+                let first_text = if streamed { first_text } else { crate::lang::tr(&first_text).into_owned() };
                 let mut buf = if voiced.is_some() { String::new() } else { crate::profile::fill(&first_text) };
                 match &voiced {
                     Some(lines) => note_starting(&lines.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ")),
@@ -522,11 +536,14 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                             None => vec![sentence.clone()],
                         };
                         let last = pieces.len() - 1;
+                        // The sentence's end pitch (a yes/no question rises) goes on its last piece.
+                        let contour = crate::intonation::contour(crate::intonation::lang_of_voice(&voice), &sentence);
                         for (n, piece) in pieces.iter().enumerate() {
                             if n > 0 && (stopping() || newer_waiting(&rx, &mut queue)) {
                                 break;
                             }
-                            let made_now = if pause { model.say(&voice, piece, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece) };
+                            let shape = if n == last { contour } else { crate::intonation::Contour::Level };
+                            let made_now = if pause { model.say_with(&voice, piece, 1.0, shape).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece, shape) };
                             match made_now {
                                 Ok(Said::Voice(mut s)) => {
                                     // Pieces of one sentence join where the sound does, as the

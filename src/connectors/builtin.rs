@@ -184,7 +184,7 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
                     ok("The checkout is open in the bubble for the user to pay there. Tell them in one short sentence; it closes by itself when they're done.".into())
                 }
                 Checkout::Page(why) => {
-                    crate::connect::open_page(projord::PLANS_PAGE);
+                    crate::connect::open_page(projord::PLANS_PAGE); // gate: a page opened in the browser
                     ok(format!("{why} Panoram opened the plans page in the browser instead; tell the user."))
                 }
             }
@@ -221,8 +221,10 @@ fn checkout_url(b: &Buy) -> Result<Checkout> {
         Buy::Pack(d) => json!({ "kind": "pack", "pack": format!("credits-{d}"), "app": true }),
     };
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
+    let url = format!("{}/api/checkout", crate::account::ACCOUNTS_URL);
+    crate::gate::check(&url)?;
     let mut res = agent
-        .post(format!("{}/api/checkout", crate::account::ACCOUNTS_URL))
+        .post(url)
         .header("authorization", format!("Bearer {token}"))
         .send_json(&body)
         .map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;

@@ -42,10 +42,11 @@ pub fn wake() {
 }
 
 /// Panoram's start: the bar opens big in the middle of the screen, waits `hold` seconds (the
-/// first start's intro sound), then springs to its spot and size like any other move.
-pub fn intro(hold: f32) {
+/// first start's intro sound), then springs to its spot and size like any other move. The very
+/// first start (`first`) shows the orb alone at first, its dark circle growing in on the way.
+pub fn intro(hold: f32, first: bool) {
     if let Ok(mut i) = INTRO.lock() {
-        *i = Some(hold);
+        *i = Some((hold, first));
     }
     if let Ok(mut e) = INTRO_ENDS.lock() {
         // Held, then about this long on the spring to its spot.
@@ -67,9 +68,92 @@ pub fn wait_for_intro() {
     }
 }
 
-static INTRO: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+static INTRO: std::sync::Mutex<Option<(f32, bool)>> = std::sync::Mutex::new(None);
 
-fn take_intro() -> Option<f32> {
+/// Where the bar is on screen while it shows (pixels: left, top, right, bottom), for the watch
+/// that moves it off what matters (uncover.rs).
+static BAR_RECT: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+/// The bar's six spots while it shows (see [`Bar::spots`]), in pixels.
+static SPOTS: std::sync::Mutex<Vec<(bool, Col, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// A move asked for by the watch (uncover.rs): off a place, or to a spot.
+#[derive(Clone, Copy)]
+enum Uncover {
+    Off([i32; 4]),
+    To(bool, Col),
+}
+
+static UNCOVER: std::sync::Mutex<Option<Uncover>> = std::sync::Mutex::new(None);
+
+/// Panoram is quitting: the bar closes the way it always does (back to the circle, which shrinks
+/// away) and doesn't open again.
+static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the bar is on screen (closing included), for quitting once it's gone.
+static SHOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Closes the bar for good, with its closing animation (see [`LEAVING`]).
+pub fn leave() {
+    LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
+    wake();
+}
+
+/// Whether the bar is on screen, closing included.
+pub fn showing() -> bool {
+    SHOWING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn bar_rect() -> Option<[i32; 4]> {
+    BAR_RECT.lock().ok().and_then(|r| *r)
+}
+
+/// The bar's six spots (top or bottom; left, middle or right) and where each is, in pixels.
+pub fn spots() -> Vec<(bool, Col, [i32; 4])> {
+    SPOTS.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+fn publish(bar: &Bar) {
+    crate::uncover::start();
+    SHOWING.store(bar.shown(), std::sync::atomic::Ordering::SeqCst);
+    let r =(bar.shown() && !bar.closing).then(|| {
+        let (x, y, w, h) = bar.outline();
+        [x as i32, y as i32, (x + w) as i32, (y + h) as i32]
+    });
+    if let Ok(mut s) = BAR_RECT.lock() {
+        *s = r;
+    }
+    if let Ok(mut s) = SPOTS.lock() {
+        s.clear();
+        if r.is_some() {
+            s.extend(bar.spots().into_iter().map(|(top, col, q)| (top, col, q.map(|v| v as i32))));
+        }
+    }
+}
+
+/// Asks the bar to move off this place (pixels). It stays if the user has it in hand.
+pub fn uncover(r: [i32; 4]) {
+    if let Ok(mut s) = UNCOVER.lock() {
+        *s = Some(Uncover::Off(r));
+    }
+    wake();
+}
+
+/// Asks the bar to go to this spot (it stays if the user has it in hand).
+pub fn uncover_to(top: bool, col: Col) {
+    if let Ok(mut s) = UNCOVER.lock() {
+        *s = Some(Uncover::To(top, col));
+    }
+    wake();
+}
+
+fn take_uncover() -> Option<Uncover> {
+    UNCOVER.lock().ok()?.take()
+}
+
+/// How long after the user puts the bar somewhere it isn't moved off things (seconds).
+const PLACED_HOLD: f32 = 15.0;
+
+fn take_intro() -> Option<(f32, bool)> {
     INTRO.lock().ok()?.take()
 }
 
@@ -247,6 +331,46 @@ pub(crate) struct TextBlock {
     link: Vec<u8>,
 }
 
+/// Marks around a code in shown text ("WDJB-MJHT"): the bubble draws it in a box, each letter in
+/// a cell of the same width, like a code on a screen. Only for text that's shown, never said.
+const CODE_START: char = '\u{E000}';
+const CODE_END: char = '\u{E001}';
+/// How much bigger a code on its own line is drawn than the words.
+const CODE_SCALE: f32 = 1.7;
+
+/// `code` marked to be shown as a code (see [`CODE_START`]).
+pub fn code(code: &str) -> String {
+    format!("{CODE_START}{code}{CODE_END}")
+}
+
+/// Text without code marks, for anywhere that isn't the bubble (the log, the main window).
+pub fn plain(text: &str) -> String {
+    text.replace([CODE_START, CODE_END], "")
+}
+
+/// Text with its codes taken out: what Pano says of a bubble that shows a code (a code is shown,
+/// like a connection's icon, and never part of what's spoken).
+pub fn without_codes(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(s) = rest.find(CODE_START) {
+        out.push_str(&rest[..s]);
+        rest = match rest[s..].find(CODE_END) {
+            Some(e) => &rest[s + e + CODE_END.len_utf8()..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A word that's a marked code: (the code, what follows it, such as a full stop).
+fn split_code(word: &str) -> Option<(&str, &str)> {
+    let inner = word.strip_prefix(CODE_START)?;
+    let end = inner.find(CODE_END)?;
+    Some((&inner[..end], &inner[end + CODE_END.len_utf8()..]))
+}
+
 pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
     static FONT: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
     FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::theme::inter_semibold()).ok()).as_ref()
@@ -276,8 +400,28 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         x
     };
     let space = width(" ");
-    // Rows of (word, x, word index, dimmed).
+    // A code's box: each letter in a cell as wide as its widest, with room inside the box.
+    // The letters spaced out evenly (as the website shows a code: Inter has no fixed-width
+    // letters, so the same gap between each reads evener than same-width cells), room inside the
+    // box, and a little space outside it so it doesn't crowd the words beside it.
+    let tracking = px * 0.22;
+    let code_w = |code: &str| -> f32 {
+        let n = code.chars().count() as f32;
+        code.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum::<f32>() + tracking * (n - 1.0).max(0.0)
+    };
+    let pad = (px * 0.45).round();
+    let margin = (px * 0.2).round();
+    let box_w = |code: &str| -> f32 { margin * 2.0 + pad * 2.0 + code_w(code) };
+    let width = |s: &str| -> f32 {
+        match split_code(s) {
+            Some((code, rest)) => box_w(code) + width(rest),
+            None => width(s),
+        }
+    };
+    // Rows of (word, x, word index, dimmed), and each row's size: a code on a line of its own is
+    // drawn bigger (CODE_SCALE), in a taller row.
     let mut rows: Vec<Vec<(String, f32, usize, bool)>> = Vec::new();
+    let mut scales: Vec<f32> = Vec::new();
     let mut index = 0;
     let mut link_of: Vec<u8> = Vec::new();
     let bare = |w: &str| w.trim_end_matches(['.', ',', ';', ':', '!', '?']).to_string();
@@ -285,6 +429,15 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         let words: Vec<&str> = text.split_whitespace().collect();
         if words.is_empty() {
             continue;
+        }
+        if let [only] = words[..] {
+            if split_code(only).is_some_and(|(_, rest)| rest.is_empty()) {
+                rows.push(vec![(only.to_string(), 0.0, index, dim)]);
+                scales.push(CODE_SCALE);
+                link_of.push(0);
+                index += 1;
+                continue;
+            }
         }
         // Which of this line's words are links.
         let mut marks = vec![0u8; words.len()];
@@ -348,6 +501,7 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                     break;
                 }
                 rows.push(std::mem::take(&mut row));
+                scales.push(1.0);
                 row.push((word.to_string(), indent, index, dim));
                 x = indent + ww;
             } else {
@@ -372,46 +526,94 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         }
         // A single word wider than the line is cut at the edge by the mask's width.
         rows.push(row);
+        scales.push(1.0);
     }
     if rows.is_empty() {
         return empty;
     }
-    let row_w = |r: &Vec<(String, f32, usize, bool)>| r.last().map_or(0.0, |l| l.1 + width(&l.0));
-    let w = (rows.iter().map(row_w).fold(0.0, f32::max).min(max_w).ceil() as usize) + 2;
-    let h = (line_h * rows.len() as f32).ceil() as usize;
+    let row_w = |r: &Vec<(String, f32, usize, bool)>, s: f32| r.last().map_or(0.0, |l| l.1 + width(&l.0) * s);
+    let w = (rows.iter().zip(&scales).map(|(r, s)| row_w(r, *s)).fold(0.0, f32::max).min(max_w).ceil() as usize) + 2;
+    let h = (line_h * scales.iter().sum::<f32>()).ceil() as usize;
     let mut alpha = vec![0u8; w * h];
     let mut word = vec![0u16; w * h];
-    // Each line's letters centred in its row.
-    let lift = (sf.ascent() + sf.descent()) / 2.0;
-    for (r, row) in rows.iter().enumerate() {
-        let baseline = r as f32 * line_h + line_h / 2.0 + lift;
+    let mut top = 0.0;
+    for (row, &scale) in rows.iter().zip(&scales) {
+        // This row's size: everything in it scales together (a big code's letters, box and room).
+        let (px, line_h) = (px * scale, line_h * scale);
+        let (row_top, sf) = (top, font.as_scaled(PxScale::from(px)));
+        top += line_h;
+        let (tracking, pad, margin) = (tracking * scale, pad * scale, margin * scale);
+        let box_w = |code: &str| box_w(code) * scale;
+        // Each line's letters centred in its row.
+        let lift = (sf.ascent() + sf.descent()) / 2.0;
+        let baseline = row_top + line_h / 2.0 + lift;
+        // A big code on its own line sits in the middle of the message.
+        let centre = if scale != 1.0 { ((w as f32 - 2.0) - row_w(row, scale)).max(0.0) / 2.0 } else { 0.0 };
         for (text, x0, idx, dim) in row {
-            let mut x = 1.0 + x0;
-            let mut prev = None;
+            let mut x = 1.0 + x0 + centre;
             let shade = if *dim { 0.45 } else { 1.0 };
-            for c in text.chars() {
+            let mut put = |px_: i32, py_: i32, cov: f32, shade: f32| {
+                if px_ >= 0 && py_ >= 0 && (px_ as usize) < w && (py_ as usize) < h {
+                    let i = py_ as usize * w + px_ as usize;
+                    let a = (cov.clamp(0.0, 1.0) * shade * 255.0) as u8;
+                    if a > alpha[i] {
+                        alpha[i] = a;
+                    }
+                    if cov > 0.0 {
+                        word[i] = (*idx + 1).min(u16::MAX as usize) as u16;
+                    }
+                }
+            };
+            let glyph_at = |c: char, gx0: f32, put: &mut dyn FnMut(i32, i32, f32, f32)| {
+                let glyph = font.glyph_id(c).with_scale_and_position(PxScale::from(px), point(gx0, baseline));
+                if let Some(o) = font.outline_glyph(glyph) {
+                    let b = o.px_bounds();
+                    o.draw(|gx, gy, cov| put(b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32, cov, shade));
+                }
+            };
+            let rest = match split_code(text) {
+                Some((code, rest)) => {
+                    // The box: a rounded outline the height of the row, a little in from its edges.
+                    let after = x + box_w(code);
+                    let stroke = (px * 0.07).max(1.0);
+                    // Lined up with the text's left edge when it starts a row, with room for the
+                    // outline's own width (else its left side is cut off at the edge).
+                    let (bx0, bx1) = (if *x0 > 0.0 { x + margin } else { x + stroke / 2.0 + 0.5 }, after - margin);
+                    let inset = (line_h * 0.1).max(1.0);
+                    let (by0, by1) = (row_top + inset, row_top + line_h - inset);
+                    let radius = ((by1 - by0) * 0.3).min(px * 0.5);
+                    for py_ in by0.floor() as i32..=by1.ceil() as i32 {
+                        for px_ in bx0.floor() as i32..=bx1.ceil() as i32 {
+                            let (cx, cy) = (px_ as f32 + 0.5, py_ as f32 + 0.5);
+                            // Distance to the rounded rectangle's edge (negative inside).
+                            let (hx, hy) = ((bx1 - bx0) / 2.0 - radius, (by1 - by0) / 2.0 - radius);
+                            let (dx, dy) = ((cx - (bx0 + bx1) / 2.0).abs() - hx, (cy - (by0 + by1) / 2.0).abs() - hy);
+                            let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - radius;
+                            let cov = (stroke / 2.0 + 0.5 - d.abs()).clamp(0.0, 1.0);
+                            if cov > 0.0 {
+                                put(px_, py_, cov, shade * 0.6);
+                            }
+                        }
+                    }
+                    let mut lx = bx0 + pad;
+                    for c in code.chars() {
+                        glyph_at(c, lx, &mut put);
+                        lx += sf.h_advance(font.glyph_id(c)) + tracking;
+                    }
+                    x = after;
+                    rest
+                }
+                None => text.as_str(),
+            };
+            let mut prev = None;
+            for c in rest.chars() {
                 let id = font.glyph_id(c);
                 if let Some(p) = prev {
                     x += sf.kern(p, id);
                 }
-                let glyph = id.with_scale_and_position(PxScale::from(px), point(x, baseline));
+                glyph_at(c, x, &mut put);
                 x += sf.h_advance(id);
                 prev = Some(id);
-                let Some(o) = font.outline_glyph(glyph) else { continue };
-                let b = o.px_bounds();
-                o.draw(|gx, gy, cov| {
-                    let (px, py) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
-                        let i = py as usize * w + px as usize;
-                        let a = (cov.clamp(0.0, 1.0) * shade * 255.0) as u8;
-                        if a > alpha[i] {
-                            alpha[i] = a;
-                        }
-                        if cov > 0.0 {
-                            word[i] = (*idx + 1).min(u16::MAX as usize) as u16;
-                        }
-                    }
-                });
             }
         }
     }
@@ -552,6 +754,12 @@ pub(crate) struct Bar {
     /// On screen at all (from the circle growing in until it has shrunk away).
     shown: bool,
     closing: bool,
+    /// Where the bubble's middle was when it last shrank back to the circle, for the spot it was
+    /// at: the circle settles there instead of in the bubble's anchored corner. Cleared when it
+    /// grows again or the spot changes.
+    collapsed: Option<(Anchor, f32, f32)>,
+    /// Panoram is quitting ([`LEAVING`]): it closes and stays closed.
+    leaving: bool,
     /// The circle growing in (0 to 1) and shrinking away (0 to 1).
     grow_in: f32,
     shrink: f32,
@@ -577,6 +785,11 @@ pub(crate) struct Bar {
     colors: [[f32; 3]; 3],
     drag: Option<Drag>,
     hovered: bool,
+    /// When the user last put the bar somewhere (dragged it, or moved it by voice): it isn't
+    /// moved off things for a while after.
+    placed_at: Option<f32>,
+    /// When the bar last moved off something on its own, and what.
+    uncovered: Option<(f32, [f32; 4])>,
     pub reduce: bool,
     /// The spot changed (dropped or moved by voice): save it.
     spot_changed: bool,
@@ -584,6 +797,9 @@ pub(crate) struct Bar {
     /// middle of the screen (None once it has settled).
     zoom: Spring,
     intro_until: Option<f32>,
+    /// How far the dark circle behind the orb has grown in (0 to 1). The very first start opens
+    /// with the orb alone, and the circle grows in on its way to its spot; else always 1.
+    hole: f32,
     /// The orb's states (part P): its motion, the usage ring, and what Panoram reports.
     pub(crate) orb: crate::orb::Orb,
     /// The icons of where a message came from (part P).
@@ -611,6 +827,8 @@ impl Bar {
             target: (0.0, 0.0, circle, circle),
             shown: false,
             closing: false,
+            collapsed: None,
+            leaving: false,
             grow_in: 1.0,
             shrink: 0.0,
             fade: 1.0,
@@ -623,6 +841,7 @@ impl Bar {
             seen: 0,
             zoom: Spring::at(1.0),
             intro_until: None,
+            hole: 1.0,
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
             media: crate::bar_media::Media::default(),
@@ -635,6 +854,8 @@ impl Bar {
             colors: BLUE,
             drag: None,
             hovered: false,
+            placed_at: None,
+            uncovered: None,
             reduce: false,
             spot_changed: false,
         };
@@ -675,12 +896,16 @@ impl Bar {
         ease_out(self.grow_in) * (1.0 - self.shrink.powi(3)) * self.zoom.p
     }
 
-    /// Opens big in the middle of the screen, then after `hold` seconds springs to its spot.
-    pub fn intro(&mut self, hold: f32) {
+    /// Opens big in the middle of the screen, then after `hold` seconds springs to its spot. The
+    /// very first start (`first`) opens with the orb alone; its dark circle grows in on the way.
+    pub fn intro(&mut self, hold: f32, first: bool) {
         self.intro_until = Some(self.t + hold);
         self.open();
         if self.reduce {
             return;
+        }
+        if first {
+            self.hole = 0.0;
         }
         let circle = CIRCLE * self.dpi;
         let a = self.area;
@@ -771,7 +996,40 @@ impl Bar {
         let x = (d.px - d.ox).clamp(a.l, (a.r - self.w.p).max(a.l));
         let y = (d.py - d.oy).clamp(a.t, (a.b - self.h.p).max(a.t));
         self.snap(x, y);
+        self.placed_at = Some(self.t);
         false
+    }
+
+    /// The user moved the bar by voice.
+    pub fn placed(&mut self) {
+        self.placed_at = Some(self.t);
+    }
+
+    /// Off something that matters (screen pixels) when the bar covers it, unless the user has the
+    /// bar in hand: holding or dragging it, the pointer on it (`pointer_over`), or put it there in
+    /// the last [`PLACED_HOLD`] seconds. Not during the start's intro. True when it moved.
+    pub fn uncover(&mut self, avoid: [f32; 4], pointer_over: bool) -> bool {
+        if self.in_hand(pointer_over) {
+            return false;
+        }
+        let cover = |a: [f32; 4], b: [f32; 4]| {
+            (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+        };
+        let r = [self.x.p, self.y.p, self.x.p + self.w.p, self.y.p + self.h.p];
+        if cover(r, avoid) <= 0.0 {
+            return false;
+        }
+        // Moved off this before, and the user put it back: they want it there.
+        if let (Some((at, last)), Some(placed)) = (self.uncovered, self.placed_at) {
+            if placed > at && cover(last, avoid) > 0.0 {
+                return false;
+            }
+        }
+        self.uncovered = Some((self.t, avoid));
+        let moved = self.away(Some(avoid), None);
+        // The spot the user chose stays the one saved.
+        self.spot_changed = false;
+        moved
     }
 
     /// The address of the link under a point on the screen, if any.
@@ -863,6 +1121,13 @@ impl Bar {
                 self.anchor = Anchor { grow, top, ax, ay: if top { a.t + g } else { a.b - g } };
             }
             BarCommand::Nudge { dx, dy } => self.nudge(dx, dy),
+            BarCommand::Away { avoid, pointer } => {
+                let avoid = avoid.map(|r| r.map(|v| v as f32));
+                let pointer = pointer.map(|p| (p.0 as f32, p.1 as f32));
+                if !self.away(avoid, pointer) {
+                    self.apply(BarCommand::OutOfTheWay);
+                }
+            }
             BarCommand::OutOfTheWay => {
                 // Toward the side with more room. (Finding what the bar covers comes later: plan E.)
                 let (x, w) = (self.x.p, self.w.p);
@@ -871,6 +1136,107 @@ impl Bar {
             }
         }
         self.spot_changed = true;
+    }
+
+    /// The bar's size as it will be with a message in it: at least a usual message's size.
+    fn spot_size(&self) -> (f32, f32) {
+        let (a, g, dpi) = (self.area, EDGE_GAP * self.dpi, self.dpi);
+        (self.w.p.max(360.0 * dpi).min((a.r - a.l - 2.0 * g).max(1.0)), self.h.p.max(48.0 * dpi))
+    }
+
+    /// The six spots the bar can go to (top or bottom; left, middle or right), each with the
+    /// place it takes on screen (left, top, right, bottom).
+    pub fn spots(&self) -> Vec<(bool, Col, [f32; 4])> {
+        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (w, h) = self.spot_size();
+        let mut out = Vec::with_capacity(6);
+        for top in [true, false] {
+            for col in [Col::Left, Col::Middle, Col::Right] {
+                let x0 = match col {
+                    Col::Left => a.l + g,
+                    Col::Middle => (a.l + a.r) / 2.0 - w / 2.0,
+                    Col::Right => a.r - g - w,
+                };
+                let y0 = if top { a.t + g } else { a.b - g - h };
+                out.push((top, col, [x0, y0, x0 + w, y0 + h]));
+            }
+        }
+        out
+    }
+
+    /// Whether the user has the bar in hand: holding or dragging it, the pointer on it, or just
+    /// put it somewhere. It isn't moved on its own then, nor while it opens or closes.
+    fn in_hand(&self, pointer_over: bool) -> bool {
+        self.drag.is_some()
+            || pointer_over
+            || self.hovered
+            || self.closing
+            || !self.shown
+            || self.intro_until.is_some()
+            || self.placed_at.is_some_and(|t| self.t - t < PLACED_HOLD)
+    }
+
+    /// To a spot that covers less of what matters (uncover.rs read what's under each), unless the
+    /// user has the bar in hand, or moved it back after it last moved on its own (for 2 minutes).
+    pub fn uncover_to(&mut self, top: bool, col: Col, pointer_over: bool) -> bool {
+        if self.in_hand(pointer_over) {
+            return false;
+        }
+        if let (Some((at, _)), Some(placed)) = (self.uncovered, self.placed_at) {
+            if placed > at && self.t - placed < 120.0 {
+                return false;
+            }
+        }
+        self.uncovered = Some((self.t, [self.x.p, self.y.p, self.x.p + self.w.p, self.y.p + self.h.p]));
+        self.apply(BarCommand::Spot { top, col });
+        self.spot_changed = false;
+        true
+    }
+    /// Out of the way: to the one of the six spots (top or bottom; left, middle or right) that
+    /// covers least of the window in front, keeps clear of the pointer, and isn't where the bar is
+    /// now. False when there's nothing to go by.
+    fn away(&mut self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>) -> bool {
+        if avoid.is_none() && pointer.is_none() {
+            return false;
+        }
+        let (a, dpi) = (self.area, self.dpi);
+        let (w, h) = self.spot_size();
+        let now = (self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0);
+        let diag = ((a.r - a.l).powi(2) + (a.b - a.t).powi(2)).sqrt().max(1.0);
+        let mut best: Option<(f32, bool, Col)> = None;
+        for (top, col, r) in self.spots() {
+            {
+                let mut cost = 0.0;
+                if let Some(v) = avoid {
+                    let ow = (r[2].min(v[2]) - r[0].max(v[0])).max(0.0);
+                    let oh = (r[3].min(v[3]) - r[1].max(v[1])).max(0.0);
+                    cost += 10.0 * ow * oh / (w * h);
+                }
+                if let Some(p) = pointer {
+                    let m = 60.0 * dpi;
+                    if p.0 >= r[0] - m && p.0 <= r[2] + m && p.1 >= r[1] - m && p.1 <= r[3] + m {
+                        cost += 20.0;
+                    }
+                    let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                    cost += 2.0 * (1.0 - ((c.0 - p.0).powi(2) + (c.1 - p.1).powi(2)).sqrt() / diag);
+                }
+                // Otherwise the nearest spot.
+                if pointer.is_none() {
+                    let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                    cost += ((c.0 - now.0).powi(2) + (c.1 - now.1).powi(2)).sqrt() / diag;
+                }
+                // A move: not where it is now.
+                if ((r[0] + r[2]) / 2.0 - now.0).abs() < w / 2.0 && ((r[1] + r[3]) / 2.0 - now.1).abs() < h {
+                    cost += 50.0;
+                }
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, top, col));
+                }
+            }
+        }
+        let Some((_, top, col)) = best else { return false };
+        self.apply(BarCommand::Spot { top, col });
+        true
     }
 
     /// "A little" in a direction: one bar-width (or height) and a gap, kept on screen.
@@ -1119,6 +1485,8 @@ impl Bar {
             || self.intro_until.is_some()
             || self.orb.holds_open()
             || self.media.holds();
+        // Quitting: nothing holds it open any more.
+        let in_use = in_use && !self.leaving;
         if in_use && (!self.shown || self.closing) {
             self.open();
         } else if !in_use && self.shown && !self.closing {
@@ -1169,6 +1537,19 @@ impl Bar {
                 Grow::Left => an.ax - tw,
             };
             let y = if an.top { an.ay } else { an.ay - th };
+            // Shrinking from a bubble to the circle: the circle goes to where the bubble's middle
+            // was, not to its anchored corner. Growing again goes back to the spot.
+            let to_circle = tw <= circle + 0.5 && th <= circle + 0.5;
+            if !to_circle {
+                self.collapsed = None;
+            } else if self.collapsed.is_none_or(|(at, _, _)| at != an) {
+                let bigger = self.w.p > circle * 1.3 || self.h.p > circle * 1.3;
+                self.collapsed = bigger.then(|| (an, self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0));
+            }
+            let (x, y) = match self.collapsed {
+                Some((_, cx, cy)) if to_circle => (cx - tw / 2.0, cy - th / 2.0),
+                _ => (x, y),
+            };
             (x.clamp(a.l + g, (a.r - g - tw).max(a.l + g)), y.clamp(a.t + g, (a.b - g - th).max(a.t + g)))
         };
         // Panoram's start: held in the middle as the circle, then off to its spot on the same
@@ -1184,12 +1565,20 @@ impl Bar {
         let (k, z) = if self.reduce { (600.0, 1.0) } else { (SPRING_K, SPRING_Z) };
         if self.intro_until.is_some() {
             self.zoom.step(if holding { INTRO_ZOOM } else { 1.0 }, dt, k, z);
+            // The dark circle grows with the way travelled: the size and the place share one
+            // spring, so it's full just as the bar first reaches its spot, eased as the spring is
+            // (a gentle start, slowing in). It never shrinks back on the spring's small bounce.
+            if !holding && self.hole < 1.0 {
+                let way = ((INTRO_ZOOM - self.zoom.p) / (INTRO_ZOOM - 1.0)).clamp(0.0, 1.0);
+                self.hole = self.hole.max(way);
+            }
             if !holding && (self.zoom.p - 1.0).abs() < 0.005 && self.zoom.v.abs() < 0.05 && self.x.resting(tx, dpi) && self.y.resting(ty, dpi) {
                 self.zoom = Spring::at(1.0);
                 self.intro_until = None;
+                self.hole = 1.0;
             }
         }
-        // Closing, position and size share the no-bounce spring, so the anchored side stays put.
+        // Closing, position and size share the no-bounce spring, so it shrinks evenly into its middle.
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
         self.y.step(ty, dt, mk, mz);
@@ -1221,6 +1610,7 @@ impl Bar {
             if self.fade <= 0.0 || self.shrink >= 1.0 {
                 self.shown = false;
                 self.closing = false;
+                self.collapsed = None;
                 self.backdrop = None;
                 self.content = None;
                 self.held = None;
@@ -1262,6 +1652,7 @@ impl Bar {
         self.shown = true;
         self.closing = false;
         self.shrink = 0.0;
+        self.hole = 1.0;
         self.w = Spring::at(circle);
         self.h = Spring::at(circle);
         let (a, g) = (self.area, EDGE_GAP * self.dpi);
@@ -1412,6 +1803,11 @@ impl Bar {
         let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
         let col = self.colors[1];
         let fade = self.fade.clamp(0.0, 1.0);
+        // The very first start: the dark circle behind the orb, still growing in (None: full). It
+        // grows out from the orb's edge, a thin ring first, thickening to the bar's edge; behind
+        // the orb it darkens in step, so the orb alone shows while held.
+        let orb_edge = crate::orb::ORB_R * dpi;
+        let hole = (self.hole < 1.0).then_some((orb_edge + (rad - orb_edge) * self.hole, self.hole));
 
         // The orb and its states (orb.rs), worked out once for this frame.
         let confirm = self.content.as_ref().is_some_and(|c| c.tone == Tone::Confirm);
@@ -1483,9 +1879,18 @@ impl Bar {
                 let mut c = col;
                 if cover > 0.0 {
                     // Frosted: what's behind, blurred and darkened; plain dark without a picture.
+                    let fill = match hole {
+                        Some((r, k)) if k > 0.0 => {
+                            let d = lx.hypot(ly);
+                            let behind = k + (1.0 - k) * smoothstep(orb_edge - 2.0 * dpi, orb_edge, d);
+                            cover.min(0.5 - (d - r) * sc) * behind
+                        }
+                        Some(_) => 0.0,
+                        None => cover,
+                    };
                     match &self.backdrop {
-                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), cover),
-                        None => over(&mut c, &mut a, BAR_FILL, cover * 0.95),
+                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), fill),
+                        None => over(&mut c, &mut a, BAR_FILL, fill * 0.95),
                     }
                     let (bx, by) = (cx + lx, cy + ly);
                     orb.paint(bx, by, cover, &mut c, &mut a);
@@ -1881,13 +2286,26 @@ mod imp {
             }
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
+                if cmd != crate::ui_state::BarCommand::Clear {
+                    bar.placed();
+                }
             }
-            if let Some(hold) = super::take_intro() {
-                bar.intro(hold);
+            match super::take_uncover() {
+                Some(super::Uncover::Off(r)) => {
+                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+                }
+                Some(super::Uncover::To(top, col)) => {
+                    bar.uncover_to(top, col, bar.hit(mx, my));
+                }
+                None => {}
+            }
+            if let Some((hold, first)) = super::take_intro() {
+                bar.intro(hold, first);
             }
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
             bar.set_signals(crate::orb::read());
+            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -1902,6 +2320,7 @@ mod imp {
             if crate::checkout::is_open() {
                 crate::checkout::place(bar.checkout_rect());
             }
+            super::publish(&bar);
             if bar.take_spot_changed() {
                 let _ = std::fs::write(spot_path(), bar.saved_spot());
             }
@@ -1974,6 +2393,9 @@ mod imp {
                         let sz = SIZE { cx: fw as i32, cy: fh as i32 };
                         let src = POINT { x: 0, y: 0 };
                         UpdateLayeredWindow(hwnd, screen_dc, &pos, &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
+                        if crate::taskbar_thumb::active() {
+                            crate::taskbar_thumb::bar_drawn(Some((&frame, fw, fh)));
+                        }
                         if let Some(g) = &ingame {
                             g.write(&frame, fw as u32, fh as u32, fx, fy, screen, true);
                         }
@@ -1982,6 +2404,9 @@ mod imp {
                 }
                 None => {
                     if on_screen {
+                        if crate::taskbar_thumb::active() {
+                            crate::taskbar_thumb::bar_drawn(None);
+                        }
                         ShowWindow(hwnd, SW_HIDE);
                         if let Some(g) = &ingame {
                             g.write(&[], 0, 0, 0, 0, screen, false);
@@ -2229,13 +2654,26 @@ mod other {
             }
             if let Some(cmd) = captions.take_command() {
                 bar.apply(cmd);
+                if cmd != crate::ui_state::BarCommand::Clear {
+                    bar.placed();
+                }
             }
-            if let Some(hold) = super::take_intro() {
-                bar.intro(hold);
+            match super::take_uncover() {
+                Some(super::Uncover::Off(r)) => {
+                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+                }
+                Some(super::Uncover::To(top, col)) => {
+                    bar.uncover_to(top, col, bar.hit(mx, my));
+                }
+                None => {}
+            }
+            if let Some((hold, first)) = super::take_intro() {
+                bar.intro(hold, first);
             }
             let was_shown = bar.shown();
             bar.set_usage(crate::orb::usage_left());
             bar.set_signals(crate::orb::read());
+            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -2246,6 +2684,7 @@ mod other {
                 }
                 bar.reduce = win.reduce_motion();
             }
+            super::publish(&bar);
             if bar.take_spot_changed() {
                 let _ = std::fs::write(spot_path(), bar.saved_spot());
             }
@@ -2408,7 +2847,7 @@ mod tests {
     fn intro_holds_in_the_middle_then_glides_to_its_spot() {
         let none = Shown::default();
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(3.0);
+        bar.intro(3.0, true);
         run(&mut bar, 2.5, QUIET, false, &none);
         let (x, y, w, h) = bar.frame_rect().unwrap();
         let (cx, cy) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
@@ -2437,11 +2876,93 @@ mod tests {
         assert!(!bar.shown());
     }
 
+    /// The very first start: the orb alone while held, then its dark circle grows in on the way,
+    /// smoothly, and is full just as the bar first reaches its spot. Later starts have it all along.
+    #[test]
+    fn first_start_grows_the_dark_circle_on_the_way() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(1.0, true);
+        run(&mut bar, 0.9, QUIET, false, &none);
+        assert_eq!(bar.hole, 0.0, "only the orb while held");
+        // No dark fill: inside the circle, away from the orb, far less is drawn than with it.
+        let (x0, y0, w, h) = bar.frame_rect().unwrap();
+        let alpha_near_rim = |bar: &Bar| {
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            bar.render(&mut buf, w as usize, h as usize, x0 as f32, y0 as f32);
+            let (i, j) = (w as usize / 2 + (bar.w.p * bar.scale() * 0.45) as usize, h as usize / 2);
+            buf[(j * w as usize + i) * 4 + 3]
+        };
+        let without = alpha_near_rim(&bar);
+        bar.hole = 1.0;
+        let with = alpha_near_rim(&bar);
+        bar.hole = 0.0;
+        assert!(with > 200 && without < 60, "no dark circle while held: {without} without, {with} with");
+        save(&bar, "intro-held");
+        let start_y = bar.y.p;
+        let goal_y = bar.dock().ay;
+        let (mut last, mut biggest, mut arrived_at) = (0f32, 0f32, None);
+        let mut n = 0;
+        while bar.intro_until.is_some() && n < (3.0 / DT) as usize {
+            bar.step(DT, QUIET, false, &none);
+            biggest = biggest.max(bar.hole - last);
+            assert!(bar.hole >= last, "never shrinks back");
+            last = bar.hole;
+            let travelled = (start_y - bar.y.p) / (start_y - goal_y);
+            if arrived_at.is_none() && travelled >= 1.0 {
+                println!("arrived on frame {n}");
+                arrived_at = Some(bar.hole);
+            }
+            // Frames counted from leaving the middle.
+            if bar.intro_until.is_some_and(|until| bar.t < until) {
+                assert_eq!(bar.hole, 0.0, "only the orb while held");
+                continue;
+            }
+            save(&bar, &format!("intro-{n:03}"));
+            n += 1;
+        }
+        assert_eq!(arrived_at, Some(1.0), "full just as it reaches its spot");
+        // The glide takes about a dozen frames; the circle's growth eases along it, no jump.
+        assert!(biggest < 0.2, "grows smoothly: the biggest step was {biggest}");
+        assert_eq!(bar.hole, 1.0);
+        // Later starts: the circle is there all along.
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(0.0, false);
+        bar.step(DT, QUIET, false, &none);
+        assert_eq!(bar.hole, 1.0);
+    }
+
+    /// Cost, for the speed rule: a big first-start frame with the circle growing in, against the
+    /// same frame with the circle full (as it was drawn before).
+    #[test]
+    fn first_start_frame_cost() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(0.0, true);
+        run(&mut bar, 0.12, QUIET, false, &none);
+        assert!(bar.hole > 0.0 && bar.hole < 1.0, "{}", bar.hole);
+        let (x0, y0, w, h) = bar.frame_rect().unwrap();
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        let mut time = |bar: &Bar| {
+            let t0 = std::time::Instant::now();
+            for _ in 0..50 {
+                buf.fill(0);
+                bar.render(&mut buf, w as usize, h as usize, x0 as f32, y0 as f32);
+            }
+            t0.elapsed().as_secs_f64() * 20.0
+        };
+        let growing = time(&bar);
+        let hole = bar.hole;
+        bar.hole = 1.0;
+        let full = time(&bar);
+        println!("first-start frame {w}x{h}: {growing:.2} ms growing (hole {hole:.2}), {full:.2} ms full");
+    }
+
     /// Something to say during the start waits: the big bar never shows text.
     #[test]
     fn no_text_while_big() {
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(1.0);
+        bar.intro(1.0, true);
         let msg = shown(1, "Hi, I'm Pano.", true, Tone::Normal);
         let mut widest_while_big = 0f32;
         for _ in 0..(3.0 / DT) as usize {
@@ -2459,7 +2980,7 @@ mod tests {
     fn later_starts_leave_the_middle_at_once() {
         let none = Shown::default();
         let mut bar = Bar::new(1.0, AREA);
-        bar.intro(0.0);
+        bar.intro(0.0, false);
         run(&mut bar, 0.5, QUIET, false, &none);
         let (_, y, _, _) = bar.frame_rect().unwrap();
         assert!(y < 400, "already on its way up: y {y}");
@@ -2624,6 +3145,114 @@ mod tests {
         assert!(!bar.animating(), "a still message shouldn't redraw");
     }
 
+    /// Quitting: the bar goes back to the circle and shrinks away, even with a pinned question or
+    /// the pointer on it, and nothing opens it again.
+    #[test]
+    fn quitting_closes_it_with_its_animation() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Delete 3 files?", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!(bar.shown());
+        bar.hovered = true;
+        bar.leaving = true;
+        run(&mut bar, 0.05, QUIET, false, &m);
+        assert!(bar.shown() && bar.closing, "it closes, not vanishes");
+        run(&mut bar, 2.0, TALK, true, &m);
+        assert!(!bar.shown(), "gone after its animation");
+    }
+
+    /// Shrinking from a bubble back to the circle: the circle ends up in the bubble's middle, not
+    /// in its anchored corner, at every spot.
+    #[test]
+    fn shrinks_into_its_middle() {
+        for (top, col) in [(true, Col::Left), (false, Col::Right), (true, Col::Middle)] {
+            let mut bar = Bar::new(1.0, AREA);
+            bar.apply(BarCommand::Spot { top, col });
+            let m = shown(1, "A longer message that makes the bubble wide and tall enough to notice where it shrinks to.", true, Tone::Normal);
+            run(&mut bar, 1.5, QUIET, false, &m);
+            let mid = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
+            assert!(bar.w.p > CIRCLE * 2.0, "a bubble first");
+            bar.leaving = true;
+            let mut steps = 0;
+            while bar.w.p > CIRCLE + 1.0 && steps < 600 {
+                bar.step(1.0 / 120.0, QUIET, false, &m);
+                steps += 1;
+            }
+            assert!(bar.shown(), "caught while it's the circle");
+            let now = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
+            assert!((now.0 - mid.0).abs() < 4.0 && (now.1 - mid.1).abs() < 4.0, "{top} {col:?}: {now:?} vs {mid:?}");
+        }
+    }
+
+    /// "Move out of the way": the spot that covers least of the window in front, clear of the
+    /// pointer, and somewhere new. With nothing to go by, the old nudge.
+    #[test]
+    fn moves_off_what_matters_unless_the_user_has_it() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Sign in, and if it shows this code, press Approve.", true, Tone::Normal);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let here = |b: &Bar| [b.x.p, b.y.p, b.x.p + b.w.p, b.y.p + b.h.p];
+        let covered = here(&bar);
+        // Something it doesn't cover: it stays.
+        assert!(!bar.uncover([0.0, 900.0, 50.0, 950.0], false));
+        // The pointer on it, or held: it stays.
+        assert!(!bar.uncover(covered, true));
+        assert!(bar.press(covered[0] + 20.0, covered[1] + 10.0));
+        assert!(!bar.uncover(covered, false), "held");
+        bar.release();
+        // Just put there by the user: it stays.
+        bar.placed();
+        assert!(!bar.uncover(covered, false), "just placed");
+        bar.placed_at = Some(bar.t - PLACED_HOLD - 0.5);
+        // Later: it moves, to a spot clear of what it covered.
+        assert!(bar.uncover(covered, false));
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let now = here(&bar);
+        let clear = now[2] <= covered[0] || now[0] >= covered[2] || now[3] <= covered[1] || now[1] >= covered[3];
+        assert!(clear, "still over it: {now:?} vs {covered:?}");
+        // The user puts it back over the same thing: it's left there.
+        let (gx, gy) = (now[0] + 20.0, now[1] + 10.0);
+        assert!(bar.press(gx, gy));
+        bar.drag_to(covered[0] + 20.0, covered[1] + 10.0);
+        bar.release();
+        run(&mut bar, 1.5, QUIET, false, &m);
+        let back = here(&bar);
+        assert!(back[0] < covered[2] && covered[0] < back[2] && back[1] < covered[3] && covered[1] < back[3], "dragged back: {back:?}");
+        // Long after the drop, still left there.
+        bar.uncovered = bar.uncovered.map(|(at, r)| (at - 60.0, r));
+        bar.placed_at = bar.placed_at.map(|p| p - 30.0);
+        assert!(!bar.uncover(covered, false), "put back on purpose");
+        // Something else it covers later still moves it.
+        bar.uncovered = None;
+        assert!(bar.uncover(here(&bar), false));
+    }
+
+    #[test]
+    fn moves_out_of_the_way_of_the_window_and_pointer() {
+        let mut bar = Bar::new(1.0, AREA);
+        let m = shown(1, "Delete it?", true, Tone::Confirm);
+        run(&mut bar, 1.5, QUIET, false, &m);
+        // A window over the left two-thirds, the pointer in it: the right side, and not the
+        // top middle, where the bar is now.
+        bar.apply(BarCommand::Away { avoid: Some([0, 0, 1200, 1032]), pointer: Some((300, 200)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert_eq!(bar.anchor.grow, Grow::Left, "to the right side");
+        assert!(bar.x.p > 1200.0, "clear of the window: {}", bar.x.p);
+        // A maximized window: the pointer decides. Bottom right, pointer there: away from it.
+        bar.apply(BarCommand::Away { avoid: Some([-8, -8, 1928, 1040]), pointer: Some((1800, 1000)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!(bar.x.p < 960.0 || bar.y.p < 500.0, "away from the pointer: {}, {}", bar.x.p, bar.y.p);
+        let (x, y) = (bar.x.p, bar.y.p);
+        // Asked again, with the same window: it moves again.
+        bar.apply(BarCommand::Away { avoid: Some([-8, -8, 1928, 1040]), pointer: Some((1800, 1000)) });
+        run(&mut bar, 1.5, QUIET, false, &m);
+        assert!((bar.x.p - x).abs() > 50.0 || (bar.y.p - y).abs() > 50.0, "it stayed put");
+        // Nothing known: still moves (toward the side with more room).
+        let before = bar.anchor;
+        bar.apply(BarCommand::Away { avoid: None, pointer: None });
+        assert_ne!(bar.anchor, before);
+    }
+
     #[test]
     fn drags_snaps_docks_and_moves_by_voice() {
         let mut bar = Bar::new(1.0, AREA);
@@ -2780,6 +3409,32 @@ mod tests {
         bar.apply(BarCommand::Clear);
         run(&mut bar, 4.0, QUIET, false, &shown(2, "", true, Tone::Normal));
         assert!(bar.backdrop.is_none());
+    }
+
+    #[test]
+    fn a_code_is_drawn_in_its_box() {
+        let marked = format!("The code is {}.", code("WDJB-MJHT"));
+        let plain_block = layout(&[("The code is WDJB-MJHT.", false, 3)], 18.0, 26.0, 900.0, &[]);
+        let boxed = layout(&[(marked.as_str(), false, 3)], 18.0, 26.0, 900.0, &[]);
+        // Wider for its box and cells, the same words, and the box itself drawn.
+        assert!(boxed.w > plain_block.w + 10, "{} vs {}", boxed.w, plain_block.w);
+        assert_eq!(boxed.words, plain_block.words);
+        let lit = |b: &TextBlock| b.alpha.iter().filter(|a| **a > 0).count();
+        assert!(lit(&boxed) > lit(&plain_block));
+        assert_eq!(plain(&marked), "The code is WDJB-MJHT.");
+        // A big code wider than the words above it: its outline is whole, not cut at the left.
+        let alone = code("WDJB-MJHT");
+        let b = layout(&[("Hi.", false, 3), (alone.as_str(), false, 3)], 18.0, 26.0, 900.0, &[]);
+        let column = |x: usize| (0..b.h).map(|y| b.alpha[y * b.w + x]).max().unwrap_or(0);
+        assert_eq!(column(0), 0, "outline cut at the left edge");
+        assert!((1..4).any(|x| column(x) > 100), "outline missing at the left");
+        if let Ok(path) = std::env::var("PANORAM_CODE_PNG") {
+            let (shown, _) = crate::connect::sign_in_page_line("WDJB-MJHT");
+            let lines: Vec<(&str, bool, usize)> = shown.lines().map(|l| (l, false, 6)).collect();
+            let b = layout(&lines, 2.0 * 15.0, 2.0 * 22.0, 2.0 * 330.0, &[]);
+            let img = image::GrayImage::from_fn(b.w as u32, b.h as u32, |x, y| image::Luma([255 - b.alpha[y as usize * b.w + x as usize]]));
+            img.save(path).unwrap();
+        }
     }
 
     #[test]

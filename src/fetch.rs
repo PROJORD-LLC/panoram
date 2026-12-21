@@ -35,9 +35,8 @@ pub struct File {
     pub name: String,
     /// Where it goes.
     pub to: PathBuf,
-    /// The whole file's SHA-256 (lowercase hex), from Panoram's code. Empty only for a source
-    /// Panoram doesn't control the file of (the speech model's original, a last resort): then any
-    /// complete file is taken.
+    /// The whole file's SHA-256 (lowercase hex), from Panoram's code. Always set: a file without
+    /// one is never downloaded.
     pub sha256: String,
 }
 
@@ -202,12 +201,18 @@ pub fn get(what: &str, sources: &[&str], files: &[File], cancel: &AtomicBool, re
     if missing.is_empty() {
         return Ok(());
     }
+    if let Some(f) = missing.iter().find(|f| !is_sha256(&f.sha256)) {
+        bail!("{} has no SHA-256 in Panoram's code", f.name);
+    }
     let shown = Shown::new(what, false, report);
     let agent = agent();
     let mut manifests: HashMap<&str, Option<Manifest>> = HashMap::new();
     // The sizes, from the first manifest that has each file, so the progress is right from the
     // start.
     let mut counted = vec![false; missing.len()];
+    // Only sources that may be contacted now (gate.rs).
+    let sources: Vec<&str> = sources.iter().copied().filter(|s| crate::gate::check(s).is_ok()).collect();
+    let sources = &sources[..];
     for src in sources {
         let m = manifests.entry(src).or_insert_with(|| manifest(&agent, src));
         for (i, f) in missing.iter().enumerate() {
@@ -256,12 +261,28 @@ fn manifest(agent: &ureq::Agent, src: &str) -> Option<Manifest> {
     r.body_mut().read_json().ok()
 }
 
-/// The manifest's entry for this file, if it's the file Panoram wants.
+/// The manifest's entry for this file, if it's the file Panoram wants and every part has a safe
+/// name and a SHA-256. A manifest comes from the server, so its part names are kept to plain
+/// file names: they become paths in the parts folder and addresses on the source.
 fn entry(m: &Manifest, f: &File) -> Option<Entry> {
     m.files
         .iter()
-        .find(|e| e.name == f.name && (f.sha256.is_empty() || e.sha256.eq_ignore_ascii_case(&f.sha256)))
+        .find(|e| e.name == f.name && e.sha256.eq_ignore_ascii_case(&f.sha256))
+        .filter(|e| e.parts.iter().all(|p| safe_name(&p.name) && is_sha256(&p.sha256)))
         .cloned()
+}
+
+/// A plain file name: letters, digits, '.', '_' and '-', not "." or "..", at most 200 long.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name != "."
+        && !name.contains("..")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn hex(h: Sha256) -> String {
@@ -337,7 +358,7 @@ fn whole(agent: &ureq::Agent, src: &str, f: &File, shown: &Shown, counted: bool,
     let tmp = tmp_of(&f.to);
     let url = format!("{src}/{}", f.name);
     let (_, got) = stream(agent, &url, &tmp, shown, counted, cancel)?;
-    if !f.sha256.is_empty() && got != f.sha256 {
+    if got != f.sha256 {
         let _ = std::fs::remove_file(&tmp);
         bail!("{url} isn't the expected file (SHA-256 {got})");
     }
@@ -349,7 +370,14 @@ fn in_parts(agent: &ureq::Agent, src: &str, f: &File, e: &Entry, shown: &Shown, 
     let dir = parts_dir(&f.to);
     std::fs::create_dir_all(&dir)?;
     for p in &e.parts {
+        // entry() already refused unsafe names; checked again where the path is made.
+        if !safe_name(&p.name) {
+            bail!("{src}: unsafe part name in the manifest");
+        }
         let path = dir.join(&p.name);
+        if path.parent() != Some(dir.as_path()) {
+            bail!("{src}: part {} isn't inside the parts folder", p.name);
+        }
         // A part kept from before: checked again, and used if it's still right.
         if std::fs::metadata(&path).is_ok_and(|m| m.len() == p.size) && sha_of(&path)? == p.sha256.to_lowercase() {
             shown.add_done(p.size);
@@ -397,8 +425,7 @@ fn in_parts(agent: &ureq::Agent, src: &str, f: &File, e: &Entry, shown: &Shown, 
     out.sync_all()?;
     drop(out);
     let got = hex(h);
-    let want = if f.sha256.is_empty() { e.sha256.to_lowercase() } else { f.sha256.clone() };
-    if got != want {
+    if got != f.sha256 {
         // Every part matched the manifest, but together they're the wrong file: the manifest is
         // wrong, so none of them can be trusted.
         let _ = std::fs::remove_file(&tmp);
@@ -651,6 +678,35 @@ pub(crate) mod tests {
         // Every source failing is an error naming the last reason.
         let g = File::new("other.bin", dir.join("other.bin"), &sha(b"x"));
         assert!(get("test", &[&down, &format!("{}/hf", up.url)], &[g], &AtomicBool::new(false), &|_| {}).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A manifest's part names become paths and addresses: anything but a plain file name makes
+    /// the manifest unusable, and the file comes whole from the source instead.
+    #[test]
+    fn part_names_stay_in_the_parts_folder() {
+        for bad in ["../evil", "..", ".", "a/b", "a\\b", "C:x", "/etc/passwd", "x..y", "", "a b", "%2e%2e"] {
+            assert!(!safe_name(bad), "{bad:?}");
+        }
+        for ok in ["big.bin.part-000", "model-f16.safetensors", "a_b.c"] {
+            assert!(safe_name(ok), "{ok}");
+        }
+        let d = data();
+        let mut files = parted(&d, None);
+        let m = serde_json::json!({ "files": [{ "name": "big.bin", "size": d.len(), "sha256": sha(&d),
+            "parts": [{ "name": "../../escaped", "size": d.len(), "sha256": sha(&d) }] }] });
+        files.insert("/m/manifest.json".into(), serde_json::to_vec(&m).unwrap());
+        files.insert("/m/big.bin".into(), d.clone());
+        let server = serve(files);
+        let dir = temp();
+        let f = File::new("big.bin", dir.join("sub").join("big.bin"), &sha(&d));
+        get("test", &[&format!("{}/m", server.url)], &[f.clone()], &AtomicBool::new(false), &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&f.to).unwrap(), d);
+        assert!(!dir.join("escaped").exists() && !dir.join("sub").join("escaped").exists());
+        assert_eq!(server.hits.lock().unwrap().clone(), ["/m/manifest.json", "/m/big.bin"]);
+        // A file with no SHA-256 in the code is never downloaded.
+        let g = File::new("big.bin", dir.join("g.bin"), "");
+        assert!(get("test", &[&format!("{}/m", server.url)], &[g], &AtomicBool::new(false), &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

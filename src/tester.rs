@@ -4,12 +4,20 @@
 //! While a tester has Panoram open, the window in front is recorded the same way as the training
 //! recorder does it (frames and the keys, mouse and wheel that go with them), only smaller:
 //! 256x144, about 60 MB an hour while something is happening. Each program gets its own clips of
-//! up to ten minutes.
+//! up to ten minutes. At each click, and where scrolling or typing starts and typing ends, a
+//! full-size picture of the window goes with it (keyframes.rs), so the trainer can read what was
+//! clicked.
 //!
 //! Never recorded: password fields (keys and picture), password managers, private and incognito
 //! windows, Windows sign-in and security prompts, Panoram itself, programs the tester blocks, and
 //! anything while paused (Ctrl+Alt+P, or saying "pause recording"). Each program is recorded for
 //! at most two hours a day: more of the same teaches little.
+//!
+//! A clip's files are locked as they're written, with a key held only in memory. When the clip
+//! ends, it's thinned and every file is sealed for Projord (lock.rs): from then on nothing on this
+//! computer can read it, only Projord's tester service, which opens each file as it arrives. Only
+//! a small picture and the clip's description (program, window title, time) stay readable here,
+//! for listing and deleting it.
 //!
 //! Each clip uploads as soon as it's finished, with numbers measured while recording (how much of
 //! it had keys or mouse in use, how much of the picture changed) that the service uses to drop
@@ -25,6 +33,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::lock;
+
+// Used by the recorder, which runs on Windows only for now.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod keyframes;
 mod thin;
 
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
@@ -105,6 +118,126 @@ pub fn shutdown() {
     while !SHUT_DONE.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Clips still being sealed skip thinning, so they're done in a moment: their key is in memory
+    // only, so one not sealed before Panoram closes is lost.
+    CLOSING.store(true, Ordering::Relaxed);
+    while PREPARING.load(Ordering::Relaxed) > 0 && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Panoram is closing: clips being sealed skip thinning.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// Clips finished and waiting to be sealed, or being sealed.
+static PREPARING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A finished clip, its description and the key its files are locked with, to be sealed.
+type Job = (PathBuf, serde_json::Value, [u8; 32]);
+
+/// Hands a finished clip to the one thread that thins and seals clips, one at a time.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
+    static TX: Mutex<Option<crossbeam_channel::Sender<Job>>> = Mutex::new(None);
+    let mut g = TX.lock().unwrap_or_else(|e| e.into_inner());
+    let tx = g.get_or_insert_with(|| {
+        let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+        let _ = std::thread::Builder::new().name("tester-seal".into()).spawn(move || {
+            for (dir, meta, mut key) in rx {
+                let id = dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                let done = lock::To::projord().and_then(|to| prepare(&dir, meta, Some(&key), &to, &CLOSING));
+                key.fill(0);
+                if let Err(e) = done {
+                    crate::logs::append("train", &format!("couldn't seal {id}, so it's deleted: {e:#}"));
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                PREPARING.fetch_sub(1, Ordering::Relaxed);
+                forget_pending();
+                UPLOAD_NOW.store(true, Ordering::Relaxed);
+            }
+        });
+        tx
+    });
+    PREPARING.fetch_add(1, Ordering::Relaxed);
+    if tx.send((dir, meta, key)).is_err() {
+        PREPARING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The files sent for a clip, in the order they're sent (meta.json last).
+const FILES: [&str; 5] = ["video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", "meta.json"];
+
+/// Turns a finished clip into what's sent: thinned (unless Panoram is closing), every file sealed
+/// as `to` says (Projord's key), meta.json last, then its picture and description kept here.
+/// `key` opens the clip's files; None for a clip from before locking, whose open files are
+/// overwritten once their sealed copies are in.
+fn prepare(dir: &std::path::Path, meta: serde_json::Value, key: Option<&[u8; 32]>, to: &lock::To, stop: &AtomicBool) -> Result<()> {
+    if dir.join("meta.thin.json").exists() {
+        return thin::finish(dir);
+    }
+    // What's listed here, and its picture, while the video can still be read.
+    write_listing(dir, &meta);
+    if !dir.join("thumb.jpg").exists() {
+        if let Some(img) = lock::read_file(&dir.join("video.h264"), key).ok().and_then(|v| picture(&v)) {
+            let _ = img.save(dir.join("thumb.jpg"));
+        }
+    }
+    let thinned = if meta.get("thinned").is_none() && !stop.load(Ordering::Relaxed) {
+        thin::thin_to(dir, &meta, BITRATE, DETAIL_BITRATE, key, to, stop)
+    } else {
+        Err(anyhow!("not thinned"))
+    };
+    let meta = match thinned {
+        Ok((m, before, after)) => {
+            crate::logs::append("train", &format!("thinned {}: {before} frames to {after}", dir.display()));
+            m
+        }
+        Err(e) => {
+            // Sealed as it is: more frames than needed, but nothing lost.
+            if meta.get("thinned").is_none() {
+                crate::logs::append("train", &format!("sending {} unthinned: {e:#}", dir.display()));
+            }
+            for f in ["video.h264", "detail.h264", "frames.jsonl"] {
+                let from = dir.join(f);
+                if from.exists() {
+                    let mut out = lock::FileOut::create(&dir.join(f.replace('.', ".thin.")), to)?;
+                    std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
+                    out.finish()?;
+                }
+            }
+            meta
+        }
+    };
+    // The full-size keyframes aren't thinned: sealed as they are.
+    let from = dir.join(keyframes::FILE);
+    if from.exists() {
+        let mut out = lock::FileOut::create(&dir.join(keyframes::FILE.replace('.', ".thin.")), to)?;
+        std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
+        out.finish()?;
+    }
+    lock::write_file(&dir.join("meta.thin.json"), to, serde_json::to_string_pretty(&meta)?.as_bytes())?;
+    if key.is_none() {
+        // From before locking: the open originals are overwritten, not just replaced.
+        for f in FILES {
+            lock::shred(&dir.join(f));
+        }
+    }
+    thin::finish(dir)
+}
+
+/// What stays readable about a clip, for listing it here: no picture, keys or inputs.
+fn write_listing(dir: &std::path::Path, meta: &serde_json::Value) {
+    let listing = serde_json::json!({
+        "program": meta["program"],
+        "window_title": meta["window_title"],
+        "started": meta["started"],
+        "seconds_recorded": meta["seconds_recorded"],
+    });
+    let _ = std::fs::write(dir.join("list.json"), listing.to_string());
+}
+
+/// Whether a clip's meta.json is sealed: it's ready to send.
+fn sealed(dir: &std::path::Path) -> bool {
+    lock::sealed_for_projord(&dir.join("meta.json"))
 }
 
 /// Clips left unfinished (Panoram crashed or the computer turned off mid-clip) can't be trusted
@@ -137,14 +270,16 @@ pub fn terms_current() -> bool {
 /// A member agrees to the current Training Terms (they changed since joining). The service is
 /// told first: until it knows, the member's recordings aren't trained on, and from version 4 they
 /// are deleted if the member doesn't agree in time (cloud/tester). `agreement` is Projord's
-/// receipt when the member agreed by voice.
-pub fn renew(agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
+/// receipt for the member's spoken agreement, which the service requires.
+pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
     if token.is_empty() {
         bail!("you're not in the Training Program");
     }
+    let url = format!("{SERVICE}/v1/terms");
+    crate::gate::check(&url)?;
     let res = agent(30)
-        .post(format!("{SERVICE}/v1/terms"))
+        .post(url)
         .header("Authorization", format!("Bearer {token}"))
         .send_json(serde_json::json!({ "terms": TERMS_VERSION, "agreement": agreement }))
         .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
@@ -280,18 +415,17 @@ fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::Result<serd
     }
 }
 
-/// Joins as a tester. `adult` and `region_ok` are what the tester ticked or said; the service
-/// also checks where the connection comes from. `agreement` is Projord's receipt for joining by
-/// voice (training_voice.rs), which the service checks.
-pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::Receipt>) -> Result<()> {
+/// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs): the
+/// service requires it, uses each receipt once, and checks where the connection comes from.
+pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     if !cfg!(windows) {
         bail!("Tester recording works on Windows only for now.");
     }
+    let url = format!("{SERVICE}/v1/join");
+    crate::gate::check(&url)?;
     let res = agent(30)
-        .post(format!("{SERVICE}/v1/join"))
+        .post(url)
         .send_json(serde_json::json!({
-            "adult": adult,
-            "region_ok": region_ok,
             "terms": TERMS_VERSION,
             "app_version": env!("CARGO_PKG_VERSION"),
             "agreement": agreement,
@@ -322,8 +456,10 @@ pub fn join(adult: bool, region_ok: bool, agreement: Option<&crate::agreement::R
 pub fn leave() -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
     if !token.is_empty() {
+        let url = format!("{SERVICE}/v1/me");
+        crate::gate::check(&url)?;
         let res = agent(120)
-            .delete(format!("{SERVICE}/v1/me"))
+            .delete(url)
             .header("Authorization", format!("Bearer {token}"))
             .call()
             .map_err(|e| anyhow!("couldn't reach the tester service: {e}"))?;
@@ -396,14 +532,20 @@ fn scan() -> Vec<Pending> {
     let Ok(dir) = std::fs::read_dir(folder()) else { return out };
     for e in dir.flatten() {
         let path = e.path();
-        // No meta.json yet: still being recorded.
-        let Ok(text) = std::fs::read_to_string(path.join("meta.json")) else { continue };
-        let Ok(meta) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        // No meta.json yet: still being recorded or sealed.
+        if !path.join("meta.json").exists() {
+            continue;
+        }
+        // Its description (list.json; meta.json itself for clips from before locking).
+        let meta: serde_json::Value = ["list.json", "meta.json"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(path.join(f)).ok().and_then(|t| serde_json::from_str(&t).ok()))
+            .unwrap_or_default();
         // Sent: the marker says how big it was.
         let sent: Option<serde_json::Value> = std::fs::read_to_string(path.join("sent.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
         let bytes = match &sent {
             Some(s) => s["bytes"].as_u64().unwrap_or(0),
-            None => ["video.h264", "detail.h264", "frames.jsonl", "meta.json"]
+            None => FILES
                 .iter()
                 .filter_map(|f| std::fs::metadata(path.join(f)).ok())
                 .map(|m| m.len())
@@ -453,11 +595,19 @@ pub fn thumbnail(id: &str) -> Option<image::RgbImage> {
     if let Ok(img) = image::open(&path) {
         return Some(img.to_rgb8());
     }
-    let video = std::fs::read(dir.join("video.h264")).ok()?;
+    // Clips from before locking, still in the open; others have their picture made when sealed.
+    let video = lock::read_file(&dir.join("video.h264"), None).ok()?;
+    let img = picture(&video)?;
+    let _ = img.save(&path);
+    Some(img)
+}
+
+/// A picture from about five seconds into a video.
+fn picture(video: &[u8]) -> Option<image::RgbImage> {
     let mut dec = openh264::decoder::Decoder::new().ok()?;
     let mut picked: Option<image::RgbImage> = None;
     let mut n = 0;
-    for nal in openh264::nal_units(&video) {
+    for nal in openh264::nal_units(video) {
         if let Ok(Some(pic)) = dec.decode(nal) {
             use openh264::formats::YUVSource;
             let (w, h) = pic.dimensions();
@@ -470,9 +620,7 @@ pub fn thumbnail(id: &str) -> Option<image::RgbImage> {
             }
         }
     }
-    let img = picked?;
-    let _ = img.save(&path);
-    Some(img)
+    picked
 }
 
 /// Deletes a clip: here, and from Projord's storage if it was sent. A clip that is uploading right
@@ -493,8 +641,10 @@ pub fn delete(id: &str) -> Result<()> {
 /// Deletes a sent clip from Projord's storage.
 fn unsend(id: &str) -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    let url = format!("{SERVICE}/v1/recording/{id}");
+    crate::gate::check(&url)?;
     let res = agent(60)
-        .delete(format!("{SERVICE}/v1/recording/{id}"))
+        .delete(url)
         .header("Authorization", format!("Bearer {token}"))
         .call()
         .map_err(|e| anyhow!("couldn't reach Projord to delete it: {e}"))?;
@@ -545,20 +695,23 @@ pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
         *t = None;
     }
     std::thread::sleep(Duration::from_millis(1500));
+    let t = Instant::now();
+    while PREPARING.load(Ordering::Relaxed) > 0 && t.elapsed() < Duration::from_secs(120) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     forget_pending();
     pending()
 }
 
 /// Checks the whole upload path with a made-up clip (plain colored frames, nothing from the
-/// screen): joins without saving, uploads, then leaves, which deletes it again.
-/// `Panoram --tester-upload-check`.
+/// screen), using this copy's membership (joining needs a spoken agreement): uploads it, then
+/// deletes that one recording again. `Panoram --tester-upload-check`.
 #[cfg(windows)]
 pub fn upload_check() -> Result<String> {
-    let res = agent(30)
-        .post(format!("{SERVICE}/v1/join"))
-        .send_json(serde_json::json!({ "adult": true, "region_ok": true, "terms": TERMS_VERSION, "app_version": "upload-check" }))?;
-    let body = answer(res).map_err(|(s, m)| anyhow!("join: {s} {m}"))?;
-    let token = body["token"].as_str().unwrap_or_default().to_string();
+    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    if token.is_empty() {
+        bail!("join the Training Program first (by voice): the check uploads as this copy's membership");
+    }
     let id = "20000101-000000-upload-check".to_string();
     let dir = folder().join(&id);
     let mut clip = crate::recorder::Clip::create(&dir, WIDTH, HEIGHT, BITRATE)?;
@@ -567,14 +720,18 @@ pub fn upload_check() -> Result<String> {
         clip.add(&rgb, &Default::default(), None)?;
     }
     clip.finish()?;
-    std::fs::write(dir.join("meta.json"), serde_json::json!({ "program": "upload check", "seconds_recorded": 6.0, "finished_unix": 0 }).to_string())?;
+    let meta = serde_json::json!({ "program": "upload check", "seconds_recorded": 6.0, "finished_unix": 0 });
+    std::fs::write(dir.join("meta.json"), meta.to_string())?;
+    prepare(&dir, meta, None, &lock::To::projord()?, &AtomicBool::new(false))?;
     let p = scan().into_iter().find(|p| p.id == id).ok_or_else(|| anyhow!("clip not found"))?;
     let up = upload(&p, &token);
     let _ = std::fs::remove_dir_all(&dir);
-    let gone = agent(60).delete(format!("{SERVICE}/v1/me")).header("Authorization", format!("Bearer {token}")).call()?;
-    let left = answer(gone).map_err(|(s, m)| anyhow!("leave: {s} {m}"))?;
+    let url = format!("{SERVICE}/v1/recording/{id}");
+    crate::gate::check(&url)?;
+    let gone = agent(60).delete(url).header("Authorization", format!("Bearer {token}")).call()?;
+    let deleted = answer(gone).map_err(|(s, m)| anyhow!("delete: {s} {m}"))?;
     let kept = up.map_err(|(s, m)| anyhow!("upload: {s} {m}"))?;
-    Ok(format!("uploaded {} bytes in 3 files (not kept: {kept:?}), then left: {left}", p.bytes))
+    Ok(format!("uploaded {} bytes in 3 files (not kept: {kept:?}), then deleted it: {deleted}", p.bytes))
 }
 
 /// A folder- and URL-safe name: ASCII letters, digits and dashes.
@@ -595,18 +752,28 @@ fn ascii_slug(s: &str) -> String {
 /// Returns why the service didn't keep it, if it didn't (it can't teach anything).
 fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16, String)> {
     let dir = folder().join(&p.id);
-    for file in ["video.h264", "detail.h264", "frames.jsonl", "meta.json"] {
-        // Clips recorded before detail squares have none.
-        if file == "detail.h264" && !dir.join(file).exists() {
+    for file in FILES {
+        // Clips recorded before detail squares have none, and a clip without clicks or typing has
+        // no keyframes.
+        if (file == "detail.h264" || file == keyframes::FILE) && !dir.join(file).exists() {
             continue;
         }
+        let url = format!("{SERVICE}/v1/upload/{}/{file}", p.id);
+        crate::gate::check(&url).map_err(|e| (0, format!("{e}")))?;
         let data = std::fs::read(dir.join(file)).map_err(|e| (0, format!("{e}")))?;
         let res = agent(600)
-            .put(format!("{SERVICE}/v1/upload/{}/{file}", p.id))
+            .put(url)
             .header("Authorization", format!("Bearer {token}"))
             .send(&data[..])
             .map_err(|e| (0, format!("{e}")))?;
-        let body = answer(res)?;
+        let body = match answer(res) {
+            // A service from before keyframes doesn't take the file: the clip goes without it.
+            Err((400, m)) if file == keyframes::FILE => {
+                crate::logs::append("train", &format!("keyframes of {} not taken: {m}", p.id));
+                continue;
+            }
+            r => r?,
+        };
         if file == "meta.json" && body["kept"] == false {
             return Ok(Some(body["reason"].as_str().unwrap_or("not useful").to_string()));
         }
@@ -642,19 +809,20 @@ fn upload_loop() {
         for p in due {
             set_upload(Some(format!("sending {}", p.program)));
             let dir = folder().join(&p.id);
-            // Calm stretches are thinned to about 20 frames a second first.
-            match thin::thin(&dir, BITRATE, DETAIL_BITRATE) {
-                Ok(Some((before, after))) => {
-                    forget_pending();
-                    crate::logs::append("train", &format!("thinned {}: {before} frames to {after}", p.id));
+            // A clip from before locking is thinned and sealed first, like a new one.
+            if !sealed(&dir) {
+                let plain = std::fs::read_to_string(dir.join("meta.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+                let done = match plain {
+                    Some(meta) => lock::To::projord().and_then(|to| prepare(&dir, meta, None, &to, &CLOSING)),
+                    None => Err(anyhow!("its description can't be read")),
+                };
+                forget_pending();
+                if let Err(e) = done {
+                    crate::logs::append("train", &format!("couldn't seal {}: {e:#}", p.id));
+                    continue;
                 }
-                Ok(None) => {}
-                // Sent as it is: more frames than needed, but nothing lost.
-                Err(e) => crate::logs::append("train", &format!("couldn't thin {}: {e:#}", p.id)),
             }
             let p = pending().into_iter().find(|q| q.id == p.id).unwrap_or(p);
-            // Its picture is made before the video goes.
-            let _ = thumbnail(&p.id);
             match upload(&p, &token) {
                 Ok(kept) => {
                     forget_pending();
@@ -674,6 +842,7 @@ fn upload_loop() {
                         None => {
                             let _ = std::fs::remove_file(dir.join("video.h264"));
                             let _ = std::fs::remove_file(dir.join("detail.h264"));
+                            let _ = std::fs::remove_file(dir.join(keyframes::FILE));
                             let _ = std::fs::remove_file(dir.join("frames.jsonl"));
                             let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
                             let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
@@ -793,6 +962,9 @@ mod imp {
         autoplay_frames: u64,
         takeover_frames: u64,
         goals: Vec<String>,
+        /// Full-size pictures at clicks and typing (keyframes.rs).
+        keyframes: keyframes::Writer,
+        policy: keyframes::Policy,
     }
 
     /// Where a clip's time goes, per frame: checking the window, grabbing it and encoding it.
@@ -978,6 +1150,10 @@ mod imp {
         let frames = o.clip.frames;
         let (seconds, real_fps) = (o.clip.seconds(), o.clip.real_fps());
         let dir = folder().join(&o.id);
+        // Who did each step, and the requests made meanwhile (crate::actor).
+        let actors = o.clip.actor_meta(o.started.timestamp_millis(), chrono::Local::now().timestamp_millis());
+        let key = o.clip.local_key();
+        let keys = o.keyframes.finish();
         if o.clip.finish().is_err() || seconds < CLIP_MIN_S {
             let _ = std::fs::remove_dir_all(&dir);
             return;
@@ -1010,6 +1186,13 @@ mod imp {
             "panoram_version": env!("CARGO_PKG_VERSION"),
         });
         let mut meta = meta;
+        if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
+            m.extend(a.clone());
+        }
+        if let Some(k) = keys.meta() {
+            meta["keyframes"] = k;
+            meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
+        }
         if o.autoplay_frames + o.takeover_frames > 0 {
             meta["autoplay"] = serde_json::json!({
                 "goals": o.goals,
@@ -1017,13 +1200,16 @@ mod imp {
                 "after_takeover_frames": o.takeover_frames,
             });
         }
-        if let Ok(text) = serde_json::to_string_pretty(&meta) {
-            let _ = std::fs::write(dir.join("meta.json"), text);
+        // Thinned and sealed for Projord on its own thread; meta.json is written last.
+        match key {
+            Some(k) => queue_prepare(dir, meta, k),
+            None => {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
         // Today's time for this program is kept on disk at the end of each clip.
         with(true, |_| {});
         forget_pending();
-        UPLOAD_NOW.store(true, Ordering::Relaxed);
     }
 
     /// Tells what a window is and whether it may be recorded.
@@ -1205,6 +1391,9 @@ mod imp {
         let mut last = Instant::now();
         let mut last_input = Instant::now();
         let mut last_kept: Vec<u8> = vec![];
+        // The last full-size picture that passed the checks, and when (ms on the clip's clock):
+        // a keyframe shows it, the screen just before the event.
+        let mut shown: Option<(std::sync::Arc<image::RgbaImage>, u64)> = None;
 
         loop {
             if SHUTDOWN.load(Ordering::Relaxed) {
@@ -1213,7 +1402,7 @@ mod imp {
                 return;
             }
             // Not a tester any more (left), or a recording you started needs the keyboard and mouse.
-            if !active() || MANUAL_WANTS.load(Ordering::Relaxed) {
+            if !active() || MANUAL_WANTS.load(Ordering::Relaxed) || !lock::ready() {
                 match open.take() {
                     // Left: what was being recorded is deleted, not kept.
                     Some(o) if LEFT.load(Ordering::Relaxed) => {
@@ -1224,7 +1413,9 @@ mod imp {
                     o => close(o),
                 }
                 input = None;
-                let why = if active() {
+                let why = if !lock::ready() {
+                    "this copy of Panoram can't lock recordings yet"
+                } else if active() {
                     "your own recording is running"
                 } else if joined() {
                     "the new terms haven't been accepted"
@@ -1284,8 +1475,10 @@ mod imp {
             let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
+                    shown = None;
                     if let Some(o) = open.as_mut() {
                         o.clip.gap();
+                        o.policy.gap();
                         o.excluded_s += step.as_secs_f64();
                     }
                     set_live(None, Some(why));
@@ -1294,6 +1487,7 @@ mod imp {
             };            // A different window or program (a browser tab), or a long clip: start a new one.
             if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
                 close(open.take());
+                shown = None;
             }
             let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
             let Some(rect) = client_rect(fg) else { continue };
@@ -1318,11 +1512,15 @@ mod imp {
                 if let Some(o) = open.as_mut() {
                     o.clip.gap();
                     o.idle_skipped += 1;
+                    // Left out of the video only for being still: the picture passed the checks.
+                    shown = grab.full_shared().map(|f| (f, o.clip.now_ms()));
                 }
                 set_live(None, Some("idle".into()));
                 continue;
             }
             if open.is_none() {
+                // A picture from before this clip never shows in its keyframes.
+                shown = None;
                 let started = chrono::Local::now();
                 let id = format!("{}-{}", started.format("%Y%m%d-%H%M%S"), ascii_slug(&s.program));
                 // The bitrate grows with the frame rate (it's sent at about 20 a second), so
@@ -1330,8 +1528,12 @@ mod imp {
                 let dir = folder().join(&id);
                 let k = hz as f64 / 20.0;
                 let (video_bps, detail_bps) = ((BITRATE as f64 * k) as u32, (DETAIL_BITRATE as f64 * k) as u32);
-                match Clip::create_at(&dir, WIDTH, HEIGHT, video_bps, hz as f64).and_then(|c| c.with_detail(&dir, DETAIL_SIZE, detail_bps)) {
+                // Locked as it's written, with a key held only in memory until it's sealed.
+                let made = lock::new_key().and_then(|k| Clip::create_to(&dir, WIDTH, HEIGHT, video_bps, hz as f64, lock::To::Local(k)));
+                match made.and_then(|c| c.with_detail(&dir, DETAIL_SIZE, detail_bps)) {
                     Ok(clip) => {
+                        // Locked with the clip's key, like its other files.
+                        let keyframes = keyframes::Writer::new(&dir, clip.local_key());
                         open = Some(Open {
                             id,
                             clip,
@@ -1351,6 +1553,8 @@ mod imp {
                             autoplay_frames: 0,
                             takeover_frames: 0,
                             goals: Vec::new(),
+                            keyframes,
+                            policy: keyframes::Policy::default(),
                         });
                     }
                     Err(e) => {
@@ -1378,16 +1582,52 @@ mod imp {
             if let Some(g) = goal.filter(|g| !o.goals.contains(g)) {
                 o.goals.push(g);
             }
+            let clicked = inputs.clicked();
+            let keyframe = o.policy.decide(o.clip.now_ms(), !clicked.is_empty(), inputs.key_presses(), inputs.wheel() != 0);
             if let Err(e) = o.clip.add_with(&rgb, Some((&square, square_at)), &inputs, pointer) {
                 crate::logs::append("train", &format!("recording failed: {e:#}"));
-                let _ = std::fs::remove_dir_all(folder().join(&o.id));
+                let id = o.id.clone();
                 open = None;
+                let _ = std::fs::remove_dir_all(folder().join(id));
                 continue;
             }
+            let line_t = o.clip.last_line_t;
+            let now_full = grab.full_shared();
+            if let Some(kind) = keyframe {
+                // Training can't use steps by models whose makers don't allow it: no keyframe.
+                let who = inputs.step_actors(crate::actor::current());
+                let picture = if kind.after() { None } else { shown.clone() };
+                let picture = picture.or_else(|| now_full.clone().map(|f| (f, line_t)));
+                if let Some((img, shown_t)) = picture.filter(|_| !who.iter().any(|a| crate::actor::restricted(a))) {
+                    let mut entry = serde_json::json!({
+                        "t": line_t,
+                        "shown_t": shown_t,
+                        "picture": if shown_t < line_t { "before" } else { "after" },
+                        "kind": kind.name(),
+                        "cursor": pointer,
+                        "at": pointer.map(|p| [(p[0] * img.width() as f64).round(), (p[1] * img.height() as f64).round()]),
+                    });
+                    if kind == keyframes::Kind::Click {
+                        entry["buttons"] = serde_json::json!(clicked);
+                    }
+                    if let [one] = who.as_slice() {
+                        entry["actor"] = serde_json::json!(one);
+                    } else {
+                        entry["actor"] = serde_json::json!("mixed");
+                        entry["actors"] = serde_json::json!(who);
+                    }
+                    if let Some(t) = crate::actor::running_task() {
+                        entry["task"] = serde_json::json!(t);
+                    }
+                    o.keyframes.add(img, entry);
+                }
+            }
+            shown = now_full.map(|f| (f, line_t));
             o.timing.add(check_ms, grab_ms, t_encode.elapsed().as_secs_f64() * 1000.0, grab.streaming(), grab.fresh());
             o.timing.report(&o.program);
-            // The model's own presses aren't someone using the program.
-            o.input_frames += (active && auto.is_none()) as u64;
+            // Pano's own presses (its learned model's, or an AI's) aren't someone using the program.
+            let persons = inputs.step_actors(crate::actor::current()) == [crate::actor::PERSON];
+            o.input_frames += (active && auto.is_none() && persons) as u64;
             o.changing_frames += moved as u64;
             last_kept = rgb;
             let program = o.program.clone();
@@ -1465,6 +1705,134 @@ mod tests {
         drop(clip);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(fps > 0.0);
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("panoram-seal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Everything in the folder: no file holds any of `secrets`, no `.thin.` or `.part` file is
+    /// left, and every file sent is sealed for Projord.
+    fn nothing_readable(dir: &std::path::Path, secrets: &[&str]) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            assert!(!name.contains(".thin.") && !name.ends_with(".part"), "{name} left behind");
+            let bytes = std::fs::read(e.path()).unwrap();
+            for s in secrets {
+                assert!(!bytes.windows(s.len()).any(|w| w == s.as_bytes()), "{s} readable in {name}");
+            }
+        }
+        for f in FILES {
+            if dir.join(f).exists() {
+                assert!(lock::sealed_for_projord(&dir.join(f)), "{f} isn't sealed");
+            }
+        }
+        assert!(sealed(dir));
+    }
+
+    fn meta() -> serde_json::Value {
+        serde_json::json!({ "program": "Notes", "window_title": "Shopping list", "started": "2026-12-21T12:00:00-06:00",
+            "seconds_recorded": 30.0, "fps": 40.0, "frames": 3, "secret_field": "SECRET-META" })
+    }
+
+    /// A clip locked with its key in memory, and one from before locking in the open: both end up
+    /// sealed for Projord with nothing readable left but the listing.
+    #[test]
+    fn prepare_leaves_nothing_readable() {
+        let (_, public) = lock::tests::recipient();
+        let to = lock::To::Key("t9".into(), public);
+        let lines = "{\"t\":0,\"keys\":[\"SECRET-KEYS\"]}\n{\"t\":25}\n{\"t\":50}\n";
+        let video = b"\0\0\0\x01SECRET-PIXELS-not-really-h264".repeat(500);
+
+        // Locked as recorded.
+        let dir = temp("locked");
+        let key = lock::new_key().unwrap();
+        let local = lock::To::Local(key);
+        lock::write_file(&dir.join("video.h264"), &local, &video).unwrap();
+        lock::write_file(&dir.join("detail.h264"), &local, &video).unwrap();
+        lock::write_file(&dir.join("frames.jsonl"), &local, lines.as_bytes()).unwrap();
+        lock::write_file(&dir.join(keyframes::FILE), &local, b"SECRET-KEYFRAME").unwrap();
+        nothing_readable_before(&dir);
+        prepare(&dir, meta(), Some(&key), &to, &AtomicBool::new(false)).unwrap();
+        nothing_readable(&dir, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
+        assert!(dir.join(keyframes::FILE).exists(), "the keyframes are sent too");
+        let listing: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("list.json")).unwrap()).unwrap();
+        assert_eq!(listing["program"], "Notes");
+        assert!(listing.get("secret_field").is_none());
+
+        // From before locking: open files, sealed and the open ones overwritten.
+        let old = temp("old");
+        std::fs::write(old.join("video.h264"), &video).unwrap();
+        std::fs::write(old.join("frames.jsonl"), lines).unwrap();
+        std::fs::write(old.join(keyframes::FILE), "SECRET-KEYFRAME").unwrap();
+        std::fs::write(old.join("meta.json"), meta().to_string()).unwrap();
+        prepare(&old, meta(), None, &to, &AtomicBool::new(true)).unwrap();
+        nothing_readable(&old, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
+        assert!(!old.join("detail.h264").exists());
+
+        // The wrong key: nothing is sealed, and the caller deletes the clip.
+        let wrong = temp("wrong");
+        lock::write_file(&wrong.join("video.h264"), &local, &video).unwrap();
+        lock::write_file(&wrong.join("frames.jsonl"), &local, lines.as_bytes()).unwrap();
+        assert!(prepare(&wrong, meta(), Some(&lock::new_key().unwrap()), &to, &AtomicBool::new(true)).is_err());
+        assert!(!wrong.join("meta.json").exists(), "not ready to send");
+        for d in [dir, old, wrong] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// While recording, the files are already locked: nothing in them reads as what was recorded.
+    fn nothing_readable_before(dir: &std::path::Path) {
+        for f in ["video.h264", "detail.h264", "frames.jsonl"] {
+            let bytes = std::fs::read(dir.join(f)).unwrap();
+            assert!(lock::is_locked(&bytes));
+            assert!(!bytes.windows(11).any(|w| w == b"SECRET-KEYS" || w == b"SECRET-PIXE"), "{f}");
+        }
+    }
+
+    /// A real clip, recorded locked, then thinned and sealed: meta.json (opened with the test's
+    /// private key, as Projord's service would) says it was thinned.
+    #[cfg(windows)]
+    #[test]
+    fn real_clip_thinned_and_sealed() {
+        let (private, public) = lock::tests::recipient();
+        let dir = temp("real");
+        let key = lock::new_key().unwrap();
+        let mut clip = crate::recorder::Clip::create_to(&dir, 256, 144, 320_000, 40.0, lock::To::Local(key)).unwrap().with_detail(&dir, 128, 160_000).unwrap();
+        for i in 0..200u32 {
+            let rgb: Vec<u8> = (0..256 * 144u32).flat_map(|p| [((p % 256 + i * 3) % 256) as u8, ((p / 256 + i) % 256) as u8, (i % 256) as u8]).collect();
+            let sq: Vec<u8> = (0..128 * 128u32).flat_map(|p| [(p % 128) as u8, (i % 256) as u8, 200]).collect();
+            clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &Default::default(), None).unwrap();
+        }
+        assert_eq!(clip.local_key(), Some(key));
+        clip.finish().unwrap();
+        nothing_readable_before_real(&dir);
+        let meta = serde_json::json!({ "program": "Test", "seconds_recorded": 5.0, "fps": 40.0, "frames": 200 });
+        prepare(&dir, meta, Some(&key), &lock::To::Key("t9".into(), public), &AtomicBool::new(false)).unwrap();
+        nothing_readable(&dir, &["\"keys\""]);
+        assert!(dir.join("thumb.jpg").exists(), "its picture was made before sealing");
+        let mut opened = String::new();
+        use std::io::Read;
+        lock::Opener::new(lock::Unlock::Private(private, public), std::fs::File::open(dir.join("meta.json")).unwrap())
+            .unwrap()
+            .read_to_string(&mut opened)
+            .unwrap();
+        let m: serde_json::Value = serde_json::from_str(&opened).unwrap();
+        assert_eq!(m["thinned"]["captured_frames"], 200, "{m}");
+        assert!(m["frames"].as_u64().unwrap() > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    fn nothing_readable_before_real(dir: &std::path::Path) {
+        for f in ["video.h264", "detail.h264", "frames.jsonl"] {
+            let bytes = std::fs::read(dir.join(f)).unwrap();
+            assert!(lock::is_locked(&bytes), "{f} written in the open");
+            assert!(!bytes.windows(4).any(|w| w == b"\"dx\""), "{f}");
+        }
     }
 
     #[test]

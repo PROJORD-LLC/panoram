@@ -3,7 +3,7 @@
 //! `key`, `scroll`, …). OpenAI and Gemini get a function with the same fields.
 
 use anyhow::{anyhow, bail, Result};
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
 use serde_json::Value;
 use std::thread::sleep;
 use std::time::Duration;
@@ -368,6 +368,12 @@ pub fn parse_combo(s: &str) -> Result<Vec<Key>> {
     if s == "+" {
         return Ok(vec![Key::Unicode('+')]);
     }
+    // "ctrl++": the last key is the plus key itself (zoom in), not an empty name.
+    if let Some(rest) = s.strip_suffix("++") {
+        let mut keys = parse_combo(rest)?;
+        keys.push(Key::Unicode('+'));
+        return Ok(keys);
+    }
     s.split('+')
         .filter(|p| !p.trim().is_empty())
         .map(|p| parse_key(p.trim()))
@@ -471,7 +477,8 @@ pub struct Hands {
 impl Hands {
     pub fn new() -> Result<Hands> {
         crate::userinput::start();
-        let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input init: {e}"))?;
+        // Every event carries Panoram's stamp, so recordings can tell it from the person's (actor.rs).
+        let enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("input init: {e}"))?;
         let touch = if std::env::var_os("PANORAM_REAL_MOUSE").is_some() {
             None
         } else {
@@ -593,7 +600,10 @@ impl Hands {
         if own_escape {
             crate::hotkey::note_self_escape();
         }
+        // Marked as Panoram sending, for input that can't carry the stamp (actor.rs).
+        let sending = crate::actor::sending();
         let r = self.perform_inner(action, scale);
+        drop(sending);
         if own_escape {
             crate::hotkey::note_self_escape();
         }
@@ -885,7 +895,8 @@ fn tap_combo(e: &mut Enigo, combo: &[Key]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, trace, Action, Stroke};
+    use super::{parse, parse_combo, trace, Action, Stroke};
+    use enigo::Key;
 
     #[test]
     fn smooth_strokes_pass_through_their_points() {
@@ -899,6 +910,14 @@ mod tests {
         assert!((mid.1 - mid.0).abs() > 0.5, "{mid:?}");
         // Steps stay small enough for the app to draw a continuous line.
         assert!(path.windows(2).all(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt() < 4.0));
+    }
+
+    #[test]
+    fn plus_key_after_a_modifier() {
+        // "ctrl++" (zoom in) used to come out as Ctrl alone.
+        assert_eq!(format!("{:?}", parse_combo("ctrl++").unwrap()), format!("{:?}", [Key::Control, Key::Unicode('+')]));
+        assert_eq!(format!("{:?}", parse_combo("+").unwrap()), format!("{:?}", [Key::Unicode('+')]));
+        assert_eq!(format!("{:?}", parse_combo("ctrl+plus").unwrap()), format!("{:?}", [Key::Control, Key::Unicode('+')]));
     }
 
     #[test]

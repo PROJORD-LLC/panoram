@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const TRANSCRIPT_WINDOW: Duration = Duration::from_secs(120);
-const TRANSCRIPT_MAX: usize = 12;
 /// How long an ignored, possibly unfinished utterance can still be joined to what's said next.
 const FRAGMENT_WINDOW: Duration = Duration::from_secs(10);
 const MAX_FRAGMENTS: usize = 3;
@@ -222,19 +220,71 @@ impl Drop for Engine {
     }
 }
 
-/// Shows and reads the terms notice, waits for a clear "I agree", sends the record to Projord
-/// and keeps trying until Projord confirms. A clear "I don't agree" closes Panoram, with nothing
-/// more said. Asking to hear it again repeats the terms (without the hello).
+/// At the first setup, on a computer set to one of Pano's other languages: Pano asks, in that
+/// language and its voice, whether to carry on in it. Heard by the English speech model (the
+/// other language's is downloaded only once it's picked), so a yes is taken in English, as the
+/// English model writes the language's own yes ("sí" comes out "See"), or as the language's name.
+/// Anything else, or nothing for 20 seconds, stays in English; the language can be changed
+/// anytime by asking.
+fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &crossbeam_channel::Sender<String>, voice_meter: Arc<VoiceMeter>) {
+    crate::profile::set_language_offered();
+    if crate::voices::ensure_pack(l.code, &|s| ui.caption(s)).is_err() {
+        return;
+    }
+    let ask = crate::lang::tr_in(l, &format!("I can speak {} too. Shall we carry on in {}?", l.own_name, l.own_name));
+    ui.message(ask.clone());
+    let _ = speak.send(voice::in_voices(&[(l.voices[0], ask)]));
+    let listening = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
+    ears::spawn(listening.clone(), echo.clone(), tx, ui.clone(), voice_meter);
+    let started = Instant::now();
+    let mut yes = false;
+    while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(20) {
+        let Ok(heard) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+        if heard.doubtful || heard.over_pano {
+            continue;
+        }
+        ui.user(heard.text.clone());
+        yes = crate::lang::is_offer_yes(l, &heard.text);
+        break;
+    }
+    listening.store(false, Ordering::Relaxed);
+    if yes {
+        crate::lang::set(l.code);
+        crate::settings::save_language(l.code);
+        let line = crate::lang::tr_in(l, &format!("Okay, I'll speak {} from now on.", l.own_name));
+        ui.message(line.clone());
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, line));
+    } else {
+        ui.message("Okay, English it is. You can ask me to speak another language anytime.");
+        let _ = speak.send(format!("{}{}", voice::ALWAYS, "Okay, English it is. You can ask me to speak another language anytime."));
+    }
+    // The answer's ears stop before the next ones start.
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+/// Said before the terms in another language (translated when shown and said, lang/mod.rs).
+const TERMS_IN_ENGLISH: &str = "The terms come next, in English: that's the version that counts. When you're ready, agree by saying \u{201c}I agree\u{201d} in English.";
+
+/// Shows and reads the terms notice and waits for a clear "I agree": the record is kept here
+/// (agreement::agree_here) and sent to Projord; if it can't be confirmed yet, setup carries on and
+/// it's sent in the background. A clear "I don't agree" closes Panoram, with nothing more said. Asking to hear it again repeats the terms (without the hello).
 fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
     // Not over the start's intro sound.
     crate::overlay::wait_for_intro();
     let echo = Arc::new(voice::Echo::default());
     let speak = voice::spawn(running.clone(), echo.clone());
+    // The computer's language, offered once before anything else (plan part I).
+    if !agreement::accepted() && crate::lang::is_english() && !crate::profile::language_offered() {
+        if let Some(l) = crate::lang::computer() {
+            offer_language(l, ui, running, &echo, &speak, voice_meter.clone());
+        }
+    }
     let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
     ears::spawn(running.clone(), echo.clone(), tx, ui.clone(), voice_meter);
     // Expected answers for the speech model; the name and AI steps inside set their own.
-    let _hear = crate::whisper::hint(agreement::HEAR);
+    let _hear = crate::whisper::hint_english(agreement::HEAR);
     let say = |text: &str| {
         let _ = speak.send(format!("{}{}", voice::ALWAYS, text.replace('\u{2022}', "")));
     };
@@ -242,6 +292,14 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
     // answer only counts once the whole notice has been given.
     let show_notice = |steps: Vec<String>| {
+        // In another language: the terms are agreed to in English (plan part I, until the legal
+        // side has agreed each language's own "I agree"), and Pano says so in that language.
+        if !crate::lang::is_english() {
+            let note = TERMS_IN_ENGLISH;
+            ui.message(note);
+            say(note);
+            std::thread::sleep(Duration::from_millis(1500 + note.split_whitespace().count() as u64 * 300));
+        }
         for step in steps {
             if !running.load(Ordering::Relaxed) {
                 return;
@@ -291,62 +349,16 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         running.store(false, Ordering::Relaxed);
         return;
     }
-    // An agreement already given, not yet confirmed (offline last time): send it again.
-    let mut pending = agreement::load_pending();
-    if pending.is_none() {
-        show_notice(agreement::steps());
-    }
-    let mut attempt = 0u32;
-    let mut next_try = Instant::now();
-    while running.load(Ordering::Relaxed) {
-        if let Some(rec) = pending.clone() {
-            if Instant::now() >= next_try {
-                let _busy = ui.busy();
-                ui.status("Confirming with Projord");
-                let outcome = agreement::submit(&rec);
-                ui.log(format!("Agreement sent to Projord: {outcome:?}"));
-                match outcome {
-                    Outcome::Confirmed(r) => {
-                        agreement::clear_pending();
-                        agreement::deliver(r);
-                        let line = agreement::confirmed_line();
-                        ui.success(line.clone());
-                        say(&line);
-                        // Leave the green line up for its reading time, then ask what to call them.
-                        // Then hand over: Pano starts and asks what to do (main.rs), in the same
-                        // bar. With no AI service yet, say what's next instead.
-                        std::thread::sleep(Duration::from_millis(3500));
-                        ears::take_doubtful(false);
-                        while rx.try_recv().is_ok() {}
-                        if !crate::profile::name_asked() {
-                            name_by_voice(ui, &rx, &say, running);
-                        }
-                        if !connected && running.load(Ordering::Relaxed) {
-                            while rx.try_recv().is_ok() {}
-                            connect_by_voice(ui, &rx, &say, running, None);
-                        }
-                        running.store(false, Ordering::Relaxed);
-                        return;
-                    }
-                    Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => {
-                        if attempt == 0 {
-                            ui.notice(agreement::waiting_line(&outcome), Tone::Warning, &[]);
-                            say(agreement::waiting_line(&outcome));
-                        }
-                        next_try = Instant::now() + agreement::retry_delay(attempt);
-                        attempt += 1;
-                    }
-                    Outcome::Rejected | Outcome::Outdated => {
-                        agreement::clear_pending();
-                        pending = None;
-                        attempt = 0;
-                        let links = if outcome == Outcome::Rejected { agreement::LINKS } else { &[] };
-                        ui.notice(agreement::waiting_line(&outcome), Tone::Warning, links);
-                        say(agreement::waiting_line(&outcome));
-                    }
-                }
-            }
+    // Asked again because Projord didn't confirm an agreement given here earlier: say why.
+    match agreement::take_ask_again() {
+        Some(why) => {
+            let links = if why == Outcome::Outdated { &[][..] } else { agreement::LINKS };
+            ui.notice(agreement::waiting_line(&why), Tone::Warning, links);
+            say(agreement::waiting_line(&why));
         }
+        None => show_notice(agreement::steps()),
+    }
+    while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -355,18 +367,6 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         // Said over Pano's own voice: it may be Pano saying "I agree" in the notice. Never counts.
         if heard.over_pano {
             ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
-            ui.clear_caption();
-            continue;
-        }
-        if pending.is_some() {
-            // Already agreed; waiting for Projord. Only turning off is still heard.
-            if !heard.doubtful && router::is_turn_off(&heard.text) {
-                // Turning off by voice ends on the same chime as quitting.
-                crate::chime::play(crate::chime::Sound::Quit);
-                running.store(false, Ordering::Relaxed);
-                ui.status("Off");
-                break;
-            }
             ui.clear_caption();
             continue;
         }
@@ -379,6 +379,9 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                 ui.log(format!("Ignored a sound that may not have been speech (it came out as \"{}\")", heard.text));
                 ui.clear_caption();
             }
+            continue;
+        }
+        if base_command(ui, &heard.text, &say) {
             continue;
         }
         if router::is_turn_off(&heard.text) {
@@ -397,14 +400,53 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         }
         ui.user(heard.text.clone());
         if agreement::is_clear_agreement(&heard.text) {
-            let rec = agreement::Record::new(install_id, &heard.text, &heard.audio);
-            if let Err(e) = agreement::save_pending(&rec) {
-                ui.error(format!("Couldn't keep the agreement on this computer: {e:#}"));
-            }
             ui.log(format!("Heard a clear agreement: \"{}\"", heard.text));
-            pending = Some(rec);
-            attempt = 0;
-            next_try = Instant::now();
+            // Kept here (sealed, the recording locked), so Panoram can be used from now on, even
+            // offline. Sent at once; if it can't be confirmed yet, it's sent in the background.
+            agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
+            let outcome = {
+                let _busy = ui.busy();
+                ui.status("Confirming with Projord");
+                agreement::send_answer_now()
+            };
+            ui.log(format!("Agreement sent to Projord: {outcome:?}"));
+            let line = match &outcome {
+                Some(Outcome::Confirmed(_)) | None => {
+                    let line = agreement::confirmed_line();
+                    ui.success(line.clone());
+                    line
+                }
+                Some(o @ (Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady)) => {
+                    agreement::send_in_background();
+                    let line = agreement::later_line(o).to_string();
+                    ui.message(line.clone());
+                    line
+                }
+                // The window gives this copy a new ID and asks again (main.rs).
+                Some(Outcome::KeyChanged) => continue,
+                Some(o) => {
+                    let links = if *o == Outcome::Outdated { &[][..] } else { agreement::LINKS };
+                    ui.notice(agreement::waiting_line(o), Tone::Warning, links);
+                    say(agreement::waiting_line(o));
+                    continue;
+                }
+            };
+            say(&line);
+            // Leave the line up for its reading time, then ask what to call them. Then hand over:
+            // Pano starts and asks what to do (main.rs), in the same bar. With no AI service yet,
+            // say what's next instead.
+            std::thread::sleep(Duration::from_millis(3500));
+            ears::take_doubtful(false);
+            while rx.try_recv().is_ok() {}
+            if !crate::profile::name_asked() {
+                name_by_voice(ui, &rx, &say, running);
+            }
+            if !connected && running.load(Ordering::Relaxed) {
+                while rx.try_recv().is_ok() {}
+                connect_by_voice(ui, &rx, &say, running, None);
+            }
+            running.store(false, Ordering::Relaxed);
+            return;
         } else {
             // The set phrase, or the small model on this computer: "read it again" or a question.
             // It never decides an agreement: that's the exact phrase above.
@@ -431,6 +473,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
 /// their own goes on the Projord account too; otherwise it stays on this computer.
 fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>) {
     use crate::profile::{self, Confirm};
+    // Pano's setup model on this computer, while no AI is connected yet.
+    let _setup_model = (!crate::config::Config::load().connected()).then(crate::setup_model::Session::begin);
     // Expected answers for the speech model, changed with the name being checked. Cleared before
     // it's set again, so the guard puts back the hint from before this step.
     let mut hear: Option<crate::whisper::HintGuard> = None;
@@ -451,6 +495,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
     let ask = |text: &str| {
         ui.notice(text.to_string(), Tone::Normal, &[]);
         say(text);
+        crate::setup_ai::pano_said(text);
     };
     let from_account = crate::account::signed_in()
         .and_then(|_| crate::account::profile_name().ok().flatten())
@@ -485,7 +530,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if heard.over_pano || heard.doubtful {
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
             ui.clear_caption();
             continue;
         }
@@ -496,14 +541,66 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             return;
         }
         last = Instant::now();
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
         if profile::is_skip(&heard.text) {
             profile::skip_name();
             last_line(profile::SKIPPED);
             return;
         }
+        // The phrases here first; only what they miss goes to the setup model on this computer
+        // (setup_ai.rs), as one of this step's tools.
+        let missed = match &checking {
+            Some((n, _)) => matches!(profile::understood(&heard.text, n), Some(Confirm::Unclear)),
+            None => profile::heard_name(&heard.text).is_none(),
+        };
+        let ai = if missed {
+            let _busy = ui.busy();
+            crate::setup_ai::understand(&crate::setup_ai::Step::Name(checking.as_ref().map(|(n, _)| n.clone())), &heard.text)
+        } else {
+            None
+        };
+        // The setup model's answer to the name, when it gave one.
+        let (mut picked, mut picked_name): (Option<Confirm>, Option<String>) = (None, None);
+        if let Some(m) = ai {
+            use crate::setup_ai::Tool;
+            match m.tool {
+                Tool::Control(phrase) => {
+                    if !base_command(ui, &phrase, say) && router::is_turn_off_in_setup(&phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                    continue;
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    let again = match &checking {
+                        Some((n, _)) => format!("Should I call you {n}?"),
+                        None => "What should I call you?".to_string(),
+                    };
+                    ask(&format!("{} {again}", m.say));
+                    continue;
+                }
+                Tool::Nothing => {
+                    ui.clear_caption();
+                    continue;
+                }
+                Tool::SkipName => {
+                    profile::skip_name();
+                    last_line(profile::SKIPPED);
+                    return;
+                }
+                Tool::Yes => picked = Some(Confirm::Yes),
+                Tool::No => picked = Some(Confirm::No),
+                Tool::Name(n) if checking.is_some() => picked = Some(Confirm::Instead(n)),
+                Tool::Name(n) => picked_name = Some(n),
+                _ => {}
+            }
+        }
         match checking.clone() {
-            Some((n, account)) => match profile::understood(&heard.text, &n) {
+            Some((n, account)) => match picked.map(Some).unwrap_or_else(|| profile::understood(&heard.text, &n)) {
                 None => {
                     profile::skip_name();
                     last_line(profile::SKIPPED);
@@ -544,7 +641,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     }
                 },
             },
-            None => match profile::heard_name(&heard.text) {
+            None => match picked_name.or_else(|| profile::heard_name(&heard.text)) {
                 Some(n) => {
                     expect(true);
                     ask(&profile::check_back(&n, &heard.text, checks));
@@ -601,7 +698,7 @@ fn offer_training(
             crate::profile::set_training_asked();
         }
     };
-    let _hear = crate::whisper::hint(tv::HEAR);
+    let _hear = crate::whisper::hint_english(tv::HEAR);
     // A no to the new terms: stop now and delete what was sent ("not now" only waits).
     let declined = |soft: bool| {
         if renewing && soft {
@@ -661,6 +758,9 @@ fn offer_training(
         if router::is_turn_off(&heard.text) {
             return Some(heard);
         }
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         match tv::answer(&heard.text) {
             Answer::Yes => {
                 ui.user(heard.text.clone());
@@ -717,9 +817,9 @@ fn offer_training(
         ui.log(format!("Training answer sent to Projord: {outcome:?}"));
         let line = match outcome {
             Outcome::Confirmed(receipt) => match if renewing {
-                crate::tester::renew(Some(&receipt))
+                crate::tester::renew(&receipt)
             } else {
-                crate::tester::join(true, true, Some(&receipt))
+                crate::tester::join(&receipt)
             } {
                 Ok(()) => {
                     answered();
@@ -747,7 +847,7 @@ fn offer_training(
             // Projord's side isn't ready (or can't be reached): said once, plainly, and asked
             // again on a later launch, since nothing was started.
             Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady => CANT_REACH_TRAINING.to_string(),
-            Outcome::Rejected => {
+            Outcome::Rejected | Outcome::KeyChanged => {
                 answered();
                 "Projord couldn't confirm your answer, so training hasn't started. Ask me again if you'd like.".to_string()
             }
@@ -809,7 +909,7 @@ fn voice_print_by_voice(
         }
     };
     let agreed = {
-        let _hear = crate::whisper::hint("I agree.");
+        let _hear = crate::whisper::hint_english("I agree.");
         let mut asked_again = false;
         loop {
             let Some(h) = next(Duration::from_secs(120)) else {
@@ -921,6 +1021,89 @@ fn voice_print_by_voice(
 /// made on the service's page in your browser and read from the clipboard when you say you've
 /// copied it; a model on this computer is found by itself. Ends once connected (green), handing
 /// the connection to the window to keep, or when Panoram is turned off.
+/// What to do with something heard during setup that wasn't an answer.
+#[derive(Debug, PartialEq)]
+enum Chatter {
+    Answer,
+    Quiet,
+    TurnOff,
+}
+
+/// Said when Pano turns off after a run of talk that wasn't to it.
+const CHATTER_OFF: &str = "Sounds like you're busy. Turning off for now.";
+
+/// Counts things heard in a row during a setup step that weren't answers. The first is answered;
+/// more within half a minute of that answer aren't (Pano repeating itself to a conversation in
+/// the room); and with `can_turn_off`, the fifth in a row turns Pano off.
+struct ChatterCount {
+    in_a_row: u32,
+    answered: Option<Instant>,
+    can_turn_off: bool,
+}
+
+impl ChatterCount {
+    const TURN_OFF_AFTER: u32 = 5;
+    const QUIET_FOR: Duration = Duration::from_secs(30);
+
+    fn new(can_turn_off: bool) -> Self {
+        ChatterCount { in_a_row: 0, answered: None, can_turn_off }
+    }
+
+    /// `answer`: what was heard was an answer to the step.
+    fn heard(&mut self, answer: bool) -> Chatter {
+        if answer {
+            self.in_a_row = 0;
+            self.answered = None;
+            return Chatter::Answer;
+        }
+        self.in_a_row += 1;
+        if self.can_turn_off && self.in_a_row >= Self::TURN_OFF_AFTER {
+            return Chatter::TurnOff;
+        }
+        if self.answered.is_some_and(|t| t.elapsed() < Self::QUIET_FOR) {
+            return Chatter::Quiet;
+        }
+        self.answered = Some(Instant::now());
+        Chatter::Answer
+    }
+}
+
+/// Asks a yes-or-no question out loud (`ask` shows and says it) and waits up to a minute for the
+/// answer. Only a clear yes in the person's own voice counts; a no, two unclear answers or no
+/// answer is a no. Turning off by voice turns off.
+fn yes_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, ask: &dyn Fn(&str), running: &Arc<AtomicBool>, question: &str) -> bool {
+    ask(question);
+    let t = Instant::now();
+    let mut unclear = 0;
+    while running.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(60) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        };
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off_in_setup(&heard.text) {
+            crate::chime::play(crate::chime::Sound::Quit);
+            running.store(false, Ordering::Relaxed);
+            return false;
+        }
+        ui.user(heard.text.clone());
+        match crate::screen_guard::answer(&heard.text) {
+            Some(yes) => return yes,
+            None if unclear == 0 => {
+                unclear += 1;
+                crate::orb::unclear();
+                ask("Sorry, was that a yes or a no?");
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
 fn connect_by_voice(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -946,9 +1129,50 @@ fn connect_by_voice(
     let ask = |text: &str, tone: Tone| {
         ui.notice(text.to_string(), tone, &[]);
         say(text);
+        crate::setup_ai::pano_said(text);
     };
     let _hear = crate::whisper::hint(connect::HEAR);
-    let find_local = || crate::local::find().map(|(_, url)| Connection::Local(url.to_string()));
+    let mut chatter = ChatterCount::new(true);
+    // After answering a question, what's needed next.
+    let next = |wait: &Wait| -> String {
+        match wait {
+            Wait::Choice => connect::NEXT_CHOICE.to_string(),
+            Wait::Own => connect::OWN.to_string(),
+            Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
+            Wait::FreeModel => "Should I download the free model?".to_string(),
+            Wait::Downloading => crate::free_model::busy_line(),
+        }
+    };
+    let step_of = |wait: &Wait| match wait {
+        Wait::Choice => crate::setup_ai::Step::Choice,
+        Wait::Own => crate::setup_ai::Step::Own,
+        Wait::Key(p) => crate::setup_ai::Step::Key(*p),
+        Wait::FreeModel => crate::setup_ai::Step::FreeModel,
+        Wait::Downloading => crate::setup_ai::Step::Downloading,
+    };
+    // What Pano wasn't sure of and asked about first ("Should I open OpenRouter's page?").
+    let mut asked_first: Option<crate::setup_ai::Meant> = None;
+    // Pano's setup model on this computer during first setup (not when connecting from settings,
+    // where the connected AI carries on); stopped when this step ends.
+    let _setup_model = from_settings.is_none().then(crate::setup_model::Session::begin);
+    // "Later" at the AI step, during first setup: Pano says so and turns off (Panoram stays in the
+    // tray), and setup picks up at this step next time.
+    let pausable = |wait: &Wait| from_settings.is_none() && matches!(wait, Wait::Choice | Wait::Own | Wait::Key(_));
+    let pause = |wait: &Wait| {
+        crate::setup_ai::pause_at(step_of(wait));
+        ask(connect::PAUSED, Tone::Normal);
+        crate::chime::play(crate::chime::Sound::Quit);
+        running.store(false, Ordering::Relaxed);
+    };
+    // A model already on this computer (local.rs): a server running, then Ollama or LM Studio
+    // installed, then a model file; started if needed, saying so. Before the terms, running only.
+    // A server Panoram didn't start is used only after a yes (local_trust.rs).
+    let find_local = || {
+        crate::local::connect_best(&|line: &str| ask(line, Tone::Normal), &|q: &str| {
+            yes_by_voice(ui, rx, &|t: &str| ask(t, Tone::Normal), running, q)
+        })
+        .map(Connection::Local)
+    };
     // The free model, when no model program is running: started if it's here, or offered.
     let mut setup: Option<crate::free_model::Setup> = None;
     let begin_free = || {
@@ -1009,6 +1233,19 @@ fn connect_by_voice(
             ask(connect::OWN, Tone::Normal);
             wait = Wait::Own;
         }
+        // Paused last time ("later"): picked up at the same step.
+        _ if from_settings.is_none() => match crate::setup_ai::take_paused() {
+            Some(crate::setup_ai::Step::Own) => {
+                ask(connect::OWN, Tone::Normal);
+                wait = Wait::Own;
+            }
+            Some(crate::setup_ai::Step::Key(p)) => {
+                connect::open_page(p.key_url());
+                ask(&connect::key_page_line(p), Tone::Normal);
+                wait = Wait::Key(p);
+            }
+            _ => ask(connect::ASK, Tone::Normal),
+        },
         _ => ask(connect::ASK, Tone::Normal),
     }
     while running.load(Ordering::Relaxed) {
@@ -1034,19 +1271,125 @@ fn connect_by_voice(
             }
             Err(RecvTimeoutError::Disconnected) => return false,
         };
-        if heard.over_pano {
+        if heard.over_pano && !heard.talked_over {
             ui.clear_caption();
             continue;
         }
-        if router::is_turn_off(&heard.text) {
+        if router::is_turn_off_in_setup(&heard.text) {
             // Turning off by voice ends on the same chime as quitting.
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return false;
         }
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
+        if pausable(&wait) && asked_first.is_none() && connect::wants_pause(&heard.text) {
+            pause(&wait);
+            return false;
+        }
+        // The setup model on this computer (setup_ai.rs): what was meant, as one of this step's
+        // tools. A yes to what it asked about first does it; a no doesn't.
+        let ai = match asked_first.take().map(|m| (crate::free_model::answer(&heard.text), m)) {
+            Some((Some(true), m)) => Some(crate::setup_ai::Meant { sure: true, ..m }),
+            Some((Some(false), _)) => {
+                ask(&format!("Okay. {}", next(&wait)), Tone::Normal);
+                continue;
+            }
+            _ => {
+                let _busy = ui.busy();
+                crate::setup_ai::understand(&step_of(&wait), &heard.text)
+            }
+        };
+        let mut from_ai: Option<&'static str> = None;
+        if let Some(m) = &ai {
+            use crate::setup_ai::Tool;
+            // Not sure, and it would do something: asked first.
+            if m.acts() && !m.sure {
+                let q = if m.say.is_empty() { "Sorry, I'm not sure what you'd like. Could you say it another way?".to_string() } else { m.say.clone() };
+                ask(&q, Tone::Normal);
+                asked_first = Some(m.clone());
+                continue;
+            }
+            match &m.tool {
+                Tool::PauseSetup if pausable(&wait) => {
+                    pause(&wait);
+                    return false;
+                }
+                Tool::Control(phrase) => {
+                    if !base_command(ui, phrase, say) && router::is_turn_off_in_setup(phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return false;
+                    }
+                    continue;
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    chatter.heard(true);
+                    ask(&format!("{} {}", m.say, next(&wait)), Tone::Normal);
+                    continue;
+                }
+                Tool::Nothing => {
+                    if chatter.heard(false) == Chatter::TurnOff {
+                        ask(CHATTER_OFF, Tone::Normal);
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return false;
+                    }
+                    ui.clear_caption();
+                    continue;
+                }
+                _ => {}
+            }
+            from_ai = match &m.tool {
+                Tool::SignIn => Some("sign_in"),
+                Tool::Service(Provider::Anthropic) => Some("anthropic"),
+                Tool::Service(Provider::OpenAI) => Some("openai"),
+                Tool::Service(Provider::Gemini) => Some("gemini"),
+                Tool::Service(_) => Some("openrouter"),
+                Tool::OwnAi => Some("own_ai"),
+                Tool::ThisComputer(_) => Some("local"),
+                Tool::KeyCopied => Some("copied"),
+                Tool::Choices => Some("other"),
+                Tool::Cancel | Tool::PauseSetup => Some("cancel"),
+                Tool::FreeModel(true) => Some("yes"),
+                Tool::FreeModel(false) => Some("no"),
+                _ => None,
+            };
+        }
         // While the free model downloads: stopping it, or how far along it is.
         if matches!(wait, Wait::Downloading) {
+            if let Some(label) = from_ai {
+                if matches!(label, "cancel" | "no") {
+                    setup = None;
+                    ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                } else {
+                    ask(&crate::free_model::busy_line(), Tone::Normal);
+                }
+                continue;
+            }
+        }
+        if matches!(wait, Wait::FreeModel) {
+            match from_ai {
+                Some("yes") => {
+                    ask(crate::free_model::STARTED, Tone::Normal);
+                    setup = Some(begin_free());
+                    wait = Wait::Downloading;
+                    continue;
+                }
+                Some("no") => {
+                    ask(&format!("{} {}", crate::free_model::DECLINED, connect::OWN), Tone::Normal);
+                    wait = Wait::Own;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // Without the setup model (none in this copy, or it couldn't load or answer): the set
+        // phrases and the sorter, as before.
+        if ai.is_none() && matches!(wait, Wait::Downloading) {
             if connect::is_cancel(&heard.text) || crate::free_model::answer(&heard.text) == Some(false) {
                 setup = None;
                 ask(&format!("{} {}", crate::free_model::STOPPED, connect::OWN), Tone::Normal);
@@ -1058,7 +1401,7 @@ fn connect_by_voice(
         }
         // Asked whether to download it: any yes or no. Anything else goes on below (another
         // choice, or a question).
-        if matches!(wait, Wait::FreeModel) {
+        if ai.is_none() && matches!(wait, Wait::FreeModel) {
             match crate::free_model::answer(&heard.text) {
                 Some(true) => {
                     ask(crate::free_model::STARTED, Tone::Normal);
@@ -1084,8 +1427,23 @@ fn connect_by_voice(
         .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"))
         // "Try again" after the sign-in page timed out, was turned down or couldn't open.
         .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
-        // What was meant: the set phrases, with the small model on this computer behind them.
-        let meant = first.or_else(|| connect::meant(&heard.text));
+        // What was meant: the setup model's pick, or the set phrases with the sorter behind them.
+        let meant = if ai.is_some() { from_ai } else { first.or_else(|| connect::meant(&heard.text)) };
+        // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
+        // and after a few in a row Pano turns off rather than repeating itself.
+        match chatter.heard(meant.is_some()) {
+            Chatter::Answer => {}
+            Chatter::Quiet => {
+                ui.clear_caption();
+                continue;
+            }
+            Chatter::TurnOff => {
+                ask(CHATTER_OFF, Tone::Normal);
+                crate::chime::play(crate::chime::Sound::Quit);
+                running.store(false, Ordering::Relaxed);
+                return false;
+            }
+        }
         if meant == Some("sign_in") {
             if crate::account::is_signed_in() {
                 finish(Connection::Projord);
@@ -1113,16 +1471,6 @@ fn connect_by_voice(
             say(connect::CANCELLED);
             return false;
         }
-        // After answering a question, what's needed next.
-        let next = |wait: &Wait| -> String {
-            match wait {
-                Wait::Choice => connect::NEXT_CHOICE.to_string(),
-                Wait::Own => connect::OWN.to_string(),
-                Wait::Key(p) => format!("When you're ready, copy your {} key and let me know.", connect::name(*p)),
-                Wait::FreeModel => "Should I download the free model?".to_string(),
-                Wait::Downloading => crate::free_model::busy_line(),
-            }
-        };
         let service = |label: &str| match label {
             "anthropic" => Some(Provider::Anthropic),
             "openai" => Some(Provider::OpenAI),
@@ -1139,6 +1487,7 @@ fn connect_by_voice(
             },
             Some(label) if service(label).is_some() => {
                 let p = service(label).unwrap();
+                crate::heard_fixes::noticed(&heard.text, connect::name(p));
                 connect::open_page(p.key_url());
                 ask(&connect::key_page_line(p), Tone::Normal);
                 wait = Wait::Key(p);
@@ -1164,7 +1513,12 @@ fn connect_by_voice(
                         let _busy = ui.busy();
                         ui.status("Checking the key");
                         match connect::check_key(p, &key) {
-                            Ok(()) => done = Some(Connection::Key(p, key)),
+                            Ok(()) => {
+                                // The service it took as theirs was the right one.
+                                crate::heard_fixes::settle(true);
+                                connect::forget_copied_key(&key);
+                                done = Some(Connection::Key(p, key));
+                            }
                             Err(e) => {
                                 ui.log(format!("{} didn't accept the key: {e:#}", connect::name(p)));
                                 ask(&format!("{} didn't accept that key. Copy it again, then let me know.", connect::name(p)), Tone::Warning);
@@ -1220,6 +1574,12 @@ fn agree_again_by_voice(
         say(line);
     };
     ui.log("Projord asks to agree to its updated pages.");
+    // Agreed in English in every language (plan part I).
+    let _hear = crate::whisper::hint_english("I agree.");
+    if !crate::lang::is_english() {
+        ui.message(TERMS_IN_ENGLISH);
+        say(TERMS_IN_ENGLISH);
+    }
     ask(&a, &connect::agreement_line(&a), Tone::Normal);
     while running.load(Ordering::Relaxed) {
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
@@ -1236,6 +1596,9 @@ fn agree_again_by_voice(
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return Agreed::Off;
+        }
+        if base_command(ui, &heard.text, say) {
+            continue;
         }
         ui.user(heard.text.clone());
         if crate::agreement::is_clear_agreement(&heard.text) {
@@ -1298,8 +1661,11 @@ fn sign_in_by_voice(
     let tell = |(shown, said): (String, String), tone: Tone| {
         ui.notice(shown, tone, &[]);
         say(&said);
+        crate::setup_ai::pano_said(&said);
     };
     let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
+    // What Pano wasn't sure of and asked about first.
+    let mut asked_first: Option<crate::setup_ai::Meant> = None;
     let started = {
         let _busy = ui.busy();
         ui.status("Opening Projord's sign-in page");
@@ -1313,9 +1679,17 @@ fn sign_in_by_voice(
             return SignedIn::No;
         }
     };
-    connect::open_page(&d.verify_url);
-    tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    // The bar moves off the code on the page if it covers it (uncover.rs).
+    let _keep_code_in_view = crate::uncover::watch_code(&d.user_code);
+    if connect::open_sign_in_page(&d.verify_url) {
+        tell(connect::sign_in_page_line(&d.user_code), Tone::Normal);
+    } else {
+        tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+    }
     let until = Instant::now() + d.expires_in;
+    let mut chatter = ChatterCount::new(false);
+    // They said it's done: if Projord doesn't have it yet, say so (once).
+    let mut claimed = false;
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
     let mut failures = 0u32;
@@ -1330,7 +1704,12 @@ fn sign_in_by_voice(
                     ui.log("Signed in to Projord by voice.");
                     return SignedIn::Yes;
                 }
-                Ok(DevicePoll::Pending) => failures = 0,
+                Ok(DevicePoll::Pending) => {
+                    failures = 0;
+                    if std::mem::take(&mut claimed) {
+                        tell(connect::sign_in_not_yet(&d.user_code), Tone::Normal);
+                    }
+                }
                 Ok(DevicePoll::SlowDown) => gap += Duration::from_secs(5),
                 Ok(DevicePoll::Expired) => {
                     warn(connect::SIGN_IN_EXPIRED);
@@ -1366,20 +1745,100 @@ fn sign_in_by_voice(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return SignedIn::Off,
         };
-        if heard.over_pano {
+        if heard.over_pano && !heard.talked_over {
             ui.clear_caption();
             continue;
         }
-        if router::is_turn_off(&heard.text) {
+        if router::is_turn_off_in_setup(&heard.text) {
             // Turning off by voice ends on the same chime as quitting.
             crate::chime::play(crate::chime::Sound::Quit);
             running.store(false, Ordering::Relaxed);
             return SignedIn::Off;
         }
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
         ui.user(heard.text.clone());
+        // The setup model understands it (setup_ai.rs); the set phrases below when it can't.
+        let ai = match asked_first.take().map(|m| (crate::free_model::answer(&heard.text), m)) {
+            Some((Some(true), m)) => Some(crate::setup_ai::Meant { sure: true, ..m }),
+            Some((Some(false), _)) => {
+                tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
+                continue;
+            }
+            _ => {
+                let _busy = ui.busy();
+                crate::setup_ai::understand(&crate::setup_ai::Step::SignIn, &heard.text)
+            }
+        };
+        if let Some(m) = ai {
+            use crate::setup_ai::Tool;
+            if m.acts() && !m.sure {
+                let q = if m.say.is_empty() { "Sorry, I'm not sure what you'd like. Could you say it another way?".to_string() } else { m.say.clone() };
+                tell((q.clone(), q), Tone::Normal);
+                asked_first = Some(m);
+                continue;
+            }
+            match m.tool {
+                Tool::Cancel | Tool::Choices => {
+                    tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
+                    return SignedIn::Cancelled;
+                }
+                Tool::PageAgain => {
+                    if connect::open_sign_in_page(&d.verify_url) {
+                        tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+                    } else {
+                        tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+                    }
+                }
+                Tool::SignedIn => {
+                    chatter.heard(true);
+                    claimed = true;
+                    next = Instant::now();
+                }
+                Tool::Control(phrase) => {
+                    if !base_command(ui, &phrase, say) && router::is_turn_off_in_setup(&phrase) {
+                        crate::chime::play(crate::chime::Sound::Quit);
+                        running.store(false, Ordering::Relaxed);
+                        return SignedIn::Off;
+                    }
+                }
+                Tool::Answer(_) | Tool::OffTopic => {
+                    chatter.heard(true);
+                    let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
+                    tell((format!("{} {shown}", m.say), format!("{} {said}", m.say)), Tone::Normal);
+                }
+                _ => {
+                    // Not said to Pano: left alone (they may be signing in while talking).
+                    chatter.heard(false);
+                    ui.clear_caption();
+                }
+            }
+            continue;
+        }
         if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
             tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
             return SignedIn::Cancelled;
+        }
+        if connect::wants_page_again(&heard.text) {
+            if connect::open_sign_in_page(&d.verify_url) {
+                tell((connect::SIGN_IN_PAGE_AGAIN.to_string(), connect::SIGN_IN_PAGE_AGAIN.to_string()), Tone::Normal);
+            } else {
+                tell(connect::no_browser_line(&d.verify_url, &d.user_code), Tone::Normal);
+            }
+            continue;
+        }
+        // "Approved" / "I'm in": ask Projord now, and say so if it isn't done yet.
+        if connect::says_signed_in(&heard.text) {
+            chatter.heard(true);
+            claimed = true;
+            next = Instant::now();
+            continue;
+        }
+        // Anything else: reminded once, then left alone (they may be signing in while talking).
+        if chatter.heard(false) == Chatter::Quiet {
+            ui.clear_caption();
+            continue;
         }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
     }
@@ -1414,6 +1873,8 @@ fn controller(
         crate::config::Provider::OpenAI => crate::llm::OPENAI_URL.to_string(),
         crate::config::Provider::Gemini => crate::llm::gemini_url(&settings.agent_model),
         crate::config::Provider::OpenRouter | crate::config::Provider::Local => crate::llm::chat_url(&settings.base_url),
+        // Only ever through the relay (the first arm).
+        crate::config::Provider::Projord => String::new(),
     });
     // A model on this computer costs nothing per request, and Projord's AI costs the person
     // nothing (it's counted as Projord usage instead).
@@ -1445,6 +1906,21 @@ fn controller(
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
+    // The model server on this computer, when Panoram didn't start it and the person hasn't said
+    // yes to the program listening there (local_trust.rs): asked once, before anything is sent.
+    if settings.provider == crate::config::Provider::Local && !settings.projord {
+        if let crate::local_trust::Trust::Ask(owner) = crate::local_trust::check(&settings.base_url) {
+            let ask = |text: &str| {
+                ui.notice(text.to_string(), Tone::Normal, &[]);
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+            };
+            if yes_by_voice(&ui, &utt_rx, &ask, &running, &crate::local_trust::question(&owner)) {
+                crate::local_trust::allow(&owner);
+            } else if running.load(Ordering::Relaxed) {
+                ask(crate::local_trust::refused_line());
+            }
+        }
+    }
     // Never asked what to call them (set up before this was asked): ask now, once.
     if !crate::profile::name_asked() && crate::agreement::accepted() {
         let say = |text: &str| {
@@ -1496,8 +1972,12 @@ fn controller(
     // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
+    // When Pano asked where to move its bar: the next answer can be just a place.
+    let mut asked_where: Option<Instant> = None;
 
-    let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
+    // The recent conversation (conversation.rs), for the router and question answers. It ends
+    // with this loop: when Panoram stops or goes to sleep.
+    let mut transcript = crate::conversation::Recent::default();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
@@ -1552,7 +2032,7 @@ fn controller(
                     ui.status("Listening");
                     continue;
                 }
-                let sure = !h.over_pano && !h.doubtful && h.mine != Some(false);
+                let sure = !(h.over_pano && !h.talked_over) && !h.doubtful && h.mine != Some(false);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -1699,6 +2179,34 @@ fn controller(
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
             telemetry::utterance(&raw, "voice_toggle", None);
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // Another language, asked for in any of Pano's languages (lang/mod.rs; the router hands
+        // other wordings back as "speak LANGUAGE"): its voice is fetched now, then the engine
+        // starts again on its speech model (main.rs), which says so in the new language.
+        if let Some(l) = crate::lang::asks_switch(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "language", None);
+            push_transcript(&mut transcript, raw);
+            if l.code == crate::lang::current().code {
+                ui.message(format!("I'm already speaking {}.", l.own_name));
+                continue;
+            }
+            if l.code != "en" {
+                ui.message(format!("Getting my {} voice ready\u{2026}", l.own_name));
+                let status = |s: String| ui.caption(s);
+                let ready = crate::voices::ensure_pack(l.code, &status)
+                    .map_err(|e| format!("{e:#}"))
+                    .and_then(|_| voice::model(&status).and_then(|m| m.add_language(l.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
+                if let Err(e) = ready {
+                    ui.error(format!("Couldn't get the {} voice: {e}", l.english_name));
+                    ui.warning("I couldn't download that voice. Check the internet connection and ask me again.");
+                    continue;
+                }
+            }
+            crate::settings::ask(crate::settings::Change::Language(l.code));
+            ui.log(format!("Language changed by voice to {}.", l.english_name));
             continue;
         }
 
@@ -1911,6 +2419,8 @@ fn controller(
                 continue;
             }
             if let Some(said) = crate::media::answer(asked) {
+                // Done by rule, with no model (actor.rs).
+                crate::actor::rule_step(&raw, "done");
                 ui.user(raw.clone());
                 if !said.is_empty() {
                     ui.message(said.clone());
@@ -2080,12 +2590,50 @@ fn controller(
             continue;
         }
 
-        // "Pano, clear" / "move to the bottom right": the island bar, handled here at once.
-        if let Some(cmd) = router::bar_command(&raw, ui.captions().spoke_recently()) {
+        // Pano offered to open windows that closed during its task (truth.rs): a yes opens them.
+        if crate::truth::offer_waiting() {
+            if let Some(yes) = crate::screen_guard::answer(&raw) {
+                ui.user(raw.clone());
+                let wins = crate::truth::take_offer();
+                let said = if yes { crate::truth::reopen(&wins) } else { "Okay, I'll leave them closed.".to_string() };
+                ui.message(said.clone());
+                let _ = speak.send(said);
+                telemetry::utterance(&raw, "reopen", None);
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+        }
+        // "Pano, clear" / "move to the bottom right": the island bar, handled here at once. A
+        // move the router recognised but whose spot nothing here could read ("pano move to the
+        // …") is out of the way: moving Pano is never a task for the AI.
+        let where_answer = asked_where
+            .take()
+            .filter(|t| t.elapsed() < Duration::from_secs(30))
+            .and_then(|_| router::bar_command(&format!("pano move {raw}"), true))
+            .filter(|c| *c != crate::ui_state::BarCommand::OutOfTheWay);
+        let bar = router::bar_command(&raw, ui.captions().spoke_recently())
+            .or(where_answer)
+            .or_else(|| (replayed.is_some() && raw.to_lowercase().starts_with("pano move")).then_some(crate::ui_state::BarCommand::OutOfTheWay));
+        if let Some(cmd) = bar {
             ui.user(raw.clone());
+            telemetry::utterance(&raw, "bar", None);
+            let cmd = match cmd {
+                crate::ui_state::BarCommand::OutOfTheWay => match away_from_what_is_in_front() {
+                    Some(c) => c,
+                    None => {
+                        // Nothing to go by (no window or pointer could be read): ask.
+                        let q = "Where would you like me to go?".to_string();
+                        asked_where = Some(Instant::now());
+                        ui.message(q.clone());
+                        let _ = speak.send(q);
+                        push_transcript(&mut transcript, raw);
+                        continue;
+                    }
+                },
+                c => c,
+            };
             ui.captions().command(cmd);
             ui.log(format!("Bar: {cmd:?}"));
-            telemetry::utterance(&raw, "bar", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2154,6 +2702,16 @@ fn controller(
         if text != raw {
             ui.log(format!("Heard the same words repeated; treating them as one: \"{text}\""));
         }
+        // "Why did you close my Chrome?" / "what did you just do?": answered from the record of
+        // Pano's last task (truth.rs), with no AI: it can't guess, and no undo picks it up.
+        if router::asks_what_pano_did(&text) {
+            let answer = crate::truth::what_i_did(&text);
+            telemetry::utterance(&raw, "what_i_did", None);
+            ui.message(answer.clone());
+            push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
+            let _ = speak.send(answer);
+            continue;
+        }
         // About Panoram itself ("what version are you?"): answered here, with no network call.
         if let Some(answer) = crate::about::instant(&text) {
             telemetry::utterance(&raw, "about", None);
@@ -2188,7 +2746,7 @@ fn controller(
         }
         ui.status("Thinking…");
 
-        let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
+        let recent: Vec<String> = transcript.lines();
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
         let unfinished: Vec<String> = fragments.iter().map(|(_, s)| s.clone()).collect();
         let previous = last_task.lock().ok().and_then(|g| g.clone());
@@ -2226,24 +2784,37 @@ fn controller(
         // Not counted as something new while the router decides: it may not be for Pano.
         ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
+        let mut new_topic = false;
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
             _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
-            None => router::classify(
+            None => router::classify_routed(
                 &settings,
                 &recent,
                 &unfinished,
                 &text,
                 current.as_ref().map(|t| t.request.as_str()),
                 previous.as_ref(),
-            ),
+            )
+            .map(|r| {
+                new_topic = r.new_topic && !matches!(r.intent, Intent::Ignore | Intent::Stop);
+                r.intent
+            }),
         };
         if !obvious && route != "follow_up" {
-            ui.trace(format!("router decided in {:.2}s", routed.elapsed().as_secs_f32()));
+            ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
+        // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
+        // what came before behind for questions and tasks. Plain commands and follow-ups, which
+        // skip the router, carry on the topic.
+        if new_topic {
+            transcript.new_topic();
+        }
+        // The conversation on this topic before this utterance, for a question's answer.
+        let earlier = transcript.thread();
         push_transcript(&mut transcript, text.clone());
 
         // Back to what was showing before this utterance, when it didn't start anything new.
@@ -2318,13 +2889,15 @@ fn controller(
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
                 let _ = speak.send(voice::reply(reply));
             }
-            Intent::Question(q) => {
+            Intent::Question(mut q) => {
                 // Answered in the background like a chat reply: a running task carries on.
                 telemetry::utterance(&raw, "question", None);
                 fragments.clear();
                 settle(&ui, &current);
-                push_transcript(&mut transcript, text.clone());
+                // What was said just before, so a follow-up ("what type?") is about it.
+                q.context = crate::conversation::for_answer(&earlier);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
+                let said = transcript.clone();
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
                     let _busy = ui.busy();
                     if q.web && settings.provider != crate::config::Provider::Local {
@@ -2343,6 +2916,8 @@ fn controller(
                             };
                             // A searched answer starts with its sites' icons (part P).
                             ui.message_from(a.clone(), sources);
+                            // Only the answer shown goes into the conversation.
+                            said.pano(&a);
                             let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
@@ -2360,7 +2935,7 @@ fn controller(
                 ui.log(format!("Understood as \"{phrase}\"."));
                 settle(&ui, &current);
                 replay = Some(text.clone());
-                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, doubtful: false, mine: None });
+                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
@@ -2402,8 +2977,35 @@ fn controller(
                 }
             }
             Intent::Command(mut request, quick) => {
+                // With the free model chosen, only questions and one-step commands stay on it;
+                // the rest goes to a stronger model, or Pano says it can't yet (free_split.rs).
+                let cfg = crate::config::Config::load();
+                let free = cfg.free_model_chosen() && settings.provider == crate::config::Provider::Local && !settings.projord;
+                let key = cfg.task_key().filter(|_| free);
+                let doer = crate::free_split::decide(free, key.is_some(), crate::account::is_signed_in(), crate::free_split::simple(&request));
+                let task_settings = match doer {
+                    crate::free_split::Doer::Here => settings.clone(),
+                    crate::free_split::Doer::OwnKey => key.unwrap_or_else(|| settings.clone()),
+                    crate::free_split::Doer::Projord => crate::projord::fallback_settings(&settings),
+                    crate::free_split::Doer::NotOnFree => {
+                        telemetry::utterance(&raw, "free_limit", Some(&request));
+                        fragments.clear();
+                        settle(&ui, &current);
+                        let line = crate::free_split::NOT_ON_FREE.to_string();
+                        ui.log(format!("Not on the free model: {request}"));
+                        ui.message(line.clone());
+                        push_transcript(&mut transcript, format!("(Pano replied) {line}"));
+                        let _ = speak.send(line);
+                        continue;
+                    }
+                };
+                if doer != crate::free_split::Doer::Here {
+                    ui.trace(format!("free model: this goes to {}", if doer == crate::free_split::Doer::OwnKey { "the AI key" } else { "Projord's AI" }));
+                }
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
+                // What the person asked, as said (recordings keep it with the steps: actor.rs).
+                let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));
                 fragments.clear();
                 last_command_at = Some(Instant::now());
@@ -2434,7 +3036,8 @@ fn controller(
                 // Your own key press or click stops it (you're taking over).
                 crate::takeover::task_started(&cancel);
                 let ctx = AgentCtx {
-                    settings: settings.clone(),
+                    free_limits: free && doer == crate::free_split::Doer::Here,
+                    settings: task_settings,
                     eyes: eyes.clone(),
                     cancel: cancel.clone(),
                     ui: ui.clone(),
@@ -2445,9 +3048,12 @@ fn controller(
                     source: TriggerSource::AudioCommand,
                     request: request.clone(),
                     quick,
-                    transcript: transcript.iter().map(|(_, s)| s.clone()).collect(),
-                    previous_task: previous,
+                    transcript: transcript.thread(),
+                    // A new topic doesn't follow on from the last task either.
+                    previous_task: previous.filter(|_| !new_topic),
                 };
+                // The task's reply joins the conversation, so what's said next can follow on from it.
+                let said = transcript.clone();
                 let last = last_task.clone();
                 let ui2 = ui.clone();
                 let req2 = request.clone();
@@ -2458,6 +3064,7 @@ fn controller(
                     .spawn(move || {
                         let _busy = task_busy;
                         let started = Instant::now();
+                        let task_id = crate::actor::task_begin(&asked_for, None);
                         let mut report = agent::run_task(&ctx, handoff);
                         let took_over = crate::takeover::task_ended(&ctx.cancel);
                         let outcome = if took_over {
@@ -2467,6 +3074,7 @@ fn controller(
                         } else {
                             report.outcome
                         };
+                        crate::actor::task_end(task_id, outcome);
                         if took_over {
                             // Said so, and noted for a later "keep going".
                             report.summary = format!(
@@ -2491,6 +3099,9 @@ fn controller(
                             report.actions,
                             report.failed_actions,
                         );
+                        if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
+                            said.pano(&report.summary);
+                        }
                         if let Ok(mut l) = last.lock() {
                             *l = Some((req2, report.summary));
                         }
@@ -2527,18 +3138,102 @@ fn stale(asked: u64, now: u64, waiting: bool) -> bool {
     asked != now || waiting
 }
 
-fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
-    t.push_back((Instant::now(), text));
-    while t.len() > TRANSCRIPT_MAX
-        || t.front().is_some_and(|(at, _)| at.elapsed() > TRANSCRIPT_WINDOW)
-    {
-        t.pop_front();
+fn push_transcript(t: &mut crate::conversation::Recent, text: String) {
+    t.push(text);
+}
+
+/// Pano's own controls, which work in every step, with or without an AI connected: moving or
+/// clearing the bar, spoken replies on or off, its voices and the old computer voice, and
+/// questions about Panoram itself. True when `text` was one of them (done and answered here).
+fn base_command(ui: &UiHandle, text: &str, say: &dyn Fn(&str)) -> bool {
+    use crate::ui_state::BarCommand;
+    let reply = |line: &str| {
+        ui.message(line.to_string());
+        say(line);
+    };
+    if let Some(cmd) = router::bar_command(text, true) {
+        ui.user(text.to_string());
+        let cmd = match cmd {
+            BarCommand::OutOfTheWay => away_from_what_is_in_front().unwrap_or(BarCommand::OutOfTheWay),
+            c => c,
+        };
+        ui.captions().command(cmd);
+        ui.log(format!("Bar: {cmd:?}"));
+        return true;
     }
+    if let Some(on) = router::voice_toggle(text) {
+        ui.user(text.to_string());
+        voice::set_enabled(on);
+        ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
+        if on {
+            reply("Voice replies are on.");
+        } else {
+            ui.message("Voice replies off");
+        }
+        return true;
+    }
+    if let Some(v) = crate::voices::asks_switch(text) {
+        ui.user(text.to_string());
+        voice::set_voice(v.id);
+        voice::set_old_computer(false);
+        ui.log(format!("Voice changed by voice to {}.", v.id));
+        reply(&format!("Okay. This is {}, {}.", v.name, v.who));
+        return true;
+    }
+    if let Some(on) = crate::daisy::asks_old_voice(text) {
+        ui.user(text.to_string());
+        voice::set_old_computer(on);
+        reply(if on { "Okay. I'll talk like an old computer until we're done." } else { "Okay, back to my normal voice." });
+        return true;
+    }
+    if let Some(answer) = crate::about::instant(text) {
+        ui.user(text.to_string());
+        reply(&answer);
+        return true;
+    }
+    false
+}
+
+/// The bar's move out of the way of the window in front and the pointer, in the bar's pixels.
+/// None when neither can be read.
+fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
+    use enigo::Mouse;
+    let ipp = crate::screen::input_per_pixel();
+    let px = |v: i32| (v as f64 / ipp).round() as i32;
+    // xcap's window places are in input units on a Mac (points) and pixels elsewhere.
+    let avoid = crate::desktop::front_rect().map(|r| if cfg!(target_os = "macos") { r.map(px) } else { r });
+    let pointer = enigo::Enigo::new(&enigo::Settings::default()).ok().and_then(|e| e.location().ok()).map(|(x, y)| (px(x), px(y)));
+    (avoid.is_some() || pointer.is_some()).then_some(crate::ui_state::BarCommand::Away { avoid, pointer })
 }
 
 #[cfg(test)]
 mod tests {
     use super::stale;
+
+    /// The owner's log: five minutes of a conversation in the room during setup, each bit answered
+    /// with the same line. Now: answered once, then quiet, then Pano turns off.
+    #[test]
+    fn talk_not_to_pano_is_answered_once_then_turns_it_off() {
+        use super::{Chatter, ChatterCount};
+        let mut c = ChatterCount::new(true);
+        assert_eq!(c.heard(false), Chatter::Answer);
+        for _ in 0..3 {
+            assert_eq!(c.heard(false), Chatter::Quiet);
+        }
+        assert_eq!(c.heard(false), Chatter::TurnOff);
+        // A real answer in between starts it over.
+        let mut c = ChatterCount::new(true);
+        for _ in 0..4 {
+            c.heard(false);
+        }
+        assert_eq!(c.heard(true), Chatter::Answer);
+        assert_eq!(c.heard(false), Chatter::Answer);
+        // Waiting for the sign-in, it never turns off.
+        let mut s = ChatterCount::new(false);
+        for _ in 0..20 {
+            assert_ne!(s.heard(false), Chatter::TurnOff);
+        }
+    }
 
     /// "How's it going?" said again while the first was still being answered: the first answer
     /// is dropped, so only the newest is shown and said.

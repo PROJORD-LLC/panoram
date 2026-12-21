@@ -279,7 +279,7 @@ pub fn focus_test(secs: u64) -> Result<()> {
 
 /// `panoram --esc-test`: Panoram's own Escape must be ignored, a "user" Escape must stop it.
 pub fn esc_test() -> Result<()> {
-    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use enigo::{Direction, Enigo, Key, Keyboard};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -288,7 +288,7 @@ pub fn esc_test() -> Result<()> {
     let f = fired.clone();
     crate::hotkey::watch_escape(running.clone(), move || f.store(true, Ordering::SeqCst));
     std::thread::sleep(Duration::from_millis(200));
-    let mut e = Enigo::new(&Settings::default()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut e = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow::anyhow!("{e}"))?;
     crate::hotkey::note_self_escape();
     e.key(Key::Escape, Direction::Click).map_err(|e| anyhow::anyhow!("{e}"))?;
     crate::hotkey::note_self_escape();
