@@ -118,7 +118,7 @@ fn focus_schema() -> Value {
     })
 }
 
-const REPEAT_DESC: &str = "Start an automation that repeats simple actions on a timer, run by Panoram itself without you (no screenshots, no cost), until the user says stop or asks for something else. Use it for ongoing activities where the same steps just repeat, such as going to the next short or video, scrolling a feed, or refreshing a page. Set the screen up first (open the page, focus it), then call this once and finish with a short reply saying what will repeat and that \"stop\" ends it. Each step is a computer action: key, scroll, left_click, type, wait.";
+const REPEAT_DESC: &str = "Start an automation that repeats simple actions on a timer, run by Panoram itself without you (no screenshots, no cost), until the user says stop or asks for something else. Use it for ongoing activities where the same steps just repeat, such as going to the next short or video, scrolling a feed, or refreshing a page. Set the screen up first (open the page, focus it), then call this once and finish with a short reply saying what will repeat and that they can stop it anytime. Each step is a computer action: key, scroll, left_click, type, wait.";
 
 fn repeat_schema() -> Value {
     json!({
