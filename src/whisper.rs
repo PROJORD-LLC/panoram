@@ -12,6 +12,9 @@ use tokenizers::Tokenizer;
 
 /// The speech model's home; about.rs names the model from it.
 pub const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
+/// OpenAI's original model.safetensors in [`REPO`] (the last resort when the half copy can't be
+/// had), pinned like every other download: Hugging Face's own SHA-256 for that file.
+const ORIGINAL_SHA256: &str = "d4dd5542fd6a1d35639e21384238f3bfe6c557c849d392b5905d33ee29e71db5";
 /// The same model at half precision on Projord's own server, tried first (Apache 2.0, like the
 /// original; every value checked equal).
 const OWN_REPO: &str = "https://builds.projord.com/models/whisper-base.en-f16";
@@ -288,8 +291,7 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
             let original = [
                 crate::fetch::File::new("config.json", dir.join("config.json"), CONFIG_SHA256),
                 crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), TOKENIZER_SHA256),
-                // OpenAI's file isn't Projord's to fix in the code; any complete copy is taken.
-                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ""),
+                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ORIGINAL_SHA256),
             ];
             crate::fetch::get("the speech model", &[REPO], &original, &stop, &report)
         }

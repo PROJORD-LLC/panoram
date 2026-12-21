@@ -124,8 +124,10 @@ pub fn warm_up() {
 /// server errors a few times with backoff; any other non-2xx status becomes an error that
 /// includes the start of the response body.
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value> {
-    // Safeguard: no request to an AI service before the terms are agreed (agreement.rs).
+    // Safeguard: no request to an AI service before the terms are agreed (agreement.rs), and none
+    // to a server on this computer the person hasn't said yes to (local_trust.rs).
     crate::agreement::require()?;
+    crate::local_trust::require(url)?;
     let agent = agent();
     let mut delay = Duration::from_millis(800);
     let relay = crate::projord::is_relay(url);
@@ -238,12 +240,15 @@ pub fn is_local(url: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.starts_with("127.") || host == "::1"
 }
 
-/// Headers for a service that speaks the OpenAI format. A local server needs no key; OpenRouter
-/// is told which app is calling (its public app rankings: the name only, nothing about the user).
+/// Headers for a service that speaks the OpenAI format. A server Panoram started on this
+/// computer gets the key Panoram gave it (local_trust.rs); OpenRouter is told which app is
+/// calling (its public app rankings: the name only, nothing about the user).
 pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
     let mut h = vec![("content-type".to_string(), "application/json".to_string())];
     if !s.api_key.is_empty() {
         h.push(("authorization".into(), format!("Bearer {}", s.api_key)));
+    } else if let Some(k) = crate::local_trust::key_for(&s.base_url) {
+        h.push(("authorization".into(), format!("Bearer {k}")));
     }
     if s.provider == Provider::OpenRouter {
         h.push(("http-referer".into(), "https://www.projord.com/panoram".into()));
@@ -346,7 +351,11 @@ pub fn complete_json(s: &RunSettings, model: &str, system: &str, user: &str, sch
     // Pano's setup model is asked before the terms too: it runs on this computer, Panoram started
     // it, and nothing goes anywhere else (setup_model.rs). Every other server waits for the terms.
     if crate::setup_model::is_ours(&s.base_url) {
-        let mut r = agent().post(&chat_url(&s.base_url)).send_json(&body)?;
+        let mut req = agent().post(&chat_url(&s.base_url));
+        if let Some(k) = crate::local_trust::key_for(&s.base_url) {
+            req = req.header("authorization", &format!("Bearer {k}"));
+        }
+        let mut r = req.send_json(&body)?;
         let status = r.status().as_u16();
         let v: Value = r.body_mut().read_json()?;
         if status >= 400 {
