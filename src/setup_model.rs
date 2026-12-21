@@ -1,6 +1,6 @@
 //! Pano's setup model (owner, Dec 21, 2026): a small part of Projord AI that ships inside Panoram
 //! and runs on this computer, so setup is understood offline and before the terms, with nothing
-//! sent anywhere. It's the sorter (understand.rs) grown to all of setup: the same kind of model,
+//! sent anywhere. It's the sorter's kind of model (understand.rs), for all of setup:
 //! about 2 MB, read in-process in well under a millisecond per line, with no server and no
 //! download. It has one head per setup step, which picks one of the tools that step allows
 //! (setup_ai.rs).
@@ -8,8 +8,9 @@
 //! Its only job is getting the person set up with another AI: Projord's, their own key, or a
 //! model on this computer. It never writes what Pano says.
 //!
-//! It's never trained on what people say, or on any AI service's answers. Projord trains it on its
-//! own examples (training/setup), and each version is reviewed and approved by the owner before it
+//! It's never trained on what people say, or on any AI service's answers. Projord trains it on
+//! lines written by an open model whose licence allows training on them (Qwen3.5, Apache 2.0;
+//! training/setup), and each version is reviewed and approved by the owner before it
 //! ships (docs/setup-model-plan.md). A version is used only when its SHA-256 is [`RELEASE`]'s;
 //! until then setup uses its set phrases and the sorter, as before. `PANORAM_SETUP_MODEL` (a file
 //! from training/setup/train.py) runs a candidate for evaluation, and `PANORAM_SETUP_AI=0` turns
@@ -98,10 +99,6 @@ mod tests {
             let labels = m.labels(head).unwrap_or_else(|| panic!("no {head} head"));
             assert_eq!(labels, crate::setup_ai::allowed(&step), "{head}");
             assert!(labels.iter().all(|l| crate::setup_ai::LABELS.contains(&l.as_str())), "{head}");
-        }
-        // It's the sorter grown: the sorter's heads are there too.
-        for h in ["connect", "name_check", "terms", "training"] {
-            assert!(m.labels(h).is_some(), "{h}");
         }
         if let Some(r) = RELEASE {
             assert_eq!(r.sha256, sha256(BYTES), "RELEASE names a different file than assets/setup.bin");
