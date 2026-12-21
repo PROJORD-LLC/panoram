@@ -4,7 +4,7 @@
 //! user holds it, has the pointer on it, or has just put it there (overlay.rs `Bar::uncover`).
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The code to keep in view (letters and digits only, upper case), while Pano waits for a sign-in.
 static CODE: Mutex<Option<String>> = Mutex::new(None);
@@ -57,6 +57,53 @@ fn spawn() {
         .ok();
 }
 
+/// How long after Pano opens a page the bar keeps off what's on it.
+const PAGE_WATCH: Duration = Duration::from_secs(45);
+/// How often the page under the bar is read meanwhile.
+const PAGE_EVERY: Duration = Duration::from_secs(2);
+
+/// Until when the bar keeps off the page Pano opened, and when it last looked.
+static PAGE: Mutex<Option<(Instant, Option<Instant>)>> = Mutex::new(None);
+
+/// Pano opened a page for the user (a sign-in, a key page): for a while, the bar moves to the
+/// spot that covers least of it.
+pub fn page_opened() {
+    if let Ok(mut p) = PAGE.lock() {
+        *p = Some((Instant::now() + PAGE_WATCH, None));
+    }
+}
+
+/// Whether it's time to read the page under the bar again.
+fn page_due() -> bool {
+    let Ok(mut p) = PAGE.lock() else { return false };
+    match *p {
+        Some((until, _)) if Instant::now() > until => {
+            *p = None;
+            false
+        }
+        Some((until, last)) if last.is_none_or(|t| t.elapsed() >= PAGE_EVERY) => {
+            *p = Some((until, Some(Instant::now())));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// How much is written in a box on screen (letters and digits), as read there.
+fn text_in(r: [i32; 4]) -> usize {
+    crate::screen_guard::read_box(r).map_or(0, |t| t.chars().filter(|c| c.is_alphanumeric()).count())
+}
+
+/// The spot to go to: the one with clearly less written under it than under the bar now, and
+/// the least of all. None when the bar covers little, or nowhere is better.
+fn better_spot(here: usize, others: &[(bool, crate::ui_state::Col, usize)]) -> Option<(bool, crate::ui_state::Col)> {
+    if here < 6 {
+        return None;
+    }
+    let best = others.iter().min_by_key(|o| o.2)?;
+    (best.2 * 2 < here).then_some((best.0, best.1))
+}
+
 fn check() {
     let Some(bar) = crate::overlay::bar_rect() else { return };
     // The bar is in pixels; what's on screen is read in input units (points on a Mac).
@@ -70,6 +117,22 @@ fn check() {
         if under.is_some_and(|t| squash(&t).contains(&code)) {
             crate::overlay::uncover(bar);
             return;
+        }
+    }
+    // A page Pano opened: off its words, buttons and boxes, to the spot covering least of them.
+    if page_due() {
+        let here = text_in(bar.map(to_input));
+        if here >= 6 {
+            let centre = ((bar[0] + bar[2]) / 2, (bar[1] + bar[3]) / 2);
+            let others: Vec<_> = crate::overlay::spots()
+                .into_iter()
+                .filter(|(_, _, r)| !(r[0] <= centre.0 && centre.0 <= r[2] && r[1] <= centre.1 && centre.1 <= r[3]))
+                .map(|(top, col, r)| (top, col, text_in(r.map(to_input))))
+                .collect();
+            if let Some((top, col)) = better_spot(here, &others) {
+                crate::overlay::uncover_to(top, col);
+                return;
+            }
         }
     }
     let field = crate::screen_guard::focused().filter(|e| e.role == crate::screen_guard::Role::Field).and_then(|e| e.rect);
@@ -90,6 +153,15 @@ mod tests {
     fn reads_the_code_however_it_is_spaced() {
         assert_eq!(squash("abcd-efgh"), "ABCDEFGH");
         assert!(squash("Your code: ABCD EFGH\nApprove").contains(&squash("abcd-efgh")));
+    }
+
+    #[test]
+    fn goes_where_least_is_covered() {
+        use crate::ui_state::Col;
+        let others = [(true, Col::Left, 40), (false, Col::Right, 0), (false, Col::Left, 12)];
+        assert_eq!(better_spot(30, &others), Some((false, Col::Right)));
+        assert_eq!(better_spot(3, &others), None, "covers almost nothing: stays");
+        assert_eq!(better_spot(30, &[(true, Col::Left, 20)]), None, "nowhere clearly better");
     }
 
     #[test]

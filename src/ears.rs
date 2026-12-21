@@ -318,6 +318,10 @@ fn run(
                     // They stopped Pano by talking over it during these words.
                     let talked_over = over_pano
                         && talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started);
+                    if over_pano && !talked_over {
+                        // Dropped by every step as Pano's own voice: in the log, to tell when it wasn't.
+                        ui.log(format!("Heard while Pano was speaking (not taken): \"{text}\""));
+                    }
                     let (mine, waited) = voice_check.verdict();
                     if mine.is_some() {
                         // Only how long it held things up: never the score or anything of the voice.
