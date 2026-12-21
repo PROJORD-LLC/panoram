@@ -3,9 +3,16 @@
 #
 # To ship, push a version tag (git tag v1.2.3 && git push origin v1.2.3), optionally after making a
 # draft release for it with the notes. The tag builds everything (the Mac app notarized), then
-# attaches the files and only then publishes the release. The download buttons on projord.com
-# point at releases/latest/download/<file>, and a release only becomes the latest once its files
-# are on it, so they never 404. If any build fails, nothing is published.
+# puts the files on Projord's download server, attaches them to the GitHub release, and only then
+# publishes both. If any build or upload fails, nothing is published.
+#
+# Projord's download server (builds.projord.com, the R2 bucket projord-builds):
+#   panoram/<tag>/<file>      each release's files, never changed
+#   panoram/latest/<file>     the latest release's files: projord.com's download buttons
+#   panoram/latest.json       { tag, files: { name: { url, size, sha256 } } }, written last; the
+#                             update check reads it (GitHub's latest release is its fallback)
+# Upload secrets: CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit" on the Projord
+# account) and CLOUDFLARE_ACCOUNT_ID.
 #
 #   Panoram.exe                    Windows 10/11 (x64)
 #   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+
@@ -229,20 +236,37 @@ jobs:
           GH_TOKEN: "${{ github.token }}"
           TAG: "${{ github.ref_name }}"
           REPO: "${{ github.repository }}"
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
         run: |
           set -euo pipefail
           FILES="Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz"
-          if gh release view "$TAG" --repo "$REPO" --json isDraft >/dev/null 2>&1; then
-            if [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" = true ]; then
-              # A draft with notes was made for this tag: files first, then publish it.
-              gh release upload "$TAG" --repo "$REPO" --clobber $FILES
-              gh release edit "$TAG" --repo "$REPO" --draft=false --latest
-            else
-              echo "::error::$TAG is already published; make a new version instead of replacing its files."
-              exit 1
-            fi
+          if gh release view "$TAG" --repo "$REPO" --json isDraft >/dev/null 2>&1 \
+            && [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::$TAG is already published; make a new version instead of replacing its files."
+            exit 1
+          fi
+          # 1. Projord's download server: this release's own folder, then the latest copies.
+          put() { npx --yes wrangler@4 r2 object put "projord-builds/$1" --file "$2" --remote --cache-control "$3"; }
+          for f in $FILES; do put "panoram/$TAG/$f" "$f" "public, max-age=31536000, immutable"; done
+          for f in $FILES; do put "panoram/latest/$f" "$f" "public, max-age=300"; done
+          # 2. GitHub: files first, then publish.
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$REPO" --clobber $FILES
+            gh release edit "$TAG" --repo "$REPO" --draft=false --latest
           else
-            # No release yet: create it with the files already on it.
             gh release create "$TAG" --repo "$REPO" --verify-tag --latest \
               --title "Panoram ${TAG#v}" --generate-notes $FILES
           fi
+          # 3. The update check's list, last, so it never names a file that isn't there.
+          python3 - "$TAG" $FILES > latest.json <<'PY'
+          import hashlib, json, os, sys
+          tag, files = sys.argv[1], sys.argv[2:]
+          out = {"tag": tag, "files": {}}
+          for f in files:
+              out["files"][f] = {"url": f"https://builds.projord.com/panoram/{tag}/{f}",
+                                 "size": os.path.getsize(f),
+                                 "sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}
+          print(json.dumps(out, indent=1))
+          PY
+          put "panoram/latest.json" latest.json "public, max-age=60"

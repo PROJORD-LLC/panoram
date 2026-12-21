@@ -1,12 +1,13 @@
-//! Silent auto-update, like Discord's: every start asks GitHub for the latest release. If it's
-//! newer, Panoram downloads it, checks its SHA-256 against the digest GitHub publishes, and swaps it
+//! Silent auto-update, like Discord's: every start asks Projord's download server
+//! (builds.projord.com) for the latest release, or GitHub when that can't be reached. If it's
+//! newer, Panoram downloads it, checks its SHA-256 against the one the release lists, and swaps it
 //! in place of the running copy, which keeps running: the new version starts the next time
 //! Panoram opens. No prompts, and Panoram never closes itself to update. If anything fails, the current
 //! version just keeps running and the next start tries again.
 //!
 //! Skipped in debug builds and when `PANORAM_NO_UPDATE=1` is set.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -14,7 +15,64 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The latest release on Projord's download server: { "tag", "files": { name: { url, size,
+/// sha256 } } }, written by the release workflow after the files it lists.
+const OWN_LATEST: &str = "https://builds.projord.com/panoram/latest.json";
+/// The same release on GitHub, when Projord's server can't be reached.
 const LATEST: &str = "https://api.github.com/repos/PROJORD-LLC/panoram/releases/latest";
+
+/// A release's file for this platform: where to get it, its size and its SHA-256.
+#[derive(Debug, PartialEq)]
+struct Found {
+    tag: String,
+    url: String,
+    size: u64,
+    sha256: Option<String>,
+}
+
+/// Reads Projord's latest.json. None when this platform's file isn't listed yet.
+fn from_own(v: &Value) -> Option<Found> {
+    let f = &v["files"][ASSET];
+    Some(Found {
+        tag: v["tag"].as_str()?.to_string(),
+        url: f["url"].as_str()?.to_string(),
+        size: f["size"].as_u64().unwrap_or(0),
+        sha256: f["sha256"].as_str().map(str::to_lowercase),
+    })
+}
+
+/// Reads GitHub's latest release. None while its files are still being attached.
+fn from_github(release: &Value) -> Option<Found> {
+    let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == ASSET)?;
+    Some(Found {
+        tag: release["tag_name"].as_str()?.to_string(),
+        url: asset["browser_download_url"].as_str()?.to_string(),
+        size: asset["size"].as_u64().unwrap_or(0),
+        sha256: asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase),
+    })
+}
+
+/// The latest release: from Projord's server, or from GitHub when that fails.
+fn latest(agent: &ureq::Agent) -> Result<Option<Found>> {
+    let own = agent
+        .get(OWN_LATEST)
+        .header("User-Agent", "Panoram-updater")
+        .call()
+        .map_err(anyhow::Error::from)
+        .and_then(|mut r| r.body_mut().read_json::<Value>().map_err(anyhow::Error::from));
+    match own {
+        Ok(v) => return Ok(from_own(&v)),
+        Err(e) => log(&format!("Projord's download server: {e:#}; asking GitHub")),
+    }
+    let release: Value = agent
+        .get(LATEST)
+        .header("User-Agent", "Panoram-updater")
+        .header("Accept", "application/vnd.github+json")
+        .call()?
+        .body_mut()
+        .read_json()?;
+    Ok(from_github(&release))
+}
 
 /// The release file for this platform, as the release workflow names it.
 const ASSET: &str = if cfg!(windows) {
@@ -85,14 +143,11 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
         .into();
-    let release: Value = agent
-        .get(LATEST)
-        .header("User-Agent", "Panoram-updater")
-        .header("Accept", "application/vnd.github+json")
-        .call()?
-        .body_mut()
-        .read_json()?;
-    let tag = release["tag_name"].as_str().unwrap_or_default().to_string();
+    // Right after a release is published, its files may still be on their way.
+    let Some(found) = latest(&agent)? else {
+        return Ok(None);
+    };
+    let tag = found.tag.clone();
     let latest = tag.trim_start_matches('v');
     if !is_newer(latest, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
@@ -103,16 +158,7 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     if std::fs::read_to_string(&marker).is_ok_and(|t| t.trim() == tag) {
         return Ok(None);
     }
-    // Right after a release is published, its files are still being built and attached.
-    let Some(asset) = release["assets"]
-        .as_array()
-        .and_then(|a| a.iter().find(|a| a["name"] == ASSET))
-    else {
-        return Ok(None);
-    };
-    let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow!("no download url"))?;
-    let size = asset["size"].as_u64().unwrap_or(0);
-    let digest = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
+    let (url, size, digest) = (found.url.as_str(), found.size, found.sha256.clone());
 
     set(State::Installing(latest.to_string()));
     let dir = update_dir();
@@ -126,7 +172,7 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     match digest {
         Some(want) if want != got.1 => bail!("download checksum doesn't match the release"),
         Some(_) => {}
-        // Every release GitHub serves today has a digest; never install an unverifiable file.
+        // Every release lists its checksum; never install an unverifiable file.
         None => bail!("the release has no checksum"),
     }
 
@@ -175,7 +221,7 @@ fn install(download: &Path, _dir: &Path) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn install(download: &Path, dir: &Path) -> Result<()> {
-    let bundle = app_bundle().ok_or_else(|| anyhow!("not running from Panoram.app"))?;
+    let bundle = app_bundle().ok_or_else(|| anyhow::anyhow!("not running from Panoram.app"))?;
     let unpacked = dir.join("unpacked");
     run("ditto", &["-x", "-k", &download.to_string_lossy(), &unpacked.to_string_lossy()])?;
     let new = unpacked.join("Panoram.app");
@@ -292,7 +338,7 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{from_github, from_own, is_newer, ASSET};
 
     /// HTTPS works: asks GitHub for the latest release, as the update check does. Needs the
     /// internet: cargo test -- --ignored https.
@@ -301,6 +347,22 @@ mod tests {
     fn https_works() {
         let res = ureq::get(super::LATEST).header("User-Agent", "Panoram").call().expect("HTTPS request");
         assert_eq!(res.status(), 200);
+    }
+
+    #[test]
+    fn reads_projords_list_and_githubs_release_alike() {
+        let own = serde_json::json!({ "tag": "v0.5.0", "files": { ASSET: {
+            "url": format!("https://builds.projord.com/panoram/v0.5.0/{ASSET}"), "size": 10, "sha256": "AB12" } } });
+        let gh = serde_json::json!({ "tag_name": "v0.5.0", "assets": [{ "name": ASSET,
+            "browser_download_url": format!("https://github.com/x/{ASSET}"), "size": 10, "digest": "sha256:AB12" }] });
+        let a = from_own(&own).unwrap();
+        let b = from_github(&gh).unwrap();
+        assert_eq!((a.tag.as_str(), a.size, a.sha256.as_deref()), ("v0.5.0", 10, Some("ab12")));
+        assert_eq!((b.tag.as_str(), b.size, b.sha256.as_deref()), ("v0.5.0", 10, Some("ab12")));
+        assert!(a.url.starts_with("https://builds.projord.com/"));
+        // A release whose file for this platform isn't up yet is skipped, not an error.
+        assert_eq!(from_own(&serde_json::json!({ "tag": "v0.5.0", "files": {} })), None);
+        assert_eq!(from_github(&serde_json::json!({ "tag_name": "v0.5.0", "assets": [] })), None);
     }
 
     #[test]
