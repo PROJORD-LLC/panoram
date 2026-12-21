@@ -118,6 +118,9 @@ function Start-Worker($name, $dir, [string[]]$extra) {
 
 function Invoke-Psql([string[]]$arguments) {
   $env:PGPASSWORD = 'postgres'
+  $env:PGOPTIONS = '-c client_min_messages=warning'
+  # psql's notices go to stderr, which Windows PowerShell would treat as a failure; the exit code says.
+  $ErrorActionPreference = 'Continue'
   $out = & (Join-Path $PgBin 'psql.exe') -h 127.0.0.1 -p $PgPort -U postgres -v ON_ERROR_STOP=1 -qAt @arguments 2>&1
   if ($LASTEXITCODE -ne 0) { throw "Database: $($out | Out-String)" }
   return $out
