@@ -16,7 +16,7 @@
 //!   list, fetched live each time, so nothing about plans or prices is built into the app.
 
 use crate::account::ACCOUNTS_URL;
-use crate::config::Provider;
+use crate::config::{Provider, RunSettings};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
 use serde_json::Value;
@@ -26,9 +26,11 @@ use std::time::Duration;
 
 // --- Which AI answers -----------------------------------------------------------------------------
 
-/// How hard a request is. Projord's AI picks the model for each (owner, Dec 20, 2026): simple ones
-/// on the model on this computer when one is installed, everyday ones on a cheap fast model
-/// through the relay, hard ones on a stronger one, and a request that gets stuck steps up a level.
+/// How hard a request is. Projord's AI picks the model for each (owner, Dec 20, 2026): simple
+/// ones on the model on this computer when one is installed, everyday ones on a fast model, hard
+/// ones on the strongest, from any AI company. A request that gets stuck steps up a level; one
+/// whose company is down, slow, rate-limited or erroring moves to the next model in its level's
+/// list, at another company.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
     /// Understanding what was said (the router) and other short, text-only steps.
@@ -57,22 +59,33 @@ pub struct Route {
     pub model: &'static str,
 }
 
-/// The relay's model for each level: the one table to change once the models are measured (a
-/// separate comparison of quality and cost is running). Placeholders: Gemini 3.8 Flash for all
-/// three for now. A level whose service the relay doesn't carry yet ([`relay_url`]) won't work.
-pub const ROUTES: [(Level, Route); 3] = [
-    (Level::Simple, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
-    (Level::Everyday, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
-    (Level::Hard, Route { provider: Provider::Gemini, model: "gemini-3.8-flash" }),
+const fn r(provider: Provider, model: &'static str) -> Route {
+    Route { provider, model }
+}
+
+/// Each level's models, best first, each at a different company so one being down never stops
+/// Pano: the one table to change once the models are measured (a comparison of quality and cost
+/// is running). Placeholders: Gemini 3.8 Flash first everywhere, as it's the one the relay
+/// carries today; the others are each company's model for that level, tried when the one before
+/// fails, and work once the relay carries them (`relay_url`).
+pub const ROUTES: [(Level, &[Route]); 3] = [
+    (Level::Simple, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-haiku-5-5"), r(Provider::OpenAI, "gpt-6-luna")]),
+    (Level::Everyday, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-sonnet-5-5"), r(Provider::OpenAI, "gpt-6.1-terra")]),
+    (Level::Hard, &[r(Provider::Gemini, "gemini-3.8-flash"), r(Provider::Anthropic, "claude-opus-5-5"), r(Provider::OpenAI, "gpt-6.3-astra")]),
 ];
 
-/// The relay's model for a level.
-pub fn route(level: Level) -> Route {
+/// A level's models, best first.
+pub fn routes(level: Level) -> &'static [Route] {
     ROUTES.iter().find(|(l, _)| *l == level).map(|(_, r)| *r).unwrap_or(ROUTES[1].1)
 }
 
-/// Where a level's requests go: the model on this computer for simple ones when one is installed
-/// (never counted), else the relay (always counted).
+/// A level's best model.
+pub fn route(level: Level) -> Route {
+    routes(level)[0]
+}
+
+/// Where a level's requests go first: the model on this computer for simple ones when one is
+/// installed (never counted), else the relay (always counted).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
     Local,
@@ -87,12 +100,67 @@ pub fn pick(level: Level, local_installed: bool) -> Pick {
     }
 }
 
-/// The service all of Projord's AI requests in one session go to. Per-level services (a Claude
-/// model for hard tasks, say) need the relay to carry them and a session per level; until then
-/// the levels share the everyday level's service.
-pub const PROVIDER: Provider = ROUTES[1].1.provider;
-/// The everyday model.
-pub const MODEL: &str = ROUTES[1].1.model;
+/// The settings for one relay model. Every slot names it, so each code path (router, question,
+/// task) uses it whatever it asks for.
+pub fn settings_for(r: Route) -> RunSettings {
+    RunSettings {
+        provider: r.provider,
+        api_key: String::new(),
+        base_url: String::new(),
+        agent_model: r.model.to_string(),
+        fast_model: Some(r.model.to_string()),
+        router_model: r.model.to_string(),
+        projord: true,
+        simple_local: None,
+    }
+}
+
+/// What to try for a request at `level`, in order: its models, then each level above's (the step
+/// up when all of a level's fail), each model once.
+pub fn chain(level: Level) -> Vec<RunSettings> {
+    let mut out: Vec<Route> = Vec::new();
+    let mut at = Some(level);
+    while let Some(l) = at {
+        for r in routes(l) {
+            if !out.contains(r) {
+                out.push(*r);
+            }
+        }
+        at = l.step_up();
+    }
+    out.into_iter().map(settings_for).collect()
+}
+
+/// Whether an error moves the request to the next model: anything from the company (down, slow,
+/// rate-limited, an error, a model the relay doesn't carry) does; running out of usage or being
+/// signed out doesn't, as every model would say the same.
+pub fn fails_over(e: &anyhow::Error) -> bool {
+    !is_out(e) && !e.chain().any(|c| c.to_string().starts_with(NOT_SIGNED_IN))
+}
+
+const NOT_SIGNED_IN: &str = "You're no longer signed in to your Projord account.";
+
+/// Runs `f` on each of `chain`'s models in turn until one answers (see [`fails_over`]). Returns
+/// which one answered, so a task keeps to it and its prompt cache holds. Says nothing about
+/// switching: only the log notes it.
+pub fn failover<T>(chain: &[RunSettings], mut f: impl FnMut(&RunSettings) -> Result<T>) -> Result<(usize, T)> {
+    let mut last = anyhow!("Projord's AI has no model for this");
+    for (i, s) in chain.iter().enumerate() {
+        match f(s) {
+            Ok(v) => return Ok((i, v)),
+            Err(e) if fails_over(&e) && i + 1 < chain.len() => {
+                crate::logs::append("projord", &format!("{} didn't answer ({e:#}); trying the next model", s.agent_model));
+                last = e;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
+}
+
+/// The service and model a session shows (settings, the start log): the everyday level's best.
+pub const PROVIDER: Provider = ROUTES[1].1[0].provider;
+
 /// The plans page, where paying happens.
 pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
 
@@ -101,7 +169,9 @@ pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
 pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
     match provider {
         Provider::Gemini => Some(format!("{ACCOUNTS_URL}/api/ai/gemini/{model}:generateContent")),
-        _ => None,
+        Provider::Anthropic => Some(format!("{ACCOUNTS_URL}/api/ai/anthropic/v1/messages")),
+        Provider::OpenAI => Some(format!("{ACCOUNTS_URL}/api/ai/openai/v1/responses")),
+        Provider::OpenRouter | Provider::Local => None,
     }
 }
 
@@ -109,8 +179,7 @@ pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
 /// in place of their own key.
 pub fn relay(provider: Provider, model: &str) -> Result<(String, Vec<(String, String)>)> {
     let url = relay_url(provider, model).ok_or_else(|| anyhow!("Projord's AI doesn't carry {} yet", provider.label()))?;
-    let token = crate::account::access_token()?
-        .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again, or add your own AI key."))?;
+    let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again, or add your own AI key."))?;
     Ok((url, vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())]))
 }
 
@@ -778,9 +847,40 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
         assert_eq!(pick(Level::Simple, true), Pick::Local, "simple ones on this computer when there's a model");
         assert_eq!(pick(Level::Simple, false), Pick::Relay(route(Level::Simple)));
         assert_eq!(pick(Level::Hard, true), Pick::Relay(route(Level::Hard)), "local only for simple ones");
-        assert_eq!(Level::Simple.step_up(), Some(Level::Everyday));
         assert_eq!(Level::Everyday.step_up(), Some(Level::Hard));
         assert_eq!(Level::Hard.step_up(), None);
+        // Each level has a model at more than one company, and the step up follows its own list.
+        for (level, list) in ROUTES {
+            let companies: std::collections::HashSet<_> = list.iter().map(|r| r.provider).collect();
+            assert!(companies.len() >= 2, "{level:?} has a second company to fail over to");
+            assert_eq!(&chain(level)[..list.len()].iter().map(|s| s.agent_model.as_str()).collect::<Vec<_>>(), &list.iter().map(|r| r.model).collect::<Vec<_>>());
+        }
+        let everyday = chain(Level::Everyday);
+        assert!(everyday.iter().all(|s| s.projord && s.fast_model.as_deref() == Some(s.agent_model.as_str())));
+        assert!(everyday.iter().any(|s| s.agent_model == route(Level::Hard).model), "steps up to the hard models");
+        let models: Vec<&str> = everyday.iter().map(|s| s.agent_model.as_str()).collect();
+        assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len(), "each model once");
+    }
+
+    #[test]
+    fn fails_over_to_the_next_company() {
+        let chain = chain(Level::Everyday);
+        let mut tried = vec![];
+        let (i, v) = failover(&chain, |s| {
+            tried.push(s.provider);
+            if tried.len() < 2 { Err(anyhow!("HTTP 503: down")) } else { Ok(s.agent_model.clone()) }
+        })
+        .unwrap();
+        assert_eq!((i, v.as_str()), (1, chain[1].agent_model.as_str()));
+        assert_ne!(tried[0], tried[1], "the next one is at another company");
+        let out = failover(&chain, |_| -> Result<()> { Err(OutOfUsage { resets_at: None }.into()) });
+        assert!(is_out(&out.unwrap_err()), "out of usage isn't moved on");
+        let mut n = 0;
+        let signed_out = failover(&chain, |_| -> Result<()> {
+            n += 1;
+            Err(anyhow!("{NOT_SIGNED_IN} Sign in again."))
+        });
+        assert!(signed_out.is_err() && n == 1, "signed out isn't moved on");
     }
 
     #[test]
@@ -788,11 +888,12 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. Say 
         let url = relay_url(Provider::Gemini, "gemini-3.8-flash").unwrap();
         assert_eq!(url, "https://accounts.projord.com/api/ai/gemini/gemini-3.8-flash:generateContent");
         assert!(is_relay(&url));
-        for (_, r) in ROUTES {
-            assert!(relay_url(r.provider, r.model).is_some(), "the relay carries {:?}", r.provider);
-            assert_eq!(r.provider, PROVIDER, "one service a session for now");
+        for (_, list) in ROUTES {
+            for r in list {
+                assert!(relay_url(r.provider, r.model).unwrap().starts_with("https://accounts.projord.com/api/ai/"), "{r:?}");
+            }
         }
         assert!(!is_relay("https://accounts.projord.com/api/usage"));
-        assert!(!is_relay(&crate::llm::gemini_url(MODEL)));
+        assert!(!is_relay(&crate::llm::gemini_url("gemini-3.8-flash")));
     }
 }

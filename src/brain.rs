@@ -332,8 +332,8 @@ impl Anthropic {
             "fallbacks": "default",
             "messages": self.messages,
         });
-        let headers = llm::anthropic_headers(&self.s.api_key, Some("server-side-fallback-2026-07-01"));
-        let v = post_json(llm::ANTHROPIC_URL, &headers, &body)?;
+        let (url, headers) = llm::anthropic_endpoint(&self.s, Some("server-side-fallback-2026-07-01"))?;
+        let v = post_json(&url, &llm::refs(&headers), &body)?;
 
         let content = v["content"].clone();
         // Keep the assistant turn exactly as returned (thinking blocks included).
@@ -441,12 +441,8 @@ impl OpenAi {
         if let Some(p) = &self.previous {
             body["previous_response_id"] = json!(p);
         }
-        let auth = format!("Bearer {}", self.s.api_key);
-        let v = post_json(
-            llm::OPENAI_URL,
-            &[("authorization", auth.as_str()), ("content-type", "application/json")],
-            &body,
-        )?;
+        let (url, headers) = llm::openai_endpoint(&self.s)?;
+        let v = post_json(&url, &llm::refs(&headers), &body)?;
         self.previous = v["id"].as_str().map(str::to_string);
 
         let mut turn = Turn {

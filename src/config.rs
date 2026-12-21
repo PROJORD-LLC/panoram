@@ -235,10 +235,9 @@ impl Config {
 
     pub fn run_settings(&self) -> RunSettings {
         if self.uses_projord() {
-            // Projord's AI picks by level (projord.rs): the router is Simple, quick commands
-            // and questions Everyday, the rest Hard. Auto's fallback from the quick model to the
-            // other (agent.rs) is the step up. The model on this computer for Simple is added
-            // when the engine starts, if one is installed (`simple_local`).
+            // Projord's AI picks the model for each request by level (projord.rs `chain`); these
+            // are what the settings show. The model on this computer for simple requests is
+            // added when the engine starts, if one is installed (`simple_local`).
             use crate::projord::{route, Level};
             return RunSettings {
                 provider: crate::projord::PROVIDER,

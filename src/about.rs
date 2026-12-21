@@ -153,10 +153,7 @@ pub fn facts() -> String {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
         let mut ai = if s.projord {
-            format!(
-                "AI service: Projord's AI, with the user's Projord account. It picks a model for each request: the model on this computer for simple ones when one is installed, otherwise models Projord runs ({} for now), counted against the account's daily usage (ask \u{201c}how much usage do I have left?\u{201d}). The user's own AI key or a chosen model on this computer would be used instead. ",
-                s.provider.label()
-            )
+            "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage (ask \u{201c}how much usage do I have left?\u{201d}). The user's own AI key or a chosen model on this computer would be used instead.".to_string()
         } else {
             format!("AI service: {}. ", cfg.provider.label())
         };
