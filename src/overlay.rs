@@ -248,6 +248,28 @@ pub(crate) struct TextBlock {
     link: Vec<u8>,
 }
 
+/// Marks around a code in shown text ("WDJB-MJHT"): the bubble draws it in a box, each letter in
+/// a cell of the same width, like a code on a screen. Only for text that's shown, never said.
+const CODE_START: char = '\u{E000}';
+const CODE_END: char = '\u{E001}';
+
+/// `code` marked to be shown as a code (see [`CODE_START`]).
+pub fn code(code: &str) -> String {
+    format!("{CODE_START}{code}{CODE_END}")
+}
+
+/// Text without code marks, for anywhere that isn't the bubble (the log, the main window).
+pub fn plain(text: &str) -> String {
+    text.replace([CODE_START, CODE_END], "")
+}
+
+/// A word that's a marked code: (the code, what follows it, such as a full stop).
+fn split_code(word: &str) -> Option<(&str, &str)> {
+    let inner = word.strip_prefix(CODE_START)?;
+    let end = inner.find(CODE_END)?;
+    Some((&inner[..end], &inner[end + CODE_END.len_utf8()..]))
+}
+
 pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
     static FONT: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
     FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::theme::inter_semibold()).ok()).as_ref()
@@ -255,8 +277,8 @@ pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
 
 /// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
 /// `px`, `line_h` apart, wrapping at `max_w`. A line cut short ends in an ellipsis.
-/// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "…" past each line's
-/// `max_lines`. A line starting "• " is a bullet point: its wrapped rows line up after the bullet.
+/// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "â€¦" past each line's
+/// `max_lines`. A line starting "â€¢ " is a bullet point: its wrapped rows line up after the bullet.
 /// Words matching a link's words (ignoring trailing punctuation) are marked as that link.
 pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w: f32, links: Links) -> TextBlock {
     use ab_glyph::{point, Font, PxScale, ScaleFont};
@@ -277,6 +299,24 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         x
     };
     let space = width(" ");
+    // A code's box: each letter in a cell as wide as its widest, with room inside the box.
+    // The letters spaced out evenly (as the website shows a code: Inter has no fixed-width
+    // letters, so the same gap between each reads evener than same-width cells), room inside the
+    // box, and a little space outside it so it doesn't crowd the words beside it.
+    let tracking = px * 0.22;
+    let code_w = |code: &str| -> f32 {
+        let n = code.chars().count() as f32;
+        code.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum::<f32>() + tracking * (n - 1.0).max(0.0)
+    };
+    let pad = (px * 0.45).round();
+    let margin = (px * 0.2).round();
+    let box_w = |code: &str| -> f32 { margin * 2.0 + pad * 2.0 + code_w(code) };
+    let width = |s: &str| -> f32 {
+        match split_code(s) {
+            Some((code, rest)) => box_w(code) + width(rest),
+            None => width(s),
+        }
+    };
     // Rows of (word, x, word index, dimmed).
     let mut rows: Vec<Vec<(String, f32, usize, bool)>> = Vec::new();
     let mut index = 0;
@@ -359,16 +399,16 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
             index += 1;
         }
         if cut {
-            // Shorten the last row until "…" fits after it.
+            // Shorten the last row until "â€¦" fits after it.
             while let Some(last) = row.last_mut() {
-                let end = last.1 + width(&last.0) + width("…");
+                let end = last.1 + width(&last.0) + width("â€¦");
                 if end <= max_w || last.0.chars().count() <= 1 {
                     break;
                 }
                 last.0.pop();
             }
             if let Some(last) = row.last_mut() {
-                last.0 = format!("{}…", last.0.trim_end_matches([' ', ',', '.', ';', ':']));
+                last.0 = format!("{}â€¦", last.0.trim_end_matches([' ', ',', '.', ';', ':']));
             }
         }
         // A single word wider than the line is cut at the edge by the mask's width.
@@ -388,31 +428,67 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         let baseline = r as f32 * line_h + line_h / 2.0 + lift;
         for (text, x0, idx, dim) in row {
             let mut x = 1.0 + x0;
-            let mut prev = None;
             let shade = if *dim { 0.45 } else { 1.0 };
-            for c in text.chars() {
+            let mut put = |px_: i32, py_: i32, cov: f32, shade: f32| {
+                if px_ >= 0 && py_ >= 0 && (px_ as usize) < w && (py_ as usize) < h {
+                    let i = py_ as usize * w + px_ as usize;
+                    let a = (cov.clamp(0.0, 1.0) * shade * 255.0) as u8;
+                    if a > alpha[i] {
+                        alpha[i] = a;
+                    }
+                    if cov > 0.0 {
+                        word[i] = (*idx + 1).min(u16::MAX as usize) as u16;
+                    }
+                }
+            };
+            let glyph_at = |c: char, gx0: f32, put: &mut dyn FnMut(i32, i32, f32, f32)| {
+                let glyph = font.glyph_id(c).with_scale_and_position(PxScale::from(px), point(gx0, baseline));
+                if let Some(o) = font.outline_glyph(glyph) {
+                    let b = o.px_bounds();
+                    o.draw(|gx, gy, cov| put(b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32, cov, shade));
+                }
+            };
+            let rest = match split_code(text) {
+                Some((code, rest)) => {
+                    // The box: a rounded outline the height of the row, a little in from its edges.
+                    let after = x + box_w(code);
+                    let (bx0, bx1) = (x + margin, after - margin);
+                    let inset = (line_h * 0.1).max(1.0);
+                    let (by0, by1) = (r as f32 * line_h + inset, (r + 1) as f32 * line_h - inset);
+                    let radius = ((by1 - by0) * 0.3).min(px * 0.5);
+                    let stroke = (px * 0.07).max(1.0);
+                    for py_ in by0.floor() as i32..=by1.ceil() as i32 {
+                        for px_ in bx0.floor() as i32..=bx1.ceil() as i32 {
+                            let (cx, cy) = (px_ as f32 + 0.5, py_ as f32 + 0.5);
+                            // Distance to the rounded rectangle's edge (negative inside).
+                            let (hx, hy) = ((bx1 - bx0) / 2.0 - radius, (by1 - by0) / 2.0 - radius);
+                            let (dx, dy) = ((cx - (bx0 + bx1) / 2.0).abs() - hx, (cy - (by0 + by1) / 2.0).abs() - hy);
+                            let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - radius;
+                            let cov = (stroke / 2.0 + 0.5 - d.abs()).clamp(0.0, 1.0);
+                            if cov > 0.0 {
+                                put(px_, py_, cov, shade * 0.6);
+                            }
+                        }
+                    }
+                    let mut lx = bx0 + pad;
+                    for c in code.chars() {
+                        glyph_at(c, lx, &mut put);
+                        lx += sf.h_advance(font.glyph_id(c)) + tracking;
+                    }
+                    x = after;
+                    rest
+                }
+                None => text.as_str(),
+            };
+            let mut prev = None;
+            for c in rest.chars() {
                 let id = font.glyph_id(c);
                 if let Some(p) = prev {
                     x += sf.kern(p, id);
                 }
-                let glyph = id.with_scale_and_position(PxScale::from(px), point(x, baseline));
+                glyph_at(c, x, &mut put);
                 x += sf.h_advance(id);
                 prev = Some(id);
-                let Some(o) = font.outline_glyph(glyph) else { continue };
-                let b = o.px_bounds();
-                o.draw(|gx, gy, cov| {
-                    let (px, py) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
-                        let i = py as usize * w + px as usize;
-                        let a = (cov.clamp(0.0, 1.0) * shade * 255.0) as u8;
-                        if a > alpha[i] {
-                            alpha[i] = a;
-                        }
-                        if cov > 0.0 {
-                            word[i] = (*idx + 1).min(u16::MAX as usize) as u16;
-                        }
-                    }
-                });
             }
         }
     }
@@ -1059,7 +1135,7 @@ impl Bar {
                 Some(c) if self.busy => self.content = Some(c),
                 _ => self.steps.clear(),
             }
-            // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
+            // No trailing dots on what it's doing ("Thinking", not "Thinkingâ€¦"): the orb shows it's busy.
             let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
             if self.steps.last().map(String::as_str) != Some(text) {
                 // The step before it is done: a bright spot runs round the orb once.
@@ -2746,7 +2822,7 @@ mod tests {
     fn a_status_line_doesnt_lose_a_question() {
         let mut bar = Bar::new(1.0, AREA);
         run(&mut bar, 1.0, QUIET, false, &shown(1, "Chrome is open. Which profile should I use?", true, Tone::Confirm));
-        // Someone speaks: "Thinking…", then it wasn't for Panoram and the status clears.
+        // Someone speaks: "Thinkingâ€¦", then it wasn't for Panoram and the status clears.
         run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
         assert_eq!(bar.content.as_ref().unwrap().kind, Kind::Steps);
         run(&mut bar, 0.5, QUIET, false, &shown(3, "", false, Tone::Normal));
@@ -2980,6 +3056,25 @@ mod tests {
         bar.apply(BarCommand::Clear);
         run(&mut bar, 4.0, QUIET, false, &shown(2, "", true, Tone::Normal));
         assert!(bar.backdrop.is_none());
+    }
+
+    #[test]
+    fn a_code_is_drawn_in_its_box() {
+        let marked = format!("The code is {}.", code("WDJB-MJHT"));
+        let plain_block = layout(&[("The code is WDJB-MJHT.", false, 3)], 18.0, 26.0, 900.0, &[]);
+        let boxed = layout(&[(marked.as_str(), false, 3)], 18.0, 26.0, 900.0, &[]);
+        // Wider for its box and cells, the same words, and the box itself drawn.
+        assert!(boxed.w > plain_block.w + 10, "{} vs {}", boxed.w, plain_block.w);
+        assert_eq!(boxed.words, plain_block.words);
+        let lit = |b: &TextBlock| b.alpha.iter().filter(|a| **a > 0).count();
+        assert!(lit(&boxed) > lit(&plain_block));
+        assert_eq!(plain(&marked), "The code is WDJB-MJHT.");
+        if let Ok(path) = std::env::var("PANORAM_CODE_PNG") {
+            let wide = format!("I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows the code {} and approve it, and I'll carry on.", code("WDJB-MJHT"));
+            let b = layout(&[(wide.as_str(), false, 6)], 2.0 * 15.0, 2.0 * 22.0, 2.0 * 330.0, &[]);
+            let img = image::GrayImage::from_fn(b.w as u32, b.h as u32, |x, y| image::Luma([255 - b.alpha[y as usize * b.w + x as usize]]));
+            img.save(path).unwrap();
+        }
     }
 
     #[test]

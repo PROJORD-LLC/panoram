@@ -180,6 +180,10 @@ impl Control {
             // Nothing queued: start right away rather than where the last sound ended long ago.
             if (s.pos as u64) + 1 >= s.end() {
                 s.pos = s.end() as f64;
+                // And at full volume: a fade-down for a sound that wasn't talking must not carry
+                // over into what Pano says next.
+                s.gain = 1.0;
+                s.target = 1.0;
             }
             s.buf.extend(samples.iter().copied());
             s.marks.extend(marks.iter().copied());

@@ -288,7 +288,8 @@ pub fn no_browser_line(verify_url: &str, code: &str) -> (String, String) {
     let line = |c: &str, p: &str| {
         format!("I couldn't open a web browser on this computer. On your phone or another computer, go to {p} and enter the code {c}. I'll carry on once you're in.")
     };
-    (line(code, page), line(&crate::account::spoken_code(code), &page.replace('.', " dot ").replace('/', " slash ")))
+    // The code is shown in its box, not read out.
+    (line(&crate::overlay::code(code), page), line("shown here", &page.replace('.', " dot ").replace('/', " slash ")))
 }
 
 #[cfg(windows)]
@@ -411,9 +412,10 @@ pub fn connected_line(c: &Connection) -> String {
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
     let line = |c: &str| {
-        format!("I've opened Projord's sign-in page in your browser. Once you've signed in, it'll show the code {c}. If it matches, approve it, and I'll carry on.")
+        format!("I've opened Projord's sign-in page in your browser. Once you've signed in, check it shows the code {c} and approve it, and I'll carry on.")
     };
-    (line(code), line(&crate::account::spoken_code(code)))
+    // The code is shown in its box, not read out.
+    (line(&crate::overlay::code(code)), line("shown here"))
 }
 
 /// "Open it again", "I closed the page", "where's the page": the sign-in page is opened again.
@@ -430,10 +432,8 @@ pub const SIGN_IN_PAGE_AGAIN: &str = "I've opened the sign-in page again.";
 
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
-    let line = |c: &str| {
-        format!("I'm waiting for you to sign in on the page I opened. The code is {c}. I can open the page again, or if you'd rather choose another way, just tell me.")
-    };
-    (line(code), line(&crate::account::spoken_code(code)))
+    let line = |c: &str| format!("I'm waiting for you to sign in on the page I opened. {c} I can open the page again, or if you'd rather choose another way, just tell me.");
+    (line(&format!("The code is {}.", crate::overlay::code(code))), line("The code is shown here."))
 }
 
 pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again, or you can choose another way.";
@@ -451,8 +451,8 @@ mod tests {
     #[test]
     fn no_browser_gives_the_address() {
         let (shown, said) = no_browser_line("https://accounts.projord.com/device?code=WDJB-MJHT", "WDJB-MJHT");
-        assert!(shown.contains("go to accounts.projord.com/device and enter the code WDJB-MJHT"), "{shown}");
-        assert!(said.contains("accounts dot projord dot com slash device"), "{said}");
+        assert!(shown.contains(&format!("go to accounts.projord.com/device and enter the code {}.", crate::overlay::code("WDJB-MJHT"))), "{shown}");
+        assert!(said.contains("accounts dot projord dot com slash device") && !said.contains("W D J B"), "{said}");
     }
 
     #[test]
@@ -506,8 +506,9 @@ mod tests {
         assert!(agreement_line(&a).starts_with("Projord has updated its Terms of Service and Privacy Policy."));
         assert_eq!(agreement_links(&a)[1], ("Privacy Policy", "https://projord.com/privacy"));
         let (shown, said) = sign_in_page_line("WDJB-MJHT");
-        assert!(shown.contains("code WDJB-MJHT."), "{shown}");
-        assert!(said.contains("code W D J B, M J H T."), "{said}");
+        // Shown in its box, not read out.
+        assert!(shown.contains(&format!("code {} and", crate::overlay::code("WDJB-MJHT"))), "{shown}");
+        assert!(said.contains("the code shown here") && !said.contains("W D J B"), "{said}");
     }
 
     #[test]

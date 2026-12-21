@@ -213,6 +213,13 @@ fn run(
     let mut watch = crate::interrupt::Watch::default();
     let on_frame = |rms: f32, voiced: bool, pitched: bool| {
         if !echo.speaking() {
+            // Faded down for a sound when a piece of speech ended: the next one plays at full
+            // volume, not at the faded level (it sounded as if Pano stopped).
+            if watch.ducked() {
+                if let Some(ctl) = echo.control() {
+                    ctl.fade_to(1.0, 0);
+                }
+            }
             watch.reset();
             return;
         }
