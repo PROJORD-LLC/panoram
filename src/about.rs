@@ -54,7 +54,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
 /// describes.
 const VOICE: &[(&str, &str)] = &[
     ("Pano stops what it's doing as soon as it's asked to, and talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
-    ("Pressing Esc, or asking Pano to stop listening or go to sleep, turns Panoram off.", "stop listening"),
+    ("Pressing Esc, or asking Pano to stop listening or turn off, turns Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on.", "stop listening"),
+    ("Asked to go to sleep, Pano closes its bar and listens only for its name, on this computer. Saying its name wakes it, and a request said with its name wakes it and does the task in one go. It never falls asleep on its own.", "go to sleep"),
     ("Spoken replies start on, and Pano turns them off or back on when asked.", "stop talking"),
     ("Pano has four voices, two American and two British. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),
     ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
@@ -62,7 +63,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Pano hides its message when asked, and moves it, to a corner or out of the way.", "pano clear"),
     ("Pano reads out its settings and changes any of them when asked.", "settings"),
     ("Pano connects another AI service when asked.", "connect another ai service"),
-    ("Pano starts with the computer, or stops doing so, when asked.", "don't start with my computer"),
+    ("Panoram starts with the computer, asleep, unless asked not to, and Pano changes that whenever asked.", "don't start with my computer"),
     ("Pano shows the chat so far in its bar, and goes further back when asked.", "show the chat"),
     ("Pano records a game being played when asked, and stops when told.", "stop recording"),
     ("Pano says how the Training Program is going, and people can join or leave it by voice.", "how's training going"),
@@ -85,6 +86,7 @@ fn limits() -> Vec<String> {
         "Carry out commands without an AI service connected or a signed-in Projord account (only the voice commands above work without one).".to_string(),
         "Remember the chat after Panoram closes: it's kept in memory only while Panoram runs. Lessons about apps are kept.".to_string(),
         "Hear or act while turned off.".to_string(),
+        "Do anything while asleep but listen for its name: what it hears then is checked on this computer and forgotten, never kept or sent.".to_string(),
     ]
 }
 
@@ -234,6 +236,7 @@ pub fn facts() -> String {
 #[cfg(test)]
 pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
     crate::router::is_stop_phrase(p)
+        || crate::sleep::asks_sleep(p)
         || crate::router::is_turn_off(p)
         || crate::router::voice_toggle(p).is_some()
         || crate::voices::asks_list(p)
@@ -505,7 +508,9 @@ mod tests {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
         }
         // The rest of what the sentences promise.
-        assert!(crate::router::is_turn_off("go to sleep"));
+        assert!(crate::router::is_turn_off("turn off"));
+        assert_eq!(crate::sleep::after_name("Hey Pano."), Some(String::new()));
+        assert_eq!(crate::sleep::after_name("Pano, open Chrome."), Some("open Chrome.".into()));
         assert_eq!(crate::router::voice_toggle("be quiet"), Some(false));
         assert_eq!(crate::router::voice_toggle("Pano, stop talking"), Some(false));
         assert!(crate::voices::asks_switch("switch to the British man's voice").is_some_and(|v| v.id == "bm_fable"));

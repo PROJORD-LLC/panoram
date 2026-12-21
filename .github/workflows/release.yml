@@ -9,14 +9,27 @@
 # Projord's download server (builds.projord.com, the R2 bucket projord-builds):
 #   panoram/<tag>/<file>      each release's files, never changed
 #   panoram/latest/<file>     the latest release's files: projord.com's download buttons
-#   panoram/latest.json       { tag, files: { name: { url, size, sha256 } } }, written last; the
-#                             update check reads it (GitHub's latest release is its fallback)
+#   panoram/latest.json       { tag, files, downloads }, written last. `files` lists the lighter
+#                             builds under each platform's name ({ url, size, sha256 }): the
+#                             update check reads it (GitHub's latest release is its fallback).
+#                             `downloads` lists the full builds, for the website.
 # Upload secrets: CLOUDFLARE_API_TOKEN (a token with "Workers R2 Storage: Edit" on the Projord
-# account) and CLOUDFLARE_ACCOUNT_ID.
+# account) and CLOUDFLARE_ACCOUNT_ID. The full builds are too big for wrangler (about 300 MB at
+# most), so files go up through R2's S3 API, with keys made from that token (Cloudflare: the
+# token's ID and the SHA-256 of its value), or R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY if set.
 #
-#   Panoram.exe                    Windows 10/11 (x64)
-#   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+
-#   Panoram-Linux-x86_64.tar.gz    x86_64 Linux (X11 session recommended)
+# Two builds per platform. The full one carries the speech model and Pano's voice (src/bundle.rs),
+# so Pano hears and speaks at first start, offline: the website's download. The lighter one is
+# the same program without them: updates. Panoram downloads those files itself only when their
+# SHA-256 changes.
+#   Panoram.exe                    Windows 10/11 (x64), full: the files are added to the end
+#                                  of the .exe, so it stays one file
+#   Panoram-update.exe             the same, lighter
+#   Panoram-macOS.zip              Panoram.app, universal (Apple silicon + Intel), macOS 11+, full:
+#                                  the files in Contents/Resources/models
+#   Panoram-macOS-update.zip       the same, lighter
+#   Panoram-Linux-x86_64.tar.gz    x86_64 Linux (X11 session recommended), full: Panoram/models
+#   Panoram-Linux-x86_64-update.tar.gz  the same, lighter
 #
 # Mac signing secrets (Settings > Secrets and variables > Actions > Repository secrets):
 #   MACOS_CERTIFICATE_P12_BASE64   the "Developer ID Application" certificate and its private key,
@@ -54,10 +67,20 @@ jobs:
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - run: cargo build --release --locked
       - run: cargo test --release --locked
-      - shell: bash
-        run: cp target/release/Panoram.exe Panoram.exe
+      # The lighter build is the program as built; the full one has the models added to its end.
+      # Each step checks the files against the SHA-256s in the code; --bundle-check then copies
+      # them out of the full build as a first start would.
+      - name: Full and lighter builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp target/release/Panoram.exe Panoram-update.exe
+          ./Panoram-update.exe --fetch-models models
+          ./Panoram-update.exe --pack-models models Panoram.exe
+          mkdir check && cp Panoram.exe check/ && (cd check && ./Panoram.exe --bundle-check out)
+          ls -l Panoram.exe Panoram-update.exe
       - uses: actions/upload-artifact@v5
-        with: { name: windows, path: Panoram.exe }
+        with: { name: windows, path: "Panoram.exe\nPanoram-update.exe" }
 
   macos:
     runs-on: macos-latest
@@ -88,6 +111,9 @@ jobs:
             target/aarch64-apple-darwin/release/Panoram target/x86_64-apple-darwin/release/Panoram
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > $APP/Contents/Info.plist
+          # The login item SMAppService registers (src/autostart.rs), signed with the app.
+          mkdir -p $APP/Contents/Library/LaunchAgents
+          cp packaging/macos/com.projord.panoram.agent.plist $APP/Contents/Library/LaunchAgents/
           # Every size macOS asks for, down from the 1024 px picture.
           mkdir panoram.iconset
           for s in 16 32 128 256 512; do
@@ -95,6 +121,13 @@ jobs:
             sips -z $((s*2)) $((s*2)) assets/panoram-1024.png --out panoram.iconset/icon_${s}x${s}@2x.png >/dev/null
           done
           iconutil -c icns panoram.iconset -o $APP/Contents/Resources/panoram.icns
+      # The full app: the same, with the models inside it (signed with it).
+      - name: Make the full Panoram.app
+        run: |
+          set -euo pipefail
+          target/aarch64-apple-darwin/release/Panoram --fetch-models models
+          mkdir full && cp -R Panoram.app full/
+          cp -R models full/Panoram.app/Contents/Resources/models
       # Developer ID signature (hardened runtime), then notarization and stapling, so Gatekeeper
       # opens the app with no warning. Secrets: see "Mac signing secrets" at the top of this file.
       # Without them every run, releases included, falls back to an ad-hoc signature (enough to run
@@ -111,13 +144,17 @@ jobs:
           SHIP: ${{ github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
-          APP=Panoram.app
+          # Both apps: the lighter one (updates) and the full one (the website).
+          BUILDS="Panoram.app:Panoram-macOS-update.zip full/Panoram.app:Panoram-macOS.zip"
 
           if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
             # Until the secrets are set, releases ship ad-hoc signed, as every release so far has.
             echo "::warning::No Developer ID certificate in the repository secrets: ad-hoc signature, not notarized (first launch needs right-click > Open)."
-            codesign --force --sign - $APP
-            ditto -c -k --keepParent $APP Panoram-macOS.zip
+            for b in $BUILDS; do
+              APP=${b%%:*}; ZIP=$PWD/${b##*:}
+              codesign --force --sign - $APP
+              (cd "$(dirname $APP)" && ditto -c -k --keepParent Panoram.app "$ZIP")
+            done
             exit 0
           fi
 
@@ -143,6 +180,8 @@ jobs:
           fi
           echo "Signing as: $IDENTITY"
 
+          sign_one() {
+          APP=$1; ZIP=$2
           codesign --force --timestamp --options runtime \
             --entitlements packaging/macos/Panoram.entitlements --sign "$IDENTITY" $APP
           codesign --verify --strict --verbose=2 $APP
@@ -150,15 +189,16 @@ jobs:
 
           if [ "$EVENT" = push ] && [ "$SHIP" != true ]; then
             echo "::notice::Signed with Developer ID; not notarized (push to main)."
-            ditto -c -k --keepParent $APP Panoram-macOS.zip
-            exit 0
+            (cd "$(dirname $APP)" && ditto -c -k --keepParent Panoram.app "$ZIP")
+            return 0
           fi
 
           for v in APP_STORE_CONNECT_API_KEY APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID; do
-            if [ -z "${!v}" ]; then echo "::error::$v is not set: notarization needs it."; exit 1; fi
+            if [ -z "${!v}" ]; then echo "::error::$v is not set: notarization needs it."; return 1; fi
           done
           KEY=$RUNNER_TEMP/AuthKey.p8
           printf '%s\n' "$APP_STORE_CONNECT_API_KEY" > "$KEY"
+          rm -f "$RUNNER_TEMP/notarize.zip"
           ditto -c -k --keepParent $APP "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
             --key "$KEY" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
@@ -172,21 +212,29 @@ jobs:
                 --key "$KEY" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
             fi
             echo "::error::Notarization failed (status: $STATUS). Apple's log is above."
-            exit 1
+            return 1
           fi
 
           # Staple the ticket so Gatekeeper accepts the app offline too, then zip what ships.
           xcrun stapler staple $APP
           xcrun stapler validate $APP
           spctl --assess --type execute --verbose=4 $APP
-          ditto -c -k --keepParent $APP Panoram-macOS.zip
+          (cd "$(dirname $APP)" && ditto -c -k --keepParent Panoram.app "$ZIP")
+          }
+          for b in $BUILDS; do sign_one ${b%%:*} $PWD/${b##*:}; done
       - name: Remove signing keychain and key
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
+      - name: Check the full app carries the models
+        run: |
+          set -euo pipefail
+          mkdir check && ditto -x -k Panoram-macOS.zip check
+          check/Panoram.app/Contents/MacOS/Panoram --bundle-check "$PWD/check/out"
+          ls -l Panoram-macOS.zip Panoram-macOS-update.zip
       - uses: actions/upload-artifact@v5
-        with: { name: macos, path: Panoram-macOS.zip }
+        with: { name: macos, path: "Panoram-macOS.zip\nPanoram-macOS-update.zip" }
 
   linux:
     # Ubuntu 24.04: PipeWire 1.0 headers, which the screenshot library needs (22.04 is too old).
@@ -220,9 +268,15 @@ jobs:
           cp assets/panoram-logo.svg Panoram/panoram.svg
           cp packaging/linux/panoram.desktop packaging/linux/install.sh Panoram/
           cp LICENSE Panoram/ 2>/dev/null || true
+          tar -czf Panoram-Linux-x86_64-update.tar.gz Panoram
+          # The full one: the same, with the models beside the program.
+          Panoram/Panoram --fetch-models Panoram/models
           tar -czf Panoram-Linux-x86_64.tar.gz Panoram
+          mkdir check && tar -xzf Panoram-Linux-x86_64.tar.gz -C check
+          check/Panoram/Panoram --bundle-check "$PWD/check/out"
+          ls -l Panoram-Linux-x86_64.tar.gz Panoram-Linux-x86_64-update.tar.gz
       - uses: actions/upload-artifact@v5
-        with: { name: linux, path: Panoram-Linux-x86_64.tar.gz }
+        with: { name: linux, path: "Panoram-Linux-x86_64.tar.gz\nPanoram-Linux-x86_64-update.tar.gz" }
 
   publish:
     # Only for a version tag, and only once all three builds passed.
@@ -238,16 +292,28 @@ jobs:
           REPO: "${{ github.repository }}"
           CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+          R2_ACCESS_KEY_ID: "${{ secrets.R2_ACCESS_KEY_ID }}"
+          R2_SECRET_ACCESS_KEY: "${{ secrets.R2_SECRET_ACCESS_KEY }}"
         run: |
           set -euo pipefail
-          FILES="Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz"
+          FULL="Panoram.exe Panoram-macOS.zip Panoram-Linux-x86_64.tar.gz"
+          FILES="$FULL Panoram-update.exe Panoram-macOS-update.zip Panoram-Linux-x86_64-update.tar.gz"
           if gh release view "$TAG" --repo "$REPO" --json isDraft >/dev/null 2>&1 \
             && [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" != true ]; then
             echo "::error::$TAG is already published; make a new version instead of replacing its files."
             exit 1
           fi
           # 1. Projord's download server: this release's own folder, then the latest copies.
-          put() { npx --yes wrangler@4 r2 object put "projord-builds/$1" --file "$2" --remote --cache-control "$3"; }
+          # R2's S3 API (multipart, so the full builds fit): keys from the token unless given.
+          if [ -z "$R2_ACCESS_KEY_ID" ]; then
+            R2_ACCESS_KEY_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id) \
+              || R2_ACCESS_KEY_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              https://api.cloudflare.com/client/v4/user/tokens/verify | jq -r .result.id)
+            R2_SECRET_ACCESS_KEY=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d' ' -f1)
+          fi
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto
+          put() { aws s3 cp "$2" "s3://projord-builds/$1" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --cache-control "$3" --only-show-errors; }
           for f in $FILES; do put "panoram/$TAG/$f" "$f" "public, max-age=31536000, immutable"; done
           for f in $FILES; do put "panoram/latest/$f" "$f" "public, max-age=300"; done
           # 2. GitHub: files first, then publish.
@@ -259,14 +325,19 @@ jobs:
               --title "Panoram ${TAG#v}" --generate-notes $FILES
           fi
           # 3. The update check's list, last, so it never names a file that isn't there.
-          python3 - "$TAG" $FILES > latest.json <<'PY'
+          #    `files`: each platform's name -> its lighter build, for updates (Panoram before 0.5
+          #    reads only this). `downloads`: the full builds, for the website.
+          python3 - "$TAG" $FULL > latest.json <<'PY'
           import hashlib, json, os, sys
-          tag, files = sys.argv[1], sys.argv[2:]
-          out = {"tag": tag, "files": {}}
-          for f in files:
-              out["files"][f] = {"url": f"https://builds.projord.com/panoram/{tag}/{f}",
-                                 "size": os.path.getsize(f),
-                                 "sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}
+          tag, full = sys.argv[1], sys.argv[2:]
+          def info(f):
+              h = hashlib.sha256()
+              with open(f, "rb") as fh:
+                  for b in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(b)
+              return {"url": f"https://builds.projord.com/panoram/{tag}/{f}", "size": os.path.getsize(f), "sha256": h.hexdigest()}
+          light = lambda f: f.replace(".exe", "-update.exe").replace(".zip", "-update.zip").replace(".tar.gz", "-update.tar.gz")
+          out = {"tag": tag, "files": {f: info(light(f)) for f in full}, "downloads": {f: info(f) for f in full}}
           print(json.dumps(out, indent=1))
           PY
           put "panoram/latest.json" latest.json "public, max-age=60"
