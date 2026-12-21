@@ -69,7 +69,7 @@ fn take_intro() -> Option<f32> {
 }
 
 #[cfg(not(windows))]
-pub use other::Overlay;
+pub use other::{check, Overlay};
 
 /// The orb's three colours (highlight, body, rim) for each tone.
 const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
@@ -2044,6 +2044,83 @@ mod other {
         fn drop(&mut self) {
             self.hide();
         }
+    }
+
+    /// `--bar-check`: opens the bar's window, shows a real frame of the bar in it, and checks
+    /// the window is where it should be, on top, click-through, and (macOS) left out of
+    /// Panoram's own screen pictures. Returns what was checked.
+    pub fn check() -> Result<String, String> {
+        use crate::meter::Reading;
+        use crate::ui_state::{Shown, Tone};
+        let mut win = Window::open().map_err(|e| e.to_string())?;
+        let dpi = win.scale();
+        let area = win.area();
+        let mut bar = Bar::new(dpi, area);
+        let talk = Reading { level: 0.6, pitch: 0.5, active: true };
+        let quiet = Reading { level: 0.0, pitch: 0.4, active: false };
+        let ask = Shown { id: 1, text: "Delete 3 files?".into(), message: true, tone: Tone::Confirm, pinned: true, ..Default::default() };
+        for i in 0..160 {
+            if i < 36 {
+                bar.step(1.0 / 60.0, talk, false, &Shown::default());
+            } else {
+                bar.step(1.0 / 60.0, quiet, false, &ask);
+            }
+        }
+        let (x, y, w, h) = bar.frame_rect().ok_or("the bar didn't open")?;
+        let (w, h) = (w as usize, h as usize);
+        let mut frame = vec![0u8; w * h * 4];
+        bar.render(&mut frame, w, h, x as f32, y as f32);
+        // Linux: what's behind, read before the bar shows, to put back in screen pictures.
+        let mut behind = Vec::new();
+        let read = (!win.reads_behind_itself()).then(|| win.read_behind(x, y, w, h, &mut behind)).flatten();
+        win.show(&frame, w, h, x, y);
+        win.take_mouse(None, false);
+        let mut notes = vec![format!("scale {dpi}, work area {:?}, the bar at {x},{y} {w}x{h}", (area.l, area.t, area.r, area.b))];
+        let mut result = win.verify(&frame, w, h, x, y, &mut notes);
+        if result.is_ok() && read.is_some() {
+            // Panoram's own screen picture shows what's behind the bar, not the bar.
+            match crate::screen::capture_full() {
+                Ok(img) => {
+                    let mut shot = vec![0u8; w * h * 4];
+                    for j in 0..h {
+                        for i in 0..w {
+                            if let Some(p) = img.get_pixel_checked((x + i as i32) as u32, (y + j as i32) as u32) {
+                                shot[(j * w + i) * 4..][..4].copy_from_slice(&[p.0[2], p.0[1], p.0[0], 255]);
+                            }
+                        }
+                    }
+                    let solid: Vec<u8> = behind.chunks(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                    let to_behind = crate::bar_window::distance(&solid, w, h, &shot, w * 4).unwrap_or(255.0);
+                    let to_bar = crate::bar_window::distance(&frame, w, h, &shot, w * 4).unwrap_or(0.0);
+                    notes.push(format!("Panoram's screen picture vs what's behind the bar: {to_behind:.1}, vs the bar: {to_bar:.1}"));
+                    if to_behind > 2.0 {
+                        result = Err("the bar shows in Panoram's own screen picture".into());
+                    } else {
+                        notes.push("left out of Panoram's screen pictures (what's behind it is put back)".into());
+                    }
+                }
+                Err(e) => notes.push(format!("couldn't take a screen picture: {e}")),
+            }
+        }
+        win.close();
+        crate::bar_window::pump(0.3);
+        let fail = |e: String, notes: &[String]| format!("{}\n{e}", notes.join("\n"));
+        result.map_err(|e| fail(e, &notes))?;
+        // The real loop: a status line opens the bar, as when Pano starts on a request.
+        let captions = Arc::new(Captions::default());
+        let overlay = Overlay::show(VoiceMeter::new(), captions.clone());
+        crate::bar_window::pump(0.5);
+        captions.set("Opening Chrome".into());
+        wake();
+        crate::bar_window::pump(1.5);
+        let seen = crate::bar_window::shown_now();
+        overlay.hide();
+        crate::bar_window::pump(0.3);
+        match seen {
+            Some(at) => notes.push(format!("Panoram's own bar loop showed \"Opening Chrome\" at {at}")),
+            None => return Err(fail("Panoram's own bar loop didn't show the bar for a status line".into(), &notes)),
+        }
+        Ok(notes.join("\n"))
     }
 
     fn run(voice: &VoiceMeter, captions: &Captions, closed: &AtomicBool) {

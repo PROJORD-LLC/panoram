@@ -37,9 +37,19 @@ pub fn primary_monitor() -> Result<xcap::Monitor> {
 }
 
 pub fn capture_full() -> Result<RgbaImage> {
-    primary_monitor()?
-        .capture_image()
-        .map_err(|e| anyhow!("screen capture failed: {e}"))
+    let m = primary_monitor()?;
+    let mut img = m.capture_image().map_err(|e| anyhow!("screen capture failed: {e}"))?;
+    leave_out_bar(&mut img, m.x().unwrap_or(0), m.y().unwrap_or(0));
+    Ok(img)
+}
+
+/// Linux: the island bar shows in screen pictures there (X11 can't leave a window out), so what
+/// was behind it is put back. Windows and macOS leave it out of the picture themselves.
+pub fn leave_out_bar(img: &mut RgbaImage, ox: i32, oy: i32) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    crate::bar_window::leave_out(img, ox, oy);
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = (img, ox, oy);
 }
 
 /// The pixels of a small square around physical point (x, y) on the primary monitor, to tell
@@ -52,7 +62,9 @@ pub fn patch_around(x: i32, y: i32, half: u32) -> Option<Vec<u8>> {
     let left = px.saturating_sub(half).min(w.saturating_sub(1));
     let top = py.saturating_sub(half).min(h.saturating_sub(1));
     let (cw, ch) = ((half * 2).min(w - left), (half * 2).min(h - top));
-    m.capture_region(left, top, cw, ch).ok().map(|img| img.into_raw())
+    let mut img = m.capture_region(left, top, cw, ch).ok()?;
+    leave_out_bar(&mut img, mx + left as i32, my + top as i32);
+    Some(img.into_raw())
 }
 
 /// A box of the primary screen, [left, top, right, bottom] in screen pixels, cut to the screen.
@@ -64,7 +76,9 @@ pub fn region(r: [i32; 4]) -> Option<RgbaImage> {
     let top = (r[1] - my).clamp(0, h - 1);
     let right = (r[2] - mx).clamp(left + 1, w);
     let bottom = (r[3] - my).clamp(top + 1, h);
-    m.capture_region(left as u32, top as u32, (right - left) as u32, (bottom - top) as u32).ok()
+    let mut img = m.capture_region(left as u32, top as u32, (right - left) as u32, (bottom - top) as u32).ok()?;
+    leave_out_bar(&mut img, mx + left, my + top);
+    Some(img)
 }
 
 pub fn scale_for(w: u32, h: u32) -> f64 {
