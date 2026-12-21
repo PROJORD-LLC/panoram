@@ -20,7 +20,7 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
         &["remember"],
-        "Learn from corrections: when the user corrects how something was done in an app, or a step fails and another way works, save a short lesson about that app on this computer and follow it next time.",
+        "Learn from corrections and quicker ways: when the user corrects how something was done in an app, a step fails and another way works, or a quicker way does the same job, save a short lesson about that app on this computer and follow it next time.",
     ),
     (
         &["repeat"],
@@ -101,7 +101,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "153cce39ca4df996";
+const CHECKED_TOOLS: &str = "08fb69a5e96bd30a";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
