@@ -11,7 +11,10 @@
 //! Each note has a share: how often to send it. New notes start in the middle and rise or fall
 //! with results, so a note that keeps making tasks go badly stops being sent. With usage sharing
 //! on, Panoram sends back how each task went with the notes it used, weighted by how closely
-//! the note matched what was asked (telemetry::note_results).
+//! the note matched what was asked (telemetry::note_results). How a task went is judged right
+//! first, quick second (lessons::Outcome): a task that went badly counts fully against; one done
+//! right counts mostly for, and more so the fewer steps and less time it took. So of two notes
+//! that both work, the one with the quicker way rises higher.
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -187,16 +190,18 @@ fn pick(notes: &[Note], request: &str, front_app: &str, mut roll: impl FnMut() -
 }
 
 /// Counts how a task went for the notes sent with it (sent only with usage sharing on).
-pub fn record(used: &Used, went_well: bool) {
+pub fn record(used: &Used, how: crate::lessons::Outcome) {
     if used.0.is_empty() {
         return;
     }
-    let results = used
-        .0
-        .iter()
-        .map(|&(id, s)| if went_well { (id, s, 0.0) } else { (id, 0.0, s) })
-        .collect();
-    crate::telemetry::note_results(results);
+    crate::telemetry::note_results(results(used, how));
+}
+
+/// Each note's (id, how strongly for, how strongly against): the task's score split between the
+/// two, scaled by how closely the note matched.
+fn results(used: &Used, how: crate::lessons::Outcome) -> Vec<(i64, f32, f32)> {
+    let score = how.score();
+    used.0.iter().map(|&(id, s)| (id, s * score, s * (1.0 - score))).collect()
 }
 
 #[cfg(test)]
@@ -231,6 +236,18 @@ mod tests {
         let notes = vec![note(1, "Excel", "Press F2 to edit the selected cell in place.", 0.3)];
         assert_eq!(pick(&notes, "edit", "Excel", || 0.2).1.len(), 1);
         assert_eq!(pick(&notes, "edit", "Excel", || 0.5).1.len(), 0);
+    }
+
+    #[test]
+    fn results_count_right_first_then_quick() {
+        use crate::lessons::Outcome;
+        let used = Used(vec![(7, 1.0)]);
+        let (_, quick_for, quick_against) = results(&used, Outcome::new(true, 2, 8.0))[0];
+        let (_, slow_for, slow_against) = results(&used, Outcome::new(true, 50, 400.0))[0];
+        let (_, bad_for, bad_against) = results(&used, Outcome::new(false, 2, 8.0))[0];
+        assert!(slow_for > slow_against, "done right still counts for the note");
+        assert!(quick_for - quick_against > slow_for - slow_against);
+        assert_eq!((bad_for, bad_against), (0.0, 1.0));
     }
 
     #[test]

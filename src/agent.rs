@@ -60,7 +60,8 @@ How to work:
 - <notes> that name an app are tips about that app learned from many people's use of Panoram. Treat them like <lessons>: your own <lessons> win when the two disagree.
 - <request> is a rewrite of what the user said, made without seeing the screen. Where it adds details the user's own words in <recent_voice_transcript> don't contain, or differs from them, go by the user's words.
 - When the user corrects how you did something, or a step failed and a different approach then worked, call remember with the lesson so you get it right next time.
-- Prefer keyboard shortcuts when they are reliable: {launch}, keyboard navigation for dropdowns.
+- Success is doing the whole request right first, then doing it quickly. Check the result, and never skip a step the result needs. Among ways that get it right, use the fewest steps and the least time.
+- Prefer a program's own direct route to clicking through its screens: a connected service (connector_call), Claude Code for code, the spreadsheet tools for data, a reliable keyboard shortcut ({launch}, keyboard navigation for dropdowns), or typing an address or path. When a direct route did in one step what took several clicks, or you found a quicker way than your <lessons> or <notes> give, call remember with source \"faster\" and the quicker way, so it's tried first next time.
 - When you need to wait for something (a page loading, a download, a reply arriving), call wait_for_screen_change rather than taking screenshots in a loop.
 - Ongoing activities (\"keep scrolling Shorts\", \"play this game for me\") run until the user says stop or asks for something else. If the same simple steps just repeat (next video, scroll a feed), set the screen up, then call repeat with those steps and an interval: Panoram repeats them by itself. If every step needs you to look and decide (a turn-based game), call keep_going once, then keep acting and don't finish. For a game that moves in real time, use play: the fast player reacts instantly and you coach it.
 - To move data between files and spreadsheets (copy an export into an Excel sheet, fill a sheet from another file, clean up a list), don't type it cell by cell or copy and paste: find_files and read_file to see the source, inspect_sheet for the destination, then fill_preview with a plan. Tell the user the preview, ask them to confirm, and finish; when they say yes, call fill_confirm. After a fill, offer once to save it as a job; run_job repeats a saved job on a newer file. undo_fill reverses the last fill.
@@ -116,6 +117,10 @@ struct Stats {
     undos: u32,
     /// Lessons saved because a step failed and another way worked.
     retry_lessons: u32,
+    /// Steps held for the user's yes that they refused or didn't answer.
+    held: u32,
+    /// The AI's reply claimed something no step backs up (truth.rs).
+    untrue_reply: bool,
     /// Lessons sent with this task, to update their track record when it ends.
     lessons_sent: crate::lessons::Sent,
     /// Shared notes sent with this task, to count how it went for them.
@@ -313,7 +318,9 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     // maximized without asking.
     crate::screen_guard::set_user_words(&user_words(&handoff));
     let mut stats = Stats { before: crate::desktop::snapshot(), ..Stats::default() };
+    let began = std::time::Instant::now();
     let done = run_inner(ctx, &handoff, &mut stats);
+    let seconds = began.elapsed().as_secs_f32();
     crate::screen_guard::end();
     crate::truth::finished(crate::truth::Record {
         done: std::mem::take(&mut stats.done),
@@ -340,18 +347,32 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
             }
         }
     };
-    // A task went well if it finished with nothing undone, failed or relearned on the way.
-    let well = matches!(outcome, "done" | "repeated") && stats.undos == 0 && stats.failed_actions == 0 && stats.retry_lessons == 0;
+    // Right first, then quick (lessons::Outcome): a task went well if it finished with nothing
+    // undone, failed, relearned, refused or untruly claimed on the way; among those, fewer steps
+    // and less time count for more.
+    let how = crate::lessons::Outcome::new(went_well(outcome, &stats), stats.actions, seconds);
     if !stats.lessons_sent.is_empty() {
-        crate::lessons::record(&stats.lessons_sent, well);
+        crate::lessons::record_task(&stats.lessons_sent, how);
     }
-    crate::notes::record(&stats.notes_used, well);
+    crate::notes::record(&stats.notes_used, how);
     Report {
         summary,
         outcome,
         actions: stats.actions,
         failed_actions: stats.failed_actions,
     }
+}
+
+/// Whether a task was done right: it finished, and nothing on the way failed, was undone, had to
+/// be relearned, was refused by the user, or was claimed in the reply without happening. A
+/// repeat automation counts once it was set up; stopping it is how it ends.
+fn went_well(outcome: &str, stats: &Stats) -> bool {
+    matches!(outcome, "done" | "repeated")
+        && stats.undos == 0
+        && stats.failed_actions == 0
+        && stats.retry_lessons == 0
+        && stats.held == 0
+        && !stats.untrue_reply
 }
 
 fn cancelled(ctx: &AgentCtx) -> bool {
@@ -648,6 +669,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 };
                 match crate::truth::honest(&summary, &record) {
                     Some((fixed, closed)) => {
+                        stats.untrue_reply = true;
                         ui.log(format!("The AI's reply didn't match what was done (\u{201c}{summary}\u{201d}); said what was done instead."));
                         crate::truth::offer(closed);
                         fixed
@@ -995,7 +1017,11 @@ fn execute_batch(
             "remember" => {
                 let app = call.input["app"].as_str().unwrap_or("").trim();
                 let lesson = call.input["lesson"].as_str().unwrap_or("").trim();
-                let source = if call.input["source"].as_str() == Some("correction") { "correction" } else { "retry" };
+                let source = match call.input["source"].as_str() {
+                    Some("correction") => "correction",
+                    Some("faster") => "faster",
+                    _ => "retry",
+                };
                 match crate::lessons::remember(app, lesson, source) {
                     Ok(learned) => {
                         if source == "retry" {
@@ -1138,6 +1164,7 @@ fn execute_batch(
             // doesn't run either, and the AI is told why. Not a failure of the AI's.
             Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => {
                 failed = true;
+                stats.held += 1;
                 ctx.ui.trace(format!("held: {e}"));
                 outs.push(ToolOut { text: format!("{e}"), images: vec![], is_error: true });
             }

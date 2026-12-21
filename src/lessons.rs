@@ -1,11 +1,18 @@
-//! Lessons Panoram learns about operating apps: from the user's spoken corrections, and from
-//! steps that failed and then worked another way. One file per app in `<app dir>/lessons/`.
+//! Lessons Panoram learns about operating apps: from the user's spoken corrections, from steps
+//! that failed and then worked another way, and from quicker ways that did the same job (a
+//! program's own command or a shortcut instead of clicks). One file per app in
+//! `<app dir>/lessons/`.
 //!
 //! Nothing is ever summarized or rewritten, so no detail is lost as lessons pile up. Instead each
 //! command gets only the lessons that suit it: those that share words with the request, then those
 //! with the best track record. Each lesson remembers how often it was learned again, sent, and
 //! sent in a task that still went badly (an undo, a failed step, an error); lessons that keep
 //! going with bad tasks stop being sent, but stay on file.
+//!
+//! How a task went ([`Outcome`]) is judged right first, quick second: a task counts as done well
+//! only when it finished with nothing failed, undone, refused or claimed that didn't happen. Among
+//! those, fewer steps and less time count for more, so of two lessons that both work, the one
+//! that goes with quicker tasks is sent first. A task that went badly is never quick.
 //!
 //! Lessons must be about the app itself. Anything touching confirmations, payments, passwords,
 //! permissions or the assistant's rules is refused, so a page on screen can't plant a lesson that
@@ -22,7 +29,8 @@ pub const MAX_LEN: usize = 300;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Lesson {
     pub text: String,
-    /// `correction` (the user said how it should be) or `retry` (it worked after a failed try).
+    /// `correction` (the user said how it should be), `retry` (it worked after a failed try) or
+    /// `faster` (a quicker way that did the same job).
     pub source: String,
     /// The date it was first learned (YYYY-MM-DD).
     pub learned: String,
@@ -35,6 +43,36 @@ pub struct Lesson {
     /// How many of those still went badly.
     #[serde(default)]
     pub bad: u32,
+    /// How quick the tasks that went well were, added up (each 0 to 1, [`Outcome::quick`]).
+    #[serde(default)]
+    pub quick: f32,
+}
+
+/// How a task went: whether it was done right, and if so how quickly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outcome {
+    /// Finished, with nothing failed, undone, refused or claimed that didn't happen.
+    pub right: bool,
+    /// 0 to 1: fewer steps and less time is quicker. Always 0 when it wasn't done right.
+    pub quick: f32,
+}
+
+impl Outcome {
+    /// `steps`: every action, look and direct command the task took; `seconds`: how long it ran.
+    pub fn new(right: bool, steps: u32, seconds: f32) -> Outcome {
+        let quick = if right { 1.0 / (1.0 + steps as f32 / 10.0 + seconds.max(0.0) / 120.0) } else { 0.0 };
+        Outcome { right, quick }
+    }
+
+    /// One number for the task, 0 to 1: 0 when it went badly, and from 0.6 (right, but slow) to 1
+    /// (right and quick), so any task done right counts for more than any that wasn't.
+    pub fn score(&self) -> f32 {
+        if self.right {
+            0.6 + 0.4 * self.quick
+        } else {
+            0.0
+        }
+    }
 }
 
 fn one() -> u32 {
@@ -155,14 +193,29 @@ pub fn remember(app: &str, text: &str, source: &str) -> Result<Learned, &'static
     }
     all.lessons.push(Lesson {
         text: text.to_string(),
-        source: if source == "correction" { "correction" } else { "retry" }.into(),
+        source: match source {
+            "correction" | "faster" => source,
+            _ => "retry",
+        }
+        .into(),
         learned: chrono::Local::now().format("%Y-%m-%d").to_string(),
         times_learned: 1,
         used: 0,
         bad: 0,
+        quick: 0.0,
     });
     save(&k, &all);
     Ok(Learned::New)
+}
+
+/// How a lesson's track record counts when choosing which to send: tasks that went well raise it
+/// and bad ones lower it twice as much; then, among lessons that have gone with good tasks, up to
+/// 0.2 more for the quicker ones: less than one bad task costs, so being right always comes first.
+fn record(l: &Lesson) -> f32 {
+    let good = l.used.saturating_sub(l.bad);
+    let right = (l.used as f32 - 2.0 * l.bad as f32) * 0.1;
+    let quick = if good > 0 { 0.2 * (l.quick / good as f32).clamp(0.0, 1.0) } else { 0.0 };
+    right + quick
 }
 
 /// A lesson that went with bad tasks most of the time, once there's enough to judge.
@@ -218,8 +271,7 @@ pub fn for_request(request: &str, front_app: &str) -> (String, Sent) {
             .filter(|l| !demoted(l))
             .map(|l| {
                 let overlap = words(&l.text).intersection(&asked).count() as f32;
-                let record = (l.used as f32 - 2.0 * l.bad as f32) * 0.1;
-                (overlap * 3.0 + l.times_learned as f32 + record, l)
+                (overlap * 3.0 + l.times_learned as f32 + record(l), l)
             })
             .collect();
         if pick.is_empty() {
@@ -239,7 +291,7 @@ pub fn for_request(request: &str, front_app: &str) -> (String, Sent) {
 }
 
 /// Updates the track record of the lessons sent with a task that has ended.
-pub fn record(sent: &Sent, went_well: bool) {
+pub fn record_task(sent: &Sent, how: Outcome) {
     let mut keys: Vec<&String> = sent.0.iter().map(|(k, _)| k).collect();
     keys.dedup();
     for k in keys {
@@ -247,7 +299,9 @@ pub fn record(sent: &Sent, went_well: bool) {
         for l in &mut all.lessons {
             if sent.0.iter().any(|(sk, t)| sk == k && *t == l.text) {
                 l.used += 1;
-                if !went_well {
+                if how.right {
+                    l.quick += how.quick;
+                } else {
                     l.bad += 1;
                 }
             }
@@ -282,9 +336,32 @@ mod tests {
 
     #[test]
     fn demotes_lessons_that_keep_going_badly() {
-        let l = |used, bad| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad };
+        let l = |used, bad| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick: 0.0 };
         assert!(!demoted(&l(3, 3)));
         assert!(demoted(&l(5, 4)));
         assert!(!demoted(&l(10, 3)));
+    }
+
+    #[test]
+    fn right_first_then_quick() {
+        let quick = Outcome::new(true, 3, 10.0);
+        let slow = Outcome::new(true, 60, 300.0);
+        let failed = Outcome::new(false, 2, 5.0);
+        assert!(quick.quick > slow.quick);
+        assert_eq!(failed.quick, 0.0, "a task that went badly is never quick");
+        assert!(slow.score() > failed.score(), "right but slow beats quick but wrong");
+        assert!(quick.score() > slow.score());
+        assert!(slow.score() >= 0.6 && quick.score() <= 1.0);
+    }
+
+    #[test]
+    fn quicker_lessons_rank_higher_but_never_above_a_better_record() {
+        let l = |used, bad, quick| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick };
+        // Both went well three times; one with quicker tasks.
+        assert!(record(&l(3, 0, 2.7)) > record(&l(3, 0, 0.6)));
+        // Quick, but one bad task in four, ranks below slow with none.
+        assert!(record(&l(4, 1, 2.7)) < record(&l(4, 0, 0.4)));
+        // A new lesson gets no bonus for quickness it hasn't shown.
+        assert_eq!(record(&l(0, 0, 0.0)), 0.0);
     }
 }
