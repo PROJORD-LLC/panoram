@@ -368,6 +368,12 @@ pub fn parse_combo(s: &str) -> Result<Vec<Key>> {
     if s == "+" {
         return Ok(vec![Key::Unicode('+')]);
     }
+    // "ctrl++": the last key is the plus key itself (zoom in), not an empty name.
+    if let Some(rest) = s.strip_suffix("++") {
+        let mut keys = parse_combo(rest)?;
+        keys.push(Key::Unicode('+'));
+        return Ok(keys);
+    }
     s.split('+')
         .filter(|p| !p.trim().is_empty())
         .map(|p| parse_key(p.trim()))
@@ -889,7 +895,8 @@ fn tap_combo(e: &mut Enigo, combo: &[Key]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, trace, Action, Stroke};
+    use super::{parse, parse_combo, trace, Action, Stroke};
+    use enigo::Key;
 
     #[test]
     fn smooth_strokes_pass_through_their_points() {
@@ -903,6 +910,14 @@ mod tests {
         assert!((mid.1 - mid.0).abs() > 0.5, "{mid:?}");
         // Steps stay small enough for the app to draw a continuous line.
         assert!(path.windows(2).all(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt() < 4.0));
+    }
+
+    #[test]
+    fn plus_key_after_a_modifier() {
+        // "ctrl++" (zoom in) used to come out as Ctrl alone.
+        assert_eq!(format!("{:?}", parse_combo("ctrl++").unwrap()), format!("{:?}", [Key::Control, Key::Unicode('+')]));
+        assert_eq!(format!("{:?}", parse_combo("+").unwrap()), format!("{:?}", [Key::Unicode('+')]));
+        assert_eq!(format!("{:?}", parse_combo("ctrl+plus").unwrap()), format!("{:?}", [Key::Control, Key::Unicode('+')]));
     }
 
     #[test]

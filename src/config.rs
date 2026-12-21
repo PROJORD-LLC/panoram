@@ -15,6 +15,10 @@ pub enum Provider {
     /// A model running on this computer behind an OpenAI-compatible server (Ollama, LM Studio,
     /// llama.cpp). No key, no charges; nothing leaves the computer.
     Local,
+    /// Projord's own model, hosted by Projord and reached only through Projord's relay
+    /// (projord.rs), in the OpenAI Chat Completions format. Never picked in the settings (not in
+    /// [`Provider::ALL`]); off until `Config::projord_model` is on.
+    Projord,
 }
 
 /// OpenRouter's OpenAI-compatible API.
@@ -31,17 +35,19 @@ impl Provider {
             Provider::Gemini => "Google Gemini",
             Provider::OpenRouter => "OpenRouter",
             Provider::Local => "On this computer (free)",
+            Provider::Projord => "Projord's own model",
         }
     }
 
     /// Speaks the OpenAI Chat Completions format at an address (OpenRouter, local servers).
     pub fn is_compatible(self) -> bool {
-        matches!(self, Provider::OpenRouter | Provider::Local)
+        matches!(self, Provider::OpenRouter | Provider::Local | Provider::Projord)
     }
 
-    /// Whether this service needs an API key. A local server doesn't.
+    /// Whether this service needs an API key. A local server doesn't, and Projord's own model
+    /// uses the Projord sign-in.
     pub fn needs_key(self) -> bool {
-        self != Provider::Local
+        !matches!(self, Provider::Local | Provider::Projord)
     }
 
     /// The page where the user creates an API key for this service (for Local: where to get a
@@ -53,6 +59,7 @@ impl Provider {
             Provider::Gemini => "https://aistudio.google.com/apikey",
             Provider::OpenRouter => "https://openrouter.ai/settings/keys",
             Provider::Local => "https://ollama.com/download",
+            Provider::Projord => "",
         }
     }
 
@@ -63,6 +70,7 @@ impl Provider {
             Provider::OpenAI => "1. Sign in to the OpenAI Platform (or create an account).\n2. Click \"Create new secret key\", name it Panoram, and copy it.\n3. Paste it here. Add a payment method under Billing first.\n\nA ChatGPT Plus subscription doesn't include API access.",
             Provider::Gemini => "1. Sign in to Google AI Studio with your Google account.\n2. Click \"Create API key\" and copy it.\n3. Paste it here. There's a free tier with lower limits.",
             Provider::OpenRouter => "1. Sign in to OpenRouter (or create an account).\n2. Click \"Create API Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits for the best models; a few free models work without any, with a daily limit.",
+            Provider::Projord => "",
             Provider::Local => "Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.",
         }
     }
@@ -87,6 +95,7 @@ impl Provider {
             Provider::OpenRouter => "anthropic/claude-opus-5.5",
             // Whatever model the local server has loaded (picked when Panoram starts).
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 
@@ -101,6 +110,7 @@ impl Provider {
             Provider::Gemini => "gemini-3.8-flash",
             Provider::OpenRouter => "anthropic/claude-sonnet-5.5",
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 
@@ -112,6 +122,7 @@ impl Provider {
             Provider::Gemini => "gemini-3.5-flash-lite",
             Provider::OpenRouter => "anthropic/claude-haiku-5.5",
             Provider::Local => "",
+            Provider::Projord => crate::projord::OWN_MODEL,
         }
     }
 }
@@ -198,6 +209,11 @@ pub struct Config {
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_upload_logs: bool,
+    /// Projord's own model as one of Projord's AI models (projord.rs `OWN_MODEL`). Off until it's
+    /// hosted and measured (projord-accounts docs/PROJORD-MODEL.md); set by hand in config.json
+    /// for now, with no setting in the window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projord_model: bool,
 }
 
 /// What Panoram starts for a model on this computer it found (local.rs), kept so it starts again

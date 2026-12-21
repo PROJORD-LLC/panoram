@@ -61,7 +61,7 @@ pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
             contents: vec![],
             grid: None,
         }),
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
             // instructions from cache on later steps, as it does direct. Other models cache by
             // themselves or not at all.
@@ -546,10 +546,11 @@ struct Compat {
 /// Qwen3.5 and later), and Google's Gemini models, direct or through OpenRouter. Measured
 /// 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test screen read as 0-1000, and 1-2
 /// of 25 read as pixels. Gemini 3.8 Flash and 3.5 Flash-Lite answered on the grid in the task set
-/// (December 2026), as Google documents for its models' points and boxes.
+/// (December 2026), as Google documents for its models' points and boxes. Projord's own model
+/// (`projord-1`) is a Qwen3.5 served under Projord's name, so it points on the grid too.
 fn uses_grid(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
-    m.contains("qwen3") || m.contains("gemini")
+    m.contains("qwen3") || m.contains("gemini") || m.starts_with("projord-")
 }
 
 /// Width and height of a base64 PNG or JPEG, from its header.
@@ -637,6 +638,24 @@ fn image_part(b64: &str) -> Value {
     json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{b64}", mime_of(b64)) } })
 }
 
+/// Where the task set (taskset.rs `--save-requests`) keeps a copy of each OpenAI-format request
+/// it sends, to replay against a model server for a load test (cloud/projord-model). Only the
+/// task set sets it, with its made-up screens; the app never does.
+pub(crate) static SAVE_REQUESTS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Set by the task set only (`--temperature`): the same sampling for every run, so two runs
+/// that differ in one change can be compared step by step. The app never sets it.
+pub(crate) static TEMPERATURE: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+
+fn save_request(body: &Value) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let Some(dir) = SAVE_REQUESTS.lock().ok().and_then(|d| d.clone()) else { return };
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(format!("{n:04}.json")), body.to_string());
+}
+
 impl Compat {
     fn call(&mut self) -> Result<Turn> {
         prune_images(&mut self.messages);
@@ -653,6 +672,10 @@ impl Compat {
                 .collect::<Vec<_>>(),
         });
         llm::local_extras(&self.s, &mut body);
+        if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
+            body["temperature"] = json!(t);
+        }
+        save_request(&body);
         let v = llm::post_compat(&self.s, &body)?;
         let choice = &v["choices"][0];
         let msg = &choice["message"];
@@ -907,6 +930,8 @@ mod tests {
         assert_eq!(image_size(&b64), Some((1366.0, 768.0)));
 
         assert!(uses_grid("qwen3.5-4b") && uses_grid("qwen/qwen3.8-27b") && uses_grid("Qwen3-VL-8B"));
+        // Projord's own model is Qwen3.5 under another name.
+        assert!(uses_grid(crate::projord::OWN_MODEL));
         assert!(!uses_grid("qwen2.5-vl-7b") && !uses_grid("anthropic/claude-sonnet-5.5"));
 
         // The 4B's answer for the Save button (1060-1180, 700-736 on the test screen).

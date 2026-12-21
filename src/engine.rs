@@ -1831,6 +1831,8 @@ fn controller(
         crate::config::Provider::OpenAI => crate::llm::OPENAI_URL.to_string(),
         crate::config::Provider::Gemini => crate::llm::gemini_url(&settings.agent_model),
         crate::config::Provider::OpenRouter | crate::config::Provider::Local => crate::llm::chat_url(&settings.base_url),
+        // Only ever through the relay (the first arm).
+        crate::config::Provider::Projord => String::new(),
     });
     // A model on this computer costs nothing per request, and Projord's AI costs the person
     // nothing (it's counted as Projord usage instead).

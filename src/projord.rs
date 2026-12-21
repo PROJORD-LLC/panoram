@@ -6,8 +6,9 @@
 //! - **The relay.** Requests go to accounts.projord.com/api/ai/<service>/... instead of the AI
 //!   company, with the Projord sign-in in place of a key. The body and the answer are the
 //!   service's own; only the address and the sign-in header change ([`relay`]). Gemini, Anthropic
-//!   and OpenAI are carried. Each answer carries what's
-//!   left of today's usage, which the bar's ring shows (overlay.rs).
+//!   and OpenAI are carried, and Projord's own model ([`OWN_MODEL`], off until it's hosted and
+//!   measured). Each answer carries what's left of today's usage, which the bar's ring shows
+//!   (overlay.rs).
 //! - **Usage.** "How much usage do I have left?" asks accounts.projord.com/api/usage. Shown as a
 //!   share of today's, never in dollars (projord-accounts docs/USAGE.md); credit packs in credits.
 //! - **Running out.** A task already started finishes its steps (each of its calls carries an
@@ -80,6 +81,41 @@ pub const ROUTES: [(Level, &[Route]); 3] = [
 pub const LUNA: &str = "gpt-6-luna";
 pub const SONNET: &str = "claude-sonnet-5-5";
 
+/// Projord's own model: an open-weight vision model Projord hosts, through the relay's
+/// `/api/ai/projord/` route (projord-accounts docs/PROJORD-MODEL.md). It speaks the OpenAI Chat
+/// Completions format, as a model on this computer does.
+pub const OWN_MODEL: &str = "projord-1";
+
+/// Whether Projord's own model is one of the models ([`set_own_model`], from
+/// `Config::projord_model`). Off by default, so the models above are the launch's.
+static OWN_MODEL_ON: AtomicBool = AtomicBool::new(false);
+
+/// Turns Projord's own model on or off as a candidate (when Panoram starts).
+pub fn set_own_model(on: bool) {
+    OWN_MODEL_ON.store(on, Ordering::Relaxed);
+}
+
+/// Where Projord's own model goes in a level's list when it's on: first for simple and everyday
+/// requests, the short screen-in, action-out steps it's tuned for, so it's the one measured in
+/// use; it isn't used for hard ones (it can't search the web, and isn't measured on long tasks
+/// yet), which still follow when a request steps up. Change this once it's measured.
+fn own_model_place(level: Level) -> Option<usize> {
+    match level {
+        Level::Simple | Level::Everyday => Some(0),
+        Level::Hard => None,
+    }
+}
+
+/// A level's models, best first, with Projord's own model in its place when `own` is on.
+pub fn routes_with(level: Level, own: bool) -> Vec<Route> {
+    let base = ROUTES.iter().find(|(l, _)| *l == level).map(|(_, r)| *r).unwrap_or(ROUTES[1].1);
+    let mut list = base.to_vec();
+    if let (true, Some(at)) = (own, own_model_place(level)) {
+        list.insert(at.min(list.len()), r(Provider::Projord, OWN_MODEL));
+    }
+    list
+}
+
 /// Questions: everyday ones on the everyday models, and those that search the web on the hard
 /// level's (measured the same way).
 pub fn question_level(web: bool) -> Level {
@@ -91,8 +127,8 @@ pub fn question_level(web: bool) -> Level {
 }
 
 /// A level's models, best first.
-pub fn routes(level: Level) -> &'static [Route] {
-    ROUTES.iter().find(|(l, _)| *l == level).map(|(_, r)| *r).unwrap_or(ROUTES[1].1)
+pub fn routes(level: Level) -> Vec<Route> {
+    routes_with(level, OWN_MODEL_ON.load(Ordering::Relaxed))
 }
 
 /// A level's best model.
@@ -134,12 +170,17 @@ pub fn settings_for(r: Route) -> RunSettings {
 /// What to try for a request at `level`, in order: its models, then each level above's (the step
 /// up when all of a level's fail), each model once.
 pub fn chain(level: Level) -> Vec<RunSettings> {
+    chain_with(level, OWN_MODEL_ON.load(Ordering::Relaxed))
+}
+
+/// [`chain`], with Projord's own model on or off.
+pub fn chain_with(level: Level, own: bool) -> Vec<RunSettings> {
     let mut out: Vec<Route> = Vec::new();
     let mut at = Some(level);
     while let Some(l) = at {
-        for r in routes(l) {
-            if !out.contains(r) {
-                out.push(*r);
+        for r in routes_with(l, own) {
+            if !out.contains(&r) {
+                out.push(r);
             }
         }
         at = l.step_up();
@@ -398,6 +439,7 @@ pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
         Provider::Gemini => Some(format!("{ACCOUNTS_URL}/api/ai/gemini/{model}:generateContent")),
         Provider::Anthropic => Some(format!("{ACCOUNTS_URL}/api/ai/anthropic/v1/messages")),
         Provider::OpenAI => Some(format!("{ACCOUNTS_URL}/api/ai/openai/v1/responses")),
+        Provider::Projord => Some(format!("{ACCOUNTS_URL}/api/ai/projord/v1/chat/completions")),
         Provider::OpenRouter | Provider::Local => None,
     }
 }
@@ -406,6 +448,7 @@ pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
 /// in place of their own key.
 pub fn relay(provider: Provider, model: &str) -> Result<(String, Vec<(String, String)>)> {
     let url = relay_url(provider, model).ok_or_else(|| anyhow!("Projord's AI doesn't carry {} yet", provider.label()))?;
+    crate::gate::check(&url)?;
     let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again, or add your own AI key."))?;
     let mut headers = vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())];
     if let Some(id) = task_id() {
@@ -658,7 +701,9 @@ fn agent() -> &'static ureq::Agent {
 
 /// A GET from accounts.projord.com, with the sign-in when `signed_in`.
 fn get(path: &str, signed_in: bool) -> Result<Value> {
-    let mut req = agent().get(format!("{ACCOUNTS_URL}{path}"));
+    let url = format!("{ACCOUNTS_URL}{path}");
+    crate::gate::check(&url)?;
+    let mut req = agent().get(&url);
     if signed_in {
         let token = crate::account::access_token()?.ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
         req = req.header("authorization", format!("Bearer {token}"));
@@ -1164,6 +1209,37 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
     }
 
     #[test]
+    fn projords_own_model_only_when_switched_on() {
+        // Off (the default): the launch's lists, unchanged.
+        for (level, list) in ROUTES {
+            assert_eq!(routes_with(level, false), list.to_vec(), "{level:?}");
+            assert!(chain_with(level, false).iter().all(|s| s.provider != Provider::Projord));
+        }
+        assert!(!OWN_MODEL_ON.load(Ordering::Relaxed), "off unless config.json turns it on");
+        assert!(chain(Level::Simple).iter().all(|s| s.provider != Provider::Projord));
+        // On: first for simple and everyday requests, the others behind it at other companies.
+        for level in [Level::Simple, Level::Everyday] {
+            let list = routes_with(level, true);
+            assert_eq!(list[0], Route { provider: Provider::Projord, model: OWN_MODEL });
+            assert_eq!(&list[1..], routes_with(level, false).as_slice(), "the measured models follow");
+            let chain = chain_with(level, true);
+            assert_eq!((chain[0].provider, chain[0].agent_model.as_str()), (Provider::Projord, OWN_MODEL));
+            assert!(chain[0].projord && chain[0].api_key.is_empty(), "through the relay, with the sign-in");
+            assert_ne!(chain[1].provider, Provider::Projord, "fails over to another company");
+        }
+        // Not for hard ones (no web search of its own): a web question never gets it.
+        assert_eq!(routes_with(Level::Hard, true), routes_with(Level::Hard, false));
+        assert!(chain_with(question_level(true), true).iter().all(|s| s.provider != Provider::Projord));
+        // Each model once, however many levels a request steps up through.
+        let models: Vec<String> = chain_with(Level::Simple, true).into_iter().map(|s| s.agent_model).collect();
+        assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len());
+        // Its failures move on like any other company's.
+        let chain = chain_with(Level::Everyday, true);
+        let (i, _) = failover(&chain, |s| if s.provider == Provider::Projord { Err(anyhow!("HTTP 503: down")) } else { Ok(()) }).unwrap();
+        assert_eq!(i, 1);
+    }
+
+    #[test]
     fn fails_over_to_the_next_company() {
         let chain = chain(Level::Everyday);
         let mut tried = vec![];
@@ -1250,6 +1326,13 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
                 assert!(relay_url(r.provider, r.model).unwrap().starts_with("https://accounts.projord.com/api/ai/"), "{r:?}");
             }
         }
+        assert_eq!(relay_url(Provider::Projord, OWN_MODEL).unwrap(), "https://accounts.projord.com/api/ai/projord/v1/chat/completions");
+        for level in [Level::Simple, Level::Everyday, Level::Hard] {
+            for r in routes_with(level, true) {
+                assert!(is_relay(&relay_url(r.provider, r.model).unwrap()), "{r:?}");
+            }
+        }
+        assert!(relay_url(Provider::Local, "qwen3.5:4b").is_none(), "a model on this computer never goes through Projord");
         assert!(!is_relay("https://accounts.projord.com/api/usage"));
         assert!(!is_relay(&crate::llm::gemini_url("gemini-3.8-flash")));
     }

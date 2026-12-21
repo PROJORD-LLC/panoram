@@ -84,6 +84,7 @@ mod skill;
 mod start;
 mod stream;
 mod takeover;
+mod taskset;
 mod telemetry;
 mod tester;
 mod truth;
@@ -235,9 +236,21 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // The task set (tests/tasks): `Panoram --task-check <service> <model>`, `--route-check`.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--task-check" | "--route-check")) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let r = if std::env::args().nth(1).as_deref() == Some("--task-check") { taskset::check(&args) } else { taskset::route_check(&args) };
+        if let Err(e) = r {
+            eprintln!("task check failed: {e:#}");
+        }
+        return Ok(());
+    }
+
     // Checks that the AI service accepts Panoram's tools: `Panoram --tool-check`.
     if std::env::args().nth(1).as_deref() == Some("--tool-check") {
-        let s = Config::load().run_settings();
+        let cfg = Config::load();
+        projord::set_own_model(cfg.projord_model);
+        let s = cfg.run_settings();
         match agent::tool_check(&s) {
             Ok(r) => println!("{} accepted the tools. {r}", s.provider.label()),
             Err(e) => eprintln!("tool check failed: {e:#}"),
@@ -661,6 +674,7 @@ impl App {
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
+        projord::set_own_model(cfg.projord_model);
         voice::set_enabled(cfg.speak_replies);
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);

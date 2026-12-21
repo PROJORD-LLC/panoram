@@ -164,6 +164,8 @@ pub fn for_model(provider: crate::config::Provider, model: &str) -> String {
         Provider::OpenAI => format!("pano:openai:{model}"),
         Provider::Gemini => format!("pano:google:{model}"),
         Provider::Local => format!("pano:local:{model}"),
+        // Projord's own model (projord-1), through the relay.
+        Provider::Projord => format!("pano:projord:{model}"),
         Provider::OpenRouter => {
             // "anthropic/claude-sonnet-4.5": the company, then its model.
             let (company, name) = model.split_once('/').unwrap_or(("unknown", model));
@@ -380,6 +382,8 @@ mod tests {
         assert_eq!(for_model(Provider::OpenRouter, "anthropic/claude-sonnet-4.5"), "pano:openrouter:anthropic:claude-sonnet-4.5");
         assert_eq!(for_model(Provider::OpenRouter, "google/gemini-2.5-pro"), "pano:openrouter:google:gemini-2.5-pro");
         assert_eq!(for_model(Provider::OpenRouter, "qwen/qwen3-vl"), "pano:openrouter:qwen:qwen3-vl");
+        assert_eq!(for_model(Provider::Projord, crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
+        assert!(!restricted(&for_model(Provider::Projord, crate::projord::OWN_MODEL)));
         assert_eq!(for_skill("Minecraft"), "pano:skill:minecraft");
     }
 

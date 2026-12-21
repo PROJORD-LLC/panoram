@@ -350,7 +350,31 @@ impl Reader {
                 "error" => out.push(Piece::Failed(anyhow!("the AI service stopped: {}", v["message"].as_str().unwrap_or("an error")))),
                 _ => {}
             },
-            _ => {
+            Provider::OpenRouter | Provider::Local | Provider::Projord => {
+                // Chat Completions: each chunk's choices carry a piece of the reply in `delta`; the
+                // usage comes in a last chunk of its own, after the one with finish_reason.
+                if v.get("error").is_some() {
+                    out.push(Piece::Failed(anyhow!("the AI service stopped: {}", v["error"]["message"].as_str().unwrap_or("an error"))));
+                    return;
+                }
+                let choice = &v["choices"][0];
+                if let Some(t) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
+                    self.text.push_str(t);
+                    out.push(Piece::Text(t.to_string()));
+                }
+                if v.get("usage").is_some_and(|u| !u.is_null()) {
+                    self.last["usage"] = v["usage"].clone();
+                }
+                if choice["finish_reason"].is_string() || self.finished.is_some() {
+                    let reason = if choice["finish_reason"].is_string() { choice["finish_reason"].clone() } else { self.last["finish_reason"].clone() };
+                    self.last["finish_reason"] = reason.clone();
+                    self.finished = Some(json!({
+                        "choices": [{ "message": { "role": "assistant", "content": self.text }, "finish_reason": reason }],
+                        "usage": self.last["usage"],
+                    }));
+                }
+            }
+            Provider::Gemini => {
                 // Gemini: each event is a piece of the reply in the usual shape.
                 if v.get("error").is_some() {
                     out.push(Piece::Failed(anyhow!("the AI service stopped: {}", v["error"]["message"].as_str().unwrap_or("an error"))));
@@ -632,6 +656,23 @@ data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ny.\"}]},\"finishRea
         assert_eq!(text, "Sunny.");
         assert_eq!(crate::llm::gemini_text(&done), "Sunny.");
         assert_eq!(done["usageMetadata"]["totalTokenCount"], 5);
+
+        // Chat Completions (Projord's own model, OpenRouter, a model on this computer): usage in a
+        // chunk of its own after the finish, then [DONE].
+        let chat = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Rain \"}}]}\n\n\
+data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"later.\"},\"finish_reason\":\"stop\"}]}\n\n\
+data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n\
+data: [DONE]\n\n";
+        for p in [Provider::Projord, Provider::OpenRouter, Provider::Local] {
+            let (text, done, failed) = feed_all(p, chat);
+            let done = done.unwrap();
+            assert_eq!((text.as_str(), failed), ("Rain later.", false));
+            assert_eq!(crate::llm::chat_text(&done), "Rain later.");
+            assert_eq!(done["usage"]["completion_tokens"], 2);
+            assert_eq!(done["choices"][0]["finish_reason"], "stop");
+        }
+        let (_, done, _) = feed_all(Provider::Projord, "data: {\"choices\":[{\"delta\":{\"content\":\"Rai\"}}]}\n\n");
+        assert!(done.is_none(), "cut off before the finish");
 
         // Cut off: no finish, so it's not done.
         let (_, done, _) = feed_all(Provider::Gemini, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Sun\"}]}}]}\n\n");
