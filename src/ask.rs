@@ -97,7 +97,7 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
             let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
             stream_on(&chain, None, q, on_text)
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, &mut |_| {}) } else { answer_on(c, q) })?;
             on_text(&a);
             Ok((a, sources))
@@ -291,7 +291,7 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             let (url, headers) = llm::gemini_endpoint(s, model)?;
             Request { url, headers, body }
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             let mut body = json!({
                 "model": model,
                 "max_tokens": 1024,
@@ -304,7 +304,9 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
             if search && s.provider == Provider::OpenRouter {
                 body["plugins"] = json!([{ "id": "web", "max_results": 3 }]);
             }
-            Request { url: llm::chat_url(&s.base_url), headers: llm::compat_headers(s), body }
+            // The service's address, or Projord's relay for Projord's own model.
+            let (url, headers) = llm::compat_endpoint(s)?;
+            Request { url, headers, body }
         }
     })
 }
@@ -321,7 +323,7 @@ fn send(provider: Provider, mut req: Request) -> Result<Value> {
         Provider::Anthropic => "output_config",
         Provider::OpenAI => "reasoning",
         Provider::Gemini => "generationConfig",
-        Provider::OpenRouter | Provider::Local => "",
+        Provider::OpenRouter | Provider::Local | Provider::Projord => "",
     };
     let mut v = match post(&req) {
         Err(e) if !field.is_empty() && e.to_string().starts_with("HTTP 400") && req.body.get(field).is_some() => {
@@ -394,7 +396,7 @@ fn read(provider: Provider, v: &Value) -> (String, Vec<Source>) {
             }
             llm::gemini_text(v)
         }
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             for a in v["choices"][0]["message"]["annotations"].as_array().into_iter().flatten() {
                 add(&a["url_citation"]["url"], &a["url_citation"]["title"]);
             }

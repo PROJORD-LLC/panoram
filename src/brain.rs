@@ -59,7 +59,7 @@ pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
             contents: vec![],
             grid: None,
         }),
-        Provider::OpenRouter | Provider::Local => {
+        Provider::OpenRouter | Provider::Local | Provider::Projord => {
             // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
             // instructions from cache on later steps, as it does direct. Other models cache by
             // themselves or not at all.
