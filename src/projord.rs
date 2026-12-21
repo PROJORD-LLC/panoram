@@ -622,7 +622,7 @@ pub fn spoken_time<Tz: TimeZone>(at: DateTime<Tz>, now: DateTime<Tz>) -> String 
 }
 
 /// "20%", or "less than 1%" when a little is left.
-fn percent(left: f32) -> String {
+pub fn percent(left: f32) -> String {
     let p = (left * 100.0).round() as u32;
     if p == 0 && left > 0.0 {
         "Less than 1%".to_string()
@@ -739,6 +739,8 @@ pub struct Plan {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pack {
+    /// Projord's id for it, to buy it (empty when the list didn't give one).
+    pub id: String,
     pub cents: u64,
     /// Credits it adds.
     pub credits: Option<u64>,
@@ -775,18 +777,18 @@ pub fn parse_plans(v: &Value) -> Option<Plans> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| Some(Pack { cents: p["price_cents"].as_u64()?, credits: p["credits"].as_u64() }))
+        .filter_map(|p| Some(Pack { id: p["id"].as_str().unwrap_or("").to_string(), cents: p["price_cents"].as_u64()?, credits: p["credits"].as_u64() }))
         .collect();
     Some(Plans { plans, packs, on_sale: v["sales_open"].as_bool() })
 }
 
-fn fetch_plans() -> Result<Plans> {
+pub fn fetch_plans() -> Result<Plans> {
     let v = get("/api/plans", false)?;
     parse_plans(&v).ok_or_else(|| anyhow!("Projord sent a plan list Panoram doesn't understand"))
 }
 
 /// "$10", or "$9.50".
-fn dollars(cents: u64) -> String {
+pub fn dollars(cents: u64) -> String {
     if cents % 100 == 0 {
         format!("${}", cents / 100)
     } else {
@@ -795,7 +797,7 @@ fn dollars(cents: u64) -> String {
 }
 
 /// "5,000 credits", or "1 credit".
-fn credits(n: u64) -> String {
+pub fn credits(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -808,7 +810,7 @@ fn credits(n: u64) -> String {
 }
 
 /// "4", or "2.5".
-fn number(x: f64) -> String {
+pub fn number(x: f64) -> String {
     if (x - x.round()).abs() < 0.01 {
         format!("{}", x.round() as i64)
     } else {

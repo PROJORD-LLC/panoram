@@ -77,7 +77,11 @@ reference-runtime = ["dep:ort"]
 uiautomation = "0.26.0"
 # Windows' own text recognition, to read the words on a button before Panoram presses it
 # (screen_guard.rs). The same version other libraries already bring in.
-windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+# Also: what's playing and its controls (Media_Control), and turning the playing app down while
+# people talk (Win32 audio sessions), for the audio player (media.rs).
+windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Control", "Media_Ocr", "Storage_Streams", "Win32_Media_Audio", "Win32_System_Com"] }
+# A service's own checkout in the bubble (checkout.rs): Windows' built-in web view (WebView2).
+wry = { version = "0.58", default-features = false }
 # ONNX Runtime with DirectML, only with the reference-runtime feature: what Panoram's own engine
 # (neural/) is checked against. Loaded from the DLLs build.rs then fetches; not in releases.
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
