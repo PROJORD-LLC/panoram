@@ -10,10 +10,11 @@
   .\scripts\local-test.ps1 keys      # type the AI relay keys (hidden), saved for the local relay only
   .\scripts\local-test.ps1 prove     # check sign-in, agreeing, usage, relay and training end to end
   .\scripts\local-test.ps1 build     # rebuild the test copy of Panoram
+  .\scripts\local-test.ps1 emails    # the emails the local server would have sent (codes), newest last
   .\scripts\local-test.ps1 start -ServersOnly   # the servers without the test copy
 #>
 param(
-  [ValidateSet('start', 'stop', 'status', 'keys', 'prove', 'build', 'setup')] [string]$Action = 'start',
+  [ValidateSet('start', 'stop', 'status', 'keys', 'prove', 'build', 'setup', 'emails')] [string]$Action = 'start',
   # Where the database, servers' data, keys, logs and the test copy's data live. By default the
   # folder holding this panoram worktree (E:\projord-local).
   [string]$Root = '',
@@ -229,6 +230,8 @@ function Install-Accounts {
     Set-DevVar $devVars $k $stripe[$k]
   }
   Set-DevVar $devVars 'SITE_ORIGIN' "http://127.0.0.1:$($Ports.accounts)"
+  # No email service here: emails are written to the accounts log instead (see 'emails').
+  Set-DevVar $devVars 'EMAIL_DRY_RUN' '1'
 }
 
 function Copy-Models {
@@ -352,6 +355,17 @@ function Invoke-Proof {
   Say 'Everything checked out.'
 }
 
+# The emails the local accounts server would have sent (EMAIL_DRY_RUN), newest last.
+function Show-Emails {
+  $log = Join-Path $Logs 'accounts.out.log'
+  $found = Select-String -Path $log -Pattern '^EMAIL_DRY_RUN (\{.*)$' -Encoding utf8 -ErrorAction SilentlyContinue | Select-Object -Last 5
+  if (-not $found) { Say 'No emails yet. Sign up, or reset a password, on the local site first.'; return }
+  foreach ($m in $found) {
+    try { $e = $m.Matches[0].Groups[1].Value | ConvertFrom-Json } catch { continue }
+    Say ''; Say "To: $($e.to)"; Say "Subject: $($e.subject)"; Say $e.text
+  }
+}
+
 New-Item -ItemType Directory -Force $Logs, $Tmp | Out-Null
 switch ($Action) {
   'setup' { Install-All }
@@ -361,4 +375,5 @@ switch ($Action) {
   'keys' { Set-RelayKeys }
   'prove' { Invoke-Proof }
   'build' { Build-Panoram }
+  'emails' { Show-Emails }
 }
