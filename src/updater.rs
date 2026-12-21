@@ -177,7 +177,7 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let download = dir.join(ASSET);
-    let got = download_to(&agent, url, &download)?;
+    let got = download_to(&agent, url, &download, size)?;
     if size > 0 && got.0 != size {
         bail!("download is {} bytes, expected {size}", got.0);
     }
@@ -194,7 +194,16 @@ fn update(set: &dyn Fn(State)) -> Result<Option<String>> {
 }
 
 /// Streams the file to disk. Returns its size and SHA-256 (lowercase hex).
-fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<(u64, String)> {
+/// How far the update's download is, 0 to 100 (shown in the bar while it runs).
+static PERCENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How far the update's download is, 0 to 100.
+pub fn percent() -> u64 {
+    PERCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result<(u64, String)> {
+    PERCENT.store(0, std::sync::atomic::Ordering::Relaxed);
     let mut resp = agent.get(url).header("User-Agent", "Panoram-updater").call()?;
     let mut reader = resp.body_mut().as_reader();
     let mut file = std::fs::File::create(path)?;
@@ -209,6 +218,9 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<(u64, Stri
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])?;
         total += n as u64;
+        if size > 0 {
+            PERCENT.store((total * 100 / size).min(100), std::sync::atomic::Ordering::Relaxed);
+        }
     }
     file.sync_all()?;
     let hex = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
