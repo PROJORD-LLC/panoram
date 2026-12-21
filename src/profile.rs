@@ -295,20 +295,11 @@ fn words_skipped(text: &str) -> usize {
     all.iter().take_while(|w| matches!(**w, "hey" | "hi" | "pano" | "panno" | "piano" | "um" | "uh" | "well" | "oh" | "so")).count()
 }
 
-/// Checking a name back: "Did I get that right?" when the user's own words (just shown in the bar)
-/// already hold it as written, so it isn't said twice in a row; with the name when Pano's version
-/// differs from what was said, such as a spelled-out name.
-pub fn check_back(name: &str, heard: &str, turn: usize) -> String {
-    let plain = |t: &str| t.to_lowercase().chars().filter(|c| c.is_alphabetic() || *c == ' ').collect::<String>();
-    let said = format!(" {} ", plain(heard).split_whitespace().collect::<Vec<_>>().join(" "));
-    // Worded differently each time it checks, so a second check doesn't sound like a repeat.
-    if said.contains(&format!(" {} ", plain(name).split_whitespace().collect::<Vec<_>>().join(" "))) {
-        ["Did I get that right?", "Got it. Is that right?", "Just to check, did I hear that right?"][turn % 3].to_string()
-    } else {
-        [format!("{name}, did I get that right?"), format!("So, {name}. Is that right?"), format!("{name}? Just checking I heard you right.")]
-            [turn % 3]
-            .clone()
-    }
+/// Checking a name back, always with the name in it, so the person hears how Pano will say it.
+/// Worded differently each time it checks, so a second check doesn't sound like a repeat.
+pub fn check_back(name: &str, _heard: &str, turn: usize) -> String {
+    [format!("{name}, did I get that right?"), format!("So, {name}. Is that right?"), format!("{name}? Just checking I heard you right.")][turn % 3]
+        .clone()
 }
 
 /// A spelling said along with a name: "Jordy with a Y", "Jordi, with an I E", "Jordy, spelled
@@ -700,8 +691,8 @@ mod tests {
         assert_eq!(first_name("Jordan Miller"), Some("Jordan".into()));
         assert_eq!(heard_name("Jordan. Jordan."), Some("Jordan".into()));
         assert_eq!(heard_name("J.R. Smith"), Some("J.R. Smith".into()));
-        assert_eq!(check_back("Jordan", "Jordan.", 0), "Did I get that right?");
-        assert_eq!(check_back("Jo", "No, call me Jo.", 1), "Got it. Is that right?");
+        assert_eq!(check_back("Jordan", "Jordan.", 0), "Jordan, did I get that right?");
+        assert_eq!(check_back("Jo", "No, call me Jo.", 1), "So, Jo. Is that right?");
         assert_eq!(check_back("Jordyn", "J O R D Y N", 0), "Jordyn, did I get that right?");
     }
 
