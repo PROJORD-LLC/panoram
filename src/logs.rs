@@ -21,6 +21,10 @@ pub const MAX_SEND: usize = 1_000_000;
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn dir() -> PathBuf {
+    // Tests log to a folder of their own, never into the person's real logs.
+    if cfg!(test) {
+        return std::env::temp_dir().join("panoram-test-logs");
+    }
     crate::config::config_path().with_file_name("logs")
 }
 
@@ -69,7 +73,9 @@ pub fn append(tag: &str, text: &str) {
 /// Deletes logs older than [`KEEP_DAYS`], then the oldest until the rest fit in [`MAX_TOTAL`].
 fn prune() {
     // Before 0.3.1 there was one log, overwritten every session.
-    let _ = std::fs::remove_file(crate::config::config_path().with_file_name("panoram.log"));
+    if !cfg!(test) {
+        let _ = std::fs::remove_file(crate::config::config_path().with_file_name("panoram.log"));
+    }
     let Ok(entries) = std::fs::read_dir(dir()) else { return };
     let current = current();
     let mut files: Vec<(PathBuf, SystemTime, u64)> = entries

@@ -11,7 +11,7 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
 /// A question the router found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Question {
     /// The question, with mishearings fixed.
     pub text: String,
@@ -19,6 +19,17 @@ pub struct Question {
     pub web: bool,
     /// About Panoram itself: answer from about::facts().
     pub about_pano: bool,
+    /// The conversation just before it, oldest first ("Heard: …", "Pano: …", conversation.rs),
+    /// so a follow-up ("what type?", "why?") is answered about what was just said.
+    pub context: Vec<String>,
+}
+
+/// What the model is asked: the question, after the conversation it follows on from.
+fn asked(q: &Question) -> String {
+    if q.context.is_empty() {
+        return q.text.clone();
+    }
+    format!("<recent_conversation>\n{}\n</recent_conversation>\n\n{}", q.context.join("\n"), q.text)
 }
 
 /// Added to a local model's answer when the question needed the web.
@@ -125,7 +136,7 @@ fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Quest
         let s = &chain[i];
         let search = q.web;
         let system = system_prompt(&today(), q, search, &facts);
-        let question = if so_far.is_empty() { q.text.clone() } else { carry_on(&q.text, so_far) };
+        let question = if so_far.is_empty() { asked(q) } else { carry_on(&asked(q), so_far) };
         match request(s, &answer_model(s), &system, &question, search) {
             Ok(mut req) => {
                 let url = crate::stream::streaming(s.provider, &req.url, &mut req.body);
@@ -171,13 +182,14 @@ fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let system = system_prompt(&today(), q, search, &facts);
-    let req = request(s, &model, &system, &q.text, search)?;
+    let question = asked(q);
+    let req = request(s, &model, &system, &question, search)?;
     let searching = search.then(crate::orb::searching);
     let v = match send(s.provider, req) {
         // Through Projord, a sign-in the relay refused is refreshed once.
         Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
             crate::account::drop_access_token();
-            send(s.provider, request(s, &model, &system, &q.text, search)?)?
+            send(s.provider, request(s, &model, &system, &question, search)?)?
         }
         r => r?,
     };
@@ -220,6 +232,13 @@ one or two short sentences in plain words, with no lists, headings, markdown, li
 For news, give two or three headlines, one short line each. Give the answer itself; don't tell the \
 user to look it up. If you don't know, say so in one sentence.\nToday is {today}."
     );
+    if !q.context.is_empty() {
+        p.push_str(
+            "\nThe recent conversation comes first, in <recent_conversation>: \"Heard\" is what the \
+microphone heard, \"Pano\" is what you said. The question may follow on from it (\"what type?\", \"why?\", \
+\"and the other one?\"): answer it about what was just said, not as a new topic.",
+        );
+    }
     if search {
         p.push_str(
             "\nSearch the web for anything recent or likely to have changed. Name where the answer \
@@ -597,6 +616,37 @@ mod tests {
         }
     }
 
+    /// The owner's exchange (Dec 21): "Tell me about yourself", Pano says it can play games, then
+    /// "What type of games?" was answered as if about a game they were playing.
+    #[test]
+    fn a_follow_up_is_asked_with_what_was_just_said() {
+        let lines = vec![
+            "Tell me about yourself.".to_string(),
+            "(Pano replied) I'm Pano. I can open apps, fill spreadsheets and play games.".to_string(),
+        ];
+        let q = Question {
+            text: "What types of games can you play?".into(),
+            about_pano: true,
+            context: crate::conversation::for_answer(&lines),
+            ..Default::default()
+        };
+        let a = asked(&q);
+        assert!(a.starts_with("<recent_conversation>\nHeard: Tell me about yourself.\nPano: I'm Pano."), "{a}");
+        assert!(a.ends_with("</recent_conversation>\n\nWhat types of games can you play?"), "{a}");
+        assert!(system_prompt("d", &q, false, "facts").contains("follow on from it"));
+        // Every service gets it: own keys, OpenRouter and the model on this computer.
+        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
+            let r = request(&settings(p), "m", "sys", &a, false).unwrap();
+            assert!(r.body.to_string().contains("play games"), "{p:?}");
+        }
+        // A model carrying on from another's broken answer sees it too.
+        assert!(carry_on(&a, "Board games").contains("Pano: I'm Pano."));
+        // With nothing said before, only the question.
+        let alone = Question { text: "Why is the sky blue?".into(), ..Default::default() };
+        assert_eq!(asked(&alone), "Why is the sky blue?");
+        assert!(!system_prompt("d", &alone, false, "").contains("recent_conversation"));
+    }
+
     #[test]
     fn each_service_uses_its_own_search() {
         let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true).unwrap();
@@ -644,15 +694,15 @@ mod tests {
 
     #[test]
     fn prompt_has_the_facts_and_the_search_line() {
-        let q = Question { text: "what version are you".into(), web: false, about_pano: true };
+        let q = Question { text: "what version are you".into(), web: false, about_pano: true, context: vec![] };
         let p = system_prompt("Sunday, December 20, 2026", &q, false, "Version: 0.5.0");
         assert!(p.contains("Version: 0.5.0") && p.contains("December 20, 2026"));
         assert!(!p.contains("Search the web"));
-        let q = Question { text: "news".into(), web: true, about_pano: false };
+        let q = Question { text: "news".into(), web: true, about_pano: false, context: vec![] };
         assert!(system_prompt("d", &q, true, "").contains("Search the web"));
         assert!(system_prompt("d", &q, false, "").contains("can't search"));
         // Empty facts (part B not filled in yet) add nothing.
-        let q = Question { text: "x".into(), web: false, about_pano: true };
+        let q = Question { text: "x".into(), web: false, about_pano: true, context: vec![] };
         assert!(!system_prompt("d", &q, false, " ").contains("<facts>"));
     }
 
@@ -793,7 +843,7 @@ pub(crate) mod question_set {
             let (mut right, mut checked, mut errors) = (0, 0, 0);
             let mut times = Vec::new();
             for c in &cases {
-                let q = super::Question { text: c.say.clone(), web: c.web, about_pano: c.about_pano };
+                let q = super::Question { text: c.say.clone(), web: c.web, about_pano: c.about_pano, context: vec![] };
                 let t = std::time::Instant::now();
                 let r = super::answer(s, &q);
                 let ms = t.elapsed().as_millis();
@@ -826,4 +876,120 @@ pub(crate) mod question_set {
         }
         println!("\n{report}");
     }
+}
+
+/// `Panoram --follow-up-check [rounds]`: follow-up questions after something Pano said, through
+/// the router and the answer, on the model on this computer (started if needed) or the service
+/// set up. Each case runs with the recent conversation and, for the time it adds, without.
+/// Prints what each was understood as, the answers, and median times.
+pub fn follow_up_check(rounds: usize) -> Result<String> {
+    use crate::config::Config;
+    use std::fmt::Write as _;
+    use std::time::Instant;
+    let mut s = Config::load().run_settings();
+    if s.provider == Provider::Local {
+        // A developer's check on the model on this computer: nothing leaves it, so the terms
+        // (which cover giving the service) aren't asked for. Any other service needs them agreed.
+        crate::agreement::set_accepted(true);
+        // PANORAM_LOCAL_URL: a model server already running, instead of starting Panoram's own.
+        s.base_url = match std::env::var("PANORAM_LOCAL_URL") {
+            Ok(u) => u,
+            Err(_) => crate::free_model::start()?,
+        };
+        if s.agent_model.is_empty() {
+            s.agent_model = crate::free_model::ALIAS.to_string();
+        }
+        if s.router_model.is_empty() {
+            s.router_model = s.agent_model.clone();
+        }
+    }
+    // (what was said before, the follow-up, words the answer should have, words it shouldn't)
+    const CASES: &[(&[&str], &str, &[&str], &[&str])] = &[
+        (
+            &["Tell me about yourself.", "(Pano replied) I'm Pano, a voice assistant on your computer. I can open apps, click, type, scroll, fill spreadsheets and even play games."],
+            "What type of games.",
+            &["game"],
+            &["you're playing", "you are playing", "tell me more about the game"],
+        ),
+        (
+            &["What's the tallest building in the world?", "(Pano replied) It's the Burj Khalifa in Dubai, at 828 metres."],
+            "Why is it so tall?",
+            &["burj", "dubai"],
+            &[],
+        ),
+        (
+            &["What's the capital of Australia?", "(Pano replied) Canberra."],
+            "And New Zealand?",
+            &["wellington"],
+            &[],
+        ),
+    ];
+    let mut out = String::new();
+    let _ = writeln!(out, "{:?} ({} / {})", s.provider, s.router_model, s.agent_model);
+    // [with, without] -> times in ms
+    let (mut route_ms, mut answer_ms): ([Vec<f64>; 2], [Vec<f64>; 2]) = Default::default();
+    let mut same_ms: Vec<f64> = Vec::new();
+    let mut right = 0;
+    let mut total = 0;
+    for _ in 0..rounds.max(1) {
+        for (before, said, want, not) in CASES {
+            for with in [true, false] {
+                let recent: Vec<String> = if with { before.iter().map(|x| x.to_string()).collect() } else { vec![] };
+                let t = Instant::now();
+                let intent = crate::router::classify(&s, &recent, &[], said, None, None)?;
+                let k = if with { 0 } else { 1 };
+                route_ms[k].push(t.elapsed().as_secs_f64() * 1000.0);
+                let mut q = match &intent {
+                    crate::router::Intent::Question(q) => q.clone(),
+                    other => {
+                        let _ = writeln!(out, "  {} {said:?}: understood as {other:?}", if with { "with   " } else { "without" });
+                        if with {
+                            total += 1;
+                        }
+                        continue;
+                    }
+                };
+                q.context = crate::conversation::for_answer(&recent);
+                let t = Instant::now();
+                let a = answer(&s, &q)?;
+                answer_ms[k].push(t.elapsed().as_secs_f64() * 1000.0);
+                if with {
+                    // The same question without the conversation, for the time it adds.
+                    let bare = Question { context: Vec::new(), ..q.clone() };
+                    let t = Instant::now();
+                    answer(&s, &bare)?;
+                    same_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                let lower = a.to_lowercase();
+                let ok = want.iter().any(|w| lower.contains(w)) && !not.iter().any(|w| lower.contains(w));
+                if with {
+                    total += 1;
+                    right += ok as usize;
+                }
+                let _ = writeln!(
+                    out,
+                    "  {} {} {said:?} -> asked {:?} (about Pano: {}) -> {a}",
+                    if with { "with   " } else { "without" },
+                    if !with { " " } else if ok { "+" } else { "x" },
+                    q.text,
+                    q.about_pano
+                );
+            }
+        }
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let _ = writeln!(out, "\nRight with the conversation: {right} of {total}.");
+    let _ = writeln!(out, "The same questions answered without it: median {:.0} ms.", med(&mut same_ms));
+    let _ = writeln!(
+        out,
+        "Median times: router {:.0} ms with, {:.0} ms without; answer {:.0} ms with, {:.0} ms without.",
+        med(&mut route_ms[0]),
+        med(&mut route_ms[1]),
+        med(&mut answer_ms[0]),
+        med(&mut answer_ms[1])
+    );
+    Ok(out)
 }

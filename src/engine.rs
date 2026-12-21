@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const TRANSCRIPT_WINDOW: Duration = Duration::from_secs(120);
-const TRANSCRIPT_MAX: usize = 12;
 /// How long an ignored, possibly unfinished utterance can still be joined to what's said next.
 const FRAGMENT_WINDOW: Duration = Duration::from_secs(10);
 const MAX_FRAGMENTS: usize = 3;
@@ -1497,7 +1495,9 @@ fn controller(
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
 
-    let mut transcript: VecDeque<(Instant, String)> = VecDeque::new();
+    // The recent conversation (conversation.rs), for the router and question answers. It ends
+    // with this loop: when Panoram stops or goes to sleep.
+    let mut transcript = crate::conversation::Recent::default();
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
@@ -2188,7 +2188,7 @@ fn controller(
         }
         ui.status("Thinking…");
 
-        let recent: Vec<String> = transcript.iter().map(|(_, s)| s.clone()).collect();
+        let recent: Vec<String> = transcript.lines();
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
         let unfinished: Vec<String> = fragments.iter().map(|(_, s)| s.clone()).collect();
         let previous = last_task.lock().ok().and_then(|g| g.clone());
@@ -2318,13 +2318,15 @@ fn controller(
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
                 let _ = speak.send(voice::reply(reply));
             }
-            Intent::Question(q) => {
+            Intent::Question(mut q) => {
                 // Answered in the background like a chat reply: a running task carries on.
                 telemetry::utterance(&raw, "question", None);
                 fragments.clear();
                 settle(&ui, &current);
-                push_transcript(&mut transcript, text.clone());
+                // What was said just before, so a follow-up ("what type?") is about it.
+                q.context = crate::conversation::for_answer(&recent);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
+                let said = transcript.clone();
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
                     let _busy = ui.busy();
                     if q.web && settings.provider != crate::config::Provider::Local {
@@ -2343,6 +2345,8 @@ fn controller(
                             };
                             // A searched answer starts with its sites' icons (part P).
                             ui.message_from(a.clone(), sources);
+                            // Only the answer shown goes into the conversation.
+                            said.pano(&a);
                             let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
@@ -2445,7 +2449,7 @@ fn controller(
                     source: TriggerSource::AudioCommand,
                     request: request.clone(),
                     quick,
-                    transcript: transcript.iter().map(|(_, s)| s.clone()).collect(),
+                    transcript: transcript.lines(),
                     previous_task: previous,
                 };
                 let last = last_task.clone();
@@ -2527,13 +2531,8 @@ fn stale(asked: u64, now: u64, waiting: bool) -> bool {
     asked != now || waiting
 }
 
-fn push_transcript(t: &mut VecDeque<(Instant, String)>, text: String) {
-    t.push_back((Instant::now(), text));
-    while t.len() > TRANSCRIPT_MAX
-        || t.front().is_some_and(|(at, _)| at.elapsed() > TRANSCRIPT_WINDOW)
-    {
-        t.pop_front();
-    }
+fn push_transcript(t: &mut crate::conversation::Recent, text: String) {
+    t.push(text);
 }
 
 #[cfg(test)]
