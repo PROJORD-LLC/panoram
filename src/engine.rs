@@ -935,6 +935,8 @@ fn controller(
     let mut chat_page: Option<(usize, Instant)> = None;
     // When Pano asked "Delete it?": the next thing said answers it.
     let mut pending_delete: Option<Instant> = None;
+    // When the voices were last listed: a bare name right after picks one.
+    let mut voices_offered: Option<Instant> = None;
     // When Pano asked "Leave?" about the Training Program.
     let mut pending_leave: Option<Instant> = None;
     // The service's models, for changing them by voice (settings.rs): one free request, in the
@@ -1038,16 +1040,34 @@ fn controller(
             continue;
         }
 
-        // Pano's voices (voices.rs): "what voices are there?", "switch to the British man's voice".
+        // Pano's voices (voices.rs): "what voices are there?" (each says hello in its own voice),
+        // "let me hear Fenrir" (a sample, no switch), "switch to the British man's voice".
         if crate::voices::asks_list(&raw) {
             ui.user(raw.clone());
-            ui.message(crate::voices::list(&voice::voice()));
-            let _ = speak.send(crate::voices::list_spoken(&voice::voice()));
+            echo.hush();
+            let lines = crate::voices::list_lines(&voice::voice());
+            ui.message(lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n"));
+            let _ = speak.send(voice::in_voices(&lines));
+            voices_offered = Some(Instant::now());
             telemetry::utterance(&raw, "voices", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
-        if let Some(v) = crate::voices::asks_switch(&raw) {
+        if let Some(v) = crate::voices::asks_try(&raw) {
+            ui.user(raw.clone());
+            echo.hush();
+            let line = crate::voices::sample_line(v);
+            ui.message(line.clone());
+            let _ = speak.send(voice::in_voices(&[(v.id, line)]));
+            voices_offered = Some(Instant::now());
+            telemetry::utterance(&raw, "voice_try", None);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+        let picked = crate::voices::asks_switch(&raw)
+            .or_else(|| voices_offered.filter(|t| t.elapsed() < Duration::from_secs(60)).and_then(|_| crate::voices::named(&raw)));
+        if let Some(v) = picked {
+            voices_offered = None;
             ui.user(raw.clone());
             echo.hush();
             voice::set_voice(v.id);

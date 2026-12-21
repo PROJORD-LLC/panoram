@@ -237,6 +237,16 @@ fn make(model: &crate::voices::Model, voice: &str, sentence: &str) -> Result<Sai
 /// Put first in a message that's a piece of a reply still being written (a stream of the AI's
 /// text, part H): spoken a sentence at a time as each sentence is complete.
 pub const PART: char = '\u{2}';
+/// Put first in a message whose lines are each said in a given voice, with a short pause between
+/// them: "voice id", '\u{1f}', the line ([`in_voices`]). For hearing the voices.
+pub const IN_VOICE: char = '\u{4}';
+
+/// A message that says each line in its own voice (spoken even with spoken replies off).
+pub fn in_voices(lines: &[(&str, String)]) -> String {
+    let body: Vec<String> = lines.iter().map(|(v, l)| format!("{v}\u{1f}{}", l.replace('\n', " "))).collect();
+    format!("{ALWAYS}{IN_VOICE}{}", body.join("\n"))
+}
+
 /// The end of a streamed reply: whatever's left is spoken.
 pub const END: char = '\u{3}';
 
@@ -380,13 +390,24 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 let asked = Instant::now();
                 let mut first = true;
                 let mut said_all = String::new();
-                let mut buf = crate::profile::fill(&first_text);
+                // Lines in given voices (hearing the voices): said in order, then done.
+                let mut voiced: Option<Vec<(String, String)>> = first_text.strip_prefix(IN_VOICE).map(|body| {
+                    body.lines()
+                        .filter_map(|l| l.split_once('\u{1f}'))
+                        .map(|(v, t)| (v.to_string(), t.to_string()))
+                        .collect()
+                });
+                let mut buf = if voiced.is_some() { String::new() } else { crate::profile::fill(&first_text) };
                 let mut done = !streamed;
                 // One sentence at a time: the first plays while the next is made (and, for a
                 // streamed reply, while the rest is still being written).
                 loop {
-                    let ready = complete_sentences(&mut buf, done);
-                    for sentence in ready {
+                    let pause = voiced.is_some();
+                    let ready: Vec<(String, String)> = match voiced.take() {
+                        Some(lines) => lines,
+                        None => complete_sentences(&mut buf, done).into_iter().map(|t| (voice.clone(), t)).collect(),
+                    };
+                    for (voice, sentence) in ready {
                         if stopping() {
                             break;
                         }
@@ -394,7 +415,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         said_all.push(' ');
                         echo.record(&said_all);
                         let made = Instant::now();
-                        match make(&model, &voice, &sentence) {
+                        let made_now = if pause { model.say(&voice, &sentence, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, &sentence) };
+                        match made_now {
                             Ok(Said::Voice(s)) => {
                                 let base = ctl.end();
                                 let marks: Vec<u64> = s.marks.iter().map(|&m| base + m as u64).collect();
@@ -413,6 +435,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                             }
                             Ok(Said::Old(samples)) => ctl.push(&samples, &[]),
                             Err(e) => crate::logs::append("voice", &format!("couldn't say \"{sentence}\": {e}")),
+                        }
+                        if pause {
+                            // A short pause between voices; a stop during it ends at once.
+                            let base = ctl.end();
+                            let marks: Vec<u64> = (0..9_600).step_by(1_200).map(|m| base + m as u64).collect();
+                            ctl.push(&vec![0.0; 9_600], &marks);
                         }
                         first = false;
                     }
