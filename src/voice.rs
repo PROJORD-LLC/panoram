@@ -228,12 +228,13 @@ enum Said {
     Old(Vec<f32>),
 }
 
-fn make(model: &crate::voices::Model, voice: &str, sentence: &str) -> Result<Said, String> {
+/// `contour` is the end's pitch for this piece: the sentence's on its last piece, level before.
+fn make(model: &crate::voices::Model, voice: &str, sentence: &str, contour: crate::intonation::Contour) -> Result<Said, String> {
     if old_computer() {
         let ps = model.phonemes("af_heart", sentence).map_err(|e| format!("{e:#}"))?;
         return Ok(Said::Old(crate::daisy::speak(&ps)));
     }
-    model.say(voice, sentence, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}"))
+    model.say_with(voice, sentence, 1.0, contour).map(Said::Voice).map_err(|e| format!("{e:#}"))
 }
 
 /// Put first in a message that's a piece of a reply still being written (a stream of the AI's
@@ -526,11 +527,14 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                             None => vec![sentence.clone()],
                         };
                         let last = pieces.len() - 1;
+                        // The sentence's end pitch (a yes/no question rises) goes on its last piece.
+                        let contour = crate::intonation::contour(crate::intonation::lang_of_voice(&voice), &sentence);
                         for (n, piece) in pieces.iter().enumerate() {
                             if n > 0 && (stopping() || newer_waiting(&rx, &mut queue)) {
                                 break;
                             }
-                            let made_now = if pause { model.say(&voice, piece, 1.0).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece) };
+                            let shape = if n == last { contour } else { crate::intonation::Contour::Level };
+                            let made_now = if pause { model.say_with(&voice, piece, 1.0, shape).map(Said::Voice).map_err(|e| format!("{e:#}")) } else { make(&model, &voice, piece, shape) };
                             match made_now {
                                 Ok(Said::Voice(mut s)) => {
                                     // Pieces of one sentence join where the sound does, as the

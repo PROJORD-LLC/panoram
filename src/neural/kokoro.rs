@@ -755,6 +755,10 @@ pub struct Trace {
     /// A fixed seed for the random numbers, so two runs can be compared by ear.
     pub seed: Option<u64>,
     pub keep: bool,
+    /// A change to the predicted pitch before it's spoken (intonation.rs): gets the pitch curve
+    /// (two values a frame, in Hz), the loudness curve beside it, and each id's length in frames,
+    /// ends included. Lengths and sound timing stay as they are; only the pitch moves.
+    pub pitch: Option<Box<dyn Fn(&mut [f32], &[f32], &[usize]) + Send + Sync>>,
 }
 
 impl Trace {
@@ -926,7 +930,10 @@ impl Kokoro {
             }
             self.te_lstm.run(&te, t)
         };
-        let ((f0, nn), te) = rayon::join(|| rayon::join(|| curve(&self.f0, &self.f0_proj), || curve(&self.n, &self.n_proj)), text);
+        let ((mut f0, nn), te) = rayon::join(|| rayon::join(|| curve(&self.f0, &self.f0_proj), || curve(&self.n, &self.n_proj)), text);
+        if let Some(bend) = &trace.pitch {
+            bend(&mut f0, &nn, &durs);
+        }
         clock.lap("pitch, text enc");
         trace.put("f0", &f0);
         trace.put("n", &nn);
