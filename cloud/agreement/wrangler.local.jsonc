@@ -1,0 +1,14 @@
+// Panoram's local test only (scripts/local-test.ps1): `wrangler dev --local -c wrangler.local.jsonc`.
+// Never deploy with this file. The terms versions and notice fingerprints are passed from
+// wrangler.jsonc's vars when the test starts, so they can't drift; secrets come from the test's own
+// keys file (scripts/local-test/make-keys.mjs). Usage reports go nowhere.
+{
+  "name": "panoram-agreement-local",
+  "main": "local.js",
+  "compatibility_date": "2026-12-01",
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-agreements-local" }],
+  "vars": {
+    "SUPABASE_URL": "http://127.0.0.1:9",
+    "SUPABASE_PUBLISHABLE_KEY": "local"
+  }
+}

@@ -54,11 +54,13 @@ const TERMS_VERSION = 4;
 const RECEIPT_KEY = "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=";
 
 /** Whether `r` is the agreement service's receipt for joining under the current terms. */
-async function joiningReceiptOk(r) {
+// RECEIPT_PUBLIC_KEY (a var) is set only by Panoram's local test (scripts/local-test.ps1), whose
+// agreement service signs with a test key; the live service never sets it.
+async function joiningReceiptOk(r, publicKey = RECEIPT_KEY) {
   if (!r || typeof r !== "object" || r.kind !== "training" || r.terms_version !== TERMS_VERSION) return false;
   const text = `panoram-training-v1|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
   try {
-    const raw = Uint8Array.from(atob(RECEIPT_KEY), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(publicKey), (c) => c.charCodeAt(0));
     const sig = Uint8Array.from(atob(String(r.signature || "")), (c) => c.charCodeAt(0));
     const key = await crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, enc.encode(text));
@@ -273,7 +275,7 @@ export default {
       // Joined by voice: the receipt must check out. (Older copies join from the window without
       // one; once they're gone, require it.)
       const agreed = body.agreement != null;
-      if (agreed && !(await joiningReceiptOk(body.agreement)))
+      if (agreed && !(await joiningReceiptOk(body.agreement, env.RECEIPT_PUBLIC_KEY || RECEIPT_KEY)))
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const id = crypto.randomUUID();
       const record = {
@@ -311,7 +313,7 @@ export default {
       }
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
       const agreed = body.agreement != null;
-      if (agreed && !(await joiningReceiptOk(body.agreement)))
+      if (agreed && !(await joiningReceiptOk(body.agreement, env.RECEIPT_PUBLIC_KEY || RECEIPT_KEY)))
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const o = await env.BUCKET.get(`testers/${id}.json`);
       const record = o ? await o.json() : {};

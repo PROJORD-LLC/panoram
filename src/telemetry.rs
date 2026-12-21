@@ -15,9 +15,17 @@ use std::time::Duration;
 /// Panoram's own Supabase project, `panoram` in Projord's paid org (schema: supabase/migrations).
 /// Every table the app sends to is under this one REST address; moving projects means changing it
 /// and PUBLISHABLE_KEY below.
+#[cfg(not(feature = "local-servers"))]
 macro_rules! rest {
     ($path:literal) => {
         concat!("https://asjkxwosqbjttagtycwv.supabase.co/rest/v1/", $path)
+    };
+}
+/// The local test copy (local_servers.rs) sends nothing: a closed port on this computer.
+#[cfg(feature = "local-servers")]
+macro_rules! rest {
+    ($path:literal) => {
+        concat!("http://127.0.0.1:9/rest/v1/", $path)
     };
 }
 
@@ -29,7 +37,10 @@ const PUBLISHABLE_KEY: &str = "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz";
 /// The project Panoram sent to before 2026-12-19 (Projord's free org). Copies older than 0.4.3
 /// still send there, so "Delete my data" deletes there too. Remove once nobody runs those versions
 /// and its Panoram tables have been copied over and dropped.
+#[cfg(not(feature = "local-servers"))]
 const OLD_FORGET: &str = "https://tuyfiqsyndamkxosggzh.supabase.co/rest/v1/rpc/panoram_forget";
+#[cfg(feature = "local-servers")]
+const OLD_FORGET: &str = rest!("rpc/panoram_forget");
 const OLD_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
 const UPDATES: &str = rest!("panoram_updates");
 
