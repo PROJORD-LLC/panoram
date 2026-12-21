@@ -252,11 +252,29 @@ pub fn compat_headers(s: &RunSettings) -> Vec<(String, String)> {
     h
 }
 
-/// POST to a service that speaks the OpenAI format (see [`compat_headers`]).
+/// Where a request in the OpenAI format goes, and its headers: the service's address (see
+/// [`compat_headers`]), or for Projord's own model, Projord's relay with the Projord sign-in.
+pub fn compat_endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>)> {
+    if s.projord {
+        return crate::projord::relay(s.provider, &s.agent_model);
+    }
+    Ok((chat_url(&s.base_url), compat_headers(s)))
+}
+
+/// POST to a service that speaks the OpenAI format (see [`compat_endpoint`]). Through Projord, a
+/// sign-in the relay refuses is refreshed and the request sent once more, as for Gemini.
 pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
-    let h = compat_headers(s);
-    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let v = post_json(&chat_url(&s.base_url), &refs, body);
+    let send = || -> Result<Value> {
+        let (url, h) = compat_endpoint(s)?;
+        post_json(&url, &refs(&h), body)
+    };
+    let v = match send() {
+        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+            crate::account::drop_access_token();
+            send()
+        }
+        r => r,
+    };
     if v.is_ok() && s.provider == Provider::OpenRouter && !s.projord {
         openrouter_credit(&s.api_key);
     }
@@ -295,7 +313,8 @@ fn openrouter_left(v: &Value) -> Option<f32> {
 /// Settings a request to a local server adds: no thinking before answering (local models think
 /// slowly, and the router's answer is short).
 pub fn local_extras(s: &RunSettings, body: &mut Value) {
-    if s.provider == Provider::Local {
+    // Projord's own model is a Qwen model too, served the same way (vLLM takes the same setting).
+    if matches!(s.provider, Provider::Local | Provider::Projord) {
         body["chat_template_kwargs"] = json!({ "enable_thinking": false });
     }
 }
@@ -353,7 +372,7 @@ pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &st
         return Ok((chat_text(&v), v["usage"].clone()));
     }
     match s.provider {
-        Provider::OpenRouter | Provider::Local => unreachable!("handled above"),
+        Provider::OpenRouter | Provider::Local | Provider::Projord => unreachable!("handled above"),
         Provider::Anthropic => {
             let mut body = json!({
                 "model": model,
@@ -519,5 +538,21 @@ mod tests {
         assert!(!is_local("https://openrouter.ai/api/v1"));
         assert!(!is_local("http://localhost.evil.com/v1"));
         assert_eq!(chat_url("http://localhost:11434/v1/"), "http://localhost:11434/v1/chat/completions");
+    }
+
+    #[test]
+    fn projords_own_model_like_a_local_one() {
+        let own = crate::projord::settings_for(crate::projord::Route { provider: Provider::Projord, model: crate::projord::OWN_MODEL });
+        assert!(own.provider.is_compatible() && !own.provider.needs_key() && own.projord);
+        assert!(!Provider::ALL.contains(&Provider::Projord), "never picked in the settings");
+        // Answers without thinking first, as a Qwen model on this computer does.
+        let mut body = json!({ "model": crate::projord::OWN_MODEL });
+        local_extras(&own, &mut body);
+        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        // Its own key or address is never used: it goes through the relay.
+        assert!(own.api_key.is_empty() && own.base_url.is_empty());
+        let mut other = json!({});
+        local_extras(&RunSettings { provider: Provider::OpenRouter, ..own }, &mut other);
+        assert!(other.get("chat_template_kwargs").is_none());
     }
 }

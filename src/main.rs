@@ -218,7 +218,9 @@ fn main() -> eframe::Result {
 
     // Checks that the AI service accepts Panoram's tools: `Panoram --tool-check`.
     if std::env::args().nth(1).as_deref() == Some("--tool-check") {
-        let s = Config::load().run_settings();
+        let cfg = Config::load();
+        projord::set_own_model(cfg.projord_model);
+        let s = cfg.run_settings();
         match agent::tool_check(&s) {
             Ok(r) => println!("{} accepted the tools. {r}", s.provider.label()),
             Err(e) => eprintln!("tool check failed: {e:#}"),
@@ -605,6 +607,7 @@ impl App {
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
+        projord::set_own_model(cfg.projord_model);
         voice::set_enabled(cfg.speak_replies);
         voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
