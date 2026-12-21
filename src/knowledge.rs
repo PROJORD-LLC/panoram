@@ -77,6 +77,31 @@ fn applies(note: &Note, norm: &str, front: &str) -> bool {
     note.triggers.iter().any(|t| matches(norm, t)) || note.apps.iter().any(|a| matches(front, a))
 }
 
+/// The notes as `--dump-request` gives them (training/projord_ai/prompt.py picks them per request
+/// the way [`notes_with`] does), with `checks`: what [`topics_for`] gives for a few requests, so
+/// the trainer can tell its matching is still the same.
+pub(crate) fn dump() -> serde_json::Value {
+    let notes: Vec<serde_json::Value> = FILES
+        .iter()
+        .map(|(n, t)| {
+            let note = parse(n, t);
+            serde_json::json!({ "name": note.name, "triggers": note.triggers, "apps": note.apps, "attach": note.attach, "body": note.body })
+        })
+        .collect();
+    let probes = [
+        ("draw a cat in paint", ""),
+        ("open chrome and go to youtube", ""),
+        ("switch to the other window", ""),
+        ("make it bigger", "Adobe Illustrator"),
+        ("play the next level", ""),
+        ("open notes open notes", "gedit"),
+        ("drawn sketches c++", "Firefox"),
+    ];
+    let checks: Vec<serde_json::Value> =
+        probes.iter().map(|(t, f)| serde_json::json!({ "asked": t, "front": f, "topics": topics_for(t, f) })).collect();
+    serde_json::json!({ "notes": notes, "checks": checks })
+}
+
 /// The names of the notes whose triggers appear in `text`, or whose app (`apps:`) is `front_app`.
 pub fn topics_for(text: &str, front_app: &str) -> Vec<&'static str> {
     let norm = normalize(text);

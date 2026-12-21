@@ -9,7 +9,10 @@ and PROJORD_MODEL_KEY. Nothing else should call it, except eval_served.py while 
     modal deploy serve.py                             put it live (scales to zero when idle)
 
 PROJORD_SETUP picks the model, its quantization and the card (SETUPS below); without it, the
-live setup, int4-l40s (the owner's choice, Dec 21, 2026). COST.md (this
+live setup, int4-l40s (the owner's choice, Dec 21, 2026). Deployed without PROJORD_SETUP or
+PROJORD_WEIGHTS, each card reads live.json in the volume when it starts (live.py): the training
+loop (training/projord_ai/autoloop.py) points it at a fine-tuned version that passed the switching
+rule, on the same card, and back again on a rollback. COST.md (this
 folder) says which to measure, what the measuring costs and the rule for switching. Swapping is a
 redeploy with a new setup; the relay and Panoram don't change, and the name served stays
 "projord-1".
@@ -31,6 +34,8 @@ import urllib.request
 
 import modal
 
+import live
+
 # What can be served. Each is a model (a Hugging Face id, or a folder in the volume for a
 # fine-tuned copy), how vLLM loads it, the card, and how many requests one card answers at once.
 SETUPS = {
@@ -49,6 +54,8 @@ SETUPS = {
     "9b-ft-l40s": {"model": "Qwen/Qwen3.5-9B", "quant": "fp8", "adapter": "projord-1-ft1", "gpu": "L40S", "max_seqs": 24},
 }
 SETUP = os.environ.get("PROJORD_SETUP", "int4-l40s")
+# The card follows live.json only when deployed as the live app, not for a measuring copy.
+FOLLOW_LIVE = os.environ.get("PROJORD_FOLLOW_LIVE", "0" if os.environ.get("PROJORD_SETUP") or os.environ.get("PROJORD_WEIGHTS") else "1")
 CHOSEN = dict(SETUPS[SETUP])
 # A fine-tuned folder in the volume instead of the setup's model (merged weights).
 if os.environ.get("PROJORD_WEIGHTS"):
@@ -84,6 +91,7 @@ image = (
         # FlashInfer's kernels, built once, kept the same way.
         "FLASHINFER_WORKSPACE_BASE": "/weights/flashinfer",
     })
+    .add_local_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.py"), "/root/live.py")
 )
 weights = modal.Volume.from_name("projord-model-weights", create_if_missing=True)
 # PROJORD_SECRET: another secret with the same PROJORD_MODEL_KEY, for a measuring copy whose key
@@ -100,13 +108,16 @@ def download(model: str = ""):
     weights.commit()
 
 
-def _args() -> list:
-    m = CHOSEN["model"]
+def _args(chosen: dict | None = None, key: str | None = None) -> list:
+    """vLLM's command line for a setup (the deployed one by default). The training loop's
+    measuring copies use it too, with their own setup and key."""
+    chosen = chosen or CHOSEN
+    m = chosen["model"]
     path = m if "/" in m else f"/weights/{m}"
     args = [
         "vllm", "serve", path,
         "--host", "0.0.0.0", "--port", "8000",
-        "--api-key", os.environ["PROJORD_MODEL_KEY"],
+        "--api-key", key or os.environ["PROJORD_MODEL_KEY"],
         "--max-model-len", str(MAX_LEN),
         # The instructions and tools are the same for every task, and each step resends the task
         # so far: both are read once and reused while they stay in the cache.
@@ -116,7 +127,7 @@ def _args() -> list:
         "--enable-prefix-caching",
         "--enable-prompt-tokens-details",
         # Requests answered together on one card, so it stays busy while any are waiting.
-        "--max-num-seqs", str(CHOSEN["max_seqs"]),
+        "--max-num-seqs", str(chosen["max_seqs"]),
         "--limit-mm-per-prompt", json.dumps({"image": 10}),
         "--gpu-memory-utilization", "0.92",
         # Panoram's tools (the computer, waiting, drawing) as Qwen calls them.
@@ -125,12 +136,12 @@ def _args() -> list:
         # Answers without thinking first unless a request asks (Panoram's steps don't).
         "--default-chat-template-kwargs", '{"enable_thinking": false}',
     ]
-    if CHOSEN.get("quant"):
-        args += ["--quantization", CHOSEN["quant"]]
-    if CHOSEN.get("adapter"):
+    if chosen.get("quant"):
+        args += ["--quantization", chosen["quant"]]
+    if chosen.get("adapter"):
         # The base model answers under another name; the adapter is "projord-1".
         args += ["--served-model-name", "base", "--enable-lora", "--max-lora-rank", "64",
-                 "--lora-modules", f"{SERVED}=/weights/{CHOSEN['adapter']}"]
+                 "--lora-modules", f"{SERVED}=/weights/{chosen['adapter']}"]
     else:
         args += ["--served-model-name", SERVED]
     return args
@@ -162,9 +173,16 @@ def _warm_up():
     timeout=24 * 3600,
     # The bill's ceiling: at most two cards at once, whatever the traffic.
     max_containers=2,
+    # What was chosen when deploying, so the card serves it: a container doesn't see the
+    # environment `modal deploy` or `modal serve` ran in.
+    env={"PROJORD_SETUP": SETUP, "PROJORD_WEIGHTS": os.environ.get("PROJORD_WEIGHTS", ""), "PROJORD_FOLLOW_LIVE": FOLLOW_LIVE},
 )
 @modal.concurrent(max_inputs=CHOSEN["max_seqs"])
 @modal.web_server(port=8000, startup_timeout=900)
 def serve():
-    subprocess.Popen(_args())
+    chosen = CHOSEN
+    if FOLLOW_LIVE == "1":
+        chosen, why = live.choose(SETUPS, SETUP, live.read("/weights"))
+        print(f"serving {why}", flush=True)
+    subprocess.Popen(_args(chosen))
     threading.Thread(target=_warm_up, daemon=True).start()

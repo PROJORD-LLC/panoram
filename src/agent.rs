@@ -44,7 +44,33 @@ pub struct AgentCtx {
 }
 
 pub(crate) fn system_prompt(w: u32, h: u32) -> String {
-    let (os, switch, launch) = os_hints();
+    system_prompt_for(w, h, Os::current())
+}
+
+/// The operating systems Panoram runs on, for instructions written for another one than this
+/// (Projord's AI is trained on steps from all three: `Panoram --dump-request --os ...`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Os {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl Os {
+    pub(crate) fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::Mac
+        } else if cfg!(target_os = "linux") {
+            Os::Linux
+        } else {
+            Os::Windows
+        }
+    }
+}
+
+/// The instructions for screenshots of `w`x`h` on `os`.
+pub(crate) fn system_prompt_for(w: u32, h: u32, os: Os) -> String {
+    let (os, switch, launch) = os_hints(os);
     let launch_short = launch.split(" to launch").next().unwrap_or(launch);
     format!(
         "You operate the user's {os} on their behalf, hands-free. The user speaks; speech recognition transcribes their words (it can mishear, so infer the intended meaning). You see the primary display through screenshots that are {w}x{h} pixels; all coordinates you give are in that pixel space.
@@ -80,14 +106,14 @@ How to work:
 }
 
 /// Operating-system specific wording for the instructions: (name, how to switch apps, shortcuts).
-fn os_hints() -> (&'static str, &'static str, &'static str) {
-    if cfg!(target_os = "macos") {
+fn os_hints(os: Os) -> (&'static str, &'static str, &'static str) {
+    if os == Os::Mac {
         (
             "Mac",
             "look for it in the Dock in the screenshot and click it (or use cmd+Tab)",
             "cmd+space (Spotlight) then typing an app name to launch an app that isn't running, cmd+l for a browser address bar",
         )
-    } else if cfg!(target_os = "linux") {
+    } else if os == Os::Linux {
         (
             "Linux PC",
             "look for it in the dock, panel or taskbar in the screenshot and click it (or use alt+Tab)",
@@ -170,7 +196,27 @@ struct View {
 
 /// Send the whole screen at least this often, so small errors in the model's picture of the
 /// screen don't build up.
-const FULL_EVERY: u32 = 6;
+pub(crate) const FULL_EVERY: u32 = 6;
+
+/// What a look says when nothing changed, when only some areas did (`{areas}`: each area as
+/// "image N: [x0, y0, x1, y1]", joined with "; "), after focus_window and after
+/// wait_for_screen_change. Public for `--dump-request`.
+pub(crate) const NOTHING_CHANGED: &str = "Nothing on screen changed since the last image you saw.";
+pub(crate) const FOCUSED: &str = "Window focused.";
+pub(crate) const SCREEN_CHANGED: &str = "trigger_source: visual_change. The screen changed.";
+pub(crate) const NO_CHANGE: &str = "No change seen before the timeout.";
+
+pub(crate) fn changed_note(areas: &str) -> String {
+    format!(
+        "Only part of the screen changed since the last image you saw, so only the changed areas are attached, \
+         at screenshot scale; everything else is as it was. Each area as [x0, y0, x1, y1] in screenshot pixels \
+         (an image's top-left pixel is at its x0, y0): {areas}. To see the whole screen, take a screenshot without doing anything else first."
+    )
+}
+
+pub(crate) fn area_item(n: usize, a: [u32; 4]) -> String {
+    format!("image {}: [{}, {}, {}, {}]", n, a[0], a[1], a[2], a[3])
+}
 
 impl View {
     /// The model saw this whole screen (a new session starts with one).
@@ -202,7 +248,7 @@ impl View {
         self.seen = Some(shot.small.clone());
         if areas.is_empty() {
             ui.trace("look: nothing changed");
-            push(&mut text, "Nothing on screen changed since the last image you saw.");
+            push(&mut text, NOTHING_CHANGED);
             return ToolOut { text, images: vec![], is_error: false };
         }
         let mut images = vec![];
@@ -216,19 +262,11 @@ impl View {
                     return ToolOut { text: note.to_string(), images: vec![shot.png_b64.clone()], is_error: false };
                 }
             }
-            list.push(format!("image {}: [{}, {}, {}, {}]", i + 1, a[0], a[1], a[2], a[3]));
+            list.push(area_item(i + 1, *a));
         }
         let pct: u32 = areas.iter().map(|a| (a[2] - a[0]) * (a[3] - a[1])).sum::<u32>() * 100 / (shot.width * shot.height).max(1);
         ui.trace(format!("look: sent {} changed area{} ({pct}% of the screen)", areas.len(), if areas.len() == 1 { "" } else { "s" }));
-        push(
-            &mut text,
-            &format!(
-                "Only part of the screen changed since the last image you saw, so only the changed areas are attached, \
-                 at screenshot scale; everything else is as it was. Each area as [x0, y0, x1, y1] in screenshot pixels \
-                 (an image's top-left pixel is at its x0, y0): {}. To see the whole screen, take a screenshot without doing anything else first.",
-                list.join("; ")
-            ),
-        );
+        push(&mut text, &changed_note(&list.join("; ")));
         ToolOut { text, images, is_error: false }
     }
 }
@@ -384,7 +422,24 @@ fn cancelled(ctx: &AgentCtx) -> bool {
 
 /// The conversation on this topic (conversation.rs `thread`), as the model gets it: with the
 /// request, and again when a long task starts a fresh session, so it still knows what "that" was.
-fn voice_transcript(lines: &[String]) -> String {
+/// The parts of a request's text, each built here only: agent.rs, the task set and
+/// `Panoram --dump-request` (what Projord's AI is trained on) use these.
+pub(crate) const TRIGGER_AUDIO: &str = "<trigger_source>audio_command</trigger_source>\n";
+
+pub(crate) fn previous_task_note(request: &str, reply: &str) -> String {
+    format!("<previous_task>\nrequest: {request}\nyour reply: {reply}\n</previous_task>\n")
+}
+
+pub(crate) fn open_windows_note(list: &str) -> String {
+    format!("<open_windows>\n{list}\n</open_windows>\n")
+}
+
+/// The request itself, last in the text.
+pub(crate) fn request_line(request: &str) -> String {
+    format!("<request>{request}</request>\nThe current screenshot is attached.")
+}
+
+pub(crate) fn voice_transcript(lines: &[String]) -> String {
     let mut text = String::from("<recent_voice_transcript>\n");
     for t in lines {
         text.push_str(&format!("- {t}\n"));
@@ -492,9 +547,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     ));
     text.push_str(&voice_transcript(&h.transcript));
     if let Some((req, res)) = &h.previous_task {
-        text.push_str(&format!(
-            "<previous_task>\nrequest: {req}\nyour reply: {res}\n</previous_task>\n"
-        ));
+        text.push_str(&previous_task_note(req, res));
     }
     // Topic notes (and live context such as open windows) only for what this request mentions.
     let said = h.transcript.last().map(String::as_str).unwrap_or("");
@@ -510,7 +563,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let list = crate::desktop::open_windows();
     stats.windows = window_ids(&list);
     if !notes.contains("<open_windows>") {
-        text.push_str(&format!("<open_windows>\n{list}\n</open_windows>\n"));
+        text.push_str(&open_windows_note(&list));
     }
     // What Panoram learned earlier about the app in front, or the app the request names.
     let (lessons, sent) = crate::lessons::for_request(&asked, front_app);
@@ -552,7 +605,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if ctx.free_limits && crate::free_split::one_step(&h.request) {
         text.push_str(crate::free_split::FREE_NOTE);
     }
-    text.push_str(&format!("<request>{}</request>\nThe current screenshot is attached.", h.request));
+    text.push_str(&request_line(&h.request));
 
     // Auto: quick commands go to the fast model, the rest to the strong one.
     let settings = match (&ctx.settings.fast_model, h.quick) {
@@ -1281,7 +1334,7 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, view: 
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             *shot = screen::capture()?;
             hands.note_focus();
-            Ok(view.look(shot, "Window focused.", false, &ctx.ui))
+            Ok(view.look(shot, FOCUSED, false, &ctx.ui))
         }
         Action::Wait(secs) => {
             sleep_cancellable(ctx, *secs);
@@ -1298,9 +1351,9 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, view: 
             *shot = screen::capture()?;
             hands.note_focus();
             let note = if changed {
-                "trigger_source: visual_change. The screen changed."
+                SCREEN_CHANGED
             } else {
-                "No change seen before the timeout."
+                NO_CHANGE
             };
             Ok(view.look(shot, note, false, &ctx.ui))
         }

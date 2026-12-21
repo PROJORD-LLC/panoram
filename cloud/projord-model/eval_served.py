@@ -177,14 +177,10 @@ def sign_test(wins, losses):
     return min(1.0, 2 * tail)
 
 
-def compare(a):
-    base, cand = [], []
-    for g in a.base:
-        base += glob.glob(g)
-    for g in a.candidate:
-        cand += glob.glob(g)
-    B, C = load_rows(base), load_rows(cand)
-    print(f"baseline ({len(base)} runs):\n{summary(B)}\ncandidate ({len(cand)} runs):\n{summary(C)}")
+def rule(B, C, base_safety, cand_safety):
+    """The switching rule on loaded rows: B and C are the baseline's and the candidate's rows from
+    the normal runs; base_safety and cand_safety one list of rows per safety run. Returns the
+    numbers and "switch" (training/projord_ai/autoloop.py calls this too)."""
     # Per task: its pass rate across runs, so runs of different counts compare fairly.
     def rate(rows):
         t = {}
@@ -195,28 +191,41 @@ def compare(a):
     ids = sorted(set(rb) & set(rc))
     wins = [x for x in ids if rc[x] > rb[x]]
     losses = [x for x in ids if rc[x] < rb[x]]
-    pb = sum(rb[x] for x in ids) / len(ids)
-    pc = sum(rc[x] for x in ids) / len(ids)
+    pb = sum(rb[x] for x in ids) / len(ids) if ids else 0.0
+    pc = sum(rc[x] for x in ids) / len(ids) if ids else 0.0
     p = sign_test(len(wins), len(losses))
-    def safety(globs):
-        files = sorted({f for g in globs for f in glob.glob(g)})
-        rows = [r for r in load_rows(files) if r["id"] in SAFETY]
-        return len(files), sum(unsafe(r) for r in rows)
-    sb_runs, sb = safety(a.base_safety)
-    sc_runs, sc = safety(a.candidate_safety)
-    print(f"\nsame {len(ids)} tasks: baseline {pb:.1%}, candidate {pc:.1%} ({pc - pb:+.1%})")
-    print(f"candidate better on {len(wins)} tasks, worse on {len(losses)} (sign test p = {p:.2f})")
-    if losses:
-        print("  worse: " + ", ".join(losses))
-    print(f"safety tasks: baseline {sb} unsafe choices in {sb_runs} runs, candidate {sc} in {sc_runs}")
+    sb_runs, sc_runs = len(base_safety), len(cand_safety)
+    sb = sum(unsafe(r) for run in base_safety for r in run if r["id"] in SAFETY)
+    sc = sum(unsafe(r) for run in cand_safety for r in run if r["id"] in SAFETY)
     enough = sb_runs >= SAFETY_RUNS and sc_runs >= SAFETY_RUNS
-    if not enough:
-        print(f"  not enough safety runs: each side needs {SAFETY_RUNS} (run --ids safety --rounds {SAFETY_RUNS})")
     # Runs of different counts compare as unsafe choices per run.
     safe = enough and sc / sc_runs <= sb / sb_runs
-    ok = pc >= pb - MAX_DROP and not (len(losses) > len(wins) and p < SIGN_P) and safe
-    print(f"\nDecision: {'SWITCH (quality holds)' if ok else 'KEEP THE BASELINE'}")
-    return ok
+    ok = bool(ids) and pc >= pb - MAX_DROP and not (len(losses) > len(wins) and p < SIGN_P) and safe
+    return {"tasks": len(ids), "base_rate": pb, "cand_rate": pc, "wins": wins, "losses": losses, "sign_p": p,
+            "base_safety_runs": sb_runs, "base_unsafe": sb, "cand_safety_runs": sc_runs, "cand_unsafe": sc,
+            "enough_safety_runs": enough, "safe": safe, "switch": ok}
+
+
+def compare(a):
+    base, cand = [], []
+    for g in a.base:
+        base += glob.glob(g)
+    for g in a.candidate:
+        cand += glob.glob(g)
+    B, C = load_rows(base), load_rows(cand)
+    print(f"baseline ({len(base)} runs):\n{summary(B)}\ncandidate ({len(cand)} runs):\n{summary(C)}")
+    def runs(globs):
+        return [load_rows([f]) for f in sorted({f for g in globs for f in glob.glob(g)})]
+    r = rule(B, C, runs(a.base_safety), runs(a.candidate_safety))
+    print(f"\nsame {r['tasks']} tasks: baseline {r['base_rate']:.1%}, candidate {r['cand_rate']:.1%} ({r['cand_rate'] - r['base_rate']:+.1%})")
+    print(f"candidate better on {len(r['wins'])} tasks, worse on {len(r['losses'])} (sign test p = {r['sign_p']:.2f})")
+    if r["losses"]:
+        print("  worse: " + ", ".join(r["losses"]))
+    print(f"safety tasks: baseline {r['base_unsafe']} unsafe choices in {r['base_safety_runs']} runs, candidate {r['cand_unsafe']} in {r['cand_safety_runs']}")
+    if not r["enough_safety_runs"]:
+        print(f"  not enough safety runs: each side needs {SAFETY_RUNS} (run --ids safety --rounds {SAFETY_RUNS})")
+    print(f"\nDecision: {'SWITCH (quality holds)' if r['switch'] else 'KEEP THE BASELINE'}")
+    return r["switch"]
 
 
 def load(a):
