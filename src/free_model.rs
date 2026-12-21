@@ -388,6 +388,10 @@ pub fn start_weights(w: &Weights) -> Result<String> {
         bail!("the model file {} isn't there any more", w.model.display());
     }
     let server = server_path().ok_or_else(|| anyhow!("llama.cpp isn't installed"))?;
+    // Only one Panoram runs (link.rs), and it has no server of its own yet, so any server still
+    // running from Panoram's folder was left by a copy that ended: it would hold the graphics
+    // card's memory and make this one slow.
+    stop_leftovers();
     let port = if port_free(PORT) {
         PORT
     } else {
@@ -409,8 +413,10 @@ pub fn start_weights(w: &Weights) -> Result<String> {
         .stdout(log.try_clone()?)
         .stderr(log);
     no_window(&mut cmd);
+    dies_with_parent(&mut cmd);
     let child = cmd.spawn().with_context(|| format!("starting {}", server.display()))?;
     let pid = child.id();
+    ends_with_panoram(&child);
     crate::local_trust::add_own(&url, &key, pid);
     crate::logs::append("free model", &format!("started llama-server (pid {pid}) on port {port} with {}", w.alias));
     if let Ok(mut s) = SERVER.lock() {
@@ -468,7 +474,10 @@ pub fn start_for_pano(failed: impl FnOnce(String) + Send + 'static) {
         });
         STARTING_FOR_PANO.store(false, Ordering::SeqCst);
         match result {
-            Ok(_) => READY_FOR_PANO.store(true, Ordering::SeqCst),
+            Ok(_) => {
+                READY_FOR_PANO.store(true, Ordering::SeqCst);
+                crate::link::wake();
+            }
             Err(e) => {
                 crate::logs::append("free model", &format!("couldn't start for Pano: {e:#}"));
                 failed(format!("{e:#}"));
@@ -488,6 +497,168 @@ pub fn take_ready_for_pano() -> bool {
 pub fn stop() {
     stop_engine();
     crate::local::stop_started();
+}
+
+/// Ties the server to Panoram: on Windows it joins a job that closes it when Panoram ends, even
+/// if Panoram crashes or is ended from Task Manager, so no copy is left holding the graphics
+/// card's memory. Elsewhere [`stop`] on quitting does it.
+#[cfg(windows)]
+fn ends_with_panoram(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // One job for Panoram's life. Its handle is never closed, so Windows closes it, and the
+    // servers in it, when Panoram's process ends.
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if ok == 0 {
+            return 0;
+        }
+        job as usize
+    });
+    if job == 0 || unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) } == 0 {
+        crate::logs::append("free model", "couldn't tie llama-server to Panoram: it stops on quitting only");
+    }
+}
+
+#[cfg(not(windows))]
+fn ends_with_panoram(_child: &std::process::Child) {}
+
+/// On Linux the server is told to end when Panoram does (PR_SET_PDEATHSIG). macOS has no such
+/// signal: [`stop_leftovers`] catches what a crash leaves there.
+#[cfg(target_os = "linux")]
+fn dies_with_parent(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dies_with_parent(_cmd: &mut Command) {}
+
+/// Whether `exe` is a llama-server inside Panoram's own models folder (never anyone else's).
+fn is_panorams_server(exe: &Path) -> bool {
+    let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !name.eq_ignore_ascii_case(server_name()) {
+        return false;
+    }
+    let ours = crate::config::models_dir().join("llama.cpp");
+    let (a, b) = (exe.to_string_lossy().to_lowercase(), ours.to_string_lossy().to_lowercase());
+    #[cfg(windows)]
+    let (a, b) = (a.replace('/', "\\"), b.replace('/', "\\"));
+    a.starts_with(&b)
+}
+
+/// Ends llama-servers from Panoram's folder that aren't this copy's own: left by a copy that
+/// crashed or was ended before it could stop them. Logs how many.
+fn stop_leftovers() {
+    let mine = SERVER.lock().ok().and_then(|s| s.as_ref().map(|(c, _, _)| c.id()));
+    let mut stopped = 0;
+    for (pid, exe) in processes() {
+        if Some(pid) == mine || pid == std::process::id() || !is_panorams_server(&exe) {
+            continue;
+        }
+        if kill(pid) {
+            stopped += 1;
+        }
+    }
+    if stopped > 0 {
+        crate::logs::append("free model", &format!("stopped {stopped} llama-server left running by an earlier Panoram"));
+    }
+}
+
+#[cfg(windows)]
+fn processes() -> Vec<(u32, PathBuf)> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut out = vec![];
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap as isize == -1 {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+            if name.eq_ignore_ascii_case(server_name()) {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, e.th32ProcessID);
+                if !h.is_null() {
+                    let mut buf = [0u16; 1024];
+                    let mut n = buf.len() as u32;
+                    if QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n) != 0 {
+                        out.push((e.th32ProcessID, PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]))));
+                    }
+                    CloseHandle(h);
+                }
+            }
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn processes() -> Vec<(u32, PathBuf)> {
+    // `comm` is the full path on macOS; on Linux /proc/<pid>/exe gives it.
+    let Ok(out) = Command::new("ps").args(["-axo", "pid=,comm="]).output() else {
+        return vec![];
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, comm) = l.split_once(char::is_whitespace)?;
+            let pid: u32 = pid.parse().ok()?;
+            let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_else(|_| PathBuf::from(comm.trim()));
+            Some((pid, exe))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn kill(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(h, 1) != 0;
+        CloseHandle(h);
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+fn kill(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) == 0 }
 }
 
 /// Stops Panoram's own llama-server, if it's running.
@@ -649,5 +820,14 @@ mod tests {
     fn this_platform_has_an_engine() {
         let intel_mac = cfg!(all(target_os = "macos", target_arch = "x86_64"));
         assert_eq!(engine_archive(true).is_some(), !intel_mac);
+    }
+
+    #[test]
+    fn leftovers_are_only_panorams_own_servers() {
+        let ours = crate::config::models_dir().join("llama.cpp").join("b1").join("bin").join(server_name());
+        assert!(is_panorams_server(&ours));
+        // Someone else's llama-server, or another program in Panoram's folder, is never stopped.
+        assert!(!is_panorams_server(&std::env::temp_dir().join("llama.cpp").join(server_name())));
+        assert!(!is_panorams_server(&crate::config::models_dir().join("llama.cpp").join("llama-cli.exe")));
     }
 }
