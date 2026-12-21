@@ -106,6 +106,22 @@ fn mm(out: &mut [f32], (ds, dc): (usize, usize), m: usize, n: usize, k: usize, l
     }
 }
 
+/// out (m×n) = lhs (m×k, rows contiguous) · rhs (k×n, rows contiguous), on this thread.
+fn mm_serial(out: &mut [f32], n_stride: usize, m: usize, n: usize, k: usize, lhs: &[f32], rhs: &[f32]) {
+    assert!(out.len() >= (m - 1) * n_stride + n && lhs.len() >= m * k && rhs.len() >= k * n);
+    // Safety: the assert keeps every index gemm reads or writes inside the slices.
+    unsafe {
+        gemm::gemm(
+            m, n, k,
+            out.as_mut_ptr(), 1, n_stride as isize, false,
+            lhs.as_ptr(), 1, k as isize,
+            rhs.as_ptr(), 1, n as isize,
+            0.0, 1.0, false, false, false,
+            gemm::Parallelism::None,
+        );
+    }
+}
+
 /// sin, to within about 1e-6 for |x| up to 2·10⁴, written so the compiler can run it over many
 /// values at once (the standard one can't be).
 #[inline(always)]
@@ -155,6 +171,23 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
         t += x * y;
     }
     t
+}
+
+/// Times each part when PANORAM_KOKORO_PROFILE is set.
+struct Clock(Option<std::time::Instant>);
+
+impl Clock {
+    fn new() -> Clock {
+        let on = std::env::var_os("PANORAM_KOKORO_PROFILE").is_some();
+        Clock(on.then(std::time::Instant::now))
+    }
+
+    fn lap(&mut self, what: &str) {
+        if let Some(t) = &mut self.0 {
+            eprintln!("  {what:16} {:7.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+            *t = std::time::Instant::now();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -224,14 +257,51 @@ impl Conv {
         if self.k == 1 && self.pad == 0 && self.stride == 1 {
             mm(&mut out, (to, 1), self.cout, to, self.cin, &self.w, (ck, 1), x, (t, 1), false);
         } else {
-            // Zero-padded copy, then one product per tap, added up.
-            let tp = t + 2 * self.pad;
-            let mut xp = vec![0f32; self.cin * tp];
-            for c in 0..self.cin {
-                xp[c * tp + self.pad..c * tp + self.pad + t].copy_from_slice(&x[c * t..(c + 1) * t]);
-            }
-            for j in 0..self.k {
-                mm(&mut out, (to, 1), self.cout, to, self.cin, &self.w[j..], (ck, self.k), &xp[j * self.dil..], (tp, self.stride), j > 0);
+            // In blocks of output steps, each a single product over every input channel and tap
+            // (its columns gathered first): the block stays in the processor's cache, and blocks
+            // run in parallel.
+            let block = (CONV_BLOCK.with(|b| *b) / ck).clamp(32, 4096).min(to);
+            let blocks: Vec<(usize, Vec<f32>)> = {
+                use rayon::prelude::*;
+                (0..to.div_ceil(block))
+                    .into_par_iter()
+                    .map(|bi| {
+                        let (b0, b1) = (bi * block, ((bi + 1) * block).min(to));
+                        let nb = b1 - b0;
+                        let mut cols = vec![0f32; ck * nb];
+                        for c in 0..self.cin {
+                            let xr = &x[c * t..(c + 1) * t];
+                            for j in 0..self.k {
+                                let row = &mut cols[(c * self.k + j) * nb..(c * self.k + j + 1) * nb];
+                                // Output o reads input o·stride + j·dil − pad; outside is zero.
+                                let off = (j * self.dil) as isize - self.pad as isize;
+                                let at = |o: usize| (b0 + o) as isize * self.stride as isize + off;
+                                let first = (0..nb).find(|&o| at(o) >= 0).unwrap_or(nb);
+                                let last = (first..nb).rev().find(|&o| (at(o) as usize) < t).map_or(first, |o| o + 1);
+                                if last <= first {
+                                    continue;
+                                }
+                                if self.stride == 1 {
+                                    let a = at(first) as usize;
+                                    row[first..last].copy_from_slice(&xr[a..a + last - first]);
+                                } else {
+                                    for o in first..last {
+                                        row[o] = xr[at(o) as usize];
+                                    }
+                                }
+                            }
+                        }
+                        let mut y = vec![0f32; self.cout * nb];
+                        mm_serial(&mut y, nb, self.cout, nb, ck, &self.w, &cols);
+                        (b0, y)
+                    })
+                    .collect()
+            };
+            for (b0, y) in blocks {
+                let nb = y.len() / self.cout;
+                for co in 0..self.cout {
+                    out[co * to + b0..co * to + b0 + nb].copy_from_slice(&y[co * nb..(co + 1) * nb]);
+                }
             }
         }
         if let Some(b) = &self.b {
@@ -241,6 +311,11 @@ impl Conv {
         }
         out
     }
+}
+
+thread_local! {
+    /// Floats in each block's gathered columns.
+    static CONV_BLOCK: usize = std::env::var("PANORAM_KOKORO_BLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(131_072);
 }
 
 /// A transposed 1-D convolution: weights [in][out][k].
@@ -677,6 +752,8 @@ pub struct Trace {
     /// Random numbers to use instead of drawing them: the phase offsets (9) and the noise
     /// (samples × 9).
     pub random: Option<(Vec<f32>, Vec<f32>)>,
+    /// A fixed seed for the random numbers, so two runs can be compared by ear.
+    pub seed: Option<u64>,
     pub keep: bool,
 }
 
@@ -772,8 +849,10 @@ impl Kokoro {
         let t = ids.len();
         let (s_dec, s_pro) = (&style[..128], &style[128..256]);
 
+        let mut clock = Clock::new();
         // Phonemes → ALBERT → 512 wide, channels first.
         let bert = self.bert.run(&ids);
+        clock.lap("albert");
         trace.put("bert", &bert);
         let mut d_en = vec![0f32; 512 * t];
         mm(&mut d_en, (t, 1), 512, t, 768, &self.bert_enc.w, (768, 1), &bert, (1, 768), false);
@@ -815,6 +894,7 @@ impl Kokoro {
         if let Some(force) = &trace.durations {
             durs = force.clone();
         }
+        clock.lap("durations");
         let pick: Vec<usize> = durs.iter().enumerate().flat_map(|(i, &n)| std::iter::repeat_n(i, n)).collect();
         let frames = pick.len();
 
@@ -847,6 +927,7 @@ impl Kokoro {
             self.te_lstm.run(&te, t)
         };
         let ((f0, nn), te) = rayon::join(|| rayon::join(|| curve(&self.f0, &self.f0_proj), || curve(&self.n, &self.n_proj)), text);
+        clock.lap("pitch, text enc");
         trace.put("f0", &f0);
         trace.put("n", &nn);
         trace.put("text_enc", &te);
@@ -866,16 +947,19 @@ impl Kokoro {
             trace.put(&format!("dec_decode{i}"), &x);
         }
 
-        let audio = self.generate(&x, len, &f0, s_dec, trace);
+        clock.lap("decoder");
+        let audio = self.generate(&x, len, &f0, s_dec, trace, &mut clock);
         trace.put("audio", &audio);
         Ok((audio, durs))
     }
 
-    fn generate(&self, x: &[f32], len: usize, f0: &[f32], s: &[f32], trace: &mut Trace) -> Vec<f32> {
+    fn generate(&self, x: &[f32], len: usize, f0: &[f32], s: &[f32], trace: &mut Trace, clock: &mut Clock) -> Vec<f32> {
         let har_src = self.source(f0, trace);
+        clock.lap("source");
         trace.put("har_source", &har_src);
         let har = stft(&har_src);
         let hl = har_src.len() / HOP + 1;
+        clock.lap("stft");
         let (mut x, mut len) = (x.to_vec(), len);
         for i in 0..2 {
             leaky(&mut x, 0.1);
@@ -911,11 +995,14 @@ impl Kokoro {
             }
             x = a.iter().zip(&b).zip(&c).map(|((a, b), c)| (a + b + c) / 3.0).collect();
             len = ul;
+            clock.lap(if i == 0 { "generator 1" } else { "generator 2" });
         }
         leaky(&mut x, 0.01);
         let post = self.conv_post.run(&x, len);
         trace.put("conv_post", &post);
-        istft(&post, len)
+        let out = istft(&post, len);
+        clock.lap("post, istft");
+        out
     }
 
     /// The harmonic source: a sine at the pitch and 8 overtones, voiced where the pitch is over
@@ -928,7 +1015,7 @@ impl Kokoro {
         let (ini, noise) = match &trace.random {
             Some((a, b)) => (a.clone(), b.clone()),
             None => {
-                let mut rng = Rng::new();
+                let mut rng = trace.seed.map(|s| Rng(s | 1)).unwrap_or_else(Rng::new);
                 let mut ini: Vec<f32> = (0..H).map(|_| rng.uniform()).collect();
                 ini[0] = 0.0;
                 (ini, (0..n * H).map(|_| rng.normal()).collect())
@@ -1121,6 +1208,77 @@ mod tests {
         (md, mx)
     }
 
+    /// Listening test for smaller weights: each sentence with each weights file in the folder
+    /// (kokoro.safetensors, kokoro-f16.safetensors, kokoro-int8-test.safetensors), the same
+    /// random numbers, written as WAVs to PANORAM_KOKORO_AB.
+    #[test]
+    #[ignore]
+    fn kokoro_ab() {
+        let (Ok(dir), Ok(out)) = (std::env::var("PANORAM_KOKORO_REF"), std::env::var("PANORAM_KOKORO_AB")) else { return };
+        let (dir, out) = (std::path::PathBuf::from(dir), std::path::PathBuf::from(out));
+        std::fs::create_dir_all(&out).unwrap();
+        let mut cases = vec![];
+        let mut i = 0;
+        while let Ok(r) = Weights::read(&dir.join(format!("stage{i}.safetensors"))) {
+            let ids: Vec<usize> = r.get("ids").unwrap().1.iter().map(|&v| v as usize).collect();
+            cases.push((ids[1..ids.len() - 1].to_vec(), r.get("style").unwrap().1.clone()));
+            i += 1;
+        }
+        let mut base: Vec<(Vec<f32>, Vec<usize>)> = vec![];
+        for (file, tag) in [("kokoro.safetensors", "32bit"), ("kokoro-f16.safetensors", "16bit"), ("kokoro-int8-test.safetensors", "8bit")] {
+            let Ok(w) = Weights::read(&dir.join(file)) else { continue };
+            let k = Kokoro::load(w).unwrap();
+            for (i, (ids, style)) in cases.iter().enumerate() {
+                let (a, d) = k.speak(ids, style, 1.0, &mut Trace { seed: Some(77 + i as u64), ..Default::default() }).unwrap();
+                write_wav(&out.join(format!("sentence{}-{tag}.wav", i + 1)), &a).unwrap();
+                if tag == "32bit" {
+                    base.push((a, d));
+                } else {
+                    let (ba, bd) = &base[i];
+                    let same = d.iter().zip(bd).filter(|(x, y)| x == y).count();
+                    let line = if a.len() == ba.len() { format!("{:.1} dB from 32-bit", snr(ba, &a)) } else { "length differs".into() };
+                    println!("{tag} sentence {}: durations {same}/{} as 32-bit; {line}", i + 1, d.len());
+                }
+            }
+        }
+    }
+
+    /// Speed on this computer, on every thread and on one (standing in for a slow computer):
+    /// PANORAM_KOKORO_REF=<folder> cargo test --profile quick kokoro_speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn kokoro_speed() {
+        let Ok(dir) = std::env::var("PANORAM_KOKORO_REF") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let name = std::env::var("PANORAM_KOKORO_WEIGHTS").unwrap_or("kokoro.safetensors".into());
+        let t0 = std::time::Instant::now();
+        let k = Kokoro::load(Weights::read(&dir.join(name)).unwrap()).unwrap();
+        println!("load {:?}", t0.elapsed());
+        let mut cases = vec![];
+        let mut i = 0;
+        while let Ok(r) = Weights::read(&dir.join(format!("stage{i}.safetensors"))) {
+            let ids: Vec<usize> = r.get("ids").unwrap().1.iter().map(|&v| v as usize).collect();
+            cases.push((ids[1..ids.len() - 1].to_vec(), r.get("style").unwrap().1.clone()));
+            i += 1;
+        }
+        for threads in [0usize, 1] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| {
+                for (ids, style) in &cases {
+                    let mut best = f32::MAX;
+                    let mut secs = 0.0;
+                    for _ in 0..3 {
+                        let t = std::time::Instant::now();
+                        let (a, _) = k.speak(ids, style, 1.0, &mut Trace::default()).unwrap();
+                        best = best.min(t.elapsed().as_secs_f32());
+                        secs = a.len() as f32 / RATE as f32;
+                    }
+                    println!("{} threads: {} ids, {secs:.2} s of speech in {best:.3} s ({:.1}x real time)", rayon::current_num_threads(), ids.len(), secs / best);
+                }
+            });
+        }
+    }
+
     /// Stage by stage against PyTorch: PANORAM_KOKORO_REF=<folder with kokoro.safetensors and
     /// stage*.safetensors from the reference script> cargo test --profile quick kokoro_matches
     /// -- --ignored --nocapture
@@ -1183,7 +1341,8 @@ mod tests {
     }
 }
 
-/// 16-bit mono WAV at 24 kHz.
+/// 16-bit mono WAV at 24 kHz (for listening tests).
+#[cfg(test)]
 pub fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
     let mut b = Vec::with_capacity(44 + samples.len() * 2);
     let data = (samples.len() * 2) as u32;
