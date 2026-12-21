@@ -66,7 +66,11 @@ IDLE = int(os.environ.get("PROJORD_IDLE", "120"))
 
 app = modal.App("projord-model")
 image = (
-    modal.Image.debian_slim(python_version="3.12")
+    # CUDA's compiler is needed: on an H100, FlashInfer builds Qwen3.5's Gated DeltaNet kernel on
+    # the first request, and with no nvcc (debian_slim) every request failed (measured Dec 21,
+    # 2026). 12.8 matches the CUDA that vllm 0.17.0's torch 2.10 is built for.
+    modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04", add_python="3.12")
+    .entrypoint([])
     .pip_install(VLLM, "huggingface_hub[hf_transfer]")
     .env({
         "HF_HUB_ENABLE_HF_TRANSFER": "1",
@@ -75,10 +79,14 @@ image = (
         "HF_HUB_OFFLINE": "1",
         # vLLM's compiled kernels kept between starts: a later cold start skips compiling.
         "VLLM_CACHE_ROOT": "/weights/vllm-cache",
+        # FlashInfer's kernels, built once, kept the same way.
+        "FLASHINFER_WORKSPACE_BASE": "/weights/flashinfer",
     })
 )
 weights = modal.Volume.from_name("projord-model-weights", create_if_missing=True)
-secret = modal.Secret.from_name("projord-model")
+# PROJORD_SECRET: another secret with the same PROJORD_MODEL_KEY, for a measuring copy whose key
+# is thrown away afterwards (COST.md's measured runs used "projord-model-eval").
+secret = modal.Secret.from_name(os.environ.get("PROJORD_SECRET", "projord-model"))
 
 
 @app.function(image=image, volumes={"/weights": weights}, timeout=3600, env={"HF_HUB_OFFLINE": "0"})

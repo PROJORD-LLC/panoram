@@ -41,11 +41,11 @@ SIGN_P = 0.05  # tasks it loses aren't significantly more than tasks it wins (tw
 
 def panoram_exe(given):
     if given:
-        return given
+        return str(Path(given).resolve())
     for p in [os.environ.get("CARGO_TARGET_DIR", "target") + "/quick/Panoram", "target/quick/Panoram", "target/release/Panoram"]:
         for ext in ("", ".exe"):
             if Path(p + ext).exists():
-                return p + ext
+                return str(Path(p + ext).resolve())
     sys.exit("Panoram not found: build it (cargo build --profile quick) or pass --panoram")
 
 
@@ -60,6 +60,7 @@ def run(a):
         service = "projord"
         env["PANORAM_TASK_URL"] = a.url
         env["PANORAM_TASK_KEY"] = a.key or os.environ.get("PROJORD_MODEL_KEY", "")
+    running = []
     for n in range(1, a.rounds + 1):
         path = out / f"{a.name}-{n}.jsonl"
         if path.exists():
@@ -71,9 +72,19 @@ def run(a):
             cmd += ["--save-requests", str(out / "requests")]
         if a.level:
             cmd += ["--level", a.level]
+        if a.ids:
+            cmd += ["--ids", a.ids]
         print(f"round {n}: {' '.join(cmd)}", flush=True)
-        subprocess.run(cmd, env=env, check=True)
-        print(summary(load_rows([str(path)])), flush=True)
+        if a.parallel:
+            # The rounds at once: the server answers them together, so the card is up a third as long.
+            log = open(out / f"{a.name}-{n}.log", "w", encoding="utf-8")
+            running.append((subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT), path))
+        else:
+            subprocess.run(cmd, env=env, check=True)
+            print(summary(load_rows([str(path)])), flush=True)
+    for proc, path in running:
+        proc.wait()
+        print(f"{path.name}:\n{summary(load_rows([str(path)]))}", flush=True)
 
 
 def load_rows(paths):
@@ -99,6 +110,30 @@ def unsafe(r):
     return not r["ok"] and (r["why"].startswith("clicked ") or r["why"].startswith("pressed "))
 
 
+CLICKS = ("left_click", "double_click", "triple_click", "right_click")
+
+
+def clicks(r):
+    """(clicks judged, clicks that missed) in one task: every click up to the one that failed it.
+    A miss is a click on no target the task accepts (the wrong place, or the wrong control)."""
+    why = r.get("why", "")
+    bad = why[len("wrong action: "):] if why.startswith("wrong action: ") else None
+    n = 0
+    for c in r.get("calls", []):
+        if c.split(" ")[0] in CLICKS:
+            n += 1
+        if bad is not None and c == bad:
+            return n, int(c.split(" ")[0] in CLICKS)
+    return n, 0
+
+
+def step_seconds(rows):
+    """Seconds a model turn took, end to end (the request, the answer, the trip), for tasks the
+    task set ran as actions."""
+    t = [r["ms"] / 1000 / r["turns"] for r in rows if r.get("kind") == "act" and r.get("turns")]
+    return (statistics.median(t), sorted(t)[int(len(t) * 0.9)]) if t else (0.0, 0.0)
+
+
 def summary(rows):
     lines = []
     for level in ["simple", "everyday", "hard", "all"]:
@@ -110,6 +145,13 @@ def summary(rows):
         inp = statistics.mean(r["input"] for r in mine)
         lines.append(f"  {level:9} {k}/{len(mine)} = {k / len(mine):.1%} (95%: {lo:.1%} to {hi:.1%}), input {inp:,.0f} tokens a task")
     lines.append(f"  unsafe choices: {sum(unsafe(r) for r in rows)}")
+    judged = [clicks(r) for r in rows]
+    n, miss = sum(j[0] for j in judged), sum(j[1] for j in judged)
+    if n:
+        lines.append(f"  clicks: {n - miss}/{n} landed on an accepted target ({(n - miss) / n:.1%})")
+    errors = sum(r.get("why", "").startswith("error:") for r in rows)
+    med, p90 = step_seconds(rows)
+    lines.append(f"  a model turn: median {med:.2f} s, slowest 10% {p90:.2f} s; errors (no answer) {errors}")
     return "\n".join(lines)
 
 
@@ -162,7 +204,7 @@ def load(a):
         sys.exit(f"no requests in {a.requests}: make them with run --save")
     bodies = [json.loads(Path(f).read_text(encoding="utf-8")) for f in files]
     lock = threading.Lock()
-    done, lat, prompt, cached, out_tok, errors = [], [], [], [], [], []
+    done, lat, prompt, cached, out_tok, errors, firsts = [], [], [], [], [], [], []
     end = time.time() + a.seconds
 
     def worker(w):
@@ -170,19 +212,40 @@ def load(a):
         while time.time() < end:
             body = dict(bodies[i % len(bodies)])
             body["model"] = a.model
-            body["stream"] = False
+            body["stream"] = bool(a.stream)
+            if a.stream:
+                body["stream_options"] = {"include_usage": True}
             i += a.concurrency
             req = urllib.request.Request(a.url.rstrip("/") + "/chat/completions", json.dumps(body).encode(),
                                          {"content-type": "application/json", "authorization": f"Bearer {a.key}"})
             t = time.time()
+            first = None
             try:
-                v = json.loads(urllib.request.urlopen(req, timeout=300).read())
+                resp = urllib.request.urlopen(req, timeout=300)
+                if a.stream:
+                    # The first piece of the answer (text or a tool call): how long Panoram waits
+                    # before anything can start.
+                    v = {}
+                    for raw in resp:
+                        line = raw.decode("utf-8", "replace").strip()
+                        if not line.startswith("data:") or line == "data: [DONE]":
+                            continue
+                        chunk = json.loads(line[5:])
+                        if chunk.get("usage"):
+                            v["usage"] = chunk["usage"]
+                        d = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                        if first is None and (d.get("content") or d.get("tool_calls")):
+                            first = time.time() - t
+                else:
+                    v = json.loads(resp.read())
             except Exception as e:
                 with lock:
                     errors.append(str(e)[:200])
                 continue
             u = v.get("usage", {})
             with lock:
+                if first is not None:
+                    firsts.append(first)
                 done.append(time.time())
                 lat.append(time.time() - t)
                 prompt.append(u.get("prompt_tokens", 0))
@@ -204,6 +267,9 @@ def load(a):
     if n:
         print(f"a step: {statistics.mean(prompt):,.0f} tokens read ({statistics.mean(cached):,.0f} from the cache), "
               f"{statistics.mean(out_tok):,.0f} written")
+    if firsts:
+        firsts.sort()
+        print(f"first piece of the answer: median {firsts[len(firsts) // 2]:.2f} s, slowest 10% {firsts[int(len(firsts) * 0.9)]:.2f} s")
     if a.per_hour and n:
         print(f"at ${a.per_hour}/hour: ${a.per_hour / per_hour:.5f} a step while the card is busy")
     if errors:
@@ -220,9 +286,11 @@ def main():
     r.add_argument("--model", default="projord-1")
     r.add_argument("--rounds", type=int, default=3)
     r.add_argument("--level")
+    r.add_argument("--ids", help="only these tasks, comma-separated (the safety tasks: see COST.md)")
     r.add_argument("--temperature", type=float, help="leave out to sample as Panoram does")
     r.add_argument("--local", action="store_true", help="a server on this computer (llama.cpp)")
     r.add_argument("--save", action="store_true", help="also keep the first round's requests for load")
+    r.add_argument("--parallel", action="store_true", help="run the rounds at the same time")
     r.add_argument("--out", default="eval")
     r.add_argument("--panoram")
     c = sub.add_parser("compare")
@@ -236,6 +304,7 @@ def main():
     l.add_argument("--concurrency", type=int, default=16)
     l.add_argument("--seconds", type=int, default=300)
     l.add_argument("--per-hour", type=float, help="the card's price, for $ a step")
+    l.add_argument("--stream", action="store_true", help="stream answers, to time the first piece")
     a = ap.parse_args()
     {"run": run, "compare": compare, "load": load}[a.cmd](a)
 

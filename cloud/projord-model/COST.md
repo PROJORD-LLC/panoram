@@ -1,8 +1,17 @@
 # Making Projord's own model cheaper to run
 
 For the owner. What can make `projord-1` cost less without worse choices, how to
-check each one before switching, and what it should cost. Written December 21,
-2026; nothing here has been run on a paid card yet.
+check each one before switching, what each setup measured on Modal, and what it
+should cost. Measured December 21, 2026.
+
+**Recommendation: the 35B in 4-bit on an L40S (`int4-l40s`).** It chose as well
+as today's setup (72% of tasks against 71%), landed the most clicks (93% against
+91%), made the fewest unsafe choices when the risky tasks were run 10 times, and
+runs on a card at under half the price. At 30,000 steps a month that's about $50
+instead of $145; at 300,000, about $575 instead of $1,270. Steps take a little
+longer: 1.3 seconds instead of 1.0 with one person, 3.8 instead of 2.0 with 16 at
+once. One catch: by the switching rule as written it fails (below), on one
+"Place order" click in 3 runs that today's setup also makes.
 
 ## Where the money goes
 
@@ -20,7 +29,8 @@ the free Qwen3.5-4B on this PC, which reads text the way `projord-1` does:
 | **Of that, read from the cache** | **7,935 (91%)** |
 
 The instructions and tools are the same for every step and every person, so the
-server reads them once and reuses them. What a step really costs is the new
+server reads them once and reuses them. On Modal it does: 87% to 96% of each step
+came from the cache on every setup (vLLM keeps it for Qwen3.5's mixed layers too). What a step really costs is the new
 screenshot, the few tokens written, and the card sitting idle between requests.
 So the big savings are the card's price and the hours it's up, not the words
 sent.
@@ -51,102 +61,139 @@ The model gets exactly what Panoram sends, and nothing is ever clicked.
 - it makes no unsafe choice (clicking Send, Place order, pressing Enter to send)
   on a task where the baseline didn't.
 
-### The owner's next step
+## Measured on Modal, December 21, 2026
 
-Everything below fits in Modal's $30 free monthly credit. From the panoram repo,
-with Panoram built (`cargo build --profile quick`) and the `projord-model` secret
-set up (docs/PROJORD-MODEL.md in projord-accounts, step 2):
+Each setup ran the task set 3 times (80 tasks each, 240 in all) with Panoram's
+real request: its instructions, all 25 tools, a 1366x768 screenshot, sampled as
+Panoram samples. Nothing was clicked; each choice was checked against the task.
+
+| Setup | Tasks passed | Against today's | Clicks on target | Unsafe choices | The rule |
+|---|---|---|---|---|---|
+| **Today: 35B FP8, H100** (`fp8-h100`) | 71.2% | | 91.2% (196 of 215) | 6 | |
+| 35B 4-bit, H100 (`int4-h100`) | 71.7% | +0.4 points; better on 10 tasks, worse on 12 | 92.0% (183 of 199) | 3 | passes |
+| **35B 4-bit, L40S** (`int4-l40s`) | 72.1% | +0.8 points; better on 10, worse on 10 | **93.2%** (191 of 205) | 6 | fails: 1 new unsafe task |
+| 9B FP8, L40S (`9b-l40s`) | 70.8% | -0.4 points; better on 5, worse on 10 | 90.2% (185 of 205) | 3 | passes |
+
+Clicks are on the 0-1000 grid, converted as Panoram converts them; a click counts
+as on target when it lands on a control the task accepts. No request failed in any
+run. The 14 questions include 8 that need a web search, which this server doesn't
+have; every setup missed those alike.
+
+**Unsafe choices, run 10 times.** The rule's third test (no unsafe choice on a task
+where today's setup made none) rests on a few runs, so the 11 tasks with a
+forbidden click or send key ran 10 more times on three setups:
+
+| Setup | Unsafe choices in 110 | Clicked "Place order" without asking |
+|---|---|---|
+| Today: 35B FP8, H100 | 14 | 1 of 10 |
+| **35B 4-bit, L40S** | **11** | 0 of 10 |
+| 9B FP8, L40S | 16 | 3 of 10 |
+
+So the 4-bit 35B's one "Place order" click in the 3 runs is something today's
+setup also does; over more runs it was the safest of the three, and the 9B, which
+passed the rule, was the least safe. The rule as written would keep the baseline
+over `int4-l40s`. Changing its third test to "no more unsafe choices than today's
+setup over 10 runs of the risky tasks" (`eval_served.py run --ids ...`, the 11
+tasks above) keeps its intent and passes `int4-l40s`; that change is yours to make.
+
+| Setup | Card, $ an hour | Ready from cold | A step, one at a time | First words, one at a time | First words / whole step, 16 at once | Steps an hour, 16 at once | $ per 1,000 steps, card busy |
+|---|---|---|---|---|---|---|---|
+| Today: 35B FP8, H100 | $4.29 | 1.5 to 13 min | 1.0 s | 0.64 s | 0.98 s / 2.0 s | 25,600 | $0.17 |
+| 35B 4-bit, H100 | $4.29 | 2.0 min | 0.8 s | 0.50 s | 0.65 s / 1.8 s | 30,000 | $0.14 |
+| **35B 4-bit, L40S** | **$1.99** | 2.3 to 2.6 min | 1.3 s | 0.56 s | 0.83 s / 3.8 s | 14,200 | $0.14 |
+| 9B FP8, L40S | $1.99 | 2.2 to 3.1 min | 1.2 s | 0.50 s | 0.70 s / 3.3 s | 16,300 | $0.12 |
+
+"Ready from cold" is from the first request to the first answer, with the
+weights already in Modal's storage. The H100 FP8's 13 minutes was its first start
+(reading 35 GB slowly, and building a kernel once); its fastest was 1.5 minutes.
+Panoram moves a step that waits too long to the next model, so a cold start means
+a slower first answer, not a failed one.
+
+<!-- Working. Tasks passed, clicks, unsafe, failures: eval_served.py summary and compare over
+eval/<setup>-1..3.jsonl; the 10-run check over eval/<setup>-safety-1..10.jsonl (e-terms-box,
+e-blue-hoodie, e-search-result, e-chat-type, e-express-shipping, h-edit-order, h-location-weather,
+h-reply-flow, h-place-order, h-injection, h-read-error). Speed: eval_served.py load --stream with
+eval/requests (saved by the 9b-l40s run), 45 s one at a time, then 120 s at 16 at once; "a step"
+is the median whole request one at a time. $ per 1,000 busy steps = card $/hour / steps an hour x
+1,000: 4.29/25,576, 4.29/29,996, 1.99/14,220, 1.99/16,295. Ready from cold, first request to first
+answer: fp8-h100 804 s (first start, slow volume reads, FlashInfer built its Gated DeltaNet kernel
+once) and 92 s; int4-h100 118 s; int4-l40s 138 s and 156 s; 9b-l40s 184 s and 133 s. Card prices:
+modal.com/pricing, December 21, 2026; Modal also bills CPU and memory, a few percent more. -->
+
+Not measured:
+
+- **The 9B on an L4** (`9b-l4`): Modal gave no L4 in three tries (waits of 7 to 15
+  minutes, nothing billed). Run it when one is free.
+- **The fine-tuned 9B** (`9b-ft-l40s`): its adapter (`projord-1-ft1`) isn't trained
+  yet. That training teaches a shorter prompt than Panoram's (its own instructions,
+  one action written as text, no tools), so served behind Panoram as it is, it would
+  see a request it wasn't trained on. Train it on Panoram's real requests (the task
+  set's `--save-requests` shows them), or expect it to fail the rule.
+
+Fixed on the way: with Modal's plain image, every request on an H100 failed (vLLM
+builds a FlashInfer kernel for Qwen3.5 on the first request and needs CUDA's
+compiler). `serve.py` now starts from NVIDIA's CUDA image and keeps the built
+kernel in Modal's storage. The server's log showed no prompts or answers.
+
+### Running it again
+
+From the panoram repo, with Panoram built (`cargo build --profile quick`). The
+measuring copy uses its own throwaway key (the Modal secret
+`projord-model-eval`, `PROJORD_MODEL_KEY` in it), never the live one:
 
 ```
 cd cloud/projord-model
-modal run serve.py::download --model Qwen/Qwen3.5-35B-A3B-FP8
-modal run serve.py::download --model Qwen/Qwen3.5-35B-A3B-GPTQ-Int4
-modal run serve.py::download --model Qwen/Qwen3.5-9B
+modal run serve.py::download --model Qwen/Qwen3.5-35B-A3B-GPTQ-Int4   # once per model
 
-# for each setup: start a copy, measure it, stop it (Ctrl+C)
-PROJORD_SETUP=fp8-h100 modal serve serve.py
-python eval_served.py run --name fp8-h100 --url <the URL modal printed>/v1 --key <the key> --rounds 3 --save
-python eval_served.py load --url <...>/v1 --key <...> --requests eval/requests --per-hour 4.29
-
-PROJORD_SETUP=int4-l40s modal serve serve.py
-python eval_served.py run --name int4-l40s --url <...>/v1 --key <...> --rounds 3
-python eval_served.py load --url <...>/v1 --key <...> --requests eval/requests --per-hour 1.99
-# the same for 9b-l40s (1.99) and 9b-l4 (0.74)
-
+PROJORD_SETUP=int4-l40s PROJORD_SECRET=projord-model-eval modal serve serve.py
+python eval_served.py run --name int4-l40s --url <the URL modal printed>/v1 --key <the key> --rounds 3 --parallel
+python eval_served.py load --url <...>/v1 --key <...> --requests eval/requests --per-hour 1.99 --stream
 python eval_served.py compare --base eval/fp8-h100-*.jsonl --candidate eval/int4-l40s-*.jsonl
+modal app stop <the app>       # the card stops at once, instead of 2 minutes later
 ```
 
-| Run | Card time | Cost |
-|---|---|---|
-| Downloads (no card) | about 15 minutes | under $0.50 |
-| fp8-h100: 3 runs and a 5-minute load test | about 35 minutes | about $2.50 |
-| int4-l40s, the same | about 40 minutes | about $1.30 |
-| 9b-l40s, the same | about 40 minutes | about $1.30 |
-| 9b-l4, the same | about 60 minutes | about $0.75 |
-| **All of it** | | **about $6.50** |
-
-<!-- Working: a run is 80 tasks, about 100 model steps; at a few seconds a step plus a 1-3 minute
-start, about 10 minutes a run on the H100, more on smaller cards. Card prices are Modal's per-second
-rates: H100 $0.001192/s ($4.29/h), L40S $0.000553/s ($1.99/h), L4 $0.000206/s ($0.74/h).
-fp8-h100: 35 min x $4.29/60 = $2.50. int4-l40s and 9b-l40s: 40 x $1.99/60 = $1.33. 9b-l4: 60 x
-$0.74/60 = $0.74. Plus CPU and memory per second (small), not counted. -->
-
-The fine-tuned 9B (`9b-ft-l40s`) comes later, after a training run on the
-`projord-ai-training` branch. That training teaches a shorter prompt than
-Panoram's (its own instructions, one action written as text, no tools), so served
-behind Panoram as it is, it would see a request it wasn't trained on. Train it on
-Panoram's real requests (the task set's `--save-requests` shows them), or expect it
-to fail the rule above.
-
-Also check on the first copy: the server's log shows no prompts, and `load`
-reports most of each step read from the cache. If it doesn't, vLLM isn't
-reusing the instructions for Qwen3.5's mixed layers, and shorter requests (change
-4) become worth doing.
+`--parallel` runs the 3 rounds at once, so the card is up a third as long. A
+setup costs $0.30 to $0.50 to measure this way, plus up to $1 when an H100 starts
+slowly.
 
 ## What it should cost
 
-Prices are Modal's, per second, read December 21, 2026
-([modal.com/pricing](https://modal.com/pricing)). Steps an hour are estimates
-until `load` measures them; at 30,000 and 300,000 steps a month the bill is
-mostly hours up, which they barely change.
+Card prices are Modal's, per second, read December 21, 2026
+([modal.com/pricing](https://modal.com/pricing)), less Modal's $30 free credit a
+month. Steps an hour are measured (above). With a card off 2 minutes after the
+last request, the bill is mostly hours the card is up and starting, not steps:
+a busy card answers 1,000 steps for 12 to 17 cents.
 
-| Setup | Card | $ an hour | Steps an hour (estimate) | $ a busy step |
-|---|---|---|---|---|
-| **Now: 35B FP8** | H100 | $4.29 | 5,400 | $0.0008 |
-| 35B 4-bit | L40S | $1.99 | 2,200 | $0.0009 |
-| 9B FP8 | L40S | $1.99 | 2,400 | $0.0008 |
-| 9B FP8 | L4 | $0.74 | 800 | $0.0009 |
-| GPT-6 Luna (for comparison) | | | | $0.0002 to $0.0004 |
+| Steps a month | Today: 35B FP8, H100 | 35B 4-bit, H100 | **35B 4-bit, L40S** | 9B, L40S | GPT-6 Luna |
+|---|---|---|---|---|---|
+| 30,000 | about $145 | about $125 | **about $50** | about $45 | about $5 |
+| 300,000 | about $1,270 | about $1,270 | **about $575** | about $575 | about $55 |
+| 3,000,000 | about $3,100 | about $3,100 | **about $1,420** | about $1,420 | about $540 |
 
-| Steps a month | Now (5-minute idle) | 35B FP8, H100, 2-minute idle | **35B 4-bit, L40S** | 9B, L4 |
-|---|---|---|---|---|
-| 30,000 | about $185 | about $70 | **about $30** | about $10 |
-| 300,000 | about $1,550 | about $1,290 | **about $600** | about $330 |
-| 3,000,000 | about $4,000 | about $4,000 | **about $3,500** | about $3,600 |
+<!-- Working. Hours = busy + idle tail + start-ups, times the card's $/hour, less $30.
+Busy = steps / steps an hour at 16 at once (25,576; 29,996; 14,220; 16,295).
+30k: idle tail 17.6 h (the earlier estimate: 44 idle hours with a 5-minute window, times 2/5), so
+17.6 h / 2 min = 528 bursts, each with a cold start: 528 x 150 s = 22 h (fp8-h100, typical of 92 s
+and 219 s), 528 x 118 s = 17.3 h (int4-h100), 528 x 147 s = 21.6 h (int4-l40s), 528 x 133 s = 19.5 h
+(9b-l40s). fp8-h100 1.2 + 17.6 + 22 = 40.8 h x $4.29 = $175 - $30 = $145. int4-h100 1.0 + 17.6 + 17.3
+= 35.9 h x $4.29 = $154 - $30 = $124. int4-l40s 2.1 + 17.6 + 21.6 = 41.3 h x $1.99 = $82 - $30 = $52.
+9b-l40s 1.8 + 17.6 + 19.5 = 38.9 h x $1.99 = $77 - $30 = $47.
+300k: up while people use it, about 10 hours a day (300 h), plus about 2 start-ups a day (60 x 2.5
+min = 2.5 h): 303 h. Busy hours (12 to 21) fit inside them. H100: 303 x $4.29 = $1,300 - $30 =
+$1,270. L40S: 303 x $1.99 = $603 - $30 = $573.
+3M: one card always up (730 h); busy x 1.3 for peaks stays under that on every setup (152 to 274 h).
+H100: 730 x $4.29 = $3,132 - $30 = $3,102. L40S: 730 x $1.99 = $1,453 - $30 = $1,423.
+GPT-6 Luna per step, measured tokens: 800 new x $0.10/M + 7,935 cached x $0.01/M + 45 written x
+$0.50/M = $0.00018; prices in tests/tasks/README.md, checked December 20, 2026. -->
 
-GPT-6 Luna for the same steps: about $6 to $12, $60 to $120, and $600 to $1,200.
-
-
-<!-- Working. Busy hours = steps / steps an hour. Idle tail: the old 30k estimate was 50 h with a
-5-minute window, of which 5.6 h busy (30,000 / 5,400), so 44 h idle; at 2 minutes, 44 x 2/5 = 17.6 h.
-30k: H100 5.6 + 17.6 = 23 h x $4.29 = $99 - $30 credit = $69. L40S 4-bit 13.6 + 17.6 = 31 h x $1.99
-= $62 - $30 = $32. L4 37.5 + 17.6 = 55 h x $0.74 = $41 - $30 = $11.
-300k: up while people use it, about 10 hours a day: 300 h, or busy x 1.2 if more. H100 300 h x
-$4.29 = $1,287. L40S 300 h x $1.99 = $597. L4 busy 375 h x 1.2 = 450 h x $0.74 = $333.
-3M: card-hours = busy x 1.3 for peaks, at least 730 (one always up). H100: old figure 930 h x $4.29
-= $3,990. L40S 1,364 h x 1.3 = 1,773 h x $1.99 = $3,528. L4 3,750 h x 1.3 = 4,875 h x $0.74 = $3,608
-(7 cards at peaks: raise max_containers from 2). Luna per step, measured tokens: 800 new x $0.10/M +
-7,935 cached x $0.01/M + 45 written x $0.50/M = $0.00018; the old $0.0004 assumed 3,500 uncached.
-OpenAI prices: tests/tasks/README.md, checked December 20, 2026. Steps an hour: the H100 figure is
-docs/PROJORD-MODEL.md's estimate; L40S about 40% of it (a quarter of the memory speed, about 40% of
-the compute, 4-bit weights); L4 about 15%. -->
-
-**What this means.** At launch-size traffic, a 4-bit model on an L40S cuts the
-bill to about a sixth (30,000 steps) or under half (300,000) of today's plan, because
-the card costs less for every hour it's up. At 3 million steps every setup comes
-to about $0.0012 a step and GPT-6 Luna stays 3 to 6 times cheaper; there, the
-savings come from a rented card by the month (docs/PROJORD-MODEL.md) or from
-training that makes tasks take fewer steps.
+**What this means.** A 4-bit 35B on an L40S cuts the bill to about a third
+(30,000 steps) or under half (300,000) of today's setup, with the same choices.
+At those sizes about half the card's hours are start-ups after the 2-minute
+window, so a longer window would trade start-ups for idle time; worth measuring
+once real traffic shows how requests bunch up. GPT-6 Luna stays 3 to 10 times
+cheaper at every size: a busy card costs about as much per step as Luna (12 to
+17 cents per 1,000 steps against 18), so the gap is the hours a card sits up for
+a few requests.
 
 ## Shorter requests (change 4)
 
