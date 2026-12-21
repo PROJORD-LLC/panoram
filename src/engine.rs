@@ -1241,6 +1241,7 @@ fn connect_by_voice(
                             Ok(()) => {
                                 // The service it took as theirs was the right one.
                                 crate::heard_fixes::settle(true);
+                                connect::forget_copied_key(&key);
                                 done = Some(Connection::Key(p, key));
                             }
                             Err(e) => {
