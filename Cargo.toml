@@ -98,10 +98,23 @@ libc = "0.2"
 objc2 = "0.6"
 # Apple's text recognition (Vision), to read the words on a button before Panoram presses it
 # (screen_guard/read.rs). The version eframe already brings in.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSString"] }
+# The island bar's panel and the menu-bar icon (bar_window/macos.rs, tray.rs): AppKit, Core
+# Animation, Core Graphics and Grand Central Dispatch, the versions eframe and xcap already bring in.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAccessibility", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "CGWindow"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData", "CFDate", "CFRunLoop"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-x11rb = "0.13"
+# Also the island bar's window (bar_window/x11.rs): its input shape lets clicks through, and RandR
+# finds the main monitor. Both are only more of x11rb's own protocol code.
+x11rb = { version = "0.13", features = ["randr", "shape"] }
+# The island bar on Wayland desktops with layer-shell (bar_window/wayland.rs): the versions winit
+# already brings in.
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-client = "0.31"
 # The accessibility bus (AT-SPI), to read a control's name before Panoram presses it
 # (screen_guard/read.rs). The version eframe's accessibility support already brings in.
 zbus = "5"

@@ -69,7 +69,8 @@ impl Eyes {
 
         while running.load(Ordering::Relaxed) {
             let t0 = Instant::now();
-            if let Ok(img) = monitor.capture_image() {
+            if let Ok(mut img) = monitor.capture_image() {
+                crate::screen::leave_out_bar(&mut img, monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));
                 let thumb = image::imageops::thumbnail(&img, THUMB_W, THUMB_H);
                 let luma: Vec<u8> = thumb
                     .pixels()

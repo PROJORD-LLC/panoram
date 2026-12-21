@@ -66,7 +66,13 @@ jobs:
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - run: cargo build --release --locked
+      # Also the island bar's snapshot gate (src/bar_snapshots.rs): its states, drawn here, must
+      # match tests/bar, as on macOS and Linux. What this machine drew is kept below.
       - run: cargo test --release --locked
+        env: { PANORAM_SNAPSHOT_OUT: bar-windows }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: bar-windows, path: bar-windows, if-no-files-found: ignore }
       # The lighter build is the program as built; the full one has the models added to its end.
       # Each step checks the files against the SHA-256s in the code; --bundle-check then copies
       # them out of the full build as a first start would.
@@ -103,6 +109,14 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
       - run: cargo test --release --locked --target aarch64-apple-darwin
+        env: { PANORAM_SNAPSHOT_OUT: bar-macos }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: bar-macos, path: bar-macos, if-no-files-found: ignore }
+      # The island bar's panel: shown where asked, click-through, left out of Panoram's own screen
+      # pictures, and the real bar loop showing a status line.
+      - name: The bar's window
+        run: target/aarch64-apple-darwin/release/Panoram --bar-check
       - name: Make Panoram.app
         run: |
           APP=Panoram.app
@@ -257,9 +271,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev \
             libasound2-dev libspeechd-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
             libxrandr-dev libxkbcommon-dev libxi-dev libxtst-dev libx11-dev libdbus-1-dev \
-            libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev
+            libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev \
+            xvfb xauth dbus
       - run: cargo build --release --locked
       - run: cargo test --release --locked
+        env: { PANORAM_SNAPSHOT_OUT: bar-linux }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: bar-linux, path: bar-linux, if-no-files-found: ignore }
+      # The island bar's X11 window (on a virtual screen) and the tray icon's menu over D-Bus,
+      # checked even when another test failed (the build above is all they need).
+      - name: The bar's window and the tray menu
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" target/release/Panoram --bar-check
+          dbus-run-session -- cargo test --release --locked menu_over_dbus -- --ignored
       - name: Package
         run: |
           mkdir Panoram
