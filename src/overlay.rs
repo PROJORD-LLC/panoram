@@ -82,9 +82,9 @@ impl Overlay {
 
 /// The orb's three colours (highlight, body, rim) for each tone.
 const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
-const ORANGE: [[f32; 3]; 3] = [[255.0, 212.0, 140.0], [255.0, 138.0, 36.0], [255.0, 186.0, 150.0]];
-const RED: [[f32; 3]; 3] = [[255.0, 160.0, 160.0], [232.0, 44.0, 60.0], [255.0, 126.0, 170.0]];
-const GREEN: [[f32; 3]; 3] = [[160.0, 240.0, 190.0], [22.0, 178.0, 96.0], [150.0, 226.0, 220.0]];
+pub(crate) const ORANGE: [[f32; 3]; 3] = [[255.0, 212.0, 140.0], [255.0, 138.0, 36.0], [255.0, 186.0, 150.0]];
+pub(crate) const RED: [[f32; 3]; 3] = [[255.0, 160.0, 160.0], [232.0, 44.0, 60.0], [255.0, 126.0, 170.0]];
+pub(crate) const GREEN: [[f32; 3]; 3] = [[160.0, 240.0, 190.0], [22.0, 178.0, 96.0], [150.0, 226.0, 220.0]];
 const BAR_FILL: [f32; 3] = [11.0, 13.0, 18.0];
 /// The legal links' colour: a light blue that reads as a link on the dark bar.
 const LINK_COLOUR: [f32; 3] = [143.0, 184.0, 255.0];
@@ -92,7 +92,6 @@ const LINK_COLOUR: [f32; 3] = [143.0, 184.0, 255.0];
 /// Sizes at 100% display scaling, in pixels (from the approved mock-up).
 /// The closed bar: a circle just holding the orb. Also the bar's height with one line of text.
 const CIRCLE: f32 = 56.0;
-const ORB_R: f32 = 16.0;
 /// The orb's centre, from the bar's left and top edges.
 const ORB_C: f32 = 28.0;
 /// Where text starts, from the bar's left edge, and the space after it.
@@ -215,8 +214,6 @@ const SPRING_Z: f32 = 0.8;
 const DRAG_K: f32 = 1400.0;
 const DRAG_Z: f32 = 0.9;
 const MAX_STRETCH: f32 = 0.08;
-/// Directions the orb's rippling edge is worked out for, each frame.
-const ORB_ANGLES: usize = 128;
 /// The circle growing in when the bar opens, and shrinking away when it closes, in seconds.
 const POP: f32 = 0.3;
 /// How big the bar starts in the middle of the screen when Panoram starts.
@@ -250,7 +247,7 @@ pub(crate) struct TextBlock {
     link: Vec<u8>,
 }
 
-fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
+pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
     static FONT: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
     FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::theme::inter_semibold()).ok()).as_ref()
 }
@@ -505,6 +502,8 @@ struct Content {
     links: Links,
     /// Waits for an answer: stays up until replaced, even while you speak.
     pinned: bool,
+    /// Where it came from (icons.rs keys): its icons start the text.
+    sources: Vec<String>,
 }
 
 struct Drag {
@@ -566,11 +565,10 @@ pub(crate) struct Bar {
     /// middle of the screen (None once it has settled).
     zoom: Spring,
     intro_until: Option<f32>,
-    /// What's left of today's Projord usage (part H), 0 to 1: None hides the ring.
-    usage: Option<f32>,
-    /// The ring showing (0 to 1, on the spring) and the share it sweeps to.
-    ring: Spring,
-    ring_f: Spring,
+    /// The orb's states (part P): its motion, the usage ring, and what Panoram reports.
+    pub(crate) orb: crate::orb::Orb,
+    /// The icons of where a message came from (part P).
+    sources: crate::icons::Row,
 }
 
 fn ease_out(x: f32) -> f32 {
@@ -604,9 +602,8 @@ impl Bar {
             seen: 0,
             zoom: Spring::at(1.0),
             intro_until: None,
-            usage: None,
-            ring: Spring::at(0.0),
-            ring_f: Spring::at(1.0),
+            orb: crate::orb::Orb::default(),
+            sources: crate::icons::Row::default(),
             content: None,
             held: None,
             clicked_link: None,
@@ -668,6 +665,11 @@ impl Bar {
         self.x = Spring::at((a.l + a.r) / 2.0 - circle / 2.0);
         self.y = Spring::at((a.t + a.b) / 2.0 - circle / 2.0);
         self.zoom = Spring::at(INTRO_ZOOM);
+    }
+
+    #[cfg(test)]
+    pub fn time(&self) -> f32 {
+        self.t
     }
 
     pub fn shown(&self) -> bool {
@@ -921,7 +923,11 @@ impl Bar {
                 until,
                 links: shown.links,
                 pinned: shown.pinned,
+                sources: shown.sources.clone(),
             });
+            if shown.tone == Tone::Success {
+                self.orb.pop(t);
+            }
             self.held = None;
             self.steps.clear();
         } else {
@@ -940,6 +946,10 @@ impl Bar {
             // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
             let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
             if self.steps.last().map(String::as_str) != Some(text) {
+                // The step before it is done: a bright spot runs round the orb once.
+                if !self.steps.is_empty() {
+                    self.orb.step_done(t);
+                }
                 self.steps.push(text.to_string());
             }
             let extra = self.steps.len().saturating_sub(STEPS);
@@ -958,21 +968,30 @@ impl Bar {
                 until: t + STATUS_HOLD,
                 links: &[],
                 pinned: false,
+                sources: Vec::new(),
             });
         }
     }
 
     /// What's left of today's Projord usage, or None when it isn't counted (projord.rs).
     pub fn set_usage(&mut self, left: Option<f32>) {
-        self.usage = left.map(|f| f.clamp(0.0, 1.0));
+        self.orb.set_usage(left);
     }
 
-    /// The ring's targets: shown under half left, sweeping to what's left.
-    fn ring_target(&self) -> (f32, f32) {
-        match self.usage {
-            Some(f) if f < RING_FROM => (1.0, f),
-            Some(f) => (0.0, f),
-            None => (0.0, self.ring_f.p),
+    /// What the rest of Panoram reports for the orb (orb.rs): downloads, searching, Pano's
+    /// voice, retries, "didn't catch that", no internet.
+    pub fn set_signals(&mut self, s: crate::orb::Signals) {
+        self.orb.set_signals(s, self.t, self.shown);
+    }
+
+    /// The orb's colours: the words' tone, or orange for a retry or no internet.
+    fn want_colours(&self) -> [[f32; 3]; 3] {
+        match self.content.as_ref().map_or(Tone::Normal, |c| c.tone) {
+            Tone::Normal if self.orb.wants_orange(self.t) => ORANGE,
+            Tone::Normal => BLUE,
+            Tone::Warning => ORANGE,
+            Tone::Confirm => RED,
+            Tone::Success => GREEN,
         }
     }
 
@@ -1014,7 +1033,20 @@ impl Bar {
         }
 
         // Open while in use; close once nothing holds it.
-        let in_use = t < self.voice_until || busy || self.content.is_some() || self.hovered || self.drag.is_some() || self.intro_until.is_some();
+        // A retry or no internet: the words say so too, while working.
+        if self.shown && self.orb.take_retried() {
+            self.say_status("Trying again");
+        }
+        if self.shown && self.orb.take_went_offline() {
+            self.say_status("No internet connection");
+        }
+        let in_use = t < self.voice_until
+            || busy
+            || self.content.is_some()
+            || self.hovered
+            || self.drag.is_some()
+            || self.intro_until.is_some()
+            || self.orb.holds_open();
         if in_use && (!self.shown || self.closing) {
             self.open();
         } else if !in_use && self.shown && !self.closing {
@@ -1032,12 +1064,16 @@ impl Bar {
 
         // Size: the circle while opening or closing, else what's shown.
         let circle = CIRCLE * dpi;
+        let keys: Vec<String> = self.content.as_ref().map(|c| c.sources.clone()).unwrap_or_default();
+        self.sources.set(&keys);
+        self.sources.step(dt, self.reduce, dpi);
+        let icons_w = self.sources.width(dpi);
         let block = self.block();
         let (tw, th) = match block {
             // During Panoram's start, only the circle: text in the big bar would look broken, so
             // anything to say waits until it has settled at its usual size.
             Some(b) if !self.closing && t >= self.open_at && self.intro_until.is_none() => {
-                ((TEXT_X + TEXT_RIGHT) * dpi + b.w as f32, (b.h as f32 + 2.0 * TEXT_TOP * dpi).max(circle))
+                ((TEXT_X + TEXT_RIGHT) * dpi + icons_w + b.w as f32, (b.h as f32 + 2.0 * TEXT_TOP * dpi).max(circle))
             }
             _ => (circle, circle),
         };
@@ -1080,9 +1116,7 @@ impl Bar {
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
         self.y.step(ty, dt, mk, mz);
-        let (ring, ring_f) = self.ring_target();
-        self.ring.step(ring, dt, k, z);
-        self.ring_f.step(ring_f, dt, k, z);
+        self.orb.step(dt, t, self.reduce);
         // Closing eases into the circle without bouncing, and the bar is never smaller than it.
         let sz = if self.closing { 1.0 } else { z };
         self.w.step(tw, dt, k, sz);
@@ -1117,19 +1151,19 @@ impl Bar {
             }
         }
 
-        let tone = self.content.as_ref().map_or(Tone::Normal, |c| c.tone);
-        let want = match tone {
-            Tone::Normal => BLUE,
-            Tone::Warning => ORANGE,
-            Tone::Confirm => RED,
-            Tone::Success => GREEN,
-        };
+        let want = self.want_colours();
         let e = 1.0 - (-8.0 * dt).exp();
         for (c, w) in self.colors.iter_mut().zip(want) {
             for (v, wv) in c.iter_mut().zip(w) {
                 *v += (wv - *v) * e;
             }
         }
+    }
+
+    /// A status line from the bar itself (a retry, no internet), as a warning.
+    fn say_status(&mut self, text: &str) {
+        let shown = Shown { text: text.into(), tone: Tone::Warning, ..Default::default() };
+        self.take(&shown);
     }
 
     /// From hidden: the circle grows in, then widens. While closing: open again from where it is.
@@ -1193,18 +1227,12 @@ impl Bar {
         let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d));
         let popping = self.grow_in < 1.0 || self.shrink > 0.0 || self.fade < 1.0 || self.closing;
         let revealing = self.content.as_ref().is_some_and(|c| c.reveal && self.t < c.revealed_at);
-        let want = match self.content.as_ref().map_or(Tone::Normal, |c| c.tone) {
-            Tone::Normal => BLUE,
-            Tone::Warning => ORANGE,
-            Tone::Confirm => RED,
-            Tone::Success => GREEN,
-        };
+        let want = self.want_colours();
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;
-        let (ring, ring_f) = self.ring_target();
-        let ringing = (self.ring.p - ring).abs() > 0.002 || self.ring.v.abs() > 0.01 || (self.ring_f.p - ring_f).abs() > 0.001 || self.ring_f.v.abs() > 0.01;
+        let orb = self.orb.animating(self.t, self.reduce) || self.sources.animating();
         let opening = self.t < self.open_at + 0.05 || self.intro_until.is_some();
-        moving || popping || revealing || recolouring || waves || ringing || self.busy || opening || self.drag.is_some()
+        moving || popping || revealing || recolouring || waves || orb || self.busy || opening || self.drag.is_some()
     }
 
     /// Seconds until something shown is due to be taken down (to wake for it while at rest).
@@ -1285,55 +1313,29 @@ impl Bar {
         let ang = self.y.v.atan2(self.x.v);
         let (sa, ca) = ang.sin_cos();
         let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
-        let [c0, col, c2] = self.colors;
+        let col = self.colors[1];
         let fade = self.fade.clamp(0.0, 1.0);
 
-        // Orb.
-        let breath = if self.busy && !self.reduce { 1.0 + 0.07 * (t * std::f32::consts::TAU / 1.6).sin() } else { 1.0 };
+        // The orb and its states (orb.rs), worked out once for this frame.
+        let confirm = self.content.as_ref().is_some_and(|c| c.tone == Tone::Confirm);
+        // Waiting for your yes: red and still, so no breath.
+        let breath = if self.busy && !self.reduce && !confirm { 1.0 + 0.07 * (t * std::f32::consts::TAU / 1.6).sin() } else { 1.0 };
         let listen = if self.voice_on && !self.closing && !self.reduce { self.level.min(1.0) } else { 0.0 };
-        // Under half of today's usage left: the orb shrinks slightly and the ring shows round it.
-        let ring = self.ring.p.clamp(0.0, 1.2);
-        let ring_f = self.ring_f.p.clamp(0.0, 1.0);
-        let orb_r = ORB_R * dpi * breath * (1.0 + 0.12 * listen) * (1.0 - RING_SHRINK * self.ring.p.max(0.0));
-        let ring_on = ring > 0.01;
-        let ring_r = RING_R * dpi;
-        let ring_half = RING_W / 2.0 * dpi;
-        let ring_col = usage_colour(ring_f);
-        let ring_a = ring.min(1.0);
-        let sweep_end = ring_f * std::f32::consts::TAU;
-        // The arc's round ends: at the top, and where it stops.
-        let (cap_x, cap_y) = (ring_r * sweep_end.sin(), -ring_r * sweep_end.cos());
-        let (orb_x, orb_y) = (x + ORB_C * dpi, y + ORB_C * dpi);
-        // The orb is bubbly, never a plain disc: its edge ripples with your voice's pitch, the
-        // light colour sweeps round its rim with the third catching the other side, and a shine
-        // sits top left. While you speak, waves roll out from it (kept inside the bar).
-        let (hl_x, hl_y) = (orb_x - 0.35 * orb_r, orb_y - 0.4 * orb_r);
-        let amp = if self.reduce { 0.0 } else { 0.018 + 0.06 * listen };
-        let p = self.pitch;
-        // Worked out once per frame for each of ORB_ANGLES directions, so each pixel only looks
-        // up its direction: the edge's radius, where the rim's colour sweep is, and the waves'
-        // wobble.
-        let mut edge = [0f32; ORB_ANGLES];
-        let mut sweep = [0f32; ORB_ANGLES];
-        let mut wobble = [0f32; ORB_ANGLES];
-        for k in 0..ORB_ANGLES {
-            let th = k as f32 / ORB_ANGLES as f32 * std::f32::consts::TAU - std::f32::consts::PI;
-            let w = 0.5 * (2.0 * th + t * 0.9).sin()
-                + (1.0 - p) * (3.0 * th + t * 2.1).sin()
-                + p * (6.0 * th - t * 3.4).sin()
-                + 0.25 * p * (8.0 * th + t * 4.7).sin();
-            edge[k] = orb_r * (1.0 + amp * w);
-            sweep[k] = 0.5 + 0.5 * (th + t * 0.8).sin();
-            wobble[k] = 1.0 + 0.04 * (4.0 * th + t * 2.3).sin();
-        }
-        let orb_reach = (orb_r * (1.0 + amp * 2.0) + 14.0 * dpi).max(if ring_on { ring_r + ring_half + dpi } else { 0.0 });
-        let rings: Vec<(f32, f32, f32)> = (0..2)
-            .map(|i| {
-                let life = 1.0 - (t * (0.7 + 0.5 * p) + i as f32 * 0.5).fract();
-                (orb_r + 1.5 * dpi + (1.0 - life) * 10.0 * dpi, listen * life * life * 0.8, life)
-            })
-            .filter(|r| r.1 > 0.01)
-            .collect();
+        let orb = self.orb.frame(&crate::orb::Look {
+            x: x + ORB_C * dpi,
+            y: y + ORB_C * dpi,
+            dpi,
+            t,
+            colors: self.colors,
+            breath,
+            listen,
+            pitch: self.pitch,
+            reduce: self.reduce,
+        });
+        // Where a message came from: its icons start the text, which moves over for them.
+        let icons_k = self.sources.k.p.clamp(0.0, 1.0);
+        let icons_x = x + TEXT_X * dpi;
+        let icons_on = self.sources.len() > 0;
 
         // Text: shown once the bar has widened past the orb, faded at the right and bottom edges
         // while the bar is still growing or shrinking, never closer than 14 px to the edge.
@@ -1345,7 +1347,7 @@ impl Bar {
         let gy = ((th - h).abs() / (20.0 * dpi)).min(1.0);
         let (ex, fade_x) = (x + w - 14.0 * dpi, 40.0 * dpi * gx);
         let (ey, fade_y) = (y + h - 6.0 * dpi, 22.0 * dpi * gy);
-        let (text_x, text_y) = (x + TEXT_X * dpi, y + TEXT_TOP * dpi);
+        let (text_x, text_y) = (x + TEXT_X * dpi + self.sources.width(dpi) * icons_k, y + TEXT_TOP * dpi);
         let word_alpha: Vec<f32> = match (block, reveal) {
             (Some(b), Some(at)) => (0..b.words).map(|i| ((t - at - i as f32 * WORD_GAP) / WORD_FADE).clamp(0.0, 1.0)).collect(),
             _ => Vec::new(),
@@ -1381,57 +1383,9 @@ impl Bar {
                         None => over(&mut c, &mut a, BAR_FILL, cover * 0.95),
                     }
                     let (bx, by) = (cx + lx, cy + ly);
-                    // The orb, its soft light, and the waves while you speak.
-                    let (dx, dy) = (bx - orb_x, by - orb_y);
-                    if dx.abs() < orb_reach && dy.abs() < orb_reach && dx.hypot(dy) < orb_reach {
-                        let od = dx.hypot(dy);
-                        let k = (((dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::TAU * ORB_ANGLES as f32) as usize)
-                            .min(ORB_ANGLES - 1);
-                        let (re, u) = (edge[k], sweep[k]);
-                        // The ring: a faint full track, and a round-ended arc from the top,
-                        // clockwise, to what's left.
-                        if ring_on {
-                            let track = (ring_half + 0.5 - (od - ring_r).abs()).clamp(0.0, 1.0);
-                            if track > 0.0 {
-                                over(&mut c, &mut a, [255.0; 3], track * 0.14 * ring_a * cover);
-                            }
-                            if ring_f > 0.002 {
-                                let mut ang = dx.atan2(-dy);
-                                if ang < 0.0 {
-                                    ang += std::f32::consts::TAU;
-                                }
-                                let dist = if ang <= sweep_end {
-                                    (od - ring_r).abs()
-                                } else {
-                                    dx.hypot(dy + ring_r).min((dx - cap_x).hypot(dy - cap_y))
-                                };
-                                let arc = (ring_half + 0.5 - dist).clamp(0.0, 1.0);
-                                if arc > 0.0 {
-                                    over(&mut c, &mut a, ring_col, arc * ring_a * cover);
-                                }
-                            }
-                        }
-                        if od > re {
-                            let g = (-(od - re) / ((3.0 + 6.0 * listen) * dpi)).exp() * (0.3 + 0.45 * listen);
-                            over(&mut c, &mut a, mix(col, c0, 0.3 + 0.5 * u), g * cover);
-                        }
-                        for &(rr, ra, life) in &rings {
-                            let rr = rr * wobble[k];
-                            let ring = (1.0 - (od - rr).abs() / ((0.8 + 1.2 * listen) * dpi)).clamp(0.0, 1.0);
-                            if ring > 0.0 {
-                                over(&mut c, &mut a, mix(c0, c2, 1.0 - life), ring * ra * cover);
-                            }
-                        }
-                        let oc = (re - od + 0.5).clamp(0.0, 1.0);
-                        if oc > 0.0 {
-                            // Deep core, the light colour sweeping round the rim, the third on the other side.
-                            let rel = (od / re.max(1.0)).min(1.0);
-                            let mut bc = mix(col, c0, smoothstep(0.2, 1.0, rel) * (0.35 + 0.65 * u));
-                            bc = mix(bc, c2, smoothstep(0.5, 1.0, rel) * 0.75 * (1.0 - u));
-                            let hd = (bx - hl_x).hypot(by - hl_y) / (0.55 * orb_r);
-                            bc = mix(bc, [255.0; 3], (1.0 - hd).max(0.0).powi(2) * 0.6);
-                            over(&mut c, &mut a, bc, oc * 0.96 * cover);
-                        }
+                    orb.paint(bx, by, cover, &mut c, &mut a);
+                    if icons_on && widen > 0.0 {
+                        self.sources.paint(bx, by, icons_x, y + ORB_C * dpi, dpi, (widen * 1.5).min(1.0) * cover, &mut c, &mut a);
                     }
                     // The words.
                     if let Some(b) = block {
@@ -1468,66 +1422,9 @@ impl Bar {
     }
 }
 
-/// The usage ring (part H, approved in the part P mock-up): shown under half left, around an orb
-/// 17% smaller, 21 px from its centre, 3 px wide.
-const RING_FROM: f32 = 0.5;
-const RING_SHRINK: f32 = 0.17;
-const RING_R: f32 = 21.0;
-const RING_W: f32 = 3.0;
-
-/// The ring's colour for what's left: green at half, orange at a quarter, red at none, blended in
-/// OKLCH so it stays bright between them (no muddy brown). The bar's own green, orange and red.
-fn usage_colour(left: f32) -> [f32; 3] {
-    let f = left.clamp(0.0, 0.5);
-    let (a, b, t) = if f < 0.25 { (RED[1], ORANGE[1], f / 0.25) } else { (ORANGE[1], GREEN[1], (f - 0.25) / 0.25) };
-    let (p, q) = (oklch(a), oklch(b));
-    let mut dh = q[2] - p[2];
-    if dh > std::f32::consts::PI {
-        dh -= std::f32::consts::TAU;
-    }
-    if dh < -std::f32::consts::PI {
-        dh += std::f32::consts::TAU;
-    }
-    let (l, c, h) = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + dh * t);
-    from_oklab([l, c * h.cos(), c * h.sin()])
-}
-
-/// sRGB (0-255) to OKLCH: lightness, chroma, hue in radians.
-fn oklch(c: [f32; 3]) -> [f32; 3] {
-    let lin = |u: f32| {
-        let u = u / 255.0;
-        if u <= 0.04045 { u / 12.92 } else { ((u + 0.055) / 1.055).powf(2.4) }
-    };
-    let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
-    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
-    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    let lab = [
-        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-    ];
-    [lab[0], lab[1].hypot(lab[2]), lab[2].atan2(lab[1])]
-}
-
-/// OKLab to sRGB (0-255), clipped.
-fn from_oklab(o: [f32; 3]) -> [f32; 3] {
-    let l = (o[0] + 0.396_337_78 * o[1] + 0.215_803_76 * o[2]).powi(3);
-    let m = (o[0] - 0.105_561_346 * o[1] - 0.063_854_17 * o[2]).powi(3);
-    let s = (o[0] - 0.089_484_18 * o[1] - 1.291_485_5 * o[2]).powi(3);
-    let unlin = |u: f32| {
-        let u = u.clamp(0.0, 1.0);
-        255.0 * if u <= 0.003_130_8 { 12.92 * u } else { 1.055 * u.powf(1.0 / 2.4) - 0.055 }
-    };
-    [
-        unlin(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
-        unlin(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
-        unlin(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
-    ]
-}
-
 /// Paints `src` at alpha `sa` over the straight colour `c` with alpha `a`.
-fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
+#[inline]
+pub(crate) fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
     if sa <= 0.0 {
         return;
     }
@@ -1540,12 +1437,14 @@ fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
     *a = na;
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+#[inline]
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+#[inline]
+pub(crate) fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -1877,7 +1776,8 @@ mod imp {
                 bar.intro(hold);
             }
             let was_shown = bar.shown();
-            bar.set_usage(crate::projord::ring_fraction());
+            bar.set_usage(crate::orb::usage_left());
+            bar.set_signals(crate::orb::read());
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -2045,13 +1945,15 @@ mod tests {
         let mut bar = Bar::new(1.0, AREA);
         bar.set_usage(Some(0.8));
         run(&mut bar, 1.0, TALK, false, &none);
-        assert!(bar.ring.p.abs() < 0.01, "no ring above half");
+        assert!(bar.orb.ring.p.abs() < 0.01, "no ring above half");
         bar.set_usage(Some(0.2));
         run(&mut bar, 2.0, TALK, false, &none);
-        assert!((bar.ring.p - 1.0).abs() < 0.01 && (bar.ring_f.p - 0.2).abs() < 0.01);
+        assert!((bar.orb.ring.p - 1.0).abs() < 0.01 && (bar.orb.ring_f.p - 0.2).abs() < 0.01);
         bar.set_usage(None);
         run(&mut bar, 2.0, TALK, false, &none);
-        assert!(bar.ring.p.abs() < 0.01, "no ring when usage isn't counted");
+        assert!(bar.orb.ring.p.abs() < 0.01, "no ring when usage isn't counted");
+
+        use crate::orb::{oklch, usage_colour};
 
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.5);
         assert!(close(usage_colour(0.5), GREEN[1]), "{:?}", usage_colour(0.5));
@@ -2356,6 +2258,7 @@ mod tests {
             tone: Tone::Normal,
             links: crate::agreement::LINKS,
             pinned: true,
+            ..Default::default()
         };
         run(&mut bar, 8.0, QUIET, false, &notice);
         save(&bar, "terms-notice");

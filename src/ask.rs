@@ -25,8 +25,33 @@ pub struct Question {
 const NO_WEB: &str = "I couldn't check the web, so this may be out of date.";
 
 /// The answer to show and say, or an error to show. See [`answer_stream`].
+#[allow(dead_code)]
 pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
     answer_stream(s, q, &mut |_| {})
+}
+
+/// The answer, and the websites it came from when it searched (icons.rs keys, at most three):
+/// their icons start the text in the bar.
+pub fn answer_with_sources(s: &RunSettings, q: &Question) -> Result<(String, Vec<String>)> {
+    let (a, sources) = answer_full(s, q, &mut |_| {})?;
+    Ok((a, sites(&sources)))
+}
+
+/// The sites of the pages an answer drew on, in order, each once, at most three.
+fn sites(sources: &[Source]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in sources {
+        let key = crate::icons::site_key(&s.url).or_else(|| crate::icons::site_key(&s.title));
+        if let Some(k) = key {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        if out.len() == crate::icons::MOST {
+            break;
+        }
+    }
+    out
 }
 
 /// The answer, streamed: `on_text` gets each new piece of it as it's written, in order (raw:
@@ -39,7 +64,13 @@ pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
 /// without a break (stream.rs). With today's usage gone and a model on this computer loaded,
 /// that model answers instead (it isn't counted). With the person's own key, the same streaming
 /// from their service; OpenRouter and a model on this computer answer in one piece.
+#[allow(dead_code)]
 pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    answer_full(s, q, on_text).map(|(a, _)| a)
+}
+
+/// [`answer_stream`], with the pages the answer drew on.
+fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<(String, Vec<Source>)> {
     // Their own AI out or not answering for now, and signed in: Projord's AI answers.
     let fallback;
     let s = if crate::projord::falling_back(s) {
@@ -51,9 +82,9 @@ pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str
     if s.projord {
         if let (Some(_), Some(local)) = (crate::projord::out_now(), s.simple_local.as_deref()) {
             crate::logs::append("projord", "today's usage is out; the model on this computer answers");
-            let a = answer_on(local, q)?;
+            let (a, sources) = answer_on(local, q)?;
             on_text(&a);
-            return Ok(a);
+            return Ok((a, sources));
         }
         let level = crate::projord::question_level(q.web);
         return stream_on(&crate::projord::chain(level), Some(crate::projord::first_word_wait(level)), q, on_text);
@@ -67,9 +98,9 @@ pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str
             stream_on(&chain, None, q, on_text)
         }
         Provider::OpenRouter | Provider::Local => {
-            let a = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, &mut |_| {}) } else { answer_on(c, q) })?;
+            let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, &mut |_| {}) } else { answer_on(c, q) })?;
             on_text(&a);
-            Ok(a)
+            Ok((a, sources))
         }
     }
 }
@@ -88,7 +119,7 @@ where it stops, mid-word if it stops mid-word. Don't repeat any of it: write onl
     )
 }
 
-fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
+fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<(String, Vec<Source>)> {
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let start = |i: usize, so_far: &str| -> crate::stream::Attempt {
         let s = &chain[i];
@@ -115,7 +146,13 @@ fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Quest
         }
         crate::projord::fails_over(e)
     };
-    let (i, done, text) = crate::stream::run(chain.len(), wait, crate::stream::STALL, &start, &can_switch, on_text)?;
+    // Searching: one small orb circles the orb until the answer starts arriving (part P).
+    let mut searching = q.web.then(crate::orb::searching);
+    let mut on_text = |piece: &str| {
+        searching = None;
+        on_text(piece)
+    };
+    let (i, done, text) = crate::stream::run(chain.len(), wait, crate::stream::STALL, &start, &can_switch, &mut on_text)?;
     let (_, sources) = read(chain[i].provider, &done);
     let mut a = tidy(&text);
     if a.is_empty() {
@@ -126,15 +163,16 @@ fn stream_on(chain: &[RunSettings], wait: Option<std::time::Duration>, q: &Quest
             a.push_str(&format!(" That's from {name}."));
         }
     }
-    Ok(a)
+    Ok((a, sources))
 }
 
-fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
+fn answer_on(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>)> {
     let model = answer_model(s);
     let search = q.web && s.provider != Provider::Local;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
     let system = system_prompt(&today(), q, search, &facts);
     let req = request(s, &model, &system, &q.text, search)?;
+    let searching = search.then(crate::orb::searching);
     let v = match send(s.provider, req) {
         // Through Projord, a sign-in the relay refused is refreshed once.
         Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
@@ -143,6 +181,7 @@ fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
         }
         r => r?,
     };
+    drop(searching);
     let (text, sources) = read(s.provider, &v);
     let mut a = tidy(&text);
     if a.is_empty() {
@@ -156,7 +195,7 @@ fn answer_on(s: &RunSettings, q: &Question) -> Result<String> {
         a.push(' ');
         a.push_str(NO_WEB);
     }
-    Ok(a)
+    Ok((a, sources))
 }
 
 /// The fast model: Auto's quick-command model, or the service's fast one when the user picked an
@@ -524,6 +563,22 @@ fn strip_markup(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A searched answer's icons: each site once, in order, at most three, from the address or
+    /// (Gemini's redirects) the title.
+    #[test]
+    fn sites_for_icons() {
+        let src = |url: &str, title: &str| Source { url: url.into(), title: title.into() };
+        let s = vec![
+            src("https://www.reuters.com/a", ""),
+            src("https://reuters.com/b", ""),
+            src("https://vertexaisearch.cloud.google.com/grounding-api-redirect/x", "bbc.co.uk"),
+            src("https://en.wikipedia.org/wiki/X", ""),
+            src("https://apnews.com/y", ""),
+        ];
+        assert_eq!(sites(&s), vec!["reuters.com", "bbc.co.uk", "en.wikipedia.org"]);
+        assert!(sites(&[]).is_empty());
+    }
 
     fn settings(p: Provider) -> RunSettings {
         RunSettings {

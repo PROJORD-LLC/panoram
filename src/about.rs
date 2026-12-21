@@ -75,6 +75,9 @@ const VOICE: &[(&str, &str)] = &[
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,
 /// the chat kept in memory.
+/// What the orb in the bar shows (orb.rs, part P), so Pano can explain it when asked.
+const ORB: &str = "The orb in the bar: blue normally, orange for a warning, red only while asking before something that can't be undone, green for a moment when something lasting is done. It splits into six small orbs while a model or voice downloads, has one small orb circling it while searching the web, shows a ring of what's left when under half of the usage is left (green, then orange, then red), ripples with Pano's voice while speaking, shakes once when retrying, nods once when it didn't catch something, and dims slowly with no internet. An answer from a web search starts with the sites' icons, fetched through Projord so the sites don't learn what was asked.";
+
 fn limits() -> Vec<String> {
     vec![
         format!("Understand languages other than English: the speech model ({}) is English-only.", speech_model()),
@@ -199,6 +202,7 @@ pub fn facts() -> String {
     });
     line(format!("Usage sharing: {}.", if cfg.share_usage { "on" } else { "off" }));
     line(format!("Training Program: {}.", if crate::tester::joined() { "joined" } else { "not joined" }));
+    line(ORB.into());
 
     out.push_str("What Pano can do with the AI:\n");
     let tools: Vec<&'static str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();
