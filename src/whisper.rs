@@ -12,7 +12,10 @@ use tokenizers::Tokenizer;
 
 /// The speech model's home; about.rs names the model from it.
 pub const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
-/// The same model at half precision (Apache 2.0, like the original; every value checked equal).
+/// The same model at half precision on Projord's own server, tried first (Apache 2.0, like the
+/// original; every value checked equal).
+const OWN_REPO: &str = "https://builds.projord.com/models/whisper-base.en-f16";
+/// The same half-precision copy on Hugging Face, when Projord's server can't be reached.
 const HALF_REPO: &str = "https://huggingface.co/projord/whisper-base.en-f16/resolve/main";
 /// The half-precision file's SHA-256, so only that exact file is used.
 const HALF_SHA256: &str = "1f0175376850871f660778ad6bf9d029ae3f8b5e0e092c9f971dbc615942ddc4";
@@ -236,20 +239,20 @@ fn half_weights(dir: &Path) -> Result<std::path::PathBuf> {
     Ok(half)
 }
 
-/// Download any missing model files into `dir`: from Projord's half-precision copy on Hugging
-/// Face (half the size, the same numbers), or from OpenAI's original there when that copy can't
-/// be reached. A copy from the original is narrowed to half precision when it first loads.
+/// Download any missing model files into `dir`: from Projord's half-precision copy (half the
+/// size, the same numbers) on builds.projord.com, then on Hugging Face, or from OpenAI's original
+/// there when neither can be reached. A cut-off or wrong file from one source moves on to the next. A copy from the original is narrowed to half precision when it first loads.
 pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     for f in ["config.json", "tokenizer.json"] {
         if !dir.join(f).exists() {
-            download(&[HALF_REPO, REPO], f, &dir.join(f), None, ui)?;
+            download(&[OWN_REPO, HALF_REPO, REPO], f, &dir.join(f), None, ui)?;
         }
     }
     if dir.join(HALF_FILE).exists() || dir.join("model.safetensors").exists() {
         return Ok(());
     }
-    match download(&[HALF_REPO], "model.safetensors", &dir.join(HALF_FILE), Some(HALF_SHA256), ui) {
+    match download(&[OWN_REPO, HALF_REPO], "model.safetensors", &dir.join(HALF_FILE), Some(HALF_SHA256), ui) {
         Ok(()) => Ok(()),
         Err(e) => {
             crate::logs::append("speech", &format!("half-precision model unavailable ({e:#}), downloading the original"));
@@ -280,7 +283,8 @@ fn download(repos: &[&str], file: &str, to: &Path, sha256: Option<&str>, ui: &Ui
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         let tmp = to.with_extension("part");
-        let mut out = std::fs::File::create(&tmp)?;
+        let fetched = (|| -> Result<()> {
+            let mut out = std::fs::File::create(&tmp)?;
         let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
         let mut buf = vec![0u8; 1 << 16];
         let mut hash = Sha256::new();
@@ -303,9 +307,16 @@ fn download(repos: &[&str], file: &str, to: &Path, sha256: Option<&str>, ui: &Ui
         if let Some(want) = sha256 {
             let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if got != want {
-                let _ = std::fs::remove_file(&tmp);
                 bail!("{url} isn't the expected file (SHA-256 {got})");
             }
+        }
+        Ok(())
+        })();
+        if let Err(e) = fetched {
+            let _ = std::fs::remove_file(&tmp);
+            crate::logs::append("speech", &format!("{e:#}"));
+            last = e;
+            continue;
         }
         std::fs::rename(&tmp, to)?;
         return Ok(());
