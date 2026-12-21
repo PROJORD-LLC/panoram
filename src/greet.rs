@@ -38,7 +38,7 @@ pub fn line(s: &RunSettings) -> Option<String> {
     } else {
         format!("It's {part}. You don't know their name, so leave it out. Write only the line.")
     };
-    let raw = crate::llm::complete_text(s, &s.router_model, SYSTEM, &user).ok()?;
+    let raw = crate::llm::complete_simple(s, SYSTEM, &user).ok()?;
     let text = tidy(&raw, named)?;
     Some(crate::profile::fill(&text))
 }

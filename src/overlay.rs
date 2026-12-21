@@ -566,6 +566,11 @@ pub(crate) struct Bar {
     /// middle of the screen (None once it has settled).
     zoom: Spring,
     intro_until: Option<f32>,
+    /// What's left of today's Projord usage (part H), 0 to 1: None hides the ring.
+    usage: Option<f32>,
+    /// The ring showing (0 to 1, on the spring) and the share it sweeps to.
+    ring: Spring,
+    ring_f: Spring,
 }
 
 fn ease_out(x: f32) -> f32 {
@@ -599,6 +604,9 @@ impl Bar {
             seen: 0,
             zoom: Spring::at(1.0),
             intro_until: None,
+            usage: None,
+            ring: Spring::at(0.0),
+            ring_f: Spring::at(1.0),
             content: None,
             held: None,
             clicked_link: None,
@@ -954,6 +962,20 @@ impl Bar {
         }
     }
 
+    /// What's left of today's Projord usage, or None when it isn't counted (projord.rs).
+    pub fn set_usage(&mut self, left: Option<f32>) {
+        self.usage = left.map(|f| f.clamp(0.0, 1.0));
+    }
+
+    /// The ring's targets: shown under half left, sweeping to what's left.
+    fn ring_target(&self) -> (f32, f32) {
+        match self.usage {
+            Some(f) if f < RING_FROM => (1.0, f),
+            Some(f) => (0.0, f),
+            None => (0.0, self.ring_f.p),
+        }
+    }
+
     /// Advances one frame. `latest`: the newest caption. `busy`: Panoram is transcribing, deciding
     /// or acting.
     pub fn step(&mut self, dt: f32, voice: Reading, busy: bool, latest: &Shown) {
@@ -1058,6 +1080,9 @@ impl Bar {
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
         self.y.step(ty, dt, mk, mz);
+        let (ring, ring_f) = self.ring_target();
+        self.ring.step(ring, dt, k, z);
+        self.ring_f.step(ring_f, dt, k, z);
         // Closing eases into the circle without bouncing, and the bar is never smaller than it.
         let sz = if self.closing { 1.0 } else { z };
         self.w.step(tw, dt, k, sz);
@@ -1176,8 +1201,10 @@ impl Bar {
         };
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;
+        let (ring, ring_f) = self.ring_target();
+        let ringing = (self.ring.p - ring).abs() > 0.002 || self.ring.v.abs() > 0.01 || (self.ring_f.p - ring_f).abs() > 0.001 || self.ring_f.v.abs() > 0.01;
         let opening = self.t < self.open_at + 0.05 || self.intro_until.is_some();
-        moving || popping || revealing || recolouring || waves || self.busy || opening || self.drag.is_some()
+        moving || popping || revealing || recolouring || waves || ringing || self.busy || opening || self.drag.is_some()
     }
 
     /// Seconds until something shown is due to be taken down (to wake for it while at rest).
@@ -1264,7 +1291,18 @@ impl Bar {
         // Orb.
         let breath = if self.busy && !self.reduce { 1.0 + 0.07 * (t * std::f32::consts::TAU / 1.6).sin() } else { 1.0 };
         let listen = if self.voice_on && !self.closing && !self.reduce { self.level.min(1.0) } else { 0.0 };
-        let orb_r = ORB_R * dpi * breath * (1.0 + 0.12 * listen);
+        // Under half of today's usage left: the orb shrinks slightly and the ring shows round it.
+        let ring = self.ring.p.clamp(0.0, 1.2);
+        let ring_f = self.ring_f.p.clamp(0.0, 1.0);
+        let orb_r = ORB_R * dpi * breath * (1.0 + 0.12 * listen) * (1.0 - RING_SHRINK * self.ring.p.max(0.0));
+        let ring_on = ring > 0.01;
+        let ring_r = RING_R * dpi;
+        let ring_half = RING_W / 2.0 * dpi;
+        let ring_col = usage_colour(ring_f);
+        let ring_a = ring.min(1.0);
+        let sweep_end = ring_f * std::f32::consts::TAU;
+        // The arc's round ends: at the top, and where it stops.
+        let (cap_x, cap_y) = (ring_r * sweep_end.sin(), -ring_r * sweep_end.cos());
         let (orb_x, orb_y) = (x + ORB_C * dpi, y + ORB_C * dpi);
         // The orb is bubbly, never a plain disc: its edge ripples with your voice's pitch, the
         // light colour sweeps round its rim with the third catching the other side, and a shine
@@ -1288,7 +1326,7 @@ impl Bar {
             sweep[k] = 0.5 + 0.5 * (th + t * 0.8).sin();
             wobble[k] = 1.0 + 0.04 * (4.0 * th + t * 2.3).sin();
         }
-        let orb_reach = orb_r * (1.0 + amp * 2.0) + 14.0 * dpi;
+        let orb_reach = (orb_r * (1.0 + amp * 2.0) + 14.0 * dpi).max(if ring_on { ring_r + ring_half + dpi } else { 0.0 });
         let rings: Vec<(f32, f32, f32)> = (0..2)
             .map(|i| {
                 let life = 1.0 - (t * (0.7 + 0.5 * p) + i as f32 * 0.5).fract();
@@ -1350,6 +1388,29 @@ impl Bar {
                         let k = (((dy.atan2(dx) + std::f32::consts::PI) / std::f32::consts::TAU * ORB_ANGLES as f32) as usize)
                             .min(ORB_ANGLES - 1);
                         let (re, u) = (edge[k], sweep[k]);
+                        // The ring: a faint full track, and a round-ended arc from the top,
+                        // clockwise, to what's left.
+                        if ring_on {
+                            let track = (ring_half + 0.5 - (od - ring_r).abs()).clamp(0.0, 1.0);
+                            if track > 0.0 {
+                                over(&mut c, &mut a, [255.0; 3], track * 0.14 * ring_a * cover);
+                            }
+                            if ring_f > 0.002 {
+                                let mut ang = dx.atan2(-dy);
+                                if ang < 0.0 {
+                                    ang += std::f32::consts::TAU;
+                                }
+                                let dist = if ang <= sweep_end {
+                                    (od - ring_r).abs()
+                                } else {
+                                    dx.hypot(dy + ring_r).min((dx - cap_x).hypot(dy - cap_y))
+                                };
+                                let arc = (ring_half + 0.5 - dist).clamp(0.0, 1.0);
+                                if arc > 0.0 {
+                                    over(&mut c, &mut a, ring_col, arc * ring_a * cover);
+                                }
+                            }
+                        }
                         if od > re {
                             let g = (-(od - re) / ((3.0 + 6.0 * listen) * dpi)).exp() * (0.3 + 0.45 * listen);
                             over(&mut c, &mut a, mix(col, c0, 0.3 + 0.5 * u), g * cover);
@@ -1405,6 +1466,64 @@ impl Bar {
             }
         }
     }
+}
+
+/// The usage ring (part H, approved in the part P mock-up): shown under half left, around an orb
+/// 17% smaller, 21 px from its centre, 3 px wide.
+const RING_FROM: f32 = 0.5;
+const RING_SHRINK: f32 = 0.17;
+const RING_R: f32 = 21.0;
+const RING_W: f32 = 3.0;
+
+/// The ring's colour for what's left: green at half, orange at a quarter, red at none, blended in
+/// OKLCH so it stays bright between them (no muddy brown). The bar's own green, orange and red.
+fn usage_colour(left: f32) -> [f32; 3] {
+    let f = left.clamp(0.0, 0.5);
+    let (a, b, t) = if f < 0.25 { (RED[1], ORANGE[1], f / 0.25) } else { (ORANGE[1], GREEN[1], (f - 0.25) / 0.25) };
+    let (p, q) = (oklch(a), oklch(b));
+    let mut dh = q[2] - p[2];
+    if dh > std::f32::consts::PI {
+        dh -= std::f32::consts::TAU;
+    }
+    if dh < -std::f32::consts::PI {
+        dh += std::f32::consts::TAU;
+    }
+    let (l, c, h) = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + dh * t);
+    from_oklab([l, c * h.cos(), c * h.sin()])
+}
+
+/// sRGB (0-255) to OKLCH: lightness, chroma, hue in radians.
+fn oklch(c: [f32; 3]) -> [f32; 3] {
+    let lin = |u: f32| {
+        let u = u / 255.0;
+        if u <= 0.04045 { u / 12.92 } else { ((u + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let lab = [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ];
+    [lab[0], lab[1].hypot(lab[2]), lab[2].atan2(lab[1])]
+}
+
+/// OKLab to sRGB (0-255), clipped.
+fn from_oklab(o: [f32; 3]) -> [f32; 3] {
+    let l = (o[0] + 0.396_337_78 * o[1] + 0.215_803_76 * o[2]).powi(3);
+    let m = (o[0] - 0.105_561_346 * o[1] - 0.063_854_17 * o[2]).powi(3);
+    let s = (o[0] - 0.089_484_18 * o[1] - 1.291_485_5 * o[2]).powi(3);
+    let unlin = |u: f32| {
+        let u = u.clamp(0.0, 1.0);
+        255.0 * if u <= 0.003_130_8 { 12.92 * u } else { 1.055 * u.powf(1.0 / 2.4) - 0.055 }
+    };
+    [
+        unlin(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        unlin(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
+        unlin(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+    ]
 }
 
 /// Paints `src` at alpha `sa` over the straight colour `c` with alpha `a`.
@@ -1758,6 +1877,7 @@ mod imp {
                 bar.intro(hold);
             }
             let was_shown = bar.shown();
+            bar.set_usage(crate::projord::ring_fraction());
             bar.step(dt, voice.read(), busy, &captions.get_full());
             if bar.shown() && !was_shown {
                 // Opening: the screen or the motion setting may have changed while hidden.
@@ -1915,6 +2035,32 @@ mod tests {
         for _ in 0..(secs / DT) as usize {
             bar.step(DT, voice, busy, latest);
         }
+    }
+
+    /// Under half of today's usage left: the ring springs in and the orb shrinks; above half,
+    /// nothing extra. Its colour goes green, orange, red, bright all the way.
+    #[test]
+    fn usage_ring_shows_under_half() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.set_usage(Some(0.8));
+        run(&mut bar, 1.0, TALK, false, &none);
+        assert!(bar.ring.p.abs() < 0.01, "no ring above half");
+        bar.set_usage(Some(0.2));
+        run(&mut bar, 2.0, TALK, false, &none);
+        assert!((bar.ring.p - 1.0).abs() < 0.01 && (bar.ring_f.p - 0.2).abs() < 0.01);
+        bar.set_usage(None);
+        run(&mut bar, 2.0, TALK, false, &none);
+        assert!(bar.ring.p.abs() < 0.01, "no ring when usage isn't counted");
+
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.5);
+        assert!(close(usage_colour(0.5), GREEN[1]), "{:?}", usage_colour(0.5));
+        assert!(close(usage_colour(0.25), ORANGE[1]), "{:?}", usage_colour(0.25));
+        assert!(close(usage_colour(0.0), RED[1]), "{:?}", usage_colour(0.0));
+        // Between orange and green it stays bright: no muddy brown, as a plain RGB mix gives.
+        let mid = usage_colour(0.375);
+        let plain = mix(ORANGE[1], GREEN[1], 0.5);
+        assert!(oklch(mid)[1] > oklch(plain)[1] + 0.02, "{mid:?}");
     }
 
     /// Panoram's start: big in the middle while the intro plays, then to its spot and its usual

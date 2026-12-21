@@ -13,6 +13,32 @@ pub fn gemini_url(model: &str) -> String {
     format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 }
 
+/// Where a Gemini request goes, and its headers: Google with the person's key, or Projord's
+/// relay with their Projord sign-in (projord.rs). The body and the answer are the same either way.
+pub fn gemini_endpoint(s: &RunSettings, model: &str) -> Result<(String, Vec<(String, String)>)> {
+    if s.projord {
+        return crate::projord::relay(Provider::Gemini, model);
+    }
+    Ok((gemini_url(model), vec![("x-goog-api-key".into(), s.api_key.clone()), ("content-type".into(), "application/json".into())]))
+}
+
+/// POSTs a Gemini request (see [`gemini_endpoint`]). Through Projord, a sign-in the relay refuses
+/// (it ran out early, or the session changed) is refreshed and the request sent once more.
+pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> {
+    let send = || -> Result<Value> {
+        let (url, h) = gemini_endpoint(s, model)?;
+        let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        post_json(&url, &refs, body)
+    };
+    match send() {
+        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+            crate::account::drop_access_token();
+            send()
+        }
+        r => r,
+    }
+}
+
 /// One shared HTTP client for the whole app. It keeps finished connections open, so later
 /// requests skip the DNS lookup and TLS handshake (~100-300 ms each).
 fn agent() -> &'static ureq::Agent {
@@ -88,6 +114,11 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             Err(e) => return Err(anyhow!("network error: {e}")),
         };
         let status = resp.status().as_u16();
+        let relay = crate::projord::is_relay(url);
+        if relay {
+            let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+            crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+        }
         let text = resp
             .body_mut()
             .with_config()
@@ -98,6 +129,12 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"))?;
             crate::usage::record(&v);
             return Ok(v);
+        }
+        // Projord's relay: out of usage isn't retried.
+        if relay && status == 429 {
+            if let Some(out) = crate::projord::out_of_usage(&text) {
+                return Err(out.into());
+            }
         }
         let retryable = status == 429 || status == 529 || status >= 500;
         if retryable && attempt < 3 {
@@ -169,6 +206,20 @@ pub fn local_extras(s: &RunSettings, body: &mut Value) {
     }
 }
 
+/// A simple request (understanding what was said, a short line): on Projord's AI, the model on
+/// this computer when one is installed, stepping up to the relay if it fails; otherwise
+/// [`complete_text`] with the router model.
+pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<String> {
+    if let Some(local) = &s.simple_local {
+        match complete_text(local, &local.router_model, system, user) {
+            Ok(t) if !t.trim().is_empty() => return Ok(t),
+            Ok(_) => crate::logs::append("projord", "the local model answered nothing; stepping up"),
+            Err(e) => crate::logs::append("projord", &format!("the local model failed ({e:#}); stepping up")),
+        }
+    }
+    complete_text(s, &s.router_model, system, user)
+}
+
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.
 pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<String> {
     complete_text_usage(s, model, system, user).map(|(t, _)| t)
@@ -235,13 +286,18 @@ pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &st
             if !think {
                 body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "minimal" } });
             }
-            let v = post_lean(
-                &LEAN_REFUSED[2],
-                "generationConfig",
-                &gemini_url(model),
-                &[("x-goog-api-key", s.api_key.as_str()), ("content-type", "application/json")],
-                body,
-            )?;
+            let (url, h) = gemini_endpoint(s, model)?;
+            let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let v = match post_lean(&LEAN_REFUSED[2], "generationConfig", &url, &refs, body.clone()) {
+                // Through Projord, a refused sign-in is refreshed once.
+                Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
+                    crate::account::drop_access_token();
+                    let (url, h) = gemini_endpoint(s, model)?;
+                    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    post_lean(&LEAN_REFUSED[2], "generationConfig", &url, &refs, body)?
+                }
+                r => r?,
+            };
             Ok((gemini_text(&v), v["usageMetadata"].clone()))
         }
     }

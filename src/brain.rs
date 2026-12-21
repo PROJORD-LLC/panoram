@@ -756,11 +756,7 @@ impl Gemini {
                 .map(|(n, d, s)| json!({ "name": n, "description": d, "parameters": s }))
                 .collect::<Vec<_>>() }],
         });
-        let v = post_json(
-            &llm::gemini_url(&self.s.agent_model),
-            &[("x-goog-api-key", self.s.api_key.as_str()), ("content-type", "application/json")],
-            &body,
-        )?;
+        let v = llm::post_gemini(&self.s, &self.s.agent_model, &body)?;
         let cand = &v["candidates"][0];
         let content = cand["content"].clone();
         if content.is_null() {
