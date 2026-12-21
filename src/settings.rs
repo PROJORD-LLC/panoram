@@ -482,12 +482,19 @@ pub fn model_change(text: &str, list: Option<&[String]>) -> Option<Change> {
 
 /// The service's models, for "what models are there?". `list` is `None` until it's fetched.
 pub fn models_text(list: Option<&[String]>) -> String {
-    let v = view();
+    models_text_in(&view(), list)
+}
+
+fn models_text_in(v: &View, list: Option<&[String]>) -> String {
+    // On Projord's AI there's no list to pick from: Projord picks for each request.
+    if v.projord {
+        return PROJORD_MODELS.to_string();
+    }
     let Some(list) = list.filter(|l| !l.is_empty()) else {
-        return format!("I couldn't get the list of models from {} yet. Try again in a moment.", service(&v));
+        return format!("I couldn't get the list of models from {} yet. Try again in a moment.", service(v));
     };
     const SHOWN: usize = 8;
-    let mut lines = vec![format!("Models from {}:", service(&v))];
+    let mut lines = vec![format!("Models from {}:", service(v))];
     for id in list.iter().take(SHOWN) {
         let mut uses = Vec::new();
         if *id == v.agent_model || v.fast_model.as_deref() == Some(id.as_str()) {
@@ -549,6 +556,14 @@ mod tests {
         assert_eq!(wants_connect("Change to Gemini"), None);
         assert_eq!(wants_connect("Change the AI service"), Some(None));
         assert_eq!(change("Turn on the lights in Minecraft"), None);
+    }
+
+    #[test]
+    fn projords_ai_offers_no_model_choice() {
+        let list = vec!["claude-sonnet-5-5".to_string()];
+        let projord = View { projord: true, ..Default::default() };
+        assert_eq!(models_text_in(&projord, Some(&list)), PROJORD_MODELS);
+        assert_ne!(models_text_in(&View::default(), Some(&list)), PROJORD_MODELS);
     }
 
     #[test]
