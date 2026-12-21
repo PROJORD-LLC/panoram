@@ -397,6 +397,12 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                     ui.notice(agreement::ABOUT_TERMS, Tone::Normal, agreement::LINKS);
                     say(agreement::ABOUT_TERMS);
                 }
+                // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
+                _ if crate::setup_ai::is_request(&heard.text) => {
+                    let line = format!("{} {}", crate::setup_ai::OFF_TOPIC, agreement::UNCLEAR);
+                    ui.notice(line.clone(), Tone::Normal, agreement::LINKS);
+                    say(&line);
+                }
                 _ => {
                     crate::orb::unclear();
                     ui.notice(agreement::UNCLEAR, Tone::Warning, agreement::LINKS);
@@ -413,8 +419,6 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
 /// their own goes on the Projord account too; otherwise it stays on this computer.
 fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>) {
     use crate::profile::{self, Confirm};
-    // Pano's setup model on this computer, while no AI is connected yet.
-    let _setup_model = (!crate::config::Config::load().connected()).then(crate::setup_model::Session::begin);
     // Expected answers for the speech model, changed with the name being checked. Cleared before
     // it's set again, so the guard puts back the hint from before this step.
     let mut hear: Option<crate::whisper::HintGuard> = None;
@@ -435,7 +439,6 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
     let ask = |text: &str| {
         ui.notice(text.to_string(), Tone::Normal, &[]);
         say(text);
-        crate::setup_ai::pano_said(text);
     };
     let from_account = crate::account::signed_in()
         .and_then(|_| crate::account::profile_name().ok().flatten())
@@ -491,17 +494,25 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             return;
         }
         // The phrases here first; only what they miss goes to the setup model on this computer
-        // (setup_ai.rs), as one of this step's tools.
+        // (setup_ai.rs), as one of this step's tools. A request, a question or a control it's
+        // sure of comes first, so "open Chrome" isn't taken for a name.
         let missed = match &checking {
             Some((n, _)) => matches!(profile::understood(&heard.text, n), Some(Confirm::Unclear)),
             None => profile::heard_name(&heard.text).is_none(),
         };
-        let ai = if missed {
-            let _busy = ui.busy();
-            crate::setup_ai::understand(&crate::setup_ai::Step::Name(checking.as_ref().map(|(n, _)| n.clone())), &heard.text)
-        } else {
-            None
-        };
+        let ai = crate::setup_ai::understand(&crate::setup_ai::Step::Name(checking.as_ref().map(|(n, _)| n.clone())), &heard.text).filter(|m| {
+            use crate::setup_ai::Tool;
+            missed || (m.sure && matches!(m.tool, Tool::OffTopic | Tool::Answer(_) | Tool::Control(_)))
+        });
+        // Without the setup model: a request still isn't a name (setup_ai.rs `may_act`).
+        if ai.is_none() && crate::setup_ai::is_request(&heard.text) {
+            let again = match &checking {
+                Some((n, _)) => format!("Should I call you {n}?"),
+                None => "What should I call you?".to_string(),
+            };
+            ask(&format!("{} {again}", crate::setup_ai::OFF_TOPIC));
+            continue;
+        }
         // The setup model's answer to the name, when it gave one.
         let (mut picked, mut picked_name): (Option<Confirm>, Option<String>) = (None, None);
         if let Some(m) = ai {
@@ -1033,7 +1044,6 @@ fn connect_by_voice(
     let ask = |text: &str, tone: Tone| {
         ui.notice(text.to_string(), tone, &[]);
         say(text);
-        crate::setup_ai::pano_said(text);
     };
     let _hear = crate::whisper::hint(connect::HEAR);
     let mut chatter = ChatterCount::new(true);
@@ -1056,9 +1066,6 @@ fn connect_by_voice(
     };
     // What Pano wasn't sure of and asked about first ("Should I open OpenRouter's page?").
     let mut asked_first: Option<crate::setup_ai::Meant> = None;
-    // Pano's setup model on this computer during first setup (not when connecting from settings,
-    // where the connected AI carries on); stopped when this step ends.
-    let _setup_model = from_settings.is_none().then(crate::setup_model::Session::begin);
     // "Later" at the AI step, during first setup: Pano says so and turns off (Panoram stays in the
     // tray), and setup picks up at this step next time.
     let pausable = |wait: &Wait| from_settings.is_none() && matches!(wait, Wait::Choice | Wait::Own | Wait::Key(_));
@@ -1187,6 +1194,14 @@ fn connect_by_voice(
             pause(&wait);
             return false;
         }
+        // "The first one" etc. in the order this step lists them, and "try again" after the
+        // sign-in page timed out, was turned down or couldn't open: read here, before the rest.
+        let first = match wait {
+            Wait::Choice => connect::ordinal(&heard.text, false),
+            Wait::Own => connect::ordinal(&heard.text, true),
+            _ => None,
+        }
+        .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
         // The setup model on this computer (setup_ai.rs): what was meant, as one of this step's
         // tools. A yes to what it asked about first does it; a no doesn't.
         let ai = match asked_first.take().map(|m| (crate::free_model::answer(&heard.text), m)) {
@@ -1195,10 +1210,9 @@ fn connect_by_voice(
                 ask(&format!("Okay. {}", next(&wait)), Tone::Normal);
                 continue;
             }
-            _ => {
-                let _busy = ui.busy();
-                crate::setup_ai::understand(&step_of(&wait), &heard.text)
-            }
+            // From settings, the connected AI carries on: set phrases and the sorter, as before.
+            _ if first.is_some() || from_settings.is_some() => None,
+            _ => crate::setup_ai::understand(&step_of(&wait), &heard.text),
         };
         let mut from_ai: Option<&'static str> = None;
         if let Some(m) = &ai {
@@ -1315,18 +1329,17 @@ fn connect_by_voice(
                 None => {}
             }
         }
-        // "The first one" etc. in the order this step lists them, and signing in to Projord,
-        // before the set phrases and the small model on this computer.
-        let first = match wait {
-            Wait::Choice => connect::ordinal(&heard.text, false),
-            Wait::Own => connect::ordinal(&heard.text, true),
-            _ => None,
-        }
-        .or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"))
-        // "Try again" after the sign-in page timed out, was turned down or couldn't open.
-        .or_else(|| (matches!(wait, Wait::Choice) && connect::wants_retry(&heard.text)).then_some("sign_in"));
+        // Signing in to Projord, before the set phrases and the sorter.
+        let first = first.or_else(|| connect::wants_sign_in(&heard.text).then_some("sign_in"));
         // What was meant: the setup model's pick, or the set phrases with the sorter behind them.
         let meant = if ai.is_some() { from_ai } else { first.or_else(|| connect::meant(&heard.text)) };
+        // A request: only setup until an AI is connected (setup_ai.rs `may_act`). Said once, with
+        // what's needed next; the setup model says so itself (`Tool::OffTopic`).
+        if from_settings.is_none() && ai.is_none() && meant.is_none() && crate::setup_ai::is_request(&heard.text) {
+            chatter.heard(true);
+            ask(&format!("{} {}", crate::setup_ai::OFF_TOPIC, next(&wait)), Tone::Normal);
+            continue;
+        }
         // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
         // and after a few in a row Pano turns off rather than repeating itself.
         match chatter.heard(meant.is_some()) {
@@ -1379,7 +1392,13 @@ fn connect_by_voice(
         let mut done: Option<Connection> = None;
         // A choice can be (re)made at any point.
         match meant {
-            Some("local") if !matches!(wait, Wait::FreeModel) => match find_local() {
+            Some("local") if !matches!(wait, Wait::FreeModel) => match {
+                // Set phrases: what they called it, for finding it (the setup model keeps its own).
+                if ai.is_none() {
+                    crate::setup_ai::note_local_hint(&heard.text);
+                }
+                find_local()
+            } {
                 Some(c) => done = Some(c),
                 None => wait = offer_free(&mut setup),
             },
@@ -1553,7 +1572,6 @@ fn sign_in_by_voice(
     let tell = |(shown, said): (String, String), tone: Tone| {
         ui.notice(shown, tone, &[]);
         say(&said);
-        crate::setup_ai::pano_said(&said);
     };
     let warn = |text: &str| tell((text.to_string(), text.to_string()), Tone::Warning);
     // What Pano wasn't sure of and asked about first.
@@ -1727,6 +1745,13 @@ fn sign_in_by_voice(
             next = Instant::now();
             continue;
         }
+        // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
+        if crate::setup_ai::is_request(&heard.text) {
+            chatter.heard(true);
+            let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
+            tell((format!("{} {shown}", crate::setup_ai::OFF_TOPIC), format!("{} {said}", crate::setup_ai::OFF_TOPIC)), Tone::Normal);
+            continue;
+        }
         // Anything else: reminded once, then left alone (they may be signing in while talking).
         if chatter.heard(false) == Chatter::Quiet {
             ui.clear_caption();
@@ -1749,6 +1774,17 @@ fn controller(
     first: Option<ears::Heard>,
     asleep: Arc<AtomicBool>,
 ) {
+    // The setup-only rule (setup_ai.rs `may_act`): this is the part that acts on the computer, so
+    // it runs only once the terms are agreed and an AI is connected. Before that, only setup runs
+    // (`start_agreement`).
+    if !crate::setup_ai::ai_ready(&crate::config::Config::load()) {
+        ui.log("Not started: setup comes first (the terms, then an AI).");
+        if let Ok(mut r) = off_reason.lock() {
+            *r = "setup isn't finished".into();
+        }
+        running.store(false, Ordering::Relaxed);
+        return;
+    }
     let action = match &settings.fast_model {
         Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
         None => settings.agent_model.clone(),

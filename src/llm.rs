@@ -325,38 +325,6 @@ fn complete_simple_on(s: &RunSettings, system: &str, user: &str) -> Result<Strin
     complete_text(s, &s.router_model, system, user)
 }
 
-/// [`complete_text`] on a server that speaks the OpenAI format, with the answer held to a JSON
-/// schema (llama.cpp turns it into a grammar, so a small model can't answer outside it), no
-/// randomness and a short answer. Pano's setup model uses it (setup_ai.rs).
-pub fn complete_json(s: &RunSettings, model: &str, system: &str, user: &str, schema: &Value, max_tokens: u32) -> Result<String> {
-    if !s.provider.is_compatible() {
-        bail!("{} doesn't take a JSON schema here", s.provider.label());
-    }
-    let mut body = json!({
-        "model": model,
-        "max_tokens": max_tokens,
-        "temperature": 0,
-        "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": user },
-        ],
-        "response_format": { "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": schema } },
-    });
-    local_extras(s, &mut body);
-    // Pano's setup model is asked before the terms too: it runs on this computer, Panoram started
-    // it, and nothing goes anywhere else (setup_model.rs). Every other server waits for the terms.
-    if crate::setup_model::is_ours(&s.base_url) {
-        let mut r = agent().post(&chat_url(&s.base_url)).send_json(&body)?;
-        let status = r.status().as_u16();
-        let v: Value = r.body_mut().read_json()?;
-        if status >= 400 {
-            bail!("HTTP {status}: {}", v.to_string().chars().take(300).collect::<String>());
-        }
-        return Ok(chat_text(&v));
-    }
-    Ok(chat_text(&post_compat(s, &body)?))
-}
-
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.
 pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<String> {
     complete_text_usage(s, model, system, user).map(|(t, _)| t)
