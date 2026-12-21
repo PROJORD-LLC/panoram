@@ -12,10 +12,10 @@
 //! windows, Windows sign-in and security prompts, Panoram itself, programs the tester blocks, and
 //! anything while paused (Ctrl+Alt+P, or saying "pause recording").
 //!
-//! Blacked out before anything is written (censor.rs): in mail and money programs and on webmail
-//! and banking sites, everything but the program's own controls, with typing there recorded as
+//! Blacked out before anything is written (censor.rs): in mail, messaging and money programs and
+//! on webmail, messaging and banking sites, everything but the program's own controls, with typing there recorded as
 //! "typed"; in any window, text that looks like a card, account, ID or phone number, an email
-//! address or a one-time code, and typing into a field that asks for one. A mail or bank window
+//! address or a one-time code, and typing into a field that asks for one. A mail, chat or bank window
 //! isn't recorded at all while it can't be read, or until it's read again after it changes.
 //!
 //! Each program is recorded for at most two hours a day: more of the same teaches little.
@@ -1550,7 +1550,7 @@ mod imp {
             let grab_ms = t_grab.elapsed().as_secs_f64() * 1000.0;
 
             // What's private is blacked out of the full-size picture before anything is kept, and
-            // the small picture and close-up are made again from it (censor.rs). A mail or bank
+            // the small picture and close-up are made again from it (censor.rs). A mail, chat or bank
             // window that hasn't been read since it last changed isn't recorded at all.
             let t_censor = Instant::now();
             if rgb != last_raw || inputs.key_presses() > 0 || !inputs.clicked().is_empty() || inputs.wheel() != 0 {
@@ -1643,7 +1643,7 @@ mod imp {
                             hwnd: key,
                             program: s.program.clone(),
                             exe: s.exe.clone(),
-                            // On a mail or bank page, only the kind of page and its site.
+                            // On a mail, chat or bank page, only the kind of page and its site.
                             window_title: censor::title_for_record(&s.title, place, host.as_deref()),
                             started,
                             opened: Instant::now(),

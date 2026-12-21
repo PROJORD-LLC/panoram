@@ -1,15 +1,15 @@
 //! Censoring what the Training Program records, before anything is written.
 //!
-//! Mail and banking stay in the recordings, so Pano learns to use them, but what's in them
+//! Mail, chat and banking stay in the recordings, so Pano learns to use them, but what's in them
 //! doesn't. Each picture is checked against what the window's accessibility interface says is
 //! on screen (UI Automation on Windows): every element's text and where it is.
 //!
-//! - **Mail and bank windows** ([`place_of_program`], [`place_of_host`], [`place_of_title`]):
-//!   mail programs, money programs, and browsers showing a webmail or banking site (read from the
+//! - **Mail, chat and bank windows** ([`place_of_program`], [`place_of_host`], [`place_of_title`]):
+//!   mail, messaging and money programs, and browsers showing a webmail, messaging or banking site (read from the
 //!   page's address, or the window title when there's no address). The whole window is blacked
 //!   out except the program's own controls: buttons, menu items, tabs, check boxes, links and
 //!   labels whose every word is a common interface word ([`UI_WORDS`]), small, and with nothing
-//!   from [`sensitive`] in them. Names, subjects, message text, balances, transactions and what's
+//!   from [`sensitive`] in them. Names, subjects, messages, balances, transactions and what's
 //!   typed in fields stay black. Everything typed there is recorded as "typed", with Enter, Tab,
 //!   Backspace, arrows and shortcuts kept.
 //! - **Every window**: any element whose text looks like a card number (Luhn check), an account or
@@ -17,7 +17,7 @@
 //!   Insurance number, an email address, a phone number or a one-time code is blacked out
 //!   ([`sensitive`]). So is a password field. Typing into a field whose name asks for one of these,
 //!   or whose text has one, is recorded as "typed".
-//! - **Fails closed.** In a mail or bank window, in a window where something sensitive was found,
+//! - **Fails closed.** In a mail, chat or bank window, in a window where something sensitive was found,
 //!   and in a browser page not read yet, a picture is recorded only when the window was read,
 //!   completely, after the picture last changed. Until then nothing is recorded for that moment:
 //!   no picture, close-up, keyframe or keys.
@@ -26,7 +26,7 @@
 //! from it, so every file written (and every keyframe taken from it) is censored the same way.
 //!
 //! What it can't see: text a program draws without telling the accessibility interface (games,
-//! some canvas-drawn pages, pictures of text such as a scanned check), outside mail and bank
+//! some canvas-drawn pages, pictures of text such as a scanned check), outside mail, chat and bank
 //! windows. In those windows it's covered anyway, as everything but the controls is.
 
 use regex::Regex;
@@ -35,10 +35,12 @@ use std::sync::LazyLock;
 /// A box in the window, as shares of its inside (0-1): left, top, right, bottom.
 pub type Rect = [f32; 4];
 
-/// A mail or bank window: everything but the program's controls is blacked out.
+/// A mail, chat or bank window: everything but the program's controls is blacked out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Mail,
+    /// Messaging: chat apps, team chat, direct messages.
+    Chat,
     Bank,
 }
 
@@ -46,6 +48,7 @@ impl Place {
     pub fn name(self) -> &'static str {
         match self {
             Place::Mail => "mail",
+            Place::Chat => "chat",
             Place::Bank => "bank",
         }
     }
@@ -66,6 +69,16 @@ const MONEY_PROGRAMS: &[&str] = &[
     "qw", "quicken", "moneydance", "gnucash", "moneymoney", "banktivity", "kmymoney", "homebank", "msmoney", "microsoft money",
     "moneywiz", "ynab",
 ];
+/// Messaging programs: chat apps, team chat, text messages from a phone.
+const CHAT_PROGRAMS: &[&str] = &[
+    "slack", "teams", "ms-teams", "msteams", "microsoft teams", "microsoft teams (work or school)", "microsoft teams classic",
+    "discord", "discordptb", "discordcanary", "whatsapp", "whatsapp.root", "whatsapp beta", "telegram", "telegram desktop",
+    "ayugram", "signal", "signal beta", "messenger", "facebook messenger", "skype", "skypeapp", "lync", "skype for business",
+    "zoom", "zoom workplace", "google chat", "messages", "imessage", "element", "element-desktop", "viber", "line", "wechat",
+    "weixin", "wechatapp", "kakaotalk", "mattermost", "rocket.chat", "wire", "threema", "beeper", "franz", "ferdium", "rambox",
+    "zulip", "keybase", "jami", "pidgin", "hexchat", "mirc", "phoneexperiencehost", "phone link", "your phone", "groupme",
+    "chatwork", "webex", "ciscocollabhost", "ringcentral", "dingtalk", "lark", "feishu", "qq", "zalo",
+];
 /// Parts of a program's own name that make it a mail or money program wherever they appear.
 const PROGRAM_PARTS: &[(&str, Place)] = &[
     ("outlook", Place::Mail),
@@ -75,9 +88,16 @@ const PROGRAM_PARTS: &[(&str, Place)] = &[
     ("betterbird", Place::Mail),
     ("mailspring", Place::Mail),
     ("quicken", Place::Bank),
+    ("slack", Place::Chat),
+    ("microsoft teams", Place::Chat),
+    ("discord", Place::Chat),
+    ("whatsapp", Place::Chat),
+    ("telegram", Place::Chat),
+    ("skype", Place::Chat),
+    ("messenger", Place::Chat),
 ];
 
-/// A mail or money program, by its file name (`stem`) or own name (`program`).
+/// A mail, messaging or money program, by its file name (`stem`) or own name (`program`).
 pub fn place_of_program(stem: &str, program: &str) -> Option<Place> {
     let (stem, program) = (stem.trim().to_lowercase(), program.trim().to_lowercase());
     for name in [&stem, &program] {
@@ -86,6 +106,9 @@ pub fn place_of_program(stem: &str, program: &str) -> Option<Place> {
         }
         if MONEY_PROGRAMS.contains(&name.as_str()) {
             return Some(Place::Bank);
+        }
+        if CHAT_PROGRAMS.contains(&name.as_str()) {
+            return Some(Place::Chat);
         }
     }
     PROGRAM_PARTS.iter().find(|(part, _)| program.contains(part) || stem.contains(part)).map(|(_, p)| *p)
@@ -120,6 +143,27 @@ const MAIL_PATHS: &[(&str, &str)] = &[
     ("live.com", "/mail"),
     ("zoho.com", "/mail"),
     ("aol.com", "/webmail"),
+];
+/// Messaging sites: the host, or any host ending in "." and it.
+const CHAT_DOMAINS: &[&str] = &[
+    "slack.com", "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "web.whatsapp.com", "web.telegram.org",
+    "messenger.com", "chat.google.com", "messages.google.com", "voice.google.com", "web.skype.com", "app.element.io",
+    "web.wechat.com", "wx.qq.com", "cloud.mattermost.com", "rocket.chat", "zulipchat.com", "chat.zalo.me", "app.intercom.com",
+    "web.groupme.com", "chat.reddit.com", "app.zoom.us", "discordapp.com", "app.chatwork.com", "web.webex.com",
+    "app.ringcentral.com", "web.kakao.com", "app.beeper.com", "app.slack.com",
+];
+/// Messaging under a path of a bigger site: (host, path start).
+const CHAT_PATHS: &[(&str, &str)] = &[
+    ("discord.com", "/channels"),
+    ("discord.com", "/app"),
+    ("linkedin.com", "/messaging"),
+    ("x.com", "/messages"),
+    ("x.com", "/i/chat"),
+    ("twitter.com", "/messages"),
+    ("facebook.com", "/messages"),
+    ("instagram.com", "/direct"),
+    ("reddit.com", "/chat"),
+    ("teams.microsoft.com", "/"),
 ];
 /// Banks, payments, brokers, crypto exchanges, credit bureaus and tax sites: the host, or any host
 /// ending in "." and it.
@@ -181,7 +225,7 @@ fn under(host: &str, domain: &str) -> bool {
     host == domain || host.strip_suffix(domain).is_some_and(|h| h.ends_with('.'))
 }
 
-/// A webmail or banking site, by its host and path.
+/// A webmail, messaging or banking site, by its host and path.
 pub fn place_of_host(host: &str, path: &str) -> Option<Place> {
     let host = host.trim_start_matches("www.");
     if MAIL_DOMAINS.iter().any(|d| under(host, d))
@@ -189,6 +233,9 @@ pub fn place_of_host(host: &str, path: &str) -> Option<Place> {
         || ["mail.", "webmail.", "email.", "inbox."].iter().any(|p| host.starts_with(p))
     {
         return Some(Place::Mail);
+    }
+    if CHAT_DOMAINS.iter().any(|d| under(host, d)) || CHAT_PATHS.iter().any(|(h, p)| host == *h && path.starts_with(p)) {
+        return Some(Place::Chat);
     }
     if BANK_DOMAINS.iter().any(|d| under(host, d)) {
         return Some(Place::Bank);
@@ -216,6 +263,13 @@ pub fn place_of_host(host: &str, path: &str) -> Option<Place> {
     None
 }
 
+/// A whole part of a window title (between " - ", " | " and the like) that names a messaging app.
+const CHAT_TITLE_PARTS: &[&str] = &[
+    "Slack", "Discord", "WhatsApp", "Telegram", "Messenger", "Skype", "Microsoft Teams", "Teams", "Google Chat", "Signal",
+    "Viber", "WeChat", "Element", "Messages", "Google Messages", "Mattermost", "Zoom", "Zoom Workplace", "LINE", "Phone Link",
+];
+/// Phrases in a window title that mean messaging.
+const CHAT_TITLE: &[&str] = &["whatsapp", "microsoft teams", "google chat", "facebook messenger", "messenger.com", "telegram web"];
 /// Phrases in a window title that mean mail or a bank, when there's no address to read.
 const MAIL_TITLE: &[&str] = &[
     "gmail", "yahoo mail", "proton mail", "protonmail", "icloud mail", "zoho mail", "aol mail", "fastmail", "tuta mail",
@@ -229,7 +283,7 @@ const BANK_TITLE: &[&str] = &[
     "chase.com", "td bank", "pnc bank", "truist", "usaa", "e*trade", "cash app",
 ];
 
-/// Mail or a bank, by the window title alone. Conservative: only words that mean it ("Bankrate:
+/// Mail, messaging or a bank, by the window title alone. Conservative: only words that mean it ("Bankrate:
 /// best savings rates" isn't a bank).
 pub fn place_of_title(title: &str) -> Option<Place> {
     let lower = title.to_lowercase();
@@ -244,6 +298,11 @@ pub fn place_of_title(title: &str) -> Option<Place> {
     let outlook = title.split(['-', '|', '\u{2014}', '\u{2013}', '\u{00b7}']).map(str::trim).any(|p| p == "Outlook" || p == "Mail");
     if outlook || MAIL_TITLE.iter().any(|p| words(p)) {
         return Some(Place::Mail);
+    }
+    // A messaging app's name as a whole part ("general - Acme - Slack"), not "signal processing".
+    let chat_part = title.split(['-', '|', '\u{2014}', '\u{2013}', '\u{00b7}']).map(str::trim).any(|p| CHAT_TITLE_PARTS.contains(&p));
+    if chat_part || CHAT_TITLE.iter().any(|p| words(p)) {
+        return Some(Place::Chat);
     }
     if BANK_TITLE.iter().any(|p| words(p)) {
         return Some(Place::Bank);
@@ -405,7 +464,7 @@ pub fn sensitive_field(name: &str) -> bool {
 // ─────────────────────────────── Which elements stay visible ────────────────────────────────
 
 /// Words of a program's own controls: a control or label whose every word is here stays
-/// visible on a mail or bank page. Anything else there (a person's name, a payee, a subject) is
+/// visible on a mail, chat or bank page. Anything else there (a person's name, a payee, a subject) is
 /// blacked out.
 pub const UI_WORDS: &[&str] = &[
     "a", "about", "accept", "access", "account", "accounts", "action", "actions", "activity", "add", "address", "addresses",
@@ -432,7 +491,12 @@ pub const UI_WORDS: &[&str] = &[
     "sort", "spam", "split", "starred", "start", "statement", "statements", "status", "subject", "submit", "summary",
     "support", "switch", "sync", "tab", "tabs", "tasks", "the", "this", "to", "today", "toggle", "tools", "total",
     "transaction", "transactions", "transfer", "transfers", "translate", "trash", "type", "undo", "unread", "up", "update",
-    "updates", "upload", "user", "verified", "view", "views", "wallet", "window", "windows", "with", "yes", "you", "your",
+    "updates", "upload", "user", "verified", "channel", "channels", "thread", "threads", "dm", "dms", "direct", "huddle",
+    "huddles", "call", "calls", "video", "mute", "unmute", "react", "reaction", "reactions", "emoji", "mention", "mentions",
+    "pinned", "members", "member", "workspace", "server", "servers", "friends", "online", "offline", "away", "later", "chats",
+    "group", "groups", "stories", "story", "camera", "microphone", "voice", "leave", "join", "invite", "gif", "sticker",
+    "stickers", "meeting", "meetings", "meet", "camera", "screen", "raise", "hand", "participants", "people", "apps", "teams",
+    "team", "posts", "files", "notes", "communities", "community", "updates", "archived", "starred", "drafts", "browse", "view", "views", "wallet", "window", "windows", "with", "yes", "you", "your",
     "zoom",
 ];
 
@@ -495,7 +559,7 @@ pub struct Plan {
     pub mask: Mask,
     /// Enough of the window was read to trust the mask (mail and bank windows need it).
     pub complete: bool,
-    /// Something sensitive was found outside a mail or bank window.
+    /// Something sensitive was found outside a mail, chat or bank window.
     pub hot: bool,
     /// Typing goes into a field that's sensitive: record it as "typed".
     pub hide_typing: bool,
@@ -530,7 +594,7 @@ pub fn interface_words(name: &str) -> bool {
     any || name.trim().chars().count() <= 1
 }
 
-/// A control that stays visible on a mail or bank page.
+/// A control that stays visible on a mail, chat or bank page.
 fn keepable(e: &Element, bank: bool) -> bool {
     let small = area(&e.rect) <= 0.04 && (e.rect[3] - e.rect[1]) <= 0.12;
     if !small || e.password {
@@ -605,7 +669,7 @@ pub fn plan(elements: &[Element], hint: Option<Place>, browser: bool) -> Plan {
     out
 }
 
-/// The window title kept with a recording: on a mail or bank page, only what kind of page it is
+/// The window title kept with a recording: on a mail, chat or bank page, only what kind of page it is
 /// and its site; elsewhere, with anything sensitive replaced.
 pub fn title_for_record(title: &str, place: Option<Place>, host: Option<&str>) -> String {
     match (place, host) {
@@ -706,14 +770,14 @@ pub struct Front<'a> {
     pub hwnd: isize,
     pub title: &'a str,
     pub rect: (i32, i32, u32, u32),
-    /// Mail or bank, known from the program or title.
+    /// Mail, chat or bank, known from the program or title.
     pub hint: Option<Place>,
     pub browser: bool,
     /// When the picture last changed (or keys, clicks or the wheel were used).
     pub changed_at: std::time::Instant,
 }
 
-/// Whether to record this picture, given the latest reading. Fails closed: in a mail or bank
+/// Whether to record this picture, given the latest reading. Fails closed: in a mail, chat or bank
 /// window, a window where something sensitive was found, or a browser page not yet read, only
 /// a complete reading made since the picture last changed lets it through.
 pub fn decide(f: &Front, latest: Option<&Reading>) -> Decision {
@@ -734,7 +798,7 @@ pub fn decide(f: &Front, latest: Option<&Reading>) -> Decision {
     let strict = strict || plan.place.is_some() || plan.hot;
     if strict {
         if place.is_some() && !plan.complete {
-            return Decision::Wait("a mail or bank page isn't fully readable, so it isn't recorded");
+            return Decision::Wait("a mail, chat or bank page isn't fully readable, so it isn't recorded");
         }
         if r.started < f.changed_at {
             return Decision::Wait("reading the changed window before recording it");
@@ -742,7 +806,7 @@ pub fn decide(f: &Front, latest: Option<&Reading>) -> Decision {
     }
     let mut mask = plan.mask.clone();
     if place.is_some() && !mask.cover {
-        // Known as mail or a bank from its title only: covered all the same.
+        // Known as mail, chat or a bank from its title only: covered all the same.
         mask.cover = true;
     }
     Decision::Record {
@@ -816,7 +880,7 @@ pub mod live {
     }
 
     /// Whether the window wanted needs reading again. A window that changed is read again at
-    /// once if it's mail or a bank, half a second after the last reading if something sensitive
+    /// once if it's mail, chat or a bank, half a second after the last reading if something sensitive
     /// was found or it couldn't be read, at most once a second otherwise, and every ten seconds if
     /// it shows almost no text (a game).
     fn needs(w: &Want, latest: Option<&Reading>) -> bool {
@@ -1072,6 +1136,54 @@ mod tests {
         assert_eq!(place_of_title("The economic outlook for 2027 - The Times"), None);
         assert_eq!(place_of_title("mailing list archive - Mozilla Firefox"), None);
         assert_eq!(place_of_title("Visual Studio Code"), None);
+    }
+
+    #[test]
+    fn messaging_is_covered_like_mail() {
+        let p = |a: &str| host_of(a).and_then(|(h, path)| place_of_host(&h, &path));
+        for a in [
+            "https://app.slack.com/client/T01/C02",
+            "https://acme.slack.com/archives/C02",
+            "https://teams.microsoft.com/v2/",
+            "https://teams.live.com/v2/",
+            "https://discord.com/channels/@me",
+            "https://web.whatsapp.com/",
+            "https://web.telegram.org/k/",
+            "https://www.messenger.com/t/1",
+            "https://www.facebook.com/messages/t/1",
+            "https://chat.google.com/room/A",
+            "https://www.instagram.com/direct/inbox/",
+            "https://x.com/messages",
+            "https://www.linkedin.com/messaging/thread/1/",
+            "https://messages.google.com/web/conversations",
+        ] {
+            assert_eq!(p(a), Some(Place::Chat), "{a}");
+        }
+        // The same sites' other pages aren't messaging.
+        for a in ["https://discord.com/download", "https://x.com/home", "https://www.facebook.com/marketplace", "https://www.linkedin.com/feed/", "https://www.instagram.com/explore/"] {
+            assert_eq!(p(a), None, "{a}");
+        }
+        for (stem, program) in [("slack", "Slack"), ("ms-teams", "Microsoft Teams"), ("discord", "Discord"), ("whatsapp", "WhatsApp"), ("telegram", "Telegram Desktop"), ("signal", "Signal"), ("zoom", "Zoom Workplace"), ("phoneexperiencehost", "Phone Link"), ("wechat", "WeChat")] {
+            assert_eq!(place_of_program(stem, program), Some(Place::Chat), "{program}");
+        }
+        assert_eq!(place_of_title("general - Acme - Slack"), Some(Place::Chat));
+        assert_eq!(place_of_title("Chat | Jordan Miller | Microsoft Teams"), Some(Place::Chat));
+        assert_eq!(place_of_title("(3) WhatsApp - Google Chrome"), Some(Place::Chat));
+        assert_eq!(place_of_title("Signal processing - Wikipedia"), None);
+        assert_eq!(place_of_title("Slack off: the art of rest - Medium"), None);
+        // On a chat page, only the app's controls stay visible.
+        let els = vec![
+            el(Kind::Document, "general | Acme | Slack", "https://app.slack.com/client/T01/C02", [0.0, 0.1, 1.0, 1.0]),
+            el(Kind::Button, "Huddle", "", [0.8, 0.12, 0.85, 0.15]),
+            el(Kind::Link, "Direct messages", "", [0.01, 0.3, 0.15, 0.33]),
+            el(Kind::Text, "Jordan Miller", "", [0.2, 0.4, 0.3, 0.43]),
+            el(Kind::Text, "lunch at noon?", "", [0.2, 0.44, 0.5, 0.47]),
+        ];
+        let plan = plan(&els, None, true);
+        assert_eq!(plan.place, Some(Place::Chat));
+        assert!(plan.complete && plan.mask.cover && plan.hide_typing);
+        assert_eq!(plan.mask.keep, vec![[0.8, 0.12, 0.85, 0.15], [0.01, 0.3, 0.15, 0.33]]);
+        assert_eq!(title_for_record("general | Acme | Slack", Some(Place::Chat), Some("app.slack.com")), "chat page (app.slack.com)");
     }
 
     #[test]
