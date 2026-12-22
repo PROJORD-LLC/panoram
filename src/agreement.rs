@@ -538,6 +538,11 @@ pub fn submit(rec: &Record) -> Outcome {
     let body: serde_json::Value = res.into_body().read_json().unwrap_or_default();
     // Where the service saw this request from, for where the voice print is offered.
     crate::voiceprint::note_place(&body);
+    // Why it was turned down, in the log (the service's short reason, such as "no clear agreement
+    // heard"), so a refused "I agree" can be told apart from a fault.
+    if status != 200 {
+        crate::logs::append("agreement", &format!("Projord answered {status}: {}", body["error"].as_str().unwrap_or("no reason given")));
+    }
     match status {
         200 => match serde_json::from_value::<Receipt>(body["receipt"].clone()) {
             Ok(r) if r.record_id == rec.record_id && r.audio_sha256 == rec.audio_sha256 && r.valid_as(rec) => Outcome::Confirmed(r),
