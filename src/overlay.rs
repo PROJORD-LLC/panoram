@@ -1128,6 +1128,11 @@ impl Bar {
                 };
                 self.anchor = Anchor { grow, top, ax, ay: if top { a.t + g } else { a.b - g } };
             }
+            BarCommand::Center => {
+                // Its top a little above the middle, so a message growing downward stays centered.
+                let (_, h) = self.spot_size();
+                self.anchor = Anchor { grow: Grow::Both, top: true, ax: (a.l + a.r) / 2.0, ay: ((a.t + a.b) / 2.0 - h / 2.0).max(a.t + g) };
+            }
             BarCommand::Nudge { dx, dy } => self.nudge(dx, dy),
             BarCommand::Away { avoid, pointer } => {
                 let avoid = avoid.map(|r| r.map(|v| v as f32));

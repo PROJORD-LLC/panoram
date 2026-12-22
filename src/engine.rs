@@ -2259,7 +2259,7 @@ fn controller(
         // since December 22, 2026): the bar closes and Panoram listens for its name only
         // (sleep.rs, main.rs), so it keeps running and wakes only when called. Checked here,
         // before the router, so it works even while a task is running and never waits on the
-        // network. Only the tray icon turns Panoram fully off.
+        // network. Only Quit Panoram, from its icon by the clock, turns it fully off.
         if crate::sleep::asks_sleep(&raw) || router::is_turn_off(&raw) {
             ui.user(raw.clone());
             echo.hush();
