@@ -2447,7 +2447,7 @@ fn controller(
         if let Some(on) = crate::daisy::asks_old_voice(&raw) {
             ui.user(raw.clone());
             voice::set_old_computer(on);
-            let text = if on { "Okay. I'll talk like an old computer until we're done." } else { "Okay, back to my normal voice." };
+            let text = crate::daisy::old_voice_line(&raw, on);
             ui.message(text);
             let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
             telemetry::utterance(&raw, "old_voice", None);
@@ -3361,7 +3361,7 @@ fn base_command(ui: &UiHandle, text: &str, say: &dyn Fn(&str)) -> bool {
     if let Some(on) = crate::daisy::asks_old_voice(text) {
         ui.user(text.to_string());
         voice::set_old_computer(on);
-        reply(if on { "Okay. I'll talk like an old computer until we're done." } else { "Okay, back to my normal voice." });
+        reply(crate::daisy::old_voice_line(text, on));
         return true;
     }
     if let Some(answer) = crate::about::instant(text) {
