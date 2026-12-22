@@ -131,6 +131,7 @@ api! {
     "libgobject-2.0.so.0" => [
         g_object_unref: unsafe extern "C" fn(Ptr),
         g_object_set: unsafe extern "C" fn(Ptr, *const c_char, ...),
+        g_signal_connect_data: unsafe extern "C" fn(Ptr, *const c_char, Ptr, Ptr, Ptr, c_int) -> std::ffi::c_ulong,
     ],
     "libgstreamer-1.0.so.0" => [
         gst_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char, *mut *mut GError) -> Gboolean,
@@ -152,6 +153,15 @@ api! {
         gst_segment_to_stream_time: unsafe extern "C" fn(Ptr, c_int, u64) -> u64,
         gst_buffer_map: unsafe extern "C" fn(*mut GstBuffer, *mut GstMapInfo, c_int) -> Gboolean,
         gst_buffer_unmap: unsafe extern "C" fn(*mut GstBuffer, *mut GstMapInfo),
+        gst_element_get_static_pad: unsafe extern "C" fn(Ptr, *const c_char) -> Ptr,
+        gst_pad_get_current_caps: unsafe extern "C" fn(Ptr) -> Ptr,
+        gst_pad_query_caps: unsafe extern "C" fn(Ptr, Ptr) -> Ptr,
+        gst_pad_get_stream_id: unsafe extern "C" fn(Ptr) -> *mut c_char,
+        gst_pad_is_linked: unsafe extern "C" fn(Ptr) -> Gboolean,
+        gst_pad_link: unsafe extern "C" fn(Ptr, Ptr) -> c_int,
+        gst_caps_get_structure: unsafe extern "C" fn(Ptr, c_uint) -> Ptr,
+        gst_structure_get_name: unsafe extern "C" fn(Ptr) -> *const c_char,
+        gst_tag_list_get_string: unsafe extern "C" fn(Ptr, *const c_char, *mut *mut c_char) -> Gboolean,
     ],
     "libgstapp-1.0.so.0" => [
         gst_app_sink_try_pull_sample: unsafe extern "C" fn(Ptr, u64) -> Ptr,
@@ -173,6 +183,13 @@ api! {
         gst_discoverer_video_info_get_par_num: unsafe extern "C" fn(Ptr) -> c_uint,
         gst_discoverer_video_info_get_par_denom: unsafe extern "C" fn(Ptr) -> c_uint,
         gst_discoverer_video_info_is_image: unsafe extern "C" fn(Ptr) -> Gboolean,
+        gst_discoverer_info_get_tags: unsafe extern "C" fn(Ptr) -> Ptr,
+        gst_discoverer_stream_info_get_tags: unsafe extern "C" fn(Ptr) -> Ptr,
+        gst_discoverer_stream_info_get_stream_id: unsafe extern "C" fn(Ptr) -> *const c_char,
+        gst_discoverer_audio_info_get_language: unsafe extern "C" fn(Ptr) -> *const c_char,
+    ],
+    "libgsttag-1.0.so.0" => [
+        gst_tag_get_language_code_iso_639_1: unsafe extern "C" fn(*const c_char) -> *const c_char,
     ],
 }
 
@@ -238,17 +255,138 @@ unsafe fn take_error(g: &Gst, err: *mut GError) -> Option<String> {
     Some(text)
 }
 
-/// What the discoverer found in a file.
+/// A sound track the file holds.
+struct AudioTrack {
+    rate: u32,
+    channels: u16,
+    /// GStreamer's stream flags (whether the file marks it as the one to play).
+    flags: c_uint,
+    /// Its language as a two-letter ISO 639-1 code, when the file says.
+    lang: Option<String>,
+    id: Option<String>,
+}
+
+/// The video the clip shows.
+struct VideoTrack {
+    /// Width and height as shown: the pixel shape and the rotation applied, before scaling.
+    size: (u32, u32),
+    /// videoflip's method that turns the picture the right way up, when it's stored turned.
+    flip: Option<u8>,
+    id: Option<String>,
+}
+
+/// What the discoverer found in a file. When it holds several sound tracks, `audio` is the one
+/// [`choose`] picks.
 struct Streams {
-    /// Rate and channels.
-    audio: Option<(u32, u16)>,
-    /// Width and height as shown (the pixel shape applied), before scaling.
-    video: Option<(u32, u32)>,
+    audio: Option<AudioTrack>,
+    /// Whether there was more than one sound track (then the pipeline links only the chosen one).
+    several_audio: bool,
+    video: Option<VideoTrack>,
+    several_video: bool,
     duration: f64,
 }
 
-/// Reads what the file holds, without playing it.
-fn discover(g: &Gst, path: &CStr) -> Result<Streams> {
+const STREAM_FLAG_SELECT: c_uint = 1 << 1;
+const STREAM_FLAG_UNSELECT: c_uint = 1 << 2;
+
+/// Which sound track to play, as a player would: the one the file marks as the default; when it
+/// marks none or several, the one in Pano's language (`want`, two letters); otherwise the first
+/// (of the marked ones, if several are).
+fn choose(tracks: &[(c_uint, Option<String>)], want: &str) -> usize {
+    let mut marked: Vec<usize> = (0..tracks.len()).filter(|&i| tracks[i].0 & STREAM_FLAG_SELECT != 0).collect();
+    // Files mark tracks either way: the default one selected, or the others unselected.
+    if marked.is_empty() && tracks.iter().any(|t| t.0 & STREAM_FLAG_UNSELECT != 0) {
+        marked = (0..tracks.len()).filter(|&i| tracks[i].0 & STREAM_FLAG_UNSELECT == 0).collect();
+    }
+    if marked.len() == 1 {
+        return marked[0];
+    }
+    let pool: Vec<usize> = if marked.is_empty() { (0..tracks.len()).collect() } else { marked };
+    pool.iter().copied().find(|&i| tracks[i].1.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(want))).or(pool.first().copied()).unwrap_or(0)
+}
+
+/// videoflip's method for GStreamer's image-orientation tag. Rotations are clockwise; "flip"
+/// means mirrored left to right first.
+fn flip_method(orientation: &str) -> Option<u8> {
+    Some(match orientation {
+        "rotate-90" => 1,
+        "rotate-180" => 2,
+        "rotate-270" => 3,
+        "flip-rotate-0" => 4,
+        "flip-rotate-180" => 5,
+        "flip-rotate-270" => 6,
+        "flip-rotate-90" => 7,
+        _ => return None,
+    })
+}
+
+/// Whether that method turns the picture on its side (width and height swap).
+fn turns_sideways(method: u8) -> bool {
+    matches!(method, 1 | 3 | 6 | 7)
+}
+
+/// The part of a stream ID after the first '/': the demuxer's own name for the track. The part
+/// before it is made from how the file was opened, which differs between the discoverer and the
+/// pipeline.
+fn track_part(id: &str) -> &str {
+    id.split_once('/').map_or(id, |(_, t)| t)
+}
+
+/// A string GStreamer owns (transfer none), copied; None when null.
+///
+/// # Safety
+/// `p` is null or a NUL-terminated string alive for this call.
+unsafe fn borrowed(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        // SAFETY: as the caller vouches.
+        Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
+}
+
+/// A language code as two letters (GStreamer knows both ISO 639 forms: "eng" and "en").
+fn two_letters(g: &Gst, code: &str) -> Option<String> {
+    let c = CString::new(code).ok()?;
+    // SAFETY: takes a NUL-terminated code and returns a static string or null.
+    let two = unsafe { borrowed((g.gst_tag_get_language_code_iso_639_1)(c.as_ptr())) };
+    two.or_else(|| (code.len() == 2).then(|| code.to_string())).map(|s| s.to_ascii_lowercase())
+}
+
+/// The function for a stream's flags, loaded apart from the rest and optional: if a GStreamer
+/// lacks it, clips still play, and the sound track is chosen by language alone.
+fn stream_flags_fn() -> Option<unsafe extern "C" fn(Ptr) -> c_uint> {
+    static F: OnceLock<Option<unsafe extern "C" fn(Ptr) -> c_uint>> = OnceLock::new();
+    *F.get_or_init(|| {
+        let lib = open_lib("libgstpbutils-1.0.so.0").ok()?;
+        // SAFETY: the signature is gstdiscoverer.h's.
+        unsafe { sym(lib, "gst_discoverer_stream_info_get_stream_flags") }.ok()
+    })
+}
+
+/// A stream's image-orientation tag, if it has one.
+///
+/// # Safety
+/// `tags` is null or a live GstTagList.
+unsafe fn orientation(g: &Gst, tags: Ptr) -> Option<String> {
+    if tags.is_null() {
+        return None;
+    }
+    let mut s: *mut c_char = ptr::null_mut();
+    // SAFETY: get_string copies the value into a string we own (freed here) when it returns true.
+    unsafe {
+        if (g.gst_tag_list_get_string)(tags, c"image-orientation".as_ptr(), &mut s) == 0 || s.is_null() {
+            return None;
+        }
+        let o = borrowed(s);
+        (g.g_free)(s.cast());
+        o
+    }
+}
+
+/// Reads what the file holds, without playing it. `lang` is Pano's language, for choosing among
+/// several sound tracks.
+fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
     let mut err: *mut GError = ptr::null_mut();
     // SAFETY: `path` is NUL-terminated; the returned string is ours to g_free.
     let uri = unsafe { (g.gst_filename_to_uri)(path.as_ptr(), &mut err) };
@@ -281,9 +419,11 @@ fn discover(g: &Gst, path: &CStr) -> Result<Streams> {
         }
     }
     let info = Owned(g, info);
+    let want = two_letters(g, lang).unwrap_or_else(|| lang.to_ascii_lowercase());
 
     // SAFETY: all the getters below take the info (or a stream info from its lists, which stay
-    // alive until the list is freed) and return plain numbers or lists we own.
+    // alive until the list is freed) and return plain numbers, borrowed strings and tag lists
+    // (copied before the list is freed), or lists we own.
     unsafe {
         let result = (g.gst_discoverer_info_get_result)(info.1);
         if result == DISCOVERER_MISSING_PLUGINS {
@@ -306,33 +446,60 @@ fn discover(g: &Gst, path: &CStr) -> Result<Streams> {
             bail!("GStreamer can't read this file{}", problem.map(|p| format!(": {p}")).unwrap_or_default());
         }
 
+        let flags_of = stream_flags_fn();
         let list = (g.gst_discoverer_info_get_audio_streams)(info.1);
-        let audio = if list.is_null() {
-            None
-        } else {
-            let a = (*list).data;
+        let mut tracks = Vec::new();
+        let mut node = list;
+        while !node.is_null() {
+            let a = (*node).data;
             let rate = (g.gst_discoverer_audio_info_get_sample_rate)(a);
             let channels = (g.gst_discoverer_audio_info_get_channels)(a);
+            // Unknown values get common ones; the pipeline then converts to them, so what Info
+            // says is always what comes out.
+            tracks.push(AudioTrack {
+                rate: if rate == 0 { 48_000 } else { rate },
+                channels: if channels == 0 { 2 } else { channels.min(8) as u16 },
+                flags: flags_of.map_or(0, |f| f(a)),
+                lang: borrowed((g.gst_discoverer_audio_info_get_language)(a)).and_then(|l| two_letters(g, &l)),
+                id: borrowed((g.gst_discoverer_stream_info_get_stream_id)(a)),
+            });
+            node = (*node).next;
+        }
+        if !list.is_null() {
             (g.gst_discoverer_stream_info_list_free)(list);
-            // Unknown values get common ones; the pipeline then converts to them, so what
-            // Info says is always what comes out.
-            Some((if rate == 0 { 48_000 } else { rate }, if channels == 0 { 2 } else { channels.min(8) as u16 }))
+        }
+        let several_audio = tracks.len() > 1;
+        let audio = if tracks.is_empty() {
+            None
+        } else {
+            let pick = choose(&tracks.iter().map(|t| (t.flags, t.lang.clone())).collect::<Vec<_>>(), &want);
+            Some(tracks.swap_remove(pick))
         };
 
+        let global_tags = (g.gst_discoverer_info_get_tags)(info.1);
         let list = (g.gst_discoverer_info_get_video_streams)(info.1);
         let mut video = None;
+        let mut moving = 0;
         let mut node = list;
         while !node.is_null() {
             let v = (*node).data;
             // A still picture (an album's cover in an M4A) isn't the clip's video.
             if (g.gst_discoverer_video_info_is_image)(v) == 0 {
-                let (w, h) = ((g.gst_discoverer_video_info_get_width)(v), (g.gst_discoverer_video_info_get_height)(v));
-                let (n, d) = ((g.gst_discoverer_video_info_get_par_num)(v), (g.gst_discoverer_video_info_get_par_denom)(v));
-                // Pixels that aren't square (some camera and TV files) are widened or narrowed so
-                // the picture keeps the shape it's meant to show at.
-                let w = if n > 0 && d > 0 && n != d { (w as u64 * n as u64 / d as u64) as u32 } else { w };
-                video = Some(if w == 0 || h == 0 { (16, 9) } else { (w, h) });
-                break;
+                moving += 1;
+                if video.is_none() {
+                    let (w, h) = ((g.gst_discoverer_video_info_get_width)(v), (g.gst_discoverer_video_info_get_height)(v));
+                    let (n, d) = ((g.gst_discoverer_video_info_get_par_num)(v), (g.gst_discoverer_video_info_get_par_denom)(v));
+                    // Pixels that aren't square (some camera and TV files) are widened or narrowed
+                    // so the picture keeps the shape it's meant to show at.
+                    let w = if n > 0 && d > 0 && n != d { (w as u64 * n as u64 / d as u64) as u32 } else { w };
+                    let (w, h) = if w == 0 || h == 0 { (16, 9) } else { (w, h) };
+                    // Phones store a video as the camera saw it and tag how to turn it upright.
+                    let flip = orientation(g, (g.gst_discoverer_stream_info_get_tags)(v))
+                        .or_else(|| orientation(g, global_tags))
+                        .and_then(|o| flip_method(&o));
+                    let size = if flip.is_some_and(turns_sideways) { (h, w) } else { (w, h) };
+                    video = Some(VideoTrack { size, flip, id: borrowed((g.gst_discoverer_stream_info_get_stream_id)(v)) });
+                }
             }
             node = (*node).next;
         }
@@ -342,8 +509,83 @@ fn discover(g: &Gst, path: &CStr) -> Result<Streams> {
 
         let ns = (g.gst_discoverer_info_get_duration)(info.1);
         let duration = if ns == CLOCK_TIME_NONE { 0.0 } else { ns as f64 / SECOND as f64 };
-        Ok(Streams { audio, video, duration })
+        Ok(Streams { audio, several_audio, video, several_video: moving > 1, duration })
     }
+}
+
+/// Links decodebin's pads, as they appear, to the sound and picture branches: each to its own
+/// kind, and when the file has several of a kind, only the chosen track.
+struct Linker {
+    g: &'static Gst,
+    /// The branch's first element's sink pad, and the track it wants (None: the first that comes).
+    audio: Option<(Ptr, Option<String>)>,
+    video: Option<(Ptr, Option<String>)>,
+}
+
+impl Linker {
+    /// # Safety
+    /// `pad` is a live pad decodebin just added.
+    unsafe fn link(&self, pad: Ptr) {
+        let g = self.g;
+        // SAFETY: the caps are ours (unreffed below); the structure and its name belong to them.
+        let kind = unsafe {
+            let mut caps = (g.gst_pad_get_current_caps)(pad);
+            if caps.is_null() {
+                caps = (g.gst_pad_query_caps)(pad, ptr::null_mut());
+            }
+            if caps.is_null() {
+                return;
+            }
+            let s = (g.gst_caps_get_structure)(caps, 0);
+            let name = if s.is_null() { None } else { borrowed((g.gst_structure_get_name)(s)) };
+            (g.gst_mini_object_unref)(caps);
+            name.unwrap_or_default()
+        };
+        let branch = if kind.starts_with("audio/") {
+            &self.audio
+        } else if kind.starts_with("video/") {
+            &self.video
+        } else {
+            return;
+        };
+        let Some((sink, want)) = branch else { return };
+        // SAFETY: `sink` is a pad this holds a reference to; the stream ID is ours to free.
+        unsafe {
+            if (g.gst_pad_is_linked)(*sink) != 0 {
+                return;
+            }
+            if let Some(want) = want {
+                let id = (g.gst_pad_get_stream_id)(pad);
+                let this = borrowed(id);
+                if !id.is_null() {
+                    (g.g_free)(id.cast());
+                }
+                if this.is_some_and(|this| track_part(&this) != track_part(want)) {
+                    return;
+                }
+            }
+            (g.gst_pad_link)(pad, *sink);
+        }
+    }
+}
+
+impl Drop for Linker {
+    fn drop(&mut self) {
+        for (pad, _) in [&self.audio, &self.video].into_iter().flatten() {
+            // SAFETY: each pad's reference was taken for this Linker and is released once.
+            unsafe { (self.g.gst_object_unref)(*pad) };
+        }
+    }
+}
+
+/// decodebin's "pad-added" signal, on one of its streaming threads.
+unsafe extern "C" fn pad_added(_decodebin: Ptr, pad: Ptr, linker: Ptr) {
+    // A panic mustn't unwind into C.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: `linker` is the Box<Linker> the decoder owns, which outlives the pipeline's
+        // threads (Drop stops them first); it's only read.
+        unsafe { (*(linker as *const Linker)).link(pad) }
+    }));
 }
 
 /// One appsink: the end of the sound branch or the picture branch.
@@ -360,40 +602,56 @@ pub struct Gstreamer {
     pipeline: Ptr,
     bus: Ptr,
     sinks: Vec<Sink>,
+    /// Dropped after the pipeline (fields drop after Drop::drop), so no pad-added call outlives it.
+    linker: Option<Box<Linker>>,
     info: Info,
     /// The last packet's time, for a buffer that comes without one.
     last_at: f64,
 }
 
-// SAFETY: GStreamer's elements, bus and samples are reference-counted and their functions used
-// here are thread-safe (MT safe in GStreamer's documentation). The decoder is moved to the one
-// thread that plays the clip and used only there (Decoder is Send, not Sync).
+// SAFETY: GStreamer's elements, pads, bus and samples are reference-counted and their functions
+// used here are thread-safe (MT safe in GStreamer's documentation); the Linker is only read. The
+// decoder is moved to the one thread that plays the clip and used only there (Decoder is Send,
+// not Sync).
 unsafe impl Send for Gstreamer {}
 
 pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
+    open_in(path, max_w, crate::lang::current().code)
+}
+
+/// open() with Pano's language given, for the tests.
+fn open_in(path: &Path, max_w: u32, lang: &str) -> Result<Box<dyn Decoder>> {
     let g = gst().map_err(|e| anyhow!("{INSTALL} ({e})"))?;
     let cpath = CString::new(path.as_os_str().as_bytes()).map_err(|_| anyhow!("the clip's file name can't be passed to GStreamer"))?;
-    let streams = discover(g, &cpath)?;
+    let streams = discover(g, &cpath, lang)?;
     if streams.audio.is_none() && streams.video.is_none() {
         bail!("there's no sound or picture in this clip");
     }
-    let video = streams.video.map(|(w, h)| scaled(w, h, max_w));
+    let video = streams.video.as_ref().map(|v| scaled(v.size.0, v.size.1, max_w));
 
-    // Each branch starts with a converter, not a queue: decodebin's pads appear while the file is
-    // read, and the converter only accepts its own kind (sound or pictures), so each pad links to
-    // the right branch. Pictures are scaled before the conversion to RGBA, so fewer pixels are
-    // converted (the first videoconvert passes through unless the scaler can't take the format).
-    // sync=false: Panoram's player does its own timing, so the sinks hand packets over as soon
-    // as they're decoded; max-buffers keeps the decoding only a little ahead.
+    // decodebin's pads appear while the file is read; pad_added links each to its branch. Pictures
+    // are scaled before the conversion to RGBA, so fewer pixels are converted (the first
+    // videoconvert passes through unless the scaler can't take the format), and turned upright
+    // after scaling, for the same reason. sync=false: Panoram's player does its own timing, so the
+    // sinks hand packets over as soon as they're decoded; max-buffers keeps the decoding only a
+    // little ahead.
     let mut desc = String::from("filesrc name=src ! decodebin name=d");
-    if let Some((rate, channels)) = streams.audio {
+    if let Some(a) = &streams.audio {
+        let (rate, channels) = (a.rate, a.channels);
         desc += &format!(
-            " d. ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={rate},channels={channels} ! queue ! appsink name=a sync=false max-buffers=8 enable-last-sample=false"
+            " audioconvert name=ac ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate={rate},channels={channels} ! queue ! appsink name=a sync=false max-buffers=8 enable-last-sample=false"
         );
     }
-    if let Some((w, h)) = video {
+    if let (Some((w, h)), Some(v)) = (video, &streams.video) {
+        let turn = match v.flip {
+            Some(m) => {
+                let (sw, sh) = if turns_sideways(m) { (h, w) } else { (w, h) };
+                format!("video/x-raw,width={sw},height={sh},pixel-aspect-ratio=1/1 ! videoflip method={m} ! ")
+            }
+            None => String::new(),
+        };
         desc += &format!(
-            " d. ! videoconvert ! videoscale add-borders=false ! videoconvert ! video/x-raw,format=RGBA,width={w},height={h},pixel-aspect-ratio=1/1 ! queue ! appsink name=v sync=false max-buffers=4 enable-last-sample=false"
+            " videoconvert name=vc ! videoscale add-borders=false ! {turn}videoconvert ! video/x-raw,format=RGBA,width={w},height={h},pixel-aspect-ratio=1/1 ! queue ! appsink name=v sync=false max-buffers=4 enable-last-sample=false"
         );
     }
     let desc = CString::new(desc)?;
@@ -405,8 +663,8 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
         if !pipeline.is_null() {
             unsafe { (g.gst_object_unref)((g.gst_object_ref_sink)(pipeline)) };
         }
-        // The elements used are all in GStreamer's base plugins, so a failure here means they're
-        // missing.
+        // The elements used are all in GStreamer's base and good plugins, so a failure here means
+        // they're missing.
         bail!("{INSTALL} ({e})");
     }
     if pipeline.is_null() {
@@ -419,13 +677,15 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
         pipeline,
         bus: ptr::null_mut(),
         sinks: Vec::new(),
-        info: Info { audio: streams.audio, video, duration: streams.duration },
+        linker: None,
+        info: Info { audio: streams.audio.as_ref().map(|a| (a.rate, a.channels)), video, duration: streams.duration },
         last_at: 0.0,
     };
 
     // SAFETY: the pipeline is a bin holding these names (from the description above); each
-    // get_by_name returns a reference Drop (or here, for src) releases. g_object_set takes
-    // name/value pairs ended by null; "location" is a string property.
+    // get_by_name and get_static_pad returns a reference that Drop (Linker's for the pads, or
+    // here) releases. g_object_set takes name/value pairs ended by null; "location" is a string
+    // property. The signal handler gets the Linker's address, which stays put inside its Box.
     unsafe {
         d.bus = (g.gst_element_get_bus)(pipeline);
         let src = (g.gst_bin_get_by_name)(pipeline, c"src".as_ptr());
@@ -440,6 +700,33 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
                 d.sinks.push(Sink { el, video, pending: None, eos: false });
             }
         }
+        let first_pad = |name: &CStr| {
+            let el = (g.gst_bin_get_by_name)(pipeline, name.as_ptr());
+            if el.is_null() {
+                return ptr::null_mut();
+            }
+            let pad = (g.gst_element_get_static_pad)(el, c"sink".as_ptr());
+            (g.gst_object_unref)(el);
+            pad
+        };
+        let (ac, vc) = (first_pad(c"ac"), first_pad(c"vc"));
+        // A track is asked for by ID only when the file has several to choose from.
+        let audio_id = streams.audio.as_ref().and_then(|a| a.id.clone()).filter(|_| streams.several_audio);
+        let video_id = streams.video.as_ref().and_then(|v| v.id.clone()).filter(|_| streams.several_video);
+        let linker = Box::new(Linker {
+            g,
+            audio: (!ac.is_null()).then(|| (ac, audio_id)),
+            video: (!vc.is_null()).then(|| (vc, video_id)),
+        });
+        let decodebin = (g.gst_bin_get_by_name)(pipeline, c"d".as_ptr());
+        if decodebin.is_null() {
+            d.linker = Some(linker);
+            bail!("{INSTALL}");
+        }
+        let handler: unsafe extern "C" fn(Ptr, Ptr, Ptr) = pad_added;
+        (g.g_signal_connect_data)(decodebin, c"pad-added".as_ptr(), handler as Ptr, &*linker as *const Linker as Ptr, ptr::null_mut(), 0);
+        (g.gst_object_unref)(decodebin);
+        d.linker = Some(linker);
     }
 
     // SAFETY: the pipeline is ours; get_state waits (up to 10 s) for the first packets to reach
@@ -886,6 +1173,153 @@ mod tests {
             println!("no GStreamer ({why}): {e}");
         } else {
             println!("without GStreamer: skipped, this computer has it");
+        }
+    }
+
+    #[test]
+    fn chooses_the_sound_track_a_player_would() {
+        let en = || Some("en".to_string());
+        let fr = || Some("fr".to_string());
+        // The one marked as the default wins over the language.
+        assert_eq!(choose(&[(0, en()), (STREAM_FLAG_SELECT, fr())], "en"), 1);
+        // Marked the other way: the others unselected.
+        assert_eq!(choose(&[(STREAM_FLAG_UNSELECT, en()), (0, fr())], "en"), 1);
+        // Several marked: Pano's language among them.
+        assert_eq!(choose(&[(STREAM_FLAG_SELECT, fr()), (STREAM_FLAG_SELECT, en())], "en"), 1);
+        assert_eq!(choose(&[(STREAM_FLAG_SELECT, fr()), (0, en()), (STREAM_FLAG_SELECT, None)], "en"), 0);
+        // None marked: the language, else the first.
+        assert_eq!(choose(&[(0, fr()), (0, en())], "en"), 1);
+        assert_eq!(choose(&[(0, fr()), (0, None)], "en"), 0);
+        assert_eq!(choose(&[(0, None)], "en"), 0);
+    }
+
+    #[test]
+    fn turns_pictures_by_their_tag() {
+        assert_eq!(flip_method("rotate-90"), Some(1));
+        assert_eq!(flip_method("rotate-0"), None);
+        assert!(turns_sideways(flip_method("rotate-270").unwrap()));
+        assert!(!turns_sideways(flip_method("rotate-180").unwrap()));
+        assert_eq!(track_part("abc123/001"), "001");
+    }
+
+    /// How far a file says to turn its video clockwise, as ffprobe (so any player) reads it.
+    fn clockwise(path: &Path) -> Option<i32> {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream_side_data=rotation", "-of", "default=nw=1:nk=1"])
+            .arg(path)
+            .output()
+            .ok()?;
+        let ccw: i32 = String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse().ok())?;
+        Some((-ccw).rem_euclid(360))
+    }
+
+    fn is_red(p: [u8; 4]) -> bool {
+        p[0] > 180 && p[1] < 80 && p[2] < 80
+    }
+
+    #[test]
+    fn plays_turned_phone_video_upright() {
+        if !ready("rotation") {
+            return;
+        }
+        // Grey with a red square in the top left corner, as the camera saw it.
+        let Some(plain) = make(
+            "upright.mp4",
+            &["-f", "lavfi", "-i", "color=c=gray:s=1280x720:r=30:d=1,drawbox=x=0:y=0:w=240:h=240:color=red:t=fill", "-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        ) else {
+            return;
+        };
+        let plain_s = plain.to_string_lossy().to_string();
+        for ccw in ["90", "180", "270"] {
+            let name = format!("turned-{ccw}.mp4");
+            // Tags the turn without touching the pictures, the way phones store it.
+            let Some(p) = make(&name, &["-display_rotation", ccw, "-i", &plain_s, "-c", "copy"])
+                .or_else(|| make(&name, &["-i", &plain_s, "-c", "copy", "-metadata:s:v", &format!("rotate={}", (360 - ccw.parse::<i32>().unwrap()) % 360)]))
+            else {
+                return;
+            };
+            let Some(cw) = clockwise(&p) else {
+                panic!("{name}: ffmpeg wrote no rotation");
+            };
+            let mut d = open(&p, MAX_VIDEO_W).unwrap();
+            let want = if cw == 180 { (640, 360) } else { (640, 1136) };
+            assert_eq!(d.info().video, Some(want), "{name}: turned {cw} clockwise");
+            let f = loop {
+                match d.next().unwrap() {
+                    Some(Packet::Video(f)) => break f,
+                    Some(_) => {}
+                    None => panic!("{name}: no pictures"),
+                }
+            };
+            let (w, h) = (f.w, f.h);
+            let corners = [(w / 20, h / 20), (w - w / 20, h / 20), (w - w / 20, h - h / 20), (w / 20, h - h / 20)];
+            // Turning clockwise moves the top left corner round the corners in that order.
+            let red_at = (cw / 90) as usize % 4;
+            for (i, (x, y)) in corners.iter().enumerate() {
+                let p = pixel(&f, (*x).min(w - 1), (*y).min(h - 1));
+                assert_eq!(is_red(p), i == red_at, "{name}: corner {i} is {p:?}, the red one should be {red_at}");
+            }
+            println!("{name}: ok (turned {cw} clockwise, {w}x{h}, red in corner {red_at})");
+        }
+    }
+
+    /// The main pitch of some sound, from how often it crosses zero.
+    fn pitch(d: &mut Box<dyn Decoder>) -> f64 {
+        let (rate, channels) = d.info().audio.unwrap();
+        let mut mono = Vec::new();
+        while let Some(p) = d.next().unwrap() {
+            if let Packet::Audio { samples, .. } = p {
+                mono.extend(samples.chunks(channels as usize).map(|c| c[0]));
+            }
+        }
+        let crossings = mono.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+        crossings as f64 / 2.0 / (mono.len() as f64 / rate as f64)
+    }
+
+    /// Two AAC tracks: 440 Hz first, 1000 Hz second, with these extra ffmpeg options.
+    fn two_tracks(name: &str, opts: &[&str]) -> Option<PathBuf> {
+        let mut args = vec!["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-f", "lavfi", "-i", "sine=frequency=1000:duration=2", "-map", "0:a", "-map", "1:a", "-c:a", "aac"];
+        args.extend(opts);
+        make(name, &args)
+    }
+
+    fn near(hz: f64, want: f64) -> bool {
+        (hz - want).abs() < want * 0.1
+    }
+
+    #[test]
+    fn plays_the_right_one_of_several_sound_tracks() {
+        if !ready("tracks") {
+            return;
+        }
+        let lang = |a: &str, b: &str| ["-metadata:s:a:0".to_string(), format!("language={a}"), "-metadata:s:a:1".to_string(), format!("language={b}")];
+        for ext in ["mp4", "mkv"] {
+            // The second is marked as the default; the first is in Pano's language.
+            let l = lang("eng", "fra");
+            let mut o: Vec<&str> = l.iter().map(String::as_str).collect();
+            o.extend(["-disposition:a:0", "0", "-disposition:a:1", "default"]);
+            if let Some(p) = two_tracks(&format!("default.{ext}"), &o) {
+                let hz = pitch(&mut open_in(&p, MAX_VIDEO_W, "en").unwrap());
+                assert!(near(hz, 1000.0), "default.{ext}: played {hz:.0} Hz, not the default track");
+                println!("default.{ext}: ok ({hz:.0} Hz)");
+            }
+            // Both marked: Pano's language decides; three-letter tags match two-letter codes.
+            let l = lang("fra", "eng");
+            let mut o: Vec<&str> = l.iter().map(String::as_str).collect();
+            o.extend(["-disposition:a:0", "default", "-disposition:a:1", "default"]);
+            if let Some(p) = two_tracks(&format!("languages.{ext}"), &o) {
+                let en = pitch(&mut open_in(&p, MAX_VIDEO_W, "en").unwrap());
+                let fr = pitch(&mut open_in(&p, MAX_VIDEO_W, "fr").unwrap());
+                assert!(near(en, 1000.0), "languages.{ext}: English played {en:.0} Hz");
+                assert!(near(fr, 440.0), "languages.{ext}: French played {fr:.0} Hz");
+                println!("languages.{ext}: ok (en {en:.0} Hz, fr {fr:.0} Hz)");
+            }
+            // Neither marked apart nor tagged: the first.
+            if let Some(p) = two_tracks(&format!("plain.{ext}"), &["-disposition:a:0", "default", "-disposition:a:1", "default"]) {
+                let hz = pitch(&mut open_in(&p, MAX_VIDEO_W, "en").unwrap());
+                assert!(near(hz, 440.0), "plain.{ext}: played {hz:.0} Hz, not the first track");
+                println!("plain.{ext}: ok ({hz:.0} Hz)");
+            }
         }
     }
 }
