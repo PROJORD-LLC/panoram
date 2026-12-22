@@ -714,6 +714,26 @@ impl Albert {
     }
 }
 
+/// The voice's own threads, a step above normal priority on Windows: with a game using every core,
+/// speech on the shared threads came out five times slower than it plays, pausing between its
+/// pieces (Dec 21, 2026). Speech takes short bursts, so the game hardly notices.
+fn voice_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .thread_name(|i| format!("voice-{i}"))
+            .start_handler(|_| {
+                #[cfg(windows)]
+                unsafe {
+                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                }
+            })
+            .build()
+            .expect("the voice's threads")
+    })
+}
+
 pub struct Kokoro {
     bert: Albert,
     bert_enc: Linear,
@@ -843,6 +863,10 @@ impl Kokoro {
     /// Speaks phoneme ids (without the zeros at each end) in a voice's 256-number style. `speed`
     /// 1 is normal. Returns 24 kHz samples and each id's length in frames (the ends included).
     pub fn speak(&self, ids: &[usize], style: &[f32], speed: f32, trace: &mut Trace) -> Result<(Vec<f32>, Vec<usize>)> {
+        voice_pool().install(|| self.speak_here(ids, style, speed, trace))
+    }
+
+    fn speak_here(&self, ids: &[usize], style: &[f32], speed: f32, trace: &mut Trace) -> Result<(Vec<f32>, Vec<usize>)> {
         if ids.is_empty() {
             return Ok((vec![], vec![]));
         }
