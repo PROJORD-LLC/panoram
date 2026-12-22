@@ -468,6 +468,7 @@ fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
         if !list.is_null() {
             (g.gst_discoverer_stream_info_list_free)(list);
         }
+        for t in &tracks { eprintln!("TEMPDIAG track flags={} lang={:?} id={:?}", t.flags, t.lang, t.id); } eprintln!("TEMPDIAG flags_fn={}", flags_of.is_some());
         let several_audio = tracks.len() > 1;
         let audio = if tracks.is_empty() {
             None
@@ -557,6 +558,7 @@ impl Linker {
             if let Some(want) = want {
                 let id = (g.gst_pad_get_stream_id)(pad);
                 let this = borrowed(id);
+                eprintln!("TEMPDIAG pad id={this:?} want={want}");
                 if !id.is_null() {
                     (g.g_free)(id.cast());
                 }
@@ -1294,6 +1296,11 @@ mod tests {
         }
         let lang = |a: &str, b: &str| ["-metadata:s:a:0".to_string(), format!("language={a}"), "-metadata:s:a:1".to_string(), format!("language={b}")];
         for ext in ["mp4", "mkv"] {
+            if let Some(p) = two_tracks(&format!("probe.{ext}"), &["-disposition:a:0", "0", "-disposition:a:1", "default"]) {
+                let o = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=index:stream_disposition=default", "-of", "compact"]).arg(&p).output().unwrap();
+                eprintln!("TEMPDIAG {ext}: {}", String::from_utf8_lossy(&o.stdout));
+                let _ = Command::new("gst-discoverer-1.0").arg("-v").arg(&p).status();
+            }
             // The second is marked as the default; the first is in Pano's language.
             let l = lang("eng", "fra");
             let mut o: Vec<&str> = l.iter().map(String::as_str).collect();
