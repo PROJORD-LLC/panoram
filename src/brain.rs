@@ -251,7 +251,7 @@ const LOOK_UP_DESC: &str = "Answer a question in words that doesn't need the scr
 
 /// The owner writes this (words that steer the model are theirs: Projord AI is trained on the
 /// tools). `every_tool_is_described` fails while it's empty.
-const OPEN_PAGE_DESC: &str = "";
+const OPEN_PAGE_DESC: &str = "Open a web page in the default browser, by its URL. Returns a screenshot of the page after it loads.";
 
 const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: what you can do, your voice commands and settings, what Panoram records and sends, what it costs, which computers and AI it works with, and your limits. Use it for any question about yourself before answering.";
 
@@ -299,7 +299,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and
     // disconnect, one to find services that fit. A service's own tools are sent only when a request needs them.
     tools.extend(crate::connectors::tools());
-    tools
+    // The open model's description where the task set chose it (descriptions.rs).
+    tools.into_iter().map(|(n, d, s)| (n, crate::descriptions::get(n).unwrap_or(d), s)).collect()
 }
 
 const COMPUTER_DESC: &str = "Operate the computer's mouse and keyboard, or look at the screen. Coordinates are [x, y] pixels in the most recent screenshot, origin top-left. Actions: screenshot; zoom (region [x0,y0,x1,y1] to see a detail at higher resolution); left_click, right_click, middle_click, double_click, triple_click (optional coordinate; optional text = modifier keys to hold, e.g. 'ctrl'); left_click_drag (start_coordinate, coordinate); mouse_move (coordinate); left_mouse_down; left_mouse_up; cursor_position; scroll (scroll_direction, scroll_amount in wheel clicks, optional coordinate); type (text); key (text = key or combination such as 'Return', 'ctrl+l', 'alt+Tab', 'super'; optional repeat); hold_key (text, duration seconds); wait (duration seconds).";

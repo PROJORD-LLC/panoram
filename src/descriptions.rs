@@ -1,0 +1,185 @@
+//! Tool descriptions written by the open model from each tool's own code (projord-ai,
+//! `training/describe`), kept in `descriptions/<tool>.json`. Nothing in them is written by Claude:
+//! the open model gets the owner's instruction and the code, nothing else, and the owner may edit
+//! one when approving it.
+//!
+//! One replaces the tool's built-in description when the task set showed it does better
+//! (`"use": true`) or the owner approved it in the Gate panel, and not once the owner rejected it. A file can also hold Pano's fact sentence about the tool (`"fact"`), used
+//! in about.rs only once the owner approved it in the Gate panel and only for the code it was
+//! written from (owner's decision, Dec 22, 2026). The test below fails when a described tool's code changes, so the
+//! description is written again from the new code.
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+// FILES: each descriptions/<tool>.json, by tool name (build.rs).
+include!(concat!(env!("OUT_DIR"), "/descriptions.rs"));
+
+struct Entry {
+    tool: String,
+    description: String,
+    used: bool,
+    sources: Vec<(String, String)>,
+    code_sha256: String,
+    /// Pano's fact sentence, when the owner approved it for this code.
+    fact: Option<String>,
+}
+
+fn entries() -> &'static [Entry] {
+    static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        FILES
+            .iter()
+            .filter_map(|(tool, text)| {
+                let v: Value = serde_json::from_str(text).ok()?;
+                Some(Entry {
+                    tool: tool.to_string(),
+                    description: v["description"].as_str()?.trim().to_string(),
+                    // Chosen by the task set, or approved by the owner in the Gate panel.
+                    used: (v["use"] == true || v["approved"] == true) && v["rejected"] != true,
+                    sources: v["sources"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|s| Some((s["file"].as_str()?.to_string(), s["start"].as_str()?.to_string())))
+                        .collect(),
+                    code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
+                    fact: approved_fact(&v),
+                })
+            })
+            .collect()
+    })
+}
+
+/// Descriptions on trial, for `--task-check` only (the describe script scoring a candidate).
+static TRIAL: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// Reads candidates on trial from the JSON file `PANORAM_DESCRIPTIONS` names ({tool: text}).
+pub fn trial_from_env() {
+    let Some(path) = std::env::var_os("PANORAM_DESCRIPTIONS") else { return };
+    let map: HashMap<String, String> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if let Ok(mut t) = TRIAL.lock() {
+        *t = Some(map);
+    }
+}
+
+/// The description to send for `tool`: a candidate on trial, else the open model's once the
+/// task set chose it, else None (the built-in one stays).
+pub fn get(tool: &str) -> Option<String> {
+    if let Some(d) = TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(tool).cloned())) {
+        return Some(d);
+    }
+    entries().iter().find(|e| e.tool == tool && e.used && !e.description.is_empty()).map(|e| e.description.clone())
+}
+
+/// A file's fact sentence, if the owner approved it and it was written from the code the file
+/// describes (so new code puts the built-in sentence back until a new fact is approved).
+fn approved_fact(v: &Value) -> Option<String> {
+    let fact = v["fact"].as_str()?.trim();
+    let same_code = v["fact_code_sha256"].as_str().is_some_and(|f| Some(f) == v["code_sha256"].as_str());
+    (v["fact_approved"] == true && v["fact_rejected"] != true && same_code && !fact.is_empty()).then(|| fact.to_string())
+}
+
+/// Pano's approved fact sentence about `tool` (about.rs uses it in place of the built-in one).
+pub fn fact(tool: &str) -> Option<String> {
+    entries().iter().find(|e| e.tool == tool).and_then(|e| e.fact.clone())
+}
+
+/// The code from the first line containing `start` to the end of the block it opens, without
+/// comment lines. training/describe/code.py `code_of` is the same: change both together.
+pub fn code_of(text: &str, start: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let first = lines.iter().position(|l| l.contains(start))?;
+    let (mut depth, mut opened, mut in_str) = (0i64, false, false);
+    let mut out = Vec::new();
+    for line in &lines[first..] {
+        let c: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < c.len() {
+            let ch = c[i];
+            if in_str {
+                if ch == '\\' {
+                    i += 1;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+            } else if ch == '/' && c.get(i + 1) == Some(&'/') {
+                break;
+            } else if ch == '"' {
+                in_str = true;
+            } else if ch == '\'' {
+                if c.get(i + 1) == Some(&'\\') {
+                    i += 2;
+                    while i < c.len() && c[i] != '\'' {
+                        i += 1;
+                    }
+                } else if c.get(i + 2) == Some(&'\'') {
+                    i += 2;
+                }
+            } else if ch == '{' {
+                depth += 1;
+                opened = true;
+            } else if ch == '}' {
+                depth -= 1;
+            }
+            i += 1;
+        }
+        if !line.trim_start().starts_with("//") {
+            out.push(*line);
+        }
+        if (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';')) {
+            break;
+        }
+    }
+    Some(out.join("\n"))
+}
+
+/// The fingerprint of a description's code: its sources, in order, joined by a blank line.
+pub fn code_sha256(sources: &[(String, String)], read: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let parts: Option<Vec<String>> = sources.iter().map(|(file, start)| code_of(&read(file)?, start)).collect();
+    Some(Sha256::digest(parts?.join("\n\n").as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_block_without_comments() {
+        let src = "fn a() {}\n// about b\nfn b(x: &str) {\n    // inside\n    let s = \"}{\";\n    let c = '{';\n    if x.is_empty() { return; }\n}\nfn c() {}\n";
+        assert_eq!(code_of(src, "fn b(").unwrap(), "fn b(x: &str) {\n    let s = \"}{\";\n    let c = '{';\n    if x.is_empty() { return; }\n}");
+        assert_eq!(code_of("const X: u8 = 1;\nconst Y: u8 = 2;\n", "const X").unwrap(), "const X: u8 = 1;");
+        assert_eq!(code_of(src, "fn missing("), None);
+    }
+
+    #[test]
+    fn a_fact_counts_only_once_approved_for_this_code() {
+        let v = |approved: bool, fact_code: &str| {
+            serde_json::json!({ "fact": "Opens a page.", "fact_approved": approved, "fact_code_sha256": fact_code, "code_sha256": "abc" })
+        };
+        assert_eq!(approved_fact(&v(true, "abc")).as_deref(), Some("Opens a page."));
+        assert_eq!(approved_fact(&v(false, "abc")), None);
+        assert_eq!(approved_fact(&v(true, "old")), None);
+        let mut rejected = v(true, "abc");
+        rejected["fact_rejected"] = true.into();
+        assert_eq!(approved_fact(&rejected), None);
+    }
+
+    /// A described tool's code changed: its description may be wrong now.
+    #[test]
+    fn descriptions_match_their_code() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let stale: Vec<&str> = entries()
+            .iter()
+            .filter(|e| code_sha256(&e.sources, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != Some(e.code_sha256.as_str()))
+            .map(|e| e.tool.as_str())
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "\nThe code behind these tools' descriptions changed: {stale:?}.\n\
+             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m describe --changed\n"
+        );
+    }
+}

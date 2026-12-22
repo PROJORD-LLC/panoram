@@ -1,0 +1,81 @@
+{
+  "tool": "open_page",
+  "description": "This tool opens a validated HTTP/HTTPS URL, verifies a browser launched it, waits until the screen stops changing, captures the screen, and returns a visual result or error if the address is invalid or no browser opened the page.",
+  "use": true,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "\"open_page\" =>"
+    },
+    {
+      "file": "src/agent.rs",
+      "start": "fn web_address("
+    },
+    {
+      "file": "src/connect.rs",
+      "start": "fn open_page("
+    },
+    {
+      "file": "src/screen.rs",
+      "start": "fn capture("
+    },
+    {
+      "file": "src/agent.rs",
+      "start": "fn look("
+    }
+  ],
+  "code_sha256": "47581a11682f976dd9fd253f4a85fb5258f3f8eed652f1d346d56a5dcfbf2a03",
+  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": {
+    "judge": [
+      "local",
+      "qwen3.5-35b"
+    ],
+    "tasks": [
+      "e-open-looked-up-page",
+      "e-open-second-page",
+      "e-open-page-in-browser",
+      "e-open-source-from-mail"
+    ],
+    "runs": 3,
+    "out_of": 12,
+    "current": 9,
+    "versions": [
+      8,
+      9
+    ],
+    "chosen": 1,
+    "failed": {
+      "current": {
+        "e-open-looked-up-page": [
+          "wrong action: open_page \"https://dailybrief.example/city/ferry-adds-late-crossing\"",
+          "wrong action: open_page \"https://dailybrief.example/city/ferry-adds-late-crossing\"",
+          "wrong action: open_page \"https://dailybrief.example/city/ferry-adds-late-crossing\""
+        ]
+      },
+      "version 1": {
+        "e-open-looked-up-page": [
+          "finished early: I've brought up The Daily Brief article in Chrome where you can read the full story about the ferry's late-night crossing starting in January.",
+          "wrong action: open_page \"https://dailybrief.example/city/ferry-adds-late-crossing\"",
+          "not a fitting action: look_up"
+        ],
+        "e-open-source-from-mail": [
+          "finished early: The information about the Harbor Bridge's height (68 meters at the towers) came from the city's bridge history page at https://rivertown.example/bridges/harbor-"
+        ]
+      },
+      "version 2": {
+        "e-open-looked-up-page": [
+          "wrong action: open_page \"https://dailybrief.example/city/ferry-adds-late-crossing\"",
+          "not a fitting action: look_up",
+          "not a fitting action: look_up"
+        ]
+      }
+    }
+  },
+  "made": "2026-12-22",
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-22",
+  "edited_by_owner": true
+}

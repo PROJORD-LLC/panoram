@@ -39,7 +39,7 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Answer questions in words, searching the web for anything live or recent, such as news, weather, scores and prices.",
     ),
     // The owner writes this sentence (Pano's facts are model input Projord AI is trained on).
-    (&["open_page"], ""),
+    (&["open_page"], "Open a web page in the default browser, by its URL. Returns a screenshot of the page after it loads."),
     (
         &["about_pano"],
         "Answer questions about itself and Panoram from this fact sheet.",
@@ -119,6 +119,13 @@ const CHECKED_TOOLS: &str = "9a92414c607db994";
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
 static SPEECH: Mutex<Option<String>> = Mutex::new(None);
+
+/// The sentence for a CAPABILITIES entry: the open model's fact sentences once the owner approved
+/// one for every tool in it (descriptions.rs), else the built-in one.
+fn capability(names: &[&str], sentence: &str) -> String {
+    let facts: Option<Vec<String>> = names.iter().map(|n| crate::descriptions::fact(n)).collect();
+    facts.map(|f| f.join(" ")).unwrap_or_else(|| sentence.to_string())
+}
 
 /// Called by whisper.rs when the speech model has loaded.
 pub fn set_speech(place: String) {
@@ -255,7 +262,7 @@ pub fn facts() -> String {
     let tools: Vec<&'static str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();
     for (names, sentence) in CAPABILITIES {
         if names.iter().any(|n| tools.contains(n)) {
-            out.push_str(&format!("- {sentence}\n"));
+            out.push_str(&format!("- {}\n", capability(names, sentence)));
         }
     }
     out.push_str("Things Pano handles on this computer, with no AI, in whatever words people use:\n");
