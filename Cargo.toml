@@ -105,7 +105,7 @@ libc = "0.2"
 objc2 = "0.6"
 # Apple's text recognition (Vision), to read the words on a button before Panoram presses it
 # (screen_guard/read.rs). The version eframe already brings in.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSURL", "NSValue"] }
 # The island bar's panel and the menu-bar icon (bar_window/macos.rs, tray.rs): AppKit, Core
 # Animation, Core Graphics and Grand Central Dispatch, the versions eframe and xcap already bring in.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAccessibility", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
@@ -113,6 +113,11 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "CGWindow"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData", "CFDate", "CFRunLoop"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+# Clips (clip/os_macos.rs): Apple's own decoders for AAC, H.264, HEVC and ProRes (AVFoundation),
+# the sample buffers they hand back (Core Media) and the pictures inside them (Core Video).
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-media", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-core-audio-types", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMTimeRange"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Also the island bar's window (bar_window/x11.rs): its input shape lets clicks through, and RandR
