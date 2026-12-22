@@ -524,6 +524,10 @@ fn described(words: &[&str]) -> Option<&'static VoiceInfo> {
     if let Some(v) = here().find(|v| words.contains(&v.name.to_lowercase().as_str())) {
         return Some(v);
     }
+    // "Change back to your default voice": the voice Pano starts with in this language.
+    if ["default", "original", "standard"].iter().any(|w| words.contains(w)) {
+        return here().find(|v| v.id == DEFAULT_VOICE).or_else(|| here().next());
+    }
     let british = ["british", "english", "uk"].iter().any(|w| words.contains(w));
     let american = ["american", "us", "usa"].iter().any(|w| words.contains(w));
     let man = ["man", "man's", "mans", "male", "guy", "guy's", "men"].iter().any(|w| words.contains(w));
@@ -534,8 +538,8 @@ fn described(words: &[&str]) -> Option<&'static VoiceInfo> {
     here().find(|v| (!british || v.british) && (!american || !v.british) && (!man || v.man) && (!woman || !v.man))
 }
 
-/// "Switch to the British man's voice", "use Fenrir", "talk like an American woman": the voice
-/// asked for, to switch to.
+/// "Switch to the British man's voice", "use Fenrir", "talk like an American woman", "change
+/// back to your default voice": the voice asked for, to switch to.
 pub fn asks_switch(text: &str) -> Option<&'static VoiceInfo> {
     let t = norm(text);
     let words: Vec<&str> = t.split_whitespace().collect();
@@ -596,6 +600,13 @@ fn norm(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hears_the_default_voice() {
+        for ask in ["Can you change back to your default voice?", "Go back to your original voice", "Use the default voice"] {
+            assert_eq!(asks_switch(ask).map(|v| v.id), Some(DEFAULT_VOICE), "{ask}");
+        }
+    }
 
     /// The whole path on this computer (the files in the models folder): text → phonemes → sound,
     /// in every voice, timed; plus the song, the old computer voice and the ways of stopping, as
