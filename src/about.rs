@@ -72,7 +72,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Pano connects another AI service when asked.", "connect another ai service"),
     ("Panoram starts with the computer, asleep, unless asked not to, and Pano changes that whenever asked.", "don't start with my computer"),
     ("Pano shows the chat so far in its bar, and goes further back when asked.", "show the chat"),
-    ("Pano records a game being played when asked, and stops when told.", "stop recording"),
+    ("Pano records a game being played when asked, and stops when told; those recordings stay on this computer. The Training Program's recordings, from members, go to Projord and teach its own models, game-playing ones included: what they learn reaches Pano in later updates, not while it watches.", "stop recording"),
     ("Pano says how the Training Program is going, and people can join or leave it by voice.", "how's training going"),
     ("On Projord's AI, Pano says what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Pano signs in to a Projord account when asked: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
