@@ -102,9 +102,8 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
 }
 
 /// Projord's public keys for skills (Ed25519), by key id. The private halves never leave the
-/// owner's computer (docs/keys.md). Empty until the owner adds the launch key: until then no
-/// skill runs.
-const SKILL_KEYS: &[(&str, &str)] = &[];
+/// owner's computer (docs/keys.md). Made with training/sign_skill.mjs.
+const SKILL_KEYS: &[(&str, &str)] = &[("s1", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1yenfOYAYY=")];
 
 /// What a skill's signature signs: the program and the model file's fingerprint.
 /// training/sign_skill.mjs is the same.

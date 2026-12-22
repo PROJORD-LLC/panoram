@@ -41,10 +41,9 @@ pub const KEY_ID: &str = match LOCAL_TEST_KEY {
 };
 
 /// Projord's public keys by id (X25519, base64). The private halves are secrets of the tester and
-/// agreement services (`LOCK_KEY_<ID>`), never in this repository. Empty until the launch key is
-/// made (cloud/shared/make-lock-key.mjs says how): sealing to an empty key fails, so nothing is recorded
-/// for the Training Program until it's set.
-const KEYS: &[(&str, &str)] = &[("p1", "")];
+/// agreement services (`LOCK_KEY_<ID>`), never in this repository. Made with
+/// cloud/shared/make-lock-key.mjs.
+const KEYS: &[(&str, &str)] = &[("p1", "FAcp1mgwxPNgGTgWqjKDgiIpxtxBWU1feRpN++VseVk=")];
 
 const LOCAL_TEST_KEY: Option<&str> = if cfg!(debug_assertions) { option_env!("PANORAM_LOCAL_LOCK_KEY") } else { None };
 

@@ -32,7 +32,7 @@ use std::time::Duration;
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 5;
+pub const NOTICE_VERSION: u32 = 6;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -43,7 +43,7 @@ pub const TERMS_DATE: &str = "December 19, 2026";
 /// only (RECEIPT_KEY, with RECEIPT_KEY_ID). To rotate, add the new key here in a release before
 /// the service switches to it, and keep the old one so receipts already kept stay valid; remove a
 /// key only if it leaked (docs/keys.md). The tester service has the same list.
-const RECEIPT_KEYS: &[(&str, &str)] = &[("r1", "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=")];
+const RECEIPT_KEYS: &[(&str, &str)] = &[("r1", "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE="), ("r2", "SZv64hnYKmv0LaeQj5VikTrlHcs1krHvIRClZb6366A=")];
 
 /// The public key for `key_id`, if Panoram knows it.
 fn receipt_key(key_id: &str) -> Option<&'static str> {
@@ -107,6 +107,7 @@ pub fn steps() -> Vec<String> {
         "Panoram moves your mouse and types for you, and it can make mistakes. You're responsible for what it does while it's on.".to_string(),
         "Panoram also has a Training Program, which records your screen, keys and mouse to help train Panoram's own AI. You're only in it if you ask to join.".to_string(),
         "Panoram comes as is, with no warranty, and Projord's liability is limited as the terms say.".to_string(),
+        RECORDED.to_string(),
         question(),
     ]
 }
@@ -116,12 +117,15 @@ pub fn terms_steps() -> Vec<String> {
     steps().into_iter().filter(|s| s != GREETING).collect()
 }
 
-/// The last step, left up while waiting: the recording warning comes before the question.
+/// Said just before the question: what happens to the answer.
+pub const RECORDED: &str = "If you agree, your answer is recorded and sent to Projord as proof.";
+
+/// The last step, left up while waiting. Both answers are quoted the same way, with what each does.
 /// What the speech model is told to expect while Pano waits for the answer (whisper::hint).
 pub const HEAR: &str = "I agree. I don't agree. Can you repeat that?";
 
 pub fn question() -> String {
-    "If you agree, your answer is recorded and sent to Projord as proof. Do you agree to the Terms of Use, and have you read the Privacy Policy? If you do, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.".to_string()
+    "Do you agree to the Terms of Use, and have you read the Privacy Policy? Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
 }
 
 /// Everything shown and said before asking, in order: what the record's fingerprint covers.
@@ -135,12 +139,12 @@ pub fn notice_fingerprint() -> String {
 }
 
 /// Said to a question about the terms before agreeing: no AI is connected yet to answer it.
-pub const ABOUT_TERMS: &str = "Good question. The Terms of Use and Privacy Policy are linked right here, and they explain it in full. When you're ready, say \u{201c}I agree\u{201d}. If you don't agree, I'll close Panoram.";
+pub const ABOUT_TERMS: &str = "Good question. The Terms of Use and Privacy Policy are linked right here, and they explain it in full. When you're ready, say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.";
 
 /// What's said when the answer wasn't a clear "I agree".
 /// Short, and ending on what to say, so the answer comes after Pano stops talking: words said
 /// over Pano's voice that match its own are taken for its echo.
-pub const UNCLEAR: &str = "Nothing is accepted yet. I can read the terms again, or close Panoram if you don't agree. If you do, say \u{201c}I agree\u{201d}.";
+pub const UNCLEAR: &str = "Nothing is accepted yet. I can read the terms again. Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.";
 
 fn normalize(heard: &str) -> String {
     let lower = heard.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -918,13 +922,15 @@ mod tests {
         let again = terms_steps();
         assert!(!again.contains(&GREETING.to_string()));
         assert_eq!(again.last(), Some(&question()));
-        assert!(question().contains("say \u{201c}I agree\u{201d}") && question().contains("I'll close Panoram"));
-        // Only the legal "I agree" is quoted: any other answer is in the person's own words.
+        assert!(question().contains("Say \u{201c}I agree\u{201d} to continue") && question().contains("\u{201c}I don't agree\u{201d} to close Panoram"));
+        // Only the legal choice is quoted, both of its answers the same way: anything else is in
+        // the person's own words.
         for line in steps().iter().chain([ABOUT_TERMS, UNCLEAR].map(str::to_string).iter()) {
-            assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");
+            let quoted = line.matches("\u{201c}I agree\u{201d}").count() + line.matches("\u{201c}I don't agree\u{201d}").count();
+            assert_eq!(line.matches('\u{201c}').count(), quoted, "{line}");
         }
         assert!(UNCLEAR.contains("I agree") && UNCLEAR.contains("don't agree"));
-        assert!(UNCLEAR.ends_with("say \u{201c}I agree\u{201d}."));
+        assert!(UNCLEAR.ends_with("\u{201c}I don't agree\u{201d} to close Panoram."));
     }
 
     #[test]
@@ -934,8 +940,9 @@ mod tests {
             assert!(n.contains(must), "notice is missing {must:?}");
         }
         assert_eq!(notice_fingerprint().len(), 64);
-        // For the agreement service's NOTICES list: cargo test the_notice -- --nocapture
-        println!("notice fingerprint: {}", notice_fingerprint());
+        // The agreement service accepts only notices on its list: a change here must be added there.
+        let vars = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/cloud/agreement/wrangler.jsonc")).unwrap();
+        assert!(vars.contains(&notice_fingerprint()), "add {} to NOTICES in cloud/agreement/wrangler.jsonc", notice_fingerprint());
     }
 
     /// A receipt signed by the agreement service with the real key passes; set
