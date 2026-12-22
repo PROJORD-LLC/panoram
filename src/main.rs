@@ -22,6 +22,7 @@ mod brain;
 mod cards;
 mod checkout;
 mod chime;
+mod clip;
 mod chat;
 mod claude_code;
 mod config;
@@ -65,6 +66,7 @@ mod media;
 mod meter;
 mod model_stops;
 mod models;
+mod name;
 mod notes;
 mod orb;
 mod overlay;
@@ -1577,6 +1579,8 @@ impl App {
         if let Some(e) = self.engine.take() {
             e.stop();
         }
+        // A clip Pano was playing stops with it (Esc always stops everything).
+        crate::clip::stop();
         self.ui.status("Idle");
     }
 }

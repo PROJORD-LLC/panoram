@@ -179,6 +179,9 @@ pub struct Signals {
     pub transfer: bool,
     pub search: bool,
     pub speak: f32,
+    /// How loud a clip Pano plays is (clip/), 0 to 1: the orb ripples with it too, but Pano's
+    /// own voice takes over while it speaks.
+    pub sound: f32,
     pub retries: u64,
     pub unclear: u64,
     pub offline: bool,
@@ -189,6 +192,7 @@ pub fn read() -> Signals {
         transfer: TRANSFERS.load(Ordering::SeqCst) > 0,
         search: SEARCHES.load(Ordering::SeqCst) > 0,
         speak: f32::from_bits(SPEAKING.load(Ordering::Relaxed)),
+        sound: crate::clip::level(),
         retries: RETRIES.load(Ordering::Relaxed),
         unclear: UNCLEAR.load(Ordering::Relaxed),
         offline: OFFLINE_SINCE.lock().ok().and_then(|s| *s).is_some_and(|s| s.elapsed() < OFFLINE_FOR),
@@ -369,7 +373,8 @@ impl Orb {
             self.rot += dt * 0.55 * self.transfer.p.clamp(0.0, 1.0);
             self.ang += dt * 2.4;
         }
-        let lvl = s.speak;
+        // Pano's voice first; a clip's sound only while Pano is quiet, a little softer.
+        let lvl = if s.speak > 0.01 { s.speak } else { s.sound * 0.7 };
         let k = if lvl > self.speak { 22.0 } else { 7.0 };
         self.speak += (lvl - self.speak) * (1.0 - (-k * dt).exp());
         if self.speak < 0.002 && lvl <= 0.0 {

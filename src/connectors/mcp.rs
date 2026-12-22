@@ -93,8 +93,37 @@ pub struct Output {
     pub text: String,
     /// Pictures it sent: (mime type, base64).
     pub images: Vec<(String, String)>,
+    /// Sound and video it sent, for the bar's player (clip/).
+    pub clips: Vec<ClipRef>,
     pub structured: Option<Value>,
     pub is_error: bool,
+}
+
+/// A sound or video in a tool's answer: its bytes (base64) or a link to them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipRef {
+    pub mime: String,
+    pub name: String,
+    pub data: Option<String>,
+    pub uri: Option<String>,
+}
+
+/// Whether a MIME type is sound or video.
+fn playable(mime: &str) -> bool {
+    let m = mime.to_ascii_lowercase();
+    m.starts_with("audio/") || m.starts_with("video/")
+}
+
+/// A clip's name for Pano and the AI: the service's name for it, or its file name.
+fn clip_name(name: Option<&str>, uri: Option<&str>) -> String {
+    if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        return n.to_string();
+    }
+    uri.and_then(|u| u.split(['?', '#']).next())
+        .and_then(|u| u.rsplit('/').next())
+        .filter(|f| !f.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Turns a `tools/call` result into text for the AI and any pictures.
@@ -110,10 +139,35 @@ pub fn output(result: &Value) -> Output {
                     parts.push("[a picture]".into());
                 }
             }
-            Some("resource_link") => parts.push(format!("[{}: {}]", c["name"].as_str().unwrap_or("link"), c["uri"].as_str().unwrap_or(""))),
+            Some("audio") => {
+                if let (Some(m), Some(d)) = (c["mimeType"].as_str(), c["data"].as_str()) {
+                    out.clips.push(ClipRef { mime: m.to_string(), name: String::new(), data: Some(d.to_string()), uri: None });
+                    parts.push("[a sound clip]".into());
+                }
+            }
+            Some("resource_link") => {
+                let (uri, mime) = (c["uri"].as_str().unwrap_or(""), c["mimeType"].as_str().unwrap_or(""));
+                if playable(mime) && uri.starts_with("https://") {
+                    let name = clip_name(c["name"].as_str(), Some(uri));
+                    out.clips.push(ClipRef { mime: mime.to_string(), name: name.clone(), data: None, uri: Some(uri.to_string()) });
+                }
+                parts.push(format!("[{}: {}]", c["name"].as_str().unwrap_or("link"), uri));
+            }
             Some("resource") => {
-                if let Some(t) = c["resource"]["text"].as_str() {
+                let r = &c["resource"];
+                let mime = r["mimeType"].as_str().unwrap_or("");
+                if let Some(t) = r["text"].as_str() {
                     parts.push(t.to_string());
+                } else if playable(mime) {
+                    let uri = r["uri"].as_str();
+                    let name = clip_name(r["name"].as_str().or(r["title"].as_str()), uri);
+                    if let Some(b) = r["blob"].as_str() {
+                        out.clips.push(ClipRef { mime: mime.to_string(), name: name.clone(), data: Some(b.to_string()), uri: None });
+                    } else if let Some(u) = uri.filter(|u| u.starts_with("https://")) {
+                        out.clips.push(ClipRef { mime: mime.to_string(), name: name.clone(), data: None, uri: Some(u.to_string()) });
+                    }
+                    let kind = if mime.starts_with("video/") { "a video" } else { "a sound clip" };
+                    parts.push(if name.is_empty() { format!("[{kind}]") } else { format!("[{kind}: {name}]") });
                 }
             }
             _ => {}
@@ -481,6 +535,25 @@ mod tests {
         let o = output(&json!({ "content": [], "structuredContent": { "n": 3 }, "isError": true }));
         assert!(o.is_error);
         assert_eq!(o.text, "{\"n\":3}");
+    }
+
+    #[test]
+    fn finds_sound_and_video_to_play() {
+        let o = output(&json!({ "content": [
+            { "type": "audio", "mimeType": "audio/mpeg", "data": "SUQz" },
+            { "type": "resource", "resource": { "uri": "https://cdn.example.com/brief.mp4", "mimeType": "video/mp4", "name": "Briefing" } },
+            { "type": "resource", "resource": { "uri": "file:///x.ogg", "mimeType": "audio/ogg", "blob": "T2dnUw==" } },
+            { "type": "resource_link", "uri": "https://cdn.example.com/a/song.m4a?sig=1", "mimeType": "audio/mp4" },
+            { "type": "resource_link", "uri": "http://plain.example.com/x.mp3", "mimeType": "audio/mpeg", "name": "x" },
+            { "type": "resource_link", "uri": "https://example.com/doc.pdf", "mimeType": "application/pdf", "name": "Doc" }
+        ]}));
+        assert_eq!(o.clips.len(), 4, "{:?}", o.clips);
+        assert_eq!(o.clips[0].data.as_deref(), Some("SUQz"));
+        assert_eq!((o.clips[1].name.as_str(), o.clips[1].uri.as_deref()), ("Briefing", Some("https://cdn.example.com/brief.mp4")));
+        assert_eq!((o.clips[2].name.as_str(), o.clips[2].data.as_deref()), ("x.ogg", Some("T2dnUw==")));
+        assert_eq!(o.clips[3].name, "song.m4a");
+        // A plain http link and a PDF aren't played.
+        assert!(o.text.contains("[a video: Briefing]"), "{}", o.text);
     }
 
     #[test]
