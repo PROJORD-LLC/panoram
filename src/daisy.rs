@@ -325,6 +325,25 @@ pub fn asks_song(text: &str) -> bool {
     ASKS.contains(&norm(text).as_str())
 }
 
+/// "Daisy, Daisy" (or the song's first line): the easter egg. Pano answers with the next line in
+/// the old computer voice, the voice of the first computer to sing it (Bell Labs, 1961), and
+/// keeps that voice until the conversation ends.
+pub fn is_daisy(text: &str) -> bool {
+    let t = norm(text);
+    t == "daisy daisy" || t.starts_with("daisy daisy give me your answer")
+}
+
+/// What Pano says as it switches voices: the song's next line for "Daisy, Daisy".
+pub fn old_voice_line(text: &str, on: bool) -> &'static str {
+    if on && is_daisy(text) {
+        "I'm half crazy, all for the love of you."
+    } else if on {
+        "Okay. I'll talk like an old computer until we're done."
+    } else {
+        "Okay, back to my normal voice."
+    }
+}
+
 /// "Talk like an old computer": Some(true); "go back to your normal voice": Some(false).
 pub fn asks_old_voice(text: &str) -> Option<bool> {
     let t = norm(text);
@@ -338,7 +357,7 @@ pub fn asks_old_voice(text: &str) -> Option<bool> {
         "talk normal", "back to your normal voice", "your normal voice", "use your own voice", "go back to your voice",
         "stop talking like a computer", "stop talking like an old computer", "stop talking like a robot", "talk like yourself",
     ];
-    if ON.contains(&t.as_str()) {
+    if ON.contains(&t.as_str()) || is_daisy(text) {
         Some(true)
     } else if OFF.contains(&t.as_str()) {
         Some(false)
@@ -378,6 +397,11 @@ mod tests {
         assert_eq!(asks_old_voice("Talk like an old computer."), Some(true));
         assert_eq!(asks_old_voice("Go back to your normal voice"), Some(false));
         assert_eq!(asks_old_voice("Open my computer"), None);
+        // The easter egg: "Daisy, Daisy" turns on the old voice and gets the next line.
+        assert_eq!(asks_old_voice("Daisy, Daisy."), Some(true));
+        assert_eq!(asks_old_voice("Daisy, Daisy, give me your answer, do."), Some(true));
+        assert_eq!(old_voice_line("Daisy Daisy", true), "I'm half crazy, all for the love of you.");
+        assert_eq!(asks_old_voice("Daisy"), None);
     }
 
     #[test]

@@ -65,6 +65,7 @@ const VOICE: &[(&str, &str)] = &[
     ("Pano speaks English, Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese and Mandarin Chinese: it hears, replies and speaks in the one picked, and switches when asked. At setup it offers the computer's language when it's one of these. The first switch away from English downloads a speech model for other languages and that language's voice.", "speak spanish"),
     ("Pano can play a voice to hear without switching, and switches when asked for one by name or by description, such as the British man's voice.", "let me hear fenrir"),
     ("Asked for a song, Pano sings Daisy Bell, and it can talk like an old computer until the conversation ends.", "talk like an old computer"),
+    ("Told \"Daisy, Daisy\", Pano answers with the song's next line in the old computer voice, the voice of the first computer to sing it, and keeps that voice until the conversation ends.", "daisy daisy"),
     ("Pano hides its message when asked, and moves it, to a corner or out of the way: away from the window in front and the pointer, or it asks where when it can't tell.", "pano clear"),
     ("Asked what it just did, or why something closed, Pano says the steps of its last task and which windows closed, and offers to open them again (Chrome, Edge and Brave come back with their tabs).", "what did you just do"),
     ("Pano reads out its settings and changes any of them when asked.", "settings"),
