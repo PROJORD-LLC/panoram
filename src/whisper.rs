@@ -1003,6 +1003,30 @@ mod tests {
         for t in ["Open Spotify.", "I'm not sure.", "Thanks for watching.", "Click the button.", ""] {
             assert!(!super::from_prompt(t), "{t}");
         }
+        // What background noise came out as on Dec 22, 2026.
+        assert!(super::from_prompt("Click the search bar, type YouTube and press Enter."));
+    }
+
+    /// Long copies of the prompt are checked again; short commands and other words aren't.
+    #[test]
+    fn knows_copies_of_the_prompt() {
+        for t in [
+            "Click the search bar, type YouTube and press Enter.",
+            "Click the search bar.",
+            "Type YouTube and press Enter.",
+        ] {
+            assert!(super::repeats_prompt(t), "{t}");
+        }
+        for t in [
+            "Stop.",
+            "Open Chrome.",
+            "Close this tab.",
+            "Click the search bar and type cats.",
+            "Type YouTube music and press Enter.",
+            "",
+        ] {
+            assert!(!super::repeats_prompt(t), "{t}");
+        }
     }
 
     #[test]
@@ -1314,10 +1338,37 @@ pub fn from_prompt(text: &str) -> bool {
         return false;
     }
     let hint = current_hint().map(|(h, _)| h).unwrap_or_default();
-    PROMPT.split(['.', ',']).chain(hint.split(['.', ','])).any(|sentence| {
-        let w = words(sentence);
-        w.len() >= said.len() && w[..said.len()] == said[..]
-    })
+    // Whole sentences as well as their parts: noise also comes out as a whole sentence
+    // ("Click the search bar, type YouTube and press Enter.").
+    PROMPT
+        .split('.')
+        .chain(PROMPT.split(['.', ',']))
+        .chain(hint.split(['.', ',']))
+        .any(|sentence| {
+            let w = words(sentence);
+            w.len() >= said.len() && w[..said.len()] == said[..]
+        })
+}
+
+/// Fewest words copied from [`PROMPT`] that are checked again even when Whisper rated them as
+/// speech. Shorter commands ("Stop.", "Open Chrome.") skip the second listen and its delay.
+const PROMPT_COPY_WORDS: usize = 4;
+
+/// Whether `text` is [`PROMPT_COPY_WORDS`] or more words in a row from one sentence of
+/// [`PROMPT`] and nothing else. Whisper sometimes repeats its prompt for noise even when it
+/// rates the sound as speech: background noise rated 0.47 came out as "Click the search bar,
+/// type YouTube and press Enter." and was carried out (Dec 22, 2026).
+pub fn repeats_prompt(text: &str) -> bool {
+    let words = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let said = words(text);
+    said.len() >= PROMPT_COPY_WORDS
+        && PROMPT.split('.').any(|sentence| words(sentence).windows(said.len()).any(|w| w == said))
 }
 
 /// Whisper invents these from noise; never treat them as speech.
