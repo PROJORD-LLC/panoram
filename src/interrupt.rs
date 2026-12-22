@@ -10,6 +10,8 @@
 //! - A short sound that turns out not to be talking brings it back up.
 //! - Real speech (a voice's pitch for a few frames) makes it stop: it finishes the syllable it's
 //!   on, with the consonants that close it, then stops with a short fade, never a click.
+//! - It keeps the rest until the sound is written out: words drop it, and anything else (a laugh,
+//!   a cough, its own voice) lets it carry on from where it went quiet (ears.rs, [`only_sounds`]).
 //!
 //! How it stops can be changed for listening tests (PANORAM_STOP): `plain` stops at once with a
 //! 12 ms fade and no fading down first, `fade` fades down then stops at once once it's sure,
@@ -193,7 +195,7 @@ impl Watch {
                         ctl.stop();
                         12 * 24
                     } else {
-                        ctl.stop_at_mark(12 * 24)
+                        ctl.hold_at_mark(12 * 24)
                     };
                     return Act::Stop(Duration::from_secs_f32(left as f32 / 24_000.0));
                 }
@@ -211,9 +213,66 @@ impl Watch {
     }
 }
 
+/// Whether what was heard is a laugh or a sound written out ("(laughs)", "[coughs]", "Hahaha!"),
+/// with no words in it: it shouldn't stop Pano.
+pub fn only_sounds(text: &str) -> bool {
+    let (mut words, mut laughs, mut sounds) = (0, 0, 0);
+    let mut end_word = |w: &mut String, inside: bool| {
+        if !w.is_empty() {
+            if inside {
+                sounds += 1;
+            } else if is_laugh(w) {
+                laughs += 1;
+            } else {
+                words += 1;
+            }
+            w.clear();
+        }
+    };
+    let mut inside: Option<char> = None;
+    let mut word = String::new();
+    for c in text.chars() {
+        match (c, inside) {
+            ('(' | '[' | '*' | '\u{266a}', None) => {
+                end_word(&mut word, false);
+                inside = Some(match c {
+                    '(' => ')',
+                    '[' => ']',
+                    other => other,
+                });
+            }
+            (c, Some(close)) if c == close => {
+                end_word(&mut word, true);
+                inside = None;
+            }
+            (c, _) if c.is_alphanumeric() || c == '\'' => word.extend(c.to_lowercase()),
+            _ => end_word(&mut word, inside.is_some()),
+        }
+    }
+    end_word(&mut word, inside.is_some());
+    // "He." alone is more likely a word than a laugh.
+    words == 0 && (sounds > 0 || laughs > 1 || (laughs == 1 && text.trim().len() > 3))
+}
+
+/// "ha", "haha", "heh", "hehehe", "ahaha", "hoho": only h and a, e or o, with both.
+fn is_laugh(word: &str) -> bool {
+    let w = word.strip_prefix('a').unwrap_or(word);
+    w.starts_with('h') && w.chars().all(|c| matches!(c, 'h' | 'a' | 'e' | 'o')) && w.chars().any(|c| c != 'h')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_laugh_isnt_words() {
+        for laugh in ["Hahaha!", "Ha ha ha.", "(laughs)", "[LAUGHTER]", "*wheezes*", "Heh heh.", "Ahahaha", "(laughing) Ha!"] {
+            assert!(only_sounds(laugh), "{laugh}");
+        }
+        for words in ["He.", "Hi.", "Ha, stop.", "Hold on", "(laughs) wait, what?", "Oh", "Hey", ""] {
+            assert!(!only_sounds(words), "{words}");
+        }
+    }
 
     fn tone(amp: f32) -> Vec<f32> {
         (0..7920).map(|i| amp * (i as f32 * 0.05).sin()).collect()
