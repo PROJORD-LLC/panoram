@@ -17,7 +17,7 @@ use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// What open() says when GStreamer or a plugin it needs is missing. Package names are Debian's
@@ -99,6 +99,8 @@ const CLOCK_TIME_NONE: u64 = u64::MAX;
 const DISCOVERER_OK: c_int = 0;
 const DISCOVERER_MISSING_PLUGINS: c_int = 5;
 const SECOND: u64 = 1_000_000_000;
+/// GST_EVENT_STREAM_START: number 40, flowing downstream, serialized and sticky.
+const EVENT_STREAM_START: c_int = (40 << 8) | (1 << 1) | (1 << 2) | (1 << 3);
 
 /// Declares the functions Panoram calls, library by library, and loads them all at once: if any
 /// is missing, GStreamer counts as not installed.
@@ -139,6 +141,9 @@ api! {
         gst_parse_launch: unsafe extern "C" fn(*const c_char, *mut *mut GError) -> Ptr,
         gst_object_ref_sink: unsafe extern "C" fn(Ptr) -> Ptr,
         gst_object_unref: unsafe extern "C" fn(Ptr),
+        gst_object_ref: unsafe extern "C" fn(Ptr) -> Ptr,
+        gst_pad_get_sticky_event: unsafe extern "C" fn(Ptr, c_int, c_uint) -> Ptr,
+        gst_event_parse_stream_flags: unsafe extern "C" fn(Ptr, *mut c_uint),
         gst_mini_object_unref: unsafe extern "C" fn(Ptr),
         gst_bin_get_by_name: unsafe extern "C" fn(Ptr, *const c_char) -> Ptr,
         gst_element_set_state: unsafe extern "C" fn(Ptr, c_int) -> c_int,
@@ -259,8 +264,6 @@ unsafe fn take_error(g: &Gst, err: *mut GError) -> Option<String> {
 struct AudioTrack {
     rate: u32,
     channels: u16,
-    /// GStreamer's stream flags (whether the file marks it as the one to play).
-    flags: c_uint,
     /// Its language as a two-letter ISO 639-1 code, when the file says.
     lang: Option<String>,
     id: Option<String>,
@@ -279,8 +282,9 @@ struct VideoTrack {
 /// [`choose`] picks.
 struct Streams {
     audio: Option<AudioTrack>,
-    /// Whether there was more than one sound track (then the pipeline links only the chosen one).
-    several_audio: bool,
+    /// With several sound tracks, each one's ID (its track part) and language, for choosing while
+    /// the pipeline starts: only then does GStreamer say which one the file marks as the default.
+    audio_tracks: Vec<(String, Option<String>)>,
     video: Option<VideoTrack>,
     several_video: bool,
     duration: f64,
@@ -351,17 +355,6 @@ fn two_letters(g: &Gst, code: &str) -> Option<String> {
     // SAFETY: takes a NUL-terminated code and returns a static string or null.
     let two = unsafe { borrowed((g.gst_tag_get_language_code_iso_639_1)(c.as_ptr())) };
     two.or_else(|| (code.len() == 2).then(|| code.to_string())).map(|s| s.to_ascii_lowercase())
-}
-
-/// The function for a stream's flags, loaded apart from the rest and optional: if a GStreamer
-/// lacks it, clips still play, and the sound track is chosen by language alone.
-fn stream_flags_fn() -> Option<unsafe extern "C" fn(Ptr) -> c_uint> {
-    static F: OnceLock<Option<unsafe extern "C" fn(Ptr) -> c_uint>> = OnceLock::new();
-    *F.get_or_init(|| {
-        let lib = open_lib("libgstpbutils-1.0.so.0").ok()?;
-        // SAFETY: the signature is gstdiscoverer.h's.
-        unsafe { sym(lib, "gst_discoverer_stream_info_get_stream_flags") }.ok()
-    })
 }
 
 /// A stream's image-orientation tag, if it has one.
@@ -446,7 +439,6 @@ fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
             bail!("GStreamer can't read this file{}", problem.map(|p| format!(": {p}")).unwrap_or_default());
         }
 
-        let flags_of = stream_flags_fn();
         let list = (g.gst_discoverer_info_get_audio_streams)(info.1);
         let mut tracks = Vec::new();
         let mut node = list;
@@ -459,7 +451,6 @@ fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
             tracks.push(AudioTrack {
                 rate: if rate == 0 { 48_000 } else { rate },
                 channels: if channels == 0 { 2 } else { channels.min(8) as u16 },
-                flags: flags_of.map_or(0, |f| f(a)),
                 lang: borrowed((g.gst_discoverer_audio_info_get_language)(a)).and_then(|l| two_letters(g, &l)),
                 id: borrowed((g.gst_discoverer_stream_info_get_stream_id)(a)),
             });
@@ -468,12 +459,17 @@ fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
         if !list.is_null() {
             (g.gst_discoverer_stream_info_list_free)(list);
         }
-        for t in &tracks { eprintln!("TEMPDIAG track flags={} lang={:?} id={:?}", t.flags, t.lang, t.id); } eprintln!("TEMPDIAG flags_fn={}", flags_of.is_some());
-        let several_audio = tracks.len() > 1;
+        let audio_tracks = if tracks.len() > 1 {
+            tracks.iter().filter_map(|t| Some((track_part(t.id.as_deref()?).to_string(), t.lang.clone()))).collect()
+        } else {
+            Vec::new()
+        };
+        // Info's rate and channels come from the track Pano's language picks; the pipeline
+        // converts whichever track plays to them.
         let audio = if tracks.is_empty() {
             None
         } else {
-            let pick = choose(&tracks.iter().map(|t| (t.flags, t.lang.clone())).collect::<Vec<_>>(), &want);
+            let pick = choose(&tracks.iter().map(|t| (0, t.lang.clone())).collect::<Vec<_>>(), &want);
             Some(tracks.swap_remove(pick))
         };
 
@@ -510,7 +506,7 @@ fn discover(g: &Gst, path: &CStr, lang: &str) -> Result<Streams> {
 
         let ns = (g.gst_discoverer_info_get_duration)(info.1);
         let duration = if ns == CLOCK_TIME_NONE { 0.0 } else { ns as f64 / SECOND as f64 };
-        Ok(Streams { audio, several_audio, video, several_video: moving > 1, duration })
+        Ok(Streams { audio, audio_tracks, video, several_video: moving > 1, duration })
     }
 }
 
@@ -521,6 +517,18 @@ struct Linker {
     /// The branch's first element's sink pad, and the track it wants (None: the first that comes).
     audio: Option<(Ptr, Option<String>)>,
     video: Option<(Ptr, Option<String>)>,
+    /// With several sound tracks, the choice made once decodebin has added all its pads.
+    pick: Option<Pick>,
+}
+
+/// Choosing among several sound tracks.
+struct Pick {
+    /// Pano's language, two letters.
+    want: String,
+    /// Each track's ID (track part) and language, from the discoverer.
+    langs: Vec<(String, Option<String>)>,
+    /// The sound pads decodebin has added so far (a reference each), with their flags and language.
+    seen: Mutex<Vec<(Ptr, c_uint, Option<String>)>>,
 }
 
 impl Linker {
@@ -550,6 +558,29 @@ impl Linker {
             return;
         };
         let Some((sink, want)) = branch else { return };
+        if let (Some(pick), true) = (&self.pick, kind.starts_with("audio/")) {
+            // SAFETY: the pad is live; the reference taken here is released in no_more_pads or
+            // Drop. The sticky event is ours to unref, and its flags are read into `flags`.
+            unsafe {
+                let mut flags: c_uint = 0;
+                let ev = (g.gst_pad_get_sticky_event)(pad, EVENT_STREAM_START, 0);
+                if !ev.is_null() {
+                    (g.gst_event_parse_stream_flags)(ev, &mut flags);
+                    (g.gst_mini_object_unref)(ev);
+                }
+                let id = (g.gst_pad_get_stream_id)(pad);
+                let this = borrowed(id);
+                if !id.is_null() {
+                    (g.g_free)(id.cast());
+                }
+                let lang = this.and_then(|this| pick.langs.iter().find(|l| l.0 == track_part(&this)).and_then(|l| l.1.clone()));
+                (g.gst_object_ref)(pad);
+                if let Ok(mut seen) = pick.seen.lock() {
+                    seen.push((pad, flags, lang));
+                }
+            }
+            return;
+        }
         // SAFETY: `sink` is a pad this holds a reference to; the stream ID is ours to free.
         unsafe {
             if (g.gst_pad_is_linked)(*sink) != 0 {
@@ -558,7 +589,6 @@ impl Linker {
             if let Some(want) = want {
                 let id = (g.gst_pad_get_stream_id)(pad);
                 let this = borrowed(id);
-                eprintln!("TEMPDIAG pad id={this:?} want={want}");
                 if !id.is_null() {
                     (g.g_free)(id.cast());
                 }
@@ -571,8 +601,35 @@ impl Linker {
     }
 }
 
+impl Linker {
+    /// decodebin has added all its pads: links the chosen sound track.
+    fn no_more_pads(&self) {
+        let (Some(pick), Some((sink, _))) = (&self.pick, &self.audio) else { return };
+        let Ok(mut seen) = pick.seen.lock() else { return };
+        #[cfg(test)]
+        eprintln!("TEMPDIAG seen {:?}", seen.iter().map(|s| (s.1, s.2.clone())).collect::<Vec<_>>());
+        if !seen.is_empty() {
+            let i = choose(&seen.iter().map(|s| (s.1, s.2.clone())).collect::<Vec<_>>(), &pick.want);
+            // SAFETY: both pads are live (this holds references to them).
+            unsafe { (self.g.gst_pad_link)(seen[i].0, *sink) };
+        }
+        for (pad, _, _) in seen.drain(..) {
+            // SAFETY: releases the reference link() took.
+            unsafe { (self.g.gst_object_unref)(pad) };
+        }
+    }
+}
+
 impl Drop for Linker {
     fn drop(&mut self) {
+        if let Some(pick) = &self.pick {
+            if let Ok(mut seen) = pick.seen.lock() {
+                for (pad, _, _) in seen.drain(..) {
+                    // SAFETY: a reference link() took and no_more_pads didn't release.
+                    unsafe { (self.g.gst_object_unref)(pad) };
+                }
+            }
+        }
         for (pad, _) in [&self.audio, &self.video].into_iter().flatten() {
             // SAFETY: each pad's reference was taken for this Linker and is released once.
             unsafe { (self.g.gst_object_unref)(*pad) };
@@ -587,6 +644,14 @@ unsafe extern "C" fn pad_added(_decodebin: Ptr, pad: Ptr, linker: Ptr) {
         // SAFETY: `linker` is the Box<Linker> the decoder owns, which outlives the pipeline's
         // threads (Drop stops them first); it's only read.
         unsafe { (*(linker as *const Linker)).link(pad) }
+    }));
+}
+
+/// decodebin's "no-more-pads" signal: every pad is there, none has data flowing yet.
+unsafe extern "C" fn no_more_pads(_decodebin: Ptr, linker: Ptr) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: as in pad_added.
+        unsafe { (*(linker as *const Linker)).no_more_pads() }
     }));
 }
 
@@ -712,13 +777,19 @@ fn open_in(path: &Path, max_w: u32, lang: &str) -> Result<Box<dyn Decoder>> {
             pad
         };
         let (ac, vc) = (first_pad(c"ac"), first_pad(c"vc"));
-        // A track is asked for by ID only when the file has several to choose from.
-        let audio_id = streams.audio.as_ref().and_then(|a| a.id.clone()).filter(|_| streams.several_audio);
+        // A video track is asked for by ID only when the file has several; several sound tracks
+        // are chosen between once all are known (Pick).
         let video_id = streams.video.as_ref().and_then(|v| v.id.clone()).filter(|_| streams.several_video);
+        let pick = (!streams.audio_tracks.is_empty()).then(|| Pick {
+            want: two_letters(g, lang).unwrap_or_else(|| lang.to_ascii_lowercase()),
+            langs: streams.audio_tracks.clone(),
+            seen: Mutex::new(Vec::new()),
+        });
         let linker = Box::new(Linker {
             g,
-            audio: (!ac.is_null()).then(|| (ac, audio_id)),
+            audio: (!ac.is_null()).then_some((ac, None)),
             video: (!vc.is_null()).then(|| (vc, video_id)),
+            pick,
         });
         let decodebin = (g.gst_bin_get_by_name)(pipeline, c"d".as_ptr());
         if decodebin.is_null() {
@@ -727,6 +798,8 @@ fn open_in(path: &Path, max_w: u32, lang: &str) -> Result<Box<dyn Decoder>> {
         }
         let handler: unsafe extern "C" fn(Ptr, Ptr, Ptr) = pad_added;
         (g.g_signal_connect_data)(decodebin, c"pad-added".as_ptr(), handler as Ptr, &*linker as *const Linker as Ptr, ptr::null_mut(), 0);
+        let done: unsafe extern "C" fn(Ptr, Ptr) = no_more_pads;
+        (g.g_signal_connect_data)(decodebin, c"no-more-pads".as_ptr(), done as Ptr, &*linker as *const Linker as Ptr, ptr::null_mut(), 0);
         (g.gst_object_unref)(decodebin);
         d.linker = Some(linker);
     }
@@ -1296,11 +1369,6 @@ mod tests {
         }
         let lang = |a: &str, b: &str| ["-metadata:s:a:0".to_string(), format!("language={a}"), "-metadata:s:a:1".to_string(), format!("language={b}")];
         for ext in ["mp4", "mkv"] {
-            if let Some(p) = two_tracks(&format!("probe.{ext}"), &["-disposition:a:0", "0", "-disposition:a:1", "default"]) {
-                let o = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=index:stream_disposition=default", "-of", "compact"]).arg(&p).output().unwrap();
-                eprintln!("TEMPDIAG {ext}: {}", String::from_utf8_lossy(&o.stdout));
-                let _ = Command::new("gst-discoverer-1.0").arg("-v").arg(&p).status();
-            }
             // The second is marked as the default; the first is in Pano's language.
             let l = lang("eng", "fra");
             let mut o: Vec<&str> = l.iter().map(String::as_str).collect();
