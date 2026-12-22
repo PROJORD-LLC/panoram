@@ -22,6 +22,7 @@ mod brain;
 mod cards;
 mod checkout;
 mod chime;
+mod clip;
 mod chat;
 mod claude_code;
 mod config;
