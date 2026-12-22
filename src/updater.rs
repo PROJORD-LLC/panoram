@@ -41,9 +41,8 @@ const LATEST: &str = "https://api.github.com/repos/PROJORD-LLC/panoram/releases/
 /// Projord's update keys: Ed25519 public keys, base64 (32 bytes each). A release list signed by
 /// any of them is trusted; more than one only while a key is being replaced. The private half is
 /// kept offline and in the release workflow's `UPDATE_SIGNING_KEY` secret, never in a repository.
-/// Empty until the launch key is made (scripts/sign-release.mjs says how): until then this build
-/// never updates itself.
-const UPDATE_KEYS: &[&str] = &[];
+/// Made with scripts/sign-release.mjs.
+const UPDATE_KEYS: &[&str] = &["s1+CTFPjgwbP07uwFZJa66xJWiz0cXZGkbJ6h4JZcHk="];
 
 /// PROJORD LLC's Apple Developer team, whose Developer ID signs Panoram.app.
 #[cfg(any(test, target_os = "macos"))]

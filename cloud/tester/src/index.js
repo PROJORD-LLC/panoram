@@ -80,6 +80,7 @@ const TERMS_VERSION = 4;
 // remove one only if it leaked (docs/keys.md).
 export const RECEIPT_KEYS = {
   r1: "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE=",
+  r2: "SZv64hnYKmv0LaeQj5VikTrlHcs1krHvIRClZb6366A=",
 };
 // A receipt joins (or renews) only this soon after Projord confirmed it.
 export const RECEIPT_FRESH_MS = 24 * 3600 * 1000;
