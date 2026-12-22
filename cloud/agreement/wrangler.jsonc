@@ -37,7 +37,7 @@
     // The id of the key in the RECEIPT_KEY secret, signed into every receipt. Change it together
     // with RECEIPT_KEY, after its public half is in Panoram (agreement.rs RECEIPT_KEYS) and the
     // tester service (RECEIPT_KEYS) under this id (docs/keys.md).
-    "RECEIPT_KEY_ID": "r1",
+    "RECEIPT_KEY_ID": "r2",
     // The day TERMS_VERSION was published (the pages' "Updated" date, agreement.rs TERMS_DATE):
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
     "TERMS_PUBLISHED": "2026-12-19",
