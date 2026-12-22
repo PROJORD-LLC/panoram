@@ -163,8 +163,6 @@ pub enum Woke {
     /// The name was heard: the bar is already open, and `first` is what was asked with it, if
     /// anything.
     Name { bar: (Arc<Overlay>, Arc<VoiceMeter>), first: Option<Heard> },
-    /// Escape was pressed: Panoram turns off.
-    Escape,
     /// The microphone or the speech model failed: Panoram turns off and says why in the log.
     Failed(String),
 }
@@ -189,14 +187,6 @@ impl Sleeper {
                 ctx.request_repaint();
             }
         };
-        // Escape turns Panoram off here too, as everywhere.
-        {
-            let (running, end) = (running.clone(), end.clone());
-            crate::hotkey::watch_escape(running.clone(), move || {
-                running.store(false, Ordering::Relaxed);
-                end(Woke::Escape);
-            });
-        }
         {
             let running = running.clone();
             let _ = std::thread::Builder::new().name("asleep".into()).spawn(move || {
@@ -602,7 +592,6 @@ pub fn asleep_bench(seconds: u64) -> Result<String> {
     let wall = t.elapsed().as_secs_f32();
     let woke = match sleeper.take() {
         Some(Woke::Name { .. }) => "it heard the name",
-        Some(Woke::Escape) => "Escape ended it",
         Some(Woke::Failed(_)) => "it failed",
         None => "nothing woke it",
     };

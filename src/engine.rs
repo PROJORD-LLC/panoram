@@ -109,28 +109,23 @@ impl Engine {
             pointer: pointer.clone(),
             running: running.clone(),
             current_cancel: current_cancel.clone(),
-            off_reason: Arc::new(Mutex::new("Escape pressed".into())),
+            off_reason: Arc::new(Mutex::new("turned off".into())),
             asleep: Arc::new(AtomicBool::new(false)),
         };
         let off_reason = engine.off_reason.clone();
         let asleep = engine.asleep.clone();
 
-        // Escape, pressed anywhere, turns Panoram off at once: the task stops mid-action and the
-        // window catches up on its next frame (see `is_running`).
+        // Escape, pressed anywhere while Pano is acting, stops what it's doing mid-action, as
+        // "stop" does (hotkey.rs); Panoram stays on.
         {
-            let (running, cancel, pointer, ui) =
-                (running.clone(), current_cancel.clone(), pointer.clone(), ui.clone());
+            let (cancel, ui) = (current_cancel.clone(), ui.clone());
             crate::hotkey::watch_escape(running.clone(), move || {
-                running.store(false, Ordering::Relaxed);
                 if let Ok(c) = cancel.lock() {
                     if let Some(flag) = c.as_ref() {
                         flag.store(true, Ordering::Relaxed);
                     }
                 }
-                overlay.hide();
-                pointer.hide();
-                ui.log("Escape pressed: turned off.");
-                ui.status("Off (Escape pressed)");
+                ui.log("Escape pressed: stopping the task.");
             });
         }
 
@@ -165,15 +160,6 @@ impl Engine {
             off_reason: Arc::new(Mutex::new(String::new())),
             asleep: Arc::new(AtomicBool::new(false)),
         };
-        // Escape turns Panoram off here too, as everywhere.
-        {
-            let (running, ui) = (running.clone(), ui.clone());
-            crate::hotkey::watch_escape(running.clone(), move || {
-                running.store(false, Ordering::Relaxed);
-                ui.log("Escape pressed: turned off.");
-                ui.status("Off (Escape pressed)");
-            });
-        }
         std::thread::Builder::new()
             .name("agreement".into())
             .spawn(move || {
