@@ -2023,6 +2023,8 @@ fn controller(
     // The setup-only rule (setup_ai.rs `may_act`): this is the part that acts on the computer, so
     // it runs only once the terms are agreed and an AI is connected. Before that, only setup runs
     // (`start_agreement`).
+    // The Training Program records only while this runs (tester.rs `asleep`).
+    let _awake = crate::tester::awake();
     if !crate::setup_ai::ai_ready(&crate::config::Config::load()) {
         ui.log("Not started: setup comes first (the terms, then an AI).");
         if let Ok(mut r) = off_reason.lock() {
