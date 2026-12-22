@@ -581,8 +581,17 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
             if alive.iter().any(|&(ai, pos)| pos >= alts[ai].len()) {
                 done = true;
             }
+            // A window switch or an opened page shows the screen it leads to, as in the app (agent.rs
+            // looks after focus_window and open_page); before, it showed the old screen, so models
+            // switched again and failed.
+            let shows = matches!(a, "focus_window" | "open_page");
+            if shows {
+                if let Some(t) = then.take() {
+                    judge.screen = t;
+                }
+            }
             let text = if a == "focus_window" { "Window focused." } else { "OK" };
-            let images = if matches!(a, "focus_window" | "open_page") { vec![screen_b64(set, &judge.screen)?] } else { vec![] };
+            let images = if shows { vec![screen_b64(set, &judge.screen)?] } else { vec![] };
             outs.push(ToolOut { text: text.into(), images, is_error: false });
             if let Some(t) = then.take() {
                 judge.screen = t;
@@ -655,6 +664,8 @@ pub fn check(args: &[String]) -> Result<()> {
     let limit: usize = opt("--limit").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
     let every: usize = opt("--every").and_then(|v| v.parse().ok()).unwrap_or(1);
     let out_path = opt("--out");
+    // Tool descriptions on trial (training/describe scoring a candidate).
+    crate::descriptions::trial_from_env();
     // --save-requests DIR: a copy of each request in the OpenAI format (Projord's own model, a
     // local server, OpenRouter), for eval_served.py's load test.
     if let Some(t) = opt("--temperature").and_then(|v| v.parse().ok()) {

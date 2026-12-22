@@ -8,7 +8,7 @@ without ever letting a model drive a computer. It decides how Projord AI routes 
 
 | Path | What it is |
 |---|---|
-| `tasks.json` | 81 tasks: 33 simple, 24 everyday, 24 hard |
+| `tasks.json` | 84 tasks: 33 simple, 27 everyday, 24 hard |
 | `shots/` | The screens, 1366x768 PNG, the size Panoram sends |
 | `boxes.json` | Where every clickable thing is on each screen |
 | `make/scenes.mjs` | The screens as HTML. Every app, site, name and address is made up |
