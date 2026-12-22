@@ -117,6 +117,7 @@ fn now_ms() -> u64 {
 pub struct Sending;
 
 pub fn sending() -> Sending {
+    crate::takeover::hands_used();
     SENDING.fetch_add(1, Ordering::SeqCst);
     LAST_SENT.store(now_ms(), Ordering::SeqCst);
     Sending

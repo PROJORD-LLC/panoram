@@ -594,6 +594,10 @@ impl Hands {
         let to_input = |(x, y): (i64, i64)| (((x as f64) * k).round() as i32, ((y as f64) * k).round() as i32);
         let here = self.last_at.or_else(|| self.enigo.location().ok()).unwrap_or((0, 0));
         crate::screen_guard::check(action, &to_input, here)?;
+        // Using the keyboard or mouse: from here your own key or click takes over (takeover.rs).
+        if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
+            crate::takeover::hands_used();
+        }
         // Escape turns Panoram off when you press it, but not when Panoram presses it itself.
         let own_escape = matches!(action,
             Action::Key { combo, .. } | Action::HoldKey { combo, .. } if combo.contains(&Key::Escape));
