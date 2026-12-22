@@ -302,8 +302,12 @@ fn run(
         ui.thinking();
         let done = match heard {
             Ok(raw) if !whisper::is_hallucination(&raw) => {
-                // Take out anything Panoram itself said that the mic picked up.
-                let text = echo.strip(&raw, started);
+                // Take out anything Panoram itself said that the mic picked up. Not from words
+                // that stopped Pano: the talk-over check already told them from its voice, and
+                // repeating its own words back ("Switch to the American voice.") was dropped as
+                // its echo (Dec 21, 2026).
+                let stopped_pano = talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started);
+                let text = if stopped_pano { raw.clone() } else { echo.strip(&raw, started) };
                 // And anything the computer played meanwhile (a video, an ad, a game).
                 let text = match &playback {
                     Some(pb) => without_playback(&mut stt, pb, &text, started, ui),
