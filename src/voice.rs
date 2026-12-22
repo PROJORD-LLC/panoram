@@ -282,6 +282,68 @@ pub fn reply(text: impl Into<String>) -> String {
     format!("{REPLY}{}", text.into())
 }
 
+/// Put last in a message, before the caption id it was shown as ([`Speak::send`], spoken.rs).
+const CAPTION: char = '\u{6}';
+
+/// What the rest of Panoram sends Pano's words through. A message just shown on screen by the
+/// same thread, in the same words, is linked to its caption, so the bar shows it as it's heard.
+#[derive(Clone)]
+pub struct Speak(Sender<String>);
+
+impl Speak {
+    pub fn send(&self, text: String) -> Result<(), crossbeam_channel::SendError<String>> {
+        let shown = crate::ui_state::take_shown_here();
+        let text = match link(shown, &text, will_speak(&text)) {
+            Some(id) => {
+                crate::spoken::queued(id);
+                format!("{text}{CAPTION}{id}")
+            }
+            None => text,
+        };
+        self.0.send(text)
+    }
+}
+
+/// The caption a message to the voice is linked to: the one just shown, if it has the same words
+/// and the voice will say them.
+fn link(shown: Option<(u64, String)>, text: &str, will_speak: bool) -> Option<u64> {
+    let (id, caption) = shown?;
+    (will_speak && same_words(&key(&caption), &key(&said_words(text)))).then_some(id)
+}
+
+/// A voice channel for tests: what's sent comes out of the receiver.
+#[cfg(test)]
+pub fn test_channel() -> (Speak, crossbeam_channel::Receiver<String>) {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    (Speak(tx), rx)
+}
+
+/// Whether the voice will say this message (rather than skip it).
+fn will_speak(text: &str) -> bool {
+    let t = text.trim_start_matches([REPLY, PART]);
+    live() && (enabled() || t.starts_with(ALWAYS))
+}
+
+/// The words of a message, without its markers (and, for lines in voices, without the voices).
+fn said_words(text: &str) -> String {
+    let t = text.trim_start_matches([REPLY, PART, ALWAYS]);
+    match t.strip_prefix(IN_VOICE) {
+        Some(body) => body.lines().filter_map(|l| l.split_once('\u{1f}')).map(|(_, l)| l).collect::<Vec<_>>().join(" "),
+        None => t.to_string(),
+    }
+}
+
+/// A message without its caption id, and the id.
+fn untag(msg: &str) -> (String, Option<u64>) {
+    match msg.rsplit_once(CAPTION) {
+        Some((text, id)) => match id.parse() {
+            Ok(id) => (text.to_string(), Some(id)),
+            Err(_) => (msg.to_string(), None),
+        },
+        None => (msg.to_string(), None),
+    }
+}
+
 /// Whether a voice is playing replies: the bar then shows a reply's words as they're heard
 /// (overlay.rs), not before.
 static LIVE: AtomicBool = AtomicBool::new(false);
@@ -297,15 +359,6 @@ pub fn speaking_now() -> bool {
     SPEAKING_NOW.load(Ordering::Relaxed)
 }
 
-/// The words the voice started on last: when, and whether they can be heard yet.
-struct Starting {
-    key: String,
-    at: Instant,
-    sounded: bool,
-}
-
-static STARTING: Mutex<Option<Starting>> = Mutex::new(None);
-
 /// What's compared to tell that a caption and a spoken line are the same words.
 fn key(text: &str) -> String {
     // A code shown in the bubble isn't spoken (overlay::code).
@@ -315,30 +368,6 @@ fn key(text: &str) -> String {
 
 fn same_words(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
-}
-
-fn note_starting(text: &str) {
-    if let Ok(mut s) = STARTING.lock() {
-        *s = Some(Starting { key: key(text), at: Instant::now(), sounded: false });
-    }
-}
-
-fn note_sounded() {
-    if let Ok(mut s) = STARTING.lock() {
-        if let Some(s) = s.as_mut() {
-            s.sounded = true;
-        }
-    }
-}
-
-/// Whether the voice is saying `text`, shown at `shown`: None when it isn't saying it, Some(false)
-/// while its first sound is being made, Some(true) once it plays.
-pub fn sounding(text: &str, shown: Instant) -> Option<bool> {
-    let s = STARTING.lock().ok()?;
-    let s = s.as_ref()?;
-    // Started for this caption: just before it showed (the voice thread can be first) or after.
-    let recent = s.at + Duration::from_millis(300) >= shown;
-    (recent && same_words(&s.key, &key(text))).then_some(s.sounded)
 }
 
 /// Moves whatever is waiting on the channel into `queue`; true when an answer to something newer
@@ -354,6 +383,12 @@ fn newer_waiting(rx: &crossbeam_channel::Receiver<String>, queue: &mut VecDeque<
 /// how many were dropped.
 fn drop_replaced(current: &mut String, queue: &mut VecDeque<String>) -> usize {
     let Some(last) = queue.iter().rposition(|m| m.starts_with(REPLY)) else { return 0 };
+    // Their captions are never heard, so they don't show (spoken.rs).
+    for m in std::iter::once(&*current).chain(queue.iter().take(last)) {
+        if let (_, Some(id)) = untag(m) {
+            crate::spoken::replaced(id);
+        }
+    }
     queue.drain(..last);
     *current = queue.pop_front().unwrap_or_default();
     last + 1
@@ -379,8 +414,8 @@ pub struct Streamed {
 /// Starts a streamed reply on the voice thread `tx` (from [`spawn`]). `always` speaks it even with
 /// spoken replies off.
 #[allow(dead_code)]
-pub fn stream(tx: &Sender<String>, always: bool) -> Streamed {
-    Streamed { tx: tx.clone(), always, ended: false }
+pub fn stream(tx: &Speak, always: bool) -> Streamed {
+    Streamed { tx: tx.0.clone(), always, ended: false }
 }
 
 impl ReplyStream for Streamed {
@@ -426,7 +461,7 @@ fn complete_sentences(buf: &mut String, all: bool) -> Vec<String> {
     found
 }
 
-pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
+pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
     let (tx, rx) = crossbeam_channel::unbounded::<String>();
     // Load the model now, beside everything else starting, so the first reply doesn't wait.
     std::thread::Builder::new()
@@ -447,6 +482,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
             if let (Some(s), Ok(mut c)) = (&speaker, echo.ctl.lock()) {
                 *c = Some(s.ctl.clone());
             }
+            crate::spoken::set_clock(speaker.as_ref().map(|s| s.ctl.clone()));
             LIVE.store(speaker.is_some(), Ordering::Relaxed);
             // Messages taken off the channel early, to see whether a newer answer is among them.
             let mut queue: VecDeque<String> = VecDeque::new();
@@ -468,6 +504,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 if msg.starts_with(END) {
                     continue;
                 }
+                // The caption it was shown as, if any: told what's heard of it (spoken.rs).
+                let (msg, caption) = untag(&msg);
                 let streamed = msg.starts_with(PART);
                 let msg = msg.strip_prefix(PART).unwrap_or(&msg).to_string();
                 // Spoken replies are off: the caption under the bubble still shows them.
@@ -488,6 +526,9 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     }
                 };
                 let (Some(sp), Some(model)) = (speaker.as_ref().filter(|_| !skip), model) else {
+                    if let Some(id) = caption {
+                        crate::spoken::silent(id);
+                    }
                     // Still read the rest of a streamed reply, so its pieces aren't taken for
                     // new messages.
                     if streamed {
@@ -524,9 +565,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 // is the AI's, already in it.
                 let first_text = if streamed { first_text } else { crate::lang::tr(&first_text).into_owned() };
                 let mut buf = if voiced.is_some() { String::new() } else { spoken_as(crate::profile::fill(&first_text)) };
-                match &voiced {
-                    Some(lines) => note_starting(&lines.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ")),
-                    None => note_starting(&buf),
+                if let Some(id) = caption {
+                    let words = match &voiced {
+                        Some(lines) => lines.iter().map(|(_, t)| t.split_whitespace().count()).sum(),
+                        None => buf.split_whitespace().count(),
+                    };
+                    crate::spoken::taken(id, words);
                 }
                 let mut done = !streamed;
                 // One sentence at a time: the first plays while the next is made (and, for a
@@ -581,8 +625,10 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                                     let base = ctl.end();
                                     let marks: Vec<u64> = s.marks.iter().map(|&m| base + m as u64).collect();
                                     ctl.push(&s.samples, &marks);
+                                    if let Some(id) = caption {
+                                        crate::spoken::played(id, piece.split_whitespace().count(), base, base + s.samples.len() as u64);
+                                    }
                                     if first && n == 0 {
-                                        note_sounded();
                                         crate::logs::append(
                                             "voice",
                                             &format!(
@@ -596,8 +642,11 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                                     }
                                 }
                                 Ok(Said::Old(samples)) => {
+                                    let base = ctl.end();
                                     ctl.push(&samples, &[]);
-                                    note_sounded();
+                                    if let Some(id) = caption {
+                                        crate::spoken::played(id, piece.split_whitespace().count(), base, base + samples.len() as u64);
+                                    }
                                 }
                                 Err(e) => crate::logs::append("voice", &format!("couldn't speak \"{piece}\": {e}")),
                             }
@@ -625,7 +674,11 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         }
                         Ok(m) => {
                             let m = m.strip_prefix(PART).unwrap_or(&m);
-                            buf.push_str(&spoken_as(crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m))));
+                            let more = spoken_as(crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m)));
+                            if let Some(id) = caption {
+                                crate::spoken::more_words(id, more.split_whitespace().count());
+                            }
+                            buf.push_str(&more);
                         }
                         Err(_) => done = true,
                     }
@@ -654,6 +707,11 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 if !running.load(Ordering::Relaxed) {
                     ctl.stop();
                 }
+                // Heard to here: all of it, or as far as it got before it was stopped.
+                if let Some(id) = caption {
+                    let stopped = replaced || echo.cut_or_hushed() || !running.load(Ordering::Relaxed);
+                    crate::spoken::ended(id, stopped);
+                }
                 if let Ok(mut q) = echo.quiet_since.lock() {
                     *q = Some(Instant::now());
                 }
@@ -670,7 +728,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
             }
         })
         .expect("spawn voice thread");
-    tx
+    Speak(tx)
 }
 
 /// Plays samples made elsewhere (the song) in Pano's place, with the echo check told the words.
@@ -767,20 +825,20 @@ mod stream_tests {
         assert_eq!(queue.len(), 1);
     }
 
-    /// The bar shows a reply's words when the voice starts saying them (overlay.rs).
+    /// A reply sent just after it was shown, in the same words, is linked to its caption, so the
+    /// bar shows it as it's heard (spoken.rs); other words, or a voice that won't say it, aren't.
     #[test]
-    fn tells_the_bar_when_a_reply_can_be_heard() {
-        use super::{note_sounded, note_starting, sounding};
-        use std::time::{Duration, Instant};
-        let shown = Instant::now();
-        note_starting("Thanks, Jordan. If you ever want to stop, just let me know.");
-        // The caption keeps bullets and line breaks; the same words still match.
-        assert_eq!(sounding("Thanks, Jordan.\nIf you ever want to stop, just let me know.", shown), Some(false));
-        assert_eq!(sounding("Something else entirely.", shown), None);
-        note_sounded();
-        assert_eq!(sounding("Thanks, Jordan. If you ever want to stop, just let me know.", shown), Some(true));
-        // The same words said long before aren't this caption's.
-        assert_eq!(sounding("Thanks, Jordan. If you ever want to stop, just let me know.", shown + Duration::from_secs(5)), None);
+    fn links_a_reply_to_the_caption_it_was_shown_as() {
+        use super::{link, said_words, untag, ALWAYS, IN_VOICE, REPLY};
+        let shown = Some((7, "Thanks, Jordan.\nIf you ever want to stop, just let me know.".to_string()));
+        assert_eq!(link(shown.clone(), &format!("{REPLY}Thanks, Jordan. If you ever want to stop, just let me know."), true), Some(7));
+        assert_eq!(link(shown.clone(), "Something else entirely.", true), None);
+        assert_eq!(link(shown, "Thanks, Jordan.", false), None, "not said: not linked");
+        assert_eq!(link(None, "Thanks, Jordan.", true), None);
+        // Lines in voices: their words, not the voices'.
+        assert_eq!(said_words(&format!("{ALWAYS}{IN_VOICE}af_heart\u{1f}Hello there.\nam_adam\u{1f}Hi.")), "Hello there. Hi.");
+        assert_eq!(untag("Hello.\u{6}12"), ("Hello.".to_string(), Some(12)));
+        assert_eq!(untag("Hello."), ("Hello.".to_string(), None));
     }
 
     #[test]

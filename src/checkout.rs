@@ -13,7 +13,6 @@
 //! added (WKWebView and WebKitGTK; wry, used here, supports both).
 
 use crate::ui_state::UiHandle;
-use crossbeam_channel::Sender;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -34,10 +33,10 @@ struct Open {
 }
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
-static TALK: Mutex<Option<(UiHandle, Sender<String>)>> = Mutex::new(None);
+static TALK: Mutex<Option<(UiHandle, crate::voice::Speak)>> = Mutex::new(None);
 
 /// Where Pano reports how a checkout ended (engine.rs, once at start).
-pub fn set_voice(ui: &UiHandle, speak: &Sender<String>) {
+pub fn set_voice(ui: &UiHandle, speak: &crate::voice::Speak) {
     if let Ok(mut t) = TALK.lock() {
         *t = Some((ui.clone(), speak.clone()));
     }

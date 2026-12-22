@@ -25,7 +25,6 @@ pub mod registry;
 
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
-use crossbeam_channel::Sender;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -243,7 +242,7 @@ fn and_list(items: &[String]) -> String {
 
 /// What a connect, disconnect or list asked for by voice does now; returns the first line Pano
 /// says. Connecting carries on in the background and says how it went.
-pub fn handle(a: Ask, ui: &UiHandle, speak: &Sender<String>) -> String {
+pub fn handle(a: Ask, ui: &UiHandle, speak: &crate::voice::Speak) -> String {
     match a {
         Ask::List => list_line(),
         Ask::Connect(t) => start_connect(t, ui, speak, false),
@@ -300,7 +299,7 @@ fn host_of(url: &str) -> String {
 }
 
 /// Starts connecting. `confirmed`: the person already said yes to the unchecked-server warning.
-pub fn start_connect(t: Target, ui: &UiHandle, speak: &Sender<String>, confirmed: bool) -> String {
+pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, confirmed: bool) -> String {
     let (id, name, url, checked) = match &t {
         Target::NotYet(line) => return line.to_string(),
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
@@ -450,7 +449,7 @@ pub fn take_used() -> Vec<String> {
 
 /// A yes or no said while a connect question is up (the unchecked-server warning, or the AI's
 /// offer to connect). Returns what Pano says, or None when no such question is up.
-pub fn hear_answer(text: &str, ui: &UiHandle, speak: &Sender<String>) -> Option<String> {
+pub fn hear_answer(text: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Option<String> {
     let fresh = |at: Instant| at.elapsed() < Duration::from_secs(60);
     let yes = crate::screen_guard::answer(text)?;
     if let Some((_, t)) = UNCHECKED.lock().ok()?.take().filter(|(at, _)| fresh(*at)) {
@@ -678,7 +677,7 @@ fn ok(text: impl Into<String>) -> Result<Out> {
 }
 
 /// Runs one of [`TOOL_NAMES`].
-pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>) -> Result<Out> {
+pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::Speak) -> Result<Out> {
     let service = input["service"].as_str().unwrap_or("").trim();
     match name {
         "connector_connect" => {

@@ -34,7 +34,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use crossbeam_channel::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -86,7 +85,7 @@ struct Finished {
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static LAST: Mutex<Option<Finished>> = Mutex::new(None);
 /// How Panoram speaks up between requests: the window's log and captions, and the voice.
-static VOICE: Mutex<Option<(UiHandle, Sender<String>)>> = Mutex::new(None);
+static VOICE: Mutex<Option<(UiHandle, crate::voice::Speak)>> = Mutex::new(None);
 /// What Claude Code is waiting on the user's spoken answer for: (what, detail).
 static WAITING: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// Claude Code's questions take turns: one is asked out loud at a time.
@@ -455,7 +454,7 @@ fn anthropic_key() -> Option<String> {
     cfg.keys.get(&crate::config::Provider::Anthropic).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
 }
 
-fn start(input: &Value, ui: &UiHandle, speak: &Sender<String>) -> Result<String> {
+fn start(input: &Value, ui: &UiHandle, speak: &crate::voice::Speak) -> Result<String> {
     // Safeguard: Claude Code never starts before the terms are agreed (agreement.rs).
     crate::agreement::require()?;
     let request = input["request"].as_str().unwrap_or_default().trim().to_string();
@@ -692,7 +691,7 @@ fn stop() -> Result<String> {
 }
 
 /// Runs one of the tools. `ui` and `speak` let a background run speak up later.
-pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>) -> Result<String> {
+pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::Speak) -> Result<String> {
     match name {
         "claude_code" => start(input, ui, speak),
         "claude_code_stop" => stop(),
@@ -753,7 +752,7 @@ mod tests {
         *VOICE.lock().unwrap() = None;
         assert!(!ask_panoram(&call("Bash", json!({ "command": "rm -rf build" }))).unwrap().0);
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, _said) = crossbeam_channel::unbounded();
+        let (speak, _said) = crate::voice::test_channel();
         *VOICE.lock().unwrap() = Some((ui, speak));
         stopping().store(false, Ordering::Relaxed);
         // Ordinary work: at once.

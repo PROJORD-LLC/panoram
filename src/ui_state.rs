@@ -370,6 +370,7 @@ impl Captions {
     }
 
     pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
+        let raw = (message && !text.trim().is_empty()).then(|| text.clone());
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
         // legal ones (the terms, the Training Program): those stay as written, in English.
@@ -380,8 +381,10 @@ impl Captions {
         // A reply naming Panoram's terms or privacy policy links them (legal_links.rs); one from
         // a web search brings its own links, or none.
         let links = if links.is_empty() && message && sources.is_empty() { crate::legal_links::panoram(&text) } else { links };
+        let mut id = 0;
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
+            id = l.id;
             l.text = text;
             l.message = message;
             l.tone = tone;
@@ -391,6 +394,11 @@ impl Captions {
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());
+        }
+        // The words this thread sends to the voice next are linked to this caption, if they're
+        // the same words (voice.rs `Speak::send`, spoken.rs).
+        if let Some(r) = raw {
+            SHOWN_HERE.with(|s| s.replace(Some((id, r, std::time::Instant::now()))));
         }
         crate::overlay::wake();
     }
@@ -413,6 +421,20 @@ impl Captions {
             ctx.request_repaint();
         }
     }
+}
+
+thread_local! {
+    /// The last message this thread put on screen: its caption id, its words as given, and when.
+    static SHOWN_HERE: std::cell::RefCell<Option<(u64, String, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The message this thread just put on screen (in the last 3 seconds), taken once: (caption id,
+/// its words as given).
+pub fn take_shown_here() -> Option<(u64, String)> {
+    SHOWN_HERE
+        .with(|s| s.borrow_mut().take())
+        .filter(|(_, _, at)| at.elapsed() < std::time::Duration::from_secs(3))
+        .map(|(id, text, _)| (id, text))
 }
 
 fn append_log_file(kind: Kind, text: &str) {

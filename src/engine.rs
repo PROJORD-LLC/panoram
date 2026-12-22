@@ -219,7 +219,7 @@ impl Drop for Engine {
 /// English model writes the language's own yes ("sí" comes out "See"), or as the language's name.
 /// Anything else, or nothing for 20 seconds, stays in English; the language can be changed
 /// anytime by asking.
-fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &crossbeam_channel::Sender<String>, voice_meter: Arc<VoiceMeter>) {
+fn offer_language(l: &'static crate::lang::Language, ui: &UiHandle, running: &Arc<AtomicBool>, echo: &Arc<voice::Echo>, speak: &voice::Speak, voice_meter: Arc<VoiceMeter>) {
     crate::profile::set_language_offered();
     if crate::voices::ensure_pack(l.code, &|s| ui.caption(s)).is_err() {
         return;
@@ -674,7 +674,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
 
 /// "Call me Sam" / "change my last name to Lee": changes the name here and on the Projord
 /// account (profile.rs), off this thread since it talks to accounts.projord.com.
-fn change_name(ui: &UiHandle, speak: &crossbeam_channel::Sender<String>, name: String, part: crate::profile::Part) {
+fn change_name(ui: &UiHandle, speak: &voice::Speak, name: String, part: crate::profile::Part) {
     let (ui, speak) = (ui.clone(), speak.clone());
     std::thread::spawn(move || {
         let _busy = ui.busy();
@@ -2324,7 +2324,7 @@ fn controller(
             ui.user(raw.clone());
             voice::set_enabled(on);
             if on {
-                ui.message("Voice replies on");
+                ui.message("Voice replies are on.");
                 let _ = speak.send("Voice replies are on.".into());
             } else {
                 echo.hush();

@@ -345,10 +345,14 @@ const STATUS_HOLD: f32 = 3.0;
 const MESSAGE_HOLD: f32 = 3.0;
 /// Seconds a message stays after Pano stops saying it, at least.
 const AFTER_SPEAKING: f32 = 2.0;
-/// Longest a reply's words wait for Pano's voice to start saying them.
+/// Longest a reply's words wait for its first sound once Pano's voice has taken it up (a slow
+/// voice): then they show, and are still cut where the voice is cut.
 const VOICE_WAIT: f32 = 1.5;
-/// How long a reply waits for the voice to take it up before it's taken as one that isn't said.
-const NOT_SPOKEN_WAIT: f32 = 0.06;
+/// How long a message waits to be linked to the voice (it's sent to the voice just after it's
+/// shown) before it's taken as one that isn't said.
+const LINK_WAIT: f32 = 0.1;
+/// Longest a message waits behind what Pano is still saying, whatever happens to the voice.
+const NEXT_MAX: f32 = 30.0;
 const MESSAGE_PER_WORD: f32 = 0.4;
 /// A question before something destructive stays until answered, or this long.
 const CONFIRM_HOLD: f32 = 120.0;
@@ -733,9 +737,10 @@ struct Content {
     block: TextBlock,
     kind: Kind,
     tone: Tone,
-    /// When its words start fading in, and when the last is in.
-    shown_at: f32,
+    /// When each word starts to show (infinite: not yet), and when the last shown is in.
+    word_at: Vec<f32>,
     revealed_at: f32,
+    /// Words fade in (else they're there at once: reduced motion).
     reveal: bool,
     /// Taken down after this (status lines are kept while busy, everything while hovered).
     until: f32,
@@ -745,25 +750,64 @@ struct Content {
     pinned: bool,
     /// Where it came from (icons.rs keys): its icons start the text.
     sources: Vec<String>,
-    /// A reply whose words wait for Pano's voice to start saying them: its text, when it came
-    /// (on the clock and the bar's time).
-    for_voice: Option<(String, std::time::Instant, f32)>,
+    /// A message's words as given (to lay out again when it's cut, or gets a status line).
+    text: String,
+    /// The caption id of a message Pano is still to say or saying (spoken.rs): its words show as
+    /// they're heard.
+    voice: Option<u64>,
+    /// What Panoram is doing meanwhile, on a dimmed line under a message being said.
+    under: Option<String>,
 }
 
 impl Content {
-    /// Its words start coming in now.
-    fn reveal_from(&mut self, t: f32) {
-        self.shown_at = t;
-        self.revealed_at = t + self.block.words as f32 * WORD_GAP + WORD_FADE;
+    /// Words of the message (not the status line under it) laid out.
+    fn message_words(&self) -> usize {
+        let under = self.under.as_deref().map_or(0, |u| u.split_whitespace().count());
+        self.block.words.saturating_sub(under)
+    }
+
+    /// Its first `upto` words show: those not showing yet come in now, one after another.
+    fn show_upto(&mut self, upto: usize, t: f32) {
+        let gap = if self.reveal { WORD_GAP } else { 0.0 };
+        let mut k = 0;
+        let upto = upto.min(self.message_words());
+        for at in self.word_at.iter_mut().take(upto) {
+            if !at.is_finite() {
+                *at = t + k as f32 * gap;
+                k += 1;
+            }
+        }
+        let last = self.word_at.iter().copied().filter(|a| a.is_finite()).fold(t, f32::max);
+        self.revealed_at = last + if self.reveal { WORD_FADE } else { 0.0 };
+    }
+
+    /// How long it stays up, from when its words started showing.
+    fn reading_time(&mut self, t: f32) {
+        let first = self.word_at.first().copied().filter(|a| a.is_finite()).unwrap_or(t);
         self.until = if self.pinned {
             f32::INFINITY
         } else if self.tone == Tone::Confirm {
-            t + CONFIRM_HOLD
+            first + CONFIRM_HOLD
         } else {
-            self.revealed_at + MESSAGE_HOLD + self.block.words as f32 * MESSAGE_PER_WORD
+            (self.revealed_at.max(first) + MESSAGE_HOLD + self.message_words() as f32 * MESSAGE_PER_WORD).max(t + AFTER_SPEAKING)
         };
-        self.for_voice = None;
     }
+
+    /// How see-through each word is at `t` (1 shown).
+    fn word_alpha(&self, t: f32) -> Vec<f32> {
+        self.word_at
+            .iter()
+            .map(|&at| if self.reveal { ((t - at) / WORD_FADE).clamp(0.0, 1.0) } else if t >= at { 1.0 } else { 0.0 })
+            .collect()
+    }
+}
+
+/// A message waiting to come up: for its link to Pano's voice to be known, or for the voice to
+/// start saying it.
+struct Next {
+    shown: Shown,
+    /// When it came, on the bar's clock.
+    at: f32,
 }
 
 struct Drag {
@@ -815,6 +859,10 @@ pub(crate) struct Bar {
     busy: bool,
     seen: u64,
     content: Option<Content>,
+    /// A message that comes up once Pano's voice says it, or once it's known not to be said.
+    next: Option<Next>,
+    /// Whether Pano's voice plays replies; None: as voice.rs says (tests set it).
+    voice_live: Option<bool>,
     /// A message a status line covered: back if the status line is cleared within its time.
     held: Option<Content>,
     /// The legal link the last click landed on, for the window to open.
@@ -891,6 +939,8 @@ impl Bar {
             sources: crate::icons::Row::default(),
             media: crate::bar_media::Media::default(),
             content: None,
+            next: None,
+            voice_live: None,
             held: None,
             clicked_link: None,
             backdrop: None,
@@ -1150,6 +1200,7 @@ impl Bar {
         match cmd {
             BarCommand::Clear => {
                 self.content = None;
+                self.next = None;
                 self.held = None;
                 self.steps.clear();
                 self.media.set_cards(None, self.dpi, 0.0);
@@ -1344,9 +1395,14 @@ impl Bar {
             if shown.message {
                 // "Clear": everything goes.
                 self.content = None;
+                self.next = None;
                 self.held = None;
                 self.steps.clear();
                 self.media.set_cards(None, dpi, 0.0);
+            } else if self.content.as_ref().is_some_and(|c| c.under.is_some()) {
+                // The status line under a message being said cleared.
+                self.steps.clear();
+                self.set_under(None);
             } else if self.content.as_ref().is_some_and(|c| c.kind == Kind::Steps) {
                 // The status line cleared: a message it covered comes back if it's still in time.
                 self.content = self.held.take().filter(|h| h.until > t);
@@ -1354,52 +1410,29 @@ impl Bar {
             }
             return;
         }
-        let max_w = self.max_text_w();
         if shown.message {
-            // One entry per line, so bullet points and paragraphs keep their own lines.
-            let max_lines = self.max_lines();
-            let lines: Vec<(&str, bool, usize)> =
-                text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (l, false, max_lines)).collect();
-            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w, shown.links);
-            let reveal = !self.reduce;
-            let revealed_at = if reveal { t + block.words as f32 * WORD_GAP + WORD_FADE } else { t };
-            let words = block.words as f32;
-            let until = if shown.pinned {
-                f32::INFINITY
-            } else if shown.tone == Tone::Confirm {
-                t + CONFIRM_HOLD
+            // With Pano's voice on, a message may be said: it comes up as it's heard, and until
+            // then what's showing stays (spoken.rs). Without a voice it comes up now.
+            if self.voice_live.unwrap_or_else(crate::voice::live) {
+                self.next = Some(Next { shown: shown.clone(), at: t });
+                self.resolve_next();
             } else {
-                revealed_at + MESSAGE_HOLD + words * MESSAGE_PER_WORD
-            };
-            // Cards offered for this message come up with it (cards.rs).
-            self.media.set_cards(crate::cards::take(), dpi, max_w);
-            let mut c = Content {
-                block,
-                kind: Kind::Message,
-                tone: shown.tone,
-                shown_at: t,
-                revealed_at,
-                reveal,
-                until,
-                links: shown.links,
-                pinned: shown.pinned,
-                sources: shown.sources.clone(),
-                for_voice: None,
-            };
-            // With Pano's voice on, the words come in as it starts saying them, not before.
-            if reveal && crate::voice::live() {
-                c.for_voice = Some((text.to_string(), std::time::Instant::now(), t));
-                c.shown_at = f32::INFINITY;
-                c.revealed_at = f32::INFINITY;
-                c.until = f32::INFINITY;
+                self.show_message(shown, None);
             }
-            self.content = Some(c);
-            if shown.tone == Tone::Success {
-                self.orb.pop(t);
-            }
-            self.held = None;
-            self.steps.clear();
         } else {
+            // A message Pano is still saying stays: what's being done meanwhile goes on a line
+            // under it, until it's been said.
+            if self.content.as_ref().is_some_and(|c| c.voice.is_some()) {
+                let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
+                if self.steps.last().map(String::as_str) != Some(text) {
+                    self.steps.push(text.to_string());
+                }
+                let extra = self.steps.len().saturating_sub(STEPS);
+                self.steps.drain(..extra);
+                self.set_under(Some(text.to_string()));
+                return;
+            }
+            let max_w = self.max_text_w();
             match self.content.take() {
                 Some(c) if c.kind == Kind::Message => {
                     // Only a question waiting for an answer comes back if the status clears. An old
@@ -1428,19 +1461,192 @@ impl Bar {
                 self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), i + 1 < n, 2)).collect();
             let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w, &[]);
             self.content = Some(Content {
+                word_at: vec![t; block.words],
                 block,
                 kind: Kind::Steps,
                 tone: shown.tone,
-                shown_at: t,
                 revealed_at: t,
                 reveal: false,
                 until: t + STATUS_HOLD,
                 links: &[],
                 pinned: false,
                 sources: Vec::new(),
-                for_voice: None,
+                text: String::new(),
+                voice: None,
+                under: None,
             });
         }
+    }
+
+    /// A message comes up: at once, or (`voice`: its caption id) word by word as Pano says it.
+    fn show_message(&mut self, shown: &Shown, voice: Option<u64>) {
+        let (t, dpi) = (self.t, self.dpi);
+        let text = shown.text.trim().to_string();
+        let max_w = self.max_text_w();
+        // Cards offered for this message come up with it (cards.rs).
+        self.media.set_cards(crate::cards::take(), dpi, max_w);
+        let block = self.lay_message(&text, None, shown.links);
+        let mut c = Content {
+            word_at: vec![f32::INFINITY; block.words],
+            block,
+            kind: Kind::Message,
+            tone: shown.tone,
+            revealed_at: t,
+            reveal: !self.reduce,
+            until: f32::INFINITY,
+            links: shown.links,
+            pinned: shown.pinned,
+            sources: shown.sources.clone(),
+            text,
+            voice,
+            under: None,
+        };
+        if voice.is_none() {
+            c.show_upto(usize::MAX, t);
+            c.reading_time(t);
+        }
+        self.content = Some(c);
+        if shown.tone == Tone::Success {
+            self.orb.pop(t);
+        }
+        self.held = None;
+        self.steps.clear();
+        if voice.is_some() {
+            self.follow_voice();
+        }
+    }
+
+    /// A message's lines (one entry per line, so bullet points and paragraphs keep their own
+    /// lines), and a dimmed status line under them.
+    fn lay_message(&self, text: &str, under: Option<&str>, links: Links) -> TextBlock {
+        let dpi = self.dpi;
+        let max_lines = self.max_lines();
+        let mut lines: Vec<(&str, bool, usize)> =
+            text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (l, false, max_lines)).collect();
+        if let Some(u) = under {
+            lines.push((u, true, 2));
+        }
+        layout(&lines, TEXT_PX * dpi, LINE * dpi, self.max_text_w(), links)
+    }
+
+    /// Lays out the message showing again, with its words as `text` (cut short) and `under` as
+    /// the status line under it. Words already showing stay as they are.
+    fn relay(&mut self, text: Option<String>, under: Option<Option<String>>) {
+        let t = self.t;
+        let Some(mut c) = self.content.take() else { return };
+        if let Some(text) = text {
+            c.text = text;
+        }
+        if let Some(u) = under {
+            c.under = u;
+        }
+        let block = self.lay_message(&c.text, c.under.as_deref(), c.links);
+        let old_msg = c.message_words();
+        let under_words = c.under.as_deref().map_or(0, |u| u.split_whitespace().count());
+        let msg = block.words.saturating_sub(under_words);
+        let mut word_at = vec![f32::INFINITY; block.words];
+        for i in 0..msg.min(old_msg) {
+            word_at[i] = c.word_at[i];
+        }
+        for at in word_at.iter_mut().skip(msg) {
+            *at = t;
+        }
+        c.block = block;
+        c.word_at = word_at;
+        self.content = Some(c);
+    }
+
+    /// The status line under a message being said: changed, or gone (None).
+    fn set_under(&mut self, under: Option<String>) {
+        if self.content.as_ref().is_some_and(|c| c.under != under) {
+            self.relay(None, Some(under));
+        }
+    }
+
+    /// A message waiting to come up: up now if Pano is saying it, or if it isn't to be said and
+    /// nothing being said is in its way.
+    fn resolve_next(&mut self) {
+        let t = self.t;
+        let Some(n) = &self.next else { return };
+        let (id, waited) = (n.shown.id, t - n.at);
+        let saying = self.content.as_ref().is_some_and(|c| c.voice.is_some());
+        let urgent = n.shown.pinned || n.shown.tone == Tone::Confirm;
+        let go = match crate::spoken::show(id, &n.shown.text) {
+            // Not linked to the voice once it had time to be: up as soon as nothing being said is
+            // in its way (a question waiting for an answer doesn't wait).
+            crate::spoken::Show::Unlinked => (waited > LINK_WAIT && (!saying || urgent)).then_some(None),
+            crate::spoken::Show::Wait { taken_for } => taken_for.is_some_and(|w| w > VOICE_WAIT).then_some(Some(id)),
+            crate::spoken::Show::Words { .. } => Some(Some(id)),
+            crate::spoken::Show::Drop => {
+                self.next = None;
+                return;
+            }
+        };
+        let go = go.or((waited > NEXT_MAX).then_some(None));
+        if let Some(voice) = go {
+            if let Some(n) = self.next.take() {
+                self.show_message(&n.shown, voice);
+            }
+        }
+    }
+
+    /// A message linked to Pano's voice shows as far as it's been heard; cut short where the
+    /// voice was cut; and once it's been said, its reading time starts and a status line under
+    /// it takes over.
+    fn follow_voice(&mut self) {
+        let t = self.t;
+        let Some(c) = self.content.as_mut() else { return };
+        let Some(id) = c.voice else { return };
+        match crate::spoken::show(id, &c.text) {
+            crate::spoken::Show::Wait { taken_for } => {
+                // A slow voice: the words show, and are still cut where it's cut.
+                if taken_for.is_some_and(|w| w > VOICE_WAIT) {
+                    c.show_upto(usize::MAX, t);
+                }
+                return;
+            }
+            crate::spoken::Show::Drop => {
+                self.content = None;
+                if self.busy {
+                    self.steps_up();
+                }
+                return;
+            }
+            crate::spoken::Show::Unlinked => c.show_upto(usize::MAX, t),
+            crate::spoken::Show::Words { upto, done: false, .. } => {
+                c.show_upto(upto, t);
+                return;
+            }
+            crate::spoken::Show::Words { upto, cut, .. } => {
+                if cut {
+                    let short = crate::spoken::first_words(&c.text, upto);
+                    self.relay(Some(short), None);
+                }
+                if let Some(c) = self.content.as_mut() {
+                    c.show_upto(usize::MAX, t);
+                }
+            }
+        }
+        let Some(c) = self.content.as_mut() else { return };
+        c.voice = None;
+        c.reading_time(t);
+        // Said: what Panoram is still doing takes over from it; a step that's over goes.
+        if c.under.is_some() {
+            if self.busy {
+                self.steps_up();
+            } else {
+                self.steps.clear();
+                self.set_under(None);
+            }
+        }
+    }
+
+    /// The steps Panoram is working through come up, if there are any.
+    fn steps_up(&mut self) {
+        let Some(last) = self.steps.pop() else { return };
+        let shown = Shown { text: last, ..Default::default() };
+        self.content = None;
+        self.take(&shown);
     }
 
     /// What's left of today's Projord usage, or None when it isn't counted (projord.rs).
@@ -1502,20 +1708,10 @@ impl Bar {
             self.seen = latest.id;
             self.take(latest);
         }
-        // A reply waiting for the voice: shown once it can be heard, or right away when the voice
-        // isn't saying it (spoken replies off), or after a while if the voice is slow.
-        if let Some(c) = self.content.as_mut() {
-            if let Some((text, came, came_t)) = &c.for_voice {
-                let waited = t - came_t;
-                let go = match crate::voice::sounding(text, *came) {
-                    Some(heard) => heard || waited > VOICE_WAIT,
-                    None => waited > NOT_SPOKEN_WAIT,
-                };
-                if go {
-                    c.reveal_from(t);
-                }
-            }
-        }
+        // What Pano says and what shows stay together (spoken.rs): a message waiting comes up
+        // as it's heard, and the one showing follows the voice.
+        self.resolve_next();
+        self.follow_voice();
         // A message stays up while Pano is still saying it, and a moment after (Dec 21, 2026: a long
         // spoken reply outlasted its reading time and the bubble closed mid-sentence).
         if crate::voice::speaking_now() {
@@ -1553,6 +1749,7 @@ impl Bar {
         let in_use = t < self.voice_until
             || busy
             || self.content.is_some()
+            || self.next.is_some()
             || self.hovered
             || self.drag.is_some()
             || self.intro_until.is_some()
@@ -1770,7 +1967,8 @@ impl Bar {
         let d = self.dpi;
         let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d));
         let popping = self.grow_in < 1.0 || self.shrink > 0.0 || self.fade < 1.0 || self.closing;
-        let revealing = self.content.as_ref().is_some_and(|c| c.reveal && self.t < c.revealed_at);
+        // Words still coming in, or to come in as Pano says them.
+        let revealing = self.content.as_ref().is_some_and(|c| (c.reveal && self.t < c.revealed_at) || c.voice.is_some()) || self.next.is_some();
         let want = self.want_colours();
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;
@@ -1909,7 +2107,6 @@ impl Bar {
         // Text: shown once the bar has widened past the orb, faded at the right and bottom edges
         // while the bar is still growing or shrinking, never closer than 14 px to the edge.
         let block = self.block();
-        let reveal = self.content.as_ref().filter(|c| c.reveal).map(|c| c.shown_at);
         let widen = ((w - 72.0 * dpi) / (50.0 * dpi)).clamp(0.0, 1.0);
         let (tw, th) = (self.target.2, self.target.3);
         let gx = ((tw - w).abs() / (30.0 * dpi)).min(1.0);
@@ -1917,10 +2114,7 @@ impl Bar {
         let (ex, fade_x) = (x + w - 14.0 * dpi, 40.0 * dpi * gx);
         let (ey, fade_y) = (y + h - 6.0 * dpi, 22.0 * dpi * gy);
         let (text_x, text_y) = (x + TEXT_X * dpi + self.sources.width(dpi) * icons_k, y + TEXT_TOP * dpi);
-        let word_alpha: Vec<f32> = match (block, reveal) {
-            (Some(b), Some(at)) => (0..b.words).map(|i| ((t - at - i as f32 * WORD_GAP) / WORD_FADE).clamp(0.0, 1.0)).collect(),
-            _ => Vec::new(),
-        };
+        let word_alpha: Vec<f32> = self.content.as_ref().map(|c| c.word_alpha(t)).unwrap_or_default();
 
         let sdf = |lx: f32, ly: f32| {
             let qx = lx.abs() - (w / 2.0 - rad);
@@ -2889,6 +3083,89 @@ mod tests {
         for _ in 0..(secs / DT) as usize {
             bar.step(DT, voice, busy, latest);
         }
+    }
+
+    /// What shows is what Pano says (spoken.rs): a reply comes up as it's heard, sentence by
+    /// sentence; a status line goes under it instead of replacing it, and takes over once it's
+    /// said; a newer reply waits until it's heard; a cut leaves only what was heard; a reply
+    /// replaced before a word of it is heard never shows; a message that isn't said comes up at
+    /// once. One test, as the speakers' clock in tests is shared.
+    #[test]
+    fn the_screen_follows_the_voice() {
+        use crate::spoken;
+        let mut bar = Bar::new(1.0, AREA);
+        bar.voice_live = Some(true);
+        // Words of the message showing (not the status line under it).
+        let words = |bar: &Bar| bar.content.as_ref().map_or(0, |c| c.word_alpha(bar.t + 1.0).iter().take(c.message_words()).filter(|&&a| a >= 1.0).count());
+        let text = |bar: &Bar| bar.content.as_ref().map(|c| c.text.clone()).unwrap_or_default();
+        spoken::set_test_position(0);
+
+        // A reply of two sentences: nothing until the voice takes it up and its first sound plays.
+        let a = shown(900_001, "It's sunny today. Tomorrow brings rain.", true, Tone::Normal);
+        spoken::queued(a.id);
+        run(&mut bar, 0.3, QUIET, false, &a);
+        assert!(bar.content.is_none(), "nothing before the voice takes it up");
+        spoken::taken(a.id, 6);
+        spoken::played(a.id, 3, 100, 1000);
+        spoken::played(a.id, 3, 1000, 2000);
+        run(&mut bar, 0.2, QUIET, false, &a);
+        assert!(bar.content.is_none(), "nothing before its first sound");
+        spoken::set_test_position(500);
+        run(&mut bar, 0.2, QUIET, false, &a);
+        assert_eq!(words(&bar), 3, "the first sentence as it's heard");
+
+        // A status line while it's said goes under it.
+        let s = shown(900_002, "Searching the web", false, Tone::Normal);
+        run(&mut bar, 0.2, QUIET, true, &s);
+        let c = bar.content.as_ref().unwrap();
+        assert!(c.kind == Kind::Message && c.under.as_deref() == Some("Searching the web"));
+        assert_eq!(text(&bar), a.text);
+        spoken::set_test_position(1500);
+        run(&mut bar, 0.1, QUIET, true, &s);
+        assert_eq!(words(&bar), 6, "the second sentence as it starts");
+        // Said: the status line takes over while Panoram is still busy.
+        spoken::set_test_position(2000);
+        spoken::ended(a.id, false);
+        run(&mut bar, 0.1, QUIET, true, &s);
+        assert!(bar.content.as_ref().is_some_and(|c| c.kind == Kind::Steps));
+
+        // The next reply comes up with its first sound, not before.
+        let b = shown(900_003, "Found it. Opening the page.", true, Tone::Normal);
+        spoken::queued(b.id);
+        spoken::taken(b.id, 5);
+        spoken::played(b.id, 2, 3000, 3400);
+        spoken::played(b.id, 3, 3400, 4200);
+        run(&mut bar, 0.2, QUIET, true, &b);
+        assert!(bar.content.as_ref().is_some_and(|c| c.kind == Kind::Steps), "waits for its sound");
+        spoken::set_test_position(3100);
+        run(&mut bar, 0.2, QUIET, true, &b);
+        assert_eq!(text(&bar), b.text);
+        assert_eq!(words(&bar), 2);
+
+        // One sent after it waits behind it.
+        let c = shown(900_004, "Here's the next thing.", true, Tone::Normal);
+        spoken::queued(c.id);
+        run(&mut bar, 0.3, QUIET, true, &c);
+        assert_eq!(text(&bar), b.text, "the newer reply waits until it's said");
+
+        // Talked over a little into "Opening the page.": only what was heard stays.
+        spoken::set_test_position(3500);
+        spoken::ended(b.id, true);
+        run(&mut bar, 0.1, QUIET, false, &c);
+        assert_eq!(text(&bar), "Found it. Opening\u{2026}");
+        assert_eq!(words(&bar), 3);
+
+        // Replaced before a word was heard: never shown.
+        spoken::replaced(c.id);
+        run(&mut bar, 0.1, QUIET, false, &c);
+        assert!(bar.next.is_none());
+        assert_eq!(text(&bar), "Found it. Opening\u{2026}");
+
+        // A message that isn't said: up once it's had time to be linked.
+        let d = shown(900_005, "Voice replies off", true, Tone::Normal);
+        run(&mut bar, 0.2, QUIET, false, &d);
+        assert_eq!(text(&bar), d.text);
+        assert_eq!(words(&bar), 3);
     }
 
     /// Under half of today's usage left: the ring springs in and the orb shrinks; above half,
