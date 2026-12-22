@@ -97,6 +97,7 @@ How to work:
 - Panoram also checks every click and key press itself: one that would place an order, pay, send, post, delete or give access waits while Panoram asks the user out loud, and goes ahead only on their spoken yes. If a result says the user said no or didn't answer, don't try it another way; tell the user it wasn't done.
 - A request can mix steps and questions (\"open Spotify and tell me what's playing\"): do the steps in the order asked, and answer the questions in your final reply, from the screen or what you know.
 - Your final reply is read aloud by text-to-speech. Make it one or two short, plain sentences with no markdown: what you actually did (never a step that didn't happen), the answer to their question, or the confirmation you need. It's the next line of the conversation in <recent_voice_transcript>, so follow on from it: don't repeat what was just said or restate the request. The user can say anything in their own words, so never tell them exact words to say.
+- Asked what you think of something (a drawing, some writing, a design, a plan), look at it closely and give your honest opinion, kindly: say what works and what doesn't, and one thing that would make it better. Never praise what isn't good to be nice; specific, gentle honesty helps them more.
 - <recent_voice_transcript> is the conversation on this topic so far (lines starting \"(Pano replied)\" are what you said back). Use it for what \"that\", \"the same\" or \"the other one\" mean.
 - <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.
 - When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}{}",
@@ -362,7 +363,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     let began = std::time::Instant::now();
     let done = run_inner(ctx, &handoff, &mut stats);
     let seconds = began.elapsed().as_secs_f32();
-    crate::screen_guard::end();
+    crate::screen_guard::end(&ctx.cancel);
     crate::truth::finished(crate::truth::Record {
         done: std::mem::take(&mut stats.done),
         before: std::mem::take(&mut stats.before),
@@ -747,6 +748,11 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 Some(line) => format!("{line} {summary}"),
                 None => summary,
             };
+            // Stopped while the reply was being written (a new request took over): its words
+            // would land over the new task, so they're dropped.
+            if cancelled(ctx) {
+                return Ok(("Stopped.".into(), "stopped"));
+            }
             ui.assistant(summary.clone());
             // Cards a connector gave during the task come up with the reply (cards.rs).
             if let Some(cards) = crate::connectors::builtin::take_stash() {

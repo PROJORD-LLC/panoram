@@ -785,7 +785,15 @@ mod imp {
                 std::thread::sleep(step);
                 continue;
             };
-            let s = net.step(&rgb, Some((&square, at)), pointer)?;
+            // A failed step lets go of every key and button before giving up, so nothing stays
+            // pressed into the next task.
+            let s = match net.step(&rgb, Some((&square, at)), pointer) {
+                Ok(s) => s,
+                Err(e) => {
+                    held.release(&mut enigo);
+                    return Err(e);
+                }
+            };
             held.apply(&mut enigo, &s.keys, &s.buttons);
             // Movement is learned per `move_per_ms`; scaled to the time this step really took.
             let k = last.elapsed().as_millis().clamp(10, 500) as f32 / m.move_per_ms;
