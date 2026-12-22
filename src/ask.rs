@@ -46,10 +46,59 @@ pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
 /// their icons start the text in the bar.
 /// Also the links for the policies it names, to the pages it drew on (legal_links.rs).
 pub fn answer_with_sources(s: &RunSettings, q: &Question) -> Result<(String, Vec<String>, crate::ui_state::Links)> {
+    answer_with_pages(s, q).map(|(a, sites, links, _)| (a, sites, links))
+}
+
+/// [`answer_with_sources`], with the pages themselves as (title, address).
+fn answer_with_pages(s: &RunSettings, q: &Question) -> Result<(String, Vec<String>, crate::ui_state::Links, Vec<(String, String)>)> {
     let (a, sources) = answer_full(s, q, &mut |_| {})?;
     let pages: Vec<&str> = sources.iter().map(|s| s.url.as_str()).collect();
     let links = crate::legal_links::from_pages(&a, &pages);
-    Ok((a, sites(&sources), links))
+    Ok((a, sites(&sources), links, web_pages(&sources)))
+}
+
+/// The most pages of one look-up the model is given.
+const MOST_PAGES: usize = 8;
+
+/// A look-up's web pages as (title, address): only http and https, each once.
+fn web_pages(sources: &[Source]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for s in sources {
+        let url = s.url.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) || out.iter().any(|(_, u)| u == url) {
+            continue;
+        }
+        out.push((s.title.trim().replace(['\n', '|'], " "), url.to_string()));
+        if out.len() == MOST_PAGES {
+            break;
+        }
+    }
+    out
+}
+
+/// Pages as the model gets them: one "title | address" a line.
+pub(crate) fn pages_list(pages: &[(String, String)]) -> String {
+    pages.iter().map(|(t, u)| format!("{t} | {u}")).collect::<Vec<_>>().join("\n")
+}
+
+/// The pages of the last task's look-ups, kept for the next request in the conversation
+/// ("open the full article"), so the model has their addresses.
+static LAST_PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// This task's look-up pages so far.
+static TASK_PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A task starts: the pages the previous task looked up, when the request follows on from it.
+/// A task with no look-ups leaves the earlier pages in place for the one after.
+pub fn pages_at_start(follows_on: bool) -> Vec<(String, String)> {
+    let mut task = TASK_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = LAST_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    if !task.is_empty() {
+        *last = std::mem::take(&mut *task);
+    }
+    if !follows_on {
+        last.clear();
+    }
+    last.clone()
 }
 
 /// A look-up's sites and links, kept for the main model's reply (agent.rs `look_up`).
@@ -61,7 +110,15 @@ pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
     if q.text.is_empty() {
         bail!("no question given");
     }
-    let (a, sites, links) = answer_with_sources(s, q)?;
+    let (a, sites, links, pages) = answer_with_pages(s, q)?;
+    if !pages.is_empty() {
+        let mut task = TASK_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        for p in &pages {
+            if !task.iter().any(|(_, u)| *u == p.1) {
+                task.push(p.clone());
+            }
+        }
+    }
     if !sites.is_empty() {
         if let Ok(mut g) = LOOKED_UP.lock() {
             let (all, _) = g.get_or_insert_with(Default::default);
@@ -70,7 +127,10 @@ pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
             g.as_mut().unwrap().1 = links;
         }
     }
-    Ok(a)
+    if pages.is_empty() {
+        return Ok(a);
+    }
+    Ok(format!("{a}\n{}", crate::agent::pages_note(&pages_list(&pages))))
 }
 
 /// The sites and links of this task's look-ups, once.
@@ -708,6 +768,20 @@ fn strip_markup(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn look_up_pages_carry_to_a_follow_up_only() {
+        let src = |u: &str, t: &str| Source { url: u.into(), title: t.into() };
+        let pages = web_pages(&[src("https://a.example/1", "One | first"), src("https://a.example/1", "Again"), src("ftp://b.example", "B")]);
+        assert_eq!(pages, vec![("One   first".to_string(), "https://a.example/1".to_string())]);
+        assert_eq!(pages_list(&pages), "One   first | https://a.example/1");
+        *TASK_PAGES.lock().unwrap() = pages.clone();
+        assert_eq!(pages_at_start(true), pages);
+        // A task with no look-ups keeps them for the next follow-up; a new topic drops them.
+        assert_eq!(pages_at_start(true), pages);
+        assert!(pages_at_start(false).is_empty());
+        assert!(pages_at_start(true).is_empty());
+    }
 
     /// A searched answer's icons: each site once, in order, at most three, from the address or
     /// (Gemini's redirects) the title.

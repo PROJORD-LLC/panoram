@@ -38,6 +38,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         &["look_up"],
         "Answer questions in words, searching the web for anything live or recent, such as news, weather, scores and prices.",
     ),
+    // The owner writes this sentence (Pano's facts are model input Projord AI is trained on).
+    (&["open_page"], ""),
     (
         &["about_pano"],
         "Answer questions about itself and Panoram from this fact sheet.",
@@ -572,7 +574,8 @@ mod tests {
             let n = CAPABILITIES.iter().filter(|(names, _)| names.contains(t)).count();
             assert_eq!(n, 1, "the tool {t} needs exactly one sentence in CAPABILITIES (src/about.rs), saying what it lets Pano do");
         }
-        for (names, _) in CAPABILITIES {
+        for (names, sentence) in CAPABILITIES {
+            assert!(!sentence.trim().is_empty(), "CAPABILITIES in src/about.rs has no sentence for {names:?}");
             for n in *names {
                 assert!(tools.contains(n), "CAPABILITIES in src/about.rs names {n}, which isn't a tool any more");
             }

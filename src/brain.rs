@@ -249,6 +249,10 @@ fn play_schema() -> Value {
 
 const LOOK_UP_DESC: &str = "Answer a question in words that doesn't need the screen: a fact, a definition, a sum or conversion, the time somewhere, or anything live or recent (news, weather, scores, prices), searched on the web when web is true. Returns the answer, with where it came from; say it in your own short reply.";
 
+/// The owner writes this (words that steer the model are theirs: Projord AI is trained on the
+/// tools). `every_tool_is_described` fails while it's empty.
+const OPEN_PAGE_DESC: &str = "";
+
 const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: what you can do, your voice commands and settings, what Panoram records and sends, what it costs, which computers and AI it works with, and your limits. Use it for any question about yourself before answering.";
 
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
@@ -282,6 +286,11 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["question"]
         })),
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
+        ("open_page", OPEN_PAGE_DESC.into(), json!({
+            "type": "object",
+            "properties": { "url": { "type": "string" } },
+            "required": ["url"]
+        })),
     ];
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
@@ -681,6 +690,7 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
         "transcript": agent::voice_transcript(&["{said}".to_string()]),
         "previous_task": agent::previous_task_note("{previous_request}", "{previous_reply}"),
         "open_windows": agent::open_windows_note("{open_windows}"),
+        "pages": agent::pages_note("{pages}"),
         "request": agent::request_line("{request}"),
         "tool_ok": TOOL_OK,
         "images_attached": IMAGES_ATTACHED,
@@ -1005,6 +1015,14 @@ mod tests {
         assert_eq!(o.body(json!([]))["previous_response_id"], "resp_winner");
     }
 
+    /// No tool goes out without a description.
+    #[test]
+    fn every_tool_is_described() {
+        for (name, desc) in tool_list() {
+            assert!(!desc.trim().is_empty(), "{name} has no description");
+        }
+    }
+
     /// `--dump-request` (what Projord's AI is trained on) fills to exactly what a run sends.
     #[test]
     fn request_template_fills_to_what_panoram_sends() {
@@ -1015,6 +1033,7 @@ mod tests {
         let fill = |k: &str, from: &str, to: &str| t[k].as_str().unwrap().replace(from, to);
         assert_eq!(fill("request", "{request}", "open notes"), agent::request_line("open notes"));
         assert_eq!(fill("open_windows", "{open_windows}", "1 | a | b"), agent::open_windows_note("1 | a | b"));
+        assert_eq!(fill("pages", "{pages}", "A | https://a.example/x"), agent::pages_note("A | https://a.example/x"));
         assert_eq!(fill("transcript", "{said}", "open notes"), agent::voice_transcript(&["open notes".to_string()]));
         assert_eq!(fill("images_for_call", "{id}", "call_7"), images_for_call("call_7"));
         let area = t["look"]["area"].as_str().unwrap().replace("{n}", "2").replace("{x0}", "0").replace("{y0}", "24").replace("{x1}", "48").replace("{y1}", "72");

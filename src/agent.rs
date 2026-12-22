@@ -100,8 +100,7 @@ How to work:
 - Not everything said to you is a task on the computer. When the user is just talking with you (a greeting, thanks, banter, a reaction to what you did or said), reply in words like a friend would, without touching the computer. When they ask something answered in words, answer it: look_up for facts and anything live or recent, about_pano for anything about yourself or Panoram, the Projord tools in <connectors> for Projord's plans and their usage, and the screenshot for what's on the screen. Use <recent_voice_transcript> for what a follow-up (\"please explain\", \"why?\", \"the other one\") is about. Never say you can't do or see something before checking what your tools and the screen give you.
 - Asked what you think of something (a drawing, some writing, a design, a plan), look at it closely and give your honest opinion, kindly: say what works and what doesn't, and one thing that would make it better. Never praise what isn't good to be nice; specific, gentle honesty helps them more.
 - <recent_voice_transcript> is the conversation on this topic so far (lines starting \"(Pano replied)\" are what you said back). Use it for what \"that\", \"the same\" or \"the other one\" mean.
-- <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.
-- When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}{}",
+- <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.- When the user asks about their own Projord account (their email, username, the Projord apps they use, what's on their profile), call projord_account and answer from it. Don't open a browser for that.{}{}",
         crate::profile::ai_hint(),
         crate::lang::ai_line()
     )
@@ -434,6 +433,12 @@ pub(crate) fn previous_task_note(request: &str, reply: &str) -> String {
     format!("<previous_task>\nrequest: {request}\nyour reply: {reply}\n</previous_task>\n")
 }
 
+/// Web pages looked up, one "title | address" a line (ask.rs `pages_list`): with a look-up's
+/// answer, and with a request that follows on from a task that looked pages up.
+pub(crate) fn pages_note(list: &str) -> String {
+    format!("<pages_looked_up>\n{list}\n</pages_looked_up>\n")
+}
+
 pub(crate) fn open_windows_note(list: &str) -> String {
     format!("<open_windows>\n{list}\n</open_windows>\n")
 }
@@ -552,6 +557,11 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     text.push_str(&voice_transcript(&h.transcript));
     if let Some((req, res)) = &h.previous_task {
         text.push_str(&previous_task_note(req, res));
+    }
+    // The pages the previous task looked up, so "open the article" has its address.
+    let pages = crate::ask::pages_at_start(h.previous_task.is_some());
+    if !pages.is_empty() {
+        text.push_str(&pages_note(&crate::ask::pages_list(&pages)));
     }
     // Topic notes (and live context such as open windows) only for what this request mentions.
     let said = h.transcript.last().map(String::as_str).unwrap_or("");
@@ -1065,6 +1075,29 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: format!("Couldn't answer that: {e:#}"), images: vec![], is_error: true }),
                 }
             }
+            "open_page" => {
+                let url = call.input["url"].as_str().unwrap_or("").trim().to_string();
+                match web_address(&url) {
+                    Err(why) => Ok(ToolOut { text: format!("Not opened: {why}"), images: vec![], is_error: true }),
+                    Ok(()) if !crate::connect::open_page(&url) => {
+                        Ok(ToolOut { text: "Not opened: no browser took the page.".into(), images: vec![], is_error: true })
+                    }
+                    Ok(()) => {
+                        stats.actions += 1;
+                        stats.done.push(crate::truth::Done::Tool("open_page".into()));
+                        ctx.ui.log(format!("Opened {url}"));
+                        ctx.eyes.wait_settled(Duration::from_millis(600), Duration::from_secs(4));
+                        match screen::capture() {
+                            Ok(s) => {
+                                *shot = s;
+                                hands.note_focus();
+                                Ok(view.look(shot, "", true, &ctx.ui))
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
+                }
+            }
             "about_pano" => Ok(note(&crate::about::facts())),
             "projord_account" => match crate::account::summary() {
                 Ok(Some(text)) => {
@@ -1306,6 +1339,17 @@ fn focus_verdict(id: u32, known: &[(u32, String)], asked: &str) -> std::result::
     Ok(desc.clone())
 }
 
+/// Whether `open_page` may open `url`: a web address only (http or https, with a site), so it
+/// can't start a program, open a file or run a script the way other kinds of links can.
+fn web_address(url: &str) -> Result<(), &'static str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).ok_or("only http and https web addresses open")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"') {
+        return Err("that isn't a whole web address");
+    }
+    Ok(())
+}
+
 /// A step that reached the screen, for truth.rs.
 fn done_of(a: &Action, size: (u32, u32), windows: &[(u32, String)]) -> Option<crate::truth::Done> {
     use crate::truth::Done;
@@ -1416,11 +1460,20 @@ fn spoken(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_repeat;
+    use super::{parse_repeat, web_address};
     use serde_json::json;
 
     /// The owner's log: asked to open Chrome (not running), the AI focused File Explorer, then
     /// Docker Desktop, then ids it made up. Each is refused with the reason.
+    #[test]
+    fn open_page_opens_only_web_addresses() {
+        assert!(web_address("https://dailybrief.example/city/harbor-bridge").is_ok());
+        assert!(web_address("http://a.example").is_ok());
+        for bad in ["file:///C:/Windows/system32/calc.exe", "javascript:alert(1)", "ms-settings:privacy", "https://", "https:// a.example", "C:\\x.exe", "https://a.example/\"x"] {
+            assert!(web_address(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn focus_window_takes_only_shown_windows_of_the_app_asked_for() {
         use super::{focus_verdict, window_ids};
