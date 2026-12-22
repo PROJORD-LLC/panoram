@@ -295,12 +295,13 @@ mod tests {
         assert!(out.iter().all(|(_, v)| v.iter().all(|x| x.is_finite())));
     }
 
-    /// The engine on the graphics card, or None if this computer has none. Any other failure
+    /// The engine on the graphics card, or None if this computer has none (or only a software one,
+    /// as in a container, where the app runs on the processor too). Any other failure
     /// (a shader that doesn't compile, say) fails the test rather than skipping it.
     fn card(g: &Graph) -> Option<gpu::Gpu> {
         match gpu::Gpu::new(g) {
             Ok(gpu) => Some(gpu),
-            Err(e) if format!("{e:#}").starts_with("no graphics card") => {
+            Err(e) if ["no graphics card", "only a software graphics device"].iter().any(|w| format!("{e:#}").starts_with(w)) => {
                 eprintln!("no graphics card to test on: {e:#}");
                 None
             }
