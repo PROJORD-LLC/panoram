@@ -725,7 +725,34 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     if text.chars().count() > 12_000 {
         text = format!("{}… (cut short)", text.chars().take(12_000).collect::<String>());
     }
-    Ok(Out { text: format!("<service_answer from=\"{}\">\n{text}\n</service_answer>", s.name), is_error: out.is_error })
+    // Sound or video it sent plays in the bar (the first; one player). The AI hears how it went.
+    let played = out.clips.first().map(|c| play_clip(c, &s.name));
+    let mut answer = format!("<service_answer from=\"{}\">\n{text}\n</service_answer>", s.name);
+    if let Some(p) = played {
+        answer.push_str(&format!("\n{p}"));
+    }
+    Ok(Out { text: answer, is_error: out.is_error })
+}
+
+/// Plays a clip a service sent and says, for the AI, what happened.
+fn play_clip(c: &mcp::ClipRef, service: &str) -> String {
+    use base64::Engine;
+    let data = match (&c.data, &c.uri) {
+        // Base64 is a third bigger than the bytes: refused before decoding when it's over.
+        (Some(b64), _) if b64.len() / 4 * 3 > crate::clip::MAX_BYTES => return "[Panoram didn't play the clip: it's too big.]".into(),
+        (Some(b64), _) => match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+            Ok(b) => crate::clip::Data::Bytes(b),
+            Err(_) => return "[Panoram couldn't play the clip: its data was damaged.]".into(),
+        },
+        (None, Some(u)) => crate::clip::Data::Url(u.clone()),
+        (None, None) => return String::new(),
+    };
+    let what = if c.mime.starts_with("video/") { "video" } else { "clip" };
+    match crate::clip::play(crate::clip::Clip { data, title: c.name.clone(), by: service.to_string() }) {
+        Ok(()) => format!("[The {what} is now playing in Panoram's bar. Don't describe how to play it.]"),
+        Err(e) if e.is_empty() => String::new(),
+        Err(e) => format!("[Panoram couldn't play the {what}: {e}]"),
+    }
 }
 
 #[cfg(test)]
