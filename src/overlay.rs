@@ -1107,7 +1107,10 @@ impl Bar {
                 self.held = None;
                 self.steps.clear();
                 self.media.set_cards(None, self.dpi, 0.0);
-                crate::media::close();
+                // The words go; a player that's still playing stays (its own "stop" ends it).
+                if !crate::media::shown().is_some_and(|(n, _)| n.playing) {
+                    crate::media::close();
+                }
                 self.voice_until = self.t;
                 return;
             }
