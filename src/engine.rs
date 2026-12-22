@@ -866,6 +866,10 @@ fn offer_training(
         app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()
     ));
     let question = if renewing { tv::RENEW.to_string() } else { tv::question(app.as_deref()) };
+    // Read whole, like the terms at setup (interrupt.rs `hold`): talking over it doesn't stop the
+    // voice, and anything said over it isn't taken as the answer (Dec 21, 2026: the voice
+    // stopped at "I agree" while the answer still had to wait for the question's end).
+    let _hold = crate::interrupt::hold();
     ui.notice(question.clone(), Tone::Normal, tv::LINKS);
     match lead_in {
         Some(l) => say(&format!("{l} {question}")),
