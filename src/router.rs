@@ -134,7 +134,7 @@ pub(crate) fn system() -> String {
 }
 
 /// The gate's instructions, as every AI but the small model on this computer gets them
-/// (`--dump-router`, for training Projord Gate on exactly this).
+/// (`--dump-router` and `--dump-router-spec`, for training Projord Gate on exactly this).
 pub(crate) fn gate_system() -> String {
     fill(GATE)
 }
@@ -305,68 +305,71 @@ pub(crate) fn parse(reply: &str, utterance: &str) -> Intent {
     }
 }
 
+/// The router's hand-written test cases: `--router-check` sends them to each AI service, and
+/// `--dump-router-spec` writes them out for Projord Gate's tests (projord-ai repo, projord-ai/training/gate).
+// (recent, unfinished, utterance, busy with, expected: command-quick / command-complex /
+// stop / chat / ignore)
+pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
+    (&[], &[], "open Spotify", None, "quick"),
+    (&[], &[], "Pano, scroll down a bit", None, "quick"),
+    (&[], &[], "close this tab", None, "quick"),
+    (&[], &[], "pause the video", None, "quick"),
+    (&[], &[], "write an email to my landlord asking when the heater will be fixed", None, "complex"),
+    (&[], &[], "find me a cheap flight to Denver next weekend", None, "complex"),
+    (&[], &[], "can you fill this form in with my details", None, "complex"),
+    (&[], &[], "what does this error say", None, "command"),
+    (&[], &[], "stop", Some("scroll YouTube Shorts"), "stop"),
+    (&[], &[], "okay that's enough, cancel it", Some("fill the order form"), "stop"),
+    (&[], &[], "hi Pano", None, "chat"),
+    (&[], &[], "testing, testing, can you hear me?", None, "chat"),
+    (&[], &[], "thanks Pano, that's perfect", None, "chat"),
+    (&[], &[], "what can you do?", None, "chat"),
+    (&[], &[], "yo yo yo", None, "chat"),
+    (&[], &[], "how's it going?", None, "chat"),
+    (&["(Pano replied) I'm half crazy, all for the love of you."], &[], "why do you sound like that?", None, "chat"),
+    (&[], &[], "yeah I'll call you back after dinner, love you", None, "ignore"),
+    (&[], &[], "and now back to the studio for the weather", None, "ignore"),
+    (&[], &[], "hmm, where did I put that", None, "ignore"),
+    (&[], &[], "subscribe and hit the bell for more videos like this", Some("scroll YouTube Shorts"), "ignore"),
+    (&[], &[], "uh", None, "ignore"),
+    (&["Mom: did you eat yet?"], &[], "no not yet, I'll make something in a bit", None, "ignore"),
+    (&[], &["open Spotify and"], "play my liked songs", None, "command"),
+    (&["scroll down"], &[], "a little more", None, "quick"),
+    (&[], &[], "open Chrome", Some("scroll YouTube Shorts in Chrome"), "ignore"),
+    (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
+    (&[], &[], "hey Sam, thanks for coming", None, "ignore"),
+    (&[], &[], "run the weekly orders job", None, "command"),
+    (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
+    (&[], &[], "what's the email on my Projord account", None, "command"),
+    (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
+    (&[], &[], "Pano, what's the capital of Australia?", None, "question"),
+    (&[], &[], "tell me the most recent news", None, "question"),
+    (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
+    (&[], &[], "Pano, what version are you?", None, "question"),
+    (&[], &[], "hey Sam, what time does your flight land?", None, "ignore"),
+    (&[], &[], "could you quit talking out loud", None, "pano"),
+    (&[], &[], "you can rest for now, I'll call you when I need you", None, "pano"),
+    (&[], &[], "I'd like a British voice, a guy", None, "pano"),
+    (&[], &[], "how much have I used up on Projord today?", None, "pano"),
+    (&[], &[], "pull up what we were talking about", None, "pano"),
+    (&[], &[], "I don't want you sharing my usage stuff anymore", None, "pano"),
+    (&[], &[], "something broke, send your logs over to Projord", None, "pano"),
+    (&[], &[], "make yourself sound like a robot", None, "pano"),
+    (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
+    (&[], &[], "what kind of plans do you guys have", None, "pano"),
+    (&[], &[], "can I purchase more usage?", None, "command"),
+    (&["can I purchase more usage?", "(Pano replied) Yes, you can buy a credit pack."], &[], "please explain", None, "command"),
+    (&[], &[], "turn off voice chat in Discord", None, "command"),
+    (&[], &[], "is this a good drawing?", None, "command"),
+    (&[], &[], "can you see what's on my screen?", None, "command"),
+    (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
+];
+
 /// `--router-check [rounds] [Anthropic|OpenAI|Gemini]`: sends a fixed set of sentences to every AI service with a saved
 /// key, with and without thinking (PANORAM_ROUTER_THINK), alternating so both see the same
 /// conditions. Prints right answers, agreement, times and token counts; never the keys.
 pub fn check(rounds: usize, only: &str) -> Result<String> {
     use crate::config::{Config, Provider};
-    // (recent, unfinished, utterance, busy with, expected: command-quick / command-complex /
-    // stop / chat / ignore)
-    const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
-        (&[], &[], "open Spotify", None, "quick"),
-        (&[], &[], "Pano, scroll down a bit", None, "quick"),
-        (&[], &[], "close this tab", None, "quick"),
-        (&[], &[], "pause the video", None, "quick"),
-        (&[], &[], "write an email to my landlord asking when the heater will be fixed", None, "complex"),
-        (&[], &[], "find me a cheap flight to Denver next weekend", None, "complex"),
-        (&[], &[], "can you fill this form in with my details", None, "complex"),
-        (&[], &[], "what does this error say", None, "command"),
-        (&[], &[], "stop", Some("scroll YouTube Shorts"), "stop"),
-        (&[], &[], "okay that's enough, cancel it", Some("fill the order form"), "stop"),
-        (&[], &[], "hi Pano", None, "chat"),
-        (&[], &[], "testing, testing, can you hear me?", None, "chat"),
-        (&[], &[], "thanks Pano, that's perfect", None, "chat"),
-        (&[], &[], "what can you do?", None, "chat"),
-        (&[], &[], "yo yo yo", None, "chat"),
-        (&[], &[], "how's it going?", None, "chat"),
-        (&["(Pano replied) I'm half crazy, all for the love of you."], &[], "why do you sound like that?", None, "chat"),
-        (&[], &[], "yeah I'll call you back after dinner, love you", None, "ignore"),
-        (&[], &[], "and now back to the studio for the weather", None, "ignore"),
-        (&[], &[], "hmm, where did I put that", None, "ignore"),
-        (&[], &[], "subscribe and hit the bell for more videos like this", Some("scroll YouTube Shorts"), "ignore"),
-        (&[], &[], "uh", None, "ignore"),
-        (&["Mom: did you eat yet?"], &[], "no not yet, I'll make something in a bit", None, "ignore"),
-        (&[], &["open Spotify and"], "play my liked songs", None, "command"),
-        (&["scroll down"], &[], "a little more", None, "quick"),
-        (&[], &[], "open Chrome", Some("scroll YouTube Shorts in Chrome"), "ignore"),
-        (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
-        (&[], &[], "hey Sam, thanks for coming", None, "ignore"),
-        (&[], &[], "run the weekly orders job", None, "command"),
-        (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
-        (&[], &[], "what's the email on my Projord account", None, "command"),
-        (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
-        (&[], &[], "Pano, what's the capital of Australia?", None, "question"),
-        (&[], &[], "tell me the most recent news", None, "question"),
-        (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
-        (&[], &[], "Pano, what version are you?", None, "question"),
-        (&[], &[], "hey Sam, what time does your flight land?", None, "ignore"),
-        (&[], &[], "could you quit talking out loud", None, "pano"),
-        (&[], &[], "you can rest for now, I'll call you when I need you", None, "pano"),
-        (&[], &[], "I'd like a British voice, a guy", None, "pano"),
-        (&[], &[], "how much have I used up on Projord today?", None, "pano"),
-        (&[], &[], "pull up what we were talking about", None, "pano"),
-        (&[], &[], "I don't want you sharing my usage stuff anymore", None, "pano"),
-        (&[], &[], "something broke, send your logs over to Projord", None, "pano"),
-        (&[], &[], "make yourself sound like a robot", None, "pano"),
-        (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
-        (&[], &[], "what kind of plans do you guys have", None, "pano"),
-        (&[], &[], "can I purchase more usage?", None, "command"),
-        (&["can I purchase more usage?", "(Pano replied) Yes, you can buy a credit pack."], &[], "please explain", None, "command"),
-        (&[], &[], "turn off voice chat in Discord", None, "command"),
-        (&[], &[], "is this a good drawing?", None, "command"),
-        (&[], &[], "can you see what's on my screen?", None, "command"),
-        (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
-    ];
     fn label(i: &Intent) -> &'static str {
         match i {
             Intent::Command(_, true) => "quick",

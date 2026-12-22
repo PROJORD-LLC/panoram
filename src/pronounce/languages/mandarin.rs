@@ -14,11 +14,11 @@
 //!    character's first reading, no tone sandhi), already turned into Kokoro phonemes with
 //!    misaki's pinyin-to-IPA table and tone arrows ↓→↗↘.
 //!
-//! Data files (from `training/pronounce/zh/build_data.py`): `words.txt` and `hmm.txt`
+//! Data files (from `projord-ai/training/pronounce/zh/build_data.py`): `words.txt` and `hmm.txt`
 //! (jieba, MIT), `chars.txt` and `phrases.txt` (pypinyin's data, MIT). About 5.6 MB on disk,
 //! 2.1 MB gzipped.
 //!
-//! Measured against misaki (`training/pronounce/zh/`): 328 assistant-style sentences and
+//! Measured against misaki (`projord-ai/training/pronounce/zh/`): 328 assistant-style sentences and
 //! 2,989 random lines (rare characters, numbers, dates, money) all come out exactly the same.
 //! Loading takes about 25 ms and 14 MB; a sentence takes about 15 µs.
 //! Not matched on purpose: step 1 above, where misaki reads badly.

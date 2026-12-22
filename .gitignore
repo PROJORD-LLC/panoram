@@ -3,7 +3,6 @@
 cloud/tester/.wrangler
 cloud/agreement/.wrangler
 
-training/.venv
 __pycache__/
 
 # Supabase CLI working files
@@ -15,8 +14,5 @@ supabase/.temp
 # Local worker secrets (wrangler dev)
 .dev.vars
 
-# eval_served.py results and saved requests (cloud/projord-model/COST.md)
+# eval_served.py results and saved requests (projord-ai repo, cloud/projord-model/COST.md)
 /eval/
-
-# Setup model training output (the approved file goes in assets/)
-training/setup/out/

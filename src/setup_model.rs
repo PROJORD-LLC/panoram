@@ -10,10 +10,10 @@
 //!
 //! It's never trained on what people say, or on any AI service's answers. Projord trains it on
 //! lines written by an open model whose licence allows training on them (Qwen3.5, Apache 2.0;
-//! training/setup), and each version is reviewed and approved by the owner before it
+//! projord-ai/training/setup), and each version is reviewed and approved by the owner before it
 //! ships (docs/setup-model-plan.md). A version is used only when its SHA-256 is [`RELEASE`]'s;
 //! until then setup uses its set phrases and the sorter, as before. `PANORAM_SETUP_MODEL` (a file
-//! from training/setup/train.py) runs a candidate for evaluation, and `PANORAM_SETUP_AI=0` turns
+//! from projord-ai/training/setup/train.py) runs a candidate for evaluation, and `PANORAM_SETUP_AI=0` turns
 //! it off.
 
 use crate::understand::Model;
@@ -107,7 +107,7 @@ mod tests {
     }
 
     /// Panoram's copy gives PyTorch's probabilities: PANORAM_SETUP_REF=<ref.json from
-    /// `python train.py out --eval-only out/setup.pt --ref out/ref.json` in training/setup>.
+    /// `python train.py out --eval-only out/setup.pt --ref out/ref.json` in projord-ai/training/setup>.
     #[test]
     #[ignore]
     fn matches_pytorch() {

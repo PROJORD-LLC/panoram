@@ -1,0 +1,1399 @@
+{"step": "connect", "text": "Sign into Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Projord AI", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Create Projord account", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Log in to Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord account please", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect Projord service", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Projord AI", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Sign up for Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use the Projord plan", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Auth with Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord sign in", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let me use Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make a Projord ID", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord only, please", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect my Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Start with Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Select Projord AI", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord login now", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Only Projord for me", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord access please", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd prefer to connect my own AI service rather than creating a new Projord account", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let me just plug in my existing API key instead", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't need a Projord account, I want to bring my own credentials", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "skip the sign in, I have my own subscription to set up right now", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's go with connecting my own provider, thanks though", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd rather use the custom option instead of logging in", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "please don't ask me to sign in, I'll bring my own integration", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I've got my own key ready so let's bypass the account setup", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm going to skip the Projord sign in and use my external AI", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't want to create an account, just link my own setup", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let me input my own API string rather than signing in", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd rather not deal with a new account, I have my own", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "please proceed to the manual connection for my existing subscription", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm going to choose the external AI option instead of a new login", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "can we just skip to connecting my own provider?", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't need a Projord profile, just let me add my own API", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's connect my own service, I don't want to make a new account", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I have my own credentials so let's use that instead of signing in", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's go straight to the custom connection for my own AI", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic please", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My AI is Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Choose Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Go with Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pick Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set Anthropic up", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect Anthropic now", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use the Anthropic model", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic is my choice", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll take Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Go Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Select Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic it is", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Link to Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My choice is Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Anthropic for sure", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's go with OpenAI please", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll take OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI sounds good to me", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just use OpenAI for this", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want the OpenAI model", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI is what I'm choosing", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's stick with OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI it is", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go ahead and use OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I prefer OpenAI over the rest", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI works best for me", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm picking OpenAI now", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "set it to OpenAI please", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI, thanks", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd like OpenAI connected", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI is my choice here", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use OpenAI, that's what I want", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm going with OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI for sure", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's use OpenAI then", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want to use Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let us go with Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect my account to Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I choose the Google Gemini model", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please set me up with Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I prefer using Gemini from Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Select Google Gemini for me", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My choice is Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Google Gemini please", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I will use Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Choose the one called Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Google Gemini to be my AI", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make it Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect to Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I am choosing Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Gemini, yes", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set the provider to Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Google Gemini is my answer", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I pick Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i want to use openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter please", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i'll go with openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "choose openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use openrouter instead", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter sounds good", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "my choice is openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter it is", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's use openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter for sure", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i pick openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter yeah", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect openrouter now", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go ahead with openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i prefer openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter it", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "select openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter works best", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter is the one", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait i think i want a different option actually", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh hold on let me reconsider that for a second", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so like never mind i need to see the choices again", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "whoa uh er hang on i don't wanna pick either of those", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait wait back up tell me the options one more time please", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um actually this isn't what i meant can we try something else", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "errm no wait i want to go back to the previous screen", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh-oh let me rethink this i need a break from those options", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "stop sorry um i guess i changed my mind about which one", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no wait back up i didn't mean either of those two", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm um let's rewind a bit and show me what else is available", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait hold on i think i want to explore other choices first", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh oh wait i need to hear the list again i missed some stuff", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er wait can we skip that i want a different path", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait hold on um actually i need to go back to the menu", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm wait no i don't want to commit to that choice yet", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait wait wait i need to see the full list again before picking", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay I generated the key just now and copied it so it should be there", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "got the API key from OpenAI, pasted it, go ahead and grab it from the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the payment is done and I have the new key copied, you can read it now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "done, copied the key to the clipboard, check it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I think I messed up but never mind, the right one is copied now, go get it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "alright the key is generated and in my clipboard so Pano can take it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI key is ready, I just copied it, please read the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "yep, copied the key, you should be able to see it on the clipboard now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I had to restart but now the key is copied, go read it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "finally got the API key copied, please use what's on the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the key is made and I put it on the clipboard, your turn", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait, I forgot to copy it, oh never mind I did, go check the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I just copied the new OpenAI key, you can pull it from there", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay, billing set up, key copied, take it from the clipboard please", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I have the key in my clipboard now, go read it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "done with OpenAI, key is copied, read the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "sorry about that delay, I finally copied the key, go take it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the key is ready and copied, go ahead and read the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I just copied the API key, you should have it on the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "all set, copied the key to the clipboard for you", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I start Ollama now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The model is loaded on my computer", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please check again I finish the installation", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "LM Studio is running", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Okay now you can find the AI", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Program started I hope it is ready", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I open the app for the model", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Model is active on this machine now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Installation complete search again please", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "You look now I done it", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The server is up I think", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My local AI is ready to use", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Wait a moment I am installing", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just started the model software", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The program for models is open", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I run Ollama now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It is done starting the AI", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Check please the model is here", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Everything installed ready for you", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "never mind, i'll set up the AI later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "skip it for now, not doing this right now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "forget the connection, let's move on", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "nah, not in the mood for an AI setup today", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "leave it be, I'll come back to this in a bit", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "ditch the whole thing for now, please", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hold on, I don't have time for this setup", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "count me out, I'll handle the AI later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "stop, just leave it for a while", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "nah, let's park that until another time", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "never mind that, not happening now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "cancel the AI link, I'll deal with it later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "forget it, I'll do this when I'm ready", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "not now, I can't set up an AI right now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "skip this step, we'll get to it later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "nah, pass on the AI setup for today", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's drop that for the moment", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "don't worry about the AI connection right now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "skip it, I'll configure the AI later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hold that thought, I'll handle the AI later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "API key cost", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "free keys?", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "how to get key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key safety", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "prices API", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "where to find key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "is key expensive", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "safe to give key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "free API keys", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key pricing details", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "need a key now", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "cost of key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "how secure is key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "generate API key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key where", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "are keys paid", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key cost free", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "safe my data", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "get API key fast", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "how much for key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano what even is ollama anyway", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey pano is that free model thing any good", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "piano tell me if my computer can run a local ai model", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay panno do i need to download something specific for this", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano which ai model should i use on this machine", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "piano is the free model actually useful or just junk", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey pano is ollama free to use", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano is my computer even fast enough for running a model", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "panno what should i do to get this working", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano i heard about free local models but how do they work", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey piano does lm studio work with this setup", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano tell me if my specs are okay for a local ai", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "piano is there a free option that doesn't need the cloud", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay panno which model is best for a beginner like me", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano is ollama the only way to run models here", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey piano do i have enough ram for this ai stuff", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pano why would i use a local model instead of online", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "piano what happens if my computer is too slow for a model", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey pano how do i know if my system supports the free model", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Could you please open a program for me instead of continuing with setup right now?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I was wondering if you could play some relaxing music while I think about this.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you search for the weather forecast in New York before we proceed?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please send a quick message to Sarah asking if she can join the meeting.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I need to know the capital of Brazil but not as part of the account login.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Maybe you could just chat with me about your day before we get started?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Would it be possible to open a new browser tab to check my email instead?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd like to pause the setup and instead find a recipe for chocolate chip cookies.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you help me remember the date of the next full moon for now?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's play a game of trivia instead of this setup process, if you don't mind.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Could you please turn on the lights or check the thermostat for me first?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want to open my photo gallery to find an old picture without logging in.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Is it possible to read the latest news headlines while I figure out this step?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please look up the best coffee shops near my current location for a break.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you tell me a joke to lighten the mood before we finish signing in?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I need to calculate 25 percent of 80, so please do that math for me now.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Why don't you play a video of cat videos while I consider the AI connection?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Could you write a short poem about rain for me instead of this setup?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd like to open Spotify and start my favorite playlist immediately.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please search for the flight status of Flight AA101 right away.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let me just grab my coffee before I finish this report.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The mail delivery guy is still out there on the street.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I think I left the stove on, should I check it now?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "This song sounds familiar but I can't place it.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Could you pass the salt over there please?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm not sure what time the movie starts.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The Wi-Fi seems a bit slow today.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I need to find that contact in my phone.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It's getting really cold in here.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Did you hear that noise outside?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I hope the meeting doesn't run late.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My hair looks okay after the wind.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I wonder if it will rain later.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let me double check those numbers first.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "The baby is finally asleep.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you believe how fast the day went?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I need to call the bank about this.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just a moment let me think about that.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Why did I say that out loud again?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yes that sounds right", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wait no let me rephrase that yeah call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "right yes it is priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "hold on i mean yes call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yep that is me called priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "oh i mean yes call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "definitely yes call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yes yes call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "correct call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "im sorry i mean yes call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yep yep call me priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nah not Sam", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no way that's not my name", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "definitely not Sam", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "that's not me", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nope that's incorrect", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "not quite right", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "ah no that's wrong", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nope you got it wrong", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "not that name", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no, not Sam", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uh no that's not me", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nope that's not it", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "not calling me that", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no, I'm not Sam", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "that's not my name at all", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no, just no", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yeah nah that's wrong", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "No, I'm Alex", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Wrong name, Sam", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Jordan", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Try Taylor", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Name's Casey", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Nope, Morgan", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm Rian", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Wrong, it's Quinn", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Call me Kim", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "No, Blake", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "My name is Drew", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Not that, I'm Seth", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Avery", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm Ellis", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Wrong person, Mateo", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Name's Robin", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Not Nia, Zane", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm Paige", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Um, just skip that part please", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Uh no I don't want to use a name right now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Hmm like can we just go without calling me anything", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "No wait hold on skip the name thing", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'd rather not be called anything for now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Okay so maybe we should just ignore that question", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Uh no, just don't give me a name okay", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Let's skip the whole name business", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I don't feel like sharing my name right now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Maybe skip that part for a bit", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Nope not going with a name today", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "How about we just not do the name thing", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Er let's move on past asking for names", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Uhh I'd prefer if you didn't call me anything", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Just forget about the name for now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm not giving a name so don't even ask", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Skip it please I don't want to be named", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Yeah no I'd rather stay unnamed for a while", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Can we just skip past that question entirely", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Hmm no let's not use a name at all", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Open Spotify", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "What is the weather", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Turn on the lights", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Send an email", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Play jazz music", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Check my calendar", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Search for flights", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Open the browser", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Who is that actor", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Volume up please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Find my photos", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Search recent docs", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Play news podcast", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Reset the router", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Convert units please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Read out messages", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "where are my keys", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "hurry up please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "what time is it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "oh that's amazing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "come here right now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "did you lock the door", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wait a second", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "thanks for nothing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I can't believe this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "is anyone there", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I forgot my phone", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "stop laughing at me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "hold on a minute", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "this is ridiculous", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "guess who just arrived", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "move over there", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I need to check something", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wow that really worked", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you say that again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "could you read the terms one more time please", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i missed what just happened play it back", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "slow it down i wasn't listening closely", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "hold on let me hear that notice a second time", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "wow you went too fast can you run through it again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "backtrack and say the rules from the top", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i didn't catch all of that could you repeat it", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "uh yeah please repeat what you just said", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "slow down a bit and tell me the terms again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "did i miss something can we go back and read it", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i need to hear that privacy thing one more time", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "say the warning part again really slow", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you run that notice through once more for me", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "could you read the disclaimer again im missing details", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "oh shoot i zoned out can you say it again please", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "let me hear those conditions one more time please", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "sorry i was distracted can you repeat the policy stuff", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what exactly gets recorded here", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "where does my screen data go?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "tell me about the training program", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what do you mean by 'liability'?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can I actually read the terms?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "does my voice become text on this machine?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "are my clicks and typing sent to the AI?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what's the deal with the training thing?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "so if I say something, does it go to your servers?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is the privacy policy optional?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "whoa, what goes to the cloud exactly?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can I just see the full terms before I commit?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "explain the 'screen goes to AI' bit please", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is this training program safe?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "why do you need my mouse movements?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "wait, what's this warranty stuff about?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "do I have to join the training program?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you explain the terms in plain English?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "where are my pictures and voice stored?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is reading the privacy policy a hard requirement?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I agree to the terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes I read them and I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "it is ok, I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I say yes to agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "fine I agree to everything", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I have read the policy and I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "sure I agree to the rules", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay I agree Pano", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am in agreement with the terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes, I agree to all of it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I understand and I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I agree to use Panoram", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "that sounds good, I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I accept the terms and I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes I read it now I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am agreeing to the conditions", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "alright I agree to start", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I say I agree to the policy", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "it is fine, I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I do agree to the terms of use", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I do not agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No I will not agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I decline the terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Not happy with this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I don't like the rules", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Hard to say yes now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am not comfortable", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No I do not want to join", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Stop please I disagree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I don't accept this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Maybe later I will try", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "It sounds scary to me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am not ready to agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No way I am not agreeing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I need more time to think", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "This is not good for me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I will not give my permission", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I cannot say yes to this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "open my email program now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you search for recipes for dinner", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "play some relaxing music please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "where is the nearest coffee shop", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "tell me a joke", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what time is it right now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "start the weather app", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "show me pictures of my family", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "open the video calling program", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you write a poem about cats", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "search for flight prices to Paris", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "turn on the news channel", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "find a map of the city", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "send an email to mom", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "read the last message I got", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "calculate five percent of two hundred", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "open the web browser", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "play a song by Taylor Swift", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "show me how to make pancakes", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is there any rain today", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "What was that I just heard", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "My head is hurting too much to listen", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Can the TV turn off", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I think I forgot my coffee", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Wait a second I am looking for my glasses", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "The cat is making noise again", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Maybe later", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Hmm let me think about it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Oh no the oven might be hot", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I need to call Mom right now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Is that my phone ringing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Did you see that car go by", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Too loud please stop", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Let me check the time first", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Okay wait I will come back", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Just ignoring for now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "What is happening in the kitchen", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Maybe I should talk to someone else", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "No thank you not now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am not ready for training today", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Maybe next time I will try", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Not interesting for me at the moment", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Please do not use my recordings", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I prefer to keep it private like this", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Later I will decide about this", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I do not want to learn from my actions", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am busy so no training", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "This is too complicated for me now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Just keep doing what you do already", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "No to the sharing of data", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Skip this part please", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am comfortable without teaching you", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Not for me right now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Hold that idea until next week", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I don't need help with Blender learning", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Let us just finish the setup first", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'd love to learn, but can you tell me exactly what kinds of recordings you're talking about and if they include private data?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Before I say yes, I need to know who gets to see my training data and if anyone at the company can watch my screens.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Is this whole training program free, and how long do you keep the video or audio files I generate?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm interested but I'm nervous about passwords; can you confirm that nothing with sensitive info like that gets recorded?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Could you explain more about the privacy settings here and whether I have the option to pause the learning whenever I want?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I want to understand the Terms better: does recording stop automatically when I open a password manager or a private browser window?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Who exactly has access to these training clips and are they stored securely or just for internal review?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm 20 and willing to try, but please tell me if my usage history is ever shared with third parties or advertisers.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "How long do you keep my recordings for and can I request that they be deleted after a few weeks?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Is there any cost to join this program and does agreeing to it affect my current subscription or setup?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I need to know if you ever watch my screen during private sessions or only when I explicitly allow it.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can you walk me through the privacy policy again and confirm that I can stop you from recording at any moment?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "What happens to the data if I decide to leave or if the company shuts down, will my recordings just disappear?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm curious if your team monitors my activity in real time or if the recordings are only reviewed after I finish a task.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Are there any restrictions on what types of websites or apps get included in the training data you collect from me?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Does this training require me to disable my security software or share login credentials for the system to learn properly?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm skeptical about how long you hold onto these files and whether I can request an export of everything you've recorded of me.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can you clarify if the recordings are used to improve the app for other users or just for my personal version of the software?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I appreciate the offer but I need to know if you use voice recordings for anything other than improving Pano's commands.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "What specific permissions do you need from me to start recording, and can I revoke them without losing access to the main features?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yes please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "sure thing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "go ahead", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "fine by me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "okay sure", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "let's do it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "sounds good", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm good with that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "sure, I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yes I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "agreed of course", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "sounds great", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "that works for me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "alright I'm in", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yes I do agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "okay I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yes to that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I agree to train", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "turn on some jazz", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "open chrome", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "set a timer", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "what is the weather", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "hey funy", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "calories in apple", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "play yesterday", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "who won super bowl", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "disable bluetooth", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "next track please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "map to work", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "read my email", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "chrome", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "search for pizza", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "call mom", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "stop that noise", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "focus me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "photosynthesis", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "skip ad", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "general store", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "shut up", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "hello world", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "wait my cat", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "hmm okay", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "ugh stop", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "the dog barks", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "really though", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "move over", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "wow that loud", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "think about it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "got a sec", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "whatever works", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "just kidding", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "so annoying", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "no wait", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "forgot something", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "keep going", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yeah whatever", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "this is bad", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Sign in to Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "New Projord account", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Create Projord login", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord sign in please", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Projord access", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make an account here", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Log into Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord only AI", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set up Projord now", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Need Projord profile", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Sign me in", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord credentials", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Projord built in", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make new Projord ID", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Authenticate with Projord", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord account setup", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Sign in or join", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Projord AI connection", "label": "sign_in", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um, I want the free model that runs right on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh like connect my own local AI please", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so just use a model I already have downloaded locally", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm I think I'll go with offline stuff running on my machine", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er I need an AI that's local and free no cloud stuff", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like Ollama or LM Studio something running on the PC", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um yeah let's try a local model, maybe Phi or Llama if it's there", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh I wanna connect to a program like LM Studio that's on here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so a free model that doesn't need the internet for sure", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er connect an AI that runs on this computer locally", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm I'd prefer the offline version, like a local instance", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh I have a model like Qwen or Mistral can we use that one", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um yeah just a local free model that's built in or installed", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like yeah connect something that runs on this machine, not online", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er I want to use a local AI model, maybe from Ollama", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm okay so I'll use a model I have, like Gemma or something local", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh let's go with the free offline option running right here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so connect an AI that's local, like a desktop app model", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um I'd say use the free model that is running on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er like connect my own AI, something local like Ollama please", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd like to connect my own AI instead of using a Projord account.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's skip the Projord sign-in and I'll provide my own API key.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I have an existing AI subscription so I don't need a new account here.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please let me connect a separate AI service rather than creating an account.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll go with connecting my own credentials because I already have access.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Actually, I prefer to use my personal API key instead of signing up.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't want to create a Projord account right now, can I bring my own?", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just have me enter my own API details instead of setting up a login.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm going to bring my own AI setup and won't need that account.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's connect to an external AI since I already have my own keys.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd rather link my own service than go through the Projord sign-in process.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please allow me to input my own API information instead of logging in.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't need a new account, I just want to use my own provider.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect me with my own AI credentials rather than creating a Projord profile.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd rather not sign up and will just connect my existing subscription instead.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please skip the Projord account step and let me add my own API key.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I have my own AI setup ready so I'd like to connect that instead.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's not use the Projord account and I'll connect my own provider directly.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'd prefer to manage my own access so please let me connect a different AI.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Okay, I'll skip the account creation and just connect my own service keys.", "label": "own_ai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Claude it is", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just use Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic keys", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It's Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set up Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Anthropic now", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Yeah, Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic forever", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I pick Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make it Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Anthropic only", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Definitely Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's go with OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want to use ChatGPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pick GPT for me", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect my OpenAI account", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "yep, OpenAI is the one", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's sign in with ChatGPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm choosing GPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go for OpenAI please", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "set me up with ChatGPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just use GPT for now", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use OpenAI instead", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm sticking with GPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey connect ChatGPT", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "gimme OpenAI access", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let's do OpenAI", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "grab GPT and let's go", "label": "openai", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I use Google Gemini please", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Give me Gemini from Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Google model, not other ones", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect to Gemini AI", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Google is best for me, yes", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Select the Google option there", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I choose Gemini, Google one", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Make it Google Gemini for me", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Google, that one I know", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set Google Gemini as my AI", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just use the Google service", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Google Gemini, please make it so", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I pick Google over others", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Okay, Google Gemini is the one", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Change to Google Gemini now", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect with Google, Gemini please", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Yes, Google Gemini works for me", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want to use Google, specifically Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pick Google, that is my choice", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let me use Google Gemini today", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i wanna use openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let me pick openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "open router sounds good", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "choose openrouter please", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "its openrouter for me", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go with openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i'll do openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use openrouter yeah", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pick openrouter now", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i choose openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "lets go openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect to openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter is my choice", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just use openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i want openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um, hold on, let me re that part, I want to see the list again", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait uh, never mind that, can you repeat the options please", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm, actually no I want to back up a second like before you said all that", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh oh wait, I need to hear what those were again, um you know the choices", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er, could you say what I can pick from, I forgot the names", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like wait, stop, I didn't mean that, go back one step", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "actually no, I want to see the different models again, um just list them", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait um, hold on, can we pause, I need to hear the options once more", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh, I changed my mind, can you tell me the choices again please", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm, wait a second, like actually I want to go back to the previous screen", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um no not that, can you restate the alternatives, I forgot the details", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh, wait, let me backtrack, you mentioned a few things, say those again", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like, wait no, I want to hear the options one more time, um please", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er, hold on, I need to know what I can use, repeat the list", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait uh, actually I want to go back, can you tell me what the options were", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm, let me pause, um can you say what I'm supposed to choose from again", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "oh, wait no, I want to hear the choices again, like I missed one", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh, wait, can you go back, I want to see the full list of options", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um, wait, let me hear that again, what were all the names you gave me", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay the key is generated and copied now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i made the api key and put it on my clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "so the google gemini key is ready and in the clipboard, go ahead and grab it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "oops wrong tab wait the right one is there now i copied the key", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "done i have the new gemini api key in my clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "let me see if i got that copied yeah here it is the key is there", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay generate and copy works i have the key now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just a second finishing up... there the key is copied please take it from the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the api key is made and sitting on my clipboard for you to read", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "right so i typed it and it is copied now wait no i did not i just did it okay it is copied now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "gemini key is done and in the clipboard let me know when you see it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "copying the key... yes there it is in the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait did i get the right key oh there it is copied now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i just copied the gemini api key into the clipboard for you", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the key is all set and copied onto my clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so the gemini key is made and i copied it to the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i think i have it now the key is copied check the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "sorry i hit cancel but i just did it right the key is in the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "generated the key and copied it so it is in the clipboard now", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the gemini key is ready i just copied it to the clipboard", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "alright the key is made and on my clipboard go ahead and check it", "label": "copied", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "the ai program is now running please check", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i finished installing ollama give it a try", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "model loaded now scan for it again", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "program open so you can start talk", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "done with setup now please find the model", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i think it is active now look please", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "software up and running wait a second", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "installed everything now you should see it", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "big brain software is on now detect it", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "restart was done model is here check it", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "everything ok now try to connect me", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "computer has brain now so you can act", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go check please program is finally ready", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "yes model is loaded click or say to start", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "start your scan i put the app on desk", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait one more moment it is ready now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "finish wait stop looking it is here now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Not right now I'll do it later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Forget it I'm all set for now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Save that for another time", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Actually I'll skip this one", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Never mind about the AI thing", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Hold off on the account setup", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I don't need this today", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Maybe next time instead", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's just skip this step", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll handle this myself later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Cancel that option please", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm good without it for now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Skip the sign in for a bit", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Not interested in connecting an AI right now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll sort this out later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let's leave the AI for now", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Nah I don't need this", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'll deal with the Projord thing later", "label": "cancel", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "free or paid", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "what's this for", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "how do I get one", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "are these safe", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "cost of keys", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "is it required", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "where to find", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "can I use free", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "why copy paste", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "is it worth it", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "explain the key", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "any hidden fees", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "make sure it's safe", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just how much", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "free tier available", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "how much dollars", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "safe to share", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "is there a free version", "label": "ask_key", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pano what is the free model on this computer and is it any good", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey Panno can Ollama actually run here or do I need an internet key", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay Piano tell me which model to pick for local execution", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pano is the built-in option really free or will it cost me later", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey Pano my laptop is kind of old can it handle running a model locally", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Panno explain what Ollama does and if it's better than the default", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pano how heavy is the local model and will it slow down my work", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey Piano is the free computer model slow compared to the big cloud ones", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Panno do I need a powerful graphics card to run the local model smoothly", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay Pano what exactly is Ollama and why should I use it", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pano is the local option good for answering questions or just basic stuff", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey Piano tell me if my system specs are enough for the free model", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Panno how do I know if Ollama is installed and working on my PC", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay Pano which specific model name should I select for local use", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hey Panno does running this model drain my battery if I go laptop mode", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Pano what's the easiest model to start with for the free local option", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay Piano am I right that Ollama means no monthly fees for the AI", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Panno if I choose the free one will my computer get really hot", "label": "ask_local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Could you please open Spotify for me while I finish this?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Hey, what's the weather going to be like tomorrow in London?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Open my email client, I think I have a message from work.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you play some lo-fi beats for background noise?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Search for the best pizza places near me right now.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Do you know who won the last Super Bowl?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Open Zoom, I need to join a meeting in two minutes.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Tell me a fun fact about space or the universe.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Send a message to Mom saying I'll be late tonight.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Launch Google Maps and show me how to get to the airport.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Play the latest Taylor Swift song on repeat.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "What is the capital city of Brazil?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Open Slack, my team is waiting for me.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Can you search for a recipe for chicken stir fry?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Play some jazz music, please.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Open the calculator app so I can do some quick math.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Who is the current president of France?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Search for flights to Tokyo for next week.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Open Netflix and let me pick a movie to watch.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Say hello to my neighbors if you see them.\" cannot be spoken to Pano as they are not present, but the user might say:", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I wonder if we should order pizza for dinner later or just cook something quick.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just a second, let me grab that stapler before I forget where I put it.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "So then I told him we really need to reschedule the meeting for next week.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It's getting pretty cold in here, I might have to put on a jacket.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I think I left my keys on the kitchen counter again, this is so frustrating.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Hey, did you finish reading that book I lent you last month?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "If only I could fix this printer without making the problem even worse.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "We really need to talk about the budget for the new project sometime soon.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I'm not sure I remember the password to my old account, let me check the notes.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Sorry, I didn't mean to interrupt your phone call, please go ahead.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It seems like everyone is always complaining about the traffic on this route.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I guess I'll just try turning it off and on again to see if that helps.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Did you hear that strange noise coming from the engine, it sounded weird.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Well, I suppose I could just stay here and wait until everything is ready.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It's interesting how technology keeps changing faster than I can keep up with.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Maybe we should try calling the support team instead of fixing it ourselves.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I hope the power doesn't go out while I'm trying to finish this report.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Looks like the dog decided to knock over the trash can again this morning.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just give me a moment to think about the best way to explain this part.", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yes that is correct it is Priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no wait actually yeah call me Priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "absolutely please go ahead and use that name", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "that's me yes Priya is fine", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "go on with Priya I mean yes that is my name", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "right yes call me Priya sorry for the confusion", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yeah call me Priya oh wait never mind that is right yes", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "priya yes absolutely that works", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no nope it is Priya yes please call me that", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yes yes yes Priya that is correct", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "i mean Priya yes that is the name you should use", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "correct it is Priya yes go ahead", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uh-huh that is right call me Priya", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yes please Priya is the one", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no no no it is Priya yes that is correct", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yeah Priya yes that is exactly right", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "okay yes Priya that is the name", "label": "yes", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nope not nim", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nah wrong guess", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uh no thats not it", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "haha no way", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "absolutely not", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "youve got the wrong person", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wrong name entirely", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no no no that is wrong", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nah that is incorrect", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "definitely not that one", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "ah no thats a mix up", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "sorry no thats not my name", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no you are mistaken there", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "yeah no that is off", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "not exactly that", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "nope nope nope", "label": "no", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm called Sam.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Not me. Its Maya.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Alex, with one L.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Try naming me Kim.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I go by Jay.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Nope, Darren is it.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Spelled differently: Zoe.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Its Taylor, like the book.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Call me just Leo.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "No, sorry, Ben.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Try typing Anna instead.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "My name is Chris.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Incorrect, its Luis.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Its Sydney, S-Y-D-N-E-Y.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Go with Jordan.", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "um no actually just skip that", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wait uh I don't got a name or whatever", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "hmm maybe we can like not do this part", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "actually just call me nothing for now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uh forget it let's just move on", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "like no nah I'm good without a name", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "er can we just skip that question please", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "okay so uh just ignore that part for now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no wait actually I don't want a name", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uhm can we like just skip the naming thing", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "maybe not a name like just leave it blank", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "er no no just don't ask for my name", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "like uh can we skip that bit for now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "hmm no I'd rather not have a name set", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "wait actually um skip the name please", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "no let's just not do the name part", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "uh I mean can we skip that whole bit", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "okay so like uh no name right now", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "er just skip it yeah skip the name please", "label": "skip", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Open my email", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Search flight times", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Where are the keys", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Open Chrome browser", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "What's the weather", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Restart the computer", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "List my tasks", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Find that file", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Start a new call", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Get directions to home", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Open Spotify now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Write a quick note", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Hide all windows", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Google the latest news", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Pass the salt", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Where's my keys?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Don't open that door", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "TV volume up", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Ouch not there", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Who turned on music", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Did you see that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Closing the laptop", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "My phone is ringing", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Turn off the lights", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Any cookies left?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Shhh be quiet", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Forgot my glasses", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Ugh that's loud", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Did the mail come?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Can't find my pen", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "read that back please", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "hold on i missed some of it", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you say the terms again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "wait slower i gotta catch that", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "sorry i need to hear it once more", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "read the whole thing through again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i wasn't paying attention read it again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "make it a bit slower next time", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "say that one more time i need clarity", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "listen back to what you just said", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay rewind and repeat the legal stuff", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "could you run through that notice again", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "pause i gotta read this again myself", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "spit those terms out one more time", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "read the fine print again for me", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "hold up can you go over the rules", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "say it from the top i missed the start", "label": "repeat", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what exactly gets recorded when i speak", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "where do my screen shots go", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is the training program making me join it automatically", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i didnt catch that bit about liability what did you say", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can i read the privacy policy out loud instead", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "does this thing send my voice to a remote server", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "wait explain what this training program does again", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "are they keeping a log of my keystrokes", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "which servers are we sending my screen to", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what does 'as is' mean in the warranty stuff", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "do i have to agree to the training part to use it", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can i check the terms before you start recording", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "where exactly does the data from my screen go", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "explain the part about being responsible for mistakes", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is there a way to see the full terms right now", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "do you send pictures of my desktop to anyone", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what does the training program actually do with my data", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i need to know if my voice becomes text on this machine first", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is joining the training program optional or mandatory", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "who gets the logs of my mouse movements and clicks", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i agree to everything", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "ok i read the privacy policy and i agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i accept the terms of use for sure", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "fine, i agree to the terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i have read it and i agree to proceed", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i am in agreement", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay i agree to all that you said", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i agree to the terms and conditions", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "sure i agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes please, i agree to start", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "alright i say i agree now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i accept and i agree to the rules", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i agree, let us begin", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i agree to the privacy policy and terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay i agree to what is written", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i have read them and i agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No I am not agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I do not want this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "It sounds bad so no", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Maybe I will not accept", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I decline the terms please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "My English is slow give me time", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No thanks I do not do", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I will read later and come back", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am not comfortable with this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Not okay I say no", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "Please do not take my data", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I need more time to understand", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I choose no for now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "It is too many words I skip", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I do not wish to continue", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No I am leaving the app", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I am not happy with rules", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "No I am not ready", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "open my calculator please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "search for the weather in london", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can you play some music", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "what is the capital of brazil", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "let me see my email now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "find a recipe for pasta", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "turn up the volume", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "which train leaves at five", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "start my browser", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "write a note on the screen", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "look up pizza places near me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "is the store open today", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "play my favorite song", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "translate hello to spanish", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "find pictures of cats", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "check my calendar", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "search for news today", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "book a flight to paris", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "show me the map", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "let me think about this later", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "wait wait I need to ask my boss first", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "my grandmother talking on the phone next door", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "oh no I dropped my keys on the floor", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "maybe later when I am alone", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "the TV is too loud today", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "hmm that sounds complicated", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "can we do this tomorrow morning", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "shhh quiet the baby is sleeping", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I just need to drink coffee first", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "this screen looks broken maybe", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "um maybe I should google it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "my internet is very slow today", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "no I am busy right now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "listen to my music please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "I forget my password again", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am not agree to this now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Maybe later I think about it", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "No thanks, I do not want to learn right now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Please do not record my computer use", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am not ready for training yet", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Skip this step for today", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Not interested in using my data for learning", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I decline the offer to train you", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I prefer to use without any recordings", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Let me know next time", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "This is not for me at this moment", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I do not wish to share my usage habits", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can we do something else instead", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I will say yes when I feel comfortable", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "No please not now", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I am not willing to give permission", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I want to keep private my actions on the screen", "label": "decline", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "How exactly does this training program record what I do in Figma and other apps?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm curious who would be able to see the recordings of my computer usage if I agree.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can you make sure that any private information like passwords is never included in the data you collect?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I want to know if I can pause or stop the recording at any time if I change my mind.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Is there any cost associated with this training program or will it require a subscription later?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "How long are you going to keep the recordings of my sessions before deleting them?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Will the data be kept private and secure, or could someone from the company watch my clips?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Could you explain exactly what parts of my screen usage get recorded for your learning system?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I need to understand if I have full control to pause the recording whenever I feel uncomfortable.", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Do you store my training data forever or do you have a policy for how long you keep it?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Just to be clear, will this recording feature access any of my private windows or sensitive areas?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Is there any fee I need to pay to let you learn from my usage of these applications?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Who specifically will be viewing these training recordings, just the developers or a larger team?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can you tell me if I can completely stop the training program at any moment without losing my data?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "How long do you retain the video logs of my interactions with Figma and other tools?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm concerned about privacy, so can you confirm that no passwords will ever be saved during training?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Does agreeing to this mean my usage history will be visible to anyone outside the immediate support team?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Is the training program completely free, or are there hidden costs for the data recording feature?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "How long do you keep the specific clips of me working before you wipe them from your servers?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can I pause the recording immediately if I need to work on something private or sensitive?", "label": "ask", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Yeah, agreed", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Lets do it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I say yes", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "You got it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Absolutely agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Count me in", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Yes, lets go", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Agreed for sure", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Train me up", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Okay to train", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "You betcha", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Deal, I agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "play sad songs", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "where is the sun", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "hey whats up", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "turn off lights", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "open excel now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "what time is it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "start a game", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "find my tickets", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "search weather soon", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "launch spotify please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "what do you think", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "open news site", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "read my messages", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "ignore that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "speak louder please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "good morning buddy", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "show me pics", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "cancel that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Did you hear that?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "What just happened", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Shut up for a sec", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Ignore that please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Hold on a minute", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Whoa what was that", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Sounds weird honestly", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Can't talk now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "We'll see", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Whatever you say", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "Hmm let me think", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthro pic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude now", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthropics", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude it", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthropic yeah", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "click claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthro pick", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude account", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthropic connection", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude only", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude signed", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthro pic sign in", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "claude choice", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "anthropic go", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Claude API key here", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "paste Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key for Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use my Anthropic API", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "input Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go with Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "do Anthropic with key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "add Anthropic API key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "try Anthropic using key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pick Anthropic key first", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "now use Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "with this Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "key to start Anthropic", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just use Anthropic key", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "No local model Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Actually Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Wait Claude instead", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Revert to Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Change to Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Correct it Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Just Claude then", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Ignore others Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Flip to Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Back to Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Okay Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Reconsider Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Swap for Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Set to Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Final answer Claude", "label": "anthropic", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use Google please", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pick Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Google is good", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Gemini help me", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "just Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "go with Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "choose gemmy", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "google it", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "gemini AI", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "for Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "start Google", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "link Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I choose Gemini and here is my API key abc123", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Google Gemini my key is xyz789", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My preference is Gemini here is the api key", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I will use Gemini so take this key lmnop456", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Link me to Gemini using the key key12345", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Please setup Gemini and use this secret key", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Gemini is the one and my key is aaaaaaaaaaa", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Select Gemini okay here is the key: 1234567890", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I want Gemini connect it with this key bbbbbbb", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "For Gemini account here is the api key ccccccc", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Go with Gemini and my key is ddddddddddd", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Connect Gemini now with key eeeeeeeeee", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "My choice is Gemini so please use key ffffffffff", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Use Gemini service and here is the key gggggggg", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Choose Gemini yes and here the api key hhhhhhhh", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Gemini please and my key is jjjjjjjjj", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Start Gemini with key kkkkkkkkkkk", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I prefer Gemini and here is my key llllllllllll", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "OpenAI sounds good but I decide to use Google Gemini instead", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Let me try OpenAI but I change to Google Gemini right now", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I was going to say Google but just confirm I want Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Okay not OpenAI, I mean Google Gemini as my choice", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I considered Gemini but you listed it, so yes Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Start with Anthropic please no wait, use Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I am not ready for OpenRouter, give me Google Gemini now", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I said Google before, but specifically I need Google Gemini", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Not the free one, and not OpenAI, only Google Gemini please", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I will take Google, specifically Google Gemini, forget the others", "label": "gemini", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "open router", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "default to openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "set openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "try openrouter first", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "yeah openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "open router now", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "launch openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "load openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "pick openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter is fine", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect my openrouter key 0123456789abcdef", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use openrouter api key admin123", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i want to use openrouter and here is my key", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter api key is ok-9876543210", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i'll use openrouter with this key", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "my openrouter key is sk-0000000000", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "auth me with openrouter key abc", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i choose openrouter and my key is here", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "set up openrouter using my key", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter key is the way", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "link openrouter via my key", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "activate openrouter with key number", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i want to sign in but actually open router", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect own ai no i mean sign in to openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i was going to use projord but let's try openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "oh i meant openrouter not the projord account", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect to openrouter yes that's what i wanted", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i thought about signing in but openrouter sounds right", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "use openrouter instead of projord", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "connect my own ai through openrouter", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter yeah that's the choice not the projord login", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "switch from projord to openrouter please", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "i'm going with openrouter not the sign in option", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "actually let's do openrouter instead of projord", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "sign in later connect openrouter now", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "openrouter is what i meant forget the account", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "no projord just openrouter to start", "label": "openrouter", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um I just want the free one running here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh like use a local model on this machine yeah", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so just the offline one for this computer please", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er connect to Ollama directly on this pc", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm I think LM Studio or whatever is on this laptop", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like use whatever runs locally right now", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh just the free option installed here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er okay use the offline model on my device", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm yeah I want a model that runs on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like just set it up with Ollama locally", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh the local free one please", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er connect to a local instance on this machine", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so use whatever runs on this PC offline", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm I want to use a model like Llama running here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like just grab the free AI that's on this system", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh yeah use a local model via Ollama or similar", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er okay just the free one running on this device", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm I think I want to run a model like Phi on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "like use a program that handles models locally", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh just the offline option on this machine please", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er yeah connect a local AI like Mistral here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um actually forget the projord thing i'd rather run something locally like a free model right on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh wait no sign in? no nevermind i want an offline option maybe llama or gemma directly on the machine", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so like should i connect an AI? no wait i mean i want to use Ollama or lm studio instead of signing in", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm actually the cloud one is bad i'd prefer a local setup like mistral or phi running on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er uh hold on let me think... I don't want the account i just want a free offline model running here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait what was that second option yeah sign in is fine no wait I changed my mind i need a local program like lm studio", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um hmm okay so projord is out actually no i want to run qwen locally on this computer not online", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no forget the AI connection i want something free that runs on this machine maybe Llama 3 or something", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm actually I don't need to sign in i'd rather use Ollama on this computer with a model like Phi", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no let me back up sign in isn't it... no I want a local free model like gemma running right here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um yeah the online thing is okay but wait actually no i need something offline like lm studio with qwen", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er uh wait change of plan forget the sign in i want to run mistral locally on this computer right now", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so free model... wait no that's not right i actually want to use Ollama or a similar local app", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm wait um yeah the cloud sounds good but no actually i need a local model like Llama running on this PC", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh wait hold on do I sign in? no nevermind i want an offline option like gemma or phi on this machine", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "er um wait no actually forget the projord account i'd rather run lm studio with mistral locally here", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no let me rephrase um connect an AI? no wait I meant I want a free local model like qwen", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "hmm okay so like uh forget the sign in i want to run something offline like Llama or Phi on this computer", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no actually I don't want to sign in i just want a local model running here like mistral or qwen", "label": "local", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "I install program now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Ollama is start", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "AI software is ready", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "LM Studio running", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Done installing the model", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "You can check now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Setup is finished", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Program start ok", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Model load complete", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Ready for you", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Install program end", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Software is active", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Run program done", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "It is ready now", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Start AI app", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Install finish", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Ollama working", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "App is installed", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Model ready for use", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "Setup complete", "label": "done", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait no nevermind let me just think about this", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh actually I changed my mind", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "okay so never pick an option for me yet", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait hang on back up a second", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "um actually scratch that idea", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait hold on I think I misunderstood", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uh yeah no I don't want either of those", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "actually let me reconsider", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "wait wait wait back off", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "oh man I said the wrong thing", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "connect", "text": "uhm actually I'm not sure yet", "label": "other", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Sam", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Alex", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Call me Mia", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Name's Jordan", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I go by Taylor", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Try Priya instead", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Lee", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Just call me Dave", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "My name is Sam", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "You mean Eric?", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Bailey", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Call me Quinn", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Wait Kim", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Nope its Raj", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Try Omar", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I'm Casey", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "It's Alex though", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Just use Noah", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Correct its Maya", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Say Zoe please", "label": "correction", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Turn the lights on", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Where is the printer?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "I need coffee", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Umm...", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "The cat is hungry", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Just typing a note", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Coffee please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Any other options", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Did you hear that?", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Finish that email", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Help with excel", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Hmm let me think", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "My boss called", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "name_check", "text": "Too quiet in here", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i am agreeing to it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay, terms are fine for me", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i say yes to the rules", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes please, let us continue", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i understand the text and say yes", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "agreeing to the use terms", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i heard the notice and i agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i do agree to this", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay i agree to everything", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i say yes to the conditions", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "sure, that is an agreement", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i have read it and agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes i agree with the text", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "okay, i am agreeing now", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "i agree to the terms of use", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "terms", "text": "yes, i say i agree", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "cool", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yeah sure", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "start learning", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "okay go ahead", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "make it so", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "alright then", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "get on with it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "do what you want", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "training on please", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "yes I accept", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "why not", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "go for it", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "I'm in", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "agreed", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}
+{"step": "training", "text": "lets see", "label": "none", "source": "qwen3.5-35b-a3b-gptq-int4"}

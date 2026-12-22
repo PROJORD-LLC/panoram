@@ -8,7 +8,7 @@
 //! the word list were written from standard French pronunciation, not taken from espeak; espeak
 //! was only run to measure the result.
 //!
-//! Measured against misaki (training/pronounce/fr, phoneme error rate / sentences exactly equal):
+//! Measured against misaki (projord-ai/training/pronounce/fr, phoneme error rate / sentences exactly equal):
 //! held-out set 0.60% / 91%, tuning sets 0.42% / 96% and 0.17% / 95%. About 8 µs a sentence.
 //! Known differences: espeak reads a few words as English (rythme, Édith) and says ordinals
 //! like "2e" as "deux e"; this file says "deuxième".

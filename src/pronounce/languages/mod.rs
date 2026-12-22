@@ -7,7 +7,7 @@ pub trait LanguageRules: Send + Sync {
 pub mod english;
 
 // Pano's other languages (plan part I): each a standalone step, measured against misaki in
-// training/pronounce/<code>.
+// projord-ai/training/pronounce/<code>.
 pub mod french;
 pub mod hindi;
 pub mod italian;

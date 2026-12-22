@@ -13,7 +13,7 @@
 //! No espeak-ng rules or lists are used: the rules come from Hindi's standard spelling, tuned by
 //! comparing with misaki's output (espeak-ng was only run to make that reference).
 //!
-//! Measured against misaki (`training/pronounce/hi/`): 1.2% phoneme error rate, 90% of 309
+//! Measured against misaki (`projord-ai/training/pronounce/hi/`): 1.2% phoneme error rate, 90% of 309
 //! sentences exact (0.2% / 94% if ₹ were dropped as misaki does); 0.5% on 109 held-out sentences.
 
 /// Read ₹ as "रुपये" after the amount. misaki drops the sign silently; a listener needs it.

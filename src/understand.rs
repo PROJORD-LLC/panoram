@@ -11,9 +11,9 @@
 //! It never decides that someone agreed: the terms and the training question have no "agree"
 //! option here, and agreeing stays the exact phrase.
 //!
-//! The model (training/understand, about 2 MB) is a bag of hashed word, word-pair, letter and
+//! The model (projord-ai/training/understand, about 2 MB) is a bag of hashed word, word-pair, letter and
 //! last-clause features, one hidden layer and one small output per step. Its features must match
-//! training/understand/train.py exactly.
+//! projord-ai/training/understand/train.py exactly.
 
 use std::sync::OnceLock;
 
@@ -120,7 +120,7 @@ impl Model {
     }
 
     /// Each label of `head` with its probability, among `allowed` only when given (the others
-    /// get 0), as training/setup/train.py masks them.
+    /// get 0), as projord-ai/training/setup/train.py masks them.
     pub(crate) fn head_scores(&self, head: &str, text: &str, allowed: Option<&[&str]>) -> Vec<(String, f32)> {
         let Some((_, labels, w, bias)) = self.heads.iter().find(|h| h.0 == head) else { return Vec::new() };
         let feats = features(text, self.v2);
@@ -172,7 +172,7 @@ pub fn model_scores(step: Step, text: &str) -> Option<(String, f32)> {
 
 /// What was meant at this step: the model's pick when it's sure it's one of the step's options,
 /// otherwise what the set phrases found (`rules`). The model goes first because the phrases'
-/// keywords are greedy ("is the key free?" has "key"); training/understand/README.md has the
+/// keywords are greedy ("is the key free?" has "key"); projord-ai/training/understand/README.md has the
 /// scores. Agreeing is never decided here: callers check it first.
 pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'static str> {
     // The model learned English only. In another of Pano's languages it sees the English phrase a
@@ -192,7 +192,7 @@ const LABELS: &[&str] = &[
     "yes", "no", "correction", "skip", "repeat", "ask", "decline",
 ];
 
-// --- Features: keep in step with training/understand/train.py ----------------------------------
+// --- Features: keep in step with projord-ai/training/understand/train.py ----------------------------------
 
 const TURN: &[&str] = &["actually", "wait", "no", "instead", "sorry", "rather", "hmm", "nope", "or"];
 
@@ -213,7 +213,7 @@ fn fnv1a(s: &str) -> u32 {
     h
 }
 
-/// `v2`: also the letters of the last clause after a change of mind (training/setup/train.py).
+/// `v2`: also the letters of the last clause after a change of mind (projord-ai/training/setup/train.py).
 fn features(text: &str, v2: bool) -> Vec<String> {
     let ws = words(text);
     let mut out = Vec::new();
@@ -270,7 +270,7 @@ mod tests {
         assert!(f.contains(&"t:openai".to_string()) && !f.contains(&"t:claude".to_string()));
         assert!(f.contains(&"c: op".to_string()));
         assert!(!f.iter().any(|x| x.starts_with("tc:")));
-        // Version 2 (training/setup/train.py): the last clause's letters too, in the same order.
+        // Version 2 (projord-ai/training/setup/train.py): the last clause's letters too, in the same order.
         let f2 = features("Uh, Claude... no, OpenAI.", true);
         assert_eq!(&f2[..f.len()], &f[..]);
         assert!(f2.contains(&"tc: op".to_string()) && !f2.contains(&"tc: cl".to_string()));
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(m.labels("terms").unwrap(), ["repeat", "ask", "none"]);
         assert_eq!(m.labels("training").unwrap(), ["decline", "ask", "none"]);
         let mut lines = 0;
-        for file in ["training/understand/data/dev.jsonl", "training/understand/data/gate.jsonl"] {
+        for file in ["tests/models/understand/dev.jsonl", "tests/models/understand/gate.jsonl"] {
             let Ok(text) = std::fs::read_to_string(file) else { continue };
             for r in text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()) {
                 let t = r["text"].as_str().unwrap();
@@ -363,13 +363,13 @@ mod tests {
         meant(step, text, rules).unwrap_or("none")
     }
 
-    /// The gate (training/understand/data/gate.jsonl, or the file PANORAM_UNDERSTAND_GATE names,
+    /// The gate (projord-ai/training/understand/data/gate.jsonl, or the file PANORAM_UNDERSTAND_GATE names,
     /// such as data/dev.jsonl) scored as Panoram uses it: set phrases alone, then with the model
     /// behind them.
     #[test]
     #[ignore]
     fn gate() {
-        let path = std::env::var("PANORAM_UNDERSTAND_GATE").unwrap_or_else(|_| "training/understand/data/gate.jsonl".into());
+        let path = std::env::var("PANORAM_UNDERSTAND_GATE").unwrap_or_else(|_| "tests/models/understand/gate.jsonl".into());
         let text = std::fs::read_to_string(path).unwrap();
         let rows: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
         for model_on in [false, true] {
@@ -405,7 +405,7 @@ mod tests {
     }
 
     /// The Rust copy gives PyTorch's probabilities: PANORAM_UNDERSTAND_REF=<ref.json from
-    /// training/understand/ref.py>.
+    /// projord-ai/training/understand/ref.py>.
     #[test]
     #[ignore]
     fn matches_pytorch() {

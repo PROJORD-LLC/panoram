@@ -14,12 +14,12 @@
 //!    and its rules for ん and っ.
 //!
 //! Data: `ja.dic` (9.1 MB, 4.1 MB gzipped) is built from UniDic 3.1.0 (BSD licence, the UniDic
-//! Consortium) by `training/pronounce/ja/build_data.py`, and carries misaki's `ja_words.txt`
+//! Consortium) by `projord-ai/training/pronounce/ja/build_data.py`, and carries misaki's `ja_words.txt`
 //! (Apache 2.0). The kana table and number reading follow misaki's `cutlet.py` (MIT, from cutlet)
 //! and `num2kana.py` (MIT).
 //!
 //! Measured against misaki (phoneme error after dropping symbols Kokoro doesn't know):
-//! 320 assistant sentences in `training/pronounce/ja`: 0.00%, all exact; 2,000 Tatoeba, Wikinews
+//! 320 assistant sentences in `projord-ai/training/pronounce/ja`: 0.00%, all exact; 2,000 Tatoeba, Wikinews
 //! and Wikipedia sentences: 0.06%, 98.7% exact; 1,000 sentences from Wikipedia articles not used
 //! to pick the words: 0.17%, 91.4% exact. The misses are rare words and names that fall back to
 //! MeCab's unknown-word guesses, or small cost differences that change where a word splits.

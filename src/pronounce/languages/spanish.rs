@@ -7,7 +7,7 @@
 //! syllable and diphthong rules), checked against misaki's output; no espeak data is copied.
 //! Numbers, times, money and percentages are read as Spanish words.
 //!
-//! Against misaki (`training/pronounce/es`): 0.04% phoneme error rate and 98% of sentences
+//! Against misaki (`projord-ai/training/pronounce/es`): 0.04% phoneme error rate and 98% of sentences
 //! exactly equal on 100 sentences written after the rules (0.00% on the 305 used to tune them).
 //! About 10 µs a sentence.
 

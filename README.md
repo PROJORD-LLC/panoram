@@ -255,7 +255,7 @@ Pano's voice runs the Kokoro-82M model, and `src/neural/kokoro.rs` is a port of 
 hexgrad under the Apache License 2.0 (see [src/neural/LICENSE-kokoro](src/neural/LICENSE-kokoro)).
 The voice print model is WeSpeaker's ResNet34 trained on VoxCeleb, by the
 [WeSpeaker](https://github.com/wenet-e2e/wespeaker) authors under CC BY 4.0, changed by PROJORD
-(`training/voiceprint/export.py`).
+(`projord-ai/training/voiceprint/export.py`).
 Pronunciation (`src/pronounce`) is a fork of misaki-rs by Michele Yin (MIT, see
 [src/pronounce/LICENSE-misaki-rs](src/pronounce/LICENSE-misaki-rs)), with misaki's dictionaries by
 hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).

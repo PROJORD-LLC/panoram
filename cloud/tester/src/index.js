@@ -28,7 +28,7 @@ import { envFirst } from "../../shared/env.js";
 // When a recording's meta.json arrives the recording is complete: its video and inputs must be
 // here already; it's checked for quality by the numbers Panoram sent (junk is deleted at once) and
 // put in the trainer's inbox (inbox/<member>/<session>.json). The trainer measures each recording
-// again itself (training/pano_train/quality.py): these numbers are only a first sieve.
+// again itself (projord-ai/training/pano_train/quality.py): these numbers are only a first sieve.
 //
 // Who did each step (actors(): the person, or Panoram for which AI model) is stored with the
 // meta.json object and in the inbox entry, so the trainer can leave out steps chosen by models
@@ -43,14 +43,14 @@ import { envFirst } from "../../shared/env.js";
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
 // Neither can make Panoram run a skill: Panoram runs only a model.bin whose skills/<program>/
-// model.sig carries a signature by Projord's offline skill key (training/sign_skill.mjs), which
+// model.sig carries a signature by Projord's offline skill key (projord-ai/training/sign_skill.mjs), which
 // never leaves the owner's computer.
 //
 // Once a day (the cron trigger) the purge in purge.js deletes unfinished uploads, recordings past
 // three years, and recordings of members who didn't agree to version 4 in time, then reports to
 // Panoram's database, with when the trainer last checked in (trainer/last-check.json).
 //
-// Projord AI's training loop (training/projord_ai/autoloop.py) runs only when called, never on a
+// Projord AI's training loop (projord-ai/training/projord_ai/autoloop.py) runs only when called, never on a
 // timer: after every TRIGGER_UPLOADS new usable recordings (ones with a request in them), and when
 // recordings are deleted (a member leaves or deletes one, or the daily purge), so what earlier
 // rounds kept of them is deleted too. It's called at PROJORD_AI_TRIGGER_URL with the secret
@@ -430,7 +430,7 @@ export default {
       const etag = request.headers.get("if-none-match");
       const o = request.method === "HEAD" ? await env.BUCKET.head(k) : await env.BUCKET.get(k);
       if (!o) return fail(404, "no skill");
-      // Projord's offline signature over the model (training/sign_skill.mjs): Panoram checks it.
+      // Projord's offline signature over the model (projord-ai/training/sign_skill.mjs): Panoram checks it.
       const sig = await env.BUCKET.get(`skills/${parts[2]}/model.sig`);
       const signature = sig ? (await sig.text()).trim().slice(0, 200) : "";
       const headers = { etag: o.httpEtag, "content-length": String(o.size), "cache-control": "no-cache" };

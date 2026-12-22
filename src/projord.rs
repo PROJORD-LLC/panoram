@@ -97,10 +97,10 @@ pub fn set_own_model(on: bool) {
 
 /// Where Projord's own model goes in a level's list: by measurement, like every other model
 /// (owner, Dec 21, 2026: picked when it's the best). Measured alone on the task set (Dec 21,
-/// 2026, cloud/projord-model/COST.md: 72.5% of 240 tasks, 93.6% of clicks on target), but not
+/// 2026, projord-ai/cloud/projord-model/COST.md: 72.5% of 240 tasks, 93.6% of clicks on target), but not
 /// yet beside the models above on the same runs (no company keys on the measuring computer), so
 /// for simple and everyday requests it comes after them, the next company when they fail.
-/// cloud/projord-model/compare_routes.py gives its place once they're compared. Not for hard
+/// projord-ai/cloud/projord-model/compare_routes.py gives its place once they're compared. Not for hard
 /// ones: it can't search the web and isn't measured on long tasks.
 fn own_model_place(level: Level) -> Option<usize> {
     match level {
