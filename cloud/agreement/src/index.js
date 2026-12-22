@@ -29,7 +29,7 @@
 //
 // Lessons: only a copy whose terms agreement Projord confirmed (agreements/<install_id>/
 // confirmed.json, written with its receipt) can send them, signed with the key pinned for it.
-// They go to Panoram's database with the LESSONS_KEY secret, which may only call
+// They go to Panoram's database with the PROJORD_AGREEMENT_LESSONS_KEY secret, which may only call
 // panoram_lesson_add; the database caps each copy's lessons a day by that pinned key.
 //
 // Everything in a request is treated as hostile: the body is capped while it's read, every field
@@ -57,19 +57,23 @@
 // kept for the period in the Privacy Policy, to show the terms were agreed to. Once a day (the
 // cron trigger) purge.js deletes every record of a copy whose newest is six years old.
 //
-// For Projord only, with the ADMIN_SECRET as bearer token:
+// For Projord only, with the PROJORD_AGREEMENT_ADMIN_SECRET as bearer token:
 //   GET /v1/admin/agreements?install_id=   every agreement from one copy of Panoram
 //   GET /v1/admin/object?key=              read one stored object
 //
-// Secrets (npx wrangler secret put ...): RECEIPT_KEY (the Ed25519 private key, JWK), ADMIN_SECRET,
-// LOCK_KEY_<ID> (Projord's X25519 private keys for sealed recordings, ../shared/lock.js; LOCK_KEY_P1 at launch),
-// LESSONS_KEY (its hash is private.job_keys 'lessons'). Rotation: docs/keys.md.
+// Secrets (npx wrangler secret put ...): PROJORD_AGREEMENT_RECEIPT_KEY (the Ed25519 private key,
+// JWK), PROJORD_AGREEMENT_ADMIN_SECRET, PROJORD_LOCK_KEY_<ID> (Projord's X25519 private keys for
+// sealed recordings, ../shared/lock.js; PROJORD_LOCK_KEY_P1 at launch), PROJORD_AGREEMENT_LESSONS_KEY
+// (its hash is private.job_keys 'lessons'). Until they're retired, the old names (RECEIPT_KEY,
+// ADMIN_SECRET, LOCK_KEY_<ID>, LESSONS_KEY, REPORT_KEY) work too (../shared/env.js). Rotation:
+// docs/keys.md.
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
 // comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES,
 // RECEIPT_KEY_ID. Bindings: AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT (Cloudflare rate limits).
 
 import { purge, report } from "./purge.js";
 import { isSealed, openBytes } from "../../shared/lock.js";
+import { envFirst } from "../../shared/env.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
@@ -346,7 +350,7 @@ export function receiptKeyId(env) {
 }
 
 async function signReceipt(env, r) {
-  const key = await crypto.subtle.importKey("jwk", JSON.parse(env.RECEIPT_KEY), { name: "Ed25519" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("jwk", JSON.parse(envFirst(env, "PROJORD_AGREEMENT_RECEIPT_KEY", "RECEIPT_KEY")), { name: "Ed25519" }, false, ["sign"]);
   return toB64(await crypto.subtle.sign({ name: "Ed25519" }, key, enc.encode(signedText(r))));
 }
 
@@ -576,12 +580,13 @@ async function lesson(request, env) {
   // The copy is its pinned key, whatever IP it comes from.
   const copy = await sha256Text(pin.seal_key);
   if (!(await allowed(env.COPY_LIMIT, `lesson:${copy}`))) return fail(429, "too many requests");
-  if (!env.LESSONS_KEY || !env.SUPABASE_URL) return fail(503, "lessons aren't set up");
+  const lessonsKey = envFirst(env, "PROJORD_AGREEMENT_LESSONS_KEY", "LESSONS_KEY");
+  if (!lessonsKey || !env.SUPABASE_URL) return fail(503, "lessons aren't set up");
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_lesson_add`, {
     method: "POST",
     headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, "content-type": "application/json" },
     body: JSON.stringify({
-      p_key: env.LESSONS_KEY,
+      p_key: lessonsKey,
       p_copy: copy,
       p_install_id: l.install_id,
       p_app: l.app,
@@ -600,10 +605,11 @@ async function lesson(request, env) {
 
 /** Projord's own bearer token is right (compared in constant time). */
 async function isAdmin(request, env) {
-  if (!env.ADMIN_SECRET) return false;
+  const secret = envFirst(env, "PROJORD_AGREEMENT_ADMIN_SECRET", "ADMIN_SECRET");
+  if (!secret) return false;
   const got = enc.encode((request.headers.get("authorization") || "").replace(/^Bearer /, ""));
   const a = await crypto.subtle.digest("SHA-256", got);
-  const b = await crypto.subtle.digest("SHA-256", enc.encode(env.ADMIN_SECRET));
+  const b = await crypto.subtle.digest("SHA-256", enc.encode(secret));
   return crypto.subtle.timingSafeEqual(a, b);
 }
 

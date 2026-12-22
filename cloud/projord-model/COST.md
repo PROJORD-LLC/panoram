@@ -167,7 +167,7 @@ kernel in Modal's storage. The server's log showed no prompts or answers.
 
 From the panoram repo, with Panoram built (`cargo build --profile quick`). The
 measuring copy uses its own throwaway key (the Modal secret
-`projord-model-eval`, `PROJORD_MODEL_KEY` in it), never the live one:
+`projord-model-eval`, `PROJORD_MODEL_API_KEY` in it), never the live one:
 
 ```
 cd cloud/projord-model

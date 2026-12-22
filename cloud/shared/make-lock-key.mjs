@@ -4,18 +4,18 @@
 //
 // Writes two files in <folder> (which must not be in a git repository) and prints no secret:
 //   lock-<id>.pub   the public key, base64: goes into KEYS in src/lock.rs
-//   lock-<id>.key   the private key, base64: becomes the LOCK_KEY_<ID> secret of the tester and
+//   lock-<id>.key   the private key, base64: becomes the PROJORD_LOCK_KEY_<ID> secret of the tester and
 //                   agreement services, then is kept offline (a password manager), never committed
 //
 // At launch (owner, once):
 //   1. node cloud/shared/make-lock-key.mjs p1 <a folder outside any repository>
 //   2. Put lock-p1.pub's text in KEYS in src/lock.rs: ("p1", "<base64>"), and release that build.
-//   3. In cloud/tester and cloud/agreement: npx wrangler secret put LOCK_KEY_P1, paste lock-p1.key's
+//   3. In cloud/tester and cloud/agreement: npx wrangler secret put PROJORD_LOCK_KEY_P1, paste lock-p1.key's
 //      text, then deploy both before the release that seals goes out.
 //   4. Keep lock-p1.key somewhere safe and offline, then delete the file. Without it, recordings
 //      sealed to p1 and not yet opened can never be read.
-// To replace a key: make "p2", add it to KEYS and point KEY_ID at it, add LOCK_KEY_P2, and keep
-// LOCK_KEY_P1 until no copy that seals to p1 is still in use.
+// To replace a key: make "p2", add it to KEYS and point KEY_ID at it, add PROJORD_LOCK_KEY_P2, and keep
+// PROJORD_LOCK_KEY_P1 until no copy that seals to p1 is still in use.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join, resolve } from "node:path";

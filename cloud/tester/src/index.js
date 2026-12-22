@@ -1,5 +1,6 @@
 import { purge, report } from "./purge.js";
 import { isSealed, openBytes, openStream } from "../../shared/lock.js";
+import { envFirst } from "../../shared/env.js";
 
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
@@ -21,7 +22,7 @@ import { isSealed, openBytes, openStream } from "../../shared/lock.js";
 // Training Terms needs a receipt too, from the same copy.
 //
 // Panoram seals each file to Projord's public key before it's sent (src/lock.rs): it's opened here as
-// it arrives (cloud/shared/lock.js, with the LOCK_KEY_<id> secret), so what's stored, and what the
+// it arrives (cloud/shared/lock.js, with the PROJORD_LOCK_KEY_<id> secret), so what's stored, and what the
 // trainer reads, is the recording as made. Files that aren't sealed are refused.
 //
 // When a recording's meta.json arrives the recording is complete: its video and inputs must be
@@ -35,10 +36,10 @@ import { isSealed, openBytes, openStream } from "../../shared/lock.js";
 // Panoram wrote it have no actor_version: the trainer leaves them out.
 //
 // Trainer only, with one of two bearer tokens (docs/keys.md):
-//   TRAINER_READ_SECRET:
+//   PROJORD_TRAINER_READ_SECRET:
 //   GET    /v1/admin/list?prefix=&cursor=   list objects
 //   GET    /v1/admin/object?key=            read one
-//   TRAINER_WRITE_SECRET:
+//   PROJORD_TRAINER_WRITE_SECRET:
 //   PUT    /v1/admin/object?key=            write one (models/, skills/ and trainer/ only)
 //   DELETE /v1/admin/object?key=            delete one (recordings/ and inbox/ only)
 // Neither can make Panoram run a skill: Panoram runs only a model.bin whose skills/<program>/
@@ -142,7 +143,7 @@ const b64url = (buf) =>
 const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 async function key(env) {
-  return crypto.subtle.importKey("raw", enc.encode(env.TOKEN_SECRET), { name: "HMAC", hash: "SHA-256" }, false, [
+  return crypto.subtle.importKey("raw", enc.encode(envFirst(env, "PROJORD_TESTER_TOKEN_SECRET", "TOKEN_SECRET")), { name: "HMAC", hash: "SHA-256" }, false, [
     "sign",
     "verify",
   ]);
@@ -255,8 +256,8 @@ async function bearerIs(request, secret) {
  * token; writing and deleting take the write token. */
 export async function trainerAccess(request, env) {
   const write = request.method === "PUT" || request.method === "DELETE";
-  if (write) return (await bearerIs(request, env.TRAINER_WRITE_SECRET)) ? "write" : null;
-  if (request.method === "GET") return (await bearerIs(request, env.TRAINER_READ_SECRET)) ? "read" : null;
+  if (write) return (await bearerIs(request, envFirst(env, "PROJORD_TRAINER_WRITE_SECRET", "TRAINER_WRITE_SECRET"))) ? "write" : null;
+  if (request.method === "GET") return (await bearerIs(request, envFirst(env, "PROJORD_TRAINER_READ_SECRET", "TRAINER_READ_SECRET"))) ? "read" : null;
   return null;
 }
 
