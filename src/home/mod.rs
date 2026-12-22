@@ -27,7 +27,6 @@ use crate::connectors::mcp::Tool;
 use crate::connectors::Out;
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
-use crossbeam_channel::Sender;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -380,7 +379,7 @@ fn norm(s: &str) -> String {
 }
 
 /// Runs one of Home's tools.
-pub fn call(tool: &str, args: &Value, ui: &UiHandle, speak: &Sender<String>) -> Result<Out> {
+pub fn call(tool: &str, args: &Value, ui: &UiHandle, speak: &crate::voice::Speak) -> Result<Out> {
     match tool {
         "devices" => out(devices_text()),
         "find" => {
@@ -442,7 +441,7 @@ pub fn names_device(said: &str) -> bool {
 }
 
 /// Connecting by voice (connectors.rs): carries on in the background, saying how it went.
-pub fn connect_in_background(said: &str, ui: &UiHandle, speak: &Sender<String>) -> String {
+pub fn connect_in_background(said: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> String {
     let (said, ui, speak) = (said.to_string(), ui.clone(), speak.clone());
     let _ = std::thread::Builder::new().name("home-connect".into()).spawn(move || {
         let _busy = ui.busy();
@@ -541,7 +540,7 @@ fn pick<'a>(said: &str, list: &'a [Device]) -> Option<&'a Device> {
         })
 }
 
-fn connect(said: &str, ui: &UiHandle, speak: &Sender<String>) -> Result<String> {
+fn connect(said: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Result<String> {
     if let Some(d) = pick(said, &connected()) {
         return Ok(format!("{} is already connected.", d.name));
     }
