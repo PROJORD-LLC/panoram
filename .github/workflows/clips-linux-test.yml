@@ -39,4 +39,4 @@ jobs:
           sudo apt-get purge -y 'libgstreamer1.0-0' || true
           if ldconfig -p | grep -q 'libgstreamer-1.0.so.0'; then echo "GStreamer still present"; exit 1; fi
           echo "GStreamer absent"
-      - run: cargo test --profile quick --locked clip:: -- --nocapture --test-threads=4
+      - run: "cargo test --profile quick --locked clip:: -- --nocapture --test-threads=4"
