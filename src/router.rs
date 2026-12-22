@@ -285,6 +285,9 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
         (&[], &[], "what kind of plans do you guys have", None, "pano"),
         (&[], &[], "turn off voice chat in Discord", None, "command"),
+        (&[], &[], "is this a good drawing?", None, "command"),
+        (&[], &[], "can you see what's on my screen?", None, "command"),
+        (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
     ];
     fn label(i: &Intent) -> &'static str {
         match i {
