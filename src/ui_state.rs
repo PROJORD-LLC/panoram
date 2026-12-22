@@ -70,6 +70,13 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// [`Self::message_from`] with `links` on the names of the policies it mentions
+    /// (legal_links.rs `from_pages`).
+    pub fn message_from_linked(&self, text: impl Into<String>, sources: Vec<String>, links: Links) {
+        self.captions.put_sources(text.into(), true, Tone::Normal, links, false, sources);
+        self.ctx.request_repaint();
+    }
+
     /// A warning or something needing attention (a retry, an error it got past): the orb turns
     /// orange while it shows. The words must say what the warning is.
     pub fn warning(&self, text: impl Into<String>) {
@@ -360,7 +367,7 @@ impl Captions {
         self.put_sources(text, message, tone, links, pinned, Vec::new());
     }
 
-    fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
+    pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
         // legal ones (the terms, the Training Program): those stay as written, in English.
@@ -368,6 +375,9 @@ impl Captions {
         let text = crate::profile::fill(&text);
         // Pano's new name, if the person gave it one (name.rs); legal notices stay as written.
         let text = if links.is_empty() { crate::name::said(&text) } else { text };
+        // A reply naming Panoram's terms or privacy policy links them (legal_links.rs); one from
+        // a web search brings its own links, or none.
+        let links = if links.is_empty() && message && sources.is_empty() { crate::legal_links::panoram(&text) } else { links };
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
             l.text = text;

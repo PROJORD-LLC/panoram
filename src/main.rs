@@ -7,6 +7,7 @@ mod actor;
 #[cfg(test)]
 mod reply_speed;
 mod lang;
+mod legal_links;
 mod account;
 mod agreement;
 mod ask;
