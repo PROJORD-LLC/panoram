@@ -76,13 +76,20 @@ pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
 /// (rated 0.72 to 0.96 in the owner's logs). Those count as words only when the sound has a
 /// voice's pitch for long enough and, heard again without the prompt, still starts with the same
 /// word; a tap or a rustle comes out as something else ("So", "Pfft") or as nothing.
+/// A longer copy of the prompt ([`whisper::repeats_prompt`]) is heard again that way even when
+/// rated as speech, since noise rated 0.47 once came out as a whole sentence of it.
 pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32) -> bool {
     if no_speech < NO_SPEECH_MAX {
-        return false;
+        return whisper::repeats_prompt(heard) && !heard_again_same(stt, pcm16, heard);
     }
     if !whisper::from_prompt(heard) || voiced_ms(pcm16) < PROMPT_WORDS_VOICED_MS {
         return true;
     }
+    !heard_again_same(stt, pcm16, heard)
+}
+
+/// Whether the sound, heard again without Whisper's prompt, starts with the same word.
+fn heard_again_same(stt: &mut Stt, pcm16: &[f32], heard: &str) -> bool {
     let first = |t: &str| {
         t.split_whitespace()
             .next()
@@ -90,8 +97,8 @@ pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32
             .unwrap_or_default()
     };
     match stt.transcribe_plain(pcm16) {
-        Ok(plain) => whisper::is_hallucination(&plain) || first(&plain) != first(heard),
-        Err(_) => true,
+        Ok(plain) => !whisper::is_hallucination(&plain) && first(&plain) == first(heard),
+        Err(_) => false,
     }
 }
 
@@ -324,7 +331,8 @@ fn run(
             && no_speech < DOUBTFUL_MAX
             && TAKE_DOUBTFUL.load(Ordering::Relaxed);
         if let Ok(raw) = &heard {
-            if no_speech >= NO_SPEECH_MAX && !doubtful && !raw.trim().is_empty() {
+            let rated_sound = no_speech >= NO_SPEECH_MAX && !doubtful;
+            if (rated_sound || whisper::repeats_prompt(raw)) && !raw.trim().is_empty() {
                 // Only how long it had a voice's pitch, to tell a tap from quick words later.
                 let voiced = voiced_ms(&pcm16);
                 if is_sound(&mut stt, &pcm16, raw, no_speech) {
@@ -332,7 +340,11 @@ fn run(
                     ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\"; voiced {voiced} ms)", raw.trim()));
                     return true;
                 }
-                ui.trace(format!("\"{}\" was rated as no speech, but it had a voice and was heard again the same: taken as words", raw.trim()));
+                if rated_sound {
+                    ui.trace(format!("\"{}\" was rated as no speech, but it had a voice and was heard again the same: taken as words", raw.trim()));
+                } else {
+                    ui.trace(format!("\"{}\" copies Whisper's prompt, but was heard again the same: taken as words", raw.trim()));
+                }
             }
         }
         // It was speech: Panoram is working on it until this utterance is handled.
