@@ -3173,8 +3173,9 @@ fn controller(
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));
-                // Asked to play something: the bar's player shows it once it starts (media.rs).
-                crate::media::show_when_it_plays(&asked_for);
+                // Asked to play something (in their words or the router's): the bar's player shows it once
+                // it starts (media.rs).
+                crate::media::show_when_it_plays(&format!("{raw} {asked_for}"));
                 fragments.clear();
                 last_command_at = Some(Instant::now());
                 // You talked over Panoram with a new request: stop speaking and get to it.
@@ -3188,10 +3189,17 @@ fn controller(
                             "{request}\n(This interrupts the task you were doing: \"{}\". Check the screen for where it was left.)",
                             old.request
                         );
-                        // Wait briefly for the old task to let go of the mouse and keyboard.
-                        let deadline = Instant::now() + Duration::from_secs(3);
+                        // Its typing, held keys, drawing and screen waits stop at once (hands.rs),
+                        // and the new task starts only once the old one has let go of the mouse
+                        // and keyboard, so their steps never interleave. A task stuck past 10 s
+                        // (an AI call that won't end) can no longer act, so the new one goes ahead.
+                        crate::hands::stop_input();
+                        let deadline = Instant::now() + Duration::from_secs(10);
                         while !old.handle.is_finished() && Instant::now() < deadline {
-                            std::thread::sleep(Duration::from_millis(50));
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        if !old.handle.is_finished() {
+                            ui.log("The task before this one hadn't finished stopping after 10 s; its input is stopped.");
                         }
                     }
                 }

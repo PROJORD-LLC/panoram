@@ -41,13 +41,15 @@ pub fn task_started(cancel: &Arc<AtomicBool>) {
 }
 
 /// A task ended. Returns whether it ended because you took over.
+/// A task that ends after a newer one started leaves the newer one's flags alone.
 pub fn task_ended(cancel: &Arc<AtomicBool>) -> bool {
     if let Ok(mut t) = TASK.lock() {
         if t.as_ref().is_some_and(|c| Arc::ptr_eq(c, cancel)) {
             *t = None;
+            return TOOK_OVER.swap(false, Ordering::Relaxed);
         }
     }
-    TOOK_OVER.swap(false, Ordering::Relaxed)
+    false
 }
 
 /// Whether the running task is being stopped because you took over (before `task_ended`).
@@ -223,5 +225,14 @@ mod tests {
         }
         assert!(!task_ended(&b));
         assert!(!b.load(Ordering::Relaxed));
+        // An old task that ends after a newer one started leaves the newer one's take-over alone.
+        let (old, new) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        if let Ok(mut t) = TASK.lock() {
+            *t = Some(new.clone());
+        }
+        HANDS.store(true, Ordering::Relaxed);
+        touched();
+        assert!(!task_ended(&old));
+        assert!(task_ended(&new));
     }
 }

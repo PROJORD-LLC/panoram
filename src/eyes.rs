@@ -113,9 +113,14 @@ impl Eyes {
     }
 
     /// Like `wait_settled`, without the initial pause: for when nothing was just done.
+    /// Ends early when the task is stopped (hands.rs `stop_input`).
     pub fn wait_quiet(&self, quiet: Duration, max: Duration) {
         let deadline = Instant::now() + max;
+        let stops = crate::hands::stop_count();
         loop {
+            if crate::hands::stop_count() != stops {
+                return;
+            }
             let since = self
                 .inner
                 .0

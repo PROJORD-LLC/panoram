@@ -5,8 +5,24 @@
 use anyhow::{anyhow, bail, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
+
+/// Raised by [`stop_input`]: every [`Hands`] made before it stops typing, holding keys, repeating
+/// keys and drawing at once, so a stopped task can't go on acting in the next task's window.
+static STOP_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Stops the input of every task started before now (engine.rs, when a new request replaces
+/// the running task, or Pano is stopped or goes to sleep). Tasks started after it act normally.
+pub fn stop_input() {
+    STOP_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How many times [`stop_input`] has run: a wait that sees it change stops waiting.
+pub fn stop_count() -> u64 {
+    STOP_GEN.load(Ordering::SeqCst)
+}
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -472,6 +488,19 @@ pub struct Hands {
     work: Option<(u32, u32, std::time::Instant)>,
     /// Your window, when you had switched away and Panoram handed focus back to you after typing.
     away: Option<(u32, u32)>,
+    /// [`STOP_GEN`] when this was made: a newer value means this task was stopped.
+    gen: u64,
+    /// The left button is down (left_mouse_down without its up yet): released when dropped.
+    mouse_down: bool,
+}
+
+impl Drop for Hands {
+    /// A task that ends (or is stopped) with the left button down doesn't leave it pressed.
+    fn drop(&mut self) {
+        if self.mouse_down {
+            let _ = self.enigo.button(Button::Left, Direction::Release);
+        }
+    }
 }
 
 impl Hands {
@@ -492,10 +521,17 @@ impl Hands {
             ipp: crate::screen::input_per_pixel(),
             work: None,
             away: None,
+            gen: STOP_GEN.load(Ordering::SeqCst),
+            mouse_down: false,
         };
         // The window in front when the task starts is the one the AI is about to see.
         hands.note_focus();
         Ok(hands)
+    }
+
+    /// This task was stopped by [`stop_input`] since it started.
+    pub fn stopped(&self) -> bool {
+        STOP_GEN.load(Ordering::SeqCst) != self.gen
     }
 
     /// Notes the window in front as the one Panoram is working in. Called when the AI gets a new
@@ -585,6 +621,9 @@ impl Hands {
     /// Execute a mouse/keyboard action. `scale` maps model-space to physical pixels
     /// (physical = model / scale). Screenshot/zoom/wait actions are handled by the agent.
     pub fn perform(&mut self, action: &Action, scale: f64) -> Result<()> {
+        if self.stopped() {
+            bail!("stopped: a newer request took over");
+        }
         // Safeguard: no mouse or keyboard before the terms are agreed (agreement.rs).
         crate::agreement::require()?;
         // Safeguard: a click or key press that would place an order, pay, send, post, delete or
@@ -720,8 +759,14 @@ impl Hands {
                 self.last_at = Some((x, y));
                 self.enigo.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
             }
-            Action::MouseDown => self.enigo.button(Button::Left, Direction::Press).map_err(err)?,
-            Action::MouseUp => self.enigo.button(Button::Left, Direction::Release).map_err(err)?,
+            Action::MouseDown => {
+                self.enigo.button(Button::Left, Direction::Press).map_err(err)?;
+                self.mouse_down = true;
+            }
+            Action::MouseUp => {
+                self.enigo.button(Button::Left, Direction::Release).map_err(err)?;
+                self.mouse_down = false;
+            }
             Action::Scroll {
                 direction,
                 amount,
@@ -768,6 +813,9 @@ impl Hands {
                 let chars: Vec<char> = crate::profile::fill(text).chars().collect();
                 let mut yours = None;
                 for chunk in chars.chunks(16) {
+                    if self.stopped() {
+                        break;
+                    }
                     self.wait_for_your_typing();
                     if let Some(y) = self.focus_for_keys() {
                         yours = Some(y);
@@ -796,6 +844,9 @@ impl Hands {
                 let yours = self.focus_for_keys();
                 let mut r = Ok(());
                 for _ in 0..*repeat {
+                    if self.stopped() {
+                        break;
+                    }
                     r = tap_combo(&mut self.enigo, combo);
                     if r.is_err() {
                         break;
@@ -810,7 +861,11 @@ impl Hands {
                 let yours = self.focus_for_keys();
                 let r = press_all(&mut self.enigo, combo, Direction::Press);
                 if r.is_ok() {
-                    sleep(Duration::from_secs_f64(*secs));
+                    // In small steps, so a stopped task lets go at once.
+                    let until = std::time::Instant::now() + Duration::from_secs_f64(*secs);
+                    while std::time::Instant::now() < until && !self.stopped() {
+                        sleep(Duration::from_millis(25).min(until.saturating_duration_since(std::time::Instant::now())));
+                    }
                 }
                 let r2 = press_all(&mut self.enigo, combo, Direction::Release);
                 self.give_back(yours);
@@ -843,8 +898,12 @@ impl Hands {
                         }
                     }
                 }
+                let gen = self.gen;
                 self.borrow_mouse(|e| {
                     for path in &paths {
+                        if STOP_GEN.load(Ordering::SeqCst) != gen {
+                            break;
+                        }
                         let Some(&(x0, y0)) = path.first() else { continue };
                         e.move_mouse(x0, y0, Coordinate::Abs).map_err(err)?;
                         sleep(Duration::from_millis(20));
