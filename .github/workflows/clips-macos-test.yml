@@ -1,0 +1,20 @@
+# TEMPORARY: runs the macOS clip decoder's tests on the clips-macos branch. Drop before merging.
+name: clips macOS test (temporary)
+on:
+  push:
+    branches: [clips-macos]
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install ffmpeg
+      - name: Clip tests (Apple silicon)
+        env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
+        run: cargo test --profile quick --locked clip:: -- --nocapture --test-threads 1
+      - name: Builds for Intel too (universal app)
+        env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
+        run: cargo check --profile quick --locked --target x86_64-apple-darwin --all-targets
