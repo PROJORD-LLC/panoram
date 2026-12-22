@@ -158,7 +158,8 @@ impl UiHandle {
         if self.inner.lock().is_ok_and(|mut d| std::mem::take(&mut d.skip_user)) {
             return;
         }
-        self.push(Kind::User, text.into());
+        // Said to Pano by its new name: shown with that name (name.rs `heard` made it "Pano").
+        self.push(Kind::User, crate::name::said(&text.into()));
     }
 
     /// Whether to leave the next [`UiHandle::user`] out of the chat: the engine's own rewording
@@ -365,6 +366,8 @@ impl Captions {
         // legal ones (the terms, the Training Program): those stay as written, in English.
         let text = if links.is_empty() { crate::lang::tr(&text).into_owned() } else { text };
         let text = crate::profile::fill(&text);
+        // Pano's new name, if the person gave it one (name.rs); legal notices stay as written.
+        let text = if links.is_empty() { crate::name::said(&text) } else { text };
         if let Ok(mut l) = self.latest.lock() {
             l.id += 1;
             l.text = text;
