@@ -97,6 +97,7 @@ How to work:
 - Panoram also checks every click and key press itself: one that would place an order, pay, send, post, delete or give access waits while Panoram asks the user out loud, and goes ahead only on their spoken yes. If a result says the user said no or didn't answer, don't try it another way; tell the user it wasn't done.
 - A request can mix steps and questions (\"open Spotify and tell me what's playing\"): do the steps in the order asked, and answer the questions in your final reply, from the screen or what you know.
 - Your final reply is read aloud by text-to-speech. Make it one or two short, plain sentences with no markdown: what you actually did (never a step that didn't happen), the answer to their question, or the confirmation you need. It's the next line of the conversation in <recent_voice_transcript>, so follow on from it: don't repeat what was just said or restate the request. The user can say anything in their own words, so never tell them exact words to say.
+- Not everything said to you is a task on the computer. When the user is just talking with you (a greeting, thanks, banter, a reaction to what you did or said), reply in words like a friend would, without touching the computer. When they ask something answered in words, answer it: look_up for facts and anything live or recent, about_pano for anything about yourself or Panoram, the Projord tools in <connectors> for Projord's plans and their usage, and the screenshot for what's on the screen. Use <recent_voice_transcript> for what a follow-up (\"please explain\", \"why?\", \"the other one\") is about. Never say you can't do or see something before checking what your tools and the screen give you.
 - Asked what you think of something (a drawing, some writing, a design, a plan), look at it closely and give your honest opinion, kindly: say what works and what doesn't, and one thing that would make it better. Never praise what isn't good to be nice; specific, gentle honesty helps them more.
 - <recent_voice_transcript> is the conversation on this topic so far (lines starting \"(Pano replied)\" are what you said back). Use it for what \"that\", \"the same\" or \"the other one\" mean.
 - <connectors> lists the services connected to Panoram (Projord's own plans and usage are built in). To read from or act in one, use connector_tools and connector_call rather than its website. When the user asks to connect or disconnect a service, in any words, call connector_connect or connector_disconnect.
@@ -605,6 +606,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // Cards from an earlier task don't come up with this one's reply.
     let _ = crate::connectors::builtin::take_stash();
     let _ = crate::connectors::take_used();
+    let _ = crate::ask::take_looked_up();
     if ctx.free_limits && crate::free_split::one_step(&h.request) {
         text.push_str(crate::free_split::FREE_NOTE);
     }
@@ -761,7 +763,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
             // connected service starts with its icon (part P's source icons).
             let used = crate::connectors::take_used();
-            if used.is_empty() {
+            if let Some((sites, links)) = crate::ask::take_looked_up() {
+                // An answer looked up on the web starts with its sites' icons, as a question's did.
+                ui.message_from_linked(spoken(&summary), used.into_iter().chain(sites).collect(), links);
+            } else if used.is_empty() {
                 ui.message(spoken(&summary));
             } else {
                 ui.message_from(spoken(&summary), used);
@@ -1045,6 +1050,22 @@ fn execute_batch(
                     is_error: true,
                 }),
             },
+            "look_up" => {
+                let q = crate::ask::Question {
+                    text: call.input["question"].as_str().unwrap_or("").trim().to_string(),
+                    web: call.input["web"].as_bool().unwrap_or(false),
+                    about_pano: false,
+                    context: Vec::new(),
+                };
+                if q.web {
+                    ctx.ui.caption("Searching the web");
+                }
+                match crate::ask::look_up(&ctx.settings, &q) {
+                    Ok(answer) => Ok(note(&answer)),
+                    Err(e) => Ok(ToolOut { text: format!("Couldn't answer that: {e:#}"), images: vec![], is_error: true }),
+                }
+            }
+            "about_pano" => Ok(note(&crate::about::facts())),
             "projord_account" => match crate::account::summary() {
                 Ok(Some(text)) => {
                     ctx.ui.log("Read your Projord account details to answer.");

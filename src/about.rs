@@ -35,6 +35,14 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Play real-time games: the AI coaches a fast player that reacts many times a second, or, for a game Projord has a learned model for, that model plays it by itself.",
     ),
     (
+        &["look_up"],
+        "Answer questions in words, searching the web for anything live or recent, such as news, weather, scores and prices.",
+    ),
+    (
+        &["about_pano"],
+        "Answer questions about itself and Panoram from this fact sheet.",
+    ),
+    (
         &["projord_account"],
         "Look up the user's own Projord account (username, emails, which Projord apps they use) when they're signed in to Panoram.",
     ),
@@ -104,7 +112,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "07afc057a1f5f364";
+const CHECKED_TOOLS: &str = "9a92414c607db994";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.

@@ -247,6 +247,10 @@ fn play_schema() -> Value {
     })
 }
 
+const LOOK_UP_DESC: &str = "Answer a question in words that doesn't need the screen: a fact, a definition, a sum or conversion, the time somewhere, or anything live or recent (news, weather, scores, prices), searched on the web when web is true. Returns the answer, with where it came from; say it in your own short reply.";
+
+const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: what you can do, your voice commands and settings, what Panoram records and sends, what it costs, which computers and AI it works with, and your limits. Use it for any question about yourself before answering.";
+
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
 
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
@@ -269,6 +273,15 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         ("play", PLAY_DESC.into(), play_schema()),
         ("autoplay", AUTOPLAY_DESC.into(), keep_going_schema()),
         ("projord_account", ACCOUNT_DESC.into(), json!({ "type": "object", "properties": {} })),
+        ("look_up", LOOK_UP_DESC.into(), json!({
+            "type": "object",
+            "properties": {
+                "question": { "type": "string", "description": "The question, complete on its own." },
+                "web": { "type": "boolean", "description": "Needs live or recent facts from the web." }
+            },
+            "required": ["question"]
+        })),
+        ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
     ];
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
