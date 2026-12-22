@@ -484,6 +484,7 @@ mod tests {
     const PICTURE: &str = "color=c=red:s=640x720:r=30[a];color=c=blue:s=640x720:r=30[b];[a][b]hstack[out0]";
     /// Red on top, blue below.
     const PICTURE_TALL: &str = "color=c=red:s=1280x360:r=30[a];color=c=blue:s=1280x360:r=30[b];[a][b]vstack[out0]";
+    /// ffmpeg's sine source plays at an eighth of full scale (peaks near 0.125).
     const SOUND: &str = "sine=frequency=440:sample_rate=48000";
 
     fn video_args<'a>(picture: &'a str, codec: &'a [&'a str], sound: Option<&'a [&'a str]>) -> Vec<&'a str> {
@@ -564,7 +565,7 @@ mod tests {
         let seen = read_all(&mut d);
         let want = (rate * 2 * ch as u32) as f64;
         assert!((seen.samples as f64 - want).abs() / want < 0.05, "{name}: {} samples, want about {want}", seen.samples);
-        assert!(seen.loud > 0.1, "{name}: silent ({})", seen.loud);
+        assert!(seen.loud > 0.05, "{name}: silent ({})", seen.loud);
         assert!((55..=65).contains(&seen.frames.len()), "{name}: {} frames", seen.frames.len());
         assert!(seen.frames[0].at < 0.05, "{name}: first frame at {}", seen.frames[0].at);
         let f = &seen.frames[10];
@@ -630,7 +631,7 @@ mod tests {
         assert!(seen.frames.is_empty());
         let want = 48000.0 * 2.0 * 2.0;
         assert!((seen.samples as f64 - want).abs() / want < 0.05, "{name}: {} samples", seen.samples);
-        assert!(seen.loud > 0.1, "{name}: silent");
+        assert!(seen.loud > 0.05, "{name}: silent");
         d.seek(1.0).unwrap();
         let Some(Packet::Audio { at, .. }) = d.next().unwrap() else { panic!("{name}: nothing after the seek") };
         println!("{name}: after seek(1.0), sound at {at}");
