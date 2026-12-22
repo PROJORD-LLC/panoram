@@ -1,6 +1,8 @@
-//! Escape turns Panoram off, from any app. The key is only watched, never taken: Escape still
-//! reaches whatever window you pressed it in. Escape presses Panoram sends itself (the AI closing
-//! a menu) are ignored.
+//! Escape stops Pano while it's doing something on the computer (a task, or playing a game for
+//! you); Panoram stays on. The rest of the time Escape is left to the program in front: it
+//! turned Panoram off when it opened Minecraft's menu (owner, Dec 22, 2026). The key is only
+//! watched, never taken: Escape still reaches whatever window you pressed it in. Escape presses
+//! Panoram sends itself (the AI closing a menu) are ignored.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,8 +25,9 @@ pub fn note_self_escape() {
     SELF_ESCAPE_MS.store(now_ms(), Ordering::Relaxed);
 }
 
-/// Watches Escape while `running` is set and calls `on_escape` once when the user presses it.
-pub fn watch_escape(running: Arc<AtomicBool>, on_escape: impl FnOnce() + Send + 'static) {
+/// Watches Escape while `running` is set and calls `on_escape` each time the user presses it
+/// while Pano is acting (a request is being worked on).
+pub fn watch_escape(running: Arc<AtomicBool>, on_escape: impl Fn() + Send + 'static) {
     std::thread::Builder::new()
         .name("escape".into())
         .spawn(move || {
@@ -33,10 +36,9 @@ pub fn watch_escape(running: Arc<AtomicBool>, on_escape: impl FnOnce() + Send + 
             let mut was_down = key.down();
             while running.load(Ordering::Relaxed) {
                 let down = key.down();
-                // While a recorded game is in front, Escape is the game's (Minecraft's menu).
-                if down && !was_down && !crate::recorder::game_in_front() && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
+                let acting = crate::actor::running_task().is_some();
+                if down && !was_down && acting && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
                     on_escape();
-                    return;
                 }
                 was_down = down;
                 std::thread::sleep(Duration::from_millis(15));

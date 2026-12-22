@@ -598,7 +598,7 @@ impl Hands {
         if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
             crate::takeover::hands_used();
         }
-        // Escape turns Panoram off when you press it, but not when Panoram presses it itself.
+        // Escape stops Pano when you press it, but not when Panoram presses it itself.
         let own_escape = matches!(action,
             Action::Key { combo, .. } | Action::HoldKey { combo, .. } if combo.contains(&Key::Escape));
         if own_escape {

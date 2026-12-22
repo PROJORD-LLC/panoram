@@ -58,7 +58,7 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
 /// describes.
 const VOICE: &[(&str, &str)] = &[
     ("Pano stops what it's doing as soon as it's asked to, and talking over Pano stops its voice at the end of the syllable it's on.", "stop"),
-    ("Pressing Esc, or asking Pano to stop listening or turn off, turns Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on.", "stop listening"),
+    ("Asking Pano to stop listening or turn off turns Panoram off: the microphone closes, and only the tray icon or opening Panoram again turns it back on. Pressing Esc while Pano is doing something on the computer stops it, as saying stop does, and Panoram stays on; the rest of the time Esc is left to the program in front, so it opens a game's menu as usual.", "stop listening"),
     ("Asked to go to sleep, Pano closes its bar and listens only for its name, on this computer. Saying its name wakes it, and a request said with its name wakes it and does the task in one go. It never falls asleep on its own.", "go to sleep"),
     ("Spoken replies start on, and Pano turns them off or back on when asked.", "stop talking"),
     ("In English, Pano has four voices, two American and two British, and in each of its other languages one or two. Asked what voices there are, each says hello in its own voice, and naming one picks it.", "what voices are there"),

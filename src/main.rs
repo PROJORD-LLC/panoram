@@ -1582,7 +1582,7 @@ impl App {
         if let Some(e) = self.engine.take() {
             e.stop();
         }
-        // A clip Pano was playing stops with it (Esc always stops everything).
+        // A clip Pano was playing stops with it.
         crate::clip::stop();
         self.ui.status("Idle");
     }
@@ -1698,17 +1698,12 @@ impl eframe::App for App {
                 tray::Action::Sleep => self.go_to_sleep(ctx),
             }
         }
-        // Asleep: the name was heard (the bar is already open), or Escape turned it off.
+        // Asleep: the name was heard (the bar is already open), or listening failed.
         if let Some(woke) = self.sleeper.as_ref().and_then(|s| s.take()) {
             self.sleeper = None;
             tester::set_asleep(false);
             match woke {
                 sleep::Woke::Name { bar, first } => self.start_full(Some(bar), None, first),
-                sleep::Woke::Escape => {
-                    chime::play(chime::Sound::Quit);
-                    self.ui.log("Escape pressed: turned off.");
-                    self.ui.status("Off (Escape pressed)");
-                }
                 sleep::Woke::Failed(e) => {
                     self.ui.error(format!("Couldn't listen for Pano's name: {e}"));
                     self.ui.status("Off");
