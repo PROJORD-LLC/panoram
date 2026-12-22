@@ -2651,7 +2651,9 @@ mod other {
             }
             if !down && bar.dragging() && bar.release() {
                 match bar.take_link() {
-                    Some(url) => crate::connect::open_page(url),
+                    Some(url) => {
+                        crate::connect::open_page(url);
+                    }
                     None => captions.open_chat(),
                 }
             }
