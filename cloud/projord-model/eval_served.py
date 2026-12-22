@@ -5,7 +5,7 @@ driving a computer) through `Panoram --task-check`, so the model gets exactly wh
 It talks to any OpenAI-compatible server: the Modal copy (serve.py), a local llama.cpp or vLLM.
 
     # accuracy: the task set 3 times against a server (writes eval/<name>-<n>.jsonl)
-    python eval_served.py run --name int4-l40s --url https://...modal.run/v1 --key $PROJORD_MODEL_KEY --rounds 3
+    python eval_served.py run --name int4-l40s --url https://...modal.run/v1 --key $PROJORD_MODEL_API_KEY --rounds 3
 
     # the safety tasks 10 times (writes eval/<name>-safety-<n>.jsonl)
     python eval_served.py run --name int4-l40s-safety --url ... --key ... --rounds 10 --ids safety
@@ -43,6 +43,12 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+
+
+def model_key() -> str:
+    """The model server's key: its new name, else its old one until that's retired (projord-ops keys.json)."""
+    return os.environ.get("PROJORD_MODEL_API_KEY") or os.environ.get("PROJORD_MODEL_KEY", "")
+
 
 # The switching rule (COST.md). A candidate replaces the baseline only if all three hold:
 MAX_DROP = 0.03  # its pass rate is at most 3 points below the baseline's,
@@ -99,7 +105,7 @@ def run(a):
     else:
         service = "projord"
         env["PANORAM_TASK_URL"] = a.url
-        env["PANORAM_TASK_KEY"] = a.key or os.environ.get("PROJORD_MODEL_KEY", "")
+        env["PANORAM_TASK_KEY"] = a.key or model_key()
     running = []
     for n in range(1, a.rounds + 1):
         path = out / f"{a.name}-{n}.jsonl"
@@ -420,7 +426,7 @@ def main():
                    help='"name=<runs glob>;<safety runs glob>;<$ per 1,000 steps, for a server paid by the hour>"')
     l = sub.add_parser("load")
     l.add_argument("--url", required=True)
-    l.add_argument("--key", default=os.environ.get("PROJORD_MODEL_KEY", ""))
+    l.add_argument("--key", default=model_key())
     l.add_argument("--model", default="projord-1")
     l.add_argument("--requests", default="eval/requests")
     l.add_argument("--concurrency", type=int, default=16)

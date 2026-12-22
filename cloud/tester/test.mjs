@@ -177,6 +177,11 @@ assert.deepEqual(
   assert.equal(await trainerAccess(as("PUT", "w".repeat(40)), tenv), "write");
   assert.equal(await trainerAccess(as("GET", "w".repeat(40)), tenv), null);
   assert.equal(await trainerAccess(as("GET", ""), { TRAINER_READ_SECRET: "" }), null, "an unset token opens nothing");
+  // The new names first; the old ones still work until they're retired.
+  const nenv = { PROJORD_TRAINER_READ_SECRET: "n".repeat(40), TRAINER_READ_SECRET: "r".repeat(40), PROJORD_TRAINER_WRITE_SECRET: "m".repeat(40) };
+  assert.equal(await trainerAccess(as("GET", "n".repeat(40)), nenv), "read");
+  assert.equal(await trainerAccess(as("GET", "r".repeat(40)), nenv), null, "the old name is only a fallback");
+  assert.equal(await trainerAccess(as("PUT", "m".repeat(40)), nenv), "write");
   delete RECEIPT_KEYS.t1;
 }
 
