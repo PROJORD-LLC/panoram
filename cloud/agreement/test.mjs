@@ -192,13 +192,13 @@ console.log("ok");
   assert.equal(wavSeconds("RIFF"), null);
 
   // The clock.
-  const env0 = { TERMS_VERSION: "3", TERMS_PUBLISHED: "2026-12-19" };
-  const now = Date.parse("2026-12-21T12:00:00Z");
-  assert.equal(clockProblem({ terms_version: 3, said_at_ms: now }, env0, now), null);
-  assert.equal(clockProblem({ terms_version: 3, said_at_ms: now + SKEW_MS + 1 }, env0, now), "said in the future");
-  assert.equal(clockProblem({ terms_version: 3, said_at_ms: Date.parse("2026-12-01") }, env0, now), "said before these terms were published");
-  assert.equal(clockProblem({ terms_version: 2, said_at_ms: Date.parse("2026-12-01") }, env0, now), null);
-  assert.equal(clockProblem({ terms_version: 3, said_at_ms: Date.parse("2026-12-01") }, { ...env0, TERMS_PUBLISHED: "" }, now), null);
+  const env0 = { TERMS_VERSION: "4", TERMS_PUBLISHED: "2026-12-22" };
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  assert.equal(clockProblem({ terms_version: 4, said_at_ms: now }, env0, now), null);
+  assert.equal(clockProblem({ terms_version: 4, said_at_ms: now + SKEW_MS + 1 }, env0, now), "said in the future");
+  assert.equal(clockProblem({ terms_version: 4, said_at_ms: Date.parse("2026-12-01") }, env0, now), "said before these terms were published");
+  assert.equal(clockProblem({ terms_version: 3, said_at_ms: Date.parse("2026-12-01") }, env0, now), null);
+  assert.equal(clockProblem({ terms_version: 4, said_at_ms: Date.parse("2026-12-01") }, { ...env0, TERMS_PUBLISHED: "" }, now), null);
 
   // A body is read no further than the cap, with or without a length.
   const stream = (n) => new Request("https://x/v1/agreement", { method: "POST", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(n)); c.close(); } }), duplex: "half" });

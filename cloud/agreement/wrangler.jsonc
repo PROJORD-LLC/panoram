@@ -31,20 +31,20 @@
     // The publishable key (telemetry.rs PUBLISHABLE_KEY): it may only call panoram_job_report.
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
     // Raise with config::TERMS_VERSION in the same release.
-    "TERMS_VERSION": "3",
+    "TERMS_VERSION": "4",
     // The id of the key in the RECEIPT_KEY secret, signed into every receipt. Change it together
     // with RECEIPT_KEY, after its public half is in Panoram (agreement.rs RECEIPT_KEYS) and the
     // tester service (RECEIPT_KEYS) under this id (docs/keys.md).
     "RECEIPT_KEY_ID": "r1",
     // The day TERMS_VERSION was published (the pages' "Updated" date, agreement.rs TERMS_DATE):
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
-    "TERMS_PUBLISHED": "2026-12-19",
+    "TERMS_PUBLISHED": "2026-12-22",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "c73c8e07448916ded213891c5badc5ac0357dd04c946a0776d9d6d7d1720b7ff",
+    "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "4",
     // The day TRAINING_TERMS_VERSION is published; empty skips the check (version 4 isn't out yet).
-    "TRAINING_TERMS_PUBLISHED": "",
+    "TRAINING_TERMS_PUBLISHED": "2026-12-22",
     // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
     // then a member's answer to the changed terms (training_voice.rs RENEW). Once a release has
     // shipped a notice, keep its fingerprint while older copies may still send it; v2 and v3 never
