@@ -86,6 +86,13 @@ export const RECEIPT_KEYS = {
 export const RECEIPT_FRESH_MS = 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The receipt keys to check against: Projord's, or, in Panoram's local test only
+ * (scripts/local-test.ps1, which sets the RECEIPT_PUBLIC_KEY var), the local agreement service's
+ * test key under whatever id it signs with. The live service never sets it. */
+function receiptKeys(env, r) {
+  return env.RECEIPT_PUBLIC_KEY ? { [String(r?.key_id)]: env.RECEIPT_PUBLIC_KEY } : RECEIPT_KEYS;
+}
+
 /** Whether `r` is the agreement service's receipt for joining under the current terms, signed by
  * one of `keys`, and fresh. */
 export async function joiningReceiptOk(r, now = Date.now(), keys = RECEIPT_KEYS) {
@@ -394,7 +401,7 @@ export default {
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
       // Joined by voice: Projord's receipt (18 or older, agreeing to the Training Terms) is required.
       const r = body.agreement;
-      if (!(await joiningReceiptOk(r))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r)))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       // One member per copy of Panoram at a time.
       const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
       if (bound) {
@@ -444,7 +451,7 @@ export default {
       }
       if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
       const r = body.agreement;
-      if (!(await joiningReceiptOk(r))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r)))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const o = await env.BUCKET.get(`testers/${id}.json`);
       const record = o ? await o.json() : {};
       // The same copy that joined.

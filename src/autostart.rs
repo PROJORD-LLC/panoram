@@ -23,7 +23,7 @@ pub const AT_SIGN_IN: &str = "--asleep";
 
 /// Makes the computer start Panoram when the user signs in, or stops it. Errors are for the log.
 pub fn set(on: bool) -> anyhow::Result<()> {
-    if cfg!(test) {
+    if cfg!(test) || cfg!(feature = "local-servers") {
         return Ok(());
     }
     let exe = std::env::current_exe()?;

@@ -50,7 +50,7 @@ impl Writer {
 mod imp {
     use super::shared::{Header, MAGIC, MAX_PIXELS, NAME, SIZE};
     use super::{HIDE, LOADED};
-    use anyhow::{anyhow, bail, Result};
+    use anyhow::{bail, Result};
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex;
@@ -226,7 +226,7 @@ mod imp {
         use sha2::Digest;
         let hash = sha2::Sha256::digest(HOOK_DLL);
         let tag: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
-        let dir = dirs::data_local_dir().ok_or_else(|| anyhow!("no data folder"))?.join("Panoram").join("overlay");
+        let dir = crate::config::app_dir().join("overlay");
         let path = dir.join(format!("panoram-overlay-{tag}.dll"));
         if !path.exists() {
             if HOOK_DLL.is_empty() {

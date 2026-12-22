@@ -97,6 +97,7 @@ mod imp {
     };
 
     /// One per user session (`Local\`), so two people signed in to one computer each have their own.
+    /// The local test copy shares it: only one Panoram runs at a time, whichever it is.
     const MUTEX: &str = "Local\\com.projord.panoram.one";
     const CLASS: &str = "PanoramOneCopy";
     const SHOW_MSG: u32 = WM_APP + 1;

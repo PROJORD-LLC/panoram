@@ -29,7 +29,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Projord's agreement service.
+#[cfg(not(feature = "local-servers"))]
 pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
+#[cfg(feature = "local-servers")]
+pub const SERVICE: &str = crate::local_servers::AGREEMENT_URL;
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
 pub const NOTICE_VERSION: u32 = 6;
@@ -45,7 +48,15 @@ pub const TERMS_DATE: &str = "December 19, 2026";
 /// key only if it leaked (docs/keys.md). The tester service has the same list.
 const RECEIPT_KEYS: &[(&str, &str)] = &[("r1", "NSsL6SPxyCwkUMBT1kejihaYdAoRSTgkTgHzXsYaiwE="), ("r2", "SZv64hnYKmv0LaeQj5VikTrlHcs1krHvIRClZb6366A=")];
 
+/// The public key for `key_id`, if Panoram knows it. The local test copy knows only the local
+/// agreement service's key, whatever id it signs with.
+#[cfg(feature = "local-servers")]
+fn receipt_key(_key_id: &str) -> Option<&'static str> {
+    Some(crate::local_servers::RECEIPT_KEY)
+}
+
 /// The public key for `key_id`, if Panoram knows it.
+#[cfg(not(feature = "local-servers"))]
 fn receipt_key(key_id: &str) -> Option<&'static str> {
     RECEIPT_KEYS.iter().find(|(id, _)| *id == key_id).map(|(_, k)| *k)
 }
