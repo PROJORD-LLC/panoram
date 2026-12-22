@@ -8,7 +8,8 @@
 //!   the bar's one size and weight.
 //! - **The audio player**: the cover (or a default one when there's none) to the left; the title
 //!   and who it's by; and the track, a single line with rounded ends whose played part fills
-//!   smoothly as it plays.
+//!   smoothly as it plays. A video clip Pano plays (clip/) shows its picture above them, as wide
+//!   as the player and at most 220 px tall, with the same rounded corners.
 //! - **The checkout's room**: left empty (clear), with the checkout's own window in it.
 
 use crate::cards::{Card, Fitted, Pic};
@@ -25,6 +26,8 @@ const TRACK_H: f32 = 4.0;
 const PLAYER_MIN_W: f32 = 300.0;
 const TEXT_PX: f32 = 20.0;
 const LINE: f32 = 28.0;
+/// A video's picture is no taller than this (logical px).
+const VIDEO_MAX_H: f32 = 220.0;
 
 /// Highlight, body, rim, as on the Plans page (projord-accounts site/src/orbs.js).
 fn palette(id: &str) -> [[f32; 3]; 3] {
@@ -78,10 +81,21 @@ struct Row {
 struct Player {
     cover: Option<Fitted>,
     text: TextBlock,
-    /// The track's place in the player (left, top, width), in pixels from the player's corner.
+    /// The track's place in the player (left, top, width), in pixels from the row's corner.
     track: (f32, f32, f32),
     h: f32,
     now: crate::media::Now,
+    /// A video's picture above the row, and the height it takes (0 without one).
+    video: Option<Video>,
+    top: f32,
+}
+
+/// A video clip's picture: its box and the latest frame fitted into it.
+struct Video {
+    w: f32,
+    h: f32,
+    frame: Option<Fitted>,
+    version: u64,
 }
 
 /// Cards, the player and the checkout's room, laid out at the bar's scale.
@@ -153,7 +167,21 @@ impl Media {
                 let track_y = (text.h as f32 + 8.0 * dpi).max(pic - TRACK_H * dpi - 4.0 * dpi);
                 let h = pic.max(track_y + TRACK_H * dpi);
                 let cover = now.cover.as_ref().map(|p| p.fit(pic as usize));
-                self.player = Some(Player { cover, text, track: (pic + gap, track_y, w), h, now });
+                // A video's box: the player's width, the video's shape, no taller than VIDEO_MAX_H.
+                let video = crate::clip::state().and_then(|c| c.video).filter(|(vw, vh)| *vw > 0 && *vh > 0).map(|(vw, vh)| {
+                    let full = pic + gap + w;
+                    let (mut bw, mut bh) = (full, full * vh as f32 / vw as f32);
+                    if bh > VIDEO_MAX_H * dpi {
+                        bh = VIDEO_MAX_H * dpi;
+                        bw = bh * vw as f32 / vh as f32;
+                    }
+                    let (bw, bh) = (bw.floor(), bh.floor());
+                    // The frame already showing carries over a relayout.
+                    let old = self.player.as_mut().and_then(|p| p.video.take()).filter(|v| v.w == bw && v.h == bh);
+                    old.unwrap_or(Video { w: bw, h: bh, frame: None, version: 0 })
+                });
+                let top = video.as_ref().map_or(0.0, |v| v.h + ROW_GAP * dpi);
+                self.player = Some(Player { cover, text, track: (pic + gap, track_y, w), h: h + top, now, video, top });
                 changed = true;
             }
             Some(_) => {}
@@ -162,6 +190,13 @@ impl Media {
                     changed = true;
                 }
                 self.player_version = 0;
+            }
+        }
+        // A new picture from the video: fitted into its box now, drawn on the next frame.
+        if let Some(v) = self.player.as_mut().and_then(|p| p.video.as_mut()) {
+            if let Some((pic, version)) = crate::clip::frame().filter(|(_, n)| *n != v.version) {
+                v.frame = Some(pic.fit(v.w.max(v.h) as usize));
+                v.version = version;
             }
         }
         changed
@@ -197,6 +232,9 @@ impl Media {
         let mut w = self.cards_w;
         if let Some(p) = &self.player {
             w = w.max(p.track.0 + p.track.2);
+            if let Some(v) = &p.video {
+                w = w.max(v.w);
+            }
         }
         let mut h = self.checkout_y();
         if self.checkout {
@@ -249,7 +287,14 @@ impl Media {
         }
         if let Some(p) = &self.player {
             let py = y - self.player_y();
-            if (0.0..p.h).contains(&py) {
+            if let Some(v) = p.video.as_ref().filter(|_| (0.0..p.top).contains(&py)) {
+                if let Some(f) = &v.frame {
+                    video_px(f, x, py, v.w, v.h, d, c, a, k);
+                }
+                return;
+            }
+            let py = py - p.top;
+            if (0.0..p.h - p.top).contains(&py) {
                 if x < pic {
                     match &p.cover {
                         Some(f) => image_px(f, x, py, pic, d, c, a, k),
@@ -317,6 +362,26 @@ fn image_px(f: &Fitted, x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: 
         let col = [p[0] / p[3], p[1] / p[3], p[2] / p[3]];
         over(c, a, col, p[3] * edge * k);
     }
+}
+
+/// A video frame, centred in its box, with rounded corners; black where the frame doesn't reach.
+fn video_px(f: &Fitted, x: f32, y: f32, bw: f32, bh: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    if x < 0.0 || y < 0.0 || x >= bw || y >= bh {
+        return;
+    }
+    let edge = (rounded(x, y, bw, bh, CORNER * d) + 0.5).clamp(0.0, 1.0);
+    if edge <= 0.0 {
+        return;
+    }
+    let (ox, oy) = ((bw - f.w as f32) / 2.0, (bh - f.h as f32) / 2.0);
+    let (ix, iy) = (x - ox, y - oy);
+    let col = if ix < 0.0 || iy < 0.0 || ix as usize >= f.w || iy as usize >= f.h {
+        [0.0; 3]
+    } else {
+        let p = f.px[iy as usize * f.w + ix as usize];
+        if p[3] > 0.0 { [p[0] / p[3], p[1] / p[3], p[2] / p[3]] } else { [0.0; 3] }
+    };
+    over(c, a, col, edge * k);
 }
 
 /// The cover when there's none: a rounded square in Pano's blue with a soft light, and two notes'
