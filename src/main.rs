@@ -293,6 +293,8 @@ fn main() -> eframe::Result {
         let r = if std::env::args().nth(1).as_deref() == Some("--task-check") { taskset::check(&args) } else { taskset::route_check(&args) };
         if let Err(e) = r {
             eprintln!("task check failed: {e:#}");
+            // A script running it (training/describe) must see that it failed.
+            std::process::exit(1);
         }
         return Ok(());
     }

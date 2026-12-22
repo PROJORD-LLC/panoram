@@ -112,7 +112,13 @@ fn settings(provider: &str, model: &str) -> Result<RunSettings> {
         bail!("no {p:?} key saved");
     }
     let base_url = match p {
-        Provider::Local => std::env::var("PANORAM_TASK_LOCAL").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into()),
+        Provider::Local => {
+            let url = std::env::var("PANORAM_TASK_LOCAL").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into());
+            // Named for this run by whoever started it (training/describe's judge): trusted for
+            // this run only, as the projord service's server is above.
+            crate::local_trust::named_for_run(&url);
+            url
+        }
         _ => p.fixed_url().to_string(),
     };
     Ok(RunSettings {
