@@ -129,6 +129,9 @@ fn norm(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// Short answers that stay the user's even when Pano's own words contain them ("Say yes or no.").
+const ANSWER_WORDS: &[&str] = &["yes", "yeah", "yep", "no", "nope", "stop", "wait", "cancel", "pause", "okay", "ok", "sure", "pano"];
+
 pub fn strip_echo(heard: &str, said: &[String]) -> String {
     let tokens: Vec<&str> = heard.split_whitespace().collect();
     let words: Vec<String> = tokens.iter().map(|t| norm(t)).collect();
@@ -160,6 +163,16 @@ pub fn strip_echo(heard: &str, said: &[String]) -> String {
         .filter(|w| !w.is_empty())
         .all(|w| said_words.iter().any(|s| s.contains(w)));
     if all_said {
+        return String::new();
+    }
+    // A word or two that Pano itself just said, in the same order ("Hello." from "Hello! What
+    // can I help you with?"), is its own voice too: taken as the user's, Pano answered its own
+    // greeting over and over (Dec 21, 2026). Words people answer or stop Pano with stay theirs.
+    let spoken: Vec<&String> = words.iter().filter(|w| !w.is_empty()).collect();
+    if (1..=2).contains(&spoken.len())
+        && !spoken.iter().any(|w| ANSWER_WORDS.contains(&w.as_str()))
+        && said_words.iter().any(|s| s.windows(spoken.len()).any(|run| run.iter().zip(&spoken).all(|(a, b)| a == *b)))
+    {
         return String::new();
     }
     tokens
@@ -675,6 +688,22 @@ mod tests {
         );
         assert_eq!(strip_echo("Chrome is open and showing its profile picker.", &said), "");
         assert_eq!(strip_echo("Open Chrome.", &said), "Open Chrome.");
+    }
+
+    #[test]
+    fn a_word_of_its_own_is_its_own_voice() {
+        // Dec 21, 2026: "Hello." heard from Pano's own "Hello! What can I help you with?" was
+        // answered, which made Pano say hello again, and again.
+        let said = vec!["Hello! What can I help you with?".to_string()];
+        assert_eq!(strip_echo("Hello.", &said), "");
+        assert_eq!(strip_echo("help you", &said), "");
+        // Not its words, or not in its order: the user's.
+        assert_eq!(strip_echo("Goodbye.", &said), "Goodbye.");
+        assert_eq!(strip_echo("you help", &said), "you help");
+        // Answers stay the user's even when Pano said them.
+        let asked = vec!["Delete 3 files? Say yes or no.".to_string()];
+        assert_eq!(strip_echo("No.", &asked), "No.");
+        assert_eq!(strip_echo("Yes.", &asked), "Yes.");
     }
 
     #[test]
