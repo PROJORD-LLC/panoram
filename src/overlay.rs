@@ -1422,9 +1422,12 @@ impl Bar {
         let dpi = self.dpi;
         self.busy = busy;
         // Speaking again takes the last answer down, so the bar shows it's listening rather than
-        // looking stuck on the old reply. A question waiting for an answer stays up.
+        // looking stuck on the old reply. A question waiting for an answer stays up, and so does a
+        // reply not yet on screen for SEEN seconds: a noise as it arrives ("Projord confirmed")
+        // mustn't take it away before it's seen.
         if voice.active && !self.voice_on {
-            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm && !c.pinned) {
+            const SEEN: f32 = 0.8;
+            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm && !c.pinned && t - c.shown_at >= SEEN) {
                 self.content = None;
             }
             if self.held.as_ref().is_some_and(|h| h.tone != Tone::Confirm && !h.pinned) {
@@ -3109,6 +3112,18 @@ mod tests {
         bar.apply(BarCommand::Clear);
         run(&mut bar, 3.0, QUIET, false, &shown(4, "", true, Tone::Normal));
         assert!(!bar.shown(), "cleared and closed");
+    }
+
+    #[test]
+    fn a_noise_doesnt_take_down_a_reply_as_it_arrives() {
+        let mut bar = Bar::new(1.0, AREA);
+        let done = shown(1, &crate::agreement::confirmed_line(), true, Tone::Success);
+        run(&mut bar, 0.2, QUIET, false, &done);
+        // A sound the moment it arrives (the agreement's "Thank you." noise, Dec 21, 2026).
+        run(&mut bar, 0.3, TALK, false, &done);
+        assert!(bar.content.is_some(), "the confirmed line went before it was seen");
+        run(&mut bar, 1.0, QUIET, false, &done);
+        assert!(bar.colors[1][1] > bar.colors[1][0] && bar.colors[1][1] > bar.colors[1][2], "the orb turned green");
     }
 
     #[test]
