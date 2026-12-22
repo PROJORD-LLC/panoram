@@ -52,6 +52,32 @@ pub fn answer_with_sources(s: &RunSettings, q: &Question) -> Result<(String, Vec
     Ok((a, sites(&sources), links))
 }
 
+/// A look-up's sites and links, kept for the main model's reply (agent.rs `look_up`).
+static LOOKED_UP: std::sync::Mutex<Option<(Vec<String>, crate::ui_state::Links)>> = std::sync::Mutex::new(None);
+
+/// The main model's `look_up` tool: the answer, with where it came from named, for the model to
+/// say in its reply. Its sites' icons and links wait for that reply ([`take_looked_up`]).
+pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
+    if q.text.is_empty() {
+        bail!("no question given");
+    }
+    let (a, sites, links) = answer_with_sources(s, q)?;
+    if !sites.is_empty() {
+        if let Ok(mut g) = LOOKED_UP.lock() {
+            let (all, _) = g.get_or_insert_with(Default::default);
+            all.extend(sites);
+            all.dedup();
+            g.as_mut().unwrap().1 = links;
+        }
+    }
+    Ok(a)
+}
+
+/// The sites and links of this task's look-ups, once.
+pub fn take_looked_up() -> Option<(Vec<String>, crate::ui_state::Links)> {
+    LOOKED_UP.lock().ok().and_then(|mut g| g.take())
+}
+
 /// The sites of the pages an answer drew on, in order, each once, at most three.
 fn sites(sources: &[Source]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

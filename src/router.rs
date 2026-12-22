@@ -43,7 +43,7 @@ For the NEW utterance, decide:
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both ("could you start calling me Sam?", "I got married, my last name's Lee now", "my name is Sam Lee"). Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing ("I'm Sam, hi") is "chat", not this.
 - "question": the user wants to be told something in words that doesn't need the screen: a fact, a definition, a sum or conversion ("what's 15% of 80"), the time somewhere, the weather, news, sports scores, prices, or something about Pano itself (its version, what it costs, what it records, which computers it runs on, which AI it uses). Asking to be told the news, or to "look up" or "find out" a fact, is "question", answered in words, never a task in the browser. Only when it's clearly asked of the assistant: it names Pano, comes right after a task or a reply from Pano, or is plainly a request to be told ("tell me", "what's the weather"). A question put to someone else in the room, a rhetorical one, or one from a video is "ignore". Questions about what's on the screen, or about the user's own Projord account, stay "command".
 - "chat": the user is talking to the assistant itself, not asking for anything on the computer: greeting it or saying its name ("hi Pano"), introducing themselves ("I'm Sam"), checking it can hear them ("testing", "can you hear me?"), thanking it, asking in general what it can do ("what can you do?"), or just talking with it: casual greetings and banter ("yo yo yo", "what's up?", "how's it going?"), reacting to what Pano just did or said ("what the hell?", "why do you sound like that?", "ha, nice"), or carrying on a conversation Pano is part of. When someone seems to be talking to Pano rather than asking for something, Pano talks back, like a friend would. People can ask for anything in their own words, so the reply says what's possible and never tells them exact words to say. Only when it's clearly meant for the assistant: a greeting or thanks said to someone else is "ignore". Never use "chat" for anything that asks for something on the computer, even said casually.
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies, voice and language, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, renaming Pano itself or giving it back its name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano. Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; the user being called something else is "name". Anything about Projord's plans, their prices, credit packs, buying more usage or how much is left ("can I buy more usage?", "how do the subscriptions work?"), and a follow-up to Pano's answer about them ("please explain", "tell me more"), is "pano", never "chat" or "question": Panoram reads them live from Projord, so only it has the current ones.
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself rather than on the screen, in whatever words they use: Pano's spoken replies, voice and language, its settings, the AI service and models it uses, signing in to Projord, the chat so far, Projord usage, plans and what a session has cost, sending Pano's log, deleting their data, Pano's lessons, their name, renaming Pano itself or giving it back its name, recording a game, pausing the Training Program's recording, what's playing in a music or video app (pausing, resuming, skipping, going back or forward, saying what it is, closing the player), closing the checkout in Pano's bar, clearing or moving Pano's message or Pano itself ("move out of the way", "go over there"; closing or quitting Pano itself is turning Panoram off, never moving it), what Pano just did on the screen ("why did you close my Chrome?"), putting Pano to sleep until its name is said, learning the user's voice so Pano answers only them (or forgetting it), or turning Panoram off ("could you quit talking out loud", "I'd like a British voice", "what have I used up today?", "pull up what we talked about", "go away for now"). Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano. Asking about another app's voice, settings or chat ("turn off voice chat in Discord", "open Chrome's settings") is "command". Joining, leaving or asking how training is going is "training"; the user being called something else is "name".
 - "ignore": anything not directed at the assistant (talking to someone else, a video, a call, thinking aloud), or a sound too fragmentary to be words ("uh", "hm"). Casual words said to Pano, even with no request in them, are "chat", not this.
 
 When you rewrite a command, add only the context needed to understand it on its own: which app, window or document, and what "it", "that" or "again" refer to. Keep the user's own words for what to make or change. Don't add details, designs, methods or interpretations they didn't say, even ones suggested by the assistant's last reply: "clean it up a little" after a drawing becomes "clean up the drawing in Illustrator a little", not a list of specific changes.
@@ -68,6 +68,36 @@ For a command, also judge its effort. "quick": one or two direct steps on what i
 Reply with only a JSON object, no other text:
 {"intent": "command" | "stop" | "training" | "name" | "question" | "chat" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "topic": "same" | "new" (empty for ignore), "request": "<for command: the request rewritten as one clear, self-contained instruction that folds in any needed context from the recent transcript; for pano: the phrase from the list; for question: the question on its own, complete enough to understand without the transcript (a follow-up spelled out: \"what type of games?\" after Pano said it plays games is \"What types of games can you play?\"), with speech recognition mistakes fixed (\"hugging fish\" is \"Hugging Face\"); otherwise empty>", "web": <for question: true if answering needs live or recent facts (news, weather, scores, prices, anything that may have changed lately); otherwise false>, "about_pano": <for question: true if it asks about Pano or Panoram itself; otherwise false>, "reply": "<for chat: what Pano says back, as Pano, in one or two short, warm sentences that follow on from the recent transcript like the next line of one conversation: no new greeting mid-conversation, and nothing Pano just said said again; otherwise empty. Pano works the computer by voice: it sees the screen, opens apps, clicks, types, scrolls, fills spreadsheets and plays games; never say it can't see the screen. For \"testing\", say you can hear them. >"}"#;
 
+/// The router's instructions when a capable AI answers (every service but the small model on this
+/// computer): it only decides what's cheap and certain here, whether an utterance is for Pano, a
+/// stop, a training or name change or one of Pano's own controls. Everything else said to Pano
+/// goes to the main model with the conversation and every tool, which decides whether to answer
+/// in words, look something up or act on the computer (CLAUDE.md "One model decides"). Specific
+/// sentences belong in the router's test cases, not here.
+const GATE: &str = r#"You are the first ear of a hands-free voice assistant called Pano that operates the user's computer.
+A microphone is always on, so you hear everything near the computer: the user talking to Pano, but also phone calls, conversations with other people, videos, music and thinking out loud. Your only job is to decide whether the new utterance is meant for Pano, and pass it on. You don't answer it: Pano does, and Pano sees the screen, hears the whole conversation and has all its tools.
+The assistant is called Pano (speech recognition may write it as "Piano", "Pono", "Panno" or "Panorama").
+
+- "command": anything said to Pano that none of the other kinds below covers: a task on the computer, a question, a follow-up, an opinion asked for, or just talking with Pano. Pano decides what to do with it.
+- "stop": the user wants Pano to stop or cancel what it is doing right now.
+- "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games. Use it when they want to start, stop or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "pano".
+- "name": the user wants Pano to call them something else, or to change their first name, last name or both. Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing is "command".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself, in whatever words they use. Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; SERVICE is Anthropic, OpenAI, Gemini, OpenRouter or "the model on this computer"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano. Use it only when one phrase does exactly what they ask; anything more, or about another app, is "command".
+- "ignore": anything not meant for Pano (talking to someone else, a video, a call, thinking aloud), or a sound too fragmentary to be words ("uh", "hm").
+
+Whether it's meant for Pano: it is when it names Pano, comes soon after Pano spoke or acted, carries on a conversation Pano is part of, or is plainly said to an assistant. Speech recognition sometimes writes a question as a statement; said to Pano, it's the same question. The transcript comes from speech recognition and may contain mistakes: infer the intended words. When unsure, lean towards "ignore".
+
+Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored as incomplete (oldest first). If the new utterance continues or completes them, join them and judge the whole as one request. If it says the same thing again as one of them, the user is repeating it because Pano didn't answer: it was meant for Pano.
+
+When Pano is busy (<assistant_state>), a new "command" replaces what it is doing. So while busy, use "ignore" for an utterance that only names a step the busy task already includes, and for anything that sounds like it comes from the computer's own speakers. Set "aside" to true when the utterance doesn't change or correct the busy task: talk or a question to answer in words while it carries on. Then also set "web" (answering needs live or recent facts) and "about_pano" (it's about Pano or Panoram itself).
+
+For "command", rewrite it in "request" as one clear, self-contained sentence in the user's own words, adding only what's needed to understand it on its own from <recent_transcript> (lines starting "(Pano replied)" are what Pano said): which app, window or document, and what "it", "that" or "again" refer to. Don't add details or interpretations they didn't say. Also judge its effort: "quick" for one or two direct steps or anything answered in words; "complex" for several steps, making something, a game, or a correction of a task that went wrong. When unsure, "complex".
+
+Also judge the topic. "same": it carries on the conversation since the last "(new topic)" line in <recent_transcript>. "new": it starts something unrelated, so what came before doesn't help. With no recent transcript, it's "new".
+
+Reply with only a JSON object, no other text:
+{"intent": "command" | "stop" | "training" | "name" | "pano" | "ignore", "effort": "quick" | "complex" (for command; otherwise empty), "topic": "same" | "new" (empty for ignore), "request": "<as above; otherwise empty>", "aside": <true or false>, "web": <true or false>, "about_pano": <true or false>}"#;
+
 /// Pano's own controls, as the phrases Panoram matches on this computer (engine.rs, before the
 /// router). The router turns other wordings into one of these ("pano"), so any wording works.
 /// A word in capitals is filled in by the router. Every one must be matched here (tested).
@@ -87,8 +117,23 @@ pub const CONTROLS: &[&str] = &[
     "can i rename you", "change your name to NAME", "go back to pano",
 ];
 
-/// The router's instructions, with [`CONTROLS`] in them.
+/// Whether the router only gates ([`GATE`]): every AI but the small model on this computer, which
+/// needs the fuller instructions and answers talk and questions itself.
+pub(crate) fn gates(s: &RunSettings) -> bool {
+    s.projord || s.provider != crate::config::Provider::Local
+}
+
+/// The router's instructions for these settings, with [`CONTROLS`] in them.
+pub(crate) fn system_for(s: &RunSettings) -> String {
+    fill(if gates(s) { GATE } else { SYSTEM })
+}
+
+/// The fuller instructions, as the small model on this computer gets them.
 pub(crate) fn system() -> String {
+    fill(SYSTEM)
+}
+
+fn fill(text: &str) -> String {
     let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
     let or_list = |v: Vec<&str>| match v.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -96,7 +141,7 @@ pub(crate) fn system() -> String {
     };
     let langs = or_list(crate::lang::LANGUAGES.iter().map(|l| l.english_name).collect());
     let voices = or_list(crate::voices::here().map(|v| v.name).collect());
-    SYSTEM.replace("CONTROL_LIST", &list.join(", ")).replace("LANGUAGE_LIST", &langs).replace("VOICE_LIST", &voices)
+    text.replace("CONTROL_LIST", &list.join(", ")).replace("LANGUAGE_LIST", &langs).replace("VOICE_LIST", &voices)
 }
 
 pub fn classify(
@@ -120,9 +165,9 @@ pub fn classify_routed(
     last_task: Option<&(String, String)>,
 ) -> Result<Routed> {
     let user = prompt(recent, unfinished, utterance, running_task, last_task);
-    let system = format!("{}{}{}", system(), crate::profile::ai_hint(), crate::lang::router_line());
+    let system = format!("{}{}{}", system_for(s), crate::profile::ai_hint(), crate::lang::router_line());
     let reply = llm::complete_simple(s, &system, &user)?;
-    Ok(parse_routed(&reply, utterance))
+    Ok(aside_while_busy(parse_routed(&reply, utterance), &reply, running_task.is_some()))
 }
 
 pub(crate) fn prompt(
@@ -174,6 +219,19 @@ pub struct Routed {
     /// The utterance starts a new topic: the conversation before it is left behind
     /// (conversation.rs). False when it carries on the same one, or the router didn't say.
     pub new_topic: bool,
+}
+
+/// Talk or a question said while a task runs, which doesn't change it: answered in words beside
+/// the task (ask.rs) instead of replacing it.
+pub(crate) fn aside_while_busy(r: Routed, reply: &str, busy: bool) -> Routed {
+    let Intent::Command(request, _) = &r.intent else { return r };
+    let v = llm::extract_json_object(reply).unwrap_or_default();
+    let flag = |k: &str| v[k].as_bool().unwrap_or(v[k].as_str() == Some("true"));
+    if !busy || !flag("aside") {
+        return r;
+    }
+    let q = crate::ask::Question { text: request.clone(), web: flag("web"), about_pano: flag("about_pano"), context: Vec::new() };
+    Routed { intent: Intent::Question(q), ..r }
 }
 
 pub(crate) fn parse_routed(reply: &str, utterance: &str) -> Routed {
@@ -284,8 +342,8 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         (&[], &[], "make yourself sound like a robot", None, "pano"),
         (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
         (&[], &[], "what kind of plans do you guys have", None, "pano"),
-        (&[], &[], "can I purchase more usage?", None, "pano"),
-        (&["can I purchase more usage?", "(Pano replied) Yes, you can buy a credit pack."], &[], "please explain", None, "pano"),
+        (&[], &[], "can I purchase more usage?", None, "command"),
+        (&["can I purchase more usage?", "(Pano replied) Yes, you can buy a credit pack."], &[], "please explain", None, "command"),
         (&[], &[], "turn off voice chat in Discord", None, "command"),
         (&[], &[], "is this a good drawing?", None, "command"),
         (&[], &[], "can you see what's on my screen?", None, "command"),
@@ -304,8 +362,11 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
             Intent::Ignore => "ignore",
         }
     }
-    fn right(got: &str, want: &str) -> bool {
-        got == want || (want == "command" && (got == "quick" || got == "complex"))
+    // With the gate (every AI but the small one on this computer), talk and questions are
+    // commands for the main model.
+    fn right(got: &str, want: &str, gating: bool) -> bool {
+        let command = want == "command" || (gating && (want == "chat" || want == "question"));
+        got == want || (command && (got == "quick" || got == "complex"))
     }
     fn tokens(u: &serde_json::Value) -> (u64, u64) {
         let n = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
@@ -316,19 +377,27 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
     }
     let cfg = Config::load();
     let mut out = String::new();
-    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Local] {
+    for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Local, Provider::Projord] {
         let mut c = cfg.clone();
         c.provider = p;
-        let s = c.run_settings();
+        let s = if p == Provider::Projord { cfg.run_settings() } else { c.run_settings() };
         if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(only) {
             continue;
+        }
+        // Projord's AI, as a signed-in copy with no AI of its own uses it.
+        if p == Provider::Projord && !cfg.uses_projord() {
+            continue;
+        }
+        // Only when this copy's agreement to the terms is confirmed, as the app checks at start.
+        if p == Provider::Projord {
+            crate::agreement::set_confirmed(cfg.terms_confirmed());
         }
         // The model on this computer (free_split.rs measures the free model as the router) only
         // when asked for by name.
         if p == Provider::Local && (only.is_empty() || s.base_url.is_empty()) {
             continue;
         }
-        if s.api_key.is_empty() && p != Provider::Local {
+        if s.api_key.is_empty() && !matches!(p, Provider::Local | Provider::Projord) {
             out.push_str(&format!("{p:?}: no key saved, skipped\n\n"));
             continue;
         }
@@ -361,17 +430,17 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
                         std::thread::sleep(std::time::Duration::from_millis(g));
                     }
                     let t = std::time::Instant::now();
-                    let r = llm::complete_text_usage(&s, &s.router_model, &system(), &user);
+                    let r = llm::complete_text_usage(&s, &s.router_model, &system_for(&s), &user);
                     let ms = t.elapsed().as_secs_f64() * 1000.0;
                     match r {
                         Ok((text, usage)) => {
                             let l = label(&parse(&text, utt));
                             got[m] = l;
-                            if !right(l, want) {
+                            if !right(l, want, gates(&s)) {
                                 diffs.push_str(&format!("  wrong: \"{utt}\" want {want}, got {l}\n"));
                             }
                             let st = &mut stats[m];
-                            st.0 += right(l, want) as usize;
+                            st.0 += right(l, want, gates(&s)) as usize;
                             st.1.push(ms);
                             let (o, th) = tokens(&usage);
                             st.2 += o;
@@ -845,6 +914,29 @@ mod tests {
         // The earlier topic's lines reach the router with the change marked.
         let recent = vec!["What's 15% of 80?".to_string(), crate::conversation::NEW_TOPIC.to_string(), "Open Spotify".to_string()];
         assert!(super::prompt(&recent, &[], "what's playing?", None, None).contains("- (new topic)\n- Open Spotify\n"));
+    }
+
+    /// The owner (Dec 22): with a capable AI the router only decides whether it's for Pano and
+    /// the cheap, certain things; talk and questions go to the main model, which has every tool.
+    #[test]
+    fn the_gate_passes_talk_on() {
+        let mut s = crate::config::Config::default().run_settings();
+        s.provider = crate::config::Provider::Anthropic;
+        s.projord = false;
+        assert!(super::gates(&s));
+        let gate = super::system_for(&s);
+        assert!(!gate.contains("CONTROL_LIST") && gate.contains("\"go to sleep\""));
+        assert!(!gate.contains("\"chat\"") && !gate.contains("\"question\""), "the gate never answers");
+        s.provider = crate::config::Provider::Local;
+        assert!(!super::gates(&s), "the small model on this computer keeps the fuller instructions");
+        s.projord = true;
+        assert!(super::gates(&s));
+        // Said while a task runs and not changing it: answered beside the task.
+        let reply = r#"{"intent": "command", "effort": "quick", "topic": "same", "request": "How's it going?", "aside": true, "web": false, "about_pano": true}"#;
+        let r = super::aside_while_busy(super::parse_routed(reply, "how's it going"), reply, true);
+        assert!(matches!(&r.intent, super::Intent::Question(q) if q.about_pano && !q.web));
+        let r = super::aside_while_busy(super::parse_routed(reply, "how's it going"), reply, false);
+        assert!(matches!(r.intent, super::Intent::Command(..)), "nothing running: the main model answers");
     }
 
     #[test]
