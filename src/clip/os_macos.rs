@@ -128,7 +128,7 @@ fn open_here(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
     let url = NSURL::from_file_path(&path).ok_or_else(|| anyhow!("not a file path macOS can open"))?;
     let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
     let asset: Retained<AVAsset> = Retained::into_super(asset);
-    let audio = first_track(&asset, unsafe { AVMediaTypeAudio });
+    let audio = sound_track(&asset, crate::lang::current().code);
     let mut video = first_track(&asset, unsafe { AVMediaTypeVideo });
     if audio.is_none() && video.is_none() {
         bail!("macOS finds no sound or video in this file");
@@ -177,6 +177,47 @@ fn open_here(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
 #[allow(deprecated)]
 fn first_track(asset: &AVAsset, kind: Option<&AVMediaType>) -> Option<Retained<AVAssetTrack>> {
     unsafe { asset.tracksWithMediaType(kind?) }.firstObject()
+}
+
+/// The sound track a player would pick when there are several (a film with dubs): the enabled
+/// one; if more than one is enabled (or none), the one in Pano's language (`lang`, "en" or
+/// "pt-BR"); otherwise the first.
+#[allow(deprecated)]
+fn sound_track(asset: &AVAsset, lang: &str) -> Option<Retained<AVAssetTrack>> {
+    let all = unsafe { asset.tracksWithMediaType(AVMediaTypeAudio?) }.to_vec();
+    let enabled: Vec<_> = all.iter().filter(|t| unsafe { t.isEnabled() }).cloned().collect();
+    let pool = if enabled.is_empty() { &all } else { &enabled };
+    if pool.len() <= 1 {
+        return pool.first().cloned();
+    }
+    let speaks = |t: &AVAssetTrack| {
+        let tag = unsafe { t.extendedLanguageTag() }.map(|s| s.to_string());
+        let code = unsafe { t.languageCode() }.map(|s| s.to_string());
+        [tag, code].into_iter().flatten().any(|c| same_language(&c, lang))
+    };
+    pool.iter().find(|t| speaks(t)).or(pool.first()).cloned()
+}
+
+/// Whether a track's language tag ("en", "eng", "en-US", "por") is the same language as Pano's
+/// code ("en", "pt-BR"). Files mostly carry ISO 639-2 three-letter codes, Pano two-letter ones.
+fn same_language(tag: &str, pano: &str) -> bool {
+    let main = |s: &str| s.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+    let (tag, pano) = (main(tag), main(pano));
+    if tag.is_empty() || tag == "und" {
+        return false;
+    }
+    let two = match tag.as_str() {
+        "eng" => "en",
+        "spa" => "es",
+        "fra" | "fre" => "fr",
+        "hin" => "hi",
+        "ita" => "it",
+        "jpn" => "ja",
+        "por" => "pt",
+        "zho" | "chi" | "cmn" => "zh",
+        other => other,
+    };
+    two == pano
 }
 
 /// A dictionary of settings for an asset reader's output.
@@ -637,8 +678,11 @@ mod tests {
 
     #[test]
     fn turns_a_phone_video_upright() {
-        // A landscape picture stored with a quarter turn, as phones store portrait video.
-        let Some(flat) = make("flat.mp4", &video_args(PICTURE_TALL, &["-c:v", "libx264", "-pix_fmt", "yuv420p"], None)) else { return };
+        // Colour bars stored landscape with a quarter turn, as phones store portrait video.
+        // ffmpeg's display_rotation is counter-clockwise, so the bars' top row (grey on the left,
+        // blue on the right) ends up down the left side, blue at the top and grey at the bottom.
+        let flat_args = ["-f", "lavfi", "-i", "smptebars=size=1280x720:rate=30", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p"];
+        let Some(flat) = make("flat.mp4", &flat_args) else { return };
         let Some(p) = make("turned.mp4", &["-display_rotation", "90", "-i", flat.to_str().unwrap(), "-c", "copy"]) else { return };
         let mut d = open(&p, 640).unwrap();
         println!("turned.mp4: {:?}", d.info());
@@ -647,12 +691,89 @@ mod tests {
         let seen = read_all(&mut d);
         let f = &seen.frames[10];
         assert_eq!((f.w, f.h), (640, 1136));
-        // Red was on top: turned a quarter either way, it's now on one side and blue on the other.
-        let (left, right) = (pixel(f, 160, 568), pixel(f, 480, 568));
-        println!("turned.mp4: left {left:?}, right {right:?}");
-        assert!((red(left) && blue(right)) || (blue(left) && red(right)), "left {left:?}, right {right:?}");
+        let (top, yellow_row, bottom) = (pixel(f, 80, 1136 / 14), pixel(f, 80, 1136 * 11 / 14), pixel(f, 80, 1136 * 13 / 14));
+        println!("turned.mp4: top left {top:?}, near the bottom {yellow_row:?}, bottom left {bottom:?}");
+        assert!(top[2] > 150 && top[0] < 80 && top[1] < 80, "top left should be blue: {top:?}");
+        assert!(yellow_row[0] > 150 && yellow_row[1] > 150 && yellow_row[2] < 80, "yellow expected: {yellow_row:?}");
+        assert!(bottom.iter().all(|&c| c > 150), "bottom left should be grey: {bottom:?}");
         let _ = std::fs::remove_dir_all(flat.parent().unwrap());
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    /// The pitch of the first channel, from how often it crosses zero.
+    fn pitch(d: &mut Box<dyn Decoder>) -> f64 {
+        let (rate, ch) = d.info().audio.unwrap();
+        let mut first = Vec::new();
+        while let Some(p) = d.next().unwrap() {
+            if let Packet::Audio { samples, .. } = p {
+                first.extend(samples.iter().step_by(ch as usize).copied());
+            }
+        }
+        let crossings = first.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+        crossings as f64 / 2.0 / (first.len() as f64 / rate as f64)
+    }
+
+    /// Two sound tracks: 440 Hz in French, 880 Hz in English, with the given dispositions.
+    fn two_tracks(name: &str, dispositions: [&str; 2]) -> Option<PathBuf> {
+        make(
+            name,
+            &[
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+                "-t", "1", "-map", "0", "-map", "1", "-c:a", "aac", "-metadata:s:a:0", "language=fra", "-metadata:s:a:1", "language=eng",
+                "-disposition:a:0", dispositions[0], "-disposition:a:1", dispositions[1],
+            ],
+        )
+    }
+
+    #[test]
+    fn picks_the_sound_track_in_panos_language() {
+        // Both tracks enabled: the English one, in Pano's language.
+        let Some(p) = two_tracks("both.mp4", ["default", "default"]) else { return };
+        let url = NSURL::from_file_path(&p).unwrap();
+        let asset: Retained<AVAsset> = Retained::into_super(unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) });
+        let langs: Vec<_> = {
+            #[allow(deprecated)]
+            let all = unsafe { asset.tracksWithMediaType(AVMediaTypeAudio.unwrap()) }.to_vec();
+            all.iter().map(|t| (unsafe { t.isEnabled() }, unsafe { t.languageCode() }.map(|s| s.to_string()), unsafe { t.extendedLanguageTag() }.map(|s| s.to_string()))).collect()
+        };
+        println!("both.mp4 tracks (enabled, language, tag): {langs:?}");
+        let en = sound_track(&asset, "en").unwrap();
+        let fr = sound_track(&asset, "fr").unwrap();
+        println!("both.mp4: en picks {:?}, fr picks {:?}", unsafe { en.languageCode() }, unsafe { fr.languageCode() });
+        assert!(same_language(&unsafe { en.languageCode() }.unwrap().to_string(), "en"));
+        assert!(same_language(&unsafe { fr.languageCode() }.unwrap().to_string(), "fr"));
+        // And through the decoder, in Pano's language (English unless a test changed it).
+        let mut d = open(&p, 640).unwrap();
+        let hz = pitch(&mut d);
+        println!("both.mp4: decoded pitch {hz:.0} Hz");
+        if crate::lang::current().code == "en" {
+            assert!((hz - 880.0).abs() < 30.0, "{hz}");
+        }
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn picks_the_enabled_sound_track() {
+        // Only the French track is enabled: it plays even though Pano speaks English.
+        let Some(p) = two_tracks("one.mp4", ["default", "0"]) else { return };
+        let mut d = open(&p, 640).unwrap();
+        let hz = pitch(&mut d);
+        println!("one.mp4: decoded pitch {hz:.0} Hz");
+        assert!((hz - 440.0).abs() < 30.0, "{hz}");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn knows_language_codes() {
+        assert!(same_language("en", "en"));
+        assert!(same_language("eng", "en"));
+        assert!(same_language("en-US", "en"));
+        assert!(same_language("por", "pt-BR"));
+        assert!(same_language("pt-BR", "pt-BR"));
+        assert!(same_language("zh-Hans", "zh"));
+        assert!(!same_language("fra", "en"));
+        assert!(!same_language("und", "en"));
+        assert!(!same_language("", "en"));
     }
 
     #[test]
