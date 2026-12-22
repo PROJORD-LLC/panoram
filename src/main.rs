@@ -751,19 +751,11 @@ impl App {
             && cfg.start_told
             && !window_wanted();
         // Panoram opens with a sound and the bar big in the middle of the screen: the intro the
-        // first time (held until it ends), the start chime after (straight to its spot, then a
-        // hello).
-        if start_asleep {
-            // Nothing until woken.
-        } else if cfg.intro_played {
-            chime::play(chime::Sound::Start);
-            overlay::intro(0.0, false);
+        // first time (held until it ends, and kept as played only then), the start chime after
+        // (straight to its spot, then a hello). Asleep, the same opening comes on waking.
+        overlay::set_first_intro_done(cfg.intro_played);
+        if !start_asleep && !overlay::opening() {
             greet::set_on_open();
-        } else {
-            let length = chime::play(chime::Sound::Intro);
-            overlay::intro(length.as_secs_f32(), true);
-            cfg.intro_played = true;
-            cfg.save();
         }
         // Starts with the computer unless turned off (part K), once the user has been told it
         // does (`start_notice`); kept in step each start.
@@ -1545,11 +1537,13 @@ impl App {
     fn turn_on(&mut self) {
         // Asleep: waking up (the tray icon, starting Panoram again, a panoram:// link).
         tester::set_asleep(false);
-        if let Some(s) = self.sleeper.take() {
-            s.stop();
-        }
+        let woken = self.sleeper.take().map(|s| s.stop()).is_some();
         if self.engine.is_some() || self.agreeing.is_some() {
             return;
+        }
+        // Woken from the tray or by starting Panoram again: it opens as at start.
+        if woken {
+            overlay::opening();
         }
         if self.cfg.terms_accepted() && self.cfg.connected() {
             self.start();
@@ -1677,6 +1671,11 @@ impl eframe::App for App {
             } else if !self.quitting {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
+        }
+        // The first intro played to its end: from now on Panoram opens with the start chime.
+        if overlay::take_first_intro_finished() && !self.cfg.intro_played {
+            self.cfg.intro_played = true;
+            self.cfg.save();
         }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Quit.
         for action in tray::take_actions() {

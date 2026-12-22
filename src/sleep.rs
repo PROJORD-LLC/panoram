@@ -277,11 +277,16 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                     // still be coming.
                     let bar = Arc::new(Overlay::show(meter.clone(), ui.captions()));
                     waking.bar = Some(bar);
-                    crate::chime::play(crate::chime::Sound::Start);
+                    // It opens as at start: the chime and the intro.
+                    crate::overlay::opening();
                     false
                 }
                 Step::Wake(text) => {
-                    let bar = waking.bar.take().unwrap_or_else(|| Arc::new(Overlay::show(meter.clone(), ui.captions())));
+                    let bar = waking.bar.take().unwrap_or_else(|| {
+                        let bar = Arc::new(Overlay::show(meter.clone(), ui.captions()));
+                        crate::overlay::opening();
+                        bar
+                    });
                     // Waking takes Pano's name, which any voice may use even with the voice print
                     // on (voiceprint.rs), so there's no voice to check here.
                     let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, talked_over: false, doubtful: false, mine: None });

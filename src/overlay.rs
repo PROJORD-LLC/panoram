@@ -57,6 +57,43 @@ pub fn intro(hold: f32, first: bool) {
 
 static INTRO_ENDS: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
+/// Whether the first intro has played to its end, on this computer (config.rs `intro_played`).
+static FIRST_INTRO_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The first intro just reached its end, for main.rs to keep.
+static FIRST_INTRO_FINISHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the first intro has played to its end before (from the saved settings, at start).
+pub fn set_first_intro_done(done: bool) {
+    FIRST_INTRO_DONE.store(done, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The bar finished the first intro.
+fn first_intro_finished() {
+    FIRST_INTRO_DONE.store(true, std::sync::atomic::Ordering::SeqCst);
+    FIRST_INTRO_FINISHED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True once after the first intro has played to its end, so it's saved as played.
+pub fn take_first_intro_finished() -> bool {
+    FIRST_INTRO_FINISHED.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Panoram opening, at start and on waking: the start chime and the bar opening big in the middle
+/// then gliding to its spot. Until the first intro has played to its end (it was cut off by quitting
+/// or going to sleep, say), the first intro instead, with its own sound. Returns whether it was
+/// the first intro.
+pub fn opening() -> bool {
+    if FIRST_INTRO_DONE.load(std::sync::atomic::Ordering::SeqCst) {
+        crate::chime::play(crate::chime::Sound::Start);
+        intro(0.0, false);
+        false
+    } else {
+        let length = crate::chime::play(crate::chime::Sound::Intro);
+        intro(length.as_secs_f32(), true);
+        true
+    }
+}
+
 /// Waits until the start's intro is over, so Pano doesn't talk over its sound.
 pub fn wait_for_intro() {
     let ends = INTRO_ENDS.lock().ok().and_then(|e| *e);
@@ -801,6 +838,8 @@ pub(crate) struct Bar {
     /// middle of the screen (None once it has settled).
     zoom: Spring,
     intro_until: Option<f32>,
+    /// The intro running is the first one (it's kept as played when it reaches its end).
+    intro_first: bool,
     /// How far the dark circle behind the orb has grown in (0 to 1). The very first start opens
     /// with the orb alone, and the circle grows in on its way to its spot; else always 1.
     hole: f32,
@@ -846,6 +885,7 @@ impl Bar {
             seen: 0,
             zoom: Spring::at(1.0),
             intro_until: None,
+            intro_first: false,
             hole: 1.0,
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
@@ -905,6 +945,7 @@ impl Bar {
     /// very first start (`first`) opens with the orb alone; its dark circle grows in on the way.
     pub fn intro(&mut self, hold: f32, first: bool) {
         self.intro_until = Some(self.t + hold);
+        self.intro_first = first;
         self.open();
         if self.reduce {
             return;
@@ -1608,6 +1649,9 @@ impl Bar {
                 self.zoom = Spring::at(1.0);
                 self.intro_until = None;
                 self.hole = 1.0;
+                if std::mem::take(&mut self.intro_first) {
+                    first_intro_finished();
+                }
             }
         }
         // Closing, position and size share the no-bounce spring, so it shrinks evenly into its middle.
@@ -2908,6 +2952,26 @@ mod tests {
         assert!(y < 60 && (w as f32) < CIRCLE * 1.3, "at its spot: y {y}, w {w}");
         run(&mut bar, 2.0, QUIET, false, &none);
         assert!(!bar.shown());
+    }
+
+    /// The first intro counts as played only once it reaches its end: one cut off partway (by
+    /// quitting or going to sleep) plays again in full the next time Panoram opens.
+    #[test]
+    fn first_intro_counts_only_at_its_end() {
+        let none = Shown::default();
+        let mut bar = Bar::new(1.0, AREA);
+        bar.intro(3.0, true);
+        run(&mut bar, 2.0, QUIET, false, &none);
+        assert!(bar.intro_first, "still playing: not played yet");
+        let mut n = 0;
+        while bar.intro_until.is_some() && n < (4.0 / DT) as usize {
+            bar.step(DT, QUIET, false, &none);
+            n += 1;
+        }
+        assert!(bar.intro_until.is_none() && !bar.intro_first, "played to its end");
+        // A later opening isn't the first.
+        bar.intro(0.0, false);
+        assert!(!bar.intro_first);
     }
 
     /// The very first start: the orb alone while held, then its dark circle grows in on the way,
