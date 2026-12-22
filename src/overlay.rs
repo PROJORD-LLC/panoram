@@ -771,6 +771,8 @@ pub(crate) struct Bar {
     level: f32,
     pitch: f32,
     voice_on: bool,
+    /// When the voice now heard began, and whether it has taken the last answer down yet.
+    talk_from: Option<(f32, bool)>,
     busy: bool,
     seen: u64,
     content: Option<Content>,
@@ -837,6 +839,7 @@ impl Bar {
             level: 0.0,
             pitch: 0.4,
             voice_on: false,
+            talk_from: None,
             busy: false,
             seen: 0,
             zoom: Spring::at(1.0),
@@ -1421,15 +1424,24 @@ impl Bar {
         let t = self.t;
         let dpi = self.dpi;
         self.busy = busy;
-        // Speaking again takes the last answer down, so the bar shows it's listening rather than
-        // looking stuck on the old reply. A question waiting for an answer stays up, and so does a
-        // reply not yet on screen for SEEN seconds: a noise as it arrives ("Projord confirmed")
-        // mustn't take it away before it's seen.
-        if voice.active && !self.voice_on {
-            const SEEN: f32 = 0.8;
-            if self.content.as_ref().is_some_and(|c| c.kind == Kind::Message && c.tone != Tone::Confirm && !c.pinned && t - c.shown_at >= SEEN) {
-                self.content = None;
+        // Speaking again doesn't take the last answer down: it stays until what's said replaces
+        // it ("Thinking"), so the bubble changes straight from one to the other instead of
+        // shrinking to the orb and growing again, and a noise never takes it away (Dec 21, 2026).
+        // A voice that lasts (TALK_FOR) does let go of a question held behind a status line.
+        const TALK_FOR: f32 = 0.6;
+        let started = match (voice.active, self.talk_from) {
+            (false, _) => {
+                self.talk_from = None;
+                false
             }
+            (true, None) => {
+                self.talk_from = Some((t, false));
+                false
+            }
+            (true, Some((from, done))) => !done && t - from >= TALK_FOR,
+        };
+        if started {
+            self.talk_from = self.talk_from.map(|(from, _)| (from, true));
             if self.held.as_ref().is_some_and(|h| h.tone != Tone::Confirm && !h.pinned) {
                 self.held = None;
             }
@@ -3131,9 +3143,9 @@ mod tests {
         let mut bar = Bar::new(1.0, AREA);
         run(&mut bar, 1.0, QUIET, false, &shown(1, "Hugging Face is a privately held company.", true, Tone::Normal));
         assert_eq!(bar.content.as_ref().map(|c| c.kind), Some(Kind::Message));
-        // Asking again: the old answer goes, and the bar says it's listening.
-        run(&mut bar, 0.5, TALK, false, &shown(1, "Hugging Face is a privately held company.", true, Tone::Normal));
-        assert!(bar.content.is_none(), "the old answer stayed up while listening");
+        // Asking again: the old answer stays (no shrinking to the orb) until "Thinking" replaces it.
+        run(&mut bar, 0.8, TALK, false, &shown(1, "Hugging Face is a privately held company.", true, Tone::Normal));
+        assert!(bar.content.is_some(), "the answer went while talking, so the bubble shrank");
         run(&mut bar, 0.5, QUIET, true, &shown(2, "Thinking\u{2026}", false, Tone::Normal));
         run(&mut bar, 0.5, QUIET, true, &shown(3, "", false, Tone::Normal));
         assert!(bar.content.as_ref().map_or(true, |c| c.kind != Kind::Message), "the old answer came back");
