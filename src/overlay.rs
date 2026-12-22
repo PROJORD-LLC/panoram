@@ -449,7 +449,7 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                 continue;
             }
             for st in 0..=words.len() - lw.len() {
-                if lw.iter().enumerate().all(|(k, l)| bare(words[st + k]) == *l) {
+                if lw.iter().enumerate().all(|(k, l)| bare(words[st + k]).eq_ignore_ascii_case(l)) {
                     for m in &mut marks[st..st + lw.len()] {
                         *m = (li + 1).min(255) as u8;
                     }

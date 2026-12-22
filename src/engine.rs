@@ -3096,14 +3096,14 @@ fn controller(
                         Ok(_) if stale(asked_now, ASKED.load(Ordering::Relaxed), false) => {
                             ui.log("Skipped an answer: you asked something newer while it was looked up.");
                         }
-                        Ok((a, sources)) => {
+                        Ok((a, sources, links)) => {
                             // The first time it moved from their own key to Projord's AI: said once, first.
                             let a = match crate::projord::take_switch_line() {
                                 Some(line) => format!("{line} {a}"),
                                 None => a,
                             };
                             // A searched answer starts with its sites' icons (part P).
-                            ui.message_from(a.clone(), sources);
+                            ui.message_from_linked(a.clone(), sources, links);
                             // Only the answer shown goes into the conversation.
                             said.pano(&a);
                             let _ = speak.send(voice::reply(a));

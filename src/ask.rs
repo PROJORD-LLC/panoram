@@ -44,9 +44,12 @@ pub fn answer(s: &RunSettings, q: &Question) -> Result<String> {
 
 /// The answer, and the websites it came from when it searched (icons.rs keys, at most three):
 /// their icons start the text in the bar.
-pub fn answer_with_sources(s: &RunSettings, q: &Question) -> Result<(String, Vec<String>)> {
+/// Also the links for the policies it names, to the pages it drew on (legal_links.rs).
+pub fn answer_with_sources(s: &RunSettings, q: &Question) -> Result<(String, Vec<String>, crate::ui_state::Links)> {
     let (a, sources) = answer_full(s, q, &mut |_| {})?;
-    Ok((a, sites(&sources)))
+    let pages: Vec<&str> = sources.iter().map(|s| s.url.as_str()).collect();
+    let links = crate::legal_links::from_pages(&a, &pages);
+    Ok((a, sites(&sources), links))
 }
 
 /// The sites of the pages an answer drew on, in order, each once, at most three.
