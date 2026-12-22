@@ -11,14 +11,17 @@
 //! - **The person's yes for each device.** A device is used only once connected, which the person
 //!   asks for. Devices that pair with a button (Hue, Nanoleaf) need that press too. What's
 //!   connected is kept in home.json; a device's key, if it gives one, in the credential store.
-//! - **Asking first.** Anything named as a lock, door, garage, gate or alarm waits for the
-//!   person's spoken yes before every change (screen_guard.rs).
+//! - **Asking first.** Anything named as a lock, door, garage, gate, alarm and the like
+//!   ([`ASK_FIRST`]) waits for the person's spoken yes before every change, volume included
+//!   (screen_guard.rs). The Terms of Use name these words: change them together.
 //! - **On this network only.** Panoram talks to the devices directly; nothing goes to Projord or
 //!   the devices' makers.
 
 pub mod color;
 pub mod discover;
 mod drivers;
+#[cfg(test)]
+mod fake_devices;
 
 use crate::connectors::mcp::Tool;
 use crate::connectors::Out;
@@ -185,11 +188,6 @@ impl Action {
             "press" | "button" | "key" => Action::Press(value.as_str().ok_or_else(|| anyhow!("press needs a button name as its value"))?.to_string()),
             other => bail!("{other} isn't an action; use one of on, off, brightness, color, temperature, volume, play, pause, next, previous, mute, unmute, open, close, stop, press"),
         })
-    }
-
-    /// Changes the person must say yes to first on a part named like a lock or a door.
-    fn changes(&self) -> bool {
-        !matches!(self, Action::Volume(_) | Action::Play | Action::Pause | Action::Next | Action::Previous | Action::Mute(_))
     }
 }
 
@@ -631,7 +629,7 @@ fn targets(said: &str) -> Result<Vec<(Device, Part)>> {
 fn control(said: &str, action: &Action, ui: &UiHandle) -> Result<String> {
     let list = targets(said)?;
     for (_, p) in &list {
-        if action.changes() && asks_first(&p.name) {
+        if asks_first(&p.name) {
             let doing = match action {
                 Action::On => "turn on",
                 Action::Off => "turn off",
@@ -700,8 +698,6 @@ mod tests {
         assert!(asks_first("Gates"));
         assert!(!asks_first("Doorbell light strip"), "a word that only starts with door doesn't count");
         assert!(!asks_first("Living room"));
-        assert!(!Action::Volume(10).changes());
-        assert!(Action::Open.changes());
     }
 
     fn dev(name: &str, brand: Brand) -> Device {

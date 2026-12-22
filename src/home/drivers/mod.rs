@@ -34,6 +34,11 @@ pub fn unreachable(e: &anyhow::Error) -> bool {
 /// Only addresses on this network: a saved list can't send Panoram anywhere else.
 pub fn local(host: &str) -> Result<Ipv4Addr> {
     let ip: Ipv4Addr = host.parse().map_err(|_| anyhow::anyhow!("{host} isn't an address on this network"))?;
+    // The fake devices in the tests answer on this computer, for the thread that asks.
+    #[cfg(test)]
+    if ip.is_loopback() && super::fake_devices::LOOPBACK.with(|l| l.get()) {
+        return Ok(ip);
+    }
     if !(ip.is_private() || ip.is_link_local()) {
         bail!("{host} isn't an address on this network");
     }
