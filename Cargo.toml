@@ -84,7 +84,9 @@ uiautomation = "0.26.0"
 # (screen_guard.rs). The same version other libraries already bring in.
 # Also: what's playing and its controls (Media_Control), and turning the playing app down while
 # people talk (Win32 audio sessions), for the audio player (media.rs).
-windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Control", "Media_Ocr", "Storage_Streams", "Win32_Media_Audio", "Win32_System_Com"] }
+# Also: Windows' own decoders for clips' AAC, H.264 and HEVC (Media Foundation, with
+# StructuredStorage and Variant for its position and length values), in clip/os_windows.rs.
+windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Control", "Media_Ocr", "Storage_Streams", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 # A service's own checkout in the bubble (checkout.rs): Windows' built-in web view (WebView2).
 wry = { version = "0.58", default-features = false }
 # ONNX Runtime with DirectML, only with the reference-runtime feature: what Panoram's own engine
