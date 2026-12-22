@@ -306,6 +306,8 @@ const WORD_FADE: f32 = 0.15;
 /// is busy. A message stays its reading time (about 150 words a minute) after its last word is in.
 const STATUS_HOLD: f32 = 3.0;
 const MESSAGE_HOLD: f32 = 3.0;
+/// Seconds a message stays after Pano stops saying it, at least.
+const AFTER_SPEAKING: f32 = 2.0;
 /// Longest a reply's words wait for Pano's voice to start saying them.
 const VOICE_WAIT: f32 = 1.5;
 /// How long a reply waits for the voice to take it up before it's taken as one that isn't said.
@@ -1466,6 +1468,13 @@ impl Bar {
                 if go {
                     c.reveal_from(t);
                 }
+            }
+        }
+        // A message stays up while Pano is still saying it, and a moment after (Dec 21, 2026: a long
+        // spoken reply outlasted its reading time and the bubble closed mid-sentence).
+        if crate::voice::speaking_now() {
+            if let Some(c) = self.content.as_mut().filter(|c| c.kind == Kind::Message && c.until.is_finite()) {
+                c.until = c.until.max(t + AFTER_SPEAKING);
             }
         }
         // Take down what has had its time.

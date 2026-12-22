@@ -103,6 +103,7 @@ impl Echo {
             *q = Some(Instant::now());
         }
         self.speaking.store(false, Ordering::Relaxed);
+        SPEAKING_NOW.store(false, Ordering::Relaxed);
     }
 
     /// Whether Panoram is speaking right now.
@@ -287,6 +288,13 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn live() -> bool {
     LIVE.load(Ordering::Relaxed)
+}
+
+/// Pano's voice is making sound right now: the bar keeps its message up until it's done.
+static SPEAKING_NOW: AtomicBool = AtomicBool::new(false);
+
+pub fn speaking_now() -> bool {
+    SPEAKING_NOW.load(Ordering::Relaxed)
 }
 
 /// The words the voice started on last: when, and whether they can be heard yet.
@@ -495,6 +503,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 echo.hush.store(false, Ordering::Relaxed);
                 echo.cut.store(false, Ordering::Relaxed);
                 echo.speaking.store(true, Ordering::Relaxed);
+                SPEAKING_NOW.store(true, Ordering::Relaxed);
                 let ctl = &sp.ctl;
                 // Full loudness, in case the last reply ended while it was faded down.
                 ctl.fade_to(1.0, 1);
@@ -649,6 +658,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                     *q = Some(Instant::now());
                 }
                 echo.speaking.store(false, Ordering::Relaxed);
+                SPEAKING_NOW.store(false, Ordering::Relaxed);
             }
             LIVE.store(false, Ordering::Relaxed);
             if let Some(sp) = &speaker {
