@@ -72,6 +72,7 @@ rayon = "1"
 gemm = "0.19"
 # Unpacks the fonts build.rs compressed (already in the build through other libraries).
 flate2 = "1"
+mdns-sd = "0.23"
 
 [features]
 # A developer build that carries ONNX Runtime (36 MB of DLLs) to check Panoram's engine against:
