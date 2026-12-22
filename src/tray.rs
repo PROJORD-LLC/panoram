@@ -1,7 +1,8 @@
 //! Panoram's icon by the clock (plan part M): the one place with a menu, for when voice can't be
-//! used. Its menu follows Panoram's state (part K): awake, "Go to sleep" and "Turn off"; asleep,
-//! "Wake up" and "Turn off"; off (a real off: the microphone closes), "Turn on". Always "Quit
-//! Panoram".
+//! used. Its menu follows Panoram's state (part K): awake, "Go to sleep"; asleep, "Wake up"; off
+//! (before setup is done, or the microphone failed), "Turn on". Always "Quit Panoram", which
+//! closes it and the microphone. (A separate "Turn off" was dropped on December 22, 2026: asking
+//! Pano to turn off puts it to sleep, and quitting is the real off.)
 //!
 //! The same icon and menu on every platform, each through the system's own way:
 //! - **Windows**: a notification-area icon, on its own thread.
@@ -18,7 +19,6 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     TurnOn,
-    TurnOff,
     /// Asleep: listening for Pano's name only (sleep.rs).
     Sleep,
     Wake,
@@ -94,8 +94,8 @@ fn tooltip() -> &'static str {
 /// The menu's choices for a state, before "Quit Panoram".
 fn choices(s: State) -> &'static [(&'static str, Action)] {
     match s {
-        State::Awake => &[("Go to sleep", Action::Sleep), ("Turn off", Action::TurnOff)],
-        State::Asleep => &[("Wake up", Action::Wake), ("Turn off", Action::TurnOff)],
+        State::Awake => &[("Go to sleep", Action::Sleep)],
+        State::Asleep => &[("Wake up", Action::Wake)],
         State::Off => &[("Turn on", Action::TurnOn)],
     }
 }
@@ -648,7 +648,7 @@ mod imp {
                     p.get("label").and_then(|v| String::try_from(v.try_clone().unwrap()).ok()).unwrap_or_else(|| "-".into())
                 })
                 .collect();
-            assert_eq!(labels, ["Go to sleep", "Turn off", "-", "Quit Panoram"]);
+            assert_eq!(labels, ["Go to sleep", "-", "Quit Panoram"]);
             conn.call_method(Some(name.as_str()), "/MenuBar", Some("com.canonical.dbusmenu"), "Event", &(1i32, "clicked", Value::from(0i32), 0u32))
                 .unwrap();
             assert_eq!(crate::tray::take_actions(), [crate::tray::Action::Sleep]);
@@ -662,8 +662,8 @@ mod tests {
 
     #[test]
     fn menu_follows_the_state() {
-        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep, Action::TurnOff]);
-        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake, Action::TurnOff]);
+        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep]);
+        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake]);
         assert_eq!(choices(State::Off).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::TurnOn]);
     }
 }

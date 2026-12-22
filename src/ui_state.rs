@@ -264,6 +264,8 @@ pub enum BarCommand {
     Clear,
     /// To one of six spots: top or bottom, and left, middle or right. Top middle is the dock.
     Spot { top: bool, col: Col },
+    /// The middle of the screen ("move to the center").
+    Center,
     /// "A little" in a direction (dx, dy each -1, 0 or 1).
     Nudge { dx: i8, dy: i8 },
     /// "You're in the way": out of the way, nearby.

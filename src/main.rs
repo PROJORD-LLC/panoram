@@ -1488,18 +1488,6 @@ impl App {
         self.ui.status("Asleep");
     }
 
-    /// A real off: the microphone closes, asleep or awake.
-    fn turn_off(&mut self) {
-        tester::set_asleep(false);
-        if let Some(s) = self.sleeper.take() {
-            s.stop();
-        }
-        if let Some(e) = self.agreeing.take() {
-            e.stop();
-        }
-        self.stop();
-    }
-
     /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
     /// off screen: clicking the button restores it, which turns Pano on and minimizes it again.
     /// Closing it takes the button away; Panoram keeps running by the clock.
@@ -1674,7 +1662,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
         }
-        // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Turn off, Quit.
+        // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Quit.
         for action in tray::take_actions() {
             match action {
                 tray::Action::Quit if self.leaving.is_none() => {
@@ -1689,11 +1677,6 @@ impl eframe::App for App {
                     }
                 }
                 tray::Action::Quit => {}
-                tray::Action::TurnOff => {
-                    self.turn_off();
-                    chime::play(chime::Sound::Quit);
-                    self.ui.status("Off (from the tray icon)");
-                }
                 tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
                 tray::Action::Sleep => self.go_to_sleep(ctx),
             }
