@@ -47,8 +47,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder and Pano says when it's done. Before anything destructive or risky (deleting, running a program or a script it just wrote, sending data out, opening a page outside the project's own sites, changing files that run on their own), Pano asks out loud and Claude Code goes ahead only on the user's own spoken yes. A project's own Claude Code settings can't turn that check off.",
     ),
     (
-        &["connector_tools", "connector_call", "connector_connect", "connector_disconnect"],
-        "Use services connected to Panoram (connectors), such as Projord's own plans and usage, Stripe, Notion or Todoist: connect or disconnect one when the user asks, with the service's own sign-in in the browser, and read from or act in it. Before anything in a service that would delete, send, post, pay, refund, move money or give access, Panoram asks out loud and goes ahead only on the user's yes; a service Projord hasn't checked gets a spoken warning before it's connected.",
+        &["connector_tools", "connector_call", "connector_connect", "connector_disconnect", "connector_find"],
+        "Use services connected to Panoram (connectors), such as Projord's own plans and usage, Stripe, Notion or Todoist: connect or disconnect one when the user asks, with the service's own sign-in in the browser, find ones that fit what the user wants, and read from or act in it. Before anything in a service that would delete, send, post, pay, refund, move money or give access, Panoram asks out loud and goes ahead only on the user's yes; a service's own connection from the public catalog of MCP servers connects at once, and one made by someone else, or given by its web address, gets a spoken warning first.",
     ),
 ];
 
@@ -77,7 +77,7 @@ const VOICE: &[(&str, &str)] = &[
     ("On Projord's AI, Pano says what's left of today's usage and when it resets.", "how much usage do i have left"),
     ("Pano signs in to a Projord account when asked: Projord's sign-in page opens in the browser, and the account comes back to Panoram.", "sign in to projord"),
     ("Pano tells people about Projord's plans and prices, and opens the plans page when asked.", "what plans are there"),
-    ("Pano connects a service Projord has checked, by name, or any service's connector by its web address, and disconnects one, when asked; each service's own sign-in opens in the browser.", "connect stripe"),
+    ("Pano connects a service by name, from Projord's checked list or the public catalog of MCP servers, or by its connector's web address, and disconnects one, when asked; each service's own sign-in opens in the browser. Asked what connectors there are for something, it names up to three that fit.", "connect stripe"),
     ("Pano pauses, resumes and skips what's playing in a music or video app, goes back or forward in it, and says what's playing.", "what's playing"),
     ("While music or a clip plays, Pano turns it down smoothly whenever someone is talking, without stopping it, and starting a new sound stops the one playing.", "pause the music"),
     ("Pano goes by another name when the user asks to rename it: it asks what they'd like, checks the name back, and from then on answers to it and calls itself by it. Pano still wakes to its own name too, and goes back to it when asked. It never suggests renaming itself.", "can i rename you"),
@@ -104,7 +104,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "973c49b8ccbad9d6";
+const CHECKED_TOOLS: &str = "07afc057a1f5f364";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
