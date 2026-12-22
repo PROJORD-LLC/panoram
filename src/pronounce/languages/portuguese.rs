@@ -10,7 +10,7 @@
 //! without an accent mark are open or closed by ending, which is right most of the time.
 //! Numbers, times, money and percentages are read as Portuguese words.
 //!
-//! Against misaki (`training/pronounce/pt-br`): 0.7% phoneme error rate and 80% of sentences
+//! Against misaki (`projord-ai/training/pronounce/pt-br`): 0.7% phoneme error rate and 80% of sentences
 //! exactly equal on 99 sentences written after the rules (0.2% and 97% on the 310 used to tune
 //! them). Most of what's left is open or closed stressed e/o. About 10 µs a sentence.
 

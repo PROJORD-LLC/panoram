@@ -1,0 +1,636 @@
+{"step": "connect", "text": "Let's go with the free one on this computer.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, Ollama.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Olama please.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "LM Studio.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got LM studio already, use that.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Llama dot CPP.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, the local one.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I want the free model, the one that runs offline.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Offline. I don't want anything going to the cloud.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, just run it on my machine I guess.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Free one, please, I'm not paying for anything.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude, no actually, let's keep it on this computer.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can we do the one that's on my laptop?", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'd prefer a local model if that's possible.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Er, the free option on the computer, yeah.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Local model.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's do llama C P P.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "LM Studios.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go for the free one, mate.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I want to use the one which is working without internet.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI. Hmm, no, actually the free one.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Run it locally.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The Ollama thing you mentioned.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Use this computer, I don't have any key.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll use a key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have a key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My own key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got an API key somewhere, let's use that.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Own key please.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's do the key option.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'd rather bring my own key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Bring your own key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The one with my own key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have a key from work.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let me put in my API key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Use my API key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The free one, no wait, I'll just use a key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have got key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "With my key, please.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The paid one, with a key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll paste in a key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, I'll go with the key thing.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Key option, cheers.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I possess an API key, I will use it.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, I already have my own API key.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude please.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Anthropic.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Clod.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, Claude.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Anthropic, please.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I want Claude.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude from Anthropic.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's use Claude, I've got a key for that.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Anthropics.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, Anthropic.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The Claude one.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI, no wait, Anthropic.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini... actually no, let's do Claude.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude, definitely.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My own key, it's for Claude.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've an Anthropic key.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Clawed please.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go with Anthropic then.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, an Thropic.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I use Claude at work so that one.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Anthropic's fine.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude, if that's alright.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can we do Claude?", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I would like to use the Anthropic Claude please.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Not ChatGPT, Claude.", "label": "anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The ChatGPT one.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open AI please.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "GPT.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Chat GPT.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, ChatGPT I guess.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got an OpenAI key.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's go with GPT-4.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open A I.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Claude, no, sorry, OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The open AI one.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "ChatGPT, everyone uses that.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI's, please.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can I use my ChatGPT key?", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Use chat G P T.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "GPT please.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini. Wait, no, OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll do OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI, I pay for that already.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's go OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The one from OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, chat, ChatGPT.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My key for OpenAI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open, open AI.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go with ChatGPT then, mate.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google's.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Jemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini please.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The Google one.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, Google.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have a Gemini key.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's use Google.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenAI, actually no, Google.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini, I've got that through work.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google Gemini, please.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini, thanks.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go with Google then.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll take Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google AI.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The Gemini one you said.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, Claude. No, Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My own key, for Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google's Gemini.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini Pro.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let us use the Google one.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Google, please.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini's fine.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, Gemini, from Google studio, I have key there.", "label": "gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open router.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open Rooter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter please.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The router one.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, Open Router.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have an OpenRouter key.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's do OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open router, it's got all the models.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Anthropic, no, open router.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter, thanks.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Use OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter, I've got credits on there.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open router dot AI.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll go with OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can we use OpenRouter?", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open, uh, open router.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter please, mate.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "OpenRouter, since I can pick any model there.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My key from OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Gemini, um, actually OpenRouter.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Openrouter is what I normally use.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open Router, the one at the end.", "label": "openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Hmm, actually can I pick something else?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Go back.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can you say the options again?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What were the choices again?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "No, not OpenAI.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Wait, I changed my mind.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Not that one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Something else.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Actually, let me choose a different one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can I go back a step?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Read me the list again.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I picked the wrong one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Undo that.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "No, not Claude. Something else.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Repeat the options please.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Sorry, which ones can I choose from?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Oops, wrong one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let me pick again.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Actually no, a different one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Not the local one.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I misspoke, give me the options again.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can I change it?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Nope, not that, back.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What are my options?", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, no, I don't want Gemini after all.", "label": "other", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay I've got it copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've copied my key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I copied the key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Done, it's copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "It's on the clipboard.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay, key's copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Ready.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Alright, I've copied it.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I have copied the key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Copied it, go ahead.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Key's on my clipboard now.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, I've, I've copied my key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Yeah, copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I copied it now.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Done copying.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, I've copied the key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Right, that's copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay, it's copied, what next?", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got the key, it's copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Key copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've made a new key and copied it.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Copy done.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've copied mine key.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay, ready, it's copied.", "label": "copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Alright, Ollama's running now.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Done.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've installed it.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Installed and loaded a model.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Ollama is installed.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "It's running now, check again.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Check again.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Try again now.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "LM Studio's open with a model loaded.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Finished installing.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Alright, I've installed Olama.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The model's loaded.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I pulled Llama 3, try now.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay, installation's done.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can you check again? It should be running.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "It's installed now.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Done, it's running.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got Ollama going.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Installed it, loaded the model, done.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay, I've set it up.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "That's finished downloading and it's open.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "It is installed and running.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Okay look again, I started it.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The server's running.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Right, Ollama's up.", "label": "done", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Forget it, I'll do this later.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Never mind.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Not now.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Cancel.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Leave it.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I don't want to connect anything.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's skip this.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Maybe later.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Forget about it.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll do this another time.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Stop connecting.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Nah, leave it for now.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Not today, thanks.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Cancel that, I don't have time.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll sort it out tomorrow.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's not do this now.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can we skip the AI part?", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Never mind, I'll set it up later.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh, forget the whole thing.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "No thanks, not right now.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'd rather not connect anything at the moment.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Stop, stop, never mind.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Bin it, I'll do it later.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Let's leave it there for today.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Pano, cancel this, I come back later.", "label": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Wait, what's an API key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Where do I get a key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the key free?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How much does a key cost?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is it safe to give you my key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What's a key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Do I have to pay for the key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Where do I find my API key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Will you share my key with anyone?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Do I need a credit card for the key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Um, what is an API key exactly?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Where is the key stored?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is my key kept safe?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How do I make a key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Does a key cost money?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is it a subscription or pay as you go?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I don't know where my key is, where do I look?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What does the key do?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can someone steal my key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Do I need an account to get a key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How much will a key cost me roughly?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the key the same as my password?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Sorry, what key are you talking about?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Are there free keys?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Do I pay you or them for the key?", "label": "ask_key", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the free one any good?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What's Ollama?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is Ollama free?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Does the local one need a good computer?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Will the free one run on my laptop?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Which model should I download?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What's LM Studio?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How big is the download for the local one?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the local one slower?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Does the free one work offline?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Do I need a graphics card for that local thing?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What is llama dot CPP?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Which one's easier to install, Ollama or LM Studio?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How much RAM does the local model need?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the local model as smart as Claude?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What model do you recommend for Ollama?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Will the local model slow my computer down?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is running it on my computer more private?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is Olama safe to install?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Does the free one cost anything later?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can my Mac run the free model?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What's the catch with the free one?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How long does it take to set up the local one?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Does Ollama work on Linux?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is the offline one good enough for Excel stuff?", "label": "ask_local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What's the weather like?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open Chrome.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I agree.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Yes, that's me.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Uh.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "So, um...", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Hang on, my phone's ringing.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can you play some music?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "What time is it?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "My name's Jordan.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Hello?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Hello Pano.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The, the, um.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Sorry, I was talking to someone else.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Mm-hmm.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Can you make the text bigger?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Who made you?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "How are you today?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Open Excel and make a new sheet.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Yeah, no, I, um.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Turn the volume down.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Testing, testing.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Is this thing on?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Remind me to call my mum at five.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Read the terms again.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yep, that's me.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yes.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's right.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Sure.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yeah, that works.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Correct.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Uh, yeah.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Spot on.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Mm, yes, Jordan's fine.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's my name.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yeah, call me that.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Perfect.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "You got it.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yes, that's correct.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Jordan is right.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yeah go on then.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Bang on.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Sounds good.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yes, it's Jordan.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That'll do.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yes, you got it right.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Exactly.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Yup.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Right, yes.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Absolutely.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Pano, yes, that is my name.", "label": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Nope, that's not it.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Wrong.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's not my name.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, you got it wrong.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Nah.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, that's wrong.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Uh, no.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Nope.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's someone else.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, sorry.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Incorrect.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's not right.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No no no.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Not me.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Definitely not.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, that isn't my name.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Who's Jordan? Not me.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "You misheard.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, wrong person.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Nah mate.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "That's wrong, sorry.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No it isn't.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Not even close.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, try again.", "label": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Not quite, it's Jordy.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "It's Jordy with a Y.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, it's Sam.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Call me Alex.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Actually, Jordi.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "My name is Priya.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "It's spelled J O R D Y.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, it's Jordyn, with a Y N.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Just call me J.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Not Jordan, Jordana.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "It's Mohammed.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Close, it's Jordie.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Kate, actually.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Jordan's my surname, call me Chris.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I go by Dan.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Please call me Mr. Okafor.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Nope, I'm Lena.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "It is Jordy, with I E at the end.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Wrong, it's Siobhan.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "The name is Wei.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Jordan, no wait, call me Jo.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Um, it's actually Ngozi.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Uh, close, but it's Jardan.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I prefer Jay.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No, it's Rory, R O R Y.", "label": "correction", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I'd rather you didn't use my name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Skip it.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Rather not say.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Don't use a name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Skip.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I'd prefer not to give my name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Let's skip the name bit.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "You don't need my name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "No name please.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Just don't call me anything.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Can we skip this?", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I don't want to share my name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Leave the name out.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Don't bother with names.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Pass on the name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I'd rather stay anonymous.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Skip that part.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Uh, no names, thanks.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I don't want you calling me by any name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Let's not do names.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "You can skip that.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Move on without a name.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "None of your business.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Rather not, let's move on.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I prefer to not tell my name, sorry.", "label": "skip", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Hang on, someone's at the door.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "How did you know my name?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Where did you get that name?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "What's the weather?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Open Spotify.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Um.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Wait, what?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Can you say that again?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Is that from my account?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I agree.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "What's your name?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Sorry, I wasn't listening.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Hold on a second.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Why do you need my name?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Ollama.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Can you hear me?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Hmm, let me think.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Oh, one sec.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Hey Pano.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Turn it down a bit.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Does it matter what you call me?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Can I change it later?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "Uh, I, um, the.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "What happens if I say no?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "name_check", "text": "I've copied my key.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Sorry, can you go over that again?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Say that again.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Repeat that please.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "I missed that.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can you read it again, slower?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Slower please.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Pardon?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Come again?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Sorry, I didn't catch that.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Again please.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "One more time.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Read the terms again.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Could you read that out once more?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Uh, sorry, my kid was talking, can you repeat?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can you say it slower?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Too fast. Again please.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Start from the beginning.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Huh? Repeat it.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can you repeat the bit about the privacy policy?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Go back, I didn't hear the middle.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Sorry, run that by me again.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "I wasn't listening, say it again.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Repeat.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can you read the notice again?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Please repeat more slowly, my English is not so good.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Once again please.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Say the part about recordings again.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Sorry, can you read the whole thing again?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Could you just repeat what you said?", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "You lost me, say that one more time.", "label": "repeat", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What do you mean my answer is recorded?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What's recorded?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Where does my data go?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What's the training program?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What does liability mean?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can I read the terms?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Where can I read the privacy policy?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Do you sell my data?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Who hears my voice recordings?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Is my voice stored?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "How long do you keep my data?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can I delete my data later?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Is this sent to Projord?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Does it go to OpenAI?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What am I agreeing to exactly?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What's in the privacy policy?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Is the training program optional?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Do I have to be eighteen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What happens if I don't agree?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Can you show me the terms on screen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Are you listening all the time?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Does Projord see my screen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What's the difference between the terms and the privacy policy?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Um, what does Panoram collect?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Where are the terms?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Is my data used to train AI?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Do you record my screen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Which country's law applies?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Will you share anything with advertisers?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What does indemnify mean?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Yeah okay.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Sure.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Yeah fine.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Nah.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Okay, sounds good.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Yes.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Agreed.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "I accept.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "No way.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "I guess so.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Fine, whatever.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Yep yep.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "I'm okay with it.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Of course.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Nope, I don't.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Absolutely not.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Go on then.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "That's fine by me.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Alright.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Let's go.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Accept.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "No thanks.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Uh huh.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Open Chrome.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "What's the weather?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Um.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Jordy.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "OpenAI.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Hang on, someone's at the door.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "terms", "text": "Okay okay, I agree to everything.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'll pass for now.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No thanks.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Not now.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Maybe later.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Not interested.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Nah.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I don't agree.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No, I'd rather not.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Not today.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Ask me another time.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Nope.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Don't record me.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No recordings, thanks.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'd prefer not to.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Not for me.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Nah, skip it.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Later maybe.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No, I don't want that.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Pass.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Not right now, thanks.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'm not comfortable with that, so no.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "No way.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Definitely not.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'll think about it later.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Let's not.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Sorry, not interested.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'm good, thanks.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Maybe some other time.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Nah mate, no.", "label": "decline", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Would you see my passwords?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What's recorded?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it private?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Can I stop later?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Who sees the recordings?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it paid?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Do I get paid for it?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Do you record my screen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "How long do you keep the recordings?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Can I delete them?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Does it record my microphone too?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it only Excel or everything?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Will my boss see it?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Can I pause it?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What are the Training Terms?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What happens to the recordings?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Do you record when I'm doing my banking?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it anonymous?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Can I quit the program later?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What if I type a password?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Does it slow down my computer?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Who is the recording sent to?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it safe?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What do I get out of it?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is it every app or just the ones I pick?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Do people watch them or just a computer?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Why do you need recordings?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Do I have to be eighteen?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Is the data sold?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Can I read the training terms first?", "label": "ask", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Sure, why not.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Okay.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Sounds good.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Yes.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Yeah, go ahead.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Sure.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Alright then.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Fine by me.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I'm in.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Count me in.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Yes please.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Of course.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Let's do it.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Yep.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Happy to help.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Great.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "I accept.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Agreed.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Open Excel.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "What's the weather tomorrow?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Um.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Hang on.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Jordy.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Claude.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Yeah yeah.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Okay, I'm eighteen, sure.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Sounds fun.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Absolutely.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Hello?", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "training", "text": "Hmm.", "label": "none", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll just log in, I think.", "label": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Sign in please.", "label": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Use my Projord account for it.", "label": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Log in with my account.", "label": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I don't want to make an account.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Connect mine.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I'll use my own AI usage.", "label": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "I've got my own key for ChatGPT.", "label": "openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "The free one on my laptop.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"step": "connect", "text": "Run it on my computer.", "label": "local", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}

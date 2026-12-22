@@ -10,7 +10,7 @@
 //! small list of common words fixes them.
 //! Numbers, times, money and percentages are read as Italian words.
 //!
-//! Against misaki (`training/pronounce/it`): 2.4% phoneme error rate and 51% of sentences
+//! Against misaki (`projord-ai/training/pronounce/it`): 2.4% phoneme error rate and 51% of sentences
 //! exactly equal on 99 sentences written after the rules (0.2% and 96% on the 310 used to tune
 //! them). Most of what's left is open or closed stressed e/o, and stress on the third-to-last
 //! syllable of words the lists don't hold. About 10 µs a sentence.

@@ -1,0 +1,146 @@
+{"kind": "choice", "step": "choice", "text": "Sign in to Projord.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Let's do the Projord account.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "I'll sign in.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "projord please", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Use my Projord account.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Pro George account", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "sign me in", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "My own AI.", "want": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "I'd rather connect my own.", "want": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "The second one.", "want": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "I've got my own AI I want to use.", "want": "own_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Anthropic.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Can we use Claude?", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "antheropic", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Let's go with anthropics.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "clod please", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "ChatGPT.", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "OpenAI", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "I have an open AI key.", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Use something on this computer.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "I want it to run offline.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "choice", "text": "Ollama.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "OpenRouter.", "want": "service:openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "open router", "want": "service:openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "open rider please", "want": "service:openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "Let's try openrouter.", "want": "service:openrouter", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "Google Gemini.", "want": "service:gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "Gemini, it's free right? Let's do that.", "want": "service:gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "google one", "want": "service:gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "Anthropic please.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "the anthro pick one", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "Claude, I think.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "OpenAI.", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "service", "step": "own", "text": "chat gpt", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "local", "step": "own", "text": "The free one on this computer.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "local", "step": "own", "text": "I already have LM Studio.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "local", "step": "own", "text": "Use my local model.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "local", "step": "own", "text": "It's the Gemma one I downloaded.", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "local", "step": "own", "text": "I've got llama running in ollama", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "own", "text": "Actually, what were the choices again?", "want": "choices", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "own", "text": "Go back.", "want": "choices", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "own", "text": "Can I hear the options again?", "want": "choices", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "choice", "step": "own", "text": "Actually, I'll just sign in to Projord.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:openrouter", "text": "can we actually do anthropic", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:openrouter", "text": "Actually, let's do antheropic instead.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:openrouter", "text": "Wait, I'd rather use Claude.", "want": "service:anthropic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:openrouter", "text": "Never mind OpenRouter, let's do Gemini.", "want": "service:gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:anthropic", "text": "Forget the key, I'll sign in to Projord.", "want": "sign_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "change_mind", "step": "key:anthropic", "text": "Hmm, can I use a model on my computer instead?", "want": "this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:openrouter", "text": "Okay, I copied it.", "want": "key_copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:openrouter", "text": "Done, it's copied.", "want": "key_copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:openrouter", "text": "I've got the key.", "want": "key_copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:openrouter", "text": "copied", "want": "key_copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:anthropic", "text": "Alright I copied the key.", "want": "key_copied", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "key:openai", "text": "Never mind, not now.", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "key", "step": "key:openai", "text": "Stop, I don't want to do this right now.", "want": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "key:openrouter", "text": "can you move out of the way", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "key:openrouter", "text": "can you move out of that way", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "key:openrouter", "text": "Pano, you're blocking the button.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "key:openrouter", "text": "Move, I can't see the email box.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "key:openrouter", "text": "get out of the way please", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "choice", "text": "Pano, move to the top left.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "choice", "text": "Move over to the right side.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "sign_in", "text": "You're covering the sign in button.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "own", "text": "Pano, clear that.", "want": "control:pano clear", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "choice", "text": "Switch to the voice Fenrir.", "want": "control:voice", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "choice", "text": "Can you talk like an old computer?", "want": "control:voice", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "choice", "text": "Turn off voice replies.", "want": "control:voice", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "own", "text": "Stop listening.", "want": "control:stop listening", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "control", "step": "own", "text": "Pano, turn off.", "want": "control:stop listening", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "What's Projord's AI?", "want": "answer:projord_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "What do I get if I sign in?", "want": "answer:projord_ai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "Which one should I pick?", "want": "answer:which_is_best", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "What's the best option?", "want": "answer:which_is_best", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "Which do you recommend?", "want": "answer:which_is_best", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "What's an API key?", "want": "answer:keys", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "How do I get a key?", "want": "answer:keys", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "How much does this cost?", "want": "answer:cost", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "Is it free?", "want": "answer:cost", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "How does the free model work?", "want": "answer:this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "own", "text": "Is the local one any good?", "want": "answer:this_computer", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "Where does what I say go?", "want": "answer:privacy", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "Is my voice recorded?", "want": "answer:privacy", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "What can you do?", "want": "answer:what_pano_does", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "choice", "text": "What is Panoram for?", "want": "answer:what_pano_does", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "question", "step": "key:gemini", "text": "Where do I find the key on this page?", "want": "answer:keys", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "choice", "text": "Open Spotify.", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "choice", "text": "What's the weather tomorrow?", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "choice", "text": "Write me a poem about cats.", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "choice", "text": "Can you search for flights to Denver?", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "choice", "text": "What's two plus two?", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "own", "text": "Tell me a joke.", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "off_topic", "step": "own", "text": "Open my email.", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "Yeah I'll be there at six.", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "Mom, can you grab the door?", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "and then he said the meeting was moved", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "Subscribe and hit the bell for more videos.", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "hmm", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "choice", "text": "uh", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "key:openrouter", "text": "Where did I put my credit card?", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "key:openrouter", "text": "okay where's the create key button", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "key:openrouter", "text": "log in with google I guess", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "chatter", "step": "own", "text": "I'm not sure yet, give me a second.", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "Yes, download it.", "want": "free_model:yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "Sure, go ahead.", "want": "free_model:yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "yeah let's do it", "want": "free_model:yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "No thanks.", "want": "free_model:no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "Not right now.", "want": "free_model:no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "Nah, that's too big.", "want": "free_model:no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "free_model", "step": "free_model", "text": "Actually, let's use Gemini instead.", "want": "service:gemini", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "download", "step": "downloading", "text": "Stop the download.", "want": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "download", "step": "downloading", "text": "Cancel that.", "want": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "download", "step": "downloading", "text": "How long is this going to take, ugh, I'm getting coffee.", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "download", "step": "downloading", "text": "Actually stop, I'll use OpenAI.", "want": "service:openai", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Okay, I signed in.", "want": "signed_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Done, I approved it.", "want": "signed_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "I've logged in.", "want": "signed_in", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "I closed the page, can you open it again?", "want": "page_again", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Where did the page go?", "want": "page_again", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Never mind, I don't want to sign in.", "want": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Stop signing in.", "want": "cancel", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "what's my password again", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "sign_in", "step": "sign_in", "text": "Let me check my email for the code.", "want": "nothing", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Jordan.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Call me Jordan.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "You can call me Jordan.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "My name's Jordan Miller.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "It's Sam.", "want": "name:sam", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Just Sam is fine.", "want": "name:sam", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "I'd rather not say.", "want": "skip_name", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Skip that.", "want": "skip_name", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Can you move, you're in the way.", "want": "control:move", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name", "text": "Open Chrome first.", "want": "off_topic", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "Yes.", "want": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "Yep, that's right.", "want": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "Spot on.", "want": "yes", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "No.", "want": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "That's not it.", "want": "no", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordy", "text": "No, it's Jordan.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordy", "text": "Jordan, not Jordy.", "want": "name:jordan", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "name", "step": "name:Jordan", "text": "Let's skip the name.", "want": "skip_name", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "choice", "text": "Skip.", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "choice", "text": "I'll do it later.", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "own", "text": "Can we do this another time?", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "choice", "text": "Not right now, I'm busy.", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}
+{"kind": "pause", "step": "key:anthropic", "text": "Let's finish this later.", "want": "pause_setup", "source": "claude-code (Anthropic): to be replaced by people's lines (docs/setup-test-lines.md)"}

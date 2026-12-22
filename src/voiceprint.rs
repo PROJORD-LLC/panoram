@@ -406,7 +406,7 @@ const DIM: usize = 256;
 const ROWS: usize = 2560;
 const STEPS: usize = 13;
 /// Cosine similarity at or above which a voice is the person's. From the gate (docs in
-/// training/voiceprint/README.md): see the numbers there before changing it.
+/// projord-ai/training/voiceprint/README.md): see the numbers there before changing it.
 pub const THRESHOLD: f32 = 0.42;
 /// At most this many one-second windows per thing said (evenly spread), so the check stays
 /// quick and leaves the graphics card to the transcription. Measured in the gate.
@@ -586,7 +586,7 @@ pub fn similarity(a: &[f32], b: &[f32]) -> f32 {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Kaldi filterbank features, as WeSpeaker computes them (training/voiceprint/fbank.py)
+// Kaldi filterbank features, as WeSpeaker computes them (projord-ai/training/voiceprint/fbank.py)
 
 const FRAME: usize = 400;
 const HOP: usize = 160;
@@ -1078,7 +1078,7 @@ mod tests {
         }
     }
 
-    /// The gate (training/voiceprint/README.md): false accepts and false rejects at [`THRESHOLD`],
+    /// The gate (projord-ai/training/voiceprint/README.md): false accepts and false rejects at [`THRESHOLD`],
     /// and how long the check holds up the words, on this computer's model files.
     ///   PANORAM_VOICEPRINT_YOU=<folder of the user's 16 kHz clips, never in the repo>
     ///   PANORAM_VOICEPRINT_OTHERS=<folder of other voices' 16 kHz clips>

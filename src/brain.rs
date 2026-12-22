@@ -665,7 +665,7 @@ pub(crate) fn openai_tools() -> Vec<Value> {
 }
 
 /// The request Panoram sends a Chat Completions model, as templates (`Panoram --dump-request`):
-/// Projord's AI is trained on exactly this (training/projord_ai/prompt.py), so the served model
+/// Projord's AI is trained on exactly this (projord-ai/training/projord_ai/prompt.py), so the served model
 /// sees what it learned. Placeholders in braces are filled per step.
 pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
     use crate::agent;
@@ -727,7 +727,7 @@ fn image_part(b64: &str) -> Value {
 }
 
 /// Where the task set (taskset.rs `--save-requests`) keeps a copy of each OpenAI-format request
-/// it sends, to replay against a model server for a load test (cloud/projord-model). Only the
+/// it sends, to replay against a model server for a load test (projord-ai/cloud/projord-model). Only the
 /// task set sets it, with its made-up screens; the app never does.
 pub(crate) static SAVE_REQUESTS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 

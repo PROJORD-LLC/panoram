@@ -81,7 +81,7 @@ fn settings(provider: &str, model: &str) -> Result<RunSettings> {
         "gemini" | "google" => Provider::Gemini,
         "local" => Provider::Local,
         "openrouter" => Provider::OpenRouter,
-        // Projord's own model straight from its server (cloud/projord-model), not through the
+        // Projord's own model straight from its server (projord-ai/cloud/projord-model), not through the
         // relay: PANORAM_TASK_URL (the server's address plus /v1) and PANORAM_TASK_KEY.
         "projord" => Provider::Projord,
         other => bail!("unknown service {other}"),
@@ -199,7 +199,7 @@ pub fn dump_request(args: &[String]) -> Result<()> {
 }
 
 /// `Panoram --dump-router < situations.jsonl`: the router request Panoram sends for each situation,
-/// for training Projord Gate (training/gate) on exactly that. Each input line is a JSON object
+/// for training Projord Gate (projord-ai/training/gate) on exactly that. Each input line is a JSON object
 /// with `utterance` and optionally `recent`, `unfinished` (lists of lines), `busy` (the running
 /// task), `last_task` ([request, reply]) and `services` (connected services besides Projord). Each
 /// output line has `system` (the gate's instructions), `name_hint` (added when the person has
@@ -229,6 +229,28 @@ pub fn dump_router() -> Result<()> {
         let out = serde_json::json!({"system": system, "name_hint": crate::profile::NAME_HINT, "user": user});
         println!("{out}");
     }
+    Ok(())
+}
+
+/// `Panoram --dump-router-spec`: what Projord Gate is trained and tested against, as one JSON
+/// object: this Panoram's version, the gate's instructions, the name hint, Pano's control phrases
+/// and the router's hand-written test cases. The projord-ai repo keeps one per Panoram version
+/// (projord-ai/training/gate/panoram/).
+pub fn dump_router_spec() -> Result<()> {
+    let cases: Vec<Value> = crate::router::CASES
+        .iter()
+        .map(|(recent, unfinished, utterance, busy, expected)| {
+            json!({"recent": recent, "unfinished": unfinished, "utterance": utterance, "busy": busy, "expected": expected})
+        })
+        .collect();
+    let spec = json!({
+        "panoram_version": env!("CARGO_PKG_VERSION"),
+        "system": crate::router::gate_system(),
+        "name_hint": crate::profile::NAME_HINT,
+        "controls": crate::router::CONTROLS,
+        "cases": cases,
+    });
+    println!("{}", serde_json::to_string_pretty(&spec)?);
     Ok(())
 }
 

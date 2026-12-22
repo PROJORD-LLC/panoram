@@ -15,7 +15,7 @@
 //!
 //! A skill drives the game's keys and mouse, so Panoram runs only one signed by Projord's offline
 //! skill key: the tester service sends the signature beside the model (x-panoram-skill-signature,
-//! made by training/sign_skill.mjs on the owner's computer), it's kept next to the model
+//! made by projord-ai/training/sign_skill.mjs on the owner's computer), it's kept next to the model
 //! (model.sig), and it's checked every time a skill is used. The trainer's upload credentials
 //! can't make one.
 
@@ -102,11 +102,11 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
 }
 
 /// Projord's public keys for skills (Ed25519), by key id. The private halves never leave the
-/// owner's computer (docs/keys.md). Made with training/sign_skill.mjs.
+/// owner's computer (docs/keys.md). Made with projord-ai/training/sign_skill.mjs.
 const SKILL_KEYS: &[(&str, &str)] = &[("s1", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1yenfOYAYY=")];
 
 /// What a skill's signature signs: the program and the model file's fingerprint.
-/// training/sign_skill.mjs is the same.
+/// projord-ai/training/sign_skill.mjs is the same.
 fn signed_text(slug: &str, model: &[u8]) -> String {
     use sha2::Digest as _;
     let hash: String = sha2::Sha256::digest(model).iter().map(|b| format!("{b:02x}")).collect();
@@ -852,7 +852,7 @@ mod tests {
         assert!(!signed_with(&keys, "terraria", model, &sig.replacen("s1", "s2", 1)), "another key id");
         assert!(!signed_with(&keys, "terraria", model, ""), "unsigned");
         assert!(!signed_with(&[], "terraria", model, &sig), "no keys: nothing runs");
-        // training/sign_skill.mjs signs the same text.
+        // projord-ai/training/sign_skill.mjs signs the same text.
         assert_eq!(signed_text("t", b"abc"), "panoram-skill-v1|t|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 

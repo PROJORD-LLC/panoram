@@ -7,7 +7,7 @@
 //   - recordings of someone who's no longer a member (left while an upload was still arriving);
 //   - recordings made before the version 4 terms by a member who hasn't agreed to version 4, once
 //     30 days have passed since version 4 was released (TERMS_RELEASED in wrangler.jsonc). Until
-//     they agree, the trainer doesn't use them either (training/pano_train/loop.py).
+//     they agree, the trainer doesn't use them either (projord-ai/training/pano_train/loop.py).
 // Each deletes the recording's inbox entry too.
 
 import { envFirst } from "../../shared/env.js";

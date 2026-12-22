@@ -192,7 +192,7 @@ pub fn take_paused() -> Option<Step> {
 // --- What was meant ------------------------------------------------------------------------------
 
 /// The labels of the setup model's step heads: setup's tools as the model names them
-/// (training/setup/SPEC.md).
+/// (projord-ai/training/setup/SPEC.md).
 #[cfg(test)]
 pub const LABELS: &[&str] = &[
     "sign_in", "own_ai", "anthropic", "openai", "gemini", "openrouter", "this_computer", "choices", "pause_setup", "key_copied", "cancel",
@@ -221,7 +221,7 @@ pub(crate) fn every_step() -> Vec<Step> {
     vec![Step::Choice, Step::Own, Step::Key(Provider::Gemini), Step::FreeModel, Step::Downloading, Step::SignIn, Step::Name(None), Step::Name(Some("Sam".into()))]
 }
 
-/// The labels allowed at each step: its head's labels (training/setup/make_data.py `STEPS`, the
+/// The labels allowed at each step: its head's labels (projord-ai/training/setup/make_data.py `STEPS`, the
 /// same lists).
 pub(crate) fn allowed(step: &Step) -> Vec<&'static str> {
     const CHOOSE: &[&str] = &["sign_in", "own_ai", "anthropic", "openai", "gemini", "openrouter", "this_computer", "choices"];
@@ -248,7 +248,7 @@ const SURE: f32 = 0.6;
 /// How sure it must be to act without asking first ([`Meant::acts`]): higher, since a wrong action
 /// costs more than a question. Chosen on the first dev set (1,591 lines): at 0.85 it took 2 wrong
 /// actions without asking and asked first 210 times; at 0.6, 14 and 77. On the open model's dev set
-/// (training/setup, 3,058 lines), at 0.85: 2, and asked first 277 times.
+/// (projord-ai/training/setup, 3,058 lines), at 0.85: 2, and asked first 277 times.
 const SURE_TO_ACT: f32 = 0.85;
 
 /// What was meant by `heard` at `step`, or None when no setup model is approved (or the line
@@ -769,14 +769,14 @@ mod tests {
         }
     }
 
-    /// The dev set (training/setup/data/dev.jsonl, held-out frames and the sorter's gate), scored
+    /// The dev set (tests/models/setup/dev.jsonl, a copy from the projord-ai repo, held-out frames and the sorter's gate), scored
     /// the way the eval is, for choosing settings without looking at the eval.
     ///
     /// `cargo test --profile quick setup_ai::tests::dev -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn dev() {
-        let text = std::fs::read_to_string("training/setup/data/dev.jsonl").unwrap();
+        let text = std::fs::read_to_string("tests/models/setup/dev.jsonl").unwrap();
         let m = crate::setup_model::model().or_else(crate::setup_model::candidate).expect("no setup model");
         let (mut right, mut wrong_acts, mut asked, mut n) = (0, 0, 0, 0);
         for l in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -811,7 +811,7 @@ mod tests {
         println!("dev, as Panoram runs it: {:.1}% right ({right} of {n}), wrong actions without asking {wrong_acts}, asked first {asked}", 100.0 * right as f64 / n as f64);
     }
 
-    /// The eval set (training/setup/eval.jsonl), never trained on: setup as the set phrases and
+    /// The eval set (tests/models/setup/eval.jsonl, a copy from the projord-ai repo), never trained on: setup as the set phrases and
     /// sorter do it, then with the setup model (`PANORAM_SETUP_MODEL=<a .bin>` for a candidate
     /// file). `PANORAM_EVAL_SHOW=1` lists misses.
     ///
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     #[ignore]
     fn eval() {
-        let text = std::fs::read_to_string("training/setup/eval.jsonl").unwrap();
+        let text = std::fs::read_to_string("tests/models/setup/eval.jsonl").unwrap();
         let rows: Vec<Value> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
         let show = std::env::var_os("PANORAM_EVAL_SHOW").is_some();
         let score = |name: &str, get: &dyn Fn(&Step, &str) -> (String, bool, Duration)| {

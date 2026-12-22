@@ -133,7 +133,7 @@ pub fn choice(heard: &str) -> Option<Choice> {
 }
 
 /// What the set phrases below find in what was said, as a label from
-/// training/understand/SPEC.md.
+/// projord-ai/training/understand/SPEC.md.
 pub fn rules_label(heard: &str) -> Option<&'static str> {
     match choice(heard) {
         Some(Choice::Service(p)) => Some(match p {

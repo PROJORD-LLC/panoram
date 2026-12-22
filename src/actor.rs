@@ -13,7 +13,7 @@
 //!
 //! Anthropic's, OpenAI's and Google's terms don't allow their models' outputs (the clicks and
 //! keys they chose included) to train a competing model, so the trainer leaves those steps out
-//! (training/pano_train/actors.py), also when they came through OpenRouter or Projord's relay.
+//! (projord-ai/training/pano_train/actors.py), also when they came through OpenRouter or Projord's relay.
 //! Steps by Projord's own models and open models on this computer are kept: with how each request
 //! ended, they're what Projord's model learns from.
 //!
@@ -193,7 +193,7 @@ pub fn for_skill(program: &str) -> String {
 
 /// Whether training leaves this actor's steps out by default: Anthropic's, OpenAI's or Google's
 /// models (directly, through Projord's relay or through OpenRouter), and Pano's input whose model
-/// isn't known. The same rule as training/pano_train/actors.py.
+/// isn't known. The same rule as projord-ai/training/pano_train/actors.py.
 pub fn restricted(actor: &str) -> bool {
     const COMPANIES: [&str; 3] = ["anthropic", "openai", "google"];
     let parts: Vec<&str> = actor.split(':').collect();

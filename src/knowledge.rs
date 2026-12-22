@@ -77,7 +77,7 @@ fn applies(note: &Note, norm: &str, front: &str) -> bool {
     note.triggers.iter().any(|t| matches(norm, t)) || note.apps.iter().any(|a| matches(front, a))
 }
 
-/// The notes as `--dump-request` gives them (training/projord_ai/prompt.py picks them per request
+/// The notes as `--dump-request` gives them (projord-ai/training/projord_ai/prompt.py picks them per request
 /// the way [`notes_with`] does), with `checks`: what [`topics_for`] gives for a few requests, so
 /// the trainer can tell its matching is still the same.
 pub(crate) fn dump() -> serde_json::Value {
