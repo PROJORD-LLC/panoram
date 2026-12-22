@@ -166,11 +166,14 @@ pub fn sync_from_account() -> Option<String> {
 /// the AI never writes the marker then.
 pub fn ai_hint() -> &'static str {
     if name().is_some() {
-        "\n\nThe user has told Pano their name. You don't know it: write {name} exactly where you'd say it, and Panoram puts it in when your reply is shown, spoken or typed. Address them by name only where a person naturally would, such as a greeting, a thank-you, or now and then at the start of a reply; most replies don't use it. Never guess or spell out the name, and never ask for it."
+        NAME_HINT
     } else {
         ""
     }
 }
+
+/// What [`ai_hint`] adds when the person has told Pano their name.
+pub const NAME_HINT: &str = "\n\nThe user has told Pano their name. You don't know it: write {name} exactly where you'd say it, and Panoram puts it in when your reply is shown, spoken or typed. Address them by name only where a person naturally would, such as a greeting, a thank-you, or now and then at the start of a reply; most replies don't use it. Never guess or spell out the name, and never ask for it.";
 
 /// Puts the name into text from the AI. With no name, the marker comes out along with the comma
 /// or space around it ("Done, {name}." is "Done.").

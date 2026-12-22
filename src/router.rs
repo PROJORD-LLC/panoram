@@ -133,6 +133,12 @@ pub(crate) fn system() -> String {
     fill(SYSTEM)
 }
 
+/// The gate's instructions, as every AI but the small model on this computer gets them
+/// (`--dump-router`, for training Projord Gate on exactly this).
+pub(crate) fn gate_system() -> String {
+    fill(GATE)
+}
+
 fn fill(text: &str) -> String {
     let list: Vec<String> = CONTROLS.iter().map(|c| format!("\"{c}\"")).collect();
     let or_list = |v: Vec<&str>| match v.split_last() {
@@ -177,6 +183,19 @@ pub(crate) fn prompt(
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
 ) -> String {
+    let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
+    prompt_with(recent, unfinished, utterance, running_task, last_task, &services)
+}
+
+/// [`prompt`] with the connected services given (`--dump-router` builds training requests with it).
+pub(crate) fn prompt_with(
+    recent: &[String],
+    unfinished: &[String],
+    utterance: &str,
+    running_task: Option<&str>,
+    last_task: Option<&(String, String)>,
+    services: &[String],
+) -> String {
     let mut user = String::new();
     user.push_str("<recent_transcript>\n");
     if recent.is_empty() {
@@ -206,7 +225,6 @@ pub(crate) fn prompt(
             "<most_recent_task>\nrequest: {req}\nassistant replied: {result}\n</most_recent_task>\n"
         ));
     }
-    let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
     user.push_str(&format!("<connected_services>Projord{}</connected_services>\n", services.iter().map(|n| format!(", {n}")).collect::<String>()));
     user.push_str(&format!("<new_utterance>{utterance}</new_utterance>"));
     user
