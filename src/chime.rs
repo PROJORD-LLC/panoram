@@ -1,6 +1,8 @@
-//! Panoram's sounds: the intro the first time it ever starts, the start chime every other time,
-//! and the quit chime when it closes normally. Built into Panoram (assets/sounds: 48 kHz, 16-bit
-//! stereo) and played on the default speakers.
+//! Panoram's sounds, each a piece of the "Daisy Bell" chorus (Harry Dacre, 1892), in G major: the
+//! intro the first time it ever starts, the start chime every other time and on waking, the quit
+//! chime when it closes normally, and five short ones for moments Pano doesn't put into words
+//! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task).
+//! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
 //!
 //! A sound that can't play (no speakers, a device that refuses, Panoram being ended) is skipped
 //! quietly: nothing here can stop Panoram starting or closing.
@@ -13,12 +15,30 @@ use std::time::Duration;
 static INTRO: &[u8] = include_bytes!("../assets/sounds/intro.wav");
 static START: &[u8] = include_bytes!("../assets/sounds/start.wav");
 static QUIT: &[u8] = include_bytes!("../assets/sounds/quit.wav");
+static SLEEP: &[u8] = include_bytes!("../assets/sounds/sleep.wav");
+static STOPPED: &[u8] = include_bytes!("../assets/sounds/stopped.wav");
+static HEARD_NOTHING: &[u8] = include_bytes!("../assets/sounds/heard_nothing.wav");
+static WAITING: &[u8] = include_bytes!("../assets/sounds/waiting.wav");
+static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.wav");
 
 #[derive(Clone, Copy, Debug)]
 pub enum Sound {
+    /// D B G D: "Dai-sy, Dai-sy".
     Intro,
+    /// D B: the first "Dai-sy".
     Start,
+    /// G D: the second "Dai-sy".
     Quit,
+    /// D alone, the end of the quit chime: a pause, not a goodbye.
+    Sleep,
+    /// A, short: the accented "sweet" / "seat".
+    Stopped,
+    /// E F#: "Give me…", left unfinished.
+    HeardNothing,
+    /// E G D: "an-swer, do", ending on a question.
+    Waiting,
+    /// A D G: "built for two", home.
+    TaskFinished,
 }
 
 /// The sounds' sample rate and channels (checked in a test).
@@ -32,6 +52,11 @@ impl Sound {
             Sound::Intro => INTRO,
             Sound::Start => START,
             Sound::Quit => QUIT,
+            Sound::Sleep => SLEEP,
+            Sound::Stopped => STOPPED,
+            Sound::HeardNothing => HEARD_NOTHING,
+            Sound::Waiting => WAITING,
+            Sound::TaskFinished => TASK_FINISHED,
         };
         &wav[44..]
     }
@@ -49,6 +74,53 @@ pub fn play(sound: Sound) -> Duration {
     });
     sound.length()
 }
+
+/// Plays a sound, and returns once its notes are over, so words said next follow it rather than
+/// talk over it. For "didn't catch that" before Pano asks again.
+pub fn play_before_words(sound: Sound) {
+    if cfg!(test) {
+        return;
+    }
+    // The silence played before every sound (LEAD_MS) counts too.
+    std::thread::sleep(play(sound) + Duration::from_millis(LEAD_MS as u64));
+}
+
+/// Plays a sound once Pano has finished saying what it's saying (or straight away when it won't
+/// be saying anything): the "your turn" after a question, the "done" after a long task's reply.
+/// `expect_speech`: words were just sent to the voice, so wait for them to start first.
+pub fn after_speech(sound: Sound, expect_speech: bool) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("chime-after".into()).spawn(move || {
+        let speaking = crate::voice::speaking_now;
+        if expect_speech && crate::voice::live() {
+            // The first sentence is made before it's heard.
+            let until = std::time::Instant::now() + SPEECH_START;
+            while !speaking() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // Quiet for a moment, not just a gap between two lines.
+        let until = std::time::Instant::now() + SPEECH_MAX;
+        let mut quiet = std::time::Instant::now();
+        while std::time::Instant::now() < until {
+            if speaking() {
+                quiet = std::time::Instant::now();
+            } else if quiet.elapsed() >= QUIET {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = play_now(sound);
+    });
+}
+
+/// How long [`after_speech`] waits for words to start, then for them to end, and how long it
+/// must be quiet.
+const SPEECH_START: Duration = Duration::from_secs(5);
+const SPEECH_MAX: Duration = Duration::from_secs(60);
+const QUIET: Duration = Duration::from_millis(300);
 
 /// Plays a sound and waits for it to finish (at most its length and a little more), for the quit
 /// chime before Panoram exits.
@@ -159,7 +231,7 @@ mod tests {
 
     #[test]
     fn sounds_are_48k_16_bit_stereo() {
-        for wav in [INTRO, START, QUIT] {
+        for wav in [INTRO, START, QUIT, SLEEP, STOPPED, HEARD_NOTHING, WAITING, TASK_FINISHED] {
             assert_eq!(&wav[0..4], b"RIFF");
             assert_eq!(&wav[36..40], b"data", "the samples start right after a 44-byte header");
             assert_eq!(u16::from_le_bytes([wav[22], wav[23]]) as usize, CHANNELS);
@@ -168,5 +240,10 @@ mod tests {
         }
         assert!((Sound::Intro.length().as_secs_f32() - 3.0).abs() < 0.01);
         assert!((Sound::Start.length().as_secs_f32() - 1.714).abs() < 0.01);
+        // The short ones stay short.
+        for s in [Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished] {
+            assert!(s.length() < Duration::from_millis(1300), "{s:?} is {:?}", s.length());
+        }
+        assert!(Sound::Stopped.length() < Duration::from_millis(600));
     }
 }

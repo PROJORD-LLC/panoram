@@ -102,6 +102,8 @@ pub fn retrying() {
 pub fn unclear() {
     UNCLEAR.fetch_add(1, Ordering::Relaxed);
     crate::overlay::wake();
+    // Heard too, before Pano asks again (chime.rs).
+    crate::chime::play_before_words(crate::chime::Sound::HeardNothing);
 }
 
 /// A request reached its service (`true`), or couldn't connect (`false`). A failure checks in

@@ -1299,6 +1299,8 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
     ui.status("Waiting for your answer");
     // Said even with spoken replies off: the action waits on it.
     let _ = speak.send(format!("{}{}", crate::voice::ALWAYS, q));
+    // Then the "your turn" chime: Pano is waiting for a yes.
+    crate::chime::after_speech(crate::chime::Sound::Waiting, true);
 
     let started = Instant::now();
     let mut ask = ASK.lock().unwrap_or_else(|e| e.into_inner());
