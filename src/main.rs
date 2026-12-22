@@ -37,6 +37,7 @@ mod setup_ai;
 mod setup_model;
 mod sleep;
 mod history;
+mod home;
 mod tray;
 mod care;
 mod training_voice;
@@ -161,6 +162,19 @@ fn main() -> eframe::Result {
         if let Err(e) = bundle::fetch_into(std::path::Path::new(&dir)) {
             eprintln!("--fetch-models failed: {e:#}");
             std::process::exit(1);
+        }
+        return Ok(());
+    }
+    // Searches this network for devices and lists what it found (home/), for trying discovery.
+    if std::env::args().nth(1).as_deref() == Some("--home-scan") {
+        let (found, heard) = home::discover::all(home::discover::WAIT);
+        println!("heard the network: {}", if heard { "yes" } else { "no" });
+        for d in found {
+            println!("{:<14} {:<30} {}:{} {}", d.brand.name(), d.name, d.host, d.port, if d.brand.controllable() { "controllable" } else { "found only" });
+        }
+        println!("Everything that answered:");
+        for line in home::discover::survey(home::discover::WAIT) {
+            println!("  {line}");
         }
         return Ok(());
     }
