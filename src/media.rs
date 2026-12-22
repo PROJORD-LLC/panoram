@@ -6,8 +6,9 @@
 //! the title, who it's by, the cover, how far in it is. So "pause", "skip" and "what's playing?"
 //! work for Spotify, a browser, a music app or a video player alike, with no account to connect.
 //!
-//! The player shows in the bar only once the person has asked about what's playing (it doesn't
-//! pop up for every video they watch), and then stays until the sound ends or they close it. While
+//! The player shows in the bar only once the person has asked about what's playing, or asked
+//! Pano to play something (it doesn't pop up for every video they watch), and then stays until
+//! the sound ends or they close it. While
 //! the person or Pano talks, the playing app is turned down, and back up after (Windows and
 //! Linux). Starting something new stops what was playing.
 
@@ -118,6 +119,42 @@ fn show(now: Now) {
     crate::overlay::wake();
     watch();
 }
+
+/// Whether a request asks for something to be played or listened to ("play pano start.wav in my
+/// downloads", "put on some music").
+pub fn asks_to_play(request: &str) -> bool {
+    let w = format!(" {} ", words(request));
+    [" play ", " playing ", " listen ", " put on ", " start song ", " start music ", " start video "].iter().any(|k| w.contains(k))
+}
+
+/// For a task that asks to play something: watches for up to [`PLAY_WAIT`] for sound that wasn't
+/// playing when it started, and shows it in the player, as if the person had asked what's
+/// playing. A file opened in another app (Media Player, a browser) reports itself to the system
+/// like any other.
+pub fn show_when_it_plays(request: &str) {
+    if !asks_to_play(request) {
+        return;
+    }
+    let before = sys::now(false).filter(|n| n.playing).map(|n| (n.app, n.title));
+    let _ = std::thread::Builder::new().name("media-wait".into()).spawn(move || {
+        let start = Instant::now();
+        while start.elapsed() < PLAY_WAIT {
+            std::thread::sleep(Duration::from_millis(700));
+            if let Some(n) = sys::now(false).filter(|n| n.playing) {
+                if before.as_ref() != Some(&(n.app.clone(), n.title.clone())) {
+                    if let Some(n) = sys::now(true) {
+                        show(n);
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// How long [`show_when_it_plays`] waits for the sound to start: opening an app and a file takes
+/// a while.
+const PLAY_WAIT: Duration = Duration::from_secs(25);
 
 /// While the player is up: read what's playing every second, and close it when the sound has
 /// ended, gone, or stayed paused for a while.
@@ -722,6 +759,16 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hears_asks_to_play() {
+        for yes in ["play pano start.wav in my downloads folder", "Pano, put on some music", "can you play the latest episode", "I want to listen to my playlist"] {
+            assert!(asks_to_play(yes), "{yes}");
+        }
+        for no in ["open my downloads folder", "what's the weather", "display settings"] {
+            assert!(!asks_to_play(no), "{no}");
+        }
+    }
 
     #[test]
     fn hears_media_requests() {

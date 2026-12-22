@@ -3173,6 +3173,8 @@ fn controller(
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));
+                // Asked to play something: the bar's player shows it once it starts (media.rs).
+                crate::media::show_when_it_plays(&asked_for);
                 fragments.clear();
                 last_command_at = Some(Instant::now());
                 // You talked over Panoram with a new request: stop speaking and get to it.
