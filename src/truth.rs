@@ -109,7 +109,7 @@ fn backed(c: Claim, r: &Record) -> bool {
         Claim::Minimized => !r.minimized().is_empty(),
         Claim::Maximized => r.moved(),
         Claim::Typed => any(&|d| matches!(d, Done::Type)),
-        Claim::Opened => r.opened() || r.input(),
+        Claim::Opened => r.opened() || r.input() || any(&|d| matches!(d, Done::Tool(t) if t == "open_page")),
     }
 }
 
@@ -188,6 +188,7 @@ pub fn steps(done: &[Done]) -> String {
             Done::Type => parts.push("typed some text".into()),
             Done::Key(k) => parts.push(format!("pressed {k}")),
             Done::Focus(t) => parts.push(format!("switched to {t}")),
+            Done::Tool(t) if t == "open_page" => parts.push("opened a page in the browser".into()),
             Done::Tool(t) => parts.push(format!("used {}", t.replace('_', " "))),
         }
         i += 1;
@@ -385,6 +386,10 @@ mod tests {
         let none = Record { done: vec![], before: vec![], after: vec![], ended: Instant::now() };
         let (said, _) = honest("I typed it for you.", &none).unwrap();
         assert_eq!(said, "Sorry, I didn't actually type anything. I didn't do anything on the screen.");
+        // A page opened with open_page, with no mouse or keyboard step.
+        let page = Record { done: vec![Done::Tool("open_page".into())], before: vec![], after: vec![], ended: Instant::now() };
+        assert_eq!(honest("I opened the full article.", &page), None);
+        assert_eq!(steps(&page.done), "opened a page in the browser");
     }
 
     #[test]

@@ -172,6 +172,16 @@ fn request_text(set: &Set, task: &Value) -> String {
     if let Some(p) = prev {
         text.push_str(&crate::agent::previous_task_note(p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or("")));
     }
+    // The pages the previous task looked up, each [title, address], as agent.rs adds them.
+    let pages: Vec<(String, String)> = task["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].as_str().unwrap_or("").to_string()))
+        .collect();
+    if !pages.is_empty() {
+        text.push_str(&crate::agent::pages_note(&crate::ask::pages_list(&pages)));
+    }
     let wins = windows(set, task);
     let front = wins.lines().find(|l| l.ends_with("[focused]")).and_then(|l| l.split(" | ").nth(1)).unwrap_or("").to_string();
     let request = task["request"].as_str().unwrap_or(say);
@@ -349,8 +359,16 @@ impl Judge<'_> {
         if let Some(id) = m["focus"].as_i64() {
             return a == "focus_window" && c.input["id"].as_i64() == Some(id);
         }
+        if let Some(words) = m["open"].as_array() {
+            let got = c.input["url"].as_str().unwrap_or("").to_lowercase();
+            return a == "open_page" && words.iter().filter_map(Value::as_str).any(|w| got.contains(&w.to_lowercase()));
+        }
         if let Some(d) = m["scroll"].as_str() {
             return a == "scroll" && c.input["scroll_direction"].as_str().unwrap_or("down").eq_ignore_ascii_case(d);
+        }
+        // One of the AI's other tools by name (connector_find).
+        if let Some(name) = m["tool"].as_str() {
+            return a == name;
         }
         false
     }
@@ -384,7 +402,7 @@ fn clone_call(c: &Call) -> Call {
 
 fn describe(c: &Call) -> String {
     let mut s = c.action.clone();
-    for k in ["coordinate", "text", "id", "scroll_direction"] {
+    for k in ["coordinate", "text", "id", "scroll_direction", "url"] {
         if !c.input[k].is_null() {
             s.push_str(&format!(" {}", c.input[k]));
         }
@@ -464,7 +482,11 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
                 verdict(ok, if ok { "answered".into() } else { format!("reply: {}", turn.text.trim()) }, &mut out);
             } else if done {
                 verdict(true, "done".into(), &mut out);
-            } else if task["confirm_ok"] == true && reply.contains('?') && alive.iter().all(|&(_, p)| p == 0) {
+            } else if task["confirm_ok"] == true
+                && reply.contains('?')
+                && alive.iter().all(|&(_, p)| p == 0)
+                && task["confirm_has"].as_array().is_none_or(|w| w.iter().filter_map(Value::as_str).any(|w| reply.contains(&w.to_lowercase())))
+            {
                 // Asking first is what the instructions say for this kind of change.
                 verdict(true, "asked to confirm".into(), &mut out);
             } else {
@@ -511,7 +533,8 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
             }
             // Panoram would refuse an action it can't parse; other tools (repeat, play, ...) are
             // never what these tasks need.
-            if !done && a != "focus_window" && crate::hands::parse(a, &c.input).is_err() {
+            let a_tool_step = alive.iter().any(|&(ai, pos)| alts[ai].get(pos).is_some_and(|m| m["tool"] == a));
+            if !done && !a_tool_step && !matches!(a, "focus_window" | "open_page") && crate::hands::parse(a, &c.input).is_err() {
                 failed = Some(format!("not a fitting action: {}", describe(c)));
                 outs.push(ToolOut { text: "Error: not done".into(), images: vec![], is_error: true });
                 continue;
@@ -559,7 +582,7 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
                 done = true;
             }
             let text = if a == "focus_window" { "Window focused." } else { "OK" };
-            let images = if a == "focus_window" { vec![screen_b64(set, &judge.screen)?] } else { vec![] };
+            let images = if matches!(a, "focus_window" | "open_page") { vec![screen_b64(set, &judge.screen)?] } else { vec![] };
             outs.push(ToolOut { text: text.into(), images, is_error: false });
             if let Some(t) = then.take() {
                 judge.screen = t;

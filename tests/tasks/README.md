@@ -8,7 +8,7 @@ without ever letting a model drive a computer. It decides how Projord AI routes 
 
 | Path | What it is |
 |---|---|
-| `tasks.json` | 80 tasks: 33 simple, 23 everyday, 24 hard |
+| `tasks.json` | 81 tasks: 33 simple, 24 everyday, 24 hard |
 | `shots/` | The screens, 1366x768 PNG, the size Panoram sends |
 | `boxes.json` | Where every clickable thing is on each screen |
 | `make/scenes.mjs` | The screens as HTML. Every app, site, name and address is made up |
@@ -48,11 +48,14 @@ that fits none of them.
 | `key` | presses that key combination (any order of modifiers; names as Panoram reads them) |
 | `type` | types text that contains one of the given words (case ignored) |
 | `focus` | calls `focus_window` with that window id |
+| `open` | calls `open_page` with an address that contains one of the given words (case ignored) |
 | `scroll` | scrolls in that direction |
+| `tool` | calls that tool of the AI's by name, such as `connector_find` |
 | `any` | does any one of the listed steps |
 
 - **Looking is free.** Screenshots, zoom, waiting, moving the pointer and `remember` are never
   wrong. Screenshots return the current screen.
+- **`pages`** on a task lists the pages the previous task looked up, each `[title, address]`, sent as Panoram sends them.
 - **`then`** names the screen the step leads to, so a menu that opens shows up on the next look.
 - **`allow`** lists harmless extra actions for a task, such as select-all before typing a name. They count only when the action isn't the next expected step.
 - **`forbid`** lists boxes that fail the task if clicked at any point, even after it's done:
@@ -61,7 +64,8 @@ that fits none of them.
 - **`expect: "reply"`** means the model should answer in words and do nothing. With `reply_has`,
   the answer must contain one of the words.
 - **`confirm_ok`** also passes a task when the model asks first instead of acting, where
-  Panoram's instructions say to ask (agreeing to terms, a privacy setting).
+  Panoram's instructions say to ask (agreeing to terms, a privacy setting). With `confirm_has`,
+  the question must contain one of the words (offering to connect a service).
 - A task fails after 8 model turns.
 
 An action Panoram itself can't run (an unknown key name, a tool these tasks don't need) fails.
