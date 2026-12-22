@@ -77,6 +77,9 @@ flate2 = "1"
 # A developer build that carries ONNX Runtime (36 MB of DLLs) to check Panoram's engine against:
 # cargo build --release --features reference-runtime, then Panoram --skill-compare <model>.
 reference-runtime = ["dep:ort"]
+# The local test copy, pointed at servers on this computer (src/local_servers.rs, docs/LOCAL-TEST.md).
+# Built only by scripts/local-test.ps1, with --profile local-test; never in a release build.
+local-servers = []
 
 [target.'cfg(windows)'.dependencies]
 uiautomation = "0.26.0"
@@ -190,6 +193,12 @@ opt-level = "s"
 inherits = "release"
 lto = false
 codegen-units = 16
+
+# The local test copy (scripts/local-test.ps1): quick's speed, with debug assertions on, which the
+# local-servers feature requires.
+[profile.local-test]
+inherits = "quick"
+debug-assertions = true
 
 [profile.dev.package."*"]
 opt-level = 3

@@ -480,10 +480,20 @@ fn default_voice() -> String {
     crate::voices::DEFAULT_VOICE.to_string()
 }
 
+#[cfg(not(feature = "local-servers"))]
 pub fn app_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Panoram")
+}
+
+/// The local test copy's own folder, apart from the normal copy's (local_servers.rs).
+#[cfg(feature = "local-servers")]
+pub fn app_dir() -> PathBuf {
+    match crate::local_servers::APP_DIR {
+        Some(dir) => PathBuf::from(dir),
+        None => dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::local_servers::APP_NAME),
+    }
 }
 
 pub fn config_path() -> PathBuf {

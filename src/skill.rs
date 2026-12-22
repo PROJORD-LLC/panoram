@@ -80,7 +80,7 @@ pub fn slug(name: &str) -> String {
 }
 
 fn folder(slug: &str) -> Option<PathBuf> {
-    Some(dirs::data_local_dir()?.join("Panoram").join("skills").join(slug))
+    Some(crate::config::app_dir().join("skills").join(slug))
 }
 
 /// How a skill file starts (the trainer's model.MAGIC).
@@ -317,7 +317,7 @@ mod reference {
         }
 
         fn load() -> Result<ort::environment::Environment> {
-            let dir = dirs::data_local_dir().ok_or_else(|| anyhow!("no data folder"))?.join("Panoram").join("onnxruntime").join(VERSION);
+            let dir = crate::config::app_dir().join("onnxruntime").join(VERSION);
             std::fs::create_dir_all(&dir)?;
             for (name, bytes) in FILES {
                 let path = dir.join(name);

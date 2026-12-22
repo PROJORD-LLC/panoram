@@ -1,6 +1,6 @@
 // Panoram: hands-free, voice-driven PC control.
 // Copyright (c) 2026 PROJORD LLC. Licensed under the MIT License (see LICENSE).
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(any(not(debug_assertions), feature = "local-servers"), windows_subsystem = "windows")]
 
 mod about;
 mod actor;
@@ -10,6 +10,8 @@ mod lang;
 mod account;
 mod agreement;
 mod ask;
+#[cfg(feature = "local-servers")]
+mod local_servers;
 mod autostart;
 mod agent;
 mod backdrop;

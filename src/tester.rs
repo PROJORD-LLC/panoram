@@ -49,7 +49,10 @@ mod censor;
 mod keyframes;
 mod thin;
 
+#[cfg(not(feature = "local-servers"))]
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
+#[cfg(feature = "local-servers")]
+pub const SERVICE: &str = crate::local_servers::TESTER_URL;
 /// Bump when the tester terms change: testers who joined earlier are asked again.
 pub const TERMS_VERSION: u32 = 4;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/training-terms";
