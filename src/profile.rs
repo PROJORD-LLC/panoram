@@ -44,6 +44,9 @@ struct Stored {
     /// The computer's language was offered at setup (plan part I), either answer.
     #[serde(default)]
     language_offered: bool,
+    /// What the user renamed Pano to (name.rs); empty while it's Pano.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pano_name: String,
 }
 
 static CACHE: Mutex<Option<Stored>> = Mutex::new(None);
@@ -92,6 +95,15 @@ pub fn forget_name() {
         },
         true,
     );
+}
+
+/// What the user renamed Pano to, if they did (name.rs).
+pub fn pano_name() -> Option<String> {
+    with(|s| (!s.pano_name.is_empty()).then(|| s.pano_name.clone()), false)
+}
+
+pub fn set_pano_name(name: Option<&str>) {
+    with(|s| s.pano_name = name.unwrap_or_default().to_string(), true);
 }
 
 pub fn name_asked() -> bool {

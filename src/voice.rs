@@ -501,7 +501,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                 // Pano's own lines in the current language (lang/mod.rs); a reply being streamed
                 // is the AI's, already in it.
                 let first_text = if streamed { first_text } else { crate::lang::tr(&first_text).into_owned() };
-                let mut buf = if voiced.is_some() { String::new() } else { crate::profile::fill(&first_text) };
+                let mut buf = if voiced.is_some() { String::new() } else { spoken_as(crate::profile::fill(&first_text)) };
                 match &voiced {
                     Some(lines) => note_starting(&lines.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" ")),
                     None => note_starting(&buf),
@@ -603,7 +603,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Sender<String> {
                         }
                         Ok(m) => {
                             let m = m.strip_prefix(PART).unwrap_or(&m);
-                            buf.push_str(&crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m)));
+                            buf.push_str(&spoken_as(crate::profile::fill(m.strip_prefix(ALWAYS).unwrap_or(m))));
                         }
                         Err(_) => done = true,
                     }
@@ -757,4 +757,10 @@ mod stream_tests {
         assert_eq!(complete_sentences(&mut buf, true), vec!["Done"]);
         assert!(buf.is_empty());
     }
+}
+
+/// Pano's words with its new name (name.rs). The terms, read while nothing may stop them
+/// (interrupt.rs `hold`), stay word for word.
+fn spoken_as(text: String) -> String {
+    if crate::interrupt::held() { text } else { crate::name::said(&text) }
 }
