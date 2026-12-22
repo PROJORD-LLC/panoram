@@ -18,6 +18,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long an ignored, possibly unfinished utterance can still be joined to what's said next.
+/// Set when one of Pano's questions (renaming, agreeing again) heard a turn-off phrase: Panoram
+/// goes to sleep, as it does from the conversation ([`Engine::went_to_sleep`]). Cleared at each start.
+static SLEEP_ASKED: AtomicBool = AtomicBool::new(false);
+
 const FRAGMENT_WINDOW: Duration = Duration::from_secs(10);
 const MAX_FRAGMENTS: usize = 3;
 /// How long after a command a bare "more" / "again" still refers to it.
@@ -92,6 +96,7 @@ impl Engine {
         greeting: Option<String>,
         first: Option<ears::Heard>,
     ) -> Engine {
+        SLEEP_ASKED.store(false, Ordering::Relaxed);
         let (overlay, voice_meter) = match bar {
             Some(b) => b,
             None => {
@@ -176,9 +181,11 @@ impl Engine {
         self.running.load(Ordering::Relaxed)
     }
 
-    /// Whether it stopped to go to sleep ("Pano, go to sleep"), rather than to turn off.
+    /// Whether it stopped to go to sleep: asked by voice to sleep, turn off, shut down or stop
+    /// listening, in the conversation or in one of its questions. Only the tray icon turns
+    /// Panoram fully off.
     pub fn went_to_sleep(&self) -> bool {
-        self.asleep.load(Ordering::Relaxed)
+        self.asleep.load(Ordering::Relaxed) || SLEEP_ASKED.load(Ordering::Relaxed)
     }
 
     /// Why it turned itself off, once `is_running` is false.
@@ -731,7 +738,7 @@ fn rename_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>,
             continue;
         }
         if router::is_turn_off(&heard.text) {
-            crate::chime::play(crate::chime::Sound::Quit);
+            SLEEP_ASKED.store(true, Ordering::Relaxed);
             running.store(false, Ordering::Relaxed);
             return;
         }
@@ -1733,8 +1740,9 @@ fn agree_again_by_voice(
             continue;
         }
         if router::is_turn_off(&heard.text) {
-            // Turning off by voice ends on the same chime as quitting.
-            crate::chime::play(crate::chime::Sound::Quit);
+            // Asleep, as anywhere else; before agreeing there's nothing to wake to, so main.rs
+            // turns Panoram off instead.
+            SLEEP_ASKED.store(true, Ordering::Relaxed);
             running.store(false, Ordering::Relaxed);
             return Agreed::Off;
         }
@@ -2247,9 +2255,12 @@ fn controller(
             current = None;
         }
 
-        // "Pano, go to sleep" (part K): the bar closes and Panoram listens for its name only
-        // (sleep.rs, main.rs). Checked before turning off, which shares some of the words.
-        if crate::sleep::asks_sleep(&raw) {
+        // "Pano, go to sleep", "turn off", "shut down", "stop listening" (part K; all the same
+        // since December 22, 2026): the bar closes and Panoram listens for its name only
+        // (sleep.rs, main.rs), so it keeps running and wakes only when called. Checked here,
+        // before the router, so it works even while a task is running and never waits on the
+        // network. Only the tray icon turns Panoram fully off.
+        if crate::sleep::asks_sleep(&raw) || router::is_turn_off(&raw) {
             ui.user(raw.clone());
             echo.hush();
             if let Some(t) = &current {
@@ -2264,27 +2275,6 @@ fn controller(
             telemetry::utterance(&raw, "sleep", None);
             running.store(false, Ordering::Relaxed);
             ui.status("Asleep");
-            break;
-        }
-
-        // "Disable the program" / "turn yourself off": like pressing Disable. Checked here, before
-        // the router, so it works even while a task is running and never waits on the network.
-        if router::is_turn_off(&raw) {
-            // Turning off by voice ends on the same chime as quitting.
-            crate::chime::play(crate::chime::Sound::Quit);
-            ui.user(raw.clone());
-            echo.hush();
-            if let Some(t) = &current {
-                t.cancel.store(true, Ordering::Relaxed);
-            }
-            if let Ok(mut r) = off_reason.lock() {
-                *r = format!("you said \u{201c}{}\u{201d}", raw.trim().trim_end_matches(['.', '!']));
-            }
-            ui.log("Turned off by voice.");
-            ui.clear_caption();
-            telemetry::utterance(&raw, "turn_off", None);
-            running.store(false, Ordering::Relaxed);
-            ui.status("Off");
             break;
         }
 
