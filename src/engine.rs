@@ -127,7 +127,9 @@ impl Engine {
             crate::hotkey::watch_escape(running.clone(), move || {
                 if let Ok(c) = cancel.lock() {
                     if let Some(flag) = c.as_ref() {
-                        flag.store(true, Ordering::Relaxed);
+                        if !flag.swap(true, Ordering::Relaxed) {
+                            crate::chime::play(crate::chime::Sound::Stopped);
+                        }
                     }
                 }
                 ui.log("Escape pressed: stopping the task.");
@@ -2849,6 +2851,10 @@ fn controller(
         // Instant local interrupt: never wait on the network to stop the hands.
         if router::is_stop_phrase(&raw) {
             ui.user(raw.clone());
+            // Something was stopped (a task, or Pano talking): the stop chime says it was.
+            if current.is_some() || echo.speaking() {
+                crate::chime::play(crate::chime::Sound::Stopped);
+            }
             echo.hush();
             ui.clear_caption();
             if let Some(t) = &current {
@@ -3137,6 +3143,9 @@ fn controller(
             Intent::Stop => {
                 telemetry::utterance(&raw, "stop", None);
                 settle(&ui, &current);
+                if current.as_ref().is_some_and(|t| !t.handle.is_finished()) {
+                    crate::chime::play(crate::chime::Sound::Stopped);
+                }
                 if let Some(t) = &current {
                     t.cancel.store(true, Ordering::Relaxed);
                     ui.log("Stopping the task.");
@@ -3261,6 +3270,11 @@ fn controller(
                             ui2.message("Stopped: you took over. I can pick up where I left off whenever you like.");
                             ui2.status("Listening");
                         }
+                        // A long task's end, after its reply (or alone, with spoken replies off):
+                        // the person may have looked away.
+                        if outcome == "done" && report.actions > 0 && (started.elapsed() >= LONG_TASK || !voice::enabled()) {
+                            crate::chime::after_speech(crate::chime::Sound::TaskFinished, voice::enabled());
+                        }
                         if matches!(outcome, "done" | "repeated") && report.actions > 0 {
                             TASKS_DONE.fetch_add(1, Ordering::Relaxed);
                             if let Ok(mut l) = LAST_DONE.lock() {
@@ -3302,6 +3316,9 @@ fn controller(
     ui.log("Stopped.");
     ui.status("Idle");
 }
+
+/// A task that took this long gets the "done" chime after its reply.
+const LONG_TASK: Duration = Duration::from_secs(10);
 
 /// Counts what the user asks. An answer worked out in the background (a question) is shown and
 /// said only if nothing newer was asked meanwhile, so only the newest answer is heard.

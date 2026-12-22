@@ -1496,8 +1496,9 @@ impl App {
     }
 
     /// Asleep (part K): the bar closes and Panoram listens for its name only. Before setup is
-    /// done there's nothing to wake to, so it turns off instead.
-    fn go_to_sleep(&mut self, ctx: &egui::Context) {
+    /// done there's nothing to wake to, so it turns off instead. `sound`: the sleep chime, for
+    /// going to sleep when asked (not when the computer started Panoram asleep).
+    fn go_to_sleep(&mut self, ctx: &egui::Context, sound: bool) {
         if let Some(e) = self.agreeing.take() {
             e.stop();
         }
@@ -1507,6 +1508,9 @@ impl App {
             return;
         }
         if self.sleeper.is_none() {
+            if sound {
+                chime::play(chime::Sound::Sleep);
+            }
             self.sleeper = Some(sleep::Sleeper::spawn(self.ui.clone(), ctx.clone()));
         }
         tester::set_asleep(true);
@@ -1710,7 +1714,7 @@ impl eframe::App for App {
                 }
                 tray::Action::Quit => {}
                 tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
-                tray::Action::Sleep => self.go_to_sleep(ctx),
+                tray::Action::Sleep => self.go_to_sleep(ctx, true),
             }
         }
         // Asleep: the name was heard (the bar is already open), or listening failed.
@@ -1730,7 +1734,7 @@ impl eframe::App for App {
         if !self.turned_on_at_start {
             self.turned_on_at_start = true;
             if self.start_asleep {
-                self.go_to_sleep(ctx);
+                self.go_to_sleep(ctx, false);
             } else if !window_wanted() {
                 self.turn_on();
             }
@@ -1790,7 +1794,7 @@ impl eframe::App for App {
         if let Some((reason, sleep)) = self.engine.as_ref().filter(|e| !e.is_running()).map(|e| (e.off_reason(), e.went_to_sleep())) {
             if sleep {
                 // "Pano, go to sleep" (part K).
-                self.go_to_sleep(ctx);
+                self.go_to_sleep(ctx, true);
             } else {
                 self.stop();
                 self.ui.status(format!("Off ({reason})"));
