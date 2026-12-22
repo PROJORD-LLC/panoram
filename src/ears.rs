@@ -40,6 +40,9 @@ const END_SILENCE_FRAMES: usize = 12;
 const SHORT_END_FRAMES: usize = 8;
 const SHORT_UTTERANCE_MS: usize = 1200;
 const PREROLL_MS: usize = 300;
+/// Quiet frames (1.2 s) after which Pano, held for a sound that was never written out (too
+/// short), carries on.
+const HELD_QUIET_FRAMES: usize = 40;
 const MIN_UTTERANCE_MS: usize = 400;
 const MAX_UTTERANCE_S: usize = 20;
 /// With the voice print on, whose voice it is is worked out from the first this-much of a longer
@@ -218,6 +221,25 @@ fn run(
     let mut watch = crate::interrupt::Watch::default();
     // When someone last talked over Pano and stopped it: what they said is theirs, not its echo.
     let talked_over_at: std::cell::Cell<Option<std::time::Instant>> = std::cell::Cell::new(None);
+    // Pano went quiet for a sound and holds the rest of what it was saying until the sound is
+    // written out: words drop it, a laugh or any other sound lets it carry on (interrupt.rs).
+    // A wheezing laugh stopped it for good (Dec 21, 2026).
+    let carried_on = std::cell::Cell::new(false);
+    let settle = |words: bool, what: &str| {
+        let Some(ctl) = echo.control() else { return };
+        if !ctl.held() {
+            return;
+        }
+        if words {
+            echo.cut();
+            ctl.drop_held();
+        } else {
+            ctl.carry_on();
+            carried_on.set(true);
+            ui.log(format!("Not words ({what}): Pano carries on"));
+        }
+    };
+    let mut held_quiet = 0usize;
     let on_frame = |rms: f32, voiced: bool, pitched: bool| {
         if !echo.speaking() {
             // Faded down for a sound when a piece of speech ended: the next one plays at full
@@ -231,6 +253,17 @@ fn run(
             return;
         }
         let Some(ctl) = echo.control() else { return };
+        // Held for a sound too short to be written out: once it's quiet, Pano carries on.
+        if ctl.held() {
+            held_quiet = if voiced { 0 } else { held_quiet + 1 };
+            if held_quiet >= HELD_QUIET_FRAMES {
+                settle(false, "a short sound");
+            }
+        }
+        if carried_on.take() {
+            watch.reset();
+            held_quiet = 0;
+        }
         // Reading the terms: it carries on at full volume whatever is said (interrupt.rs `hold`).
         if crate::interrupt::held() {
             if watch.ducked() {
@@ -245,7 +278,11 @@ fn run(
             crate::interrupt::Act::Duck => ui.trace("Someone's talking: Pano fades down"),
             crate::interrupt::Act::Resume => ui.trace("Only a noise: Pano carries on"),
             crate::interrupt::Act::Stop(left) => {
-                echo.cut();
+                // Held, the rest is kept until the sound is written out (settle).
+                if !ctl.held() {
+                    echo.cut();
+                }
+                held_quiet = 0;
                 talked_over_at.set(Some(now));
                 let from = watch.onset.map(|o| o.elapsed() + left).unwrap_or(left);
                 ui.log(format!("Interrupted: Pano stops ({:.0} ms from your first sound to silence)", from.as_secs_f32() * 1000.0));
@@ -291,6 +328,7 @@ fn run(
                 // Only how long it had a voice's pitch, to tell a tap from quick words later.
                 let voiced = voiced_ms(&pcm16);
                 if is_sound(&mut stt, &pcm16, raw, no_speech) {
+                    settle(false, "not speech");
                     ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\"; voiced {voiced} ms)", raw.trim()));
                     return true;
                 }
@@ -314,6 +352,7 @@ fn run(
                     None => text,
                 };
                 if text.trim().is_empty() {
+                    settle(false, "this computer's own sound");
                     ui.log(format!("Ignored: \"{}\" came from this computer, not you", raw.trim()));
                     ui.clear_caption();
                     ui.status("Listening");
@@ -323,6 +362,12 @@ fn run(
                     ui.log(format!("Heard (without my own voice): \"{}\"", text.trim()));
                 }
                 let text = text.trim().to_string();
+                if crate::interrupt::only_sounds(&text) && echo.control().is_some_and(|c| c.held()) {
+                    settle(false, &text);
+                    ui.clear_caption();
+                    return true;
+                }
+                settle(true, "");
                 if !last_chance && sounds_unfinished(&text) {
                     ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
                     ui.clear_caption();
@@ -356,6 +401,7 @@ fn run(
                 }
             }
             Ok(text) => {
+                settle(false, "noise");
                 if !text.trim().is_empty() {
                     ui.log(format!("Ignored as noise: \"{}\"", text.trim()));
                 }
@@ -363,6 +409,7 @@ fn run(
                 true
             }
             Err(e) => {
+                settle(true, "");
                 ui.error(format!("Transcription error: {e:#}"));
                 ui.clear_caption();
                 true

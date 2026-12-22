@@ -15,6 +15,8 @@ pub const RATE: usize = crate::neural::kokoro::RATE as usize;
 const STOP_FADE: usize = RATE * 12 / 1000;
 /// The fade in as Pano starts speaking after a quiet spell: 10 ms, too short to hear as a fade.
 const START_FADE: usize = RATE * 10 / 1000;
+/// The fade in as Pano carries on after being held: 40 ms.
+const CARRY_ON_FADE: usize = RATE * 40 / 1000;
 /// Played samples kept for comparing with the microphone.
 const KEEP: usize = RATE * 3;
 
@@ -30,6 +32,9 @@ struct State {
     step: f32,
     /// Silence from this sample on (with the stop fade before it).
     stop_at: Option<u64>,
+    /// Held quiet at this sample, keeping the rest: someone made a sound over Pano, and until
+    /// it's known whether they said something, it may carry on from here (interrupt.rs).
+    hold_at: Option<u64>,
     /// Allowed places to stop (ends of syllables and words), as sample indices, in order.
     marks: VecDeque<u64>,
 }
@@ -39,8 +44,16 @@ impl State {
         self.start + self.buf.len() as u64
     }
 
+    /// Whether it's at the place it's held at.
+    fn holding(&self) -> bool {
+        self.hold_at.is_some_and(|h| self.pos as u64 >= h)
+    }
+
     fn next(&mut self) -> f32 {
         let i = self.pos as u64;
+        if self.holding() {
+            return 0.0;
+        }
         if i + 1 >= self.end() || self.stop_at.is_some_and(|s| i >= s) {
             if self.stop_at.is_some_and(|s| i >= s) {
                 // Everything after the stop is dropped.
@@ -61,7 +74,7 @@ impl State {
             self.gain = if self.gain < self.target { (self.gain + self.step).min(self.target) } else { (self.gain - self.step).max(self.target) };
         }
         v *= self.gain;
-        if let Some(s) = self.stop_at {
+        if let Some(s) = self.stop_at.into_iter().chain(self.hold_at).min() {
             let left = s.saturating_sub(i) as f32;
             if left < STOP_FADE as f32 {
                 v *= left / STOP_FADE as f32;
@@ -103,6 +116,7 @@ impl Speaker {
             target: 1.0,
             step: 0.0,
             stop_at: None,
+            hold_at: None,
             marks: VecDeque::new(),
         }));
         let played = Arc::new(AtomicU64::new(0));
@@ -116,7 +130,7 @@ impl Speaker {
                 for n in 0..frames {
                     let v = s.next();
                     sum += v * v;
-                    if (s.pos as u64) + 1 < s.end() {
+                    if (s.pos as u64) + 1 < s.end() && !s.holding() {
                         s.pos += step;
                     }
                     for c in 0..ch {
@@ -180,7 +194,7 @@ impl Control {
     pub fn push(&self, samples: &[f32], marks: &[u64]) {
         if let Ok(mut s) = self.state.lock() {
             // Nothing queued: start right away rather than where the last sound ended long ago.
-            if (s.pos as u64) + 1 >= s.end() {
+            if (s.pos as u64) + 1 >= s.end() && s.hold_at.is_none() {
                 s.pos = s.end() as f64;
                 // And up to full volume from silence over START_FADE: a fade-down for a sound
                 // that wasn't talking must not carry over into what Pano says next, and starting
@@ -216,18 +230,45 @@ impl Control {
     pub fn stop(&self) {
         if let Ok(mut s) = self.state.lock() {
             let at = s.pos as u64 + STOP_FADE as u64;
+            let at = s.hold_at.take().map_or(at, |h| h.min(at));
             s.stop_at = Some(s.stop_at.map_or(at, |a| a.min(at)));
         }
     }
 
-    /// Stops at the next place it may (the end of the syllable or word it's in), at least `ahead`
-    /// samples on so the fade fits; returns how many samples away that is.
-    pub fn stop_at_mark(&self, ahead: u64) -> u64 {
+    /// Goes quiet at the next place it may stop (the end of the syllable or word it's in, at
+    /// least `ahead` samples on so the fade fits; returns how far that is), but keeps the
+    /// rest, to carry on with [`Control::carry_on`] or drop with [`Control::drop_held`].
+    pub fn hold_at_mark(&self, ahead: u64) -> u64 {
         let Ok(mut s) = self.state.lock() else { return 0 };
         let now = s.pos as u64;
         let at = s.marks.iter().copied().find(|&m| m >= now + ahead).unwrap_or_else(|| s.end()).max(now + STOP_FADE as u64);
-        s.stop_at = Some(s.stop_at.map_or(at, |a| a.min(at)));
+        s.hold_at = Some(s.hold_at.map_or(at, |h| h.min(at)));
         at - now
+    }
+
+    /// Whether it's held (or going quiet to be held).
+    pub fn held(&self) -> bool {
+        self.state.lock().map(|s| s.hold_at.is_some()).unwrap_or(false)
+    }
+
+    /// Carries on from where it was held, fading in over CARRY_ON_FADE.
+    pub fn carry_on(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.hold_at.take().is_some() {
+                s.gain = 0.0;
+                s.target = 1.0;
+                s.step = 1.0 / CARRY_ON_FADE as f32;
+            }
+        }
+    }
+
+    /// Drops what was held: it stays stopped.
+    pub fn drop_held(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            if let Some(h) = s.hold_at.take() {
+                s.stop_at = Some(s.stop_at.map_or(h, |a| a.min(h)));
+            }
+        }
     }
 
     /// What it played from `ago` before now, for `len`: (samples at 24 kHz). Empty if it wasn't
