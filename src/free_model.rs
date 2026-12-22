@@ -178,7 +178,14 @@ pub fn answer(text: &str) -> Option<bool> {
 }
 
 /// The engine's files as the full build carries them, laid out under `models` (bundle.rs).
+/// None on macOS: llama.cpp's Mac archive holds programs signed by someone else, and Apple's
+/// notary refuses an app carrying them (0.5.0's build, December 22, 2026). Re-signing them would
+/// change the archive and its SHA-256, so a Mac downloads it the first time it's needed, as an
+/// Intel Mac always has.
 pub fn bundled_engine_files(models: &Path) -> Option<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     let (name, sha, _) = engine_archive(true)?;
     let dir = models.join("llama.cpp").join(ENGINE);
     Some((
