@@ -1578,6 +1578,8 @@ impl App {
         if let Some(e) = self.engine.take() {
             e.stop();
         }
+        // A clip Pano was playing stops with it (Esc always stops everything).
+        crate::clip::stop();
         self.ui.status("Idle");
     }
 }

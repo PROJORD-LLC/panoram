@@ -59,13 +59,40 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 const PAUSED_CLOSE: Duration = Duration::from_secs(90);
 
 /// The player to draw, and its version (bar_media.rs redraws the text and cover only when it
-/// changes).
+/// changes). A clip Pano plays (clip/) comes first: it's what the person just asked for.
 pub fn shown() -> Option<(Now, u64)> {
+    if let Some(c) = crate::clip::state() {
+        let now = Now {
+            app: c.by.clone(),
+            title: c.title,
+            artist: c.by,
+            cover: None,
+            position: c.position,
+            duration: c.duration,
+            playing: c.playing,
+            read_at: c.read_at,
+        };
+        return Some((now, CLIP_VERSION.load(Ordering::Relaxed)));
+    }
     SHOWN.lock().ok()?.as_ref().map(|s| (s.now.clone(), s.version))
 }
 
-/// Takes the player out of the bar ("close it"). What's playing carries on.
+/// The clip's version in [`shown`]: the same counter as the system player's, so a switch between
+/// them always reads as a change.
+static CLIP_VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// The clip started, moved, paused or ended: the bar reads it again.
+pub fn clip_changed() {
+    CLIP_VERSION.store(VERSION.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+    crate::overlay::wake();
+}
+
+/// Takes the player out of the bar ("close it"). What's playing in another app carries on; a
+/// clip Pano plays stops, since nothing else would show it.
 pub fn close() {
+    if crate::clip::active() {
+        crate::clip::stop();
+    }
     if let Ok(mut s) = SHOWN.lock() {
         *s = None;
     }
@@ -197,6 +224,9 @@ pub fn ask(text: &str) -> Option<Ask> {
 /// Does what was asked and returns what Pano says. None when there's nothing playing to act on
 /// (the request then goes to the AI as usual).
 pub fn answer(a: Ask) -> Option<String> {
+    if let Some(c) = crate::clip::state() {
+        return Some(answer_clip(a, &c));
+    }
     if a == Ask::Close {
         let was = shown().is_some();
         close();
@@ -243,6 +273,42 @@ pub fn answer(a: Ask) -> Option<String> {
     Some(said)
 }
 
+/// The same requests for a clip Pano is playing.
+fn answer_clip(a: Ask, c: &crate::clip::State) -> String {
+    let pos = if c.playing { c.position + c.read_at.elapsed().as_secs_f32() } else { c.position };
+    match a {
+        Ask::Pause if !c.playing => "It's already paused.".into(),
+        Ask::Pause => {
+            crate::clip::pause(true);
+            String::new()
+        }
+        Ask::Play if c.playing => "It's already playing.".into(),
+        Ask::Play => {
+            crate::clip::pause(false);
+            String::new()
+        }
+        Ask::Next | Ask::Previous => "That's the only clip.".into(),
+        Ask::Seek(s) => {
+            crate::clip::seek((pos + s).max(0.0) as f64);
+            String::new()
+        }
+        Ask::WhatsPlaying => {
+            let title = c.title.trim();
+            let from = c.by.trim();
+            match (title, from) {
+                ("", "") => format!("A clip{}.", if c.playing { "" } else { ", paused" }),
+                ("", f) => format!("A clip from {f}{}.", if c.playing { "" } else { ", paused" }),
+                (t, "") => format!("That's {t}{}.", if c.playing { "" } else { ", paused" }),
+                (t, f) => format!("That's {t}, from {f}{}.", if c.playing { "" } else { ", paused" }),
+            }
+        }
+        Ask::Close => {
+            crate::clip::stop();
+            "Okay.".into()
+        }
+    }
+}
+
 /// "That's Blinding Lights by The Weeknd, on Spotify."
 pub fn playing_line(n: &Now) -> String {
     let on = app_name(&n.app);
@@ -273,9 +339,10 @@ pub fn app_name(app: &str) -> String {
     if base.is_empty() { "the player".to_string() } else { base.to_string() }
 }
 
-/// Something new is about to play (a song through a connector, Pano singing): what's playing
-/// now stops first, so two sounds never play over each other.
+/// Something new is about to play (a song through a connector, Pano singing, a clip): what's
+/// playing now stops first, so two sounds never play over each other.
 pub fn before_new_sound() {
+    crate::clip::stop();
     if let Some(n) = sys::now(false) {
         if n.playing {
             sys::control(Control::Pause);
@@ -285,38 +352,60 @@ pub fn before_new_sound() {
 
 // ───────────────────────────── Turning it down while people talk ─────────────────────────────
 
-/// While the person speaks (`listening`) or Pano does (`speaking`), the playing app is turned
-/// down to a third, and back up half a second after both stop. Runs until `running` goes false.
+/// While the person speaks (`listening`) or Pano does (`speaking`), what plays is turned down
+/// to a third, smoothly, and keeps playing: a clip Pano plays (clip/) and the app in the player.
+/// It comes back up, as smoothly, half a second after both stop. Runs until `running` goes false.
 pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool + Send + 'static, speaking: impl Fn() -> bool + Send + 'static) {
+    /// How far down, and how long the way down or up takes (in steps of TICK).
+    const DOWN: f32 = 1.0 / 3.0;
+    const TICK: Duration = Duration::from_millis(40);
+    const STEPS: f32 = 6.0;
     let _ = std::thread::Builder::new().name("duck".into()).spawn(move || {
+        // The app turned down, and its share of its own volume now (1 = as the person left it).
         let mut ducked: Option<String> = None;
+        let mut share = 1.0_f32;
         let mut quiet_since: Option<Instant> = None;
+        let mut clip_quiet_since: Option<Instant> = None;
         while running.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(80));
+            std::thread::sleep(TICK);
             let talking = listening() || speaking();
-            match (&ducked, talking) {
-                (None, true) => {
-                    // Only the player Pano is showing: an app the person didn't ask about is left alone.
-                    if let Some((n, _)) = shown().filter(|(n, _)| n.playing) {
-                        if sys::duck(&n.app, true) {
-                            ducked = Some(n.app);
-                        }
-                    }
-                    quiet_since = None;
+            // A clip Pano plays: its own player ramps the volume (clip/player.rs).
+            if talking {
+                crate::clip::duck(true);
+                clip_quiet_since = None;
+            } else if clip_quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500) {
+                crate::clip::duck(false);
+            }
+            if talking {
+                quiet_since = None;
+                // Only the player Pano is showing: an app the person didn't ask about is left alone.
+                // (A clip Pano plays is in the player too, but turned down above, not here.)
+                if ducked.is_none() && !crate::clip::active() {
+                    ducked = shown().filter(|(n, _)| n.playing && !n.app.is_empty()).map(|(n, _)| n.app);
                 }
-                (Some(_), true) => quiet_since = None,
-                (Some(app), false) => {
-                    let since = *quiet_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() > Duration::from_millis(500) {
-                        sys::duck(app, false);
-                        ducked = None;
-                    }
+            }
+            let Some(app) = ducked.clone() else { continue };
+            let back = !talking && quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500);
+            let target = if back { 1.0 } else if talking { DOWN } else { share };
+            if (share - target).abs() < 1e-3 {
+                if back {
+                    ducked = None;
                 }
-                (None, false) => {}
+                continue;
+            }
+            let step = (1.0 - DOWN) / STEPS;
+            share = if target < share { (share - step).max(target) } else { (share + step).min(target) };
+            if !sys::duck(&app, share) {
+                // The app's sound went (closed, or another device): nothing left to bring back.
+                ducked = None;
+                share = 1.0;
+            } else if share >= 1.0 {
+                ducked = None;
             }
         }
+        crate::clip::duck(false);
         if let Some(app) = ducked {
-            sys::duck(&app, false);
+            sys::duck(&app, 1.0);
         }
     });
 }
@@ -411,9 +500,9 @@ mod sys {
         }
     }
 
-    /// Turns the app's own volume (the system's per-app mixer) down to a third, or back to where
-    /// it was. Returns whether an app's sound was found.
-    pub fn duck(app: &str, down: bool) -> bool {
+    /// Sets the app's own volume (the system's per-app mixer) to `share` of where the person
+    /// left it; 1 puts it back. Returns whether an app's sound was found.
+    pub fn duck(app: &str, share: f32) -> bool {
         use std::sync::Mutex;
         use windows::core::Interface;
         use windows::Win32::Media::Audio::{eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator};
@@ -440,12 +529,16 @@ mod sys {
                 }
                 let Ok(vol) = control.cast::<ISimpleAudioVolume>() else { continue };
                 found = true;
-                if down {
-                    let Ok(v) = vol.GetMasterVolume() else { continue };
-                    if !saved.iter().any(|(p, _)| *p == pid) {
-                        saved.push((pid, v));
-                    }
-                    let _ = vol.SetMasterVolume(v / 3.0, std::ptr::null());
+                if share < 1.0 {
+                    let v = match saved.iter().find(|(p, _)| *p == pid) {
+                        Some((_, v)) => *v,
+                        None => {
+                            let Ok(v) = vol.GetMasterVolume() else { continue };
+                            saved.push((pid, v));
+                            v
+                        }
+                    };
+                    let _ = vol.SetMasterVolume(v * share, std::ptr::null());
                 } else if let Some(i) = saved.iter().position(|(p, _)| *p == pid) {
                     let (_, v) = saved.remove(i);
                     let _ = vol.SetMasterVolume(v, std::ptr::null());
@@ -527,15 +620,16 @@ mod sys {
         let _ = run(&args);
     }
 
-    pub fn duck(app: &str, down: bool) -> bool {
+    pub fn duck(app: &str, share: f32) -> bool {
         use std::sync::Mutex;
         static SAVED: Mutex<Option<String>> = Mutex::new(None);
         let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-        if down {
-            let Some(v) = run(&["-p", app, "volume"]) else { return false };
-            let Ok(f) = v.parse::<f32>() else { return false };
-            *saved = Some(v);
-            run(&["-p", app, "volume", &format!("{:.2}", f / 3.0)]).is_some()
+        if share < 1.0 {
+            if saved.is_none() {
+                *saved = run(&["-p", app, "volume"]).filter(|v| v.parse::<f32>().is_ok());
+            }
+            let Some(f) = saved.as_ref().and_then(|v| v.parse::<f32>().ok()) else { return false };
+            run(&["-p", app, "volume", &format!("{:.3}", f * share)]).is_some()
         } else {
             match saved.take() {
                 Some(v) => run(&["-p", app, "volume", &v]).is_some(),
@@ -603,17 +697,19 @@ mod sys {
         let _ = osa(&format!("tell application \"{a}\" to {cmd}"));
     }
 
-    pub fn duck(app: &str, down: bool) -> bool {
+    pub fn duck(app: &str, share: f32) -> bool {
         use std::sync::Mutex;
         static SAVED: Mutex<Option<i32>> = Mutex::new(None);
         if app != "Spotify" && app != "Music" {
             return false;
         }
         let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-        if down {
-            let Some(v) = osa(&format!("tell application \"{app}\" to sound volume")).and_then(|v| v.parse::<i32>().ok()) else { return false };
-            *saved = Some(v);
-            osa(&format!("tell application \"{app}\" to set sound volume to {}", v / 3)).is_some()
+        if share < 1.0 {
+            if saved.is_none() {
+                *saved = osa(&format!("tell application \"{app}\" to sound volume")).and_then(|v| v.parse::<i32>().ok());
+            }
+            let Some(v) = *saved else { return false };
+            osa(&format!("tell application \"{app}\" to set sound volume to {}", (v as f32 * share).round() as i32)).is_some()
         } else {
             match saved.take() {
                 Some(v) => osa(&format!("tell application \"{app}\" to set sound volume to {v}")).is_some(),

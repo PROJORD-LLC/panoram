@@ -5,9 +5,12 @@
 
 pub mod decode;
 mod free;
+mod player;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod os_linux;
 #[cfg(target_os = "macos")]
 mod os_macos;
 #[cfg(windows)]
 mod os_windows;
+
+pub use player::{active, duck, frame, level, pause, play, seek, state, stop, Clip, Data, State, MAX_BYTES};
