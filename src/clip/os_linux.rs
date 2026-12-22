@@ -606,8 +606,6 @@ impl Linker {
     fn no_more_pads(&self) {
         let (Some(pick), Some((sink, _))) = (&self.pick, &self.audio) else { return };
         let Ok(mut seen) = pick.seen.lock() else { return };
-        #[cfg(test)]
-        eprintln!("TEMPDIAG seen {:?}", seen.iter().map(|s| (s.1, s.2.clone())).collect::<Vec<_>>());
         if !seen.is_empty() {
             let i = choose(&seen.iter().map(|s| (s.1, s.2.clone())).collect::<Vec<_>>(), &pick.want);
             // SAFETY: both pads are live (this holds references to them).
