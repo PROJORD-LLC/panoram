@@ -744,7 +744,8 @@ mod tests {
         let p = play(&mut d);
         // AAC adds a little silence at the start and end.
         assert!((p.samples as f64 - 88200.0).abs() < 4410.0, "{path:?}: {} samples", p.samples);
-        assert!(p.loud > 0.2, "{path:?}: the sound is silent ({})", p.loud);
+        // ffmpeg's sine plays at an eighth of full volume.
+        assert!((0.1..0.16).contains(&p.loud), "{path:?}: the sound is too quiet or loud ({})", p.loud);
         assert!((57..=63).contains(&p.frames.len()), "{path:?}: {} frames", p.frames.len());
         assert!(p.frames.iter().all(not_black), "{path:?}: a black frame");
         assert!(p.frames[0].at < 0.1, "{path:?}: first frame at {}", p.frames[0].at);
