@@ -52,6 +52,8 @@ pub struct Known {
 /// PKCE. Brand rules: each name is shown in plain text only, no logo.
 pub const CHECKED: &[Known] = &[
     Known { id: "projord", name: "Projord", url: "", about: "Projord's plans, your usage and credit packs", heard: &["projord", "pro jord", "progord"], ask_always: &[] },
+    // Built in too: devices on this network (home/).
+    Known { id: crate::home::ID, name: "Home", url: "", about: "devices on this network, such as lights, plugs, speakers and TVs", heard: &["home", "smart home", "home devices"], ask_always: &[] },
     Known {
         id: "panomus",
         name: "Panomus",
@@ -74,6 +76,7 @@ pub const CHECKED: &[Known] = &[
 
 /// Services people may ask for that can't be connected yet, and why, said as Pano says it.
 const NOT_YET: &[(&[&str], &str)] = &[
+    (&["google home", "apple home", "homekit", "alexa", "amazon alexa"], "Google Home, Apple Home and Alexa don't let other apps control their devices from a computer, so I can't connect them. I can look for your devices on the network instead."),
     (&["google calendar", "gmail", "google"], "Google only lets in apps it has approved one by one, and Panoram isn't one of them yet."),
     (&["zoom"], "Zoom only lets in apps it has approved one by one, and Panoram isn't one of them yet."),
     (&["slack"], "Slack only lets in apps it has approved one by one, and Panoram isn't one of them yet."),
@@ -111,6 +114,8 @@ fn known(id: &str) -> Option<&'static Known> {
 pub enum Target {
     Checked(&'static str),
     Connected(String),
+    /// A device on this network, by its name or brand (home/).
+    Device(String),
     /// An MCP server's address Projord hasn't checked.
     Address(String),
     /// A server found by its name in the public catalog (registry.rs).
@@ -160,6 +165,9 @@ pub fn target(said: &str) -> Option<Target> {
     if let Some(s) = connected().into_iter().find(|s| n.contains(&format!(" {} ", s.name.to_lowercase())) || n.contains(&format!(" {} ", s.id))) {
         return Some(Target::Connected(s.id));
     }
+    if crate::home::names_device(said) {
+        return Some(Target::Device(said.trim().to_string()));
+    }
     address(said).map(Target::Address)
 }
 
@@ -190,14 +198,19 @@ pub fn ask(text: &str) -> Option<Ask> {
     if list.is_match(w) {
         return Some(Ask::List);
     }
+    // "Turn on the Sonos" is about the device itself, not connecting it: that goes to the AI.
+    let switching = w.starts_with("turn on") || w.starts_with("turn off") || w.contains(" turn on ") || w.contains(" turn off ");
     if let Some(c) = connect.captures(w) {
         // Only a service Pano knows by name, or an address: "connect to the wifi" stays a task.
-        return target(&c[1]).map(Ask::Connect);
+        return target(&c[1]).filter(|t| !(switching && matches!(t, Target::Device(_)))).map(Ask::Connect);
     }
     if let Some(c) = disconnect.captures(w) {
         let t = target(&c[1])?;
+        if switching && matches!(t, Target::Device(_)) {
+            return None;
+        }
         // Only what's connected (or a checked name, to say it isn't).
-        return matches!(t, Target::Connected(_) | Target::Checked(_)).then_some(Ask::Disconnect(t));
+        return matches!(t, Target::Connected(_) | Target::Checked(_) | Target::Device(_)).then_some(Ask::Disconnect(t));
     }
     None
 }
@@ -209,6 +222,12 @@ pub fn list_line() -> String {
     let mut s = if on.is_empty() { "Nothing's connected yet, apart from Projord, which is built in.".to_string() } else { format!("You've connected {}, and Projord is built in.", and_list(&on)) };
     if !can.is_empty() {
         s.push_str(&format!(" I can also connect {}, or find other services in the public catalog of connections by name.", and_list(&can.iter().map(|c| c.to_string()).collect::<Vec<_>>()).replace(", and", " or").replace(" and ", " or ")));
+    }
+    let devices: Vec<String> = crate::home::connected().into_iter().map(|d| d.name).collect();
+    if devices.is_empty() {
+        s.push_str(" I can also look for lights, speakers and TVs on your network.");
+    } else {
+        s.push_str(&format!(" On your network, {} {} connected.", and_list(&devices), if devices.len() == 1 { "is" } else { "are" }));
     }
     s
 }
@@ -236,6 +255,8 @@ fn disconnect(t: &Target) -> String {
     let id = match t {
         Target::Connected(id) => id.clone(),
         Target::Checked("projord") => return "Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.".into(),
+        Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to disconnect.".into(),
+        Target::Device(name) => return crate::home::forget_named(name),
         Target::Checked(id) => id.to_string(),
         Target::NotYet(_) | Target::Address(_) | Target::Listed(_) => return "That isn't connected.".into(),
     };
@@ -283,6 +304,8 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &Sender<String>, confirmed
     let (id, name, url, checked) = match &t {
         Target::NotYet(line) => return line.to_string(),
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
+        Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
+        Target::Device(name) => return crate::home::connect_in_background(name, ui, speak),
         Target::Checked(id) => {
             let k = known(id).expect("checked");
             (k.id.to_string(), k.name.to_string(), k.url.to_string(), true)
@@ -543,7 +566,8 @@ pub fn request_note(request: &str) -> String {
 pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
     let mut s = String::from("<connectors>\nConnected: Projord (built in: Projord's plans, the user's usage and credit packs; tools: ");
     s.push_str(&builtin::tools().iter().map(|t| t.name.clone()).collect::<Vec<_>>().join(", "));
-    s.push(')');
+    s.push_str("); ");
+    s.push_str(&crate::home::note());
     for c in on {
         let about = known(&c.id).map(|k| k.about).unwrap_or("not checked by Projord");
         s.push_str(&format!("; {} ({about})", c.name));
@@ -583,6 +607,7 @@ pub fn call_only_reads(input: &Value) -> bool {
     let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
     match find(service) {
         Some(Err(k)) if k.id == "projord" => builtin::tools().iter().any(|t| t.name == tool && t.read_only == Some(true)),
+        Some(Err(k)) if k.id == crate::home::ID => crate::home::tools().iter().any(|t| t.name == tool && t.read_only == Some(true)),
         Some(Ok(s)) => {
             let Ok(tools) = tools_of(&s) else { return false };
             let t = tools.iter().find(|t| t.name == tool);
@@ -626,6 +651,9 @@ fn find(service: &str) -> Option<Result<Saved, &'static Known>> {
     if CHECKED[0].heard.iter().any(|h| n.contains(h)) {
         return Some(Err(&CHECKED[0]));
     }
+    if CHECKED[1].heard.iter().any(|h| n == *h) || crate::home::names_device(service) {
+        return Some(Err(&CHECKED[1]));
+    }
     let on = connected();
     if let Some(s) = on.iter().find(|s| s.name.to_lowercase() == n || s.id == n || n.contains(&s.name.to_lowercase()) || s.url.contains(&n)) {
         return Some(Ok(s.clone()));
@@ -654,6 +682,10 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>
     let service = input["service"].as_str().unwrap_or("").trim();
     match name {
         "connector_connect" => {
+            if crate::home::names_device(service) {
+                note_used(crate::home::ID);
+                return crate::home::call("connect", &json!({ "device": service }), ui, speak);
+            }
             let t = match target(service) {
                 Some(t) => t,
                 None => {
@@ -698,6 +730,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>
         }
         "connector_tools" => match find(service) {
             Some(Err(k)) if k.id == "projord" => ok(describe(&builtin::tools())),
+            Some(Err(k)) if k.id == crate::home::ID => ok(describe(&crate::home::tools())),
             Some(Err(k)) => {
                 if let Ok(mut o) = OFFERED.lock() {
                     *o = Some((Instant::now(), Target::Checked(k.id)));
@@ -717,6 +750,10 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &Sender<String>
                 Some(Err(k)) if k.id == "projord" => {
                     note_used("projord");
                     builtin::call(tool, &args, ui)
+                }
+                Some(Err(k)) if k.id == crate::home::ID => {
+                    note_used(crate::home::ID);
+                    crate::home::call(tool, &args, ui, speak)
                 }
                 Some(Err(k)) => bail!("{} isn't connected. Ask the user whether they want it connected.", k.name),
                 Some(Ok(s)) => {
@@ -838,6 +875,23 @@ mod tests {
         assert_eq!(ask("connect another AI service"), None);
         assert_eq!(ask("turn off the lights"), None);
         assert_eq!(ask("add a new slide"), None);
+    }
+
+    #[test]
+    fn devices_by_voice() {
+        assert_eq!(ask("connect my Sonos"), Some(Ask::Connect(Target::Device("sonos".into()))));
+        assert_eq!(ask("connect the Philips Hue bridge"), Some(Ask::Connect(Target::Device("philips hue bridge".into()))));
+        assert_eq!(ask("disconnect the roku"), Some(Ask::Disconnect(Target::Device("roku".into()))));
+        // Switching a device on or off is the AI's, with Home's tools; never connecting or forgetting it.
+        assert_eq!(ask("turn on the Sonos"), None);
+        assert_eq!(ask("turn off my hue lights"), None);
+        assert_eq!(ask("connect my lights"), None, "which lights is the AI's to work out");
+        assert!(matches!(ask("connect Google Home"), Some(Ask::Connect(Target::NotYet(l))) if l.contains("Alexa")));
+        assert!(matches!(ask("connect gmail"), Some(Ask::Connect(Target::NotYet(l))) if l.contains("approved")), "Google's own line still answers for Gmail");
+        assert_eq!(ask("connect home"), Some(Ask::Connect(Target::Checked(crate::home::ID))));
+        assert!(matches!(find("Home"), Some(Err(k)) if k.id == crate::home::ID));
+        assert!(matches!(find("Philips Hue"), Some(Err(k)) if k.id == crate::home::ID));
+        assert!(request_note_with("", &[]).contains("Home (built in"));
     }
 
     #[test]

@@ -22,5 +22,21 @@
     </dict>
   </array>
   <key>NSAppleEventsUsageDescription</key><string>Panoram controls apps on your behalf when you ask it to.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Panoram looks for lights, speakers and TVs on your network when you ask, and controls the ones you connect.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_hue._tcp</string>
+    <string>_shelly._tcp</string>
+    <string>_http._tcp</string>
+    <string>_elg._tcp</string>
+    <string>_nanoleafapi._tcp</string>
+    <string>_wled._tcp</string>
+    <string>_home-assistant._tcp</string>
+    <string>_googlecast._tcp</string>
+    <string>_ipp._tcp</string>
+    <string>_hap._tcp</string>
+    <string>_matterc._udp</string>
+    <string>_androidtvremote2._tcp</string>
+  </array>
 </dict>
 </plist>
