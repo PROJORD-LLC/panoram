@@ -272,7 +272,7 @@ fn pull(reader: &AVAssetReader, lane: &Lane) -> Option<Retained<CMSampleBuffer>>
             return None;
         }
         let sb = unsafe { lane.out.copyNextSampleBuffer() }?;
-        let holds = if lane.video { unsafe { sb.image_buffer() }.is_some() } else { unsafe { sb.num_samples() } > 0 && unsafe { sb.data_buffer() }.is_some() };
+        let holds = if lane.video { unsafe { sb.image_buffer() }.is_some() } else { (unsafe { sb.num_samples() }) > 0 && unsafe { sb.data_buffer() }.is_some() };
         if holds {
             return Some(sb);
         }
