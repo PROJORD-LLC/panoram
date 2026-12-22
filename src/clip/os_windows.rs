@@ -651,9 +651,20 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
+    /// A command that opens no console window (tests run without one, so each ffmpeg would
+    /// otherwise pop up its own) and whose output is captured.
+    fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = Command::new(program);
+        c.creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c
+    }
+
     /// ffmpeg on PATH, or where winget puts it on the owner's machine; None skips the test.
     fn ffmpeg() -> Option<PathBuf> {
-        if Command::new("ffmpeg").arg("-version").output().map_or(false, |o| o.status.success()) {
+        if quiet("ffmpeg").arg("-version").output().map_or(false, |o| o.status.success()) {
             return Some("ffmpeg".into());
         }
         let local = std::env::var_os("LOCALAPPDATA")?;
@@ -672,7 +683,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("panoram-clip-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).ok()?;
         let out = dir.join(name);
-        let ok = Command::new(ff).args(["-y", "-loglevel", "error"]).args(args).arg(&out).status().map_or(false, |s| s.success());
+        let ok = quiet(ff).args(["-y", "-loglevel", "error"]).args(args).arg(&out).output().map_or(false, |o| o.status.success());
         if !ok {
             eprintln!("skipped: ffmpeg couldn't make {name}");
             return None;
