@@ -66,6 +66,7 @@ mod media;
 mod meter;
 mod model_stops;
 mod models;
+mod name;
 mod notes;
 mod orb;
 mod overlay;

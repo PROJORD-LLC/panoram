@@ -690,6 +690,124 @@ fn change_name(ui: &UiHandle, speak: &crossbeam_channel::Sender<String>, name: S
     });
 }
 
+/// Renaming Pano (name.rs): asks for the name when it wasn't given, checks it back, and keeps
+/// it once the person says yes. "Never mind", or a minute without an answer, leaves the name.
+fn rename_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>, asked: crate::name::Rename) {
+    use crate::name::{self, Rename};
+    use crate::profile::{check_back, confirm, Confirm};
+    let ask = |text: &str| {
+        ui.notice(text.to_string(), Tone::Normal, &[]);
+        say(text);
+    };
+    // Said in the new name's own words: these lines carry the name, never "Pano" for it.
+    let done = |text: String| {
+        ui.success(text.clone());
+        say(&text);
+    };
+    let again = "Sorry, I didn't catch that. What would you like to call me? You can spell it if that's easier.";
+    let mut checking: Option<String> = None;
+    let mut checks = 0usize;
+    match asked {
+        Rename::Back => {
+            if name::custom().is_none() {
+                done("I'm already Pano.".to_string());
+            } else {
+                name::set(None);
+                ui.log("Pano's name: back to Pano.");
+                done("Okay, I'm Pano again.".to_string());
+            }
+            return;
+        }
+        Rename::To(n) => {
+            ask(&check_back(&n, "", checks));
+            checks += 1;
+            checking = Some(n);
+        }
+        Rename::Ask => ask(name::WHAT_NAME),
+    }
+    let mut unclear = 0usize;
+    let mut last = Instant::now();
+    while running.load(Ordering::Relaxed) {
+        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => {
+                if last.elapsed() > Duration::from_secs(60) {
+                    ui.clear_caption();
+                    return;
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
+            ui.clear_caption();
+            continue;
+        }
+        if router::is_turn_off(&heard.text) {
+            crate::chime::play(crate::chime::Sound::Quit);
+            running.store(false, Ordering::Relaxed);
+            return;
+        }
+        last = Instant::now();
+        if base_command(ui, &heard.text, say) {
+            continue;
+        }
+        ui.user(heard.text.clone());
+        if name::is_cancel(&heard.text) || router::is_stop_phrase(&heard.text) {
+            done(format!("Okay, I'll stay {}.", name::get()));
+            return;
+        }
+        match checking.clone() {
+            Some(n) => match confirm(&heard.text, &n) {
+                Confirm::Yes => {
+                    name::set(Some(&n));
+                    ui.log("Pano was renamed.");
+                    done(format!("Okay, from now on I'm {n}."));
+                    return;
+                }
+                Confirm::No => {
+                    checking = None;
+                    ask("Sorry about that. What would you like to call me? You can spell it if that's easier.");
+                }
+                Confirm::Instead(m) => {
+                    ask(&check_back(&m, &heard.text, checks));
+                    checks += 1;
+                    checking = Some(m);
+                }
+                // A new name said on its own ("Maxine") is a correction too.
+                Confirm::Unclear => match name::answer(&heard.text).filter(|m| !m.eq_ignore_ascii_case(&n)) {
+                    Some(m) if unclear > 0 => {
+                        ask(&check_back(&m, &heard.text, checks));
+                        checks += 1;
+                        checking = Some(m);
+                    }
+                    _ => {
+                        unclear += 1;
+                        crate::orb::unclear();
+                        ask(&format!("Sorry, was that a yes or a no for {n}?"));
+                    }
+                },
+            },
+            None => match name::answer(&heard.text) {
+                Some(n) if n.eq_ignore_ascii_case(name::DEFAULT) => {
+                    name::set(None);
+                    done("Okay, I'm Pano.".to_string());
+                    return;
+                }
+                Some(n) => {
+                    ask(&check_back(&n, &heard.text, checks));
+                    checks += 1;
+                    checking = Some(n);
+                }
+                None => {
+                    crate::orb::unclear();
+                    ask(again);
+                }
+            },
+        }
+    }
+}
+
 /// The training question (training_voice.rs), asked once by itself or when the user asks to
 /// start: exactly "I agree" starts it, after Projord checks the answer and signs a receipt; any
 /// clear no declines. Something else said is handed back, so a command given meanwhile isn't
@@ -2121,6 +2239,8 @@ fn controller(
         let asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
         // Never let a {name} the user said reach the AI as if Pano wrote it (profile.rs).
         let raw = crate::profile::strip_marker(&raw);
+        // Renamed (name.rs): the new name said to Pano reads as "Pano" from here on.
+        let raw = crate::name::heard(&raw);
         // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
         let routing = ui.busy();
 
@@ -2370,6 +2490,18 @@ fn controller(
                 let _ = speak.send(crate::training_voice::LEAVE_CANCELLED.to_string());
             }
             push_transcript(&mut transcript, raw);
+            continue;
+        }
+        // "Can I rename you?" / "I'll call you Max" / "go back to Pano" (name.rs). Pano never
+        // offers it; asked, it takes the new name, checks it back and keeps it on this computer.
+        if let Some(asked) = crate::name::rename(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "rename", None);
+            push_transcript(&mut transcript, raw);
+            let say = |text: &str| {
+                let _ = speak.send(text.to_string());
+            };
+            rename_by_voice(&ui, &utt_rx, &say, &running, asked);
             continue;
         }
         // "Call me Sam" / "what's my name?" / "forget my name" (profile.rs): on this computer only.
