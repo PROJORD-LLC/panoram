@@ -16,11 +16,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows::core::{Interface, GUID, PCWSTR};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::System::Variant::{VT_I8, VT_UI8};
+use windows::Win32::System::Variant::{VT_I8, VT_LPWSTR, VT_UI8};
 
-const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 /// Media Foundation counts time in 100-nanosecond units.
@@ -78,6 +77,11 @@ pub struct MfDecoder {
     info: Info,
     audio: bool,
     video: bool,
+    /// The sound track being played (a file can hold several, see `pick_audio`).
+    audio_stream: u32,
+    /// How far the stored pictures must turn, counter-clockwise, to stand upright (0, 90, 180 or
+    /// 270): phones store portrait video sideways and tag the turn.
+    turn: u32,
     /// How far each stream has got, in seconds, and whether it has ended: the one behind is read
     /// next, so sound and pictures come out in time order.
     audio_t: f64,
@@ -85,7 +89,8 @@ pub struct MfDecoder {
     audio_done: bool,
     video_done: bool,
     pic: Picture,
-    /// For each column of the scaled picture, the source column it comes from (reused).
+    /// For each column of the scaled picture (before turning), the byte where its source pixel
+    /// starts in a row (reused).
     xmap: Vec<usize>,
     /// After a seek, packets that end before this are dropped (the reader starts at the key
     /// frame before the spot, which can be seconds earlier).
@@ -106,22 +111,24 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
         // Advanced processing converts to RGB and also resizes, so big videos arrive small.
         attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
         let reader = MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()), &attrs).context("Windows can't read this file")?;
+        // Which sound track a player would choose, read before the selection is cleared.
+        let audio_stream = pick_audio(&reader, path).unwrap_or(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32);
         let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
 
         let mut info = Info::default();
-        let audio = reader.GetNativeMediaType(AUDIO, 0).is_ok() && {
+        let audio = reader.GetNativeMediaType(audio_stream, 0).is_ok() && {
             let t = MFCreateMediaType()?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
-            reader.SetStreamSelection(AUDIO, true).is_ok() && reader.SetCurrentMediaType(AUDIO, None, &t).is_ok()
+            reader.SetStreamSelection(audio_stream, true).is_ok() && reader.SetCurrentMediaType(audio_stream, None, &t).is_ok()
         };
         if audio {
-            let cur = reader.GetCurrentMediaType(AUDIO)?;
+            let cur = reader.GetCurrentMediaType(audio_stream)?;
             let rate = cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?;
             let channels = cur.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?.clamp(1, u16::MAX as u32) as u16;
             info.audio = Some((rate, channels));
         } else {
-            let _ = reader.SetStreamSelection(AUDIO, false);
+            let _ = reader.SetStreamSelection(audio_stream, false);
         }
 
         let mut video = false;
@@ -129,13 +136,18 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
             let hevc = native.GetGUID(&MF_MT_SUBTYPE).map_or(false, |g| g == MFVideoFormat_HEVC || g == MFVideoFormat_HEVC_ES);
             let (w, h) = frame_size(&native);
             let (_, _, sw, sh) = shown(&native, w, h);
-            let (tw, th) = scaled(sw, sh, max_w);
+            // Phone videos are stored sideways with a turn to show them by. The shown shape is the
+            // turned one. The video processor turns the pictures itself (to fit them in the
+            // size asked for); any turn it leaves is done while converting (see
+            // `read_picture_type`).
+            let sideways = native.GetUINT32(&MF_MT_VIDEO_ROTATION).is_ok_and(|r| r % 180 == 90);
+            let (ow, oh) = if sideways { scaled(sh, sw, max_w) } else { scaled(sw, sh, max_w) };
             let rgb = |size: bool| -> windows::core::Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-                if size && tw > 0 {
-                    t.SetUINT64(&MF_MT_FRAME_SIZE, (tw as u64) << 32 | th as u64)?;
+                if size && ow > 0 {
+                    t.SetUINT64(&MF_MT_FRAME_SIZE, (ow as u64) << 32 | oh as u64)?;
                 }
                 Ok(t)
             };
@@ -152,8 +164,8 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
                     bail!("Windows has no decoder for this video's format");
                 }
                 // A picture format Windows can't decode, beside sound it can: play the sound.
-            } else if tw > 0 {
-                info.video = Some((tw, th));
+            } else if ow > 0 {
+                info.video = Some((ow, oh));
             }
         }
         if !audio && !video {
@@ -167,6 +179,8 @@ pub fn open(path: &Path, max_w: u32) -> Result<Box<dyn Decoder>> {
             info,
             audio,
             video,
+            audio_stream,
+            turn: 0,
             audio_t: 0.0,
             video_t: 0.0,
             audio_done: !audio,
@@ -219,6 +233,191 @@ fn duration(reader: &IMFSourceReader) -> f64 {
     }
 }
 
+/// A sound track: its stream number, whether the file marks it to play by default, and its
+/// language tag.
+struct Track {
+    stream: u32,
+    default: bool,
+    lang: Option<String>,
+}
+
+/// The sound track a player would choose: the one the file marks as default; if that doesn't
+/// settle it, the one in Pano's language; else the first. None when there's no sound.
+///
+/// Media Foundation's own starting selection always holds exactly one sound track and ignores
+/// the file's marks, and its stream numbers don't follow the file's track numbers (checked with
+/// ffmpeg's files: it lists the tracks in reverse). So the mark is read from the file itself: in
+/// MP4, M4A and MOV it's the track's "enabled" flag, and a track is matched to Media
+/// Foundation's stream by its language and sample rate. When that can't tell them apart, or
+/// for other files, it goes by language.
+fn pick_audio(reader: &IMFSourceReader, path: &Path) -> Option<u32> {
+    let file = iso_sound_tracks(path).unwrap_or_default();
+    let mut tracks = Vec::new();
+    for i in 0..64u32 {
+        let t = match unsafe { reader.GetNativeMediaType(i, 0) } {
+            Ok(t) => t,
+            Err(e) if e.code() == MF_E_INVALIDSTREAMNUMBER => break,
+            Err(_) => continue,
+        };
+        if unsafe { t.GetGUID(&MF_MT_MAJOR_TYPE) }.ok() != Some(MFMediaType_Audio) {
+            continue;
+        }
+        let lang = language(reader, i);
+        let rate = unsafe { t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok();
+        let default = file_default(&file, lang.as_deref(), rate);
+        tracks.push(Track { stream: i, default, lang });
+    }
+    choose(&tracks, crate::lang::current().code)
+}
+
+fn choose(tracks: &[Track], want: &str) -> Option<u32> {
+    let defaults: Vec<&Track> = tracks.iter().filter(|t| t.default).collect();
+    if defaults.len() == 1 {
+        return Some(defaults[0].stream);
+    }
+    let pool: Vec<&Track> = if defaults.is_empty() { tracks.iter().collect() } else { defaults };
+    let want = primary(want);
+    pool.iter().find(|t| !want.is_empty() && t.lang.as_deref().map(primary) == Some(want)).or(pool.first()).map(|t| t.stream)
+}
+
+/// A language tag's main language as two letters: "en", "eng" and "en-US" are all "en".
+fn primary(tag: &str) -> &'static str {
+    let main = tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
+    const THREE: [(&str, &str); 12] = [
+        ("eng", "en"),
+        ("spa", "es"),
+        ("fra", "fr"),
+        ("fre", "fr"),
+        ("ita", "it"),
+        ("por", "pt"),
+        ("hin", "hi"),
+        ("jpn", "ja"),
+        ("zho", "zh"),
+        ("chi", "zh"),
+        ("deu", "de"),
+        ("ger", "de"),
+    ];
+    const TWO: [&str; 9] = ["en", "es", "fr", "it", "pt", "hi", "ja", "zh", "de"];
+    THREE.iter().find(|(t, _)| *t == main).map(|(_, c)| *c).or_else(|| TWO.iter().find(|c| **c == main).copied()).unwrap_or("")
+}
+
+/// A sound track as the MP4 file describes it.
+#[derive(Debug, Clone, PartialEq)]
+struct FileTrack {
+    /// The mark players use to choose a sound track.
+    enabled: bool,
+    /// Its language as two letters ("" when untagged), and its time scale (for sound, nearly
+    /// always the sample rate).
+    lang: &'static str,
+    rate: u32,
+}
+
+/// Whether the file's track matching this language and rate is marked to play. False when no
+/// track or several differently marked tracks match.
+fn file_default(file: &[FileTrack], lang: Option<&str>, rate: Option<u32>) -> bool {
+    let lang = lang.map_or("", primary);
+    let same_lang: Vec<&FileTrack> = file.iter().filter(|t| t.lang == lang).collect();
+    let same_rate: Vec<&FileTrack> = same_lang.iter().copied().filter(|t| Some(t.rate) == rate).collect();
+    let pool = if same_rate.is_empty() { same_lang } else { same_rate };
+    !pool.is_empty() && pool.iter().all(|t| t.enabled)
+}
+
+/// The sound tracks an MP4, M4A or MOV file describes. None for other files or when the file
+/// can't be read.
+fn iso_sound_tracks(path: &Path) -> Option<Vec<FileTrack>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    // Find the top-level "moov" box (at the start or the end of the file) by hopping box to box.
+    let mut at = 0u64;
+    let moov = loop {
+        if at + 8 > len {
+            return None;
+        }
+        f.seek(SeekFrom::Start(at)).ok()?;
+        let mut head = [0u8; 16];
+        f.read_exact(&mut head[..8]).ok()?;
+        let mut size = u32::from_be_bytes(head[..4].try_into().ok()?) as u64;
+        let mut header = 8;
+        if size == 1 {
+            f.read_exact(&mut head[8..16]).ok()?;
+            size = u64::from_be_bytes(head[8..16].try_into().ok()?);
+            header = 16;
+        } else if size == 0 {
+            size = len - at;
+        }
+        if size < header {
+            return None;
+        }
+        if &head[4..8] == b"moov" {
+            // The index of a long video is a few megabytes at most; anything bigger isn't one.
+            if size - header > 64 << 20 {
+                return None;
+            }
+            let mut b = vec![0u8; (size - header) as usize];
+            f.read_exact(&mut b).ok()?;
+            break b;
+        }
+        at += size;
+    };
+    let mut out = Vec::new();
+    for (_, trak) in boxes(&moov).filter(|(t, _)| t == b"trak") {
+        let Some((_, mdia)) = boxes(trak).find(|(t, _)| t == b"mdia") else { continue };
+        // hdlr: version and flags, a reserved word, then the kind of track.
+        if !boxes(mdia).any(|(t, b)| &t == b"hdlr" && b.get(8..12) == Some(b"soun")) {
+            continue;
+        }
+        // tkhd: version, then three flag bytes; bit 0 of the last is "enabled".
+        let enabled = boxes(trak).find(|(t, _)| t == b"tkhd").and_then(|(_, b)| b.get(3).copied()).is_some_and(|f| f & 1 != 0);
+        // mdhd: the time scale and a packed three-letter language, after two times (4 or 8
+        // bytes each by version).
+        let Some((_, mdhd)) = boxes(mdia).find(|(t, _)| t == b"mdhd") else { continue };
+        let at = if mdhd.first() == Some(&1) { 20 } else { 12 };
+        let Some(rate) = mdhd.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes) else { continue };
+        let lang_at = at + if mdhd.first() == Some(&1) { 12 } else { 8 };
+        let code = mdhd.get(lang_at..lang_at + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
+        let letters: String = [10, 5, 0].iter().map(|s| (((code >> s) & 31) as u8 + 0x60) as char).collect();
+        out.push(FileTrack { enabled, lang: primary(&letters), rate });
+    }
+    Some(out)
+}
+
+/// The boxes directly inside an MP4 box's contents: type and contents.
+fn boxes(b: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + '_ {
+    let mut at = 0usize;
+    std::iter::from_fn(move || {
+        let head = b.get(at..at + 8)?;
+        let size = u32::from_be_bytes(head[..4].try_into().ok()?) as usize;
+        let kind: [u8; 4] = head[4..8].try_into().ok()?;
+        let (start, end) = match size {
+            0 => (at + 8, b.len()),
+            1 => (at + 16, at.checked_add(u64::from_be_bytes(b.get(at + 8..at + 16)?.try_into().ok()?) as usize)?),
+            n if n >= 8 => (at + 8, at.checked_add(n)?),
+            _ => return None,
+        };
+        let body = b.get(start..end)?;
+        at = end;
+        Some((kind, body))
+    })
+}
+
+/// A stream's language tag, when the file has one.
+fn language(reader: &IMFSourceReader, stream: u32) -> Option<String> {
+    let mut v = unsafe { reader.GetPresentationAttribute(stream, &MF_SD_LANGUAGE) }.ok()?;
+    let tag = unsafe {
+        let inner = &v.Anonymous.Anonymous;
+        if inner.vt == VT_LPWSTR && !inner.Anonymous.pwszVal.is_null() {
+            inner.Anonymous.pwszVal.to_string().ok()
+        } else {
+            None
+        }
+    };
+    unsafe {
+        let _ = PropVariantClear(&mut v);
+    }
+    tag.filter(|t| !t.is_empty())
+}
+
 impl MfDecoder {
     /// The size and row layout of the pictures the reader now hands out (asked again when the
     /// reader says they changed).
@@ -229,8 +428,11 @@ impl MfDecoder {
             bail!("the video has no picture size");
         }
         let stride = unsafe { cur.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.map(|s| s as i32).unwrap_or((w * 4) as i32);
+        // A turn the processor didn't do. Media Foundation counts it clockwise (a phone's "show
+        // it a quarter turn counter-clockwise" reads 270); `turn` counts counter-clockwise.
+        self.turn = unsafe { cur.GetUINT32(&MF_MT_VIDEO_ROTATION) }.map_or(0, |r| (360 - r % 360 / 90 * 90) % 360);
         self.pic = Picture { w, h, show: shown(&cur, w, h), stride };
-        let (tw, _) = self.info.video.unwrap_or((w, h));
+        let (tw, _) = self.stored_size().unwrap_or((w, h));
         let (sx, _, sw, _) = self.pic.show;
         self.xmap.clear();
         self.xmap.extend((0..tw as usize).map(|x| (sx as usize + x * sw as usize / tw as usize) * 4));
@@ -313,13 +515,20 @@ impl MfDecoder {
         }
     }
 
+    /// The scaled size before turning.
+    fn stored_size(&self) -> Option<(u32, u32)> {
+        let (w, h) = self.info.video?;
+        Some(if self.turn % 180 == 90 { (h, w) } else { (w, h) })
+    }
+
     /// One picture as RGBA at the size in `Info::video`: in one pass, top row first, blue and red
-    /// swapped back, scaled here when the video processor didn't do it.
+    /// swapped back, turned upright, and scaled here when the video processor didn't do it.
     fn picture(&self, sample: &IMFSample, at: f64) -> Result<Frame> {
-        let (tw, th) = self.info.video.ok_or_else(|| anyhow!("no video"))?;
+        let (ow, oh) = self.info.video.ok_or_else(|| anyhow!("no video"))?;
+        let (tw, th) = self.stored_size().unwrap_or((ow, oh));
         let buffer = unsafe { sample.ConvertToContiguousBuffer() }.context("Windows couldn't hand over the picture")?;
         let Picture { w, h, show: (_, sy, _, sh), stride } = self.pic;
-        let mut rgba = vec![0u8; tw as usize * th as usize * 4];
+        let mut rgba = vec![0u8; ow as usize * oh as usize * 4];
         // A 2D buffer knows its own row layout (and whether it's upside down); otherwise the
         // media type's stride says it.
         let two_d = buffer.cast::<IMF2DBuffer>().ok();
@@ -343,12 +552,22 @@ impl MfDecoder {
             None => !base.is_null() && pitch.unsigned_abs() >= row_bytes,
         };
         if fits {
-            for (y, out) in rgba.chunks_exact_mut(tw as usize * 4).enumerate() {
-                let src_y = (sy as usize + y * sh as usize / th as usize).min(h as usize - 1);
+            let (tw, th, ow) = (tw as usize, th as usize, ow as usize);
+            for y in 0..th {
+                let src_y = (sy as usize + y * sh as usize / th).min(h as usize - 1);
                 let row = unsafe { std::slice::from_raw_parts(base.offset(pitch * src_y as isize), row_bytes) };
-                for (px, &x) in out.chunks_exact_mut(4).zip(&self.xmap) {
+                // Where stored pixel (x, y) lands once turned counter-clockwise: the start and the
+                // step from one x to the next, in pixels of the output.
+                let (start, step) = match self.turn {
+                    90 => ((tw - 1) * ow + y, -(ow as isize)),
+                    180 => ((th - 1 - y) * ow + tw - 1, -1),
+                    270 => (th - 1 - y, ow as isize),
+                    _ => (y * ow, 1),
+                };
+                for (i, &x) in self.xmap.iter().enumerate().take(tw) {
                     if let Some(s) = row.get(x..x + 4) {
-                        px.copy_from_slice(&[s[2], s[1], s[0], 255]);
+                        let o = (start as isize + step * i as isize) as usize * 4;
+                        rgba[o..o + 4].copy_from_slice(&[s[2], s[1], s[0], 255]);
                     }
                 }
             }
@@ -366,7 +585,7 @@ impl MfDecoder {
         if !fits {
             bail!("the picture Windows handed over is the wrong size");
         }
-        Ok(Frame { w: tw, h: th, rgba, at })
+        Ok(Frame { w: ow, h: oh, rgba, at })
     }
 }
 
@@ -396,9 +615,9 @@ impl Decoder for MfDecoder {
         loop {
             let stream = match (self.audio_done, self.video_done) {
                 (true, true) => return Ok(None),
-                (false, true) => AUDIO,
+                (false, true) => self.audio_stream,
                 (true, false) => VIDEO,
-                (false, false) if self.audio_t <= self.video_t => AUDIO,
+                (false, false) if self.audio_t <= self.video_t => self.audio_stream,
                 _ => VIDEO,
             };
             if let Some(p) = self.read(stream)? {
@@ -617,6 +836,106 @@ mod tests {
                 assert!(format!("{e:#}").contains("HEVC Video Extensions"), "{e:#}");
             }
         }
+    }
+
+    #[test]
+    fn turns_a_phone_video_upright() {
+        // smptebars stored landscape, tagged to show turned a quarter counter-clockwise.
+        let mut v = H264.to_vec();
+        v.extend(["-an"]);
+        let Some(flat) = make("flat.mp4", &[&BARS[..4], &["-t", "1"], &v[..]].concat()) else { return };
+        let flat_s = flat.to_str().unwrap().to_string();
+        let Some(p) = make("turned.mp4", &["-display_rotation", "90", "-i", &flat_s, "-c", "copy"]) else { return };
+        let mut d = open(&p, 640).expect("opens");
+        println!("{}: {:?}", p.display(), d.info());
+        // 1280x720 turned is 720x1280, scaled to 640 wide.
+        assert_eq!(d.info().video, Some((640, 1136)));
+        let r = read_all(d.as_mut());
+        let f = &r.frames[10];
+        assert_eq!((f.w, f.h), (640, 1136));
+        // The bars' top part is now down the left side, its left end at the bottom: yellow (the
+        // second bar) near the bottom, red (the sixth) near the top.
+        let yellow = pixel(f, 640 / 4, 1136 - 1136 * 3 / 14);
+        let red = pixel(f, 640 / 4, 1136 * 3 / 14);
+        println!("turned: yellow spot {yellow:?}, red spot {red:?}");
+        assert!(yellow[0] > 140 && yellow[1] > 140 && yellow[2] < 80, "yellow spot is {yellow:?}");
+        assert!(red[0] > 120 && red[1] < 80 && red[2] < 80, "red spot is {red:?}");
+    }
+
+    /// Crossings of zero in the first second, two per cycle: tells the tones apart.
+    fn crossings(d: &mut dyn Decoder) -> usize {
+        let (rate, ch) = d.info().audio.expect("has sound");
+        let mut mono = Vec::new();
+        while mono.len() < rate as usize {
+            match d.next().unwrap() {
+                Some(Packet::Audio { samples, .. }) => mono.extend(samples.chunks(ch as usize).map(|c| c[0])),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        mono.truncate(rate as usize);
+        mono.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count()
+    }
+
+    /// Two AAC tracks, 440 Hz then 1000 Hz, with these languages and default marks; returns the
+    /// zero crossings in the first second of the track the decoder picks (about 880 or 2000).
+    fn two_tracks(name: &str, langs: [&str; 2], defaults: [&str; 2]) -> Option<usize> {
+        let (l0, l1) = (format!("language={}", langs[0]), format!("language={}", langs[1]));
+        let p = make(
+            name,
+            &[
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100", "-t", "2",
+                "-map", "0", "-map", "1", "-c:a", "aac", "-metadata:s:a:0", &l0, "-metadata:s:a:1", &l1,
+                "-disposition:a:0", defaults[0], "-disposition:a:1", defaults[1],
+            ],
+        )?;
+        let mut d = open(&p, 640).expect("opens");
+        let n = crossings(d.as_mut());
+        println!("{name}: {langs:?} {defaults:?}: {n} crossings in a second");
+        Some(n)
+    }
+
+    const HIGH: std::ops::Range<usize> = 1900..2100;
+
+    #[test]
+    fn picks_the_default_sound_track() {
+        // The second track is marked default: it plays, whatever its language.
+        let Some(n) = two_tracks("def-eng.mp4", ["fra", "eng"], ["0", "default"]) else { return };
+        assert!(HIGH.contains(&n), "{n} crossings: not the 1000 Hz track");
+        let Some(n) = two_tracks("def-fra.mp4", ["eng", "fra"], ["0", "default"]) else { return };
+        assert!(HIGH.contains(&n), "{n} crossings: not the 1000 Hz track");
+    }
+
+    #[test]
+    fn picks_panos_language_when_both_are_default() {
+        // Both marked: the one in Pano's language (English unless a test changed it).
+        if crate::lang::current().code != "en" {
+            return;
+        }
+        let Some(n) = two_tracks("both.mp4", ["fra", "eng"], ["default", "default"]) else { return };
+        assert!(HIGH.contains(&n), "{n} crossings: not the English track");
+    }
+
+    #[test]
+    fn chooses_tracks_like_a_player() {
+        let t = |stream, default, lang: Option<&str>| Track { stream, default, lang: lang.map(String::from) };
+        // The one marked default wins.
+        assert_eq!(choose(&[t(1, false, Some("eng")), t(2, true, Some("fra"))], "en"), Some(2));
+        // No default (or several): Pano's language, however it's written.
+        assert_eq!(choose(&[t(1, false, Some("fra")), t(2, false, Some("eng"))], "en"), Some(2));
+        assert_eq!(choose(&[t(1, true, Some("fra")), t(2, true, Some("en-US"))], "en"), Some(2));
+        assert_eq!(choose(&[t(1, false, Some("spa")), t(2, false, Some("por"))], "pt-BR"), Some(2));
+        // Nothing settles it: the first.
+        assert_eq!(choose(&[t(3, false, None), t(4, false, Some("deu"))], "en"), Some(3));
+        assert_eq!(choose(&[], "en"), None);
+        // A Media Foundation stream finds its file track by language, then sample rate.
+        let ft = |enabled, lang, rate| FileTrack { enabled, lang, rate };
+        let file = [ft(false, "fr", 44100), ft(true, "en", 44100), ft(true, "de", 48000), ft(false, "de", 44100)];
+        assert!(file_default(&file, Some("eng"), Some(44100)));
+        assert!(!file_default(&file, Some("fra"), Some(44100)));
+        assert!(file_default(&file, Some("deu"), Some(48000)));
+        assert!(!file_default(&file, Some("de"), None), "two German tracks, marked differently");
+        assert!(!file_default(&file, Some("ja"), Some(44100)));
     }
 
     #[test]
