@@ -416,6 +416,7 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
             let outcome = {
                 let _busy = ui.busy();
+                ui.caption("Confirming with Projord");
                 ui.status("Confirming with Projord");
                 agreement::send_answer_now()
             };
@@ -951,6 +952,7 @@ fn offer_training(
         if !running.load(Ordering::Relaxed) {
             return None;
         }
+        ui.caption("Sending your answer to Projord");
         ui.status("Sending your answer to Projord");
         let outcome = agreement::submit(&rec);
         ui.log(format!("Training answer sent to Projord: {outcome:?}"));
@@ -979,6 +981,7 @@ fn offer_training(
             // A short outage: tried again quietly for about twenty seconds before saying anything
             // (the terms' waiting line is about using Panoram at all, not about training).
             Outcome::Offline | Outcome::ProjordDown if attempt < 3 => {
+                ui.caption("Can't reach Projord yet. Trying again");
                 ui.status("Can't reach Projord yet. Trying again");
                 std::thread::sleep(agreement::retry_delay(attempt).min(Duration::from_secs(20)));
                 continue;
@@ -1658,6 +1661,7 @@ fn connect_by_voice(
                         ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.", connect::name(p)), Tone::Warning);
                     } else {
                         let _busy = ui.busy();
+                        ui.caption("Checking the key");
                         ui.status("Checking the key");
                         match connect::check_key(p, &key) {
                             Ok(()) => {
@@ -1751,6 +1755,7 @@ fn agree_again_by_voice(
         if crate::agreement::is_clear_agreement(&heard.text) {
             let result = {
                 let _busy = ui.busy();
+                ui.caption("Telling Projord");
                 ui.status("Telling Projord");
                 crate::account::accept_agreement(&a, signing_in)
             };
@@ -1814,6 +1819,7 @@ fn sign_in_by_voice(
     let mut asked_first: Option<crate::setup_ai::Meant> = None;
     let started = {
         let _busy = ui.busy();
+        ui.caption("Opening Projord's sign-in page");
         ui.status("Opening Projord's sign-in page");
         account::device_start()
     };
