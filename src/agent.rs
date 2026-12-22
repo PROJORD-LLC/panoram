@@ -8,7 +8,6 @@ use crate::hands::{self, Action, Hands};
 use crate::screen;
 use crate::ui_state::UiHandle;
 use anyhow::Result;
-use crossbeam_channel::Sender;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,7 +34,7 @@ pub struct AgentCtx {
     pub eyes: Eyes,
     pub cancel: Arc<AtomicBool>,
     pub ui: UiHandle,
-    pub speak: Sender<String>,
+    pub speak: crate::voice::Speak,
     /// Shows each click on screen (a gliding pointer and a press ring).
     pub pointer: Arc<crate::pointer::Pointer>,
     /// The free model is doing this task (free_split.rs): a few steps, and one read from a

@@ -24,7 +24,6 @@
 
 use crate::hands::Action;
 use crate::ui_state::UiHandle;
-use crossbeam_channel::Sender;
 use enigo::Key;
 use regex::Regex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -935,7 +934,7 @@ impl Declined {
 
 struct Task {
     ui: UiHandle,
-    speak: Sender<String>,
+    speak: crate::voice::Speak,
     cancel: Arc<AtomicBool>,
     described: String,
     declined: Vec<Declined>,
@@ -953,7 +952,7 @@ static TASK: Mutex<Option<Task>> = Mutex::new(None);
 
 /// A new task (agent.rs): Pano asks through this task's voice and window, and earlier noes are
 /// forgotten, since the user has just asked for something new.
-pub fn begin(ui: &UiHandle, speak: &Sender<String>, cancel: &Arc<AtomicBool>) {
+pub fn begin(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>) {
     if let Ok(mut t) = TASK.lock() {
         *t = Some(Task { ui: ui.clone(), speak: speak.clone(), cancel: cancel.clone(), described: String::new(), declined: vec![], allowed_down: None, sized_ok: false, tab_ask: None });
     }
@@ -1260,7 +1259,7 @@ pub fn ask_spoken(question: &str, doing: &str) -> anyhow::Result<()> {
 /// The same question and wait outside a task: for Claude Code working in the background
 /// (claude_code.rs), which asks through Panoram's window and voice. `cancel` gives up (a no);
 /// `timeout` is how long silence waits before it counts as no.
-pub fn ask_spoken_from(ui: &UiHandle, speak: &Sender<String>, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
+pub fn ask_spoken_from(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
     ask_on(ui, speak, cancel, question.to_string(), doing, "Claude Code's tool", timeout)
 }
 
@@ -1274,7 +1273,7 @@ fn ask_with(q: String, doing: &str, why: &str) -> anyhow::Result<()> {
     ask_on(&ui, &speak, &cancel, q, doing, why, ASK_TIMEOUT)
 }
 
-fn ask_on(ui: &UiHandle, speak: &Sender<String>, cancel: &Arc<AtomicBool>, q: String, doing: &str, why: &str, timeout: Duration) -> anyhow::Result<()> {
+fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, q: String, doing: &str, why: &str, timeout: Duration) -> anyhow::Result<()> {
     let waited = Instant::now();
     let _turn = loop {
         match TURN.try_lock() {
@@ -1550,7 +1549,7 @@ mod tests {
     fn unread_screen_holds_enter_in_a_browser() {
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, _said) = crossbeam_channel::unbounded();
+        let (speak, _said) = crate::voice::test_channel();
         let cancel = Arc::new(AtomicBool::new(false));
         begin(&ui, &speak, &cancel);
         let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
@@ -1644,7 +1643,7 @@ mod tests {
     fn holds_until_the_user_answers() {
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, said) = crossbeam_channel::unbounded();
+        let (speak, said) = crate::voice::test_channel();
         let cancel = Arc::new(AtomicBool::new(false));
         // A plain button under the point and with the keyboard, on a shop's page.
         *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), "chrome — Example Store".into(), None));
@@ -1810,7 +1809,7 @@ mod tests {
 
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, _said) = crossbeam_channel::unbounded();
+        let (speak, _said) = crate::voice::test_channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let wait_and_say_no = || {
             let until = Instant::now() + Duration::from_secs(20);
@@ -1860,7 +1859,7 @@ mod tests {
     fn closing_waits_for_a_yes() {
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, _said) = crossbeam_channel::unbounded();
+        let (speak, _said) = crate::voice::test_channel();
         let cancel = Arc::new(AtomicBool::new(false));
         *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), "Code — panoram - Visual Studio Code".into(), None));
         *probe::FAKE_CAPTION.lock().unwrap() = Some(Caption::Close);
@@ -1975,7 +1974,7 @@ mod tests {
     fn enter_in_a_terminal_waits_for_a_yes() {
         let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let ui = UiHandle::new(eframe::egui::Context::default());
-        let (speak, _said) = crossbeam_channel::unbounded();
+        let (speak, _said) = crate::voice::test_channel();
         let cancel = Arc::new(AtomicBool::new(false));
         *probe::FAKE.lock().unwrap() = Some((None, "WindowsTerminal — Windows PowerShell".into(), None));
         begin(&ui, &speak, &cancel);

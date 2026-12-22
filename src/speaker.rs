@@ -208,6 +208,11 @@ impl Control {
         }
     }
 
+    /// The sample playing now: where the voice was stopped, once it's stopped (spoken.rs).
+    pub fn position(&self) -> u64 {
+        self.played.load(Ordering::Relaxed)
+    }
+
     /// The index the next pushed sample gets.
     pub fn end(&self) -> u64 {
         self.state.lock().map(|s| s.end().max(s.pos as u64)).unwrap_or(0)

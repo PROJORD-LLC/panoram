@@ -105,6 +105,7 @@ mod vault;
 mod voice;
 mod voices;
 mod speaker;
+mod spoken;
 mod daisy;
 mod uncover;
 mod heard_fixes;
