@@ -275,7 +275,7 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     // Coding work handed to the user's Claude Code, which runs in the background.
     tools.extend(crate::claude_code::tools());
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and
-    // disconnect. A service's own tools are sent only when a request needs them.
+    // disconnect, one to find services that fit. A service's own tools are sent only when a request needs them.
     tools.extend(crate::connectors::tools());
     tools
 }
