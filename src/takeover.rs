@@ -2,6 +2,10 @@
 //! so you have the keyboard and mouse. Panoram stays on and keeps listening ("keep going" picks
 //! the task up again).
 //!
+//! Only once Panoram has used the keyboard or mouse in the task: a task that only looks at the
+//! screen and answers ("what am I doing in VS Code?") isn't using them, so playing a game or typing
+//! meanwhile doesn't stop it (Dec 21, 2026).
+//!
 //! Only your own presses count. Windows marks input that a program sends (Panoram's hands, remote
 //! tools) as injected; those are ignored. So are mouse movement and the scroll wheel (a nudged
 //! mouse shouldn't stop anything), modifier keys on their own, volume and media keys, and clicks
@@ -14,6 +18,8 @@ use std::sync::{Arc, Mutex};
 static TASK: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 /// The last task was stopped because you took over.
 static TOOK_OVER: AtomicBool = AtomicBool::new(false);
+/// The running task has pressed a key, clicked, typed or moved the mouse.
+static HANDS: AtomicBool = AtomicBool::new(false);
 /// The setting ("Stop when I use the keyboard or mouse"); on by default.
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -27,6 +33,7 @@ pub fn set_enabled(on: bool) {
 /// A task started: your next key or click stops it.
 pub fn task_started(cancel: &Arc<AtomicBool>) {
     TOOK_OVER.store(false, Ordering::Relaxed);
+    HANDS.store(false, Ordering::Relaxed);
     if let Ok(mut t) = TASK.lock() {
         *t = Some(cancel.clone());
     }
@@ -48,9 +55,15 @@ pub fn taking_over() -> bool {
     TOOK_OVER.load(Ordering::Relaxed)
 }
 
-/// You pressed a key or clicked: stop the running task, if any.
+/// Panoram used the keyboard or mouse for the running task: from now on your own key or click
+/// stops it.
+pub fn hands_used() {
+    HANDS.store(true, Ordering::Relaxed);
+}
+
+/// You pressed a key or clicked: stop the running task, if any, once it has used its hands.
 fn touched() {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !ENABLED.load(Ordering::Relaxed) || !HANDS.load(Ordering::Relaxed) {
         return;
     }
     // try_lock: the hook must never wait (Windows drops slow hooks).
@@ -193,6 +206,12 @@ mod tests {
         if let Ok(mut t) = TASK.lock() {
             *t = Some(a.clone());
         }
+        // Only looking so far: your keys and clicks are yours, and the task carries on.
+        HANDS.store(false, Ordering::Relaxed);
+        touched();
+        assert!(!a.load(Ordering::Relaxed));
+        // Once it has used the keyboard or mouse, a key press takes over.
+        hands_used();
         touched();
         assert!(a.load(Ordering::Relaxed));
         assert!(task_ended(&a));
