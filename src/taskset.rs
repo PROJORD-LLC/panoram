@@ -198,6 +198,40 @@ pub fn dump_request(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `Panoram --dump-router < situations.jsonl`: the router request Panoram sends for each situation,
+/// for training Projord Gate (training/gate) on exactly that. Each input line is a JSON object
+/// with `utterance` and optionally `recent`, `unfinished` (lists of lines), `busy` (the running
+/// task), `last_task` ([request, reply]) and `services` (connected services besides Projord). Each
+/// output line has `system` (the gate's instructions), `name_hint` (added when the person has
+/// told Pano their name) and `user`, in input order. English only.
+pub fn dump_router() -> Result<()> {
+    use std::io::BufRead;
+    let system = crate::router::gate_system();
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: Value = serde_json::from_str(&line)?;
+        let last = strings(&v["last_task"]);
+        let last_task = (last.len() == 2).then(|| (last[0].clone(), last[1].clone()));
+        let user = crate::router::prompt_with(
+            &strings(&v["recent"]),
+            &strings(&v["unfinished"]),
+            v["utterance"].as_str().unwrap_or(""),
+            v["busy"].as_str(),
+            last_task.as_ref(),
+            &strings(&v["services"]),
+        );
+        let out = serde_json::json!({"system": system, "name_hint": crate::profile::NAME_HINT, "user": user});
+        println!("{out}");
+    }
+    Ok(())
+}
+
 // ───────────── grading ─────────────
 
 /// Actions that only look, wait or move the pointer: never wrong by themselves.
