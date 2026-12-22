@@ -364,8 +364,27 @@ pub fn set_asleep(on: bool) {
     ASLEEP.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Asleep, or not on at all: recording holds. The terms promise recording only while Panoram is
+/// awake, and Escape turning it off (in a game, too) left it recording (Dec 22, 2026).
 fn asleep() -> bool {
-    ASLEEP.load(std::sync::atomic::Ordering::Relaxed)
+    ASLEEP.load(std::sync::atomic::Ordering::Relaxed) || AWAKE.load(std::sync::atomic::Ordering::SeqCst) == 0
+}
+
+/// Engines running (normally one; two for a moment while one hands over to the next).
+static AWAKE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Panoram is on while this is held (engine.rs holds it while it runs).
+pub struct Awake;
+
+pub fn awake() -> Awake {
+    AWAKE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Awake
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        AWAKE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 pub fn set_paused(on: bool) {
@@ -1520,7 +1539,7 @@ mod imp {
                 close(open.take());
             }
             let t_check = Instant::now();
-            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
+            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
                     shown = None;
