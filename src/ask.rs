@@ -201,18 +201,18 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
             }
         }
         let level = crate::projord::question_level(q.web);
-        return stream_on(&crate::projord::chain(level), Some(crate::projord::first_word_wait(level)), q, None, on_text);
+        return stream_on(&crate::projord::question_chain(q.web), Some(crate::projord::first_word_wait(level)), q, None, on_text);
     }
     // Signed in: Projord's AI behind their own, carrying on mid-answer if their key's service runs
     // out or stops answering (stream.rs); not signed in, their own twice.
-    let behind = if crate::projord::can_fall_back(s) { crate::projord::chain(crate::projord::question_level(q.web)) } else { vec![s.clone()] };
+    let behind = if crate::projord::can_fall_back(s) { crate::projord::question_chain(q.web) } else { vec![s.clone()] };
     match s.provider {
         Provider::Anthropic | Provider::OpenAI | Provider::Gemini => {
             let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
             stream_on(&chain, None, q, None, on_text)
         }
         Provider::OpenRouter | Provider::Local | Provider::Projord => {
-            let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::chain(crate::projord::question_level(q.web)), None, q, None, &mut |_| {}) } else { answer_on(c, q) })?;
+            let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::question_chain(q.web), None, q, None, &mut |_| {}) } else { answer_on(c, q) })?;
             on_text(&a);
             Ok((a, sources))
         }

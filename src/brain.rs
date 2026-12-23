@@ -28,6 +28,9 @@ pub struct Turn {
     pub calls: Vec<Call>,
     /// Set when the model stopped for a reason other than finishing normally.
     pub stop_note: Option<String>,
+    /// Which of Projord's models answered, when the request asked its server to decide
+    /// (projord.rs `answered`).
+    pub model: Option<String>,
 }
 
 #[derive(Clone)]
@@ -372,6 +375,7 @@ impl Anthropic {
             text: llm::anthropic_text(&v),
             calls: vec![],
             stop_note: None,
+            model: None,
         };
         for b in content.as_array().into_iter().flatten() {
             if b["type"] == "tool_use" {
@@ -487,6 +491,7 @@ impl OpenAi {
             text: llm::openai_text(&v),
             calls: vec![],
             stop_note: None,
+            model: None,
         };
         for item in v["output"].as_array().into_iter().flatten() {
             if item["type"] == "function_call" {
@@ -570,7 +575,8 @@ struct Compat {
 /// 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test screen read as 0-1000, and 1-2
 /// of 25 read as pixels. Gemini 3.8 Flash and 3.5 Flash-Lite answered on the grid in the task set
 /// (December 2026), as Google documents for its models' points and boxes. Projord's own model
-/// (`projord-1`) is a Qwen3.5 served under Projord's name, so it points on the grid too.
+/// (`projord-auto` and the models it picks from) is Qwen3.5 served under Projord's name, so it
+/// points on the grid too.
 fn uses_grid(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
     m.contains("qwen3") || m.contains("gemini") || m.starts_with("projord-")
@@ -798,6 +804,7 @@ impl Compat {
             text: llm::chat_text(&v),
             calls: vec![],
             stop_note: None,
+            model: if self.s.provider == crate::config::Provider::Projord { crate::projord::answered(&v) } else { None },
         };
         for (i, tc) in msg["tool_calls"].as_array().into_iter().flatten().enumerate() {
             let f = &tc["function"];
@@ -933,6 +940,7 @@ impl Gemini {
                 text: String::new(),
                 calls: vec![],
                 stop_note: Some(format!("Gemini returned no answer ({why}).")),
+                model: None,
             });
         }
         // Keep the model turn verbatim: Gemini requires its thought signatures to be sent back.
@@ -942,6 +950,7 @@ impl Gemini {
             text: llm::gemini_text(&v),
             calls: gemini_calls(&content, self.grid),
             stop_note: None,
+            model: None,
         })
     }
 }

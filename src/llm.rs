@@ -162,6 +162,8 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
         };
         crate::orb::online(true);
         let status = resp.status().as_u16();
+        // Projord's route names which of its models answered (projord.rs `answered`).
+        let answered = if relay { resp.headers().get("x-projord-model").and_then(|v| v.to_str().ok()).map(str::to_string) } else { None };
         if relay && status == 401 {
             // The sign-in was refused: the next request refreshes it.
             crate::account::drop_access_token();
@@ -182,7 +184,10 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
             .read_to_string()
             .unwrap_or_default();
         if (200..300).contains(&status) {
-            let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"))?;
+            let mut v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("bad JSON from API: {e}"))?;
+            if let (Some(m), true) = (answered, v.is_object()) {
+                v["model"] = Value::String(m);
+            }
             crate::usage::record(&v);
             return Ok(v);
         }
@@ -321,6 +326,11 @@ pub fn local_extras(s: &RunSettings, body: &mut Value) {
     // Projord's own model is a Qwen model too, served the same way (vLLM takes the same setting).
     if matches!(s.provider, Provider::Local | Provider::Projord) {
         body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+    }
+    // Projord's server decides which of its models answers (projord.rs `OWN_MODEL`); this says
+    // how hard the request is and where its task stands.
+    if s.provider == Provider::Projord {
+        body["projord"] = crate::projord::hint().json();
     }
 }
 
@@ -554,10 +564,12 @@ mod tests {
         let mut body = json!({ "model": crate::projord::OWN_MODEL });
         local_extras(&own, &mut body);
         assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        // Tells Projord's server how hard the request is, for its choice of model.
+        assert_eq!(body["projord"], crate::projord::hint().json());
         // Its own key or address is never used: it goes through the relay.
         assert!(own.api_key.is_empty() && own.base_url.is_empty());
         let mut other = json!({});
         local_extras(&RunSettings { provider: Provider::OpenRouter, ..own }, &mut other);
-        assert!(other.get("chat_template_kwargs").is_none());
+        assert!(other.get("chat_template_kwargs").is_none() && other.get("projord").is_none());
     }
 }
