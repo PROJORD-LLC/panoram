@@ -96,6 +96,7 @@ mod popup;
 mod recorder;
 mod redact;
 mod router;
+mod safe_listening;
 mod screen;
 mod search;
 mod screen_guard;
@@ -737,6 +738,8 @@ impl App {
         // A later start or a panoram:// link can now wake the window.
         link::set_ctx(&cc.egui_ctx);
         // The icon by the clock, with Turn on/off and Quit.
+        // Read before any sound plays, so no sound thread reads it from disk.
+        let _ = safe_listening::on();
         tray::show(&cc.egui_ctx);
         let mut cfg = Config::load();
         settings::publish(&cfg);
@@ -1734,6 +1737,7 @@ impl eframe::App for App {
                 tray::Action::Quit => {}
                 tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
                 tray::Action::Sleep => self.go_to_sleep(ctx, true),
+                tray::Action::SafeListening(on) => safe_listening::set(on),
             }
         }
         // Asleep: the name was heard (the bar is already open), or listening failed.

@@ -47,6 +47,9 @@ struct Stored {
     /// What the user renamed Pano to (name.rs); empty while it's Pano.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pano_name: String,
+    /// Safe listening was turned off (safe_listening/); it's on unless this is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    safe_listening_off: bool,
 }
 
 static CACHE: Mutex<Option<Stored>> = Mutex::new(None);
@@ -100,6 +103,14 @@ pub fn forget_name() {
 /// What the user renamed Pano to, if they did (name.rs).
 pub fn pano_name() -> Option<String> {
     with(|s| (!s.pano_name.is_empty()).then(|| s.pano_name.clone()), false)
+}
+
+pub fn safe_listening_off() -> bool {
+    with(|s| s.safe_listening_off, false)
+}
+
+pub fn set_safe_listening_off(off: bool) {
+    with(|s| s.safe_listening_off = off, true);
 }
 
 pub fn set_pano_name(name: Option<&str>) {

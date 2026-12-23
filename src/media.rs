@@ -484,6 +484,14 @@ pub fn app_stem(app: &str) -> String {
 
 // ───────────────────────────── Turning it down while people talk ─────────────────────────────
 
+/// An app is turned down for speech right now: its slider is the ducking's until it's back
+/// (safe_listening/apps.rs leaves it alone meanwhile).
+static DUCKING: AtomicBool = AtomicBool::new(false);
+
+pub fn ducking() -> bool {
+    DUCKING.load(Ordering::Relaxed)
+}
+
 /// While the person speaks (`listening`) or Pano does (`speaking`), what plays is turned down
 /// to a third, smoothly, and keeps playing: a clip Pano plays (clip/) and the app in the player.
 /// It comes back up, as smoothly, half a second after both stop. Runs until `running` goes false.
@@ -516,6 +524,7 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
                     ducked = shown().filter(|(n, _)| n.playing && !n.app.is_empty()).map(|(n, _)| n.app);
                 }
             }
+            DUCKING.store(ducked.is_some(), Ordering::Relaxed);
             let Some(app) = ducked.clone() else { continue };
             let back = !talking && quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500);
             let target = if back { 1.0 } else if talking { DOWN } else { share };
@@ -539,6 +548,7 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
         if let Some(app) = ducked {
             sys::duck(&app, 1.0);
         }
+        DUCKING.store(false, Ordering::Relaxed);
     });
 }
 

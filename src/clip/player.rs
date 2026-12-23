@@ -222,7 +222,9 @@ struct Out {
     _stream: cpal::Stream,
 }
 
-fn open_speakers() -> Option<Out> {
+/// Opens the speakers, with safe listening's guard on the way out: `steady` is the clip's gain
+/// once it's measured whole.
+fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
@@ -268,6 +270,7 @@ fn open_speakers() -> Option<Out> {
     };
     // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
     let mut tap = crate::playback::own::Tap::new(config.sample_rate as usize, ch);
+    let mut guard = crate::safe_listening::Guard::new(config.sample_rate, ch).measured(steady);
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config.clone(),
@@ -275,8 +278,8 @@ fn open_speakers() -> Option<Out> {
                 let mut fill = fill;
                 move |d: &mut [f32], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
-                tap.send()
+                    fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
+                    tap.send()
                 }
             },
             |_| {},
@@ -288,7 +291,7 @@ fn open_speakers() -> Option<Out> {
                 let mut fill = fill;
                 move |d: &mut [i16], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16, len)
+                    fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
                 }
             },
             |_| {},
@@ -300,7 +303,7 @@ fn open_speakers() -> Option<Out> {
                 let mut fill = fill;
                 move |d: &mut [u16], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| d[i] = ((v.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
+                    fill(&mut |i, v| d[i] = ((guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
                 }
             },
             |_| {},
@@ -396,8 +399,24 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
         return fail(String::new());
     }
     let info = dec.info().clone();
+    // Safe listening: sound alone is measured whole first (on its own thread, with its own
+    // decoder), so the clip gets one steady gain and its loud and quiet parts stay as they are.
+    // Up to half a second is waited for that; a longer read sets the gain when it's done. A video
+    // is measured as it plays.
+    let steady = crate::safe_listening::Steady::new();
+    if info.audio.is_some() && info.video.is_none() && crate::safe_listening::on() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (p, s) = (path.clone(), steady.clone());
+        let _ = std::thread::Builder::new().name("clip-loudness".into()).spawn(move || {
+            if let Some(m) = crate::safe_listening::measure_clip(&p, Duration::from_secs(8)) {
+                s.set(crate::safe_listening::cut_for(m.lufs) as f32);
+            }
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(Duration::from_millis(500));
+    }
     let out = match info.audio {
-        Some(_) => match open_speakers() {
+        Some(_) => match open_speakers(steady) {
             Some(o) => Some(o),
             None => {
                 let _ = remove_file(&path);
