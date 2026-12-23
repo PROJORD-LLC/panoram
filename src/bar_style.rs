@@ -586,6 +586,7 @@ mod tests {
             ("src/widgets/player.rs", &["default_cover"], &[]),
             ("src/widgets/timer.rs", &[], &["TICK_DRAW"]),
             ("src/widgets/game.rs", &[], &[]),
+            ("src/widgets/flight.rs", &[], &[]),
             ("src/widgets/picture.rs", &[], &[]),
             ("src/widgets/parts.rs", &[], &[]),
             ("src/widgets/checkout.rs", &[], &[]),

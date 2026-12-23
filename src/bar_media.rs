@@ -4,6 +4,7 @@
 //!
 //! - **Projord Wallet's card** (widgets/wallet_card.rs), centred in the bubble.
 //! - **The list** (widgets/list.rs), in a panel spanning the bubble PAD from both its sides.
+//! - **A flight** (widgets/flight.rs), in a panel too.
 //! - **The audio player** (widgets/player.rs), in a panel too.
 //! - **A downloaded widget** (widgets/addon/), at its own size, shrunk to fit.
 //! - **The checkout** (widgets/checkout.rs): its room left empty (clear), with the checkout's own
@@ -14,6 +15,7 @@
 
 use crate::widgets::addon::AddOn;
 use crate::widgets::checkout::Room;
+use crate::widgets::flight::FlightCard;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
 use crate::widgets::timer::Timer;
@@ -29,6 +31,8 @@ pub(crate) struct Media {
     /// Projord Wallet's card, with its message.
     pay: Option<WalletCard>,
     list: Option<List>,
+    /// A flight found, with its message.
+    flight: Option<FlightCard>,
     player: Option<Player>,
     player_version: u64,
     /// The next timer to end (exact/timer.rs).
@@ -45,12 +49,14 @@ pub(crate) struct Media {
 }
 
 impl Media {
-    /// The widgets that go with a new message: the list's items (None takes them down) and the
-    /// Wallet card offered for it.
+    /// The widgets that go with a new message: the list's items (None takes them down), and the
+    /// Wallet card and flight offered for it.
     pub fn set_widgets(&mut self, items: Option<Vec<Item>>, dpi: f32, max_w: f32) {
         self.dpi = dpi;
         self.pay = crate::widgets::wallet_card::take().map(|f| WalletCard::new(&f, dpi));
         self.list = items.and_then(|i| List::new(i, dpi, max_w));
+        let now = chrono::Utc::now().fixed_offset();
+        self.flight = crate::widgets::flight::take().and_then(|f| FlightCard::new(&f, dpi, max_w, now));
     }
 
     /// For pictures: the payment card as if it came `s` seconds ago, at that moment's tilt.
@@ -127,9 +133,10 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 7] = [
+        let all: [Option<&dyn Widget>; 8] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
+            self.flight.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
             self.timer.as_ref().map(|w| w as &dyn Widget),
             self.game.as_ref().map(|w| w as &dyn Widget),
@@ -364,7 +371,8 @@ mod tests {
             let (game, _) = Game::sync(None, dpi, room, true);
             crate::game_host::quit();
             let game = game.expect("the game shows");
-            let all: [&dyn Widget; 7] = [&card, &list, &player, &timer, &game, &addon, &room_w];
+            let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
+            let all: [&dyn Widget; 8] = [&card, &list, &flight, &player, &timer, &game, &addon, &room_w];
             for k in crate::widgets::ALL {
                 let wdg = all.iter().find(|w| w.kind() == *k).expect("every widget is checked here");
                 let (ww, wh) = wdg.size();

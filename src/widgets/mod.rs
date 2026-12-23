@@ -6,6 +6,8 @@
 //! - **Projord Wallet's card** ([`wallet_card`]): the payment card Pano will use, tilting slowly.
 //! - **The list** ([`list`]): pictures beside a few lines each (Projord's plans with their orbs,
 //!   the usage orb, credit packs' tokens, a service's products or covers).
+//! - **A flight** ([`flight`]): a flight's number and status, where it leaves from and lands, with
+//!   local times, and the track between them filled as far as it has come.
 //! - **The audio player** ([`player`]): the cover, the title, who it's by and the track; a video
 //!   clip's picture above them.
 //! - **Downloaded widgets** ([`addon`]): installed the first time they're used, signed by Projord
@@ -23,6 +25,7 @@
 
 pub mod addon;
 pub mod checkout;
+pub mod flight;
 pub mod game;
 pub mod list;
 pub mod parts;
@@ -41,6 +44,8 @@ use crate::overlay::{over, TextBlock};
 pub enum Kind {
     WalletCard,
     List,
+    /// A flight found by flight_status (flights.rs): its status, both ends and how far it has come.
+    Flight,
     Player,
     /// The next timer to end (exact/timer.rs): its clock, label and track.
     Timer,
@@ -52,7 +57,7 @@ pub enum Kind {
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::Timer, Kind::Game, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Player, Kind::Timer, Kind::Game, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +102,7 @@ impl Kind {
         match self {
             Kind::WalletCard => "WalletCardWidget",
             Kind::List => "ListWidget",
+            Kind::Flight => "FlightWidget",
             Kind::Player => "PlayerWidget",
             Kind::Timer => "TimerWidget",
             Kind::Game => "GameWidget",
@@ -110,6 +116,7 @@ impl Kind {
         match self {
             Kind::WalletCard => "wallet-card",
             Kind::List => "list",
+            Kind::Flight => "flight",
             Kind::Player => "player",
             Kind::Timer => "timer",
             Kind::Game => "game",
@@ -120,7 +127,7 @@ impl Kind {
 
     pub const fn leaves(self) -> Leaves {
         match self {
-            Kind::WalletCard | Kind::List => Leaves::WithMessage,
+            Kind::WalletCard | Kind::List | Kind::Flight => Leaves::WithMessage,
             Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
@@ -129,7 +136,7 @@ impl Kind {
     #[cfg_attr(not(test), allow(dead_code))]
     pub const fn says(self) -> Says {
         match self {
-            Kind::WalletCard | Kind::List => Says::ItsMessage,
+            Kind::WalletCard | Kind::List | Kind::Flight => Says::ItsMessage,
             Kind::Player => Says::WhenAsked,
             // Pano says the timer is set, and says its label when it rings.
             Kind::Timer => Says::ItsMessageAndTheEnd,
@@ -148,7 +155,7 @@ impl Kind {
 
     /// Whether it's drawn in a panel stretched across the bubble (else at its own width).
     pub const fn panel(self) -> bool {
-        matches!(self, Kind::List | Kind::Player | Kind::Timer)
+        matches!(self, Kind::List | Kind::Flight | Kind::Player | Kind::Timer)
     }
 
     /// The heavy parts (textures, pictures, sounds, large data) a built-in widget downloads the
@@ -158,7 +165,7 @@ impl Kind {
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
             // The games' sound packs are one per game: game::PACKS.
-            Kind::WalletCard | Kind::List | Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 

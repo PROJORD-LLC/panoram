@@ -1177,6 +1177,8 @@ fn execute_batch(
                 match crate::flights::look_up(&call.input) {
                     Ok(crate::flights::Reply::Found(found)) => {
                         stats.done.push(crate::truth::Done::Tool(crate::flights::TOOL.into()));
+                        // The flight widget goes up with Pano's answer (widgets/flight.rs).
+                        crate::widgets::flight::offer(&found);
                         Ok(note(&crate::flights::for_model(&found)))
                     }
                     // Free without credits: Projord's line, said as it is.

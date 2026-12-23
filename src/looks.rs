@@ -37,6 +37,7 @@ pub const LOOKS: &[Look] = &[
     // The widgets (widgets/, docs/WIDGETS.md): each named <Name>Widget, as widgets::Kind::look says.
     Look { name: "WalletCardWidget", sources: &[("src/widgets/wallet_card.rs", "pub fn offer("), ("src/widgets/wallet_card.rs", "pub fn frame(")] },
     Look { name: "ListWidget", sources: &[("src/widgets/list.rs", "pub fn offer("), ("src/widgets/list.rs", "fn moving(")] },
+    Look { name: "FlightWidget", sources: &[("src/widgets/flight.rs", "pub fn new("), ("src/widgets/flight.rs", "fn paint(")] },
     Look { name: "PlayerWidget", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
     Look { name: "TimerWidget", sources: &[("src/widgets/timer.rs", "pub fn sync("), ("src/exact/timer.rs", "pub fn sign(")] },
     Look { name: "GameWidget", sources: &[("src/widgets/game.rs", "pub fn sync("), ("src/game_host.rs", "pub fn paint_into(")] },

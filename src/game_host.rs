@@ -19,6 +19,9 @@ use std::sync::Mutex;
 
 struct Hosted {
     game: Box<dyn Game + Send>,
+    /// Tests run side by side: a game shows only to the test that started it.
+    #[cfg(test)]
+    by: std::thread::ThreadId,
 }
 
 static GAME: Mutex<Option<Hosted>> = Mutex::new(None);
@@ -168,7 +171,11 @@ pub fn start(name: &str, level_word: Option<&str>, draw: Option<u64>) -> Result<
     };
     let line = game.take_line().unwrap_or_default();
     if let Ok(mut g) = GAME.lock() {
-        *g = Some(Hosted { game });
+        *g = Some(Hosted {
+            game,
+            #[cfg(test)]
+            by: std::thread::current().id(),
+        });
     }
     crate::overlay::wake();
     Ok(line)
@@ -184,7 +191,13 @@ pub fn quit() -> bool {
 
 /// Which game is showing, if any.
 pub fn showing() -> Option<&'static str> {
-    GAME.lock().ok()?.as_ref().map(|h| h.game.name())
+    let g = GAME.lock().ok()?;
+    let h = g.as_ref()?;
+    #[cfg(test)]
+    if h.by != std::thread::current().id() {
+        return None;
+    }
+    Some(h.game.name())
 }
 
 /// Words said while a game shows: handled here when they're a move or a control of the game
