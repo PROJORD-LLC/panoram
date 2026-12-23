@@ -1,10 +1,13 @@
 //! Timers set by voice ("set a timer for 5 minutes") or by the AI's timer tool ("remind me in 10
 //! minutes to call mom", with a label): each runs on its own, rings when it ends (chime.rs `ring`)
 //! and says so with its label, and the bar shows the next one to end with the time left and a
-//! track that empties (bar_media.rs). They last while Panoram runs.
+//! track that empties (bar_media.rs). Each keeps its end time in clock.json (store.rs), so a
+//! restart picks them up where they were; one that ended while Panoram was closed is gone.
 
+use super::{Rung, What};
+use chrono::{DateTime, Utc};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The longest timer, and how many can run at once: anything more goes to the AI.
@@ -19,24 +22,20 @@ struct Running {
     lang: &'static str,
     /// What it's for ("call mom"), when it was set with one.
     label: Option<String>,
+    /// Its end on the wall clock, kept across a restart.
+    wall: DateTime<Utc>,
+    /// A snooze rings as what was snoozed.
+    rings_as: Option<What>,
 }
 
-/// A timer that ended, for what rings and says so ([`on_ring`]).
+/// A running timer as clock.json keeps it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Rung {
+pub(super) struct Kept {
+    pub ends: DateTime<Utc>,
     pub total: Duration,
     pub lang: &'static str,
     pub label: Option<String>,
-}
-
-type Ringer = Arc<dyn Fn(Rung) + Send + Sync>;
-
-/// What happens when a timer ends: set by the engine (ring, show and say it).
-static RINGER: Mutex<Option<Ringer>> = Mutex::new(None);
-
-/// Sets what happens when a timer ends, replacing what was set before.
-pub fn on_ring(f: impl Fn(Rung) + Send + Sync + 'static) {
-    *RINGER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    pub rings_as: Option<What>,
 }
 
 static TIMERS: Mutex<Vec<Running>> = Mutex::new(Vec::new());
@@ -57,35 +56,35 @@ pub struct Sign {
     pub label: Option<String>,
 }
 
-/// Starts a timer, which rings through [`on_ring`] when it ends. Returns its number; None when
-/// it's too long or too many run.
+/// Starts a timer, which rings (clock `rang`) when it ends. Returns its number; None when it's
+/// too long or too many run.
 pub fn start(total: Duration, lang: &'static str, label: Option<String>) -> Option<u64> {
-    start_then(total, lang, label, |rung| {
-        let ringer = RINGER.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        match ringer {
-            Some(r) => r(rung),
-            // Before Pano has been awake: it rings all the same.
-            None => crate::chime::ring(),
-        }
-    })
+    start_as(total, lang, label, None)
 }
 
-/// [`start`], with `done` run on the timer's own thread when it ends (not when it's cancelled).
-fn start_then(total: Duration, lang: &'static str, label: Option<String>, done: impl FnOnce(Rung) + Send + 'static) -> Option<u64> {
+/// [`start`], ringing as `rings_as` when it's a snooze.
+pub(super) fn start_as(total: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>) -> Option<u64> {
+    start_then(total, total, lang, label, rings_as, super::rang)
+}
+
+/// [`start`] for a timer of `total` with `left` to go, with `done` run on the timer's own thread
+/// when it ends (not when it's cancelled).
+fn start_then(total: Duration, left: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>, done: impl FnOnce(Rung) + Send + 'static) -> Option<u64> {
     let label = label.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
-    if total.is_zero() || total > LONGEST {
+    if total.is_zero() || total > LONGEST || left.is_zero() || left > total {
         return None;
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let ends = Instant::now() + total;
+    let ends = Instant::now() + left;
+    let wall = Utc::now() + chrono::Duration::from_std(left).ok()?;
     {
         let mut t = timers();
         if t.len() >= MOST {
             return None;
         }
-        t.push(Running { id, ends, total, lang, label: label.clone() });
+        t.push(Running { id, ends, total, lang, label: label.clone(), wall, rings_as });
     }
-    crate::overlay::wake();
+    changed();
     let spawned = std::thread::Builder::new().name("timer".into()).spawn(move || {
         loop {
             let now = Instant::now();
@@ -104,9 +103,9 @@ fn start_then(total: Duration, lang: &'static str, label: Option<String>, done: 
             t.retain(|r| r.id != id);
             t.len() != before
         };
-        crate::overlay::wake();
+        changed();
         if was_running {
-            done(Rung { total, lang, label });
+            done(Rung { what: rings_as.unwrap_or(What::Timer(total)), lang, label });
         }
     });
     if spawned.is_err() {
@@ -151,7 +150,7 @@ pub fn cancel(id: u64) -> bool {
         t.len() != before
     };
     if gone {
-        crate::overlay::wake();
+        changed();
     }
     gone
 }
@@ -174,9 +173,26 @@ pub fn cancel_all() -> usize {
         n
     };
     if n > 0 {
-        crate::overlay::wake();
+        changed();
     }
     n
+}
+
+/// Something changed: the bubble shows it and clock.json keeps it.
+fn changed() {
+    crate::overlay::wake();
+    super::store::save();
+}
+
+/// The running timers, for clock.json.
+pub(super) fn kept() -> Vec<Kept> {
+    timers().iter().map(|r| Kept { ends: r.wall, total: r.total, lang: r.lang, label: r.label.clone(), rings_as: r.rings_as }).collect()
+}
+
+/// A timer kept from before a restart runs on to its end; one that ended meanwhile is dropped.
+pub(super) fn resume(k: Kept) -> bool {
+    let Ok(left) = (k.ends - Utc::now()).to_std() else { return false };
+    start_then(k.total, left.min(k.total), k.lang, k.label, k.rings_as, super::rang).is_some()
 }
 
 /// The next timer to end, for the bar.
@@ -202,18 +218,19 @@ pub fn clock(left: Duration) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
 
     /// One test for the whole lifecycle: timers are shared by the process.
     #[test]
     fn set_count_down_ring_and_cancel() {
-        let _one = super::super::tests::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
         cancel_all();
         assert!(start(Duration::ZERO, "en", None).is_none());
         assert!(start(LONGEST + Duration::from_secs(1), "en", None).is_none());
         // A short one rings, once, and is gone after.
         let rang = Arc::new(AtomicBool::new(false));
         let r = rang.clone();
-        start_then(Duration::from_millis(150), "en", Some(" call mom ".into()), move |rung| r.store(rung.label.as_deref() == Some("call mom"), Ordering::SeqCst)).unwrap();
+        start_then(Duration::from_millis(150), Duration::from_millis(150), "en", Some(" call mom ".into()), None, move |rung| r.store(rung.label.as_deref() == Some("call mom"), Ordering::SeqCst)).unwrap();
         assert!(running());
         let s = sign().unwrap();
         assert!(s.left <= Duration::from_millis(150) && s.more == 0 && s.lang == "en");
@@ -223,8 +240,8 @@ mod tests {
         // Two at once: the soonest first; cancelling stops both, and neither rings.
         let rang = Arc::new(AtomicBool::new(false));
         let (a, b) = (rang.clone(), rang.clone());
-        start_then(Duration::from_secs(300), "es", None, move |_| a.store(true, Ordering::SeqCst)).unwrap();
-        start_then(Duration::from_millis(300), "es", Some("pasta".into()), move |_| b.store(true, Ordering::SeqCst)).unwrap();
+        start_then(Duration::from_secs(300), Duration::from_secs(300), "es", None, None, move |_| a.store(true, Ordering::SeqCst)).unwrap();
+        start_then(Duration::from_millis(300), Duration::from_millis(300), "es", Some("pasta".into()), None, move |_| b.store(true, Ordering::SeqCst)).unwrap();
         let l = left();
         assert_eq!(l.len(), 2);
         assert!(l[0].0 < l[1].0 && l[0].1 == Duration::from_millis(300));
@@ -246,6 +263,25 @@ mod tests {
         }
         assert!(start(Duration::from_secs(60), "en", None).is_none());
         cancel_all();
+    }
+
+    /// A restart: the running timers, as clock.json keeps them, come back with the time they had
+    /// left; one whose end passed while Panoram was closed doesn't.
+    #[test]
+    fn resume_after_a_restart() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        cancel_all();
+        start(Duration::from_secs(600), "fr", Some("pâtes".into())).unwrap();
+        let kept = kept();
+        cancel_all();
+        assert!(resume(kept[0].clone()));
+        let l = list();
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].total, l[0].label.as_deref()), (Duration::from_secs(600), Some("pâtes")));
+        assert!(l[0].left <= Duration::from_secs(600) && l[0].left > Duration::from_secs(590));
+        let ended = Kept { ends: Utc::now() - chrono::Duration::seconds(5), ..kept[0].clone() };
+        assert!(!resume(ended));
+        assert_eq!(cancel_all(), 1);
     }
 
     #[test]

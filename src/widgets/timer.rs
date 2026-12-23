@@ -31,8 +31,8 @@ impl Timer {
     /// The next timer to end, laid out again only when its words change; None when none runs.
     /// Returns it and whether its size may have changed.
     pub fn sync(old: Option<Timer>, dpi: f32, max_w: f32) -> (Option<Timer>, bool) {
-        let Some(sign) = crate::exact::timer::sign() else { return (None, old.is_some()) };
-        let key: Key = (crate::exact::timer::clock(sign.left), sign.more, sign.lang, sign.label.clone());
+        let Some(sign) = crate::clock::timer::sign() else { return (None, old.is_some()) };
+        let key: Key = (crate::clock::timer::clock(sign.left), sign.more, sign.lang, sign.label.clone());
         let ends = Instant::now() + sign.left;
         if let Some(mut t) = old.filter(|t| t.key == key && t.dpi == dpi) {
             t.ends = ends;
@@ -42,7 +42,7 @@ impl Timer {
     }
 
     /// Lays out the words for a timer's sign.
-    pub fn lay_out(sign: crate::exact::timer::Sign, key: Key, ends: Instant, dpi: f32, max_w: f32) -> Timer {
+    pub fn lay_out(sign: crate::clock::timer::Sign, key: Key, ends: Instant, dpi: f32, max_w: f32) -> Timer {
         let d = dpi;
         let pad = PAD * d;
         // What it's for when it was set with a label ("Call mom"), else "Timer".

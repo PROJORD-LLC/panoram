@@ -5,11 +5,8 @@ use super::*;
 use chrono::TimeZone;
 use parse::{parse, Ctx};
 
-/// Held by each test that sets, reads or cancels the process's timers, so they don't meet.
-pub(crate) static TIMERS_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn timers_mine() -> std::sync::MutexGuard<'static, ()> {
-    TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner())
+    crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn cx(code: &str) -> Ctx<'_> {
@@ -322,4 +319,46 @@ fn a_timer_end_says_its_label() {
     assert_eq!(say::timer_done("en", ten, Some("Call mom!")), "Your timer for 10 minutes is done. Call mom!");
     assert_eq!(say::timer_done("ja", ten, Some("母に電話")), "10分のタイマーが終わりました。母に電話。");
     assert_eq!(say::timer_done("hi", ten, Some("माँ को फ़ोन")), "10 मिनट का टाइमर पूरा हुआ। माँ को फ़ोन।");
+}
+
+/// Alarms said in each language: set through Clock (the same alarms as its tool), said back in
+/// words; what isn't read whole goes to the AI; "wake me in 5 minutes" stays a timer.
+#[test]
+fn alarms_in_each_language() {
+    let _timers = timers_mine();
+    crate::clock::alarm::cancel_all();
+    let cases: &[(&str, &str, &str)] = &[
+        ("en", "Set an alarm for 7 am tomorrow", "Alarm set for 7 am tomorrow."),
+        ("en", "wake me up at 6:30", "Alarm set for 6:30 pm today."),
+        ("en", "alarm on March 3 at 9 am", "Alarm set for 9 am on Wednesday, March 3."),
+        ("en", "wake me up every weekday at 7", "Alarm set for 7 am every weekday."),
+        ("en", "set an alarm for 7 am to take my pills", "Alarm set for 7 am tomorrow \u{201c}take my pills\u{201d}."),
+        ("es", "Pon una alarma mañana a las 7", "Alarma puesta mañana a las 7."),
+        ("fr", "Réveille-moi demain à 7h", "Alarme réglée demain à 7 heures."),
+        ("it", "Svegliami domani alle 7", "Sveglia impostata domani alle 7."),
+        ("pt-BR", "Me acorda amanhã às 7", "Alarme definido para amanhã às 7 horas."),
+        ("hi", "कल सुबह 7 बजे का अलार्म लगाओ", "अलार्म कल 7 बजे के लिए लगा दिया।"),
+        ("ja", "明日の朝7時にアラームをセットして", "明日の7時にアラームをセットしました。"),
+        ("zh", "明天早上7点叫醒我", "已设置明天7点整的闹钟。"),
+        ("en", "alarm on December 3 2026 at 9 am", "December 3 at 9 am has already passed."),
+    ];
+    let mut bad = vec![];
+    for (code, s, want) in cases {
+        match read(code, s).and_then(|a| answer(&a, code, noonish())) {
+            Some(a) if a.text == *want => {}
+            Some(a) => bad.push(format!("{code} \"{s}\": \"{}\", want \"{want}\"", a.text)),
+            None => bad.push(format!("{code} \"{s}\": not read")),
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_eq!(crate::clock::alarm::all().len(), cases.len() - 1);
+    assert!(matches!(read("en", "what alarms do i have"), Some(Ask::AlarmList)));
+    assert!(say("en", "What alarms do I have?").starts_with(&format!("You have {} alarms. The next is ", cases.len() - 1)));
+    assert_eq!(say("en", "delete all my alarms"), format!("All {} alarms deleted.", cases.len() - 1));
+    assert_eq!(say("en", "What alarms do I have?"), "You have no alarms.");
+    // Not read whole, or a timer.
+    assert!(read("en", "set an alarm for when the cake is done").is_none());
+    assert!(matches!(read("en", "wake me in 5 minutes"), Some(Ask::TimerSet(_))));
+    assert!(matches!(read("pt-BR", "coloca um alarme de 5 minutos"), Some(Ask::TimerSet(_))));
+    crate::clock::alarm::cancel_all();
 }

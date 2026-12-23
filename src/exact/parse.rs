@@ -38,6 +38,10 @@ enum K {
     /// "How long is left": about a timer only while one runs.
     TimerLeftBare,
     TimerCancel,
+    /// Slot `a`: the alarm's time, day, repeat and label (clock/parse.rs).
+    AlarmSet,
+    AlarmList,
+    AlarmCancel,
     Battery,
     Charging,
     /// Slot `x`: "and in Tokyo?", "and in feet?" after an exact answer.
@@ -48,6 +52,9 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
     use K::*;
     match code {
         "en" => &[
+            (r"^(?:(?:set|make|create|add|put|schedule|give) (?:me |up )?(?:an? |the |my |another )?alarm|alarm|wake me(?: up)?|get me up)(?P<a>(?: .+)?)$", AlarmSet),
+            (r"^(?:(?:what|which) alarms (?:do i have|have i got|are (?:there|set|on))|(?:list|show|read)(?: me)? (?:my |the |all |all my )?(?:alarms|alarms and timers|timers and alarms|timers)|(?:my|the) alarms|what(?:'s| is) (?:my |the )?next alarm|when(?:'s| is) my (?:next )?alarm|do i have (?:an? |any )?alarms?(?: set)?|what timers (?:do i have|are running))$", AlarmList),
+            (r"^(?:cancel|delete|remove|clear|get rid of)(?: the| my| that| this| all| all the| all my)? (?:alarm|alarms)$", AlarmCancel),
             (r"^(?:what(?:'s| is) the time|what time is it|what time(?:'s| is) it|the time|time|(?:what(?:'s| is) )?the current time|current time|got the time|do you have the time)(?: now| right now| here)?$", Time),
             (r"^(?:what(?:'s| is) (?:the date|today's date|the date today|today)|what date is it|what(?:'s| is) the date today|today's date|the date|date)(?: today)?$", Date),
             (r"^(?:what day (?:of the week )?is (?:it|today)(?: today)?|what(?:'s| is) the day(?: today)?|what day is it|what weekday is it|what day of the week is it)$", Weekday),
@@ -88,6 +95,9 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^(?P<q>.+?) (?:is|are|equals|makes) how many (?P<u>.+)$", Convert),
         ],
         "es" => &[
+            (r"^(?:(?:pon(?:me|le)?|programa|crea|activa|configura|agrega|añade) (?:una |la |otra )?alarma|alarma|despi[eé]rtame)(?P<a>(?: .+)?)$", AlarmSet),
+            (r"^(?:qu[eé] alarmas (?:tengo|hay)|(?:mu[eé]strame|dime|lista) (?:mis |las )?alarmas|mis alarmas|cu[aá]ndo (?:es|suena) mi (?:pr[oó]xima )?alarma|tengo alarmas(?: puestas)?)$", AlarmList),
+            (r"^(?:cancela|quita|borra|elimina|desactiva) (?:la |las |todas las |mi |mis )?alarmas?$", AlarmCancel),
             (r"^(?:qu[eé] hora es|qu[eé] horas son|me (?:dices|das) la hora|la hora|hora|tienes hora)(?: ahora| ahorita| ya)?$", Time),
             (r"^(?:qu[eé] (?:fecha es|d[ií]a es) hoy|cu[aá]l es la fecha(?: de hoy)?|qu[eé] fecha es(?: hoy)?|la fecha(?: de hoy)?|a qu[eé] estamos(?: hoy)?|a cu[aá]nto estamos(?: hoy)?)$", Date),
             (r"^qu[eé] d[ií]a de la semana es(?: hoy)?$", Weekday),
@@ -111,6 +121,9 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^cu[aá]nt[oa]s (?P<u>.+?) (?:hay )?(?:en|tiene|tienen) (?P<q>.+)$", Convert),
         ],
         "fr" => &[
+            (r"^(?:(?:mets|met|règle|regle|programme|crée|cree|ajoute)(?:-moi| moi)? (?:une |un |l'|le |la )?(?:alarme|réveil|reveil)|alarme|réveil|réveille[- ]moi)(?P<a>(?: .+)?)$", AlarmSet),
+            (r"^(?:quelles alarmes (?:ai-je|j'ai|sont réglées)|(?:montre|liste|donne)(?:-moi| moi)? (?:mes |les )?alarmes|mes alarmes|quand (?:sonne|est) (?:mon|ma) (?:prochaine? )?(?:alarme|réveil))$", AlarmList),
+            (r"^(?:annule|supprime|enlève|désactive|efface) (?:l'|les |toutes les |mon |mes |le )?(?:alarmes?|réveils?)$", AlarmCancel),
             (r"^(?:quelle heure (?:est-il|il est|est il)|il est quelle heure|l'heure|quelle heure)(?: maintenant)?$", Time),
             (r"^(?:quelle est la date(?: d'aujourd'hui)?|quelle date sommes-nous|on est quel jour|quel jour sommes-nous|nous sommes quel jour|quelle date on est|on est le combien|la date(?: d'aujourd'hui)?)(?: aujourd'hui)?$", Date),
             (r"^(?:quel jour de la semaine (?:sommes-nous|on est|est-on)|on est quel jour de la semaine)(?: aujourd'hui)?$", Weekday),
@@ -134,6 +147,9 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^combien (?:de |d')(?P<u>.+?) (?:dans|y a-t-il dans|font|fait) (?P<q>.+)$", Convert),
         ],
         "it" => &[
+            (r"^(?:(?:imposta|metti|crea|programma|aggiungi|punta) (?:una |la |un'|un )?sveglia|sveglia(?:mi)?)(?P<a>(?: .+)?)$", AlarmSet),
+            (r"^(?:che sveglie (?:ho|ci sono)|(?:mostrami|elenca|dimmi) (?:le |tutte le )?(?:mie )?sveglie|le mie sveglie|quando suona la (?:prossima )?sveglia)$", AlarmList),
+            (r"^(?:annulla|cancella|elimina|togli|disattiva) (?:la |le |tutte le |la mia |le mie )?svegli[ae]$", AlarmCancel),
             (r"^(?:che ore sono|che ora è|che ora e|mi dici l'ora|l'ora|ora)(?: adesso| ora)?$", Time),
             (r"^(?:che giorno è oggi|qual è la data(?: di oggi)?|che data è(?: oggi)?|quanti ne abbiamo(?: oggi)?|la data(?: di oggi)?)$", Date),
             (r"^che giorno della settimana è(?: oggi)?$", Weekday),
@@ -157,6 +173,9 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^quant[ie] (?P<u>.+?) (?:ci sono )?in (?P<q>.+)$", Convert),
         ],
         "pt-BR" => &[
+            (r"^(?:(?:coloca|coloque|põe|ponha|define|defina|cria|crie|programa|programe|ativa|ative) (?:um |o |outro )?(?:alarme|despertador)|alarme|despertador|me acord[ae])(?P<a>(?: .+)?)$", AlarmSet),
+            (r"^(?:quais alarmes (?:eu )?tenho|(?:mostra|mostre|lista|liste)(?: os| meus)? alarmes|meus alarmes|quando toca (?:o )?(?:meu )?(?:próximo )?alarme)$", AlarmList),
+            (r"^(?:cancela|cancele|apaga|apague|tira|tire|desativa|desative) (?:o |os |todos os |meu |meus )?alarmes?$", AlarmCancel),
             (r"^(?:que horas são|que hora é|que horas sao|me diz as horas|as horas|horas)(?: agora)?$", Time),
             (r"^(?:que dia é hoje|qual é a data(?: de hoje)?|qual a data(?: de hoje)?|que data é hoje|a data(?: de hoje)?|hoje é dia quanto)$", Date),
             (r"^que dia da semana é(?: hoje)?$", Weekday),
@@ -180,6 +199,10 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^quant[oa]s (?P<u>.+?) (?:tem|há|cabem) (?:em|num|numa) (?P<q>.+)$", Convert),
         ],
         "hi" => &[
+            (r"^(?P<a>.+?) (?:का |के लिए |पर |को )?(?:अलार्म (?:लगाओ|लगा दो|सेट करो|सेट कर दो|लगाइए|लगा दीजिए)|मुझे (?:जगाना|जगा देना|उठा देना))$", AlarmSet),
+            (r"^अलार्म (?P<a>.+?) (?:का|के लिए|पर|को) (?:लगाओ|सेट करो|लगा दो)$", AlarmSet),
+            (r"^(?:मेरे |कौन से |कितने )?अलार्म (?:कौन से हैं|दिखाओ|बताओ|कितने हैं|लगे हैं)$", AlarmList),
+            (r"^(?:सारे |सभी |मेरा |मेरे )?अलार्म (?:हटाओ|रद्द करो|कैंसल करो|हटा दो)$", AlarmCancel),
             (r"^(?:अभी )?(?:क्या|कितना) (?:टाइम|समय|वक़्त|वक्त) (?:हुआ|हो गया|है|हुआ है)(?: है)?$", Time),
             (r"^(?:अभी )?कितने बजे (?:हैं|है)$", Time),
             (r"^(?:अभी का )?(?:समय|टाइम)(?: क्या है)?$", Time),
@@ -202,6 +225,10 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^(?P<q>.+?) (?:में|मे) (?:कितने|कितना|कितनी) (?P<u>.+?) (?:होते|होता|होती) (?:हैं|है)$", Convert),
         ],
         "ja" => &[
+            (r"^(?P<a>.+?)(?:に|で)?(?:アラーム(?:を)?(?:セット|かけて|設定|鳴らして)(?:して)?(?:ください)?|起こして(?:ください)?)$", AlarmSet),
+            (r"^アラーム(?:を)?(?P<a>.+?)(?:に|で)(?:セット|設定)(?:して)?$", AlarmSet),
+            (r"^(?:アラーム(?:の)?(?:一覧|リスト)|(?:今の|設定した)?アラーム(?:は)?(?:何|なに|いくつ)(?:が)?(?:ある)?(?:の)?(?:ですか)?|次のアラームは(?:何時)?(?:ですか)?)$", AlarmList),
+            (r"^(?:全部の|すべての)?アラーム(?:を)?(?:キャンセル|削除|解除)(?:して)?$", AlarmCancel),
             (r"^(?:今|いま)?(?:何時|なんじ)(?:ですか|だ|かな|でしょう)?$", Time),
             (r"^(?:今の|現在の)?(?:時間|時刻)(?:は)?$", Time),
             (r"^(?:今日|きょう)(?:は)?(?:何日|なんにち|何月何日)(?:ですか|だっけ)?$", Date),
@@ -225,6 +252,11 @@ fn rules(code: &str) -> &'static [(&'static str, K)] {
             (r"^(?P<q>.+?)を(?P<u>.+?)に(?:変換|換算)(?:して)?$", Convert),
         ],
         "zh" => &[
+            (r"^(?:帮我)?(?:设|设置|定|订)(?:个|一个)?(?P<a>.+?)(?:的)?(?:闹钟|闹铃)$", AlarmSet),
+            (r"^(?P<a>.+?)(?:叫醒我|叫我起床)$", AlarmSet),
+            (r"^(?:设|设置|定)(?:一个)?闹钟(?P<a>.+)$", AlarmSet),
+            (r"^(?:我(?:有|设了)(?:哪些|什么|几个)闹钟|(?:查看|显示|列出)(?:我的|所有)?闹钟|我的闹钟|下一个闹钟(?:是)?(?:几点)?)$", AlarmList),
+            (r"^(?:取消|删除)(?:所有|全部|我的)?(?:的)?闹钟$", AlarmCancel),
             (r"^(?:现在)?(?:几点|幾點)(?:了|钟)?(?:了)?$", Time),
             (r"^(?:现在)?(?:什么时间|几点钟|时间)$", Time),
             (r"^(?:今天)?(?:是)?(?:几号|几月几号|几月几日|什么日期)$", Date),
@@ -307,6 +339,9 @@ pub fn parse(text: &str, cx: &Ctx) -> Option<Ask> {
             K::TimerLeft => Some(Ask::TimerLeft),
             K::TimerLeftBare => cx.timer_running.then_some(Ask::TimerLeft),
             K::TimerCancel => Some(Ask::TimerCancel),
+            K::AlarmSet => crate::clock::parse::said(cx.code, g("a")).map(Ask::AlarmSet),
+            K::AlarmList => Some(Ask::AlarmList),
+            K::AlarmCancel => Some(Ask::AlarmCancel),
             K::Battery => Some(Ask::Battery),
             K::Charging => Some(Ask::Charging),
             K::Follow => follow(cx, g("x")),

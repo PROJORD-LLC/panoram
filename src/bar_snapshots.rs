@@ -266,6 +266,9 @@ fn difference(a: &image::RgbImage, b: &image::RgbImage) -> Option<(usize, u8)> {
 
 #[test]
 fn bar_looks_the_same_everywhere() {
+    // Timers set by other tests would show in the bar.
+    let _timers = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    crate::clock::timer::cancel_all();
     let refs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let update = std::env::var("PANORAM_SNAPSHOTS").is_ok_and(|v| v == "update");
     let out = std::env::var_os("PANORAM_SNAPSHOT_OUT").map(std::path::PathBuf::from);
@@ -430,6 +433,14 @@ fn every_element_in_the_bar() {
         ));
         save("19-plans", &mut shows("Projord's plans", Some(crate::connectors::builtin::plan_items(&plans)), &[]));
         save("20-packs", &mut shows("Credit packs", Some(crate::connectors::builtin::pack_items(&plans)), &[]));
+        save(
+            "20b-clock-list",
+            &mut shows(
+                "You have 2 alarms. The next is 7 am tomorrow.",
+                Some(vec![card(Pic::Clock(7 * 60), &["7 am", "Tomorrow", "Dentist"]), card(Pic::Clock(18 * 60 + 30), &["6:30 pm", "Every weekday"])]),
+                &[],
+            ),
+        );
         crate::media::show_for_test(Some(now("Northern Lights", "Kai Rivers", None)));
         save("21-player", &mut shows("Playing Northern Lights.", None, &[]));
         crate::media::show_for_test(Some(now("Harbor Song", "The Wires", Some(made(120, 120, [220, 140, 40], [140, 40, 60])))));

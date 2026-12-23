@@ -212,6 +212,7 @@ pub fn gain(p: Played) -> f32 {
 /// The gain `secs` after a sound started: an Alert rises from the Normal level to [`gain`]'s,
 /// eased in and out (smoothstep) over [`ALERT_RISE_S`], continuous to the sample; anything else
 /// stays at [`gain`]. Never above the peak cap, since the end level is already under it.
+#[cfg(test)]
 pub fn gain_at(p: Played, secs: f32) -> f32 {
     let end = gain(p);
     if level(p) != Level::Alert {
@@ -771,7 +772,7 @@ mod tests {
         let mut last = rise(end, 0.0);
         for i in 1..(ALERT_RISE_S * 48_000.0) as usize + 10 {
             let g = rise(end, i as f32 / 48_000.0);
-            assert!(g >= last - 1e-7 && 20.0 * (g / last).log10() < 0.01, "jump at {i}");
+            assert!(g >= last * (1.0 - 1e-6) && 20.0 * (g / last).log10() < 0.01, "jump at {i}");
             assert!(peak * g <= PEAK_LIMIT + 1e-4);
             last = g;
         }
@@ -783,7 +784,7 @@ mod tests {
     /// ring counts its rise from its own start (the loop's frames start at 0 each time).
     #[test]
     fn one_ring_and_its_stop() {
-        let _one = crate::exact::tests::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
         stop_ring();
         ring();
         ring();

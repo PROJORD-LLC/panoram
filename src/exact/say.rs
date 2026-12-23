@@ -64,7 +64,7 @@ pub fn measure(code: &str, v: f64) -> (String, bool) {
     (number(code, r, decimals), approx)
 }
 
-fn month_name(code: &str, m: u32) -> &'static str {
+pub(crate) fn month_name(code: &str, m: u32) -> &'static str {
     let i = (m as usize).clamp(1, 12) - 1;
     match code {
         "es" => ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][i],
@@ -103,7 +103,7 @@ pub fn day_month(code: &str, d: NaiveDate) -> String {
 }
 
 /// The time of day as a phrase that goes after the verb: "4:30 pm", "16:30", "16時30分".
-fn clock_words(code: &str, t: NaiveTime) -> String {
+pub(crate) fn clock_words(code: &str, t: NaiveTime) -> String {
     let (h, m) = (t.hour(), t.minute());
     match code {
         "en" => match (h, m) {
