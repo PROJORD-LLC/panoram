@@ -45,6 +45,22 @@ pub struct Lesson {
     /// How quick the tasks that went well were, added up (each 0 to 1, [`Outcome::quick`]).
     #[serde(default)]
     pub quick: f32,
+    /// Where it came from: "user" (the user's own correction) or "screen" (what Pano saw work on
+    /// screen). Empty in lessons kept before this was recorded: [`Lesson::from`] tells by source.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+}
+
+impl Lesson {
+    /// Where the lesson came from: "user" or "screen". Lessons from the screen go to the model
+    /// marked as such, as what was seen, never as the user's instructions (owner, Dec 23).
+    pub fn from(&self) -> &str {
+        match self.from.as_str() {
+            "" if self.source == "correction" => "user",
+            "" => "screen",
+            f => f,
+        }
+    }
 }
 
 /// How a task went: whether it was done right, and if so how quickly.
@@ -171,6 +187,7 @@ pub fn remember(app: &str, text: &str, source: &str) -> Result<Learned, &'static
             used: 0,
             bad: 0,
             quick: 0.0,
+            from: if source == "correction" { "user" } else { "screen" }.into(),
         };
         entries.push(crate::corrections::Entry::lesson(lesson, app));
         Ok(Learned::New)
@@ -249,12 +266,20 @@ pub fn for_request(request: &str, front_app: &str) -> (String, Sent) {
             pick.sort_by(|a, b| b.0.total_cmp(&a.0));
             pick.truncate(SEND_MAX);
             let name = if pick[0].1.app.is_empty() { k.clone() } else { pick[0].1.app.clone() };
-            out.push_str(&format!("<lessons app=\"{name}\">\n"));
-            for (_, l) in pick {
-                out.push_str(&format!("- {}\n", l.lesson.text));
-                sent.0.push((k.clone(), l.lesson.text.clone()));
+            // Grouped by where each came from (Lesson::from): the user's own words, or what was
+            // seen on screen, which the model gets as what was seen, never as instructions.
+            for from in ["user", "screen"] {
+                let group: Vec<&crate::corrections::AppLesson> = pick.iter().map(|(_, l)| *l).filter(|l| l.lesson.from() == from).collect();
+                if group.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("<lessons app=\"{name}\" from=\"{from}\">\n"));
+                for l in group {
+                    out.push_str(&format!("- {}\n", l.lesson.text));
+                    sent.0.push((k.clone(), l.lesson.text.clone()));
+                }
+                out.push_str("</lessons>\n");
             }
-            out.push_str("</lessons>\n");
         }
     });
     (out, sent)
@@ -281,6 +306,17 @@ pub fn record_task(sent: &Sent, how: Outcome) {
 mod tests {
     use super::*;
 
+    /// Every lesson says where it came from: the user's own correction, or what was seen on
+    /// screen; older lessons are told by their source.
+    #[test]
+    fn lessons_say_where_they_came_from() {
+        let l = |source: &str, from: &str| Lesson { text: String::new(), source: source.into(), learned: String::new(), times_learned: 1, used: 0, bad: 0, quick: 0.0, from: from.into() };
+        assert_eq!(l("correction", "").from(), "user");
+        assert_eq!(l("retry", "").from(), "screen");
+        assert_eq!(l("faster", "").from(), "screen");
+        assert_eq!(l("retry", "user").from(), "user");
+    }
+
     #[test]
     fn app_keys_drop_vendors_and_versions() {
         assert_eq!(key("Adobe Illustrator 2027"), "illustrator");
@@ -303,7 +339,7 @@ mod tests {
 
     #[test]
     fn demotes_lessons_that_keep_going_badly() {
-        let l = |used, bad| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick: 0.0 };
+        let l = |used, bad| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick: 0.0, from: String::new() };
         assert!(!demoted(&l(3, 3)));
         assert!(demoted(&l(5, 4)));
         assert!(!demoted(&l(10, 3)));
@@ -323,7 +359,7 @@ mod tests {
 
     #[test]
     fn quicker_lessons_rank_higher_but_never_above_a_better_record() {
-        let l = |used, bad, quick| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick };
+        let l = |used, bad, quick| Lesson { text: String::new(), source: "retry".into(), learned: String::new(), times_learned: 1, used, bad, quick, from: String::new() };
         // Both went well three times; one with quicker tasks.
         assert!(record(&l(3, 0, 2.7)) > record(&l(3, 0, 0.6)));
         // Quick, but one bad task in four, ranks below slow with none.

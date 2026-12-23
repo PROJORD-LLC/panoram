@@ -1102,8 +1102,11 @@ fn execute_batch(
             }
             "open_page" => {
                 let url = call.input["url"].as_str().unwrap_or("").trim().to_string();
+                // Through the door: an address that carries what Panoram saw asks first.
+                let asked = web_address(&url).ok().map(|()| crate::door::open_page(&url));
                 match web_address(&url) {
                     Err(why) => Ok(ToolOut { text: format!("Not opened: {why}"), images: vec![], is_error: true }),
+                    Ok(()) if asked.as_ref().is_some_and(|a| a.is_err()) => Ok(ToolOut { text: asked.and_then(|a| a.err()).map(|e| e.to_string()).unwrap_or_default(), images: vec![], is_error: true }),
                     Ok(()) if !crate::connect::open_page(&url) => {
                         Ok(ToolOut { text: "Not opened: no browser took the page.".into(), images: vec![], is_error: true })
                     }

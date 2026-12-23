@@ -133,6 +133,13 @@ pub struct Heard {
     pub lang: Option<&'static crate::lang::Language>,
 }
 
+/// Told once, when the ears start, whether the computer's own sound can be recorded (engine.rs:
+/// where it can't, Pano says so once).
+pub static HEARS_COMPUTER: std::sync::Mutex<Option<std::sync::mpsc::Sender<bool>>> = std::sync::Mutex::new(None);
+
+/// What Pano says, once on a computer, where other apps' sound can't be taken out of what it hears.
+pub const OWN_SOUND_ONLY: &str = "On this computer I can only filter my own sounds out of what I hear, not other apps', so a video or call playing out loud may reach me.";
+
 pub fn spawn(
     running: Arc<AtomicBool>,
     echo: Arc<Echo>,
@@ -179,23 +186,22 @@ pub(crate) fn open_mic() -> Result<Mic> {
     // sound (aec.rs), and what's left is checked against it again after transcription.
     let playback = crate::playback::Playback::start();
     crate::device::note("hears_computer", playback.is_some());
-    // With the canceller, the microphone's chunks go to it stamped, and the cleaned sound comes
-    // out at its rate; without it they go straight on, as they are.
+    // The microphone's chunks go to the canceller stamped, and the cleaned sound comes out at its
+    // rate.
     let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<(std::time::Instant, Vec<f32>)>();
-    let rate = match &playback {
-        Some(pb) => {
-            crate::aec::spawn(raw_rx, mic_rate, pb.subscribe(), pb.rate, tx.clone());
-            crate::aec::OUT_RATE
-        }
-        None => mic_rate,
+    // Where the speakers can't be recorded, Panoram's own sound is the reference instead
+    // (playback.rs `own`): at least its voice, chimes and clips are taken out.
+    let (reference, ref_rate) = match &playback {
+        Some(pb) => (pb.subscribe(), pb.rate),
+        None => (crate::playback::own::subscribe(), crate::playback::own::RATE),
     };
-    let cancel = playback.is_some();
+    crate::aec::spawn(raw_rx, mic_rate, reference, ref_rate, tx.clone());
+    let rate = crate::aec::OUT_RATE;
+    if let Some(tell) = HEARS_COMPUTER.lock().ok().and_then(|mut t| t.take()) {
+        let _ = tell.send(playback.is_some());
+    }
     let deliver = move |mono: Vec<f32>| {
-        if cancel {
-            let _ = raw_tx.send((std::time::Instant::now(), mono));
-        } else {
-            let _ = tx.send(mono);
-        }
+        let _ = raw_tx.send((std::time::Instant::now(), mono));
     };
 
     let stream = match format {

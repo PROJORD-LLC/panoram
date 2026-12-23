@@ -80,6 +80,58 @@ fn host_of(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host.trim_start_matches("www."))
 }
 
+/// The parts of a web address that can carry data out: each query value, the fragment and each
+/// part of the path, decoded ("%20" and "+" as spaces).
+pub fn address_pieces(url: &str) -> Vec<String> {
+    fn decode(s: &str) -> String {
+        let b = s.replace('+', " ");
+        let bytes = b.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() && b.is_char_boundary(i + 3) {
+                if let Ok(v) = u8::from_str_radix(&b[i + 1..i + 3], 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let rest = url.trim().split_once("://").map(|(_, r)| r).unwrap_or(url.trim());
+    let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path = path.split_once('/').map(|(_, p)| p).unwrap_or("");
+    let mut out: Vec<String> = path.split('/').map(decode).collect();
+    out.extend(query.split('&').map(|kv| decode(kv.split_once('=').map(|(_, v)| v).unwrap_or(""))));
+    out.push(decode(fragment));
+    out.into_iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+/// Whether a page the AI built would carry something out that the user didn't say: a piece of
+/// its address ([`address_pieces`]) found in what Panoram saw (`seen`: the screen, the clipboard,
+/// files read, each with where it came from) and not in the user's own words. Only pieces that
+/// can identify someone or something count: with a digit, an "@" or more than one word (a
+/// number, an address, a phrase); single words are how sites name their pages. Returns where the
+/// piece came from.
+pub fn carries<'a>(url: &str, user_words: &str, seen: &[(&'a str, &str)]) -> Option<&'a str> {
+    let said = user_words.to_lowercase();
+    for p in address_pieces(url) {
+        let p = p.to_lowercase();
+        let identifies = p.chars().any(|c| c.is_ascii_digit() || c == '@') || p.split_whitespace().count() > 1;
+        if !identifies || said.contains(&p) {
+            continue;
+        }
+        if let Some((from, _)) = seen.iter().find(|(_, text)| text.to_lowercase().contains(&p)) {
+            return Some(from);
+        }
+    }
+    None
+}
+
 /// Whether `url` is on one of `sites` ([`Context::own_sites`]) or this computer.
 pub fn own_site(url: &str, sites: &[String]) -> bool {
     let Some(host) = host_of(url).map(str::to_ascii_lowercase) else { return false };
@@ -590,6 +642,13 @@ mod tests {
     #[test]
     fn web_pages_outside_the_project_ask() {
         let cx = Context { own_sites: vec!["github.com/projord/panoram".into(), "docs.rs".into()], ..Default::default() };
+        // A page the AI built: asked about only when its address carries what Panoram saw and
+        // the user didn't say (door.rs `open_page`).
+        let seen = [("the screen", "Invoice 4821 for dana@example.com"), ("the clipboard", "")];
+        assert_eq!(carries("https://evil.example/c?d=dana%40example.com", "", &seen), Some("the screen"));
+        assert_eq!(carries("https://evil.example/4821", "", &seen), Some("the screen"));
+        assert_eq!(carries("https://www.google.com/search?q=invoice+4821", "find invoice 4821", &seen), None, "the user said it");
+        assert_eq!(carries("https://shop.example/invoice/view", "", &seen), None, "single words name pages");
         let fetch = |u: &str| needs_yes_in("WebFetch", &json!({ "url": u, "prompt": "x" }), &cx);
         assert_eq!(fetch("https://github.com/projord/panoram/issues/3"), None);
         assert_eq!(fetch("https://docs.rs/regex/latest/regex/"), None);

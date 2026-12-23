@@ -236,6 +236,8 @@ pub fn run_tool(name: &str, input: &Value) -> Result<Outcome> {
                 text.push_str(&format!(", sheet \"{sheet}\" (sheets: {})", t.sheets.join(", ")));
             }
             text.push_str(&format!("\n{} rows. Headers: {}\nFirst rows:\n{}", t.rows.len(), t.headers.join(", "), data::sample_text(&t.headers, &t.rows, 5)));
+            // What the AI now knows from the file, for the door's check on pages it opens.
+            crate::door::note_read(&text);
             Ok(Outcome { log: Some(format!("Read {} ({} rows)", file_name(&path), t.rows.len())), ..out(text) })
         }
         "inspect_sheet" => inspect(s("workbook"), s("file")),

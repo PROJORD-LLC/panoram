@@ -152,12 +152,15 @@ impl Speaker {
                 }
             }
         };
+        // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
+        let mut tap = crate::playback::own::Tap::new(config.sample_rate as usize, ch);
         let stream = match format {
             cpal::SampleFormat::F32 => device.build_output_stream(
                 config,
                 move |d: &mut [f32], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| d[i] = v, len)
+                    fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                tap.send()
                 },
                 |_| {},
                 None,

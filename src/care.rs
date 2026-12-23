@@ -45,6 +45,8 @@ pub enum Ask {
     Lessons,
     /// "Forget what you've learned": clears the store of corrections, after a spoken yes.
     Forget,
+    /// "Forget that": forgets the lesson learned last, at once (it's one, and the user named it).
+    ForgetLast,
     Spending,
 }
 
@@ -70,8 +72,13 @@ pub fn ask(text: &str) -> Option<Ask> {
         p,
         "show my lessons" | "show lessons" | "open lessons" | "open my lessons" | "lessons" | "my lessons"
             | "what have you learned" | "what did you learn" | "show what you learned" | "open lessons folder" | "show my corrections" | "open my corrections"
+            // "you" is dropped as filler: "what do you remember" is "what do remember".
+            | "what do remember" | "what have learned" | "what did learn" | "what are remembering" | "show what remember"
     ) {
         return Some(Ask::Lessons);
+    }
+    if matches!(p, "forget that" | "forget that one" | "forget last one" | "forget last lesson" | "forget what just learned" | "forget last thing learned") {
+        return Some(Ask::ForgetLast);
     }
     if matches!(
         p,
@@ -124,6 +131,13 @@ pub fn forget_question() -> Option<String> {
 }
 /// Said first where there's no trash to put the file in.
 pub const NO_TRASH: &str = "There's no trash on this drive, so this is for good.";
+/// After "forget that".
+pub fn forget_last() -> String {
+    match crate::corrections::forget_last() {
+        Some(_) => "Okay, I've forgotten the last thing I learned.".to_string(),
+        None => NOTHING_LEARNED.to_string(),
+    }
+}
 pub const NOTHING_LEARNED: &str = "I haven't learned anything from your corrections yet.";
 pub const FORGET_CANCELLED: &str = "Okay, I'll keep what I learned.";
 
@@ -191,6 +205,9 @@ mod tests {
         assert_eq!(ask("Pano, send my log."), Some(Ask::SendLog));
         assert_eq!(ask("Delete my data."), Some(Ask::DeleteData));
         assert_eq!(ask("Show me my lessons"), Some(Ask::Lessons));
+        assert_eq!(ask("What do you remember?"), Some(Ask::Lessons));
+        assert_eq!(ask("Pano, forget that."), Some(Ask::ForgetLast));
+        assert_eq!(ask("forget that and open my mail"), None);
         assert_eq!(ask("Pano, forget what you've learned."), Some(Ask::Forget));
         assert_eq!(ask("Forget everything you learned"), Some(Ask::Forget));
         assert!(confirms_forget("Yes, forget them."));

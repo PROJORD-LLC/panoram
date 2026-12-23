@@ -2100,6 +2100,23 @@ fn controller(
     crate::e2e::set_voice(&ui, &speak);
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
+    // Where the computer's own sound can't be recorded, Pano says once that only its own sounds
+    // are filtered out (ears.rs, playback.rs `own`).
+    {
+        let (tell, told) = std::sync::mpsc::channel();
+        if let Ok(mut t) = ears::HEARS_COMPUTER.lock() {
+            *t = Some(tell);
+        }
+        let (ui, speak) = (ui.clone(), speak.clone());
+        let _ = std::thread::Builder::new().name("own-sound-note".into()).spawn(move || {
+            let mark = crate::config::app_dir().join("said-own-sound-only");
+            if told.recv() == Ok(false) && !mark.exists() {
+                let _ = std::fs::write(&mark, "");
+                ui.message(ears::OWN_SOUND_ONLY);
+                let _ = speak.send(format!("{}{}", voice::ALWAYS, ears::OWN_SOUND_ONLY));
+            }
+        });
+    }
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
     // The model server on this computer, when Panoram didn't start it and the person hasn't said
     // yes to the program listening there (local_trust.rs): asked once, before anything is sent.
@@ -2702,6 +2719,7 @@ fn controller(
                 }
                 Ask::DeleteData => crate::care::DELETE_QUESTION.to_string(),
                 Ask::Lessons => crate::care::open_lessons(),
+                Ask::ForgetLast => crate::care::forget_last(),
                 // A question before something destructive: red, and up until it's answered.
                 Ask::Forget => match crate::care::forget_question() {
                     Some(q) => {
