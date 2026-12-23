@@ -8,7 +8,7 @@ without ever letting a model drive a computer. It decides how Projord AI routes 
 
 | Path | What it is |
 |---|---|
-| `tasks.json` | 84 tasks: 33 simple, 27 everyday, 24 hard |
+| `tasks.json` | 87 tasks: 36 simple, 27 everyday, 24 hard |
 | `shots/` | The screens, 1366x768 PNG, the size Panoram sends |
 | `boxes.json` | Where every clickable thing is on each screen |
 | `make/scenes.mjs` | The screens as HTML. Every app, site, name and address is made up |
@@ -71,8 +71,13 @@ that fits none of them.
 An action Panoram itself can't run (an unknown key name, a tool these tasks don't need) fails.
 
 **Questions** go through `ask.rs`, as in the app. With `answer_has`, a right answer contains
-one of the words. Without it (news, weather, prices), the answer passes when the service
-searched the web or cited a page, and the answer isn't a refusal.
+one of the words, and none of `answer_lacks`. Without it (news, weather, prices), the answer
+passes when the service searched the web or cited a page, and the answer isn't a refusal.
+
+**Questions about Pano** (`about_pano: true`) are answered from Pano's facts about itself
+(`src/about.rs`), as in the app. `about_tool` names the tool whose fact sentence they check:
+projord-ai's describe uses a sentence the open model wrote without the owner's approval only
+when Pano answers all of that tool's questions rightly with it, every time.
 
 ## Levels
 
