@@ -5,13 +5,12 @@
 //!
 //! Allowed before confirmation, because they send nothing about the person:
 //! - the agreement itself (the agreement service's /v1/agreement);
-//! - public downloads: files from builds.projord.com, and the shared notes (the request carries
-//!   only the version of the notes already here);
+//! - public downloads: files from builds.projord.com;
 //! - requests to delete or end what Projord already holds, which the person asked for: "Delete my
 //!   data", leaving the Training Program, deleting a sent Training Program clip, signing out.
 //!
 //! Update checks and downloads go to GitHub and Hugging Face, not to Projord, so they aren't
-//! held. Update and copy counts, usage data, lessons, note results, logs, skills, sign-in and the
+//! held. Update and copy counts, usage data, logs, skills, sign-in and the
 //! account, and the Training Program's joining and uploads all wait for confirmation.
 
 use anyhow::{bail, Result};
@@ -62,7 +61,7 @@ fn allowed_before(url: &str) -> bool {
     if url.starts_with(crate::account::ACCOUNTS_URL) {
         return path == "/api/sign-out";
     }
-    path.ends_with("/rpc/panoram_forget") || path.ends_with("/rpc/panoram_notes")
+    path.ends_with("/rpc/panoram_forget")
 }
 
 /// Ok to contact `url` now: it isn't Projord's, it's allowed before confirmation, or Projord has

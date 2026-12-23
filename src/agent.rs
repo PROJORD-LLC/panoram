@@ -153,8 +153,6 @@ struct Stats {
     untrue_reply: bool,
     /// Lessons sent with this task, to update their track record when it ends.
     lessons_sent: crate::lessons::Sent,
-    /// Shared notes sent with this task, to count how it went for them.
-    notes_used: crate::notes::Used,
     /// Reads from a connected service on the free model (free_split.rs).
     free_reads: u32,
     /// Every step that reached the screen, for checking the reply (truth.rs).
@@ -398,7 +396,6 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     if !stats.lessons_sent.is_empty() {
         crate::lessons::record_task(&stats.lessons_sent, how);
     }
-    crate::notes::record(&stats.notes_used, how);
     Report {
         summary,
         outcome,
@@ -589,13 +586,6 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         text.push_str(&lessons);
     }
     stats.lessons_sent = sent;
-    // Shared notes: what many people's copies of Panoram learned about the app.
-    let (shared, used) = crate::notes::for_request(&asked, front_app);
-    if used.len() > 0 {
-        ui.trace(format!("sent {} shared note{}", used.len(), if used.len() == 1 { "" } else { "s" }));
-        text.push_str(&shared);
-    }
-    stats.notes_used = used;
     // A model trained on people playing the program in front, if there is one.
     if let Some((name, _)) = crate::skill::for_front() {
         ui.trace(format!("learned model available for {name}"));
@@ -1192,7 +1182,6 @@ fn execute_batch(
                         }
                         let again = matches!(learned, crate::lessons::Learned::Again);
                         ctx.ui.log(format!("{} {app}: {lesson}", if again { "Learned again for" } else { "Learned for" }));
-                        crate::telemetry::lesson(app, lesson, source);
                         Ok(note(if again { "Saved: you already had a lesson like this, so it now counts for more." } else { "Saved. You'll get this lesson next time you work in that app." }))
                     }
                     Err(why) => {

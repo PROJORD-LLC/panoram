@@ -29,7 +29,7 @@ pub const TESTER_URL: &str = on_this_computer(match option_env!("PANORAM_TESTER_
 });
 /// The local agreement service's public key (the script makes the pair; agreement.rs RECEIPT_KEY).
 pub const RECEIPT_KEY: &str = env!("PANORAM_LOCAL_RECEIPT_KEY", "build the test copy with scripts/local-test.ps1");
-/// Where usage data and shared notes would go: nowhere (a closed port on this computer).
+/// Where usage data would go: nowhere (a closed port on this computer).
 pub const NOWHERE: &str = "http://127.0.0.1:9";
 /// The name the copy's data folder and credential store entries go under.
 pub const APP_NAME: &str = "Panoram-local";
