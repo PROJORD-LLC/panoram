@@ -1,0 +1,72 @@
+# Publishes a downloaded widget, or the revocation list, to builds.projord.com/widgets: the only
+# place Projord's widget-signing key is used (docs/WIDGETS.md, "Downloaded widgets").
+#
+# Run by hand (Actions > widgets publish > Run workflow) from main:
+# - folder: a folder in this repo holding the widget's manifest.json and the files it names (the
+#   built .wasm module and its assets). The workflow fills in each file's SHA-256, signs the
+#   manifest (scripts/sign-widget.mjs) and uploads the folder to widgets/<name>/.
+# - or revoked: signs widgets/revoked.json in this repo and uploads it with revoked.sig.
+#
+# Secrets: PROJORD_WIDGETS_SIGNING_KEY (made by projord-ops: npm run keys:apply -- --only
+# widgets-signing; its public half is in KEYS in src/widgets/addon/manifest.rs as "w1"),
+# CLOUDFLARE_R2_RELEASES_API_TOKEN and the variable CLOUDFLARE_ACCOUNT_ID (as release.yml).
+name: widgets publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "Widget folder in this repo (manifest.json and its files)"
+        required: false
+      revoked:
+        description: "Sign and upload widgets/revoked.json instead"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: widgets-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - env:
+          PROJORD_WIDGETS_SIGNING_KEY: "${{ secrets.PROJORD_WIDGETS_SIGNING_KEY }}"
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_R2_RELEASES_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}"
+          FOLDER: "${{ inputs.folder }}"
+          REVOKED: "${{ inputs.revoked }}"
+        run: |
+          set -euo pipefail
+          SIGN="node scripts/sign-widget.mjs"
+          KEY="--key-id w1 --keys-from src/widgets/addon/manifest.rs"
+          R2_ACCESS_KEY_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -r .result.id)
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_DEFAULT_REGION=auto
+          export AWS_SECRET_ACCESS_KEY=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d' ' -f1)
+          put() { aws s3 cp "$2" "s3://projord-builds/widgets/$1" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --cache-control "$3" --only-show-errors; }
+          if [ "$REVOKED" = true ]; then
+            $SIGN sign-list $KEY widgets/revoked.json
+            put revoked.json widgets/revoked.json "public, max-age=300"
+            put revoked.sig widgets/revoked.sig "public, max-age=300"
+            exit 0
+          fi
+          case "$FOLDER" in ""|/*|*..*) echo "::error::folder must be a folder in this repo"; exit 1;; esac
+          $SIGN sign $KEY "$FOLDER"
+          NAME=$(jq -r .name "$FOLDER/manifest.json")
+          # The files first, then the manifest and its signature, so a copy never reads a manifest
+          # naming a file that isn't there yet.
+          for f in $(jq -r '.module.file, (.assets // [])[].file' "$FOLDER/manifest.json"); do
+            put "$NAME/$f" "$FOLDER/$f" "public, max-age=300"
+          done
+          put "$NAME/manifest.sig" "$FOLDER/manifest.sig" "public, max-age=300"
+          put "$NAME/manifest.json" "$FOLDER/manifest.json" "public, max-age=300"
+          echo "published $NAME $(jq -r .version "$FOLDER/manifest.json")"
