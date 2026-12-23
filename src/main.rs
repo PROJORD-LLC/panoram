@@ -747,6 +747,7 @@ impl App {
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
+        game_sound::set_muted(cfg.widget_sounds_off);
         // Projord's own connectors that work on this computer, as they were left.
         connectors::start_made();
         // The agreement record names this copy, so it has an ID from the start.

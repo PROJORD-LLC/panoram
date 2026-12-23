@@ -170,6 +170,10 @@ pub struct Config {
     /// Off switch for taking over (on by default): pressing a key or clicking stops the task.
     #[serde(default)]
     pub no_takeover: bool,
+    /// Widgets' sounds (the games' clacks and card snaps) are muted, all widgets at once: "mute
+    /// the game". On by default.
+    #[serde(default)]
+    pub widget_sounds_off: bool,
     /// Opt-in: send what was said and how commands turned out, to help improve Panoram.
     #[serde(default)]
     pub share_usage: bool,
