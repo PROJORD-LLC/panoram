@@ -309,6 +309,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and
     // disconnect, one to find services that fit. A service's own tools are sent only when a request needs them.
     tools.extend(crate::connectors::tools());
+    // The one list of what's installed (items.rs): what's there, and removing any of it.
+    tools.extend(crate::items::tools());
     // The open model's description where the task set chose it (descriptions.rs).
     tools.into_iter().map(|(n, d, s)| (n, crate::descriptions::get(n).unwrap_or(d), s)).collect()
 }

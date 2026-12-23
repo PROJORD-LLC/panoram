@@ -409,9 +409,15 @@ pub fn say(lines: Vec<String>) {
     }
 }
 
+/// The name of the downloaded widget in the bubble, if any.
+static SHOWING: Mutex<Option<String>> = Mutex::new(None);
+
 /// Puts a downloaded widget in the bubble (replacing one showing).
 pub fn show(w: AddOn) {
     CLOSE.store(false, Ordering::SeqCst);
+    if let Ok(mut n) = SHOWING.lock() {
+        *n = Some(w.manifest.name.clone());
+    }
     if let Ok(mut s) = SHOWN.lock() {
         *s = Some(w);
     }
@@ -420,8 +426,33 @@ pub fn show(w: AddOn) {
 
 /// Takes it out of the bubble ("close the game").
 pub fn close() {
+    if let Ok(mut n) = SHOWING.lock() {
+        *n = None;
+    }
     CLOSE.store(true, Ordering::SeqCst);
     crate::overlay::wake();
+}
+
+/// Closes `name` if it's in the bubble or about to be (before it's removed). Returns whether it
+/// was.
+pub fn close_named(name: &str) -> bool {
+    let pending = SHOWN.lock().ok().is_some_and(|mut s| {
+        let is = s.as_ref().is_some_and(|w| w.manifest.name == name);
+        if is {
+            *s = None;
+        }
+        is
+    });
+    let showing = SHOWING.lock().ok().is_some_and(|n| n.as_deref() == Some(name));
+    if showing {
+        close();
+    }
+    pending || showing
+}
+
+/// Whether `name` is in the bubble now.
+pub fn showing(name: &str) -> bool {
+    SHOWING.lock().ok().is_some_and(|n| n.as_deref() == Some(name))
 }
 
 /// For the bar: a widget newly handed over, and whether the one showing should close.
@@ -434,8 +465,14 @@ pub(crate) fn take() -> (Option<AddOn>, bool) {
 /// revocation list, refusing anything not trusted. For the code that shows it (games).
 pub fn open(name: &str, dpi: f32, room: f32) -> Result<AddOn> {
     refresh_revoked();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        bail!("{name} isn't a widget's name");
+    }
+    // Recorded as an item (items.rs) before anything is written: its folder takes its versions,
+    // its saved state and anything else of it, so removing it leaves nothing.
+    crate::items::path(&format!("widget:{name}"), crate::items::Kind::Widget, name, &format!("widgets/{name}"))?;
     let root = root();
-    let dir = install_from(SOURCE, &root, name, manifest::KEYS)?;
+    let dir = install_from(SOURCE, &root, name, manifest::KEYS)?; // gate: an address; signed and checked
     let revoked = revoked_now();
     let high = highest(&root, name);
     let t = Trust { keys: manifest::KEYS, revoked: &revoked, highest: high.as_deref(), now: now(), panoram: env!("CARGO_PKG_VERSION") };
@@ -573,6 +610,43 @@ mod tests {
         let sb = a.sandbox.as_ref().unwrap();
         assert!(sb.host().refused.is_empty());
         let _ = std::fs::remove_file(dir.parent().unwrap().join("saved.bin"));
+    }
+
+    /// Removed through the one list while it's in the bubble: it closes first, every file of it
+    /// and its saved state go, and asked for again it downloads fresh.
+    #[test]
+    fn removing_a_widget_closes_it_and_a_new_install_downloads_again() {
+        use crate::items::{self, Kind as ItemKind};
+        let s = Signer::new("w1");
+        let keys = [(s.id, s.public)];
+        let src = folder(&s, &wasm(DRAWS), "1.0.0", &["draw", "save"]);
+        let file = |n: &str| std::fs::read(src.join(n)).unwrap();
+        let served: std::collections::HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "felt.bin"].iter().map(|n| (format!("/pool/{n}"), file(n))).collect();
+        let server = crate::fetch::tests::serve(served);
+        let data = items::tests::folder();
+        let install = || {
+            items::path_in(&data, "widget:pool", ItemKind::Widget, "pool", "widgets/pool").unwrap();
+            install_from(&server.url, &data.join("widgets"), "pool", &keys).unwrap()
+        };
+        let dir = install();
+        std::fs::write(dir.parent().unwrap().join("saved.bin"), b"a game in progress").unwrap();
+        let w = AddOn::load(&dir, &trust(&keys, &Revoked::default()), 1.0, 600.0).unwrap();
+        show(w);
+        assert!(showing("pool"));
+        let undo = |i: &items::Item| -> Result<()> {
+            close_named(i.id.trim_start_matches("widget:"));
+            Ok(())
+        };
+        items::remove_in(&data, "widget:pool", &undo).unwrap();
+        assert!(!showing("pool"), "closed first");
+        assert!(take().0.is_none(), "not handed to the bar after");
+        assert!(!data.join("widgets/pool").exists(), "its files and saved state are gone");
+        assert!(items::list_in(&data).is_empty());
+        let hits = server.hits.lock().unwrap().iter().filter(|h| h.ends_with("w.wasm")).count();
+        let dir = install();
+        assert!(dir.join("w.wasm").exists());
+        assert_eq!(server.hits.lock().unwrap().iter().filter(|h| h.ends_with("w.wasm")).count(), hits + 1, "downloaded fresh");
+        close();
     }
 
     #[test]

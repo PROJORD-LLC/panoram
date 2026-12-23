@@ -1146,6 +1146,14 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
             },
+            crate::items::LIST_TOOL => Ok(note(&crate::items::for_model())),
+            crate::items::REMOVE_TOOL => match crate::items::remove_named(call.input["name"].as_str().unwrap_or("")) {
+                Ok(said) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::items::REMOVE_TOOL.into()));
+                    Ok(note(&format!("Panoram did it and says: {said}")))
+                }
+                Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
+            },
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

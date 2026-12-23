@@ -13,8 +13,10 @@ pub fn set_dir(dir: &Path) {
     let _ = DIR.set(dir.to_path_buf());
 }
 
+/// The voice's folder (voices.rs sets it); earlier versions kept a copy in `models/pronounce`,
+/// removed at start once the voice's folder has the same files (items.rs).
 pub fn dir() -> PathBuf {
-    DIR.get().cloned().unwrap_or_else(|| crate::config::models_dir().join("pronounce"))
+    DIR.get().cloned().unwrap_or_else(crate::voices::dir)
 }
 
 pub fn read(name: &str) -> Result<Vec<u8>, String> {

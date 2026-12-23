@@ -65,6 +65,7 @@ mod hands;
 mod hotkey;
 mod icons;
 mod ingame;
+mod items;
 mod intonation;
 mod keys;
 mod link;
@@ -773,6 +774,9 @@ impl App {
         let _ = std::fs::remove_file(config::app_dir().join("notes.json"));
         // Names misheard and lessons from earlier versions move into the one store of corrections.
         corrections::migrate();
+        // The one list of what's installed (items.rs): adopted the first time, removals cut short
+        // finished, and what nobody owns swept, in the background.
+        items::start();
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());

@@ -35,7 +35,14 @@ pub fn hidden<T>(capture: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(windows)]
-pub use imp::{check, maybe_load, Writer};
+pub use imp::{check, dll_name, maybe_load, Writer};
+
+/// The overlay library this Panoram writes, by name (none off Windows): any other in the overlay
+/// folder is an earlier version's, removed at start (items.rs).
+#[cfg(not(windows))]
+pub fn dll_name() -> Option<String> {
+    None
+}
 
 #[cfg(not(windows))]
 pub struct Writer;
@@ -218,6 +225,17 @@ mod imp {
             CloseHandle(snap);
             Ok(found)
         }
+    }
+
+    /// The library's file name, from its contents.
+    pub fn dll_name() -> Option<String> {
+        use sha2::Digest;
+        if HOOK_DLL.is_empty() {
+            return None;
+        }
+        let hash = sha2::Sha256::digest(HOOK_DLL);
+        let tag: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
+        Some(format!("panoram-overlay-{tag}.dll"))
     }
 
     /// The library on disk, named by its contents so a newer Panoram never collides with one a
