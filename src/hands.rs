@@ -652,6 +652,10 @@ impl Hands {
         }
         // Whatever is in front after Panoram's own action is where it's working now.
         self.note_focus();
+        // Watch for the program showing an error, hanging or closing because of it (failsigns.rs).
+        if r.is_ok() && !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
+            crate::failsigns::after_step();
+        }
         r
     }
 

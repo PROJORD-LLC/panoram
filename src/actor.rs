@@ -239,6 +239,8 @@ pub struct Task {
     /// The person used the keyboard or mouse soon after Pano was stopped, taken over or told no:
     /// they redid it themselves (those frames are marked "correction").
     pub person_redid: bool,
+    /// Signs from the system that one of Pano's steps went wrong (failsigns.rs), with when.
+    pub signs: Vec<Sign>,
     #[serde(skip)]
     ended: Option<Instant>,
 }
@@ -266,6 +268,7 @@ pub fn task_begin(request: &str, actor: Option<&str>) -> u64 {
             pano_undos: 0,
             person_undid: false,
             person_redid: false,
+            signs: Vec::new(),
             ended: None,
         });
     }
@@ -302,6 +305,23 @@ pub fn task_end(id: u64, outcome: &str) {
         t.outcome = Some(outcome.to_string());
     });
     let _ = RUNNING.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// A sign from the system, after one of Pano's steps (failsigns::KINDS).
+#[derive(Clone, Serialize, Debug)]
+pub struct Sign {
+    pub kind: &'static str,
+    pub at_unix_ms: i64,
+}
+
+/// The program showed an error, hung, crashed or closed just after one of Pano's steps.
+pub fn note_sign(id: u64, kind: &'static str) {
+    debug_assert!(crate::failsigns::KINDS.contains(&kind));
+    with_task(id, |t| {
+        if t.signs.len() < 50 {
+            t.signs.push(Sign { kind, at_unix_ms: unix_ms() });
+        }
+    });
 }
 
 /// The person said no to an action Pano held for their yes.
