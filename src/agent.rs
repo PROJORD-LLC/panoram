@@ -1433,6 +1433,10 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, view: 
             Ok(ok(&format!("X={x}, Y={y}")))
         }
         Action::FocusWindow(id) => {
+            // Switching windows takes the keyboard from what you were typing in: from here your
+            // own key or click takes over (takeover.rs). It was missed, and typing on didn't stop
+            // the task's next click (Dec 22, 2026).
+            crate::takeover::hands_used();
             crate::desktop::focus(*id)?;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             *shot = screen::capture()?;
