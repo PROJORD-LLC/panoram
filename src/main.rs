@@ -39,6 +39,7 @@ mod conversation;
 mod settings;
 mod setup_ai;
 mod setup_model;
+mod setup_topic;
 mod sleep;
 mod history;
 mod home;

@@ -83,6 +83,11 @@ pub struct Language {
     pub offer_yes: &'static [&'static str],
     /// The verb comes last in a command (Hindi: "क्रोम खोलो").
     pub verbs_last: bool,
+    /// Words where the topic of a request ends ("de", "पर", "を"): what comes after them (before
+    /// them where the verb comes last) is about where, when or who (setup_topic.rs).
+    pub topic_stops: &'static [&'static str],
+    /// Rude words, by their start: a topic with one is never named back (setup_topic.rs).
+    pub rude: &'static [&'static str],
     /// Pano's lines: "English line\tline in this language", one a line.
     pub text: &'static str,
 }
@@ -236,6 +241,11 @@ pub(crate) fn is_mark_pub(c: char) -> bool {
 }
 
 /// `text` without the language's filler words (or, without spaces, filler at either end).
+/// `text` lower-case, without this language's fillers (setup_topic.rs).
+pub(crate) fn strip_fillers(lang: &Language, text: &str) -> String {
+    strip(lang, text)
+}
+
 fn strip(lang: &Language, text: &str) -> String {
     let n = norm(text, lang.spaced);
     if lang.spaced {

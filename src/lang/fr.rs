@@ -37,5 +37,7 @@ pub static LANG: Language = Language {
     verbs: &["ouvre", "ferme", "clique", "appuie", "tape", "écris", "cherche", "descends", "monte", "mets", "lance", "joue", "copie", "colle", "enregistre", "envoie", "va", "réduis", "agrandis", "sélectionne", "recharge", "annule"],
     offer_yes: &["oui", "we", "wee", "weed", "ouais", "way", "d accord", "dakar", "bien sur"],
     verbs_last: false,
+    topic_stops: &["de", "du", "des", "d'", "à", "au", "aux", "pour", "avec", "sur", "en", "dans", "chez", "et", "ou", "que", "maintenant", "aujourd'hui", "demain", "stp", "svp"],
+    rude: &["putain", "merde", "connard", "connasse", "salope", "pute", "enculé", "bite", "couille", "nique", "porno", "sexe", "tuer", "drogue"],
     text: include_str!("text/fr.tsv"),
 };
