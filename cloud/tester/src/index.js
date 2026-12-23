@@ -1,6 +1,8 @@
 import { purge, report, sealStored } from "./purge.js";
 import { isSealed, openBytes, openStream, sealBytes, sealStream, trainerKey } from "../../shared/lock.js";
 import { envFirst } from "../../shared/env.js";
+import { healthAnswer } from "../../shared/health.js";
+import { testerCheck } from "../../shared/health-checks.js";
 
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
 // and can delete one recording or leave (which deletes every recording they sent). Also serves
@@ -470,6 +472,8 @@ export default {
     // Work after the answer (calling the training loop) where the runtime allows it.
     const later = (p) => (ctx?.waitUntil ? ctx.waitUntil(p) : p);
     const url = new URL(request.url);
+    // Whether it's working; why only for Gate (PROJORD_HEALTH_SECRET).
+    if (url.pathname === "/health" && request.method === "GET") return healthAnswer(request, env, testerCheck(env));
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts[0] !== "v1") return fail(404, "not found");
     const where = country(request);
