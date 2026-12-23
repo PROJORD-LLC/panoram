@@ -225,6 +225,11 @@ pub fn run_tool(name: &str, input: &Value) -> Result<Outcome> {
         }
         "read_file" => {
             let path = PathBuf::from(s("path").context("give path")?);
+            // A file that holds passwords or keys: only on the user's spoken yes (door.rs).
+            if crate::guard::secret_path(&path.to_string_lossy()) {
+                let name = file_name(&path);
+                crate::door::ask_for_call(&format!("Should I open {name}? It may hold passwords or keys."), &format!("read {name}"))?;
+            }
             let t = data::read_table(&path, s("sheet").as_deref())?;
             let mut text = format!("{}", path.display());
             if let Some(sheet) = &t.sheet {
