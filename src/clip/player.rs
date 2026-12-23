@@ -6,7 +6,7 @@
 //! third, smoothly, and back up after. How loud it plays feeds the orb's ripples.
 
 use super::decode::{self, Decoder, Packet};
-use crate::cards::Picture;
+use crate::widgets::Picture;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::path::PathBuf;

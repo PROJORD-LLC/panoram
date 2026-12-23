@@ -34,10 +34,11 @@ pub const LOOKS: &[Look] = &[
     Look { name: "Unclear", sources: &[("src/orb.rs", "pub fn unclear()")] },
     Look { name: "Offline", sources: &[("src/orb.rs", "pub fn online(")] },
     Look { name: "SourceIcons", sources: &[("src/icons.rs", "pub fn site_key("), ("src/icons.rs", "pub fn get(")] },
-    Look { name: "WalletCard", sources: &[("src/paycard.rs", "pub fn offer("), ("src/paycard.rs", "pub fn frame(")] },
-    Look { name: "Cards", sources: &[("src/cards.rs", "pub fn offer(")] },
-    Look { name: "Player", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
-    Look { name: "CheckoutRoom", sources: &[("src/bar_media.rs", "pub fn checkout_room(")] },
+    // The widgets (widgets/, docs/WIDGETS.md): each named <Name>Widget, as widgets::Kind::look says.
+    Look { name: "WalletCardWidget", sources: &[("src/widgets/wallet_card.rs", "pub fn offer("), ("src/widgets/wallet_card.rs", "pub fn frame(")] },
+    Look { name: "ListWidget", sources: &[("src/widgets/list.rs", "pub fn offer("), ("src/widgets/list.rs", "fn moving(")] },
+    Look { name: "PlayerWidget", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
+    Look { name: "CheckoutWidget", sources: &[("src/widgets/checkout.rs", "pub struct Room {"), ("src/bar_media.rs", "pub fn checkout_room(")] },
     Look { name: "InControl", sources: &[("src/orb.rs", "pub fn in_control("), ("src/orb.rs", "pub fn hand("), ("src/orb.rs", "pub(crate) fn feed("), ("src/ripple.rs", "pub fn at(")] },
 ];
 

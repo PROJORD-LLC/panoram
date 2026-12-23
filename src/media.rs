@@ -13,7 +13,7 @@
 //! the person or Pano talks, the playing app is turned down, and back up after (Windows and
 //! Linux). Starting something new stops what was playing.
 
-use crate::cards::Picture;
+use crate::widgets::Picture;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -660,7 +660,7 @@ mod sys {
         Some(rx)
     }
 
-    fn read_picture(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<std::sync::Arc<crate::cards::Picture>> {
+    fn read_picture(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<std::sync::Arc<crate::widgets::Picture>> {
         use windows::Storage::Streams::DataReader;
         let stream = r.OpenReadAsync().ok()?.join().ok()?;
         let size = stream.Size().ok()? as u32;
@@ -671,7 +671,7 @@ mod sys {
         reader.LoadAsync(size).ok()?.join().ok()?;
         let mut buf = vec![0u8; size as usize];
         reader.ReadBytes(&mut buf).ok()?;
-        crate::cards::Picture::decode(&buf)
+        crate::widgets::Picture::decode(&buf)
     }
 
     pub fn control(c: Control) {
@@ -773,8 +773,8 @@ mod sys {
         let micros = |s: &str| s.parse::<f64>().map(|v| (v / 1e6) as f32).unwrap_or(0.0);
         let picture = if cover {
             match f[6] {
-                u if u.starts_with("file://") => std::fs::read(u.trim_start_matches("file://")).ok().and_then(|b| crate::cards::Picture::decode(&b)),
-                u => crate::cards::Picture::fetch(u),
+                u if u.starts_with("file://") => std::fs::read(u.trim_start_matches("file://")).ok().and_then(|b| crate::widgets::Picture::decode(&b)),
+                u => crate::widgets::Picture::fetch(u),
             }
         } else {
             None

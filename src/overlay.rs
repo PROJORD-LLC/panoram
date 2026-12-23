@@ -324,7 +324,7 @@ const POP: f32 = 0.3;
 /// How big the bar starts in the middle of the screen when Panoram starts.
 const INTRO_ZOOM: f32 = 4.0;
 /// Words show once the bubble opening is wider than WIDEN_FROM, fully WIDEN_OVER later; while it
-/// grows or shrinks, words and cards fade over FADE_X before its right edge (once it's FADE_X_OVER
+/// grows or shrinks, words and widgets fade over FADE_X before its right edge (once it's FADE_X_OVER
 /// from its size) and FADE_Y before its bottom (FADE_Y_OVER), and none within FADE_BOTTOM of it.
 const WIDEN_FROM: f32 = 72.0;
 const WIDEN_OVER: f32 = 50.0;
@@ -917,7 +917,8 @@ pub(crate) struct Bar {
     pub(crate) orb: crate::orb::Orb,
     /// The icons of where a message came from (part P).
     sources: crate::icons::Row,
-    /// Cards, the audio player and the checkout's room, under the words (bar_media.rs).
+    /// The widgets (the list, the audio player, the checkout, the Wallet card), under the words
+    /// (bar_media.rs, widgets/).
     media: crate::bar_media::Media,
     /// The last frame drawn while only the payment card moved, so the next one redraws just the
     /// card's box.
@@ -1237,7 +1238,7 @@ impl Bar {
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, self.dpi, 0.0);
+                self.media.set_widgets(None, self.dpi, 0.0);
                 // The words go; a player that's still playing stays (its own "stop" ends it).
                 if !crate::media::shown().is_some_and(|(n, _)| n.playing) {
                     crate::media::close();
@@ -1432,7 +1433,7 @@ impl Bar {
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, dpi, 0.0);
+                self.media.set_widgets(None, dpi, 0.0);
             } else if self.content.as_ref().is_some_and(|c| c.under.is_some()) {
                 // The status line under a message being said cleared.
                 self.steps.clear();
@@ -1517,9 +1518,10 @@ impl Bar {
         let (t, dpi) = (self.t, self.dpi);
         let text = shown.text.trim().to_string();
         let max_w = self.max_text_w();
-        // Cards offered for this message come up with it (cards.rs), in a panel that spans the
-        // bubble: the words' room plus the orb's column, less the padding on its left.
-        self.media.set_cards(crate::cards::take(), dpi, max_w + (CONTENT_X - PAD) * dpi);
+        // Widgets offered for this message come up with it (widgets/list.rs, wallet_card.rs). The
+        // list's panel spans the bubble: the words' room plus the orb's column, less the padding
+        // on its left.
+        self.media.set_widgets(crate::widgets::list::take(), dpi, max_w + (CONTENT_X - PAD) * dpi);
         let block = self.lay_message(&text, None, shown.links);
         let mut c = Content {
             word_at: vec![f32::INFINITY; block.words],
@@ -1778,9 +1780,9 @@ impl Bar {
         if self.held.as_ref().is_some_and(|h| h.until <= t) {
             self.held = None;
         }
-        // Cards leave with their message; the player and a checkout stay until they're done.
-        if self.media.has_cards() && !self.content.as_ref().is_some_and(|c| c.kind == Kind::Message) {
-            self.media.set_cards(None, dpi, 0.0);
+        // Widgets that leave with their message go; the player and a checkout stay until they're done.
+        if self.media.has_message_widgets() && !self.content.as_ref().is_some_and(|c| c.kind == Kind::Message) {
+            self.media.set_widgets(None, dpi, 0.0);
         }
         self.media.reduce = self.reduce;
         let max_w = self.max_text_w();
@@ -2238,7 +2240,7 @@ impl Bar {
             qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
         };
 
-        // Cards, the player and the checkout's room (bar_media.rs), under the words.
+        // The widgets (bar_media.rs), under the words.
         let has_media = !self.media.is_empty() && widen > 0.0;
         let (media_x, media_y) = self.media_origin();
 
@@ -2781,8 +2783,8 @@ mod imp {
                 bar.reduce = reduce_motion();
             }
             // The checkout's window goes where the bar made room for it (checkout.rs).
-            if crate::checkout::is_open() {
-                crate::checkout::place(bar.checkout_rect());
+            if crate::widgets::checkout::is_open() {
+                crate::widgets::checkout::place(bar.checkout_rect());
             }
             super::publish(&bar);
             if bar.take_spot_changed() {

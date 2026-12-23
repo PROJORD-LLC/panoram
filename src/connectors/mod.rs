@@ -1017,17 +1017,17 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     ui.log(format!("{}: {tool}", s.name));
     let out = with_client(s, |c| c.call_tool(tool, args.clone()))?;
     // Pictures go on a card beside the reply, with the service's name.
-    let pictures: Vec<crate::cards::Card> = out
+    let pictures: Vec<crate::widgets::list::Item> = out
         .images
         .iter()
-        .filter_map(|(_, b64)| crate::cards::Picture::from_base64(b64))
-        .take(crate::cards::MAX_CARDS)
-        .map(|p| crate::cards::Card { pic: crate::cards::Pic::Image(p), lines: vec![s.name.clone()] })
+        .filter_map(|(_, b64)| crate::widgets::Picture::from_base64(b64))
+        .take(crate::widgets::list::MAX_ITEMS)
+        .map(|p| crate::widgets::list::Item { pic: crate::widgets::list::Pic::Image(p), lines: vec![s.name.clone()] })
         .collect();
-    let mut cards = pictures;
-    cards.extend(builtin::cards_from_meta(&out.structured));
-    if !cards.is_empty() {
-        builtin::stash(cards);
+    let mut items = pictures;
+    items.extend(builtin::cards_from_meta(&out.structured));
+    if !items.is_empty() {
+        builtin::stash(items);
     }
     let mut text = out.text;
     if text.chars().count() > 12_000 {

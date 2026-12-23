@@ -2092,7 +2092,7 @@ fn controller(
         crate::media::duck_while_talking(running.clone(), move || meter.read().active, move || echo.speaking());
         crate::media::show_when_anything_plays(running.clone());
     }
-    crate::checkout::set_voice(&ui, &speak);
+    crate::widgets::checkout::set_voice(&ui, &speak);
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);
@@ -2677,7 +2677,7 @@ fn controller(
         // "Pause", "skip", "what's playing?" for whatever is playing (media.rs). With nothing
         // playing, it goes to the AI as usual.
         if let Some(asked) = crate::media::ask(&raw) {
-            if asked == crate::media::Ask::Close && crate::checkout::close() {
+            if asked == crate::media::Ask::Close && crate::widgets::checkout::close() {
                 ui.user(raw.clone());
                 ui.message("Okay, the checkout's closed.");
                 push_transcript(&mut transcript, raw);
@@ -2697,7 +2697,7 @@ fn controller(
             }
         }
         // "How much usage do I have left?", "what plans are there?", "how much is Pro?", "show
-        // me the plans" (projord.rs), answered by Projord's connector with cards (connectors/
+        // me the plans" (projord.rs), answered by Projord's connector with the list widget (connectors/
         // builtin.rs). Fetched live, so answered in the background.
         if let Some(asked) = crate::projord::ask(&raw) {
             ui.user(raw.clone());
@@ -2706,14 +2706,14 @@ fn controller(
             let (ui, speak, on_projord, heard) = (ui.clone(), speak.clone(), settings.projord, transcript.clone());
             let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
                 let _busy = ui.busy();
-                let (said, shown, cards) = match asked {
+                let (said, shown, items) = match asked {
                     crate::projord::Ask::UsageLeft if !on_projord => (crate::projord::usage_answer(false), None, vec![]),
                     a => crate::connectors::builtin::plans_by_voice(&a),
                 };
-                // The cards say the details; the bar's line is short, and Pano says it all.
+                // The list widget says the details; the bar's line is short, and Pano says it all.
                 // From Projord's account service: its icon starts the line (part P).
-                let from = if cards.is_empty() { vec![] } else { vec![crate::icons::connection_key("projord")] };
-                crate::cards::offer(cards);
+                let from = if items.is_empty() { vec![] } else { vec![crate::icons::connection_key("projord")] };
+                crate::widgets::list::offer(items);
                 ui.message_from(shown.unwrap_or_else(|| said.clone()), from);
                 heard.pano(&said);
                 let _ = speak.send(said);
