@@ -387,6 +387,8 @@ pub fn queue(id: &'static str) {
             q.push(id);
         }
     }
+    // Asked now if Panoram is already quiet.
+    crate::moments::quiet();
 }
 
 /// At start: connections that are on (or waiting) whose section changed since they were agreed
@@ -401,8 +403,9 @@ pub fn queue_changed() {
     }
 }
 
-/// Where Pano speaks outside a request (engine.rs, once at start), and the queue's asker: every few
-/// seconds, once the terms are agreed and nothing is happening, it asks about the next one.
+/// Where Pano speaks outside a request (engine.rs, at start), and the queue's asker: at each quiet
+/// moment (moments.rs), once the terms are agreed and nothing is happening, it asks about the next
+/// one.
 pub fn set_voice(ui: &UiHandle, speak: &crate::voice::Speak) {
     if let Ok(mut v) = VOICE.lock() {
         *v = Some((ui.clone(), speak.clone()));
@@ -414,27 +417,30 @@ pub fn set_voice(ui: &UiHandle, speak: &crate::voice::Speak) {
             send_in_background(s);
         }
     }
-    let _ = std::thread::Builder::new().name("connection-terms".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(5));
-        if !crate::agreement::accepted() || asked().is_some() || crate::voice::speaking_now() {
-            continue;
-        }
-        let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { continue };
-        // Not over another question (the Training Program's, a yes before something destructive),
-        // whose answer this one's "I agree" could be taken for.
-        let shown = ui.captions().get_full();
-        if ui.captions().is_busy() || shown.pinned || shown.tone == Tone::Confirm {
-            continue;
-        }
-        let next = QUEUE.lock().ok().and_then(|mut q| (!q.is_empty()).then(|| q.remove(0)));
-        let Some(s) = next.and_then(needs) else { continue };
-        if pending(s).is_some() {
-            continue;
-        }
-        let line = ask(s);
-        ui.notice(line.clone(), Tone::Normal, crate::legal_links::panoram(&line));
-        let _ = speak.send(line);
-    });
+    crate::moments::on_quiet(ask_next);
+}
+
+/// At a quiet moment (moments.rs): asks about the next connection waiting, once the terms are
+/// agreed and nothing else is going on.
+fn ask_next() {
+    if !crate::agreement::accepted() || asked().is_some() || crate::voice::speaking_now() {
+        return;
+    }
+    let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { return };
+    // Not over another question (the Training Program's, a yes before something destructive),
+    // whose answer this one's "I agree" could be taken for.
+    let shown = ui.captions().get_full();
+    if ui.captions().is_busy() || shown.pinned || shown.tone == Tone::Confirm {
+        return;
+    }
+    let next = QUEUE.lock().ok().and_then(|mut q| (!q.is_empty()).then(|| q.remove(0)));
+    let Some(s) = next.and_then(needs) else { return };
+    if pending(s).is_some() {
+        return;
+    }
+    let line = ask(s);
+    ui.notice(line.clone(), Tone::Normal, crate::legal_links::panoram(&line));
+    let _ = speak.send(line);
 }
 
 #[cfg(test)]
