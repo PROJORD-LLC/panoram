@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, Result};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
-const SHADERS: &str = include_str!("shaders.wgsl");
+const SHADERS: &str = include_str!(concat!(env!("OUT_DIR"), "/shaders.wgsl"));
 /// Most workgroups along one side of a dispatch.
 const MAX_GROUPS: u32 = 65535;
 

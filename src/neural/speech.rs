@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
-const SHADERS: &str = include_str!("speech.wgsl");
+const SHADERS: &str = include_str!(concat!(env!("OUT_DIR"), "/speech.wgsl"));
 const ENTRIES: [&str; 12] = ["mm", "layer_norm", "softmax", "columns", "embed", "mv", "mm_sum", "best", "attend", "attend_sum", "flash", "mm_big"];
 const MM: usize = 0;
 const LN: usize = 1;

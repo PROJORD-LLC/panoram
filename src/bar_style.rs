@@ -131,7 +131,7 @@ pub struct Look {
 /// White light: the shine on an orb or a card, as the Plans page draws it.
 pub const LIGHT: [f32; 3] = [255.0; 3];
 
-static LOOK: LazyLock<Look> = LazyLock::new(|| parse(include_str!("../assets/projord-look.json")).expect("assets/projord-look.json"));
+static LOOK: LazyLock<Look> = LazyLock::new(|| parse(include_str!(concat!(env!("OUT_DIR"), "/projord-look.json"))).expect("assets/projord-look.json"));
 
 /// Projord's look.
 pub fn look() -> &'static Look {
