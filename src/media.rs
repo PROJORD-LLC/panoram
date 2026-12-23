@@ -109,6 +109,7 @@ static CLIP_VERSION: AtomicU64 = AtomicU64::new(0);
 pub fn clip_changed() {
     CLIP_VERSION.store(VERSION.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
     crate::overlay::wake();
+    wake_duck();
 }
 
 /// Takes the player out of the bar ("close it"). What's playing in another app carries on; a
@@ -170,6 +171,7 @@ pub fn show_when_anything_plays(running: Arc<AtomicBool>) {
 }
 
 fn show(now: Now) {
+    wake_duck();
     if let Ok(mut s) = SHOWN.lock() {
         let paused_since = match s.as_ref() {
             _ if now.playing => None,
@@ -495,26 +497,43 @@ pub fn ducking() -> bool {
 /// While the person speaks (`listening`) or Pano does (`speaking`), what plays is turned down
 /// to a third, smoothly, and keeps playing: a clip Pano plays (clip/) and the app in the player.
 /// It comes back up, as smoothly, half a second after both stop. Runs until `running` goes false.
+/// With nothing to turn down (no clip, no player, nothing turned down or waiting to come back),
+/// it sleeps until a clip starts or the player shows ([`wake_duck`]), instead of looking every
+/// 40 ms; it then looks at once, so the clip hears whether someone is talking before it plays.
 pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool + Send + 'static, speaking: impl Fn() -> bool + Send + 'static) {
     /// How far down, and how long the way down or up takes (in steps of TICK).
     const DOWN: f32 = 1.0 / 3.0;
     const TICK: Duration = Duration::from_millis(40);
     const STEPS: f32 = 6.0;
     let _ = std::thread::Builder::new().name("duck".into()).spawn(move || {
+        if let Ok(mut d) = DUCK_THREAD.lock() {
+            *d = Some(std::thread::current());
+        }
         // The app turned down, and its share of its own volume now (1 = as the person left it).
         let mut ducked: Option<String> = None;
         let mut share = 1.0_f32;
         let mut quiet_since: Option<Instant> = None;
         let mut clip_quiet_since: Option<Instant> = None;
+        // What the clip was last told (false: not turned down).
+        let mut clip_ducked = false;
         while running.load(Ordering::Relaxed) {
-            std::thread::sleep(TICK);
+            let player_up = SHOWN.lock().map(|s| s.is_some()).unwrap_or(true);
+            if ducked.is_none() && !clip_ducked && !player_up && !crate::clip::active() {
+                // Nothing to turn down: asleep until a clip or the player starts (or a second
+                // passes, to notice `running`).
+                std::thread::park_timeout(IDLE_CHECK);
+            } else {
+                std::thread::sleep(TICK);
+            }
             let talking = listening() || speaking();
             // A clip Pano plays: its own player ramps the volume (clip/player.rs).
             if talking {
                 crate::clip::duck(true);
+                clip_ducked = true;
                 clip_quiet_since = None;
             } else if clip_quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500) {
                 crate::clip::duck(false);
+                clip_ducked = false;
             }
             if talking {
                 quiet_since = None;
@@ -550,6 +569,21 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
         }
         DUCKING.store(false, Ordering::Relaxed);
     });
+}
+
+/// How often a sleeping duck thread checks whether Panoram was turned off.
+const IDLE_CHECK: Duration = Duration::from_secs(1);
+
+/// The thread turning things down while people talk, to wake when there's something to turn down.
+static DUCK_THREAD: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+
+/// A clip started or stopped, or the player is showing something: the duck thread looks again.
+fn wake_duck() {
+    if let Ok(d) = DUCK_THREAD.lock() {
+        if let Some(t) = d.as_ref() {
+            t.unpark();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
