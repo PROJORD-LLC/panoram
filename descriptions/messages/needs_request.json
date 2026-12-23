@@ -1,0 +1,24 @@
+{
+  "message": "needs_request",
+  "sources": [
+    {
+      "file": "src/screen_guard.rs",
+      "start": "fn needs_request("
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "pub fn request_schema("
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "pub fn request("
+    }
+  ],
+  "code_sha256": "1d1158a6ebfb0d5cd60f984c137e0c73fc5e99bcec42400bac246103588435a4",
+  "text": "The code validates user requests against security constraints and prior refusals to determine if an action should be granted, ensuring that dangerous operations like deleting files or running untrusted commands are only permitted after explicit user confirmation.",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "made": "2026-12-23",
+  "approved": false,
+  "rejected": false,
+  "instruction_sha256": "0ea5aaab4348488ea23ea982e7944cd9fb86f09792adf75ad2816319f4f81a9b"
+}

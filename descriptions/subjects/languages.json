@@ -1,0 +1,30 @@
+{
+  "subject": "languages",
+  "sources": [
+    {
+      "file": "src/lang/mod.rs",
+      "start": "pub static LANGUAGES:"
+    },
+    {
+      "file": "src/engine.rs",
+      "start": "if let Some(l) = crate::lang::asks_switch(&raw) {"
+    },
+    {
+      "file": "src/whisper.rs",
+      "start": "pub fn ready("
+    },
+    {
+      "file": "src/voices.rs",
+      "start": "pub fn ensure_pack("
+    }
+  ],
+  "code_sha256": "bae0688cb135b80bd9d11d55b6f69ade86e4e98ce7ef24305765f3e1c4efc6a3",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "made": "2026-12-23",
+  "fact": "The system plays a progress chime to inform the user that it is downloading or installing a new language voice pack, providing real-time percentage updates to indicate the download status.",
+  "fact_code_sha256": "bae0688cb135b80bd9d11d55b6f69ade86e4e98ce7ef24305765f3e1c4efc6a3",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "63cac4aac4c87c4e220063e35a8d5817daecc2280f082af2bc6f87cc2ffcb53c"
+}

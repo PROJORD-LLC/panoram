@@ -1,0 +1,26 @@
+{
+  "tool": "computer",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/hands.rs",
+      "start": "pub fn parse("
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "fn check_inner("
+    }
+  ],
+  "code_sha256": "c132ee505a19ccd24634a701be795195700dbdba8458e8a3ea10c3541624d35c",
+  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The function parses a string identifier and JSON input into a specific executable action, while the subsequent logic validates the action against security constraints, checks for sensitive data like passwords, and executes the command by interacting with the current window's UI elements or system state.",
+  "fact_code_sha256": "c132ee505a19ccd24634a701be795195700dbdba8458e8a3ea10c3541624d35c",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}

@@ -1,0 +1,43 @@
+{
+  "tool": "fill_confirm",
+  "description": "This code manages data filling operations by confirming writes, undoing changes, saving jobs for later reuse, and executing saved jobs on matching files.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/sheets.rs",
+      "start": "\"fill_confirm\" =>"
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn confirm("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn undo("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn save_job("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn run_job("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn file_name("
+    }
+  ],
+  "code_sha256": "453f4be3d501cff693ab5175f43a28e2f664ec3a91b94f52a88b44cce0e05887",
+  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The code implements a data processing workflow that allows users to preview and confirm filling data into various file formats (Excel, XLSX, CSV), undo those changes by restoring backups, save the operation parameters as a reusable job, and execute saved jobs on new files while tracking the history of actions.",
+  "fact_code_sha256": "453f4be3d501cff693ab5175f43a28e2f664ec3a91b94f52a88b44cce0e05887",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}

@@ -1,6 +1,6 @@
 {
   "tool": "request_permission",
-  "description": "",
+  "description": "This function validates and executes a user-requested action (like running a command or pasting text) by checking for prior refusals, applying security filters, and prompting the user for confirmation before granting the request.",
   "use": false,
   "sources": [
     {
@@ -12,14 +12,15 @@
       "start": "fn request("
     }
   ],
-  "code_sha256": "c1bee0d21deae4c5aa62822a833bcde7b2efa03e5b462d5a129a37ea40efe458",
-  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "code_sha256": "bd14b4fb9f52d01743b5aadab2abfae7535810ce5d665e6e65fb1d81c957c6f6",
+  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The application handles a user request to perform a specific tool action (like running a command, deleting a file, or autofilling) by first validating the request against safety rules and previous refusals, then presenting a confirmation question to the user before executing or logging the outcome.",
-  "fact_code_sha256": "c1bee0d21deae4c5aa62822a833bcde7b2efa03e5b462d5a129a37ea40efe458",
+  "fact": "The function processes user requests for various actions like running commands or deleting files by validating inputs against safety rules, checking for prior refusals, and interacting with the user to confirm or deny the operation before updating the task state.",
+  "fact_code_sha256": "bd14b4fb9f52d01743b5aadab2abfae7535810ce5d665e6e65fb1d81c957c6f6",
   "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
   "fact_approved": false,
   "fact_rejected": false
 }

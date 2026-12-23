@@ -1,0 +1,31 @@
+{
+  "tool": "run_job",
+  "description": "This function executes a saved job by locating it, resolving the source file (either provided or the latest match), and returning the preview output while updating the job's last source record.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/sheets.rs",
+      "start": "\"run_job\" =>"
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn run_job("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn file_name("
+    }
+  ],
+  "code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
+  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The function executes a saved job by locating the matching configuration, automatically selecting the most recent relevant file if none is specified, and persisting the updated job state with the new file reference.",
+  "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}

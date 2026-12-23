@@ -1,0 +1,24 @@
+{
+  "message": "door_line",
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "crate::door::REQUEST_TOOL =>"
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "fn needs_request("
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "pub fn request("
+    }
+  ],
+  "code_sha256": "be6a6792e57daa487700d0d18b08397ccc35dbec4d9cb167c7789247f2720a7b",
+  "text": "The code validates and processes user requests for various tool actions like running commands or pasting text to determine if they should be granted, ensuring that previously declined actions are rejected and security threats are blocked.",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "made": "2026-12-23",
+  "approved": false,
+  "rejected": false,
+  "instruction_sha256": "0ea5aaab4348488ea23ea982e7944cd9fb86f09792adf75ad2816319f4f81a9b"
+}

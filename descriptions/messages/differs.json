@@ -1,0 +1,20 @@
+{
+  "message": "differs",
+  "sources": [
+    {
+      "file": "src/screen_guard.rs",
+      "start": "fn hold_at("
+    },
+    {
+      "file": "src/screen_guard.rs",
+      "start": "fn take_permit("
+    }
+  ],
+  "code_sha256": "5aa0f9840151c8e4bb0436991b5bb0c1e828006db1e2450643d45c685f607fab",
+  "text": "The code validates task execution against existing user refusals and permits to [purpose], ensuring that operations proceed only when explicitly allowed or when a new request is necessary.",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "made": "2026-12-23",
+  "approved": false,
+  "rejected": false,
+  "instruction_sha256": "0ea5aaab4348488ea23ea982e7944cd9fb86f09792adf75ad2816319f4f81a9b"
+}

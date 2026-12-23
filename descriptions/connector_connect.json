@@ -1,0 +1,63 @@
+{
+  "tool": "connector_connect",
+  "description": "This function connects to a specified device by validating its identity, checking public catalogs for trusted connections, and prompting the user for confirmation if the service is unverified or third-party.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "\"connector_connect\" =>"
+    },
+    {
+      "file": "src/home/mod.rs",
+      "start": "fn names_device("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn note_used("
+    },
+    {
+      "file": "src/home/mod.rs",
+      "start": "fn call("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn target("
+    },
+    {
+      "file": "src/connectors/registry.rs",
+      "start": "fn lookup("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn host_of("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn unchecked_warning("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn listed_warning("
+    },
+    {
+      "file": "src/door.rs",
+      "start": "fn ask_for_call("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn made("
+    }
+  ],
+  "code_sha256": "56a749bf37e4556c13e5b9a11a3db1ec423ae0d665c3800864f7614eacbcff71",
+  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The system attempts to connect to a specified service by first verifying its identity against known devices or a public catalog, then issuing a confirmation prompt to the user if the connection source is unverified or third-party, and finally executing the connection while logging the interaction for future reference.",
+  "fact_code_sha256": "56a749bf37e4556c13e5b9a11a3db1ec423ae0d665c3800864f7614eacbcff71",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}

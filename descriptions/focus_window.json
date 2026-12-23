@@ -1,0 +1,30 @@
+{
+  "tool": "focus_window",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/hands.rs",
+      "start": "\"focus_window\" =>"
+    },
+    {
+      "file": "src/agent.rs",
+      "start": "fn focus_verdict("
+    },
+    {
+      "file": "src/desktop.rs",
+      "start": "pub fn focus("
+    }
+  ],
+  "code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
+  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The function validates a requested window focus by cross-referencing the target window's ID against a list of known windows and the user's spoken query, returning an error if the window does not exist, is unrelated to the requested application, or if the application is not currently running.",
+  "fact_code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}

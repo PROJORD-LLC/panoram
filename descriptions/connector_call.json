@@ -1,0 +1,27 @@
+{
+  "tool": "connector_call",
+  "description": "This function determines if a connector call is read-only by checking service definitions, tool permissions, and whether user confirmation is required.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "\"connector_call\" =>"
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn call_only_reads("
+    }
+  ],
+  "code_sha256": "eed682153fd6bdde0759f5f2e975301828685b923fdfaa7b9535dedbd3a96340",
+  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The system determines whether a connector call is restricted to read-only operations by verifying that the specified tool is marked as read-only and does not require user confirmation, thereby allowing the call to proceed only if the service's free read quota is available or the operation is explicitly read-only.",
+  "fact_code_sha256": "eed682153fd6bdde0759f5f2e975301828685b923fdfaa7b9535dedbd3a96340",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+}
