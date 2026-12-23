@@ -470,6 +470,9 @@ fn every_element_in_the_bar() {
         run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
         run(&mut bar, 3.0, QUIET, false, &message(1, "I'll use your Travel card, Visa ending in 4242.", Tone::Normal), q);
         save("25-payment-card", &mut bar);
+        // A flight in the air, half way (its track and dot), with Pano's answer.
+        crate::widgets::flight::offer(&crate::widgets::flight::tests::sample_now());
+        save("26-flight", &mut shows("UA1234 is in the air, 37 minutes late.", None, &[]));
     }
 }
 
