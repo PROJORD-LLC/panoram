@@ -3,8 +3,7 @@
 // time the terms change, so its newest record says when it was last known to be in use: once
 // that's six years old, every record from that copy goes (in projord-legal, under
 // consents/panoram/: agreements/<install_id>/, training/<install_id>/, connectors/<install_id>/,
-// and the copy's own files in state/panoram/copies/<install_id>/, each on its own; and the first
-// copies written under panoram/ on Dec 23, 2026, which stay locked where they are). Runs daily from the Worker's cron trigger, and
+// and the copy's own files in state/panoram/copies/<install_id>/, each on its own). Runs daily from the Worker's cron trigger, and
 // reports to Panoram's database for legal_checks().
 //
 // An object's time is when it was first kept (rule.js keptAt): `kept_at` for a copy, else when it
@@ -25,11 +24,6 @@ const PREFIXES = [
   `${CONSENTS}panoram/training/`,
   `${CONSENTS}panoram/connectors/`,
   `${STATE_DIR}panoram/copies/`,
-  // The first copies, Dec 23, 2026 (see above).
-  "panoram/agreements/",
-  "panoram/training/",
-  "panoram/connectors/",
-  "panoram/copies/",
 ];
 const STATE = `${STATE_DIR}panoram/purge.json`;
 
