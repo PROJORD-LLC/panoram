@@ -98,7 +98,7 @@
 // (projord-legal), AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT
 // (Cloudflare rate limits).
 
-import { purge, report } from "./purge.js";
+import { purge, purgeManifests, report } from "./purge.js";
 import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
@@ -860,7 +860,7 @@ async function adminRoute(request, env, url) {
 async function daily(env) {
   try {
     const r = await purge(env.BUCKET);
-    console.log("purge", JSON.stringify(r));
+    console.log("purge", JSON.stringify(r), "manifests deleted", await purgeManifests(env));
     await report(env, "agreements", r.done, `${r.deleted} records of ${r.copies} copies deleted${r.done ? ", full pass" : ", pass continues tomorrow"}`);
   } catch (e) {
     console.error("purge failed", e);

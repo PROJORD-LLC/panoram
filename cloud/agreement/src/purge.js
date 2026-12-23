@@ -16,6 +16,7 @@
 // next run carries on from there.
 
 import { envFirst } from "../../shared/env.js";
+import { openBytes } from "../../shared/lock.js";
 import { CONSENTS, KEEP_MS, LOCK_SECONDS, STATE as STATE_DIR, keptAt } from "./rule.js";
 
 export { KEEP_MS, LOCK_SECONDS };
@@ -71,6 +72,45 @@ export async function purge(bucket, { now = Date.now(), pages = 500 } = {}) {
   // Out of budget: next time starts after the last key read, with the copy it was in.
   await bucket.put(STATE, JSON.stringify({ prefix, after, group }));
   return { deleted, copies, done: false };
+}
+
+/** Where manifests of one-off work on consent records are kept (sealed: they name installs). */
+export const MANIFESTS = `${CONSENTS}manifests/`;
+
+/** The records a manifest lists, as they're kept now: `records[].key` (sealed as `<key>.sealed`)
+ * and `done[].sealed_as`. */
+export function manifestRecords(m) {
+  const keys = new Set();
+  for (const r of m.records || []) keys.add(r.key.endsWith(".sealed") ? r.key : `${r.key}.sealed`);
+  for (const d of m.done || []) if (d.sealed_as) keys.add(d.sealed_as);
+  return [...keys];
+}
+
+/**
+ * Deletes each manifest once every record it lists is gone (the purge above deletes them on the
+ * one rule's time) and its own lock has lifted (rule.js LOCK_SECONDS after it was written),
+ * whichever is later: a manifest never outlives its records. Opens each one in memory to read
+ * what it lists (env holds Projord's private key). Returns how many were deleted.
+ */
+export async function purgeManifests(env, { now = Date.now() } = {}) {
+  let deleted = 0;
+  let cursor;
+  do {
+    const page = await env.BUCKET.list({ prefix: MANIFESTS, cursor, include: ["customMetadata"] });
+    for (const o of page.objects) {
+      if (now - new Date(o.uploaded).getTime() < LOCK_SECONDS * 1000) continue;
+      const got = await env.BUCKET.get(o.key);
+      if (!got) continue;
+      const m = JSON.parse(new TextDecoder().decode(await openBytes(env, new Uint8Array(await got.arrayBuffer()))));
+      let left = false;
+      for (const k of manifestRecords(m)) if (await env.BUCKET.head(k)) { left = true; break; }
+      if (left) continue;
+      await env.BUCKET.delete(o.key);
+      deleted++;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return deleted;
 }
 
 /** Reports a run to Panoram's database (panoram_job_report). Needs SUPABASE_URL,
