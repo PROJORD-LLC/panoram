@@ -201,6 +201,11 @@ const SAYS_LINK_OR_TAB: &str = r"\b(?:link|tab|menu|search result|result)\b";
 /// Programs where Enter in the message box sends it.
 const MESSAGING: &str = r"whatsapp|slack|microsoft teams|\bteams\b|discord|messenger|telegram|signal|wechat|skype|imessage|\bmessages\b|google chat|\bchat\b|instagram|linkedin|outlook|thunderbird|\bmail\b";
 
+/// Chat programs, where Enter in any text box sends. Not mail: in a mail program Enter starts a
+/// new line and sending takes Ctrl+Enter or Alt+S ([`Trigger::SendShortcut`]), so an unnamed box
+/// there (Gmail's search, named only by what's typed in it) was held as "send it" (Dec 22, 2026).
+const CHAT_APPS: &str = r"whatsapp|slack|microsoft teams|\bteams\b|discord|messenger|telegram|signal|wechat|skype|imessage|\bmessages\b|google chat|\bchat\b|instagram|linkedin";
+
 /// Names of text boxes where Enter sends what's written.
 const CHAT_BOX: &str = r"message|reply|comment|chat|write|post|tweet|compose|\baa\b|send";
 /// Text boxes where Enter only searches or moves on.
@@ -369,7 +374,7 @@ pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
     if let Trigger::Enter { shift } = t {
         if field && !shift {
             let chat_box = re(CHAT_BOX).is_match(name) && !re(NOT_CHAT_BOX).is_match(name);
-            let messaging = re(MESSAGING).is_match(s.title) && !re(NOT_CHAT_BOX).is_match(name);
+            let messaging = re(CHAT_APPS).is_match(s.title) && !re(NOT_CHAT_BOX).is_match(name);
             if chat_box || messaging {
                 return Some(What::Send);
             }
@@ -1471,6 +1476,10 @@ mod tests {
         let any = el("", Role::Field);
         let s = Signals { element: Some(&any), title: "slack — general (Channel) - Projord", ..Default::default() };
         assert_eq!(judge(enter, &s), Some(What::Send));
+        // Enter in Gmail's search box, which Chrome names only by what's typed in it, searches.
+        let typed = el("is:unread", Role::Field);
+        let s = Signals { element: Some(&typed), title: "chrome — Inbox (3) - me@example.com - Example Mail - Google Chrome", ..Default::default() };
+        assert_eq!(judge(enter, &s), None);
         // Shift+Delete deletes for good.
         assert_eq!(judge(key_trigger(&[Key::Shift, Key::Delete]).unwrap(), &Signals::default()), Some(What::Delete));
     }
