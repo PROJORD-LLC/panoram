@@ -374,13 +374,6 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "is this a good drawing?", None, "command"),
     (&[], &[], "can you see what's on my screen?", None, "command"),
     (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
-    // Praise for Pano (Dec 23, 2026): the orb smiles on this computer (router::praise), and it
-    // still goes on as talk to Pano; said to someone else, it's not for Pano.
-    (&["play Video Killed the Radio Star", "(Pano replied) Playing Video Killed the Radio Star."], &[], "dude that's so cool", None, "chat"),
-    (&[], &[], "nice job Pano", None, "chat"),
-    (&["(Pano replied) Done, I added the 16 rows."], &[], "you're amazing", None, "chat"),
-    (&[], &[], "you're amazing Sam, thanks for dinner", None, "ignore"),
-    (&["(Pano replied) Spotify's open."], &[], "cool, now open Excel", None, "quick"),
 ];
 
 /// `--router-check [rounds] [Anthropic|OpenAI|Gemini]`: sends a fixed set of sentences to every AI service with a saved
@@ -527,59 +520,6 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
         out.push_str(&format!("  same answer: {same}/{total}\n{diffs}\n"));
     }
     Ok(out)
-}
-
-/// Clear praise or thanks for Pano, the whole utterance and nothing else ("that's so cool",
-/// "you're amazing", "nice job Pano", "thanks"): the orb smiles, on this computer, with no AI
-/// call. `to_pano` says it was said to Pano (Pano's own reply or question is the last turn, or what it plays is
-/// playing); naming someone else, or asking for anything, is never praise. The utterance still
-/// goes on to the main model as usual, except while media plays (engine.rs).
-pub fn praise(text: &str, to_pano: bool) -> bool {
-    let lower = text.to_lowercase().replace(['’', '\''], "'");
-    let words: Vec<&str> = lower
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let names_pano = words.iter().any(|w| PANO_NAMES.contains(w));
-    if !(names_pano || to_pano) {
-        return false;
-    }
-    // Lead-ins and names around the praise ("wow", "dude", "Pano").
-    let filler = |w: &str| PANO_NAMES.contains(&w) || PRAISE_FILLER.contains(&w);
-    let core: Vec<&str> = words.iter().copied().filter(|w| !filler(w)).collect();
-    praise_words(&core)
-}
-
-const PANO_NAMES: &[&str] = &["pano", "piano", "pono", "panno", "panorama"];
-const PRAISE_FILLER: &[&str] = &[
-    "wow", "whoa", "woah", "oh", "omg", "my", "god", "gosh", "dude", "man", "bro", "hey", "yo", "ha", "haha", "hahaha",
-    "lol", "okay", "ok", "yes", "yeah", "yay", "honestly", "seriously", "just", "and", "all", "right", "alright",
-];
-const PRAISE_WORDS: &[&str] = &[
-    "cool", "amazing", "awesome", "great", "incredible", "impressive", "sick", "slick", "smart", "brilliant", "clever",
-    "neat", "nice", "good", "insane", "wild", "dope", "epic", "perfect", "fantastic", "wonderful", "genius", "beautiful",
-    "excellent", "superb", "magic", "magical", "legendary", "best", "rad", "fire", "goated", "lovely", "outstanding",
-];
-const INTENSIFIERS: &[&str] =
-    &["so", "really", "pretty", "super", "very", "absolutely", "freaking", "damn", "crazy", "totally", "such", "too", "a", "the", "an", "fucking", "insanely"];
-
-/// The words left once fillers are gone are praise and only praise: "that's (so) cool",
-/// "you're (the) best", "nice job", "well done", "you rock", "love it", "thank you (so much)".
-fn praise_words(w: &[&str]) -> bool {
-    let rest = |from: usize| &w[from.min(w.len())..];
-    let adjectives = |ws: &[&str]| {
-        let core: Vec<&&str> = ws.iter().filter(|x| !INTENSIFIERS.contains(x)).collect();
-        !core.is_empty() && core.len() <= 3 && core.iter().all(|x| PRAISE_WORDS.contains(x) || matches!(**x, "job" | "work" | "one" | "stuff" | "thing" | "assistant" | "ai" | "move"))
-            && core.iter().any(|x| PRAISE_WORDS.contains(x))
-    };
-    match w {
-        [] => false,
-        ["that's" | "thats" | "it's" | "its" | "you're" | "youre" | "ur", ..] => adjectives(rest(1)),
-        ["that" | "this" | "it" | "you", "is" | "was" | "are" | "were", ..] => adjectives(rest(2)),
-        ["you", "rock" | "rule"] | ["well", "done"] | ["love", "it" | "this" | "that" | "you"] | ["i", "love", "it" | "this" | "that" | "you"] => true,
-        ["thank", "you", tail @ ..] | ["thanks", tail @ ..] => tail.iter().all(|x| matches!(*x, "so" | "much" | "a" | "lot" | "very" | "for" | "that" | "this" | "it" | "again")),
-        _ => adjectives(w),
-    }
 }
 
 /// Local, zero-latency check for a plain spoken command ("open Chrome", "scroll down", "please
@@ -973,7 +913,7 @@ pub fn collapse_repeats(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{collapse_repeats, is_stop_phrase, obvious_command, praise};
+    use super::{collapse_repeats, is_stop_phrase, obvious_command};
 
     /// The router sees what Pano just said, and is told a follow-up is about it.
     #[test]
@@ -1029,26 +969,6 @@ mod tests {
         assert!(matches!(&r.intent, super::Intent::Question(q) if q.about_pano && !q.web));
         let r = super::aside_while_busy(super::parse_routed(reply, "how's it going"), reply, false);
         assert!(matches!(r.intent, super::Intent::Command(..)), "nothing running: the main model answers");
-    }
-
-    #[test]
-    fn praise_for_pano() {
-        for t in [
-            "that's so cool", "Dude, that's so cool!", "you're amazing", "nice job Pano", "Wow, nice work.",
-            "that was awesome", "well done", "you rock", "thanks", "thank you so much", "Pano you're the best",
-            "this is insane", "So cool.", "Oh my god that's amazing",
-        ] {
-            assert!(praise(t, true), "{t}");
-        }
-        assert!(praise("nice job Pano", false), "naming Pano is enough");
-        for t in [
-            "cool, now open Excel", "that's so cool, can you make it louder", "you're amazing Sam", "nice job Sam",
-            "that's not cool", "that's a cool song, what's it called", "open the cool folder", "great, send it",
-            "is that good?", "",
-        ] {
-            assert!(!praise(t, true), "{t}");
-        }
-        assert!(!praise("that's so cool", false), "not said to Pano");
     }
 
     #[test]

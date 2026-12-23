@@ -258,9 +258,6 @@ const OPEN_PAGE_DESC: &str = "Open a web page in the default browser, by its URL
 
 const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: what you can do, your voice commands and settings, what Panoram records and sends, what it costs, which computers and AI it works with, and your limits. Use it for any question about yourself before answering.";
 
-// PLACEHOLDER, not to ship as is: written by the open model (projord-ai `python -m describe
-// express`), never by Claude. descriptions/express.json replaces it once approved or chosen.
-const EXPRESS_DESC: &str = "express";
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
 
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
@@ -292,11 +289,6 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["question"]
         })),
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
-        ("express", EXPRESS_DESC.into(), json!({
-            "type": "object",
-            "properties": { "expression": { "type": "string", "enum": ["smile", "laugh", "wink", "sad", "surprised", "thinking"] } },
-            "required": ["expression"]
-        })),
         ("open_page", OPEN_PAGE_DESC.into(), json!({
             "type": "object",
             "properties": { "url": { "type": "string" } },
