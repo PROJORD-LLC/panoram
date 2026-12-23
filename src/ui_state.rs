@@ -184,7 +184,7 @@ impl UiHandle {
 
     /// What Panoram said back.
     pub fn assistant(&self, text: impl Into<String>) {
-        self.push(Kind::Assistant, text.into());
+        self.push(Kind::Assistant, no_dashes(&text.into()));
     }
 
     fn push(&self, kind: Kind, text: String) {
@@ -388,6 +388,7 @@ impl Captions {
         // legal ones (the terms, the Training Program): those stay as written, in English.
         let text = if links.is_empty() { crate::lang::tr(&text).into_owned() } else { text };
         let text = crate::profile::fill(&text);
+        let text = no_dashes(&text);
         // Pano's new name, if the person gave it one (name.rs); legal notices stay as written.
         let text = if links.is_empty() { crate::name::said(&text) } else { text };
         // A reply naming Panoram's terms or privacy policy links them (legal_links.rs); one from
@@ -459,9 +460,29 @@ fn append_log_file(kind: Kind, text: &str) {
     crate::logs::append(tag, text);
 }
 
+/// Pano's words without em dashes, which the owner doesn't want in anything Pano writes: a dash
+/// between words becomes a comma ("open — then" -> "open, then"), and so does a spaced en dash.
+/// An en dash between numbers ("3–5") stays.
+pub fn no_dashes(text: &str) -> String {
+    if !text.contains(['\u{2014}', '\u{2013}']) {
+        return text.to_string();
+    }
+    let t = text.replace(" \u{2014} ", ", ").replace(" \u{2013} ", ", ").replace(" \u{2014}", ",").replace('\u{2014}', ", ");
+    t.replace(",,", ",").replace(", .", ".").replace(", ,", ",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn em_dashes_become_commas() {
+        assert_eq!(no_dashes("It's open \u{2014} want more?"), "It's open, want more?");
+        assert_eq!(no_dashes("open\u{2014}then"), "open, then");
+        assert_eq!(no_dashes("Done \u{2013} next"), "Done, next");
+        assert_eq!(no_dashes("pages 3\u{2013}5"), "pages 3\u{2013}5");
+        assert_eq!(no_dashes("Wait \u{2014}"), "Wait,");
+    }
 
     #[test]
     fn answered_terms_make_way_for_status() {

@@ -1371,6 +1371,14 @@ pub fn repeats_prompt(text: &str) -> bool {
         && PROMPT.split('.').any(|sentence| words(sentence).windows(said.len()).any(|w| w == said))
 }
 
+/// Short polite words people really say to Pano ("thanks", "okay") that Whisper also invents
+/// from noise: taken as words only when the sound was clearly a voice (ears.rs `said_plainly`).
+pub fn is_polite_word(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    let t = t.trim_matches(|c: char| !c.is_alphanumeric());
+    ["thank you", "thanks", "bye", "okay", "ok"].contains(&t)
+}
+
 /// Whisper invents these from noise; never treat them as speech.
 pub fn is_hallucination(text: &str) -> bool {
     let t = text.trim().to_lowercase();
