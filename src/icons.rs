@@ -1,6 +1,6 @@
 //! Source icons (plan part P): when a message comes from a source (a website Pano searched, or a
-//! connection such as a music or payment service), a small icon of it starts the text, 28 px
-//! against the orb's 32. Up to three overlap, the first on top. The orb is never replaced, and
+//! connection such as a music or payment service), a small icon of it starts the text, one
+//! line tall (bar_style::ICON) against the orb's 32. Up to three overlap, the first on top. The orb is never replaced, and
 //! ordinary replies have none.
 //!
 //! - **Websites**: the icon is fetched through Projord (`accounts.projord.com/api/icon`), which
@@ -27,10 +27,8 @@ const MISS_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 /// At most this many icons start a message.
 pub const MOST: usize = 3;
 
-/// Size, overlap and gap before the text, in logical pixels (the approved mock-up).
-pub const ICON: f32 = 28.0;
-pub const STEP: f32 = 18.0;
-pub const GAP: f32 = 10.0;
+/// Size, overlap and gap before the text: the bubble's style set (bar_style.rs).
+use crate::bar_style::{look, HALF as GAP, ICON, ICON_STEP as STEP, LIGHT};
 
 static LOADED: Mutex<Option<HashMap<String, Option<Arc<image::RgbaImage>>>>> = Mutex::new(None);
 static FETCHING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -169,10 +167,6 @@ fn fetch(key: &str) {
 
 // --- Drawing -------------------------------------------------------------------------------------
 
-/// The ring round each icon, in the bar's colour, so overlapping icons read as separate.
-const RIM: [f32; 3] = [16.0, 19.0, 24.0];
-/// The stand-in's grey.
-const GREY: [f32; 3] = [100.0, 116.0, 139.0];
 
 /// One icon drawn at its size: straight colour and alpha per pixel, rim included.
 struct Tile {
@@ -272,7 +266,7 @@ fn tile(key: &str, size: usize, dpi: f32) -> Tile {
     let rim = (1.5 * dpi).max(1.0);
     let n = size + 2 * rim.ceil() as usize;
     let c = n as f32 / 2.0;
-    let r_in = size as f32 * 0.28;
+    let r_in = crate::bar_style::corner_for(size as f32);
     let pic = get(key).map(|img| image::imageops::resize(img.as_ref(), size as u32, size as u32, image::imageops::FilterType::Lanczos3));
     let letter = if pic.is_none() { letter_mask(key, size) } else { Vec::new() };
     let sdf = |x: f32, y: f32, half: f32, r: f32| {
@@ -290,7 +284,10 @@ fn tile(key: &str, size: usize, dpi: f32) -> Tile {
                 continue;
             }
             let inner = (0.5 - sdf(x, y, size as f32 / 2.0, r_in)).clamp(0.0, 1.0);
-            let mut col = RIM;
+            // The ring round each icon is the bubble's own colour, so overlapping icons read as
+            // separate; a stand-in is Projord's dark icon tile with the letter in the text colour.
+            let (rim, grey) = (look().fill, look().tile);
+            let mut col = rim;
             let mut al = outer;
             if inner > 0.0 {
                 let (pi, pj) = (i.wrapping_sub(off), j.wrapping_sub(off));
@@ -299,12 +296,12 @@ fn tile(key: &str, size: usize, dpi: f32) -> Tile {
                     (Some(img), true) => {
                         let p = img.get_pixel(pi as u32, pj as u32).0;
                         let pa = p[3] as f32 / 255.0;
-                        crate::overlay::mix([255.0; 3], [p[0] as f32, p[1] as f32, p[2] as f32], pa)
+                        crate::overlay::mix(LIGHT, [p[0] as f32, p[1] as f32, p[2] as f32], pa)
                     }
-                    (None, true) => crate::overlay::mix(GREY, [255.0; 3], letter[pj * size + pi]),
-                    _ => if pic.is_some() { [255.0; 3] } else { GREY },
+                    (None, true) => crate::overlay::mix(grey, look().text, letter[pj * size + pi]),
+                    _ => if pic.is_some() { LIGHT } else { grey },
                 };
-                col = crate::overlay::mix(RIM, fill, inner);
+                col = crate::overlay::mix(rim, fill, inner);
                 al = outer.max(inner);
             }
             px[j * n + i] = [col[0], col[1], col[2], al];

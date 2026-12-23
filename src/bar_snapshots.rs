@@ -246,3 +246,129 @@ fn plans_in_the_bar() {
         }
     }
 }
+
+/// Every element the bubble draws, at 1x and 2x, for looking at side by side (not part of the
+/// gate above): `PANORAM_STYLES_OUT=<dir> cargo test --profile quick every_element_in_the_bar -- --ignored`.
+#[test]
+#[ignore]
+fn every_element_in_the_bar() {
+    use crate::cards::{Card, Pic, Picture};
+    let Some(out) = std::env::var_os("PANORAM_STYLES_OUT").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&out).unwrap();
+    let q = Signals::default();
+    // A made-up picture: a diagonal two-colour gradient with a light disc, `w` x `h`.
+    let made = |w: usize, h: usize, a: [u8; 3], b: [u8; 3]| {
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let u = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
+                let disc = ((x as f32 - w as f32 * 0.35).hypot(y as f32 - h as f32 * 0.4) < h as f32 * 0.22) as u8 as f32;
+                for k in 0..3 {
+                    let v = a[k] as f32 + (b[k] as f32 - a[k] as f32) * u;
+                    rgba.push((v + (250.0 - v) * disc * 0.8) as u8);
+                }
+                rgba.push(255);
+            }
+        }
+        std::sync::Arc::new(Picture { w, h, rgba })
+    };
+    let icon = |rgb: [u8; 3]| {
+        image::RgbaImage::from_fn(64, 64, |x, y| {
+            let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
+            if dx.hypot(dy) > 30.0 {
+                image::Rgba([0, 0, 0, 0])
+            } else if dy.abs() < 6.0 && dx.abs() < 18.0 {
+                image::Rgba([255, 255, 255, 255])
+            } else {
+                image::Rgba([rgb[0], rgb[1], rgb[2], 255])
+            }
+        })
+    };
+    crate::icons::put_for_test("harbordaily.test", icon([200, 60, 50]));
+    crate::icons::put_for_test("northtimes.test", icon([40, 120, 220]));
+    let plans = crate::projord::parse_plans(&serde_json::json!({
+        "plans": [
+            { "id": "free", "name": "Free", "price_cents": { "month": 0, "year": 0 }, "free_multiple": 1 },
+            { "id": "plus", "name": "Plus", "price_cents": { "month": 1000, "year": 10000 }, "free_multiple": 3.5 },
+            { "id": "pro", "name": "Pro", "price_cents": { "month": 2000, "year": 20000 }, "free_multiple": 7 },
+            { "id": "max", "name": "Max", "price_cents": { "month": 6000, "year": 60000 }, "free_multiple": 20 },
+            { "id": "enterprise", "name": "Enterprise" }
+        ],
+        "packs": [{ "id": "credits-5", "price_cents": 500, "credits": 5000 }, { "id": "credits-10", "price_cents": 1000, "credits": 10000 }]
+    }))
+    .unwrap();
+    let now = |title: &str, by: &str, cover: Option<std::sync::Arc<Picture>>| crate::media::Now {
+        app: "Tunes".into(),
+        title: title.into(),
+        artist: by.into(),
+        cover,
+        position: 74.0,
+        duration: 212.0,
+        playing: false,
+        stopped: false,
+        read_at: std::time::Instant::now(),
+    };
+    for dpi in [1.0, 2.0] {
+        let save = |name: &str, bar: &mut Bar| picture(bar).save(out.join(format!("{name}@{dpi}x.png"))).unwrap();
+        for (name, img) in states(dpi) {
+            img.save(out.join(format!("{name}.png"))).unwrap();
+        }
+        let shows = |line: &str, cards: Option<Vec<Card>>, sources: &[&str]| {
+            let mut bar = Bar::new(dpi, AREA);
+            run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+            if let Some(c) = cards {
+                crate::cards::offer(c);
+            }
+            let m = Shown { sources: sources.iter().map(|s| s.to_string()).collect(), ..message(1, line, Tone::Normal) };
+            run(&mut bar, 3.0, QUIET, false, &m, q);
+            bar
+        };
+        save("13-sources-one", &mut shows("Harbor Daily says the vote passed 52 to 48.", None, &["harbordaily.test"]));
+        save("14-sources-three", &mut shows("Three sites say the launch moved to March 4.", None, &["northtimes.test", "harbordaily.test", "westwire.test"]));
+        let card = |pic: Pic, lines: &[&str]| Card { pic, lines: lines.iter().map(|l| l.to_string()).collect() };
+        save(
+            "15-card-picture",
+            &mut shows("Here's the one I found.", Some(vec![card(Pic::Image(made(160, 120, [40, 90, 170], [200, 80, 120])), &["Trail runner 4", "$129", "Ships in 2 days"])]), &[]),
+        );
+        save("16-card-orb", &mut shows("You're on Max.", Some(vec![card(Pic::Orb("max".into()), &["Max", "$60 a month"])]), &[]));
+        save("17-card-usage", &mut shows("Here's your usage.", Some(vec![card(Pic::Usage(0.35), &["35% left today", "Resets at midnight"])]), &[]));
+        save("18-cards-two-pictures", &mut shows(
+            "Two covers match.",
+            Some(vec![
+                card(Pic::Image(made(120, 120, [30, 160, 110], [20, 60, 90])), &["Northern Lights", "Kai Rivers"]),
+                card(Pic::Image(made(120, 120, [220, 140, 40], [140, 40, 60])), &["Harbor Song", "The Wires"]),
+            ]),
+            &[],
+        ));
+        save("19-plans", &mut shows("Projord's plans", Some(crate::connectors::builtin::plan_cards(&plans)), &[]));
+        save("20-packs", &mut shows("Credit packs", Some(crate::connectors::builtin::pack_cards(&plans)), &[]));
+        crate::media::show_for_test(Some(now("Northern Lights", "Kai Rivers", None)));
+        save("21-player", &mut shows("Playing Northern Lights.", None, &[]));
+        crate::media::show_for_test(Some(now("Harbor Song", "The Wires", Some(made(120, 120, [220, 140, 40], [140, 40, 60])))));
+        save("22-player-cover", &mut shows("Playing Harbor Song.", None, &[]));
+        crate::media::show_for_test(None);
+        let clip = crate::clip::State {
+            title: "How bridges hold".into(),
+            by: "Field Notes".into(),
+            playing: false,
+            position: 31.0,
+            duration: 95.0,
+            read_at: std::time::Instant::now(),
+            video: Some((1280, 720)),
+        };
+        crate::clip::set_for_test(Some(clip), Some(made(320, 180, [60, 110, 160], [20, 30, 50])));
+        save("23-video", &mut shows("Here's the clip.", None, &[]));
+        crate::clip::set_for_test(None, None);
+        crate::checkout::open_for_test(true);
+        save("24-checkout", &mut shows("Here's Pro's checkout.", None, &[]));
+        crate::checkout::open_for_test(false);
+        // Projord Wallet's card, settled (reduce motion holds it still, the sheen mid-card).
+        let w = crate::wallet::tests::sample();
+        crate::paycard::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
+        let mut bar = Bar::new(dpi, AREA);
+        bar.reduce = true;
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, QUIET, false, &message(1, "I'll use your Travel card, Visa ending in 4242.", Tone::Normal), q);
+        save("25-payment-card", &mut bar);
+    }
+}

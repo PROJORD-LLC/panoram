@@ -70,7 +70,7 @@ pub fn plan_cards(p: &Plans) -> Vec<Card> {
                 _ => None,
             };
             if let Some(u) = usage {
-                lines.push(format!("{}{}", crate::cards::CLOCK, tr(u)));
+                lines.push(format!("{} {}", crate::bar_style::glyph_word("clock"), tr(u)));
             }
             Card { pic: Pic::Orb(x.id.clone()), lines }
         })
@@ -348,8 +348,9 @@ mod tests {
     fn cards_for_plans_and_packs() {
         let c = plan_cards(&plans());
         assert_eq!(c.len(), 3);
-        assert_eq!(c[0].lines, vec!["Free", "Costs nothing", "\u{E000}Monthly usage for everyday questions"]);
-        assert_eq!(c[1].lines, vec!["Pro", "$20 a month, or $200 a year", "\u{E000}7\u{d7} Free's monthly usage"]);
+        let clock = crate::bar_style::glyph_word("clock");
+        assert_eq!(c[0].lines, vec!["Free".to_string(), "Costs nothing".into(), format!("{clock} Monthly usage for everyday questions")]);
+        assert_eq!(c[1].lines, vec!["Pro".to_string(), "$20 a month, or $200 a year".into(), format!("{clock} 7\u{d7} Free's monthly usage")]);
         assert!(matches!(&c[1].pic, Pic::Orb(id) if id == "pro"));
         assert_eq!(c[2].lines, vec!["Enterprise", "Priced for your team"]);
         let k = pack_cards(&plans());

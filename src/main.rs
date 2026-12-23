@@ -22,6 +22,7 @@ mod bar_snapshots;
 #[cfg(not(windows))]
 mod bar_window;
 mod bar_media;
+mod bar_style;
 mod brain;
 mod cards;
 mod checkout;

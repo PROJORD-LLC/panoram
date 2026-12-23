@@ -239,9 +239,9 @@ impl Spring {
 /// The usage ring: shown under half left, around an orb 17% smaller, 21 px from its centre,
 /// 3 px wide.
 const RING_FROM: f32 = 0.5;
-const RING_SHRINK: f32 = 0.17;
-const RING_R: f32 = 21.0;
-const RING_W: f32 = 3.0;
+pub(crate) const RING_SHRINK: f32 = 0.17;
+pub(crate) const RING_R: f32 = 21.0;
+pub(crate) const RING_W: f32 = 3.0;
 pub(crate) const ORB_R: f32 = 16.0;
 /// How long an event's motion runs (shake, nod, pop), and a finished step's spot.
 const SHAKE: f32 = 0.18;
@@ -741,9 +741,10 @@ fn body([c0, col, c2]: [[f32; 3]; 3], rel: f32, u: f32, hd: f32) -> [f32; 3] {
 /// The ring's colour for what's left: green at half, orange at a quarter, red at none, blended in
 /// OKLCH so it stays bright between them (no muddy brown). The bar's own green, orange and red.
 pub(crate) fn usage_colour(left: f32) -> [f32; 3] {
-    use crate::overlay::{GREEN, ORANGE, RED};
+    let tone = crate::overlay::tone;
+    let (green, orange, red) = (tone("plus")[1], tone("warning")[1], tone("stop")[1]);
     let f = left.clamp(0.0, 0.5);
-    let (a, b, t) = if f < 0.25 { (RED[1], ORANGE[1], f / 0.25) } else { (ORANGE[1], GREEN[1], (f - 0.25) / 0.25) };
+    let (a, b, t) = if f < 0.25 { (red, orange, f / 0.25) } else { (orange, green, (f - 0.25) / 0.25) };
     let (p, q) = (oklch(a), oklch(b));
     let mut dh = q[2] - p[2];
     if dh > PI {
@@ -1072,8 +1073,9 @@ mod shots {
         };
         let (plain, one, three) = (w(&[]), w(&["a.test"]), w(&["a.test", "b.test", "c.test"]));
         // The window allows 8% for the bar's stretch while moving.
-        assert!(((one - plain) as f32 - 38.0 * 1.08).abs() <= 2.0, "{plain} {one}");
-        assert!(((three - plain) as f32 - 74.0 * 1.08).abs() <= 2.0, "{plain} {three}");
+        use crate::bar_style::{HALF, ICON, ICON_STEP};
+        assert!(((one - plain) as f32 - (ICON + HALF) * 1.08).abs() <= 2.0, "{plain} {one}");
+        assert!(((three - plain) as f32 - (ICON + 2.0 * ICON_STEP + HALF) * 1.08).abs() <= 2.0, "{plain} {three}");
     }
 
     /// Reduce motion: no turning, shaking or pulsing, so the bar rests.

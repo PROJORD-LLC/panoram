@@ -93,6 +93,14 @@ pub fn shown() -> Option<(Now, u64)> {
     SHOWN.lock().ok()?.as_ref().map(|s| (s.now.clone(), s.version))
 }
 
+/// Puts a player up, or takes it down, without a system player (pictures of the bar).
+#[cfg(test)]
+pub(crate) fn show_for_test(now: Option<Now>) {
+    if let Ok(mut s) = SHOWN.lock() {
+        *s = now.map(|now| Shown { now, version: VERSION.fetch_add(1, Ordering::Relaxed), paused_since: None });
+    }
+}
+
 /// The clip's version in [`shown`]: the same counter as the system player's, so a switch between
 /// them always reads as a change.
 static CLIP_VERSION: AtomicU64 = AtomicU64::new(0);
