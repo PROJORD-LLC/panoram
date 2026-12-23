@@ -14,3 +14,5 @@ mod os_macos;
 mod os_windows;
 
 pub use player::{active, duck, frame, level, pause, play, seek, state, stop, Clip, Data, State, MAX_BYTES};
+#[cfg(test)]
+pub(crate) use player::set_for_test;

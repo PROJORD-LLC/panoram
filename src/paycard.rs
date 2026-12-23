@@ -15,8 +15,9 @@ use crate::wallet::Face;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// The card's width in the bubble (logical px); its height follows the card's shape.
-pub const CARD_W: f32 = 300.0;
+/// The card's width in the bubble: a block's width in the bubble's style set (bar_style.rs); its
+/// height follows the card's shape.
+pub const CARD_W: f32 = crate::bar_style::BLOCK_W;
 /// Room around it for the lean and the shadow, as a fraction of its width.
 const MARGIN: f32 = 0.06;
 /// How far the viewer is, as a fraction of the card's width (CSS perspective 900 px on a 360 px card).
@@ -183,6 +184,12 @@ impl Shown {
     }
 
     /// Works out this frame's lean, once a frame before drawing.
+    /// The room round the card's face inside its box, for its lean and shadow: the bubble lines
+    /// up the face, not the box, with what's around it.
+    pub fn inset(&self) -> f32 {
+        (self.box_w - self.w) / 2.0
+    }
+
     pub fn frame(&mut self, reduce: bool) {
         self.now = self.pose(reduce);
     }
@@ -311,7 +318,7 @@ mod tests {
     #[test]
     fn settles_and_then_holds_still() {
         let s = Shown::new(&face(), 1.0);
-        assert_eq!(s.box_w, 300.0 + 2.0 * 18.0);
+        assert_eq!(s.box_w, CARD_W + 2.0 * (CARD_W * MARGIN).round());
         assert!(!s.animating(true), "reduce motion: still from the start");
         let rest = s.pose(true);
         assert!(rest.rx > 0.0 && rest.ry < 0.0 && rest.alpha == 1.0);

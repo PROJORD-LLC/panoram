@@ -197,31 +197,16 @@ fn take_intro() -> Option<(f32, bool)> {
 #[cfg(not(windows))]
 pub use other::{check, Overlay};
 
-/// The orb's three colours (highlight, body, rim) for each tone.
-const BLUE: [[f32; 3]; 3] = [[112.0, 214.0, 255.0], [18.0, 104.0, 255.0], [196.0, 178.0, 255.0]];
-pub(crate) const ORANGE: [[f32; 3]; 3] = [[255.0, 212.0, 140.0], [255.0, 138.0, 36.0], [255.0, 186.0, 150.0]];
-pub(crate) const RED: [[f32; 3]; 3] = [[255.0, 160.0, 160.0], [232.0, 44.0, 60.0], [255.0, 126.0, 170.0]];
-pub(crate) const GREEN: [[f32; 3]; 3] = [[160.0, 240.0, 190.0], [22.0, 178.0, 96.0], [150.0, 226.0, 220.0]];
-const BAR_FILL: [f32; 3] = [11.0, 13.0, 18.0];
-/// The legal links' colour: a light blue that reads as a link on the dark bar.
-const LINK_COLOUR: [f32; 3] = [143.0, 184.0, 255.0];
+// Sizes, colours and the text style: the bubble's one style set (bar_style.rs). Sizes are at 100%
+// display scaling, times `dpi`.
+use crate::bar_style::{look, CIRCLE, CONTENT_X, EDGE, LINE, MAX_TEXT_W, MIN_TEXT_W, ORB_C, PAD, TEXT_PX};
 
-/// Sizes at 100% display scaling, in pixels (from the approved mock-up).
-/// The closed bar: a circle just holding the orb. Also the bar's height with one line of text.
-const CIRCLE: f32 = 56.0;
-/// The orb's centre, from the bar's left and top edges.
-const ORB_C: f32 = 28.0;
-/// Where text starts, from the bar's left edge, and the space after it.
-const TEXT_X: f32 = 58.0;
-const TEXT_RIGHT: f32 = 26.0;
-const TEXT_PX: f32 = 20.0;
-/// Line spacing, and the space above the first line.
-const LINE: f32 = 28.0;
-const TEXT_TOP: f32 = 14.0;
-/// Longest text line.
-const MAX_TEXT_W: f32 = 560.0;
-/// The gap between the bar and the screen's edges.
-const EDGE_GAP: f32 = 16.0;
+/// The orb's three colours (highlight, body, rim) for a tone: Pano's blue, orange for a warning,
+/// red waiting for a yes, green for something lasting done (Projord's orb colours).
+pub(crate) fn tone(name: &str) -> [[f32; 3]; 3] {
+    look().orb(name)
+}
+
 /// The frosted background: what's behind the bar, shrunk by BLUR_SCALE, blurred, then darkened
 /// toward the bar's colour by BLUR_TINT so white text always reads. BLUR_PAD is the extra area
 /// read around the bar (so the blur near its edge has something to draw from), BLUR_EVERY how
@@ -262,7 +247,7 @@ impl Backdrop {
                         }
                     }
                 }
-                *out = if n > 0.0 { [sum[0] / n, sum[1] / n, sum[2] / n] } else { [0.0; 3] };
+                *out = if n > 0.0 { [sum[0] / n, sum[1] / n, sum[2] / n] } else { look().fill };
             }
         }
         // Three box blurs each way look like a smooth Gaussian.
@@ -335,6 +320,22 @@ const MAX_STRETCH: f32 = 0.08;
 const POP: f32 = 0.3;
 /// How big the bar starts in the middle of the screen when Panoram starts.
 const INTRO_ZOOM: f32 = 4.0;
+/// Words show once the bubble opening is wider than WIDEN_FROM, fully WIDEN_OVER later; while it
+/// grows or shrinks, words and cards fade over FADE_X before its right edge (once it's FADE_X_OVER
+/// from its size) and FADE_Y before its bottom (FADE_Y_OVER), and none within FADE_BOTTOM of it.
+const WIDEN_FROM: f32 = 72.0;
+const WIDEN_OVER: f32 = 50.0;
+const FADE_X: f32 = 40.0;
+const FADE_X_OVER: f32 = 30.0;
+const FADE_Y: f32 = 22.0;
+const FADE_Y_OVER: f32 = 20.0;
+const FADE_BOTTOM: f32 = 6.0;
+/// Closing ends once the bubble is within this of the circle.
+const CLOSED_WITHIN: f32 = 1.5;
+/// The very first start's dark circle softens over this much at the orb's edge.
+const HOLE_SOFT: f32 = 2.0;
+/// Without a picture of what's behind (frost), the bubble's fill is this opaque.
+const NO_FROST: f32 = 0.95;
 /// Words fade in this far apart, each over this long.
 const WORD_GAP: f32 = 0.04;
 const WORD_FADE: f32 = 0.15;
@@ -455,7 +456,13 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
     let pad = (px * 0.45).round();
     let margin = (px * 0.2).round();
     let box_w = |code: &str| -> f32 { margin * 2.0 + pad * 2.0 + code_w(code) };
+    // An icon in the words (bar_style::glyph_word): as wide as it's tall, GLYPH at this size.
+    let glyph_px = (px * crate::bar_style::GLYPH / TEXT_PX).round();
     let width = |s: &str| -> f32 {
+        if s.starts_with(crate::bar_style::GLYPH_START) {
+            // With the space after it, a half-gap before the words (at this size).
+            return glyph_px + (crate::bar_style::HALF * px / TEXT_PX - space).max(0.0);
+        }
         match split_code(s) {
             Some((code, rest)) => box_w(code) + width(rest),
             None => width(s),
@@ -594,7 +601,7 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
         let centre = if scale != 1.0 { ((w as f32 - 2.0) - row_w(row, scale)).max(0.0) / 2.0 } else { 0.0 };
         for (text, x0, idx, dim) in row {
             let mut x = 1.0 + x0 + centre;
-            let shade = if *dim { 0.45 } else { 1.0 };
+            let shade = if *dim { look().dim } else { 1.0 };
             let mut put = |px_: i32, py_: i32, cov: f32, shade: f32| {
                 if px_ >= 0 && py_ >= 0 && (px_ as usize) < w && (py_ as usize) < h {
                     let i = py_ as usize * w + px_ as usize;
@@ -614,6 +621,18 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                     o.draw(|gx, gy, cov| put(b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32, cov, shade));
                 }
             };
+            if let Some(name) = text.strip_prefix(crate::bar_style::GLYPH_START) {
+                // An icon: drawn as tall as the text's size, centred on the row.
+                if let Some(g) = crate::bar_style::glyph(name, glyph_px as usize) {
+                    let (gx0, gy0) = (x.round() as i32, (row_top + (line_h - glyph_px) / 2.0).round() as i32);
+                    for (k, &cov) in g.alpha.iter().enumerate() {
+                        if cov > 0.0 {
+                            put(gx0 + (k % g.size) as i32, gy0 + (k / g.size) as i32, cov, shade);
+                        }
+                    }
+                }
+                continue;
+            }
             let rest = match split_code(text) {
                 Some((code, rest)) => {
                     // The box: a rounded outline the height of the row, a little in from its edges.
@@ -634,7 +653,7 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                             let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - radius;
                             let cov = (stroke / 2.0 + 0.5 - d.abs()).clamp(0.0, 1.0);
                             if cov > 0.0 {
-                                put(px_, py_, cov, shade * 0.6);
+                                put(px_, py_, cov, shade * look().dim);
                             }
                         }
                     }
@@ -946,7 +965,7 @@ impl Bar {
             backdrop: None,
             steps: Vec::new(),
             listening: layout(&[("Listening", false, 1)], TEXT_PX * dpi, LINE * dpi, MAX_TEXT_W * dpi, &[]),
-            colors: BLUE,
+            colors: tone("pro"),
             drag: None,
             hovered: false,
             placed_at: None,
@@ -959,7 +978,7 @@ impl Bar {
     }
 
     fn dock(&self) -> Anchor {
-        Anchor { grow: Grow::Both, top: true, ax: (self.area.l + self.area.r) / 2.0, ay: self.area.t + EDGE_GAP * self.dpi }
+        Anchor { grow: Grow::Both, top: true, ax: (self.area.l + self.area.r) / 2.0, ay: self.area.t + EDGE * self.dpi }
     }
 
     /// The screen's work area changed (taskbar moved, resolution changed).
@@ -978,12 +997,12 @@ impl Bar {
     }
 
     fn max_text_w(&self) -> f32 {
-        let room = self.area.r - self.area.l - (2.0 * EDGE_GAP + TEXT_X + TEXT_RIGHT) * self.dpi;
-        (MAX_TEXT_W * self.dpi).min(room).max(120.0 * self.dpi)
+        let room = self.area.r - self.area.l - (2.0 * EDGE + CONTENT_X + PAD) * self.dpi;
+        (MAX_TEXT_W * self.dpi).min(room).max(MIN_TEXT_W * self.dpi)
     }
 
     fn max_lines(&self) -> usize {
-        (((self.area.b - self.area.t) * 0.6 / self.dpi - TEXT_TOP * 2.0) / LINE).floor().max(1.0) as usize
+        (((self.area.b - self.area.t) * 0.6 / self.dpi - PAD * 2.0) / LINE).floor().max(1.0) as usize
     }
 
     /// The whole bar's scale: the circle growing in and shrinking away.
@@ -1132,7 +1151,7 @@ impl Bar {
     pub fn link_at(&self, px: f32, py: f32) -> Option<&'static str> {
         let c = self.content.as_ref()?;
         let b = &c.block;
-        let (mx, my) = (px - self.x.p - TEXT_X * self.dpi, py - self.y.p - TEXT_TOP * self.dpi);
+        let (mx, my) = (px - self.x.p - CONTENT_X * self.dpi, py - self.y.p - PAD * self.dpi);
         if mx < 0.0 || my < 0.0 || mx as usize >= b.w || my as usize >= b.h {
             return None;
         }
@@ -1167,7 +1186,7 @@ impl Bar {
             self.spot_changed = true;
             return;
         }
-        let (g, near) = (EDGE_GAP * dpi, 70.0 * dpi);
+        let (g, near) = (EDGE * dpi, 70.0 * dpi);
         let mut x = x.clamp(a.l + g, (a.r - g - w).max(a.l + g));
         let mut y = y.clamp(a.t + g, (a.b - g - h).max(a.t + g));
         if x - a.l < near {
@@ -1196,14 +1215,14 @@ impl Bar {
     /// A move or clear asked for by voice.
     pub fn apply(&mut self, cmd: BarCommand) {
         let (a, dpi) = (self.area, self.dpi);
-        let g = EDGE_GAP * dpi;
+        let g = EDGE * dpi;
         match cmd {
             BarCommand::Clear => {
                 self.content = None;
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, self.dpi, 0.0, 0.0);
+                self.media.set_cards(None, self.dpi, 0.0);
                 // The words go; a player that's still playing stays (its own "stop" ends it).
                 if !crate::media::shown().is_some_and(|(n, _)| n.playing) {
                     crate::media::close();
@@ -1245,14 +1264,14 @@ impl Bar {
 
     /// The bar's size as it will be with a message in it: at least a usual message's size.
     fn spot_size(&self) -> (f32, f32) {
-        let (a, g, dpi) = (self.area, EDGE_GAP * self.dpi, self.dpi);
+        let (a, g, dpi) = (self.area, EDGE * self.dpi, self.dpi);
         (self.w.p.max(360.0 * dpi).min((a.r - a.l - 2.0 * g).max(1.0)), self.h.p.max(48.0 * dpi))
     }
 
     /// The six spots the bar can go to (top or bottom; left, middle or right), each with the
     /// place it takes on screen (left, top, right, bottom).
     pub fn spots(&self) -> Vec<(bool, Col, [f32; 4])> {
-        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (a, g) = (self.area, EDGE * self.dpi);
         let (w, h) = self.spot_size();
         let mut out = Vec::with_capacity(6);
         for top in [true, false] {
@@ -1346,7 +1365,7 @@ impl Bar {
 
     /// "A little" in a direction: one bar-width (or height) and a gap, kept on screen.
     fn nudge(&mut self, dx: i8, dy: i8) {
-        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (a, g) = (self.area, EDGE * self.dpi);
         let (w, h) = (self.w.p, self.h.p);
         let x = (self.x.p + dx as f32 * (w + g)).clamp(a.l + g, (a.r - g - w).max(a.l + g));
         let y = (self.y.p + dy as f32 * (h + g)).clamp(a.t + g, (a.b - g - h).max(a.t + g));
@@ -1398,7 +1417,7 @@ impl Bar {
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, dpi, 0.0, 0.0);
+                self.media.set_cards(None, dpi, 0.0);
             } else if self.content.as_ref().is_some_and(|c| c.under.is_some()) {
                 // The status line under a message being said cleared.
                 self.steps.clear();
@@ -1483,10 +1502,9 @@ impl Bar {
         let (t, dpi) = (self.t, self.dpi);
         let text = shown.text.trim().to_string();
         let max_w = self.max_text_w();
-        // Cards offered for this message come up with it (cards.rs).
-        // A list spans the bubble: the room beside the orb plus the orb's column, less its margin.
-        let list_w = max_w + (TEXT_X + TEXT_RIGHT - 2.0 * TEXT_TOP) * dpi;
-        self.media.set_cards(crate::cards::take(), dpi, max_w, list_w);
+        // Cards offered for this message come up with it (cards.rs), in a panel that spans the
+        // bubble: the words' room plus the orb's column, less the padding on its left.
+        self.media.set_cards(crate::cards::take(), dpi, max_w + (CONTENT_X - PAD) * dpi);
         let block = self.lay_message(&text, None, shown.links);
         let mut c = Content {
             word_at: vec![f32::INFINITY; block.words],
@@ -1665,11 +1683,11 @@ impl Bar {
     /// The orb's colours: the words' tone, or orange for a retry or no internet.
     fn want_colours(&self) -> [[f32; 3]; 3] {
         match self.content.as_ref().map_or(Tone::Normal, |c| c.tone) {
-            Tone::Normal if self.orb.wants_orange(self.t) => ORANGE,
-            Tone::Normal => BLUE,
-            Tone::Warning => ORANGE,
-            Tone::Confirm => RED,
-            Tone::Success => GREEN,
+            Tone::Normal if self.orb.wants_orange(self.t) => tone("warning"),
+            Tone::Normal => tone("pro"),
+            Tone::Warning => tone("warning"),
+            Tone::Confirm => tone("stop"),
+            Tone::Success => tone("plus"),
         }
     }
 
@@ -1734,11 +1752,11 @@ impl Bar {
         }
         // Cards leave with their message; the player and a checkout stay until they're done.
         if self.media.has_cards() && !self.content.as_ref().is_some_and(|c| c.kind == Kind::Message) {
-            self.media.set_cards(None, dpi, 0.0, 0.0);
+            self.media.set_cards(None, dpi, 0.0);
         }
         self.media.reduce = self.reduce;
         let max_w = self.max_text_w();
-        self.media.sync(dpi, max_w);
+        self.media.sync(dpi, max_w + (CONTENT_X - PAD) * dpi);
 
         // Open while in use; close once nothing holds it.
         // A retry or no internet: the words say so too, while working.
@@ -1782,24 +1800,22 @@ impl Bar {
         let icons_w = self.sources.width(dpi);
         let block = self.block();
         let (mw, mh) = self.media.size();
-        let gap = if block.is_some() && mh > 0.0 { crate::bar_media::TOP_GAP * dpi } else { 0.0 };
-        // Beside the media: the orb's column and the text's right margin, or for a list, which
-        // spans the bubble, the bubble's own margin (TEXT_TOP) on both sides.
-        let media_side = (if self.media.is_list() { 2.0 * TEXT_TOP } else { TEXT_X + TEXT_RIGHT }) * dpi;
+        let gap = if block.is_some() && mh > 0.0 { crate::bar_style::GAP * dpi } else { 0.0 };
         let ready = !self.closing && t >= self.open_at && self.intro_until.is_none();
         let (tw, th) = match block {
             // During Panoram's start, only the circle: text in the big bar would look broken, so
             // anything to say waits until it has settled at its usual size.
+            // Panels under the words span the bubble, PAD from both its sides.
             Some(b) if ready => (
-                ((TEXT_X + TEXT_RIGHT) * dpi + icons_w + b.w as f32).max(media_side + mw),
-                (b.h as f32 + gap + mh + 2.0 * TEXT_TOP * dpi).max(circle),
+                ((CONTENT_X + PAD) * dpi + icons_w + b.w as f32).max(mw + 2.0 * PAD * dpi),
+                (b.h as f32 + gap + mh + 2.0 * PAD * dpi).max(circle),
             ),
-            None if ready && mh > 0.0 => (media_side + mw, (mh + 2.0 * TEXT_TOP * dpi).max(circle)),
+            None if ready && mh > 0.0 => (mw + 2.0 * PAD * dpi, (mh + 2.0 * PAD * dpi).max(circle)),
             _ => (circle, circle),
         };
-        self.media.fill_w = tw - 2.0 * TEXT_TOP * dpi;
+        self.media.fill_w = tw - 2.0 * PAD * dpi;
         // Place: under the pointer while dragged, else from the spot.
-        let (a, g) = (self.area, EDGE_GAP * dpi);
+        let (a, g) = (self.area, EDGE * dpi);
         let (tx, ty) = if let Some(d) = &self.drag {
             (
                 (d.px - d.ox).clamp(a.l, (a.r - self.w.p).max(a.l)),
@@ -1880,7 +1896,7 @@ impl Bar {
             self.fade = (self.fade + dt / 0.15).min(1.0);
         }
         // Back to the circle: it shrinks away (a fade with reduce motion), then the bar is gone.
-        if self.closing && self.w.p < circle + 1.5 * dpi && self.h.p < circle + 1.5 * dpi {
+        if self.closing && self.w.p < circle + CLOSED_WITHIN * dpi && self.h.p < circle + CLOSED_WITHIN * dpi {
             if self.reduce {
                 self.fade -= dt / 0.15;
             } else {
@@ -1934,7 +1950,7 @@ impl Bar {
         self.hole = 1.0;
         self.w = Spring::at(circle);
         self.h = Spring::at(circle);
-        let (a, g) = (self.area, EDGE_GAP * self.dpi);
+        let (a, g) = (self.area, EDGE * self.dpi);
         let an = self.anchor;
         let x = match an.grow {
             Grow::Right => an.ax,
@@ -1986,9 +2002,8 @@ impl Bar {
     /// Where the media area starts on screen (under the words).
     fn media_origin(&self) -> (f32, f32) {
         let dpi = self.dpi;
-        let below = self.block().map_or(0.0, |b| b.h as f32 + crate::bar_media::TOP_GAP * dpi);
-        let left = if self.media.is_list() { TEXT_TOP } else { TEXT_X };
-        (self.x.p + left * dpi, self.y.p + TEXT_TOP * dpi + below)
+        let below = self.block().map_or(0.0, |b| b.h as f32 + crate::bar_style::GAP * dpi);
+        (self.x.p + PAD * dpi, self.y.p + PAD * dpi + below)
     }
 
     /// The checkout's room on screen, once the bar has settled around it (None while it moves).
@@ -2057,8 +2072,8 @@ impl Bar {
     /// The largest window the bar can need, for allocating its buffer once.
     pub fn max_frame(dpi: f32, area: Area) -> (usize, usize) {
         let m = 2.0 * MARGIN * dpi;
-        let w = ((TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0).max(CIRCLE * INTRO_ZOOM) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
-        let h = ((area.b - area.t) * 0.6 + 2.0 * TEXT_TOP * dpi + LINE * dpi + crate::checkout::HEIGHT * dpi) * (1.0 + MAX_STRETCH) + m;
+        let w = ((CONTENT_X + PAD + MAX_TEXT_W + 4.0).max(CIRCLE * INTRO_ZOOM) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
+        let h = ((area.b - area.t) * 0.6 + 2.0 * PAD * dpi + LINE * dpi + crate::bar_style::CHECKOUT_H * dpi) * (1.0 + MAX_STRETCH) + m;
         (w, h.ceil() as usize + 2)
     }
 
@@ -2074,6 +2089,7 @@ impl Bar {
         }
         let dpi = self.dpi;
         let t = self.t;
+        let style = look();
         let (x, y, w, h) = (self.x.p, self.y.p, self.w.p, self.h.p);
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         // Squash and stretch: longer along the way it's moving, by its speed; same area.
@@ -2081,7 +2097,7 @@ impl Bar {
         let st = if self.reduce { 0.0 } else { (speed * 0.00005).min(MAX_STRETCH) };
         let ang = self.y.v.atan2(self.x.v);
         let (sa, ca) = ang.sin_cos();
-        let rad = (CIRCLE / 2.0 * dpi).min(h / 2.0);
+        let rad = (crate::bar_style::BUBBLE_R * dpi).min(h / 2.0);
         let col = self.colors[1];
         let fade = self.fade.clamp(0.0, 1.0);
         // The very first start: the dark circle behind the orb, still growing in (None: full). It
@@ -2109,19 +2125,19 @@ impl Bar {
         });
         // Where a message came from: its icons start the text, which moves over for them.
         let icons_k = self.sources.k.p.clamp(0.0, 1.0);
-        let icons_x = x + TEXT_X * dpi;
+        let icons_x = x + CONTENT_X * dpi;
         let icons_on = self.sources.len() > 0;
 
         // Text: shown once the bar has widened past the orb, faded at the right and bottom edges
-        // while the bar is still growing or shrinking, never closer than 14 px to the edge.
+        // while the bar is still growing or shrinking, never closer than the padding to the edge.
         let block = self.block();
-        let widen = ((w - 72.0 * dpi) / (50.0 * dpi)).clamp(0.0, 1.0);
+        let widen = ((w - WIDEN_FROM * dpi) / (WIDEN_OVER * dpi)).clamp(0.0, 1.0);
         let (tw, th) = (self.target.2, self.target.3);
-        let gx = ((tw - w).abs() / (30.0 * dpi)).min(1.0);
-        let gy = ((th - h).abs() / (20.0 * dpi)).min(1.0);
-        let (ex, fade_x) = (x + w - 14.0 * dpi, 40.0 * dpi * gx);
-        let (ey, fade_y) = (y + h - 6.0 * dpi, 22.0 * dpi * gy);
-        let (text_x, text_y) = (x + TEXT_X * dpi + self.sources.width(dpi) * icons_k, y + TEXT_TOP * dpi);
+        let gx = ((tw - w).abs() / (FADE_X_OVER * dpi)).min(1.0);
+        let gy = ((th - h).abs() / (FADE_Y_OVER * dpi)).min(1.0);
+        let (ex, fade_x) = (x + w - PAD * dpi, FADE_X * dpi * gx);
+        let (ey, fade_y) = (y + h - FADE_BOTTOM * dpi, FADE_Y * dpi * gy);
+        let (text_x, text_y) = (x + CONTENT_X * dpi + self.sources.width(dpi) * icons_k, y + PAD * dpi);
         let word_alpha: Vec<f32> = self.content.as_ref().map(|c| c.word_alpha(t)).unwrap_or_default();
 
         let sdf = |lx: f32, ly: f32| {
@@ -2160,15 +2176,15 @@ impl Bar {
                     let fill = match hole {
                         Some((r, k)) if k > 0.0 => {
                             let d = lx.hypot(ly);
-                            let behind = k + (1.0 - k) * smoothstep(orb_edge - 2.0 * dpi, orb_edge, d);
+                            let behind = k + (1.0 - k) * smoothstep(orb_edge - HOLE_SOFT * dpi, orb_edge, d);
                             cover.min(0.5 - (d - r) * sc) * behind
                         }
                         Some(_) => 0.0,
                         None => cover,
                     };
                     match &self.backdrop {
-                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), BAR_FILL, BLUR_TINT), fill),
-                        None => over(&mut c, &mut a, BAR_FILL, fill * 0.95),
+                        Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), style.fill, BLUR_TINT), fill),
+                        None => over(&mut c, &mut a, style.fill, fill * NO_FROST),
                     }
                     let (bx, by) = (cx + lx, cy + ly);
                     orb.paint(bx, by, cover, &mut c, &mut a);
@@ -2191,7 +2207,7 @@ impl Bar {
                                 let ta = m as f32 / 255.0 * wa * widen * fr * fb * cover;
                                 if ta > 0.0 {
                                     let is_link = b.word[k] > 0 && b.link.get(b.word[k] as usize - 1).is_some_and(|&l| l > 0);
-                                    over(&mut c, &mut a, if is_link { LINK_COLOUR } else { [255.0; 3] }, ta);
+                                    over(&mut c, &mut a, if is_link { style.link } else { style.text }, ta);
                                 }
                             }
                         }
@@ -2250,7 +2266,7 @@ pub fn orb_spot() -> Option<((f32, f32), [[f32; 3]; 3], f32)> {
 
 /// The orb's colours: the bar's last ones, else its blue.
 pub fn orb_colors() -> [[f32; 3]; 3] {
-    ORB_SPOT.lock().ok().and_then(|s| s.map(|v| v.2)).unwrap_or(BLUE)
+    ORB_SPOT.lock().ok().and_then(|s| s.map(|v| v.2)).unwrap_or_else(|| tone("pro"))
 }
 
 #[inline]
@@ -3218,12 +3234,12 @@ mod tests {
         use crate::orb::{oklch, usage_colour};
 
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.5);
-        assert!(close(usage_colour(0.5), GREEN[1]), "{:?}", usage_colour(0.5));
-        assert!(close(usage_colour(0.25), ORANGE[1]), "{:?}", usage_colour(0.25));
-        assert!(close(usage_colour(0.0), RED[1]), "{:?}", usage_colour(0.0));
+        assert!(close(usage_colour(0.5), tone("plus")[1]), "{:?}", usage_colour(0.5));
+        assert!(close(usage_colour(0.25), tone("warning")[1]), "{:?}", usage_colour(0.25));
+        assert!(close(usage_colour(0.0), tone("stop")[1]), "{:?}", usage_colour(0.0));
         // Between orange and green it stays bright: no muddy brown, as a plain RGB mix gives.
         let mid = usage_colour(0.375);
-        let plain = mix(ORANGE[1], GREEN[1], 0.5);
+        let plain = mix(tone("warning")[1], tone("plus")[1], 0.5);
         assert!(oklch(mid)[1] > oklch(plain)[1] + 0.02, "{mid:?}");
     }
 
@@ -3435,9 +3451,9 @@ mod tests {
         run(&mut bar, 1.0, TALK, false, &none);
         save(&bar, "1-listening");
         assert!(bar.w.p > CIRCLE * 1.5 + 50.0, "widened for \"Listening\"");
-        // Docked: centred at the top, 16 px down.
+        // Docked: centred at the top, one padding down.
         let cx = bar.x.p + bar.w.p / 2.0;
-        assert!((cx - 960.0).abs() < 2.0 && (bar.y.p - 24.0).abs() < 1.0, "docked top middle: {cx} {}", bar.y.p);
+        assert!((cx - 960.0).abs() < 2.0 && (bar.y.p - EDGE * 1.5).abs() < 1.0, "docked top middle: {cx} {}", bar.y.p);
 
         // Steps while working: the newest bright, older ones dimmed.
         let mut id = 0;
@@ -3464,7 +3480,7 @@ mod tests {
         let c = bar.content.as_ref().unwrap();
         let words = c.block.words as f32;
         assert!((c.until - c.revealed_at - (MESSAGE_HOLD + words * MESSAGE_PER_WORD)).abs() < 0.01);
-        assert!(bar.w.p <= (TEXT_X + TEXT_RIGHT + MAX_TEXT_W + 4.0) * 1.5, "no wider than the longest line");
+        assert!(bar.w.p <= (CONTENT_X + PAD + MAX_TEXT_W + 4.0) * 1.5, "no wider than the longest line");
 
         // After its reading time it closes: back to the circle without going below it, then gone.
         let mut smallest = f32::MAX;
@@ -3484,17 +3500,17 @@ mod tests {
         let warn = shown(1, "I didn't catch that. Could you say it again?", true, Tone::Warning);
         run(&mut bar, 1.5, QUIET, false, &warn);
         save(&bar, "5-warning");
-        assert!((bar.colors[1][0] - ORANGE[1][0]).abs() < 2.0, "orange for a warning");
+        assert!((bar.colors[1][0] - tone("warning")[1][0]).abs() < 2.0, "orange for a warning");
         let ask = shown(2, "Delete 3 files from Downloads? Say yes or no.", true, Tone::Confirm);
         run(&mut bar, 1.5, QUIET, false, &ask);
         save(&bar, "6-confirm");
-        assert!((bar.colors[1][1] - RED[1][1]).abs() < 2.0, "red to confirm");
+        assert!((bar.colors[1][1] - tone("stop")[1][1]).abs() < 2.0, "red to confirm");
         // A question stays up until answered, well past a normal reading time.
         run(&mut bar, 30.0, QUIET, false, &ask);
         assert!(bar.shown() && bar.content.is_some(), "the question should still be up");
         let ok = shown(3, "Deleted.", true, Tone::Normal);
         run(&mut bar, 1.5, QUIET, false, &ok);
-        assert!((bar.colors[1][2] - BLUE[1][2]).abs() < 2.0, "blue again");
+        assert!((bar.colors[1][2] - tone("pro")[1][2]).abs() < 2.0, "blue again");
     }
 
     #[test]
@@ -3692,7 +3708,7 @@ mod tests {
         run(&mut bar, 1.5, QUIET, false, &m);
         save(&bar, "7-dropped-left");
         assert_eq!(bar.anchor.grow, Grow::Right);
-        assert!((bar.x.p - EDGE_GAP).abs() < 1.0, "snapped to the left edge: {}", bar.x.p);
+        assert!((bar.x.p - EDGE).abs() < 1.0, "snapped to the left edge: {}", bar.x.p);
         assert!(bar.take_spot_changed());
         // The spot survives a restart.
         let saved = bar.saved_spot();
@@ -3702,8 +3718,8 @@ mod tests {
         // By voice: bottom right, then a little left, then back to the dock.
         bar.apply(BarCommand::Spot { top: false, col: Col::Right });
         run(&mut bar, 1.5, QUIET, false, &m);
-        assert!((bar.x.p + bar.w.p - (AREA.r - EDGE_GAP)).abs() < 1.0);
-        assert!((bar.y.p + bar.h.p - (AREA.b - EDGE_GAP)).abs() < 1.0);
+        assert!((bar.x.p + bar.w.p - (AREA.r - EDGE)).abs() < 1.0);
+        assert!((bar.y.p + bar.h.p - (AREA.b - EDGE)).abs() < 1.0);
         let before = bar.x.p;
         bar.apply(BarCommand::Nudge { dx: -1, dy: 0 });
         run(&mut bar, 1.5, QUIET, false, &m);
@@ -3772,9 +3788,9 @@ mod tests {
             }
         }
         let (x, y) = found.expect("a pixel of the Terms of Use link");
-        let (sx, sy) = (bar.x.p + TEXT_X + x as f32, bar.y.p + TEXT_TOP + y as f32);
+        let (sx, sy) = (bar.x.p + CONTENT_X + x as f32, bar.y.p + PAD + y as f32);
         assert_eq!(bar.link_at(sx, sy), Some(crate::config::TERMS_URL));
-        assert_eq!(bar.link_at(bar.x.p + TEXT_X + 2.0, bar.y.p + TEXT_TOP + 10.0), None, "\"Before\" isn't a link");
+        assert_eq!(bar.link_at(bar.x.p + CONTENT_X + 2.0, bar.y.p + PAD + 10.0), None, "\"Before\" isn't a link");
         // Confirmed: green.
         let done = shown(2, &crate::agreement::confirmed_line(), true, Tone::Success);
         run(&mut bar, 2.0, QUIET, false, &done);

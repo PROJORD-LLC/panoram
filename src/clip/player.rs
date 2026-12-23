@@ -79,6 +79,16 @@ pub fn frame() -> Option<(Arc<Picture>, u64)> {
     SHARED.lock().ok()?.frame.clone()
 }
 
+/// Shows a clip and its picture without playing one (pictures of the bar).
+#[cfg(test)]
+pub(crate) fn set_for_test(state: Option<State>, frame: Option<Arc<Picture>>) {
+    if let Ok(mut s) = SHARED.lock() {
+        s.state = state;
+        s.frame = frame.map(|f| (f, FRAME_VERSION.fetch_add(1, Ordering::Relaxed)));
+    }
+    crate::media::clip_changed();
+}
+
 /// How loud the clip is right now, 0 to 1 (0 when paused or nothing plays).
 pub fn level() -> f32 {
     f32::from_bits(LEVEL.load(Ordering::Relaxed))

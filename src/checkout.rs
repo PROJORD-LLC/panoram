@@ -16,9 +16,7 @@ use crate::ui_state::UiHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The checkout's size in the bubble, at 100% display scaling.
-pub const WIDTH: f32 = 440.0;
-pub const HEIGHT: f32 = 600.0;
+// The checkout's room in the bubble is bar_style::CHECKOUT_W x CHECKOUT_H (the bubble's style set).
 
 /// Where Projord's checkout page goes when it's done: paid (the form finished, or the bank's page
 /// came back and Stripe says it's complete), or cancelled (Cancel on the page, or leaving Stripe's
@@ -56,6 +54,14 @@ fn say(line: &str, success: bool) {
 /// Whether a checkout is up (the bar keeps its room and stays open meanwhile).
 pub fn is_open() -> bool {
     OPEN.lock().map(|o| o.is_some()).unwrap_or(false)
+}
+
+/// Opens or closes the checkout's room without a checkout window (pictures of the bar).
+#[cfg(test)]
+pub(crate) fn open_for_test(on: bool) {
+    if let Ok(mut o) = OPEN.lock() {
+        *o = on.then(|| Open { rect: None, closed: Arc::new(AtomicBool::new(false)) });
+    }
 }
 
 /// The bar made room for it here (screen pixels), or None while the bar is moving.
