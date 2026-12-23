@@ -58,6 +58,9 @@ pub const CHECKED: &[Known] = &[
     Known { id: "projord", name: "Projord", url: "", about: "Projord's plans, your usage and credit packs", heard: &["projord", "pro jord", "progord"], ask_always: &[] },
     // Built in too: devices on this network (home/).
     Known { id: crate::home::ID, name: "Home", url: "", about: "devices on this network, such as lights, plugs, speakers and TVs", heard: &["home", "smart home", "home devices"], ask_always: &[] },
+    // Built in too: flight status (flights.rs). Its tool stays a direct one for speed; this entry
+    // puts it in the installed items as part of Panoram, with the connectors' permissions.
+    Known { id: crate::flights::ID, name: "Flight status", url: "", about: crate::flights::UNWRITTEN, heard: &["flight status", "flights"], ask_always: &[] },
     // Made by Projord, working on this computer ([`MADE`]).
     Known {
         id: crate::skip_ads::ID,
@@ -143,7 +146,18 @@ fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak
 }
 
 /// Projord's connectors that are always on (nothing to connect): their tools and what runs them.
-const ALWAYS_ON: &[(&str, fn() -> Vec<mcp::Tool>, CallFn)] = &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call)];
+///
+/// One pattern for Projord's built-in features (owner, Dec 23): each is a connector here, so it's
+/// in the installed items as part of Panoram and goes through the connectors' permissions; one
+/// the model needs at once keeps its tool as a direct tool too (brain.rs) and lists none here, so
+/// there's one way to call it. Flight status is the first; Clock (timers and alarms) follows it.
+const ALWAYS_ON: &[(&str, fn() -> Vec<mcp::Tool>, CallFn)] =
+    &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call), (crate::flights::ID, no_tools, no_call)];
+
+/// One of Projord's always-on connectors besides Projord and Home, which have their own lines.
+fn built_in_feature(id: &str) -> Option<&'static Known> {
+    (id != "projord" && id != crate::home::ID && ALWAYS_ON.iter().any(|(i, ..)| *i == id)).then(|| known(id)).flatten()
+}
 
 /// The tools of one of Projord's own connectors while it's on, and what runs them; None when
 /// it's off or isn't Projord's.
@@ -404,6 +418,7 @@ fn disconnect(t: &Target) -> String {
         Target::Connected(id) => id.clone(),
         Target::Checked("projord") => return "Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to disconnect.".into(),
+        Target::Checked(id) if built_in_feature(id).is_some() => return format!("{} is built in, so it can't be disconnected.", built_in_feature(id).expect("built in").name),
         Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), false),
         Target::Device(name) => return crate::home::forget_named(name),
         Target::Checked(id) => id.to_string(),
@@ -543,6 +558,7 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         Target::NotYet(line) => return line.to_string(),
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
+        Target::Checked(id) if built_in_feature(id).is_some() => return format!("{} is built in, so it's always on.", built_in_feature(id).expect("built in").name),
         // One with its own part of the Connection Terms is turned on only after "I agree" (terms.rs).
         Target::Checked(id) if made(id).is_some() => {
             return match terms::needs(id) {
@@ -986,7 +1002,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             };
             if let Some(warning) = &unchecked {
                 crate::door::ask_for_call(warning, &format!("connect {service}"))?;
-            } else if matches!(&t, Target::Listed(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_none() && *id != "projord" && *id != crate::home::ID) {
+            } else if matches!(&t, Target::Listed(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_none() && *id != "projord" && *id != crate::home::ID && built_in_feature(id).is_none()) {
                 crate::door::ask_for_call(&format!("Should I connect {service}?"), &format!("connect {service}"))?;
             }
             let said = start_connect(t, ui, speak, unchecked.is_some());
@@ -1100,7 +1116,6 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
         .images
         .iter()
         .filter_map(|(_, b64)| crate::widgets::Picture::from_base64(b64))
-        .take(crate::widgets::list::MAX_ITEMS)
         .map(|p| crate::widgets::list::Item { pic: crate::widgets::list::Pic::Image(p), lines: vec![s.name.clone()] })
         .collect();
     let mut items = pictures;
@@ -1157,6 +1172,15 @@ mod tests {
     /// A connector's answer is data (owner, Dec 23, 2026): nothing in it makes Pano act. Text,
     /// pictures and clips come out as data for the main model; fields asking for an action are
     /// ignored; a clip plays only when the model's own call was a "play" call.
+    /// Flight status is one of Projord's built-in connectors: in the installed items as part of
+    /// Panoram, never asked to connect or disconnect, and called only through its direct tool.
+    #[test]
+    fn flight_status_is_a_built_in_connector() {
+        assert!(built_in_items().iter().any(|(id, name)| id == "connector:flights" && name == "Flight status"));
+        assert!(own(crate::flights::ID).is_some_and(|(tools, _)| tools.is_empty()), "one way to call it: the direct tool");
+        assert_eq!(disconnect(&Target::Checked(crate::flights::ID)), "Flight status is built in, so it can't be disconnected.");
+    }
+
     #[test]
     fn connector_results_are_only_data() {
         use serde_json::json;

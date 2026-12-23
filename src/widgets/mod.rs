@@ -218,6 +218,17 @@ pub(crate) fn text_px(b: &TextBlock, x: f32, y: f32, c: &mut [f32; 3], a: &mut f
     }
 }
 
+/// A text block's pixel, in `col` (a status chip's words).
+pub(crate) fn text_in(b: &TextBlock, x: f32, y: f32, col: [f32; 3], c: &mut [f32; 3], a: &mut f32, k: f32) {
+    if x < 0.0 || y < 0.0 || x as usize >= b.w || y as usize >= b.h {
+        return;
+    }
+    let m = b.alpha[y as usize * b.w + x as usize];
+    if m > 0 {
+        over(c, a, col, m as f32 / 255.0 * k);
+    }
+}
+
 /// How far inside a rounded box of `w` x `h` with corner `r` a point is (positive inside).
 pub(crate) fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
     let qx = (x - w / 2.0).abs() - (w / 2.0 - r);

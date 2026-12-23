@@ -24,6 +24,8 @@ use std::time::Duration;
 
 /// The tool's name. Its description is the open model's (descriptions.rs), [`UNWRITTEN`] until then.
 pub const TOOL: &str = "flight_status";
+/// Its id as one of Projord's built-in connectors (connectors `ALWAYS_ON`, items `connector:flights`).
+pub const ID: &str = "flights";
 
 /// Until the open model's description is approved (projord-ai `python -m describe flight_status`,
 /// kept in descriptions/flight_status.json), the tool goes with this mark: descriptions steer the
