@@ -1,0 +1,372 @@
+//! Settings kept in the Projord account (owner, Dec 23, 2026: Projord is the central hub). A
+//! setting changed by voice here, on another computer or on accounts.projord.com is the same
+//! setting everywhere the person is signed in. The list of what moves and what stays on the
+//! computer, and why: docs/settings-in-account.md.
+//!
+//! - **Panoram keeps its own copy** in config.json and profile.json, as before, so it works
+//!   offline and signed out. This module only notices changes and keeps them in step.
+//! - **Noticing changes** ([`step`]): the window hands over the current values about once a
+//!   second. A value that differs from the last one seen is a change made here, with the time.
+//! - **Keeping in step** ([`start`]): at start, on signing in, a few seconds after a change here
+//!   and every 5 minutes, the changes made here go to the account (`PUT /api/settings/<key>`, with
+//!   when each was made), then all of its values are read (`GET /api/settings`). The account
+//!   keeps whichever change is newer, so the account wins unless a change made here, offline or
+//!   signed out, came after it.
+//! - **Signed out** nothing is sent. At the first sign-in on this computer (or another account
+//!   signing in) every setting goes up once: those changed here with the time they changed, the
+//!   rest as older than anything the account has, so the account's own values stay.
+//! - `settings-in-account.json` keeps the account, the values last seen and the changes waiting
+//!   to be sent.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// The app these settings belong to, in the account.
+const APP: &str = "panoram";
+/// How often the account is read while Panoram runs.
+const SYNC_EVERY: Duration = Duration::from_secs(300);
+
+/// The settings kept in the account (pa-launch worker/settings.js `SETTINGS`, each `{ value }`).
+pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name"];
+
+/// Setting → value, as JSON.
+pub type Values = BTreeMap<String, Value>;
+
+/// A change made here, waiting to be sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Pending {
+    value: Value,
+    /// When it was made, in milliseconds since 1970 (0: from before the account kept it).
+    at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    /// The account last kept in step with ("" before the first sign-in).
+    #[serde(default)]
+    account: String,
+    /// The values last seen here.
+    #[serde(default)]
+    seen: Values,
+    /// Changes made here, not yet taken by the account.
+    #[serde(default)]
+    pending: BTreeMap<String, Pending>,
+}
+
+struct State {
+    kept: Kept,
+    /// Values from the account for the window to put into effect.
+    incoming: Vec<(String, Value)>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// A change was made here: send it at the next check.
+static SOON: AtomicBool = AtomicBool::new(false);
+
+fn path() -> std::path::PathBuf {
+    crate::config::app_dir().join("settings-in-account.json")
+}
+
+fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let state = guard.get_or_insert_with(|| State {
+        kept: std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+        incoming: vec![],
+    });
+    f(state)
+}
+
+fn save(k: &Kept) {
+    let _ = std::fs::create_dir_all(crate::config::app_dir());
+    if let Ok(text) = serde_json::to_string_pretty(k) {
+        let _ = std::fs::write(path(), text);
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// This computer's current values of [`KEYS`].
+pub fn local(cfg: &crate::config::Config) -> Values {
+    let mut v = Values::new();
+    v.insert("speak_replies".into(), json!(cfg.speak_replies));
+    v.insert("takeover".into(), json!(!cfg.no_takeover));
+    v.insert("language".into(), json!(cfg.language));
+    v.insert("voice".into(), json!(cfg.voice));
+    v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
+    v.insert("pano_name".into(), json!(crate::name::custom().unwrap_or_default()));
+    v
+}
+
+/// Notes what changed here since the last look. The first look ever takes everything as from
+/// before the account kept it (time 0). Settings in `skip` are about to change to the account's
+/// value, so they aren't looked at. Returns whether anything changed.
+fn observe(k: &mut Kept, local: &Values, skip: &[String], now: i64) -> bool {
+    if k.seen.is_empty() {
+        k.seen = local.clone();
+        k.pending = local.iter().map(|(key, value)| (key.clone(), Pending { value: value.clone(), at: 0 })).collect();
+        return true;
+    }
+    let mut changed = false;
+    for (key, value) in local {
+        if skip.contains(key) || k.seen.get(key) == Some(value) {
+            continue;
+        }
+        k.seen.insert(key.clone(), value.clone());
+        k.pending.insert(key.clone(), Pending { value: value.clone(), at: now });
+        changed = true;
+    }
+    changed
+}
+
+/// For the window, about once a second: notes changes made here, and returns the account's
+/// values to put into effect (already counted as seen, so putting them in isn't a change here).
+/// Called every frame; does nothing until a second has passed since the last look.
+pub fn step(local: impl FnOnce() -> Values) -> Vec<(String, Value)> {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return vec![];
+        }
+        *last = Some(Instant::now());
+    }
+    let local = local();
+    with(|s| {
+        let incoming = std::mem::take(&mut s.incoming);
+        let skip: Vec<String> = incoming.iter().map(|(k, _)| k.clone()).collect();
+        if observe(&mut s.kept, &local, &skip, now_ms()) {
+            save(&s.kept);
+            SOON.store(true, Ordering::SeqCst);
+        }
+        incoming
+    })
+}
+
+/// Another account (or the first) signs in on this computer: every value seen here goes up once,
+/// with no time unless it was changed here, so the account's own values win.
+fn begin_account(k: &mut Kept, account: &str) {
+    if k.account == account {
+        return;
+    }
+    k.account = account.to_string();
+    for (key, value) in &k.seen {
+        k.pending.entry(key.clone()).or_insert_with(|| Pending { value: value.clone(), at: 0 });
+    }
+}
+
+/// A value as the account holds it: `{ value, updated_at }` in `GET /api/settings`.
+#[derive(Clone, Debug, PartialEq)]
+struct Remote {
+    value: Value,
+    /// When it was changed, in milliseconds since 1970.
+    at: i64,
+}
+
+/// The account's answer for one setting (`null`: never set, or back to where it starts).
+fn remote_of(v: &Value) -> Option<Remote> {
+    let value = v.get("value")?.clone();
+    let at = v["updated_at"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map_or(0, |t| t.timestamp_millis());
+    Some(Remote { value, at })
+}
+
+/// `updated_at` for a change made at `at` (0 is 1970: older than anything the account has).
+fn iso(at: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at).unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// After the account answered: the changes it was sent are done (unless changed again
+/// meanwhile), and its values that differ from what's seen here come in. A setting changed here
+/// since the send waits for the next one.
+fn merge(k: &mut Kept, sent: &BTreeMap<String, Pending>, remote: &BTreeMap<String, Remote>) -> Vec<(String, Value)> {
+    for (key, p) in sent {
+        if k.pending.get(key) == Some(p) {
+            k.pending.remove(key);
+        }
+    }
+    let mut incoming = vec![];
+    for (key, r) in remote {
+        if !KEYS.contains(&key.as_str()) || k.pending.contains_key(key) || k.seen.get(key) == Some(&r.value) {
+            continue;
+        }
+        k.seen.insert(key.clone(), r.value.clone());
+        incoming.push((key.clone(), r.value.clone()));
+    }
+    incoming
+}
+
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into()
+    })
+}
+
+/// One call to the account's settings API (pa-launch worker/settings.js). Ok(None) when nobody
+/// is signed in.
+fn call(path: &str, put: Option<Value>) -> anyhow::Result<Option<Value>> {
+    let url = format!("{}{path}", crate::account::ACCOUNTS_URL);
+    crate::gate::check(&url)?;
+    let Some(token) = crate::account::access_token()? else { return Ok(None) };
+    let auth = format!("Bearer {token}");
+    let res = match put {
+        Some(b) => agent().put(&url).header("authorization", &auth).send_json(b),
+        None => agent().get(&url).header("authorization", &auth).call(),
+    };
+    let mut res = res.map_err(|e| anyhow::anyhow!("couldn't reach your Projord account ({e})"))?;
+    let status = res.status().as_u16();
+    let v: Value = res.body_mut().read_json().unwrap_or_default();
+    if (200..300).contains(&status) {
+        return Ok(Some(v));
+    }
+    if status == 401 {
+        crate::account::drop_access_token();
+    }
+    anyhow::bail!("{} ({status})", v["error"]["code"].as_str().unwrap_or("server_error"))
+}
+
+/// Sends the changes made here, one setting at a time, then reads all of the account's.
+fn sync() -> anyhow::Result<()> {
+    let Some(user) = crate::account::signed_in() else { return Ok(()) };
+    let pending = with(|s| {
+        begin_account(&mut s.kept, &user.id);
+        save(&s.kept);
+        s.kept.pending.clone()
+    });
+    let mut sent = BTreeMap::new();
+    for (key, p) in pending {
+        if call(&format!("/api/settings/{key}"), Some(json!({ "value": p.value, "updated_at": iso(p.at) })))?.is_none() {
+            return Ok(());
+        }
+        sent.insert(key, p);
+    }
+    let Some(answer) = call("/api/settings", None)? else { return Ok(()) };
+    let remote: BTreeMap<String, Remote> = answer["settings"]
+        .as_object()
+        .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), remote_of(v)?))).collect())
+        .unwrap_or_default();
+    with(|s| {
+        if s.kept.account != user.id {
+            return;
+        }
+        let incoming = merge(&mut s.kept, &sent, &remote);
+        if !incoming.is_empty() {
+            crate::logs::append("settings", &format!("from the Projord account: {}", incoming.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+        s.incoming.extend(incoming);
+        save(&s.kept);
+    });
+    Ok(())
+}
+
+/// Starts keeping in step: now, on signing in, soon after a change here, and every 5 minutes.
+pub fn start() {
+    let _ = std::thread::Builder::new().name("settings-sync".into()).spawn(|| {
+        let mut last: Option<Instant> = None;
+        let mut was_in = false;
+        loop {
+            let signed_in = crate::account::is_signed_in();
+            let due = last.is_none_or(|t| t.elapsed() >= SYNC_EVERY) || (signed_in && !was_in) || SOON.swap(false, Ordering::SeqCst);
+            if signed_in && due {
+                if let Err(e) = sync() {
+                    crate::logs::append("settings", &format!("keeping settings in step with the Projord account: {e:#}"));
+                }
+                last = Some(Instant::now());
+            }
+            was_in = signed_in;
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vals(pairs: &[(&str, Value)]) -> Values {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+
+    fn remote(pairs: &[(&str, Value, i64)]) -> BTreeMap<String, Remote> {
+        pairs.iter().map(|(k, v, at)| (k.to_string(), Remote { value: v.clone(), at: *at })).collect()
+    }
+
+    #[test]
+    fn first_look_sends_everything_as_older_than_the_account() {
+        let mut k = Kept::default();
+        assert!(observe(&mut k, &vals(&[("speak_replies", json!(true))]), &[], 500));
+        assert_eq!(k.pending["speak_replies"], Pending { value: json!(true), at: 0 });
+        // Nothing changed: nothing new.
+        assert!(!observe(&mut k, &vals(&[("speak_replies", json!(true))]), &[], 600));
+    }
+
+    #[test]
+    fn a_change_here_waits_with_its_time() {
+        let mut k = Kept { seen: vals(&[("takeover", json!(true))]), ..Kept::default() };
+        assert!(observe(&mut k, &vals(&[("takeover", json!(false))]), &[], 700));
+        assert_eq!(k.pending["takeover"], Pending { value: json!(false), at: 700 });
+    }
+
+    #[test]
+    fn the_accounts_value_comes_in_and_isnt_sent_back() {
+        let mut k = Kept { account: "a".into(), seen: vals(&[("language", json!("en"))]), ..Kept::default() };
+        let incoming = merge(&mut k, &BTreeMap::new(), &remote(&[("language", json!("es"), 900)]));
+        assert_eq!(incoming, vec![("language".to_string(), json!("es"))]);
+        // The window hasn't put it in yet: the old value isn't taken for a change here.
+        assert!(!observe(&mut k, &vals(&[("language", json!("en"))]), &["language".to_string()], 1000));
+        // Once put in, nothing to send.
+        assert!(!observe(&mut k, &vals(&[("language", json!("es"))]), &[], 1100));
+        assert!(k.pending.is_empty());
+    }
+
+    #[test]
+    fn a_change_made_during_the_send_waits_for_the_next() {
+        let mut k = Kept { account: "a".into(), seen: vals(&[("voice", json!("af_heart"))]), ..Kept::default() };
+        observe(&mut k, &vals(&[("voice", json!("bm_fable"))]), &[], 100);
+        let sent = k.pending.clone();
+        // Changed again before the answer came.
+        observe(&mut k, &vals(&[("voice", json!("bf_isabella"))]), &[], 200);
+        let incoming = merge(&mut k, &sent, &remote(&[("voice", json!("bm_fable"), 100)]));
+        assert!(incoming.is_empty());
+        assert_eq!(k.pending["voice"].value, json!("bf_isabella"));
+    }
+
+    #[test]
+    fn signing_in_sends_every_value_once_without_overruling_the_account() {
+        let mut k = Kept { seen: vals(&[("speak_replies", json!(false)), ("takeover", json!(true))]), ..Kept::default() };
+        // Changed while signed out.
+        k.pending.insert("speak_replies".into(), Pending { value: json!(false), at: 50 });
+        begin_account(&mut k, "a");
+        assert_eq!(k.pending["speak_replies"].at, 50, "a change made here keeps its time");
+        assert_eq!(k.pending["takeover"].at, 0, "the rest is older than anything the account has");
+        // The same account again: nothing more.
+        k.pending.clear();
+        begin_account(&mut k, "a");
+        assert!(k.pending.is_empty());
+    }
+
+    #[test]
+    fn reads_the_accounts_answer() {
+        let r = remote_of(&json!({ "value": true, "updated_at": "2026-12-23T10:00:00.000Z" })).unwrap();
+        assert_eq!(r.value, json!(true));
+        assert_eq!(iso(r.at), "2026-12-23T10:00:00.000Z");
+        assert!(remote_of(&Value::Null).is_none(), "never set");
+        assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn unknown_settings_from_the_account_are_left_alone() {
+        let mut k = Kept::default();
+        assert!(merge(&mut k, &BTreeMap::new(), &remote(&[("something_else", json!(1), 5)])).is_empty());
+    }
+}

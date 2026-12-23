@@ -106,7 +106,7 @@ pub const PANORAM_OWNS: &[&str] = &[
     "update", "update-installed-tag", "widgets", "claude-code", "voiceprint.json", "trusted-servers.json", "test-wake", "start-menu-shortcut", "skills",
     "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "icons", "home.json",
     "home-network-notice", "forget.json", "counted.json", "corrections.json", "tone.json", "connectors.json", "connector-terms", "connections-in-account.json",
-    "connection-terms.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts", "interrupts-revoke-all",
+    "connection-terms.json", "settings-in-account.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts", "interrupts-revoke-all",
     "safe-listening.json",
 ];
 
