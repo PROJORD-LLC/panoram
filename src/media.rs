@@ -6,9 +6,10 @@
 //! the title, who it's by, the cover, how far in it is. So "pause", "skip" and "what's playing?"
 //! work for Spotify, a browser, a music app or a video player alike, with no account to connect.
 //!
-//! The player shows in the bar only once the person has asked about what's playing, or asked
-//! Pano to play something (it doesn't pop up for every video they watch), and then stays until
-//! the sound ends or they close it. While
+//! The player shows in the bar whenever something with a start and an end starts playing (a song,
+//! a video, a file: the app says how long it is), and when the person asks what's playing or asks
+//! Pano to play something. Sound with no length, such as a game's or a live stream's, doesn't
+//! bring it up. It stays until the sound ends, stops or closes, or the person closes it. While
 //! the person or Pano talks, the playing app is turned down, and back up after (Windows and
 //! Linux). Starting something new stops what was playing.
 
@@ -29,6 +30,8 @@ pub struct Now {
     pub position: f32,
     pub duration: f32,
     pub playing: bool,
+    /// The app says it stopped (not paused): the sound is over.
+    pub stopped: bool,
     /// When `position` was read, so the bar can move the line on smoothly between reads.
     pub read_at: Instant,
 }
@@ -38,6 +41,17 @@ impl Now {
     pub fn position_now(&self) -> f32 {
         let p = if self.playing { self.position + self.read_at.elapsed().as_secs_f32() } else { self.position };
         if self.duration > 0.0 { p.min(self.duration) } else { p }
+    }
+
+    /// The sound is over: stopped, or paused at its end. Apps report where they are about once a
+    /// second, so the last report can fall up to a second short of the end.
+    pub fn ended(&self) -> bool {
+        self.stopped || (!self.playing && self.duration > 0.0 && self.position >= self.duration - 1.0)
+    }
+
+    /// Something with a start and an end that's playing: what brings the player up by itself.
+    pub fn has_length(&self) -> bool {
+        self.duration > 0.0
     }
 
     /// 0 to 1 along the line, or None when the app doesn't say how long it is.
@@ -71,6 +85,7 @@ pub fn shown() -> Option<(Now, u64)> {
             position: c.position,
             duration: c.duration,
             playing: c.playing,
+            stopped: false,
             read_at: c.read_at,
         };
         return Some((now, CLIP_VERSION.load(Ordering::Relaxed)));
@@ -95,9 +110,55 @@ pub fn close() {
         crate::clip::stop();
     }
     if let Ok(mut s) = SHOWN.lock() {
+        // Closed while it still plays: it isn't brought up again until something else plays.
+        if let (Some(old), Ok(mut d)) = (s.as_ref(), DISMISSED.lock()) {
+            if old.now.playing && !old.now.ended() {
+                *d = Some((old.now.app.clone(), old.now.title.clone()));
+            }
+        }
         *s = None;
     }
     crate::overlay::wake();
+}
+
+/// What the person closed while it played (app, title): not brought up again by itself until
+/// it stops playing.
+static DISMISSED: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Brings the player up by itself whenever something with a start and an end starts playing in
+/// any app. On Windows it waits for the system to say what's playing changed; elsewhere it reads
+/// what's playing once a second (the same rate the player reads it while showing). Runs until
+/// `running` goes false.
+pub fn show_when_anything_plays(running: Arc<AtomicBool>) {
+    let _ = std::thread::Builder::new().name("media-start".into()).spawn(move || {
+        let changes = sys::changes();
+        while running.load(Ordering::Relaxed) {
+            match &changes {
+                Some(rx) => {
+                    if rx.recv().is_err() {
+                        return;
+                    }
+                }
+                None => std::thread::sleep(Duration::from_secs(1)),
+            }
+            if !running.load(Ordering::Relaxed) || crate::clip::active() {
+                continue;
+            }
+            let Some(n) = sys::now(false) else { continue };
+            if let Ok(mut d) = DISMISSED.lock() {
+                if !n.playing {
+                    *d = None;
+                }
+                if d.as_ref().is_some_and(|(a, t)| *a == n.app && *t == n.title) {
+                    continue;
+                }
+            }
+            let showing = SHOWN.lock().ok().is_some_and(|s| s.as_ref().is_some_and(|s| s.now.app == n.app && s.now.title == n.title));
+            if n.playing && n.has_length() && !showing {
+                show(sys::now(true).unwrap_or(n));
+            }
+        }
+    });
 }
 
 fn show(now: Now) {
@@ -171,7 +232,7 @@ fn watch() {
                 None => break,
             };
             match sys::now(false) {
-                Some(mut n) if n.app == app && !paused_long => {
+                Some(mut n) if n.app == app && !paused_long && !n.ended() => {
                     // The cover only when the song changed.
                     let key = format!("{}\u{1}{}", n.title, n.artist);
                     if key != cover_for {
@@ -481,6 +542,7 @@ mod sys {
         let timeline = s.GetTimelineProperties().ok();
         let status = s.GetPlaybackInfo().ok().and_then(|p| p.PlaybackStatus().ok());
         let playing = status == Some(Status::Playing);
+        let stopped = matches!(status, Some(Status::Stopped) | Some(Status::Closed));
         // TimeSpan is in 100 ns units. The position was true at LastUpdatedTime.
         let (mut position, duration) = timeline
             .as_ref()
@@ -505,8 +567,63 @@ mod sys {
             position,
             duration,
             playing,
+            stopped,
             read_at: Instant::now(),
         })
+    }
+
+    /// A message each time what's playing changes: another app becomes current, an app starts
+    /// or stops playing, or plays something else. None when the system can't say.
+    pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
+        use windows::Foundation::TypedEventHandler;
+        let m = Manager::RequestAsync().ok()?.join().ok()?;
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        // Every session's own changes, each registered once.
+        let watched = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
+        let follow = {
+            let tx = tx.clone();
+            let watched = watched.clone();
+            move |m: &Manager| {
+                let Ok(list) = m.GetSessions() else { return };
+                for s in list {
+                    let Ok(id) = s.SourceAppUserModelId().map(|h| h.to_string()) else { continue };
+                    if !watched.lock().is_ok_and(|mut w| w.insert(id)) {
+                        continue;
+                    }
+                    let t = tx.clone();
+                    let _ = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                        let _ = t.send(());
+                        Ok(())
+                    }));
+                    let t = tx.clone();
+                    let _ = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                        let _ = t.send(());
+                        Ok(())
+                    }));
+                }
+            }
+        };
+        follow(&m);
+        let f = std::sync::Arc::new(follow);
+        let (t, f2) = (tx.clone(), f.clone());
+        m.SessionsChanged(&TypedEventHandler::new(move |m: windows::core::Ref<Manager>, _| {
+            if let Some(m) = m.as_ref() {
+                f2(m);
+            }
+            let _ = t.send(());
+            Ok(())
+        }))
+        .ok()?;
+        let t = tx.clone();
+        m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = t.send(());
+            Ok(())
+        }))
+        .ok()?;
+        // The manager and its handlers live as long as the program.
+        std::mem::forget(m);
+        let _ = tx.send(());
+        Some(rx)
     }
 
     fn read_picture(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<std::sync::Arc<crate::cards::Picture>> {
@@ -633,6 +750,7 @@ mod sys {
         Some(Now {
             app: f[0].to_string(),
             playing: f[1] == "Playing",
+            stopped: f[1] == "Stopped",
             title: f[2].to_string(),
             artist: f[3].to_string(),
             position: micros(f[4]),
@@ -655,6 +773,11 @@ mod sys {
             }
         };
         let _ = run(&args);
+    }
+
+    /// No event for changes here: what's playing is read once a second instead.
+    pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
+        None
     }
 
     pub fn duck(app: &str, share: f32) -> bool {
@@ -713,6 +836,7 @@ mod sys {
         Some(Now {
             app: a.to_string(),
             playing: f[0] == "playing",
+            stopped: f[0] == "stopped",
             title: f[1].to_string(),
             artist: f[2].to_string(),
             position: num(f[3]),
@@ -732,6 +856,11 @@ mod sys {
             Control::Seek(s) => format!("set player position to {s:.0}"),
         };
         let _ = osa(&format!("tell application \"{a}\" to {cmd}"));
+    }
+
+    /// No event for changes here: what's playing is read once a second instead.
+    pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
+        None
     }
 
     pub fn duck(app: &str, share: f32) -> bool {
@@ -801,7 +930,7 @@ mod tests {
         assert_eq!(app_name("Spotify.exe"), "Spotify");
         assert_eq!(app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
         assert_eq!(app_name("C:\\apps\\Foobar2000.exe"), "Foobar2000");
-        let n = Now { app: "Spotify.exe".into(), title: "Blinding Lights".into(), artist: "The Weeknd".into(), cover: None, position: 10.0, duration: 200.0, playing: false, read_at: Instant::now() };
+        let n = Now { app: "Spotify.exe".into(), title: "Blinding Lights".into(), artist: "The Weeknd".into(), cover: None, position: 10.0, duration: 200.0, playing: false, stopped: false, read_at: Instant::now() };
         assert_eq!(playing_line(&n), "That's Blinding Lights by The Weeknd, on Spotify, paused.");
         assert!((n.fraction().unwrap() - 0.05).abs() < 1e-4, "paused: the line stays put");
     }
