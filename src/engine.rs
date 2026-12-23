@@ -2096,6 +2096,9 @@ fn controller(
     crate::widgets::checkout::set_voice(&ui, &speak);
     crate::widgets::addon::set_voice(&ui, &speak);
     crate::game_host::connect(ui.clone(), speak.clone());
+    // Safe listening for other apps' sound (safe_listening/apps.rs): what it lowered goes back
+    // when this stops.
+    crate::safe_listening::apps::watch(running.clone());
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);

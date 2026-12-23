@@ -320,12 +320,14 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
     };
     // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
     let mut tap = crate::playback::own::Tap::new(rate as usize, channels);
+    // Safe listening (safe_listening/guard.rs): every sample on its way out.
+    let mut guard = crate::safe_listening::Guard::new(rate, channels);
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config,
             move |d: &mut [f32], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
                 tap.send()
             },
             on_error,
@@ -335,7 +337,7 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
             config,
             move |d: &mut [i16], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16, len)
+                fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
             },
             on_error,
             None,
@@ -462,6 +464,23 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle, _speak: &crate::voice::Spea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The clicks sit at Pano's chimes' level: safe listening's guard leaves a minute of them at
+    /// the fastest tempo unchanged.
+    #[test]
+    fn safe_listening_leaves_the_clicks_alone() {
+        crate::safe_listening::set_for_test(true);
+        let rate = 48_000;
+        let mut synth = Synth::new(rate, Clock::new(rate, BPM.1, 4, 0, None));
+        let mut g = crate::safe_listening::Guard::new(rate, 2);
+        for _ in 0..rate * 60 {
+            let v = synth.next_sample();
+            g.next(v);
+            g.next(v);
+        }
+        assert_eq!((g.stats.limited, g.stats.jumped), (0, 0), "{:?}", g.stats);
+        assert_eq!(g.stats.lowest_steady_db, 0.0);
+    }
 
     /// The frames a clock clicks on over `frames`, with whether each is an accent.
     fn clicks(c: &mut Clock, frames: u64) -> Vec<(u64, bool)> {

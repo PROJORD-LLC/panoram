@@ -215,6 +215,8 @@ fn stream_until_idle() -> Option<()> {
     let rate = config.sample_rate;
     let mut buf = Vec::new();
     let mut tap = crate::playback::own::Tap::new(rate as usize, ch);
+    // Safe listening (safe_listening/guard.rs): every sample on its way out.
+    let mut guard = crate::safe_listening::Guard::new(rate, ch);
     let mut fill = move |len: usize, put: &mut dyn FnMut(usize, f32)| {
         let frames = len / ch;
         match MIXER.lock() {
@@ -239,6 +241,7 @@ fn stream_until_idle() -> Option<()> {
             move |d: &mut [f32], _: &_| {
                 let len = d.len();
                 fill(len, &mut |i, v| {
+                    let v = guard.next(v);
                     d[i] = v;
                     tap.sample(i, v)
                 });
@@ -251,7 +254,7 @@ fn stream_until_idle() -> Option<()> {
             config,
             move |d: &mut [i16], _: &_| {
                 let len = d.len();
-                fill(len, &mut |i, v| d[i] = (v * 32767.0) as i16)
+                fill(len, &mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16)
             },
             |_| {},
             None,

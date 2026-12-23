@@ -303,12 +303,14 @@ fn play_bytes(samples: &[u8]) -> Option<()> {
     };
     // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
     let mut tap = crate::playback::own::Tap::new(out_rate, out_ch);
+    // Safe listening (safe_listening/guard.rs): every sample on its way out.
+    let mut guard = crate::safe_listening::Guard::new(out_rate as u32, out_ch);
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config,
             move |d: &mut [f32], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
                 tap.send()
             },
             |_| {},
@@ -318,7 +320,7 @@ fn play_bytes(samples: &[u8]) -> Option<()> {
             config,
             move |d: &mut [i16], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16, len)
+                fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
             },
             |_| {},
             None,
@@ -345,6 +347,28 @@ const TAIL_MS: u64 = 450;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pano's sounds already sit at a safe level: safe listening's guard passes every one
+    /// unchanged (the 2 ms delay aside), one after another as they'd play.
+    #[test]
+    fn safe_listening_leaves_the_chimes_alone() {
+        crate::safe_listening::set_for_test(true);
+        let all = [Sound::Intro, Sound::Start, Sound::Quit, Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished];
+        let mut g = crate::safe_listening::Guard::new(RATE as u32, CHANNELS);
+        for s in all {
+            let x: Vec<f32> = s.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+            let mut m = crate::safe_listening::meter::Measure::new(RATE as u32, CHANNELS);
+            m.push(&x);
+            if let Some(m) = m.finish() {
+                println!("{s:?}: {:.1} LUFS, {:.1} dBTP", m.lufs, 20.0 * m.true_peak.log10());
+            }
+            for v in x.iter().chain(&[0.0; RATE / 2 * CHANNELS]) {
+                g.next(*v);
+            }
+        }
+        assert_eq!((g.stats.limited, g.stats.jumped), (0, 0), "{:?}", g.stats);
+        assert_eq!(g.stats.lowest_steady_db, 0.0);
+    }
 
     #[test]
     fn sounds_are_48k_16_bit_stereo() {

@@ -66,14 +66,21 @@ impl Playback {
                 let push = push.clone();
                 device.build_input_stream(
                     config.clone(),
-                    move |d: &[f32], _: &_| push(crate::ears::to_mono(d.iter().copied(), channels)),
+                    move |d: &[f32], _: &_| {
+                        // Measured for safe listening, in memory only (safe_listening/apps.rs).
+                        crate::safe_listening::apps::feed(d.iter().copied(), channels, rate as u32);
+                        push(crate::ears::to_mono(d.iter().copied(), channels))
+                    },
                     |e| eprintln!("playback stream error: {e}"),
                     None,
                 )
             }
             cpal::SampleFormat::I16 => device.build_input_stream(
                 config.clone(),
-                move |d: &[i16], _: &_| push(crate::ears::to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels)),
+                move |d: &[i16], _: &_| {
+                    crate::safe_listening::apps::feed(d.iter().map(|&s| s as f32 / 32768.0), channels, rate as u32);
+                    push(crate::ears::to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels))
+                },
                 |e| eprintln!("playback stream error: {e}"),
                 None,
             ),

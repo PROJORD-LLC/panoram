@@ -22,6 +22,8 @@ pub enum Action {
     /// Asleep: listening for Pano's name only (sleep.rs).
     Sleep,
     Wake,
+    /// Safe listening on (true) or off (safe_listening/).
+    SafeListening(bool),
     Quit,
 }
 
@@ -91,13 +93,24 @@ fn tooltip() -> &'static str {
     }
 }
 
-/// The menu's choices for a state, before "Quit Panoram".
-fn choices(s: State) -> &'static [(&'static str, Action)] {
-    match s {
-        State::Awake => &[("Go to sleep", Action::Sleep)],
-        State::Asleep => &[("Wake up", Action::Wake)],
-        State::Off => &[("Turn on", Action::TurnOn)],
-    }
+/// The menu's choices for a state, before "Quit Panoram": the state's, then safe listening's.
+fn choices(s: State) -> Vec<(&'static str, Action)> {
+    let state = match s {
+        State::Awake => ("Go to sleep", Action::Sleep),
+        State::Asleep => ("Wake up", Action::Wake),
+        State::Off => ("Turn on", Action::TurnOn),
+    };
+    let safe = if crate::safe_listening::on() {
+        ("Turn off safe listening", Action::SafeListening(false))
+    } else {
+        ("Turn on safe listening", Action::SafeListening(true))
+    };
+    vec![state, safe]
+}
+
+/// Builds the menu again (safe listening was switched).
+pub fn refresh() {
+    imp::refresh();
 }
 
 #[cfg(windows)]
@@ -267,8 +280,8 @@ const ID_QUIT: i32 = 100;
 fn pick(id: i32) {
     if id == ID_QUIT {
         queue(Action::Quit);
-    } else if let Some((_, a)) = usize::try_from(id - 1).ok().and_then(|i| choices(state()).get(i)) {
-        queue(*a);
+    } else if let Some((_, a)) = usize::try_from(id - 1).ok().and_then(|i| choices(state()).get(i).copied()) {
+        queue(a);
     }
 }
 
@@ -488,8 +501,8 @@ mod imp {
             99 => put("type", Value::from("separator")),
             ID_QUIT => put("label", Value::from("Quit Panoram")),
             n => {
-                if let Some((label, _)) = usize::try_from(n - 1).ok().and_then(|i| choices(state()).get(i)) {
-                    put("label", Value::from(*label));
+                if let Some((label, _)) = usize::try_from(n - 1).ok().and_then(|i| choices(state()).get(i).copied()) {
+                    put("label", Value::from(label));
                 }
             }
         }
@@ -648,7 +661,7 @@ mod imp {
                     p.get("label").and_then(|v| String::try_from(v.try_clone().unwrap()).ok()).unwrap_or_else(|| "-".into())
                 })
                 .collect();
-            assert_eq!(labels, ["Go to sleep", "-", "Quit Panoram"]);
+            assert_eq!(labels, ["Go to sleep", "Turn off safe listening", "-", "Quit Panoram"]);
             conn.call_method(Some(name.as_str()), "/MenuBar", Some("com.canonical.dbusmenu"), "Event", &(1i32, "clicked", Value::from(0i32), 0u32))
                 .unwrap();
             assert_eq!(crate::tray::take_actions(), [crate::tray::Action::Sleep]);
@@ -662,8 +675,12 @@ mod tests {
 
     #[test]
     fn menu_follows_the_state() {
-        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep]);
-        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake]);
-        assert_eq!(choices(State::Off).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::TurnOn]);
+        crate::safe_listening::set_for_test(true);
+        let safe = Action::SafeListening(false);
+        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep, safe]);
+        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake, safe]);
+        assert_eq!(choices(State::Off).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::TurnOn, safe]);
+        crate::safe_listening::set_for_test(false);
+        assert_eq!(choices(State::Awake)[1], ("Turn on safe listening", Action::SafeListening(true)));
     }
 }

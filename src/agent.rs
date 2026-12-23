@@ -1165,6 +1165,13 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
                 }
             }
+            crate::safe_listening::TOOL => match crate::safe_listening::call(&call.input) {
+                Ok(line) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::safe_listening::TOOL.into()));
+                    Ok(note(&line))
+                }
+                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+            },
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

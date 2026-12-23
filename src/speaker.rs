@@ -154,12 +154,14 @@ impl Speaker {
         };
         // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
         let mut tap = crate::playback::own::Tap::new(config.sample_rate as usize, ch);
+        // Safe listening (safe_listening/guard.rs): every sample on its way out.
+        let mut guard = crate::safe_listening::Guard::new(config.sample_rate, ch);
         let stream = match format {
             cpal::SampleFormat::F32 => device.build_output_stream(
                 config,
                 move |d: &mut [f32], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                    fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
                 tap.send()
                 },
                 |_| {},
@@ -169,7 +171,7 @@ impl Speaker {
                 config,
                 move |d: &mut [i16], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16, len)
+                    fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
                 },
                 |_| {},
                 None,
@@ -178,7 +180,7 @@ impl Speaker {
                 config,
                 move |d: &mut [u16], _: &_| {
                     let len = d.len();
-                    fill(&mut |i, v| d[i] = ((v.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
+                    fill(&mut |i, v| d[i] = ((guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
                 },
                 |_| {},
                 None,
