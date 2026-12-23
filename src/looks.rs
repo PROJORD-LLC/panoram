@@ -46,8 +46,8 @@ pub const LOOKS: &[Look] = &[
     Look { name: "InControl", sources: &[("src/orb.rs", "pub fn in_control("), ("src/orb.rs", "pub fn hand("), ("src/orb.rs", "pub(crate) fn feed("), ("src/ripple.rs", "pub fn at(")] },
 ];
 
-static LOOK_FACTS: &str = include_str!("../assets/looks/facts.json");
-static SOUND_FACTS: &str = include_str!("../assets/sounds/facts.json");
+static LOOK_FACTS: &str = include_str!(concat!(env!("OUT_DIR"), "/looks-facts.json"));
+static SOUND_FACTS: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds-facts.json"));
 
 /// A record's sentence once the owner approved it and hasn't rejected it.
 fn approved(r: &Value) -> Option<String> {

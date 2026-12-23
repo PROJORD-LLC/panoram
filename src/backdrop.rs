@@ -33,7 +33,7 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> bool {
     let device = &rs.device;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("backdrop"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("backdrop.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(include_str!(concat!(env!("OUT_DIR"), "/backdrop.wgsl")).into()),
     });
     let uniform_entry = wgpu::BindGroupLayoutEntry {
         binding: 0,

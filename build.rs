@@ -7,6 +7,7 @@ fn main() {
     build_facts();
     compress_fonts();
     list_descriptions();
+    minify_embedded();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/panoram.ico")
@@ -39,12 +40,75 @@ fn list_descriptions() {
         s.push_str(&format!("pub static {name}: &[(&str, &str)] = &[\n"));
         for p in &files {
             let tool = p.file_stem().unwrap_or_default().to_string_lossy();
-            s.push_str(&format!("    ({tool:?}, include_str!({:?})),\n", p.to_string_lossy()));
+            // Built in without the spaces between values (the same JSON).
+            let text = std::fs::read_to_string(p).expect("reading a description");
+            let small = out_dir().join(format!("{}-{tool}.json", name.to_lowercase()));
+            std::fs::write(&small, minify_json(&text)).expect("writing a description");
+            s.push_str(&format!("    ({tool:?}, include_str!({:?})),\n", small.to_string_lossy()));
         }
         s.push_str("];\n");
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out.join("descriptions.rs"), s).expect("writing the descriptions list");
+}
+
+fn out_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap())
+}
+
+/// Text built into Panoram, without what only people read: the JSON files without the spaces
+/// between values, the shaders without comments and indentation. The program reads the same
+/// values and the graphics card gets the same code; the files in the repo stay as they are.
+fn minify_embedded() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (from, to) in [
+        ("assets/projord-look.json", "projord-look.json"),
+        ("assets/looks/facts.json", "looks-facts.json"),
+        ("assets/sounds/facts.json", "sounds-facts.json"),
+        ("src/neural/speech.wgsl", "speech.wgsl"),
+        ("src/neural/shaders.wgsl", "shaders.wgsl"),
+        ("src/backdrop.wgsl", "backdrop.wgsl"),
+    ] {
+        println!("cargo:rerun-if-changed={from}");
+        let text = std::fs::read_to_string(root.join(from)).unwrap_or_else(|e| panic!("reading {from}: {e}"));
+        let small = if from.ends_with(".json") { minify_json(&text) } else { minify_wgsl(&text) };
+        std::fs::write(out_dir().join(to), small).unwrap_or_else(|e| panic!("writing {to}: {e}"));
+    }
+}
+
+/// JSON without whitespace outside strings: the same values.
+fn minify_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for c in s.chars() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if !c.is_whitespace() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// WGSL without `//` comments, indentation and empty lines (WGSL has no strings, so `//` always
+/// starts a comment): the same shader.
+fn minify_wgsl(s: &str) -> String {
+    assert!(!s.contains("/*"), "minify_wgsl handles only // comments");
+    s.lines()
+        .map(|l| l.split("//").next().unwrap_or("").trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// ONNX Runtime with DirectML, from Microsoft's NuGet packages, pinned and checked by hash. The
