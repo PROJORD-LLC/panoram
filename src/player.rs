@@ -36,6 +36,11 @@ const LOST_AFTER: f64 = 0.3;
 /// A pixel counts as changed when a colour channel moves by more than this, which skips
 /// dithering and video noise.
 const PIXEL_MOVED: u8 = 30;
+/// What the screen capture itself adds between two captures of an unchanged screen, per colour
+/// channel. Measured (`capture_noise`, Windows, Dec 23, 2026): 0 in 33 of 40 pairs 150 ms apart,
+/// the other 7 being real changes on screen. Captures are exact copies, so the purchase guard
+/// treats any change above this as real; a faint prompt edge counts too.
+const CAPTURE_NOISE: u8 = 0;
 /// Pixels compared per region, at most, so a comparison stays well under a millisecond.
 const DIFF_SAMPLES: f64 = 20_000.0;
 
@@ -684,8 +689,9 @@ impl Drop for Input {
 }
 
 /// Whether `r` ([x0, y0, x1, y1] in pixels) differs between two pictures of the same size: more
-/// than `share` of the compared pixels changed (0: any of them).
-fn differs<A, B>(a: &A, b: &B, r: [u32; 4], share: f64) -> bool
+/// than `share` of the compared pixels changed (0: any of them), a pixel counting as changed when
+/// a colour channel moves by more than `tol`.
+fn differs<A, B>(a: &A, b: &B, r: [u32; 4], share: f64, tol: u8) -> bool
 where
     A: GenericImageView<Pixel = Rgba<u8>>,
     B: GenericImageView<Pixel = Rgba<u8>>,
@@ -697,7 +703,7 @@ where
         for x in (x0..x1).step_by(st as usize) {
             n += 1;
             let (p, q) = (a.get_pixel(x, y), b.get_pixel(x, y));
-            if (0..3).any(|c| p[c].abs_diff(q[c]) > PIXEL_MOVED) {
+            if (0..3).any(|c| p[c].abs_diff(q[c]) > tol) {
                 hit += 1;
             }
         }
@@ -779,7 +785,7 @@ impl Seen {
         let (w, h) = (frame.width(), frame.height());
         let mid = image::imageops::crop_imm(frame, w / 4, h / 4, w - w / 2, h - h / 2);
         let moved = match &self.middle {
-            Some(m) if m.dimensions() == mid.dimensions() => differs(m, &*mid, [0, 0, m.width(), m.height()], 0.0),
+            Some(m) if m.dimensions() == mid.dimensions() => differs(m, &*mid, [0, 0, m.width(), m.height()], 0.0, CAPTURE_NOISE),
             _ => true,
         };
         if moved {
@@ -1015,7 +1021,7 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
             }
             let (x0, y0) = (to_phys(r[0]).saturating_sub(px0), to_phys(r[1]).saturating_sub(py0));
             let (x1, y1) = (to_phys(r[2]).saturating_sub(px0).min(img.width()), to_phys(r[3]).saturating_sub(py0).min(img.height()));
-            differs(p, &img, [x0, y0, x1, y1], 0.02)
+            differs(p, &img, [x0, y0, x1, y1], 0.02, PIXEL_MOVED)
         };
         let holds = |c: &Cond, lead: f64| -> bool {
             match c {
@@ -1337,6 +1343,33 @@ mod tests {
         let t = Instant::now();
         let ok = crate::door::fast_keys_ok();
         println!("the middle read ({ok}) in {:?}", t.elapsed());
+    }
+
+    /// How much two captures of the screen differ when nothing on it changed: the noise the
+    /// capture itself adds. Noise would show in every pair, so the smallest pair's largest change
+    /// is the capture's noise, even while something on the screen moves now and then.
+    /// `cargo test --profile quick player::tests::capture_noise -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn capture_noise() {
+        let monitor = screen::primary_monitor().unwrap();
+        let grab = || {
+            let f = monitor.capture_image().unwrap();
+            let (w, h) = (f.width(), f.height());
+            image::imageops::crop_imm(&f, w / 4, h / 4, w - w / 2, h - h / 2).to_image()
+        };
+        let mut prev = grab();
+        let mut largest = vec![];
+        for _ in 0..40 {
+            std::thread::sleep(FRAME_EVERY);
+            let next = grab();
+            let most = prev.pixels().zip(next.pixels()).map(|(p, q)| (0..3).map(|c| p[c].abs_diff(q[c])).max().unwrap()).max().unwrap();
+            largest.push(most);
+            prev = next;
+        }
+        largest.sort();
+        println!("largest change per pair of captures, sorted: {largest:?}");
+        println!("capture noise (smallest pair): {}", largest[0]);
     }
 
     #[test]
