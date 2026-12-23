@@ -359,6 +359,10 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "Pano, what's the capital of Australia?", None, "question"),
     (&[], &[], "tell me the most recent news", None, "question"),
     (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
+    // Exact answers the computer gives (exact/) only once the router lets them through (Dec 23, 2026).
+    (&[], &[], "Pano, what time is it in Tokyo?", None, "question"),
+    (&[], &[], "set a timer for 10 minutes", None, "quick"),
+    (&["(Pano replied) It's 3:34 AM in Tokyo."], &[], "and in London?", None, "question"),
     (&[], &[], "Pano, what version are you?", None, "question"),
     (&[], &[], "hey Sam, what time does your flight land?", None, "ignore"),
     (&[], &[], "could you quit talking out loud", None, "pano"),

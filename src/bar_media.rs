@@ -15,6 +15,9 @@
 //!   title and who it's by, and the track under them, a line with rounded ends whose played part
 //!   fills smoothly as it plays. A video clip Pano plays (clip/) shows its picture above them, as
 //!   wide as the row and at most VIDEO_MAX_H tall, with the one corner.
+//! - **A timer** (exact/timer.rs), in a panel too: the time left as a clock over "Timer" (with
+//!   "+2" when two more run), and the track under them, full when it starts and emptying as it
+//!   runs. Only the next to end shows; it stays up while any runs.
 //! - **The checkout's room**: left empty (clear), with the checkout's own window in it.
 
 use crate::bar_style::{
@@ -24,6 +27,9 @@ use crate::bar_style::{
 use crate::cards::{Card, Fitted, Pic};
 use crate::orb::usage_colour;
 use crate::overlay::{layout, mix, over, smoothstep, TextBlock};
+
+/// How long the bar keeps drawing after a timer's clock changes: a frame or two.
+const TICK_DRAW: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The widest a card's name gets, of the room there is, so its other lines keep the most.
 const NAME_SHARE: f32 = 0.4;
@@ -108,6 +114,19 @@ impl Player {
     }
 }
 
+/// A timer's panel (exact/timer.rs): its words, the track under them, and when it ends.
+struct TimerView {
+    text: TextBlock,
+    /// The words' and track's width, the panel's size, and the track's top within its inside.
+    w: f32,
+    h: f32,
+    track_y: f32,
+    ends: std::time::Instant,
+    total: std::time::Duration,
+    /// What the words say (the clock, how many more, the language): laid out again when it changes.
+    key: (String, usize, &'static str),
+}
+
 /// A video clip's picture: its box and the latest frame fitted into it.
 struct Video {
     w: f32,
@@ -128,6 +147,9 @@ pub(crate) struct Media {
     player: Option<Player>,
     player_version: u64,
     checkout: bool,
+    timer: Option<TimerView>,
+    /// When the timer's words last changed: drawn again then (once a second while it runs).
+    timer_ticked: Option<std::time::Instant>,
     pub reduce: bool,
     /// A payment card from Projord Wallet (paycard.rs), above the cards, with its message.
     pay: Option<crate::paycard::Shown>,
@@ -142,6 +164,7 @@ enum Block {
     Pay,
     Cards,
     Player,
+    Timer,
     Checkout,
 }
 
@@ -251,6 +274,7 @@ impl Media {
                 self.player_version = 0;
             }
         }
+        changed |= self.sync_timer(dpi, max_w);
         // A new picture from the video: fitted into its box now, drawn on the next frame.
         if let Some(v) = self.player.as_mut().and_then(|p| p.video.as_mut()) {
             if let Some((pic, version)) = crate::clip::frame().filter(|(_, n)| *n != v.version) {
@@ -261,13 +285,44 @@ impl Media {
         changed
     }
 
-    /// Whether the bar should stay up for it (a player or a checkout), whatever else expires.
+    /// Takes in the next timer to end: laid out again when its words change. Returns whether
+    /// the size may have changed.
+    fn sync_timer(&mut self, dpi: f32, max_w: f32) -> bool {
+        let Some(sign) = crate::exact::timer::sign() else {
+            self.timer_ticked = None;
+            return self.timer.take().is_some();
+        };
+        let key = (crate::exact::timer::clock(sign.left), sign.more, sign.lang);
+        let ends = std::time::Instant::now() + sign.left;
+        if let Some(t) = self.timer.as_mut().filter(|t| t.key == key) {
+            t.ends = ends;
+            return false;
+        }
+        let d = dpi;
+        let pad = PAD * d;
+        let label = crate::exact::say::timer_label(sign.lang);
+        let label = if sign.more > 0 { format!("{label} +{}", sign.more) } else { label.to_string() };
+        let lines: Vec<(&str, bool, usize)> = vec![(key.0.as_str(), false, 1), (label.as_str(), false, 1)];
+        let text_w = (max_w - 2.0 * pad).max(MIN_TEXT_W * d);
+        let text = layout(&lines, TEXT_PX * d, LINE * d, text_w, &[]);
+        // At least a block wide, panel included, so it keeps its size as the clock counts down.
+        let w = (text.w as f32).max(BLOCK_W * d - 2.0 * pad).min(text_w);
+        let track_y = text.h as f32 + HALF * d;
+        let h = track_y + TRACK * d + 2.0 * pad;
+        let resized = self.timer.as_ref().is_none_or(|t| t.w != w || t.h != h);
+        self.timer = Some(TimerView { text, w, h, track_y, ends, total: sign.total, key });
+        self.timer_ticked = Some(std::time::Instant::now());
+        resized
+    }
+
+    /// Whether the bar should stay up for it (a player, a timer or a checkout), whatever else
+    /// expires.
     pub fn holds(&self) -> bool {
-        self.player.is_some() || self.checkout
+        self.player.is_some() || self.timer.is_some() || self.checkout
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.player.is_none() && !self.checkout && self.pay.is_none()
+        self.rows.is_empty() && self.player.is_none() && self.timer.is_none() && !self.checkout && self.pay.is_none()
     }
 
     /// Where the checkout starts: under the words (the media area starts PAD
@@ -282,7 +337,7 @@ impl Media {
     fn blocks(&self) -> impl Iterator<Item = (Block, f32, f32, f32)> {
         let d = self.dpi;
         let lead = self.lead();
-        let mut out = [(Block::Pay, 0.0, 0.0, 0.0); 4];
+        let mut out = [(Block::Pay, 0.0, 0.0, 0.0); 5];
         let mut n = 0;
         let mut y = 0.0;
         let mut add = |b: Block, w: f32, h: f32| {
@@ -301,6 +356,9 @@ impl Media {
         if let Some(p) = &self.player {
             let (w, h) = p.size(d);
             add(Block::Player, w, h);
+        }
+        if let Some(t) = &self.timer {
+            add(Block::Timer, t.w + 2.0 * PAD * d, t.h);
         }
         if self.checkout {
             add(Block::Checkout, lead + CHECKOUT_W * d, CHECKOUT_H * d);
@@ -328,7 +386,9 @@ impl Media {
     /// Whether anything but the payment card moves.
     pub fn animating_besides_card(&self) -> bool {
         let orbs = !self.reduce && self.rows.iter().any(|r| matches!(r.pic, PicView::Orb(_, e) if !e.still));
-        orbs || self.player.as_ref().is_some_and(|p| p.now.playing)
+        // A timer's clock: drawn for a moment each time it changes (a second), not every frame.
+        let ticking = self.timer_ticked.is_some_and(|t| t.elapsed() < TICK_DRAW);
+        orbs || ticking || self.player.as_ref().is_some_and(|p| p.now.playing)
     }
 
     /// Whether the payment card tilts.
@@ -389,7 +449,7 @@ impl Media {
                 continue;
             }
             let ly = y - top;
-            let w = if matches!(b, Block::Cards | Block::Player) { w.max(self.fill_w) } else { w };
+            let w = if matches!(b, Block::Cards | Block::Player | Block::Timer) { w.max(self.fill_w) } else { w };
             if x >= w {
                 return;
             }
@@ -397,6 +457,7 @@ impl Media {
                 Block::Pay | Block::Checkout => {}
                 Block::Cards => self.paint_cards(x, ly, w, t, c, a, k),
                 Block::Player => self.paint_player(x, ly, w, h, c, a, k),
+                Block::Timer => self.paint_timer(x, ly, w, h, c, a, k),
             }
             return;
         }
@@ -484,6 +545,25 @@ impl Media {
             text_px(&p.text, tx, y - p.text_y, c, a, k);
             track_px(tx, y - p.track_y, p.w, TRACK * d, p.now.fraction(), c, a, k);
         }
+    }
+
+    /// A pixel of a timer's panel: the clock and its label, and the track emptying under them.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_timer(&self, x: f32, y: f32, w: f32, h: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        let Some(t) = &self.timer else { return };
+        let d = self.dpi;
+        if Self::panel(x, y, w, h, d, c, a, k) <= 0.0 {
+            return;
+        }
+        let pad = PAD * d;
+        let (x, y) = (x - pad, y - pad);
+        if x < 0.0 || y < 0.0 {
+            return;
+        }
+        text_px(&t.text, x, y, c, a, k);
+        let left = t.ends.saturating_duration_since(std::time::Instant::now()).as_secs_f32();
+        let frac = (left / t.total.as_secs_f32().max(0.001)).clamp(0.0, 1.0);
+        track_px(x, y - t.track_y, w - 2.0 * pad, TRACK * d, Some(frac), c, a, k);
     }
 
     fn paint_pic(&self, pic: &PicView, x: f32, y: f32, t: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
