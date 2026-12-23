@@ -8,8 +8,9 @@
 //! 600 ms: 5 correlators of 24 blocks plus a 32-block window, 4 ms each, sonora-aec3 common.rs),
 //! which covers Bluetooth speakers.
 //!
-//! Where the speakers' sound can't be recorded, nothing here runs and the microphone's sound is
-//! used as it is.
+//! Where the speakers' sound can't be recorded (macOS before 14.6, Linux without a monitor input),
+//! Panoram's own sound is the reference instead (playback.rs `own`): its voice, chimes, clips and
+//! metronome are taken out, other apps' sound isn't.
 
 use crossbeam_channel::{Receiver, Sender};
 use sonora::config::EchoCanceller;

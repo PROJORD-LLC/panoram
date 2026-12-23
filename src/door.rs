@@ -47,6 +47,30 @@ pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &A
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
 }
 
+/// Before the AI opens a page whose address it built (agent.rs `open_page`): asked about only
+/// when the address carries something Panoram saw (on the screen, on the clipboard, in a file
+/// read this task) that the user didn't say, and the site isn't one the user trusts
+/// (guard.rs `user_web_sites`). Links the user asked for, and links clicked on a page, aren't
+/// asked about (owner, Dec 23).
+pub fn open_page(url: &str) -> anyhow::Result<()> {
+    if crate::guard::own_site(url, &crate::guard::user_web_sites()) {
+        return Ok(());
+    }
+    let words = crate::screen_guard::user_words();
+    let clipboard = crate::connect::clipboard_text().unwrap_or_default();
+    let screen = crate::screen_guard::read::read_window().unwrap_or_default();
+    let files = crate::screen_guard::reads().join("\n");
+    let seen = [("the screen", screen.as_str()), ("the clipboard", clipboard.as_str()), ("a file", files.as_str())];
+    let Some(from) = crate::guard::carries(url, &words, &seen) else { return Ok(()) };
+    let host = url.split_once("://").map(|(_, r)| r).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or(url).trim_start_matches("www.").to_string();
+    crate::screen_guard::ask_spoken(&format!("Should I open a page on {host}? Its address carries something from {from}."), &format!("open a page on {host}"))
+}
+
+/// Text read from a file in this task (sheets.rs `read_file`), for [`open_page`].
+pub fn note_read(text: &str) {
+    crate::screen_guard::note_read(text)
+}
+
 /// What a write into a file or a sheet would do (owner, Dec 23: the door judges the action in
 /// context, not the program).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

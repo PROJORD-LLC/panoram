@@ -1124,6 +1124,8 @@ struct Task {
     /// What changed since the user's yes to a kind ([`sight::differs`], or another window): the
     /// next question for that kind says it.
     changed: Option<(What, String)>,
+    /// Text read from files in this task (door.rs `open_page`).
+    reads: Vec<String>,
 }
 
 static TASK: Mutex<Option<Task>> = Mutex::new(None);
@@ -1146,6 +1148,7 @@ pub fn begin(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool
             turn: 0,
             repeating: false,
             changed: None,
+            reads: vec![],
         });
     }
     crate::stop_signs::begin();
@@ -2044,6 +2047,20 @@ pub(crate) fn stop_task() {
 /// The running task's stop flag.
 pub(crate) fn task_cancel() -> Option<Arc<AtomicBool>> {
     TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.cancel.clone()))
+}
+
+/// Text read from a file during the task (door.rs `note_read`).
+pub(crate) fn note_read(text: &str) {
+    if let Ok(mut t) = TASK.lock() {
+        if let Some(t) = t.as_mut() {
+            t.reads.push(text.to_string());
+        }
+    }
+}
+
+/// What was read from files during the task.
+pub(crate) fn reads() -> Vec<String> {
+    TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.reads.clone())).unwrap_or_default()
 }
 
 /// The user's own words for the running task.

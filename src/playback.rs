@@ -111,6 +111,97 @@ impl Playback {
     }
 }
 
+/// Panoram's own sound (its voice, chimes, clips and the metronome) as it goes to the speakers:
+/// the echo canceller's reference where the speakers' sound can't be recorded (macOS before 14.6,
+/// Linux without a PulseAudio or PipeWire monitor input). Then at least what Panoram plays is
+/// taken out of what the microphone hears, as call apps do with their own call's sound; other
+/// apps' sound can't be.
+pub mod own {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// The rate the reference goes to the canceller at: every source is brought to it.
+    pub const RATE: usize = 48_000;
+
+    static ON: AtomicBool = AtomicBool::new(false);
+    static TX: Mutex<Option<crossbeam_channel::Sender<(Instant, Vec<f32>)>>> = Mutex::new(None);
+
+    /// Panoram's own sound from now on, for the echo canceller (ears.rs).
+    pub fn subscribe() -> crossbeam_channel::Receiver<(Instant, Vec<f32>)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        if let Ok(mut t) = TX.lock() {
+            *t = Some(tx);
+        }
+        ON.store(true, Ordering::Relaxed);
+        rx
+    }
+
+    /// Collects one output stream's first channel as it's written, and hands each callback's
+    /// worth on at [`RATE`]. Costs nothing while no one subscribed.
+    pub struct Tap {
+        rate: usize,
+        ch: usize,
+        buf: Vec<f32>,
+    }
+
+    impl Tap {
+        pub fn new(rate: usize, ch: usize) -> Tap {
+            Tap { rate: rate.max(1), ch: ch.max(1), buf: vec![] }
+        }
+
+        /// One sample written at index `i` of the interleaved output.
+        pub fn sample(&mut self, i: usize, v: f32) {
+            if i % self.ch == 0 && ON.load(Ordering::Relaxed) {
+                self.buf.push(v);
+            }
+        }
+
+        /// The callback's samples, sent on.
+        pub fn send(&mut self) {
+            if self.buf.is_empty() {
+                return;
+            }
+            let out = resample(&self.buf, self.rate, RATE);
+            self.buf.clear();
+            if let Ok(mut t) = TX.lock() {
+                if t.as_ref().is_some_and(|tx| tx.send((Instant::now(), out)).is_err()) {
+                    *t = None;
+                    ON.store(false, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// Straight-line resampling: enough for a reference the canceller lines up itself.
+    pub fn resample(x: &[f32], from: usize, to: usize) -> Vec<f32> {
+        if from == to || x.is_empty() {
+            return x.to_vec();
+        }
+        let n = ((x.len() as u64 * to as u64) / from as u64).max(1) as usize;
+        (0..n)
+            .map(|i| {
+                let p = i as f64 * from as f64 / to as f64;
+                let k = p.floor() as usize;
+                let f = (p - k as f64) as f32;
+                let a = x[k.min(x.len() - 1)];
+                let b = x[(k + 1).min(x.len() - 1)];
+                a + (b - a) * f
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn resamples() {
+            assert_eq!(super::resample(&[0.0, 1.0], 24_000, 48_000).len(), 4);
+            assert_eq!(super::resample(&[0.5; 480], 48_000, 48_000).len(), 480);
+            assert_eq!(super::resample(&[0.5; 441], 44_100, 48_000).len(), 480);
+        }
+    }
+}
+
 /// Whether audio is loud enough to hold speech worth comparing.
 pub fn audible(samples: &[f32]) -> bool {
     if samples.is_empty() {

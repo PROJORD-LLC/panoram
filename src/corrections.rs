@@ -229,6 +229,15 @@ pub fn show() {
 }
 
 /// How many lessons and names misheard the store holds.
+/// Forgets the lesson learned last ("forget that"), and returns it; None when there's none.
+pub fn forget_last() -> Option<String> {
+    update(|entries| {
+        let i = entries.iter().rposition(|e| e.as_lesson().is_some())?;
+        let gone = entries.remove(i);
+        gone.as_lesson().map(|l| l.lesson.text.clone())
+    })
+}
+
 pub fn counts() -> (usize, usize) {
     read(|e| {
         let names = e.iter().filter(|x| matches!(x, Entry::Heard(_))).count();
@@ -366,6 +375,7 @@ mod tests {
             used: 0,
             bad: 0,
             quick: 0.0,
+            from: String::new(),
         };
         let store = Store {
             entries: vec![

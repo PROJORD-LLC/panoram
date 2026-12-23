@@ -318,12 +318,15 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
         crate::logs::append("metronome", &format!("speakers: {e}"));
         let _ = failed.try_send(());
     };
+    // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
+    let mut tap = crate::playback::own::Tap::new(rate as usize, channels);
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config,
             move |d: &mut [f32], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| d[i] = v, len)
+                fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                tap.send()
             },
             on_error,
             None,
