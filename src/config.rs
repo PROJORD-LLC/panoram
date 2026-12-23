@@ -191,6 +191,10 @@ pub struct Config {
     /// Whether the one-time "share usage data?" question was answered (either way).
     #[serde(default)]
     pub usage_asked: bool,
+    /// Pano has said that usage data is now part of the Training Program (usage_notice.rs), to
+    /// someone who had `share_usage` on.
+    #[serde(default)]
+    pub usage_merge_told: bool,
     /// The user turned off starting Panoram with the computer (part K); on by default.
     #[serde(default)]
     pub autostart_off: bool,

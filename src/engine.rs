@@ -2086,6 +2086,7 @@ fn controller(
     crate::checkout::set_voice(&ui, &speak);
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
+    crate::usage_notice::set_voice(&ui, &speak);
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
