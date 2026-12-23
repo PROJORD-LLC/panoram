@@ -114,6 +114,7 @@ pub fn write(w: &Write, place: &str) -> anyhow::Result<()> {
 
 /// After `buy`'s yes, the checkout page's own Pay press goes through once (connectors/builtin.rs).
 pub fn allow_checkout(order: &str) {
+    crate::tone::note(crate::tone::Moment::Money);
     crate::screen_guard::allow_checkout(order)
 }
 

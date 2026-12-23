@@ -1540,6 +1540,7 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
         }
         What::Delete if crate::stop_signs::never::empties_bin(&what) || re(FOR_GOOD).is_match(&what) => {
             for_good = true;
+            crate::tone::note(crate::tone::Moment::Deleted);
             let bin = crate::stop_signs::never::empties_bin(&what);
             crate::stop_signs::never::for_good_question(bin, !bin, None).unwrap_or_else(|| w.question().to_string())
         }

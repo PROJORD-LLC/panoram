@@ -36,7 +36,8 @@ use crate::lock;
 
 /// Version of the `said` fields. 2: a task also has how long it took and how many steps it
 /// took and failed (what usage data recorded, merged into the Training Program, Dec 23, 2026).
-pub const VERSION: u32 = 2;
+/// 3: the tone in effect, the moment, a tone set, and the member's reaction to the reply.
+pub const VERSION: u32 = 3;
 /// Sentences kept a day.
 pub const MAX_DAY: u32 = 1000;
 /// Most sentences in one conversation recording.
@@ -47,8 +48,10 @@ pub const EVERY: Duration = Duration::from_secs(10 * 60);
 pub const SETTLE: Duration = Duration::from_secs(60);
 /// A sentence whose task is still running waits up to this long for it to end.
 pub const HOLD: Duration = Duration::from_secs(30 * 60);
-/// A sentence this soon after the one before can correct it.
+/// A sentence this soon after the one before can correct it, or react to its reply.
 pub const CORRECTION: Duration = Duration::from_secs(20);
+/// A reply that asked something and got no answer this long after is `ignored`.
+pub const NO_ANSWER: Duration = Duration::from_secs(20);
 /// Longest words, reply and request kept, in characters.
 const MAX_TEXT: usize = 1000;
 const MAX_REPLY: usize = 4000;
@@ -135,6 +138,21 @@ pub struct Said {
     /// The sentence after, which corrects this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrected_by: Option<u64>,
+    /// The tone tag kept when this was said (tone.rs); None: Pano's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    /// The moment given to the main model with its reply (tone.rs `Moment`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moment: Option<String>,
+    /// This sentence changed the tone: the tag kept ("default" for Pano's default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone_set: Option<String>,
+    /// What the member did right after Pano's reply ([`Reaction`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<String>,
+    /// The reply ended in a question.
+    #[serde(skip)]
+    asked: bool,
     #[serde(skip)]
     at: Option<Instant>,
     #[serde(skip)]
@@ -243,11 +261,16 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     let now = chrono::Utc::now().timestamp_millis();
     let mut s = make(text, heard, route, routed, &front, busy, now);
     s.at = Some(Instant::now());
+    let speaking = crate::voice::speaking_now();
     let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(prev) = list.last_mut() {
-        if prev.at.is_some_and(|a| a.elapsed() < CORRECTION) && corrects(prev, &s.words, crate::actor::correcting().is_some()) {
+        let soon = prev.at.is_some_and(|a| a.elapsed() < CORRECTION);
+        if soon && corrects(prev, &s.words, crate::actor::correcting().is_some()) {
             prev.corrected_by = Some(s.id);
             s.corrects = Some(prev.id);
+        }
+        if soon {
+            react(prev, &s.words, speaking);
         }
     }
     let id = s.id;
@@ -260,6 +283,101 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     });
     LAST.store(id, Ordering::SeqCst);
     Some(id)
+}
+
+/// What the member did right after a reply, decided by code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    /// The next sentence was only laughter.
+    Laughed,
+    /// Spoke while Pano was still saying the reply.
+    CutOff,
+    /// Said it again or corrected it (`corrected_by`).
+    ReAsked,
+    /// The next sentence changed the tone.
+    ToneChanged,
+    /// The reply asked something and no answer came within [`NO_ANSWER`].
+    Ignored,
+}
+
+impl Reaction {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Reaction::Laughed => "laughed",
+            Reaction::CutOff => "cut_off",
+            Reaction::ReAsked => "re_asked",
+            Reaction::ToneChanged => "tone_changed",
+            Reaction::Ignored => "ignored",
+        }
+    }
+}
+
+/// Notes on `prev` what the sentence `now` said right after its reply shows. `speaking`: Pano's
+/// voice was still going when `now` was heard. The first reaction found stays.
+fn react(prev: &mut Said, now: &str, speaking: bool) {
+    if !prev.replied || prev.reaction.is_some() {
+        return;
+    }
+    let r = if prev.corrected_by.is_some() {
+        Some(Reaction::ReAsked)
+    } else if speaking {
+        Some(Reaction::CutOff)
+    } else if is_laughter(now) {
+        Some(Reaction::Laughed)
+    } else {
+        None
+    };
+    prev.reaction = r.map(|r| r.tag().to_string());
+}
+
+/// Whether the words are only laughter, as speech recognition writes it ("haha", "(laughs)").
+pub fn is_laughter(words: &str) -> bool {
+    let lower = words.to_lowercase();
+    let tokens: Vec<&str> = lower.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let repeats = |w: &str, unit: &str| {
+        let core = w.trim_end_matches('h');
+        core.len() >= 2 && core.len() % 2 == 0 && core.as_bytes().chunks(2).all(|c| c == unit.as_bytes())
+    };
+    let laugh = |w: &str| {
+        repeats(w, "ha") || repeats(w, "he") || matches!(w, "lol" | "lmao" | "laughs" | "laughing" | "laughter" | "chuckles" | "chuckling")
+    };
+    let named = |w: &str| matches!(w, "lol" | "lmao" | "laughs" | "laughing" | "laughter" | "chuckles" | "chuckling");
+    // "ha" or "hah" alone is a word of its own; laughter has at least two beats.
+    let beats: usize = tokens.iter().map(|w| w.trim_end_matches('h').len() / 2).sum();
+    !tokens.is_empty() && tokens.iter().all(|w| laugh(*w)) && (beats >= 2 || tokens.iter().any(|w| named(*w)))
+}
+
+/// The main model changed the tone while handling sentence `id`: kept with it, and the reply
+/// just before, when it came within [`CORRECTION`], counts as `tone_changed`.
+pub fn tone_set(id: Option<u64>, tag: &str) {
+    let Some(id) = id else { return };
+    if let Ok(mut list) = SAID.lock() {
+        let Some(at) = list.iter().position(|s| s.id == id) else { return };
+        list[at].tone_set = Some(tag.to_string());
+        if at > 0 {
+            let near = list[at - 1].at.zip(list[at].at).is_some_and(|(a, b)| b.saturating_duration_since(a) < CORRECTION);
+            let prev = &mut list[at - 1];
+            if near && prev.replied && prev.reaction.is_none() {
+                prev.reaction = Some(Reaction::ToneChanged.tag().to_string());
+            }
+        }
+    }
+}
+
+/// Replies that asked something and got no answer within [`NO_ANSWER`] become `ignored`.
+fn mark_ignored(list: &mut [Said]) {
+    for i in 0..list.len() {
+        let next_at = list.get(i + 1).and_then(|n| n.at);
+        let s = &mut list[i];
+        if !s.asked || s.reaction.is_some() {
+            continue;
+        }
+        let Some(at) = s.at else { continue };
+        let answered = next_at.is_some_and(|n| n.saturating_duration_since(at) < NO_ANSWER);
+        if !answered && (next_at.is_some() || at.elapsed() >= NO_ANSWER) {
+            s.reaction = Some(Reaction::Ignored.tag().to_string());
+        }
+    }
 }
 
 /// The last sentence kept, if any.
@@ -300,8 +418,11 @@ pub fn task_steps(id: Option<u64>, actions: u32, failed: u32) {
 /// Pano answered sentence `id` in words. `by`: whose model wrote it, when Panoram knows.
 pub fn reply(id: Option<u64>, text: &str, by: Option<&str>) {
     let Some(id) = id else { return };
+    let moment = crate::tone::last_moment();
     with_said(id, |s| {
         s.replied = true;
+        s.asked = text.trim_end().ends_with('?');
+        s.moment = moment.map(str::to_string);
         s.reply_by = Some(by.unwrap_or("unknown").to_string());
         if s.hidden.is_none() && by.is_some_and(reply_kept) {
             s.reply = Some(clip(text, MAX_REPLY));
@@ -373,6 +494,11 @@ fn make(text: &str, heard: Option<(String, String)>, route: &str, routed: Option
         reply: None,
         corrects: None,
         corrected_by: None,
+        tone: crate::tone::current_tag(),
+        moment: None,
+        tone_set: None,
+        reaction: None,
+        asked: false,
         at: None,
         task_id: None,
         task_reply: None,
@@ -533,6 +659,7 @@ pub(crate) fn tick(paused: bool) {
 pub(crate) fn flush(force: bool) {
     let mut take: Vec<Said> = {
         let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        mark_ignored(&mut list);
         let (ready_now, wait): (Vec<Said>, Vec<Said>) = list.drain(..).partition(|s| ready(s, force));
         *list = wait;
         ready_now
@@ -620,6 +747,16 @@ fn write(root: &std::path::Path, said: &[Said], to: &lock::To) -> anyhow::Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn laughter_is_told_apart() {
+        for yes in ["haha", "Hahaha!", "ha ha", "(laughs)", "[Laughter]", "lol", "hehe", "hahah"] {
+            assert!(super::is_laughter(yes), "{yes}");
+        }
+        for no in ["", "that's funny", "haha okay open Spotify", "ha", "hello", "hah"] {
+            assert!(!super::is_laughter(no), "{no}");
+        }
+    }
+
     use super::*;
     use crate::router::Intent;
 

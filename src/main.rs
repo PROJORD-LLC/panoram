@@ -130,6 +130,7 @@ mod spoken;
 mod daisy;
 mod uncover;
 mod moments;
+mod tone;
 mod usage_notice;
 mod heard_fixes;
 mod corrections;
