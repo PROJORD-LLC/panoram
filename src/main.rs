@@ -1479,6 +1479,8 @@ impl App {
             self.cfg.agreed_install_id = self.cfg.install_id.clone();
         }
         let sent_any = !std::mem::take(&mut self.cfg.install_id).is_empty();
+        // Every item's Can interrupt goes too, here and in the account (interruptions.rs).
+        interruptions::revoke_all();
         self.set_share_usage(false);
         self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         self.cfg.save();

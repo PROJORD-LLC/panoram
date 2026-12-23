@@ -194,11 +194,15 @@ fn grant(item: &str) -> Result<()> {
     fetch_sounds(item);
     log_line(&format!("{item}: allowed"));
     if permissions::approved(item).is_some_and(|a| a.live) {
+        // The key's grant also sets the state in the account.
         if let Err(e) = live::grant(item) {
             // Not allowed after all if the key couldn't be made: nothing half done.
-            let _ = items::set_permission(item, kind_of(item), &name_of(item), CAN_INTERRUPT, "turned-off");
+            let _ = items::set_permission(item, kind_of(item), &name_of(item), CAN_INTERRUPT, "not-asked");
             return Err(e);
         }
+    } else {
+        // Kept in the Projord account, which every computer and Connections follow.
+        live::set_state_soon(item, "allowed");
     }
     live::poke();
     Ok(())
@@ -208,9 +212,8 @@ fn grant(item: &str) -> Result<()> {
 /// revoked in the account at once.
 pub fn revoke(item: &str) -> Result<()> {
     revoke_in(&crate::config::app_dir(), item)?;
-    if permissions::approved(item).is_some_and(|a| a.live) {
-        live::revoke_soon(item);
-    }
+    // In the account too, which revokes a connector's key there at once.
+    live::set_state_soon(item, "turned-off");
     Ok(())
 }
 
@@ -227,12 +230,25 @@ fn revoke_in(root: &Path, item: &str) -> Result<()> {
     Ok(())
 }
 
+/// "Delete my data" (owner, Dec 23, 2026): every item's Can interrupt is turned off here, its
+/// scheduled alerts dropped, and every key in the account revoked. Clock rings only what the
+/// person set, so it keeps its alarms. Returns the items turned off.
+pub fn revoke_all() -> Vec<String> {
+    let off = revoke_all_in(&crate::config::app_dir());
+    live::revoke_all_soon();
+    off
+}
+
+pub fn revoke_all_in(root: &Path) -> Vec<String> {
+    items::with_permission_in(root, CAN_INTERRUPT, "allowed").into_iter().map(|i| i.id).filter(|id| !never_asks(id) && revoke_in(root, id).is_ok()).collect()
+}
+
 /// The item is being removed (items.rs): its live key goes too. Its files, the scheduled
 /// alerts among them, are in its manifest and removed with it.
 pub fn on_removed(item: &items::Item) {
     let had = item.permissions.iter().any(|g| g.id == CAN_INTERRUPT && g.state == "allowed");
-    if had && permissions::approved(&item.id).is_some_and(|a| a.live) {
-        live::revoke_soon(&item.id);
+    if had {
+        live::set_state_soon(&item.id, "turned-off");
     }
 }
 
@@ -406,6 +422,7 @@ fn wake_scheduler() {
 /// noticed) and the live connection (only while one is needed).
 pub fn start() {
     guard::prune(now_s());
+    live::resume_revoke_all();
     for i in items::with_permission(CAN_INTERRUPT, "allowed") {
         fetch_sounds(&i.id);
     }
@@ -706,6 +723,18 @@ pub(crate) mod tests {
         assert!(cancel_in(&root, clock(), "alarm", 5_000).unwrap());
         assert!(!cancel_in(&root, clock(), "alarm", 5_000).unwrap());
         assert_eq!(load_held(&root, clock()), vec![Held { alert: "alarm".into(), at: 6_000 }]);
+    }
+
+    /// "Delete my data" turns off every item's Can interrupt here; Clock keeps the person's own
+    /// alarms.
+    #[test]
+    fn delete_my_data_turns_every_item_off() {
+        let root = crate::items::tests::folder();
+        crate::items::set_permission_in(&root, "connector:flights", ItemKind::Connector, "Flights", CAN_INTERRUPT, "allowed").unwrap();
+        crate::items::set_permission_in(&root, clock(), ItemKind::Connector, "Clock", CAN_INTERRUPT, "allowed").unwrap();
+        assert_eq!(revoke_all_in(&root), vec!["connector:flights".to_string()]);
+        assert_eq!(crate::items::permission_in(&root, "connector:flights", CAN_INTERRUPT), "turned-off");
+        assert!(allowed_in(&root, clock()));
     }
 
     /// Only Projord's own items give their own line; others get Pano's.

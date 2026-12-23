@@ -53,6 +53,9 @@ fn post(path: &str, body: Value) -> Result<Value> {
 /// Has Projord make this connector's key and hands it to the connector's service.
 pub fn grant(item: &str) -> Result<()> {
     let id = connector_id(item).ok_or_else(|| anyhow!("only connectors send live events"))?;
+    // One key at a time per item: the account's "allowed" message can come back over the socket
+    // while this grant is still running, and a second grant would replace the first key.
+    let Some(_flight) = Flight::start(item) else { return Ok(()) };
     let v = post("/api/interrupts/grant", json!({ "connector": id }))?;
     let (key_id, private_key, endpoint) = (v["key_id"].as_str(), v["private_key"].as_str(), v["endpoint"].as_str());
     let (Some(key_id), Some(private_key), Some(endpoint)) = (key_id, private_key, endpoint) else { bail!("Projord's answer had no key") };
@@ -63,19 +66,208 @@ pub fn grant(item: &str) -> Result<()> {
     Ok(())
 }
 
-/// Revokes the connector's key in the account, in the background (retried at the next
-/// connection's grant check if it fails now).
-pub fn revoke_soon(item: &str) {
-    let Some(id) = connector_id(item).map(str::to_string) else { return };
-    if cfg!(test) {
+/// Items whose key is being made now.
+static GRANTING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Marks a grant in flight until dropped; `None` when one is already running for the item.
+struct Flight(String);
+
+impl Flight {
+    fn start(item: &str) -> Option<Flight> {
+        let mut g = GRANTING.lock().ok()?;
+        if g.iter().any(|i| i == item) {
+            return None;
+        }
+        g.push(item.to_string());
+        Some(Flight(item.to_string()))
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        if let Ok(mut g) = GRANTING.lock() {
+            g.retain(|i| *i != self.0);
+        }
+    }
+}
+
+/// Sets the item's state in the Projord account, which holds it (owner, Dec 23, 2026: Projord is
+/// the central hub; Panoram asks it to flip a setting and reads it back). `allowed` or
+/// `turned-off`; turning off also revokes a connector's key there at once. In the background; one
+/// not sent now waits here and is sent at the next sync.
+pub fn set_state_soon(item: &str, state: &str) {
+    if cfg!(test) || !crate::account::is_signed_in() {
         return;
     }
-    let _ = std::thread::Builder::new().name("interrupt-revoke".into()).spawn(move || {
-        if let Err(e) = post("/api/interrupts/revoke", json!({ "connector": id })) {
-            crate::logs::append("interruptions", &format!("connector:{id}: revoke not sent yet: {e:#}"));
+    let (item, state) = (item.to_string(), state.to_string());
+    note_pending(&item, &state);
+    let _ = std::thread::Builder::new().name("interrupt-state".into()).spawn(move || {
+        match set_state(&item, &state) {
+            Ok(()) => clear_pending(&item),
+            Err(e) => crate::logs::append("interruptions", &format!("{item}: {state} not sent yet: {e:#}")),
         }
         poke();
     });
+}
+
+fn set_state(item: &str, state: &str) -> Result<()> {
+    let path = if state == "allowed" { "/api/interrupts/allow" } else { "/api/interrupts/turn-off" };
+    post(path, json!({ "item": item })).map(|_| ())
+}
+
+/// Changes made here that haven't reached the account yet: item and state.
+static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn note_pending(item: &str, state: &str) {
+    if let Ok(mut p) = PENDING.lock() {
+        p.retain(|(i, _)| i != item);
+        p.push((item.into(), state.into()));
+    }
+}
+
+fn clear_pending(item: &str) {
+    if let Ok(mut p) = PENDING.lock() {
+        p.retain(|(i, _)| i != item);
+    }
+}
+
+fn get_json(path: &str) -> Result<Value> {
+    let url = format!("{ACCOUNTS_URL}{path}");
+    crate::gate::check(&url)?;
+    let mut res = agent().get(&url).header("authorization", format!("Bearer {}", token()?)).call()?;
+    if res.status().as_u16() != 200 {
+        bail!("Projord answered {}", res.status().as_u16());
+    }
+    Ok(res.body_mut().read_json()?)
+}
+
+/// What to do with one item after reading the account.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// The account's state, taken here.
+    Apply(String),
+    /// A change made here, sent up.
+    Send(String),
+    /// Allowed with no key yet (on the web, or another computer before its key was made): this
+    /// computer makes it and hands it to the connector.
+    MakeKey,
+}
+
+/// The account's state wins; a change made here that hasn't reached it yet goes up first; a yes
+/// or no given here before signing in goes up when the account has none.
+pub fn plan_sync(local: &str, account: Option<&str>, pending: Option<&str>, live: bool, has_key: bool) -> Vec<Step> {
+    let mut out = vec![];
+    let state = match (pending, account) {
+        (Some(p), _) => {
+            out.push(Step::Send(p.into()));
+            p.to_string()
+        }
+        (None, Some(a)) => {
+            if a != local {
+                out.push(Step::Apply(a.into()));
+            }
+            a.to_string()
+        }
+        (None, None) if local != "not-asked" => {
+            out.push(Step::Send(local.into()));
+            local.to_string()
+        }
+        (None, None) => return out,
+    };
+    if live && state == "allowed" && !has_key {
+        out.push(Step::MakeKey);
+    }
+    out
+}
+
+/// Reads the account's states and keys and brings this computer in step ([`plan_sync`]).
+pub fn sync_states() {
+    let Ok(states) = get_json("/api/interrupts/states") else { return };
+    let keys: Vec<String> = get_json("/api/interrupts/grants")
+        .map(|v| v["grants"].as_array().into_iter().flatten().filter_map(|g| g["connector"].as_str().map(|c| format!("connector:{c}"))).collect())
+        .unwrap_or_default();
+    let account: Vec<(String, String)> = states["states"].as_array().into_iter().flatten().filter_map(|x| Some((x["item"].as_str()?.to_string(), x["state"].as_str()?.to_string()))).collect();
+    let root = crate::config::app_dir();
+    let pending = PENDING.lock().map(|p| p.clone()).unwrap_or_default();
+    let items: Vec<String> = crate::permissions::ITEM_PERMISSIONS.iter().map(|i| i.item.to_string()).filter(|i| !super::never_asks(i) && super::eligible(i).is_some()).collect();
+    for item in items {
+        let local = crate::items::permission_in(&root, &item, crate::permissions::CAN_INTERRUPT);
+        let a = account.iter().find(|(i, _)| *i == item).map(|(_, s)| s.as_str());
+        let p = pending.iter().find(|(i, _)| *i == item).map(|(_, s)| s.as_str());
+        let live = crate::permissions::approved(&item).is_some_and(|x| x.live);
+        for step in plan_sync(&local, a, p, live, keys.contains(&item)) {
+            match step {
+                Step::Apply(s) => apply_state(&item, &s),
+                Step::Send(s) => match set_state(&item, &s) {
+                    Ok(()) => clear_pending(&item),
+                    Err(e) => crate::logs::append("interruptions", &format!("{item}: {s} not sent yet: {e:#}")),
+                },
+                Step::MakeKey => {
+                    if let Err(e) = grant(&item) {
+                        crate::logs::append("interruptions", &format!("{item}: key not made yet: {e:#}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The account changed an item's state (on Connections, or another computer): this computer
+/// follows.
+fn apply_state(item: &str, state: &str) {
+    let root = crate::config::app_dir();
+    match state {
+        "allowed" => {
+            let name = crate::permissions::approved(item).map_or(item, |a| a.name);
+            let kind = if item.starts_with("widget:") { crate::items::Kind::Widget } else { crate::items::Kind::Connector };
+            let _ = crate::items::set_permission_in(&root, item, kind, name, crate::permissions::CAN_INTERRUPT, "allowed");
+            super::fetch_sounds(item);
+        }
+        "turned-off" => {
+            let _ = super::revoke_in(&root, item);
+        }
+        _ => {}
+    }
+}
+
+/// Marks a "Delete my data" whose revoking hasn't reached Projord yet: tried again at each start.
+fn revoke_all_flag() -> std::path::PathBuf {
+    crate::config::app_dir().join("interrupts-revoke-all")
+}
+
+/// "Delete my data": every Can interrupt key in the account is revoked, including ones made on
+/// another computer (the account's list of grants), in the background. Until Projord confirms,
+/// a mark stays and it's tried again at each start.
+pub fn revoke_all_soon() {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::fs::write(revoke_all_flag(), b"1");
+    let _ = std::thread::Builder::new().name("interrupt-revoke-all".into()).spawn(|| {
+        match revoke_all_now() {
+            Ok(()) => {
+                let _ = std::fs::remove_file(revoke_all_flag());
+                crate::logs::append("interruptions", "Delete my data: every key revoked in the account");
+            }
+            Err(e) => crate::logs::append("interruptions", &format!("Delete my data: keys not revoked yet: {e:#}")),
+        }
+        poke();
+    });
+}
+
+fn revoke_all_now() -> Result<()> {
+    let v = post("/api/interrupts/revoke-all", json!({}))?;
+    if v["revoked"] != Value::Bool(true) {
+        bail!("Projord didn't confirm");
+    }
+    Ok(())
+}
+
+/// At start: a "Delete my data" whose revoking didn't reach Projord is tried again.
+pub fn resume_revoke_all() {
+    if revoke_all_flag().exists() && crate::account::is_signed_in() {
+        revoke_all_soon();
+    }
 }
 
 static POKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
@@ -96,12 +288,15 @@ fn wait_poke(d: Duration) {
     *p = false;
 }
 
-/// Live connectors allowed on this computer.
+/// Items installed here that the connection serves: any approved item that asks (its state can
+/// change on Connections) or sends live events. Clock alone needs no connection.
 fn live_allowed() -> Vec<String> {
-    crate::items::with_permission(crate::permissions::CAN_INTERRUPT, "allowed")
-        .into_iter()
-        .map(|i| i.id)
-        .filter(|id| crate::permissions::approved(id).is_some_and(|a| a.live) && super::allowed(id))
+    let root = crate::config::app_dir();
+    let installed: Vec<String> = crate::items::list_in(&root).into_iter().map(|(i, _)| i.id).collect();
+    crate::permissions::ITEM_PERMISSIONS
+        .iter()
+        .map(|i| i.item.to_string())
+        .filter(|id| !super::never_asks(id) && installed.contains(id) && super::eligible(id).is_some())
         .collect()
 }
 
@@ -112,29 +307,13 @@ pub fn backoff(n: u32, jitter: f64) -> Duration {
     Duration::from_secs_f64(base * (1.0 + 0.25 * jitter.clamp(0.0, 1.0)))
 }
 
-/// The account's grants: allowed here but gone there (turned off on Connections, or revoked when
-/// the connector was disconnected) are turned off here too.
-fn sync_grants(live: &[String]) {
-    let url = format!("{ACCOUNTS_URL}/api/interrupts/grants");
-    if crate::gate::check(&url).is_err() {
-        return;
-    }
-    let Ok(mut res) = agent().get(&url).header("authorization", format!("Bearer {}", token().unwrap_or_default())).call() else { return };
-    if res.status().as_u16() != 200 {
-        return;
-    }
-    let Ok(v) = res.body_mut().read_json::<Value>() else { return };
-    let there: Vec<String> = v["grants"].as_array().into_iter().flatten().filter_map(|g| g["connector"].as_str().map(|c| format!("connector:{c}"))).collect();
-    for item in live.iter().filter(|i| !there.contains(i)) {
-        let _ = super::revoke_in(&crate::config::app_dir(), item);
-    }
-}
-
 /// What a message from Projord asks of Panoram.
 #[derive(Debug, PartialEq)]
 pub enum Message {
     Event { id: String, item: String, alert: String },
     Revoked { item: String },
+    /// An item's state changed in the account.
+    State { item: String, state: String },
     Other,
 }
 
@@ -147,7 +326,10 @@ pub fn parse(text: &str) -> Message {
             _ => Message::Other,
         },
         (Some("revoked"), Some(c)) => Message::Revoked { item: format!("connector:{c}") },
-        _ => Message::Other,
+        _ => match (v["type"].as_str(), v["item"].as_str(), v["state"].as_str()) {
+            (Some("state"), Some(i), Some(st)) if crate::permissions::approved(i).is_some() && matches!(st, "allowed" | "turned-off") => Message::State { item: i.into(), state: st.into() },
+            _ => Message::Other,
+        },
     }
 }
 
@@ -183,7 +365,8 @@ pub fn start() {
                 wait_poke(Duration::from_secs(600));
                 continue;
             }
-            sync_grants(&live);
+            let _ = &live;
+            sync_states();
             let opened = Instant::now();
             match connect_once(&mut seen) {
                 Ok(()) => fails = 0,
@@ -229,6 +412,13 @@ fn connect_once(seen: &mut Seen) -> Result<()> {
                 }
                 Message::Revoked { item } => {
                     let _ = super::revoke_in(&crate::config::app_dir(), &item);
+                }
+                Message::State { item, state } => {
+                    apply_state(&item, &state);
+                    // Allowed on the web: this computer makes the key and hands it over.
+                    if state == "allowed" && crate::permissions::approved(&item).is_some_and(|a| a.live) {
+                        sync_states();
+                    }
                 }
                 Message::Other => {}
             },
@@ -288,6 +478,36 @@ mod tests {
         ] {
             assert_eq!(parse(bad), Message::Other, "{bad}");
         }
+    }
+
+    #[test]
+    fn state_messages_name_only_approved_items() {
+        assert_eq!(parse(r#"{"type":"state","item":"connector:clock","state":"allowed"}"#), Message::State { item: "connector:clock".into(), state: "allowed".into() });
+        assert_eq!(parse(r#"{"type":"state","item":"connector:notion","state":"allowed"}"#), Message::Other);
+        assert_eq!(parse(r#"{"type":"state","item":"connector:clock","state":"run"}"#), Message::Other);
+    }
+
+    /// The account holds the state: it wins over this computer's copy, a change made here goes up
+    /// first, a yes given before signing in goes up, and an item allowed with no key gets one.
+    #[test]
+    fn the_account_is_the_source_of_truth() {
+        use Step::*;
+        assert_eq!(plan_sync("allowed", Some("turned-off"), None, true, true), vec![Apply("turned-off".into())]);
+        assert_eq!(plan_sync("not-asked", Some("allowed"), None, true, false), vec![Apply("allowed".into()), MakeKey]);
+        assert_eq!(plan_sync("not-asked", Some("allowed"), None, false, false), vec![Apply("allowed".into())], "no key for one that only schedules");
+        assert_eq!(plan_sync("allowed", Some("allowed"), None, true, true), vec![]);
+        assert_eq!(plan_sync("turned-off", Some("allowed"), Some("turned-off"), true, true), vec![Send("turned-off".into())]);
+        assert_eq!(plan_sync("allowed", None, None, false, false), vec![Send("allowed".into())]);
+        assert_eq!(plan_sync("not-asked", None, None, true, false), vec![]);
+    }
+
+    /// The account's "allowed" can echo back while a key is being made: only one grant runs.
+    #[test]
+    fn one_grant_at_a_time() {
+        let a = Flight::start("connector:test-flight").expect("first");
+        assert!(Flight::start("connector:test-flight").is_none());
+        drop(a);
+        assert!(Flight::start("connector:test-flight").is_some());
     }
 
     #[test]
