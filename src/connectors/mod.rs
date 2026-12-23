@@ -879,6 +879,12 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
                     }
                 }
             };
+            // Connecting gives Pano access to the account and keeps it: the call is the request,
+            // and it goes ahead only on the user's spoken yes (door.rs). Built-in, already
+            // connected and not-yet-checked services have their own lines and questions.
+            if matches!(&t, Target::Listed(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_none() && *id != "projord" && *id != crate::home::ID) {
+                crate::door::ask_for_call(&format!("Should I connect {service}?"), &format!("connect {service}"))?;
+            }
             let said = start_connect(t, ui, speak, false);
             ui.message(said.clone());
             let _ = speak.send(said.clone());
@@ -900,7 +906,12 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
         }
         "connector_disconnect" => {
             let said = match target(service) {
-                Some(t) => disconnect(&t),
+                Some(t) => {
+                    if matches!(&t, Target::Connected(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_some()) {
+                        crate::door::ask_for_call(&format!("Should I disconnect {service}?"), &format!("disconnect {service}"))?;
+                    }
+                    disconnect(&t)
+                }
                 None => format!("{service} isn't connected."),
             };
             ok(format!("Panoram did it and says: {said}"))

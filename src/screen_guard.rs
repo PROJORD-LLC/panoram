@@ -1474,8 +1474,9 @@ pub fn request(kind: &str, what: &str) -> anyhow::Result<String> {
             crate::stop_signs::never::for_good_question(bin, !bin, None).unwrap_or_else(|| w.question().to_string())
         }
         What::Paste => {
-            // What's on the clipboard now is the only thing the yes lets it paste.
-            line = Some(crate::connect::clipboard_text().unwrap_or_default());
+            // What's on the clipboard now is the only thing the yes lets it paste: kept as a
+            // fingerprint, never the text, which may be a secret.
+            line = Some(fingerprint(&crate::connect::clipboard_text().unwrap_or_default()));
             w.question().to_string()
         }
         What::RunFile => {
@@ -1599,10 +1600,18 @@ pub fn fast_press_ok(p: (i32, i32)) -> bool {
     ok
 }
 
+/// A fingerprint of some text, so a permit can tell the same clipboard without keeping it.
+fn fingerprint(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 /// What the AI is told it may now do, as data.
 fn granted(w: What, line: &Option<String>) -> String {
     let mut data = serde_json::json!({ "granted": w.id(), "presses": 1 });
-    if let Some(l) = line {
+    if let (Some(l), What::RunCommand | What::RunFile | What::Upload) = (line, w) {
         data["line"] = l.clone().into();
     }
     data.to_string()
@@ -1807,7 +1816,7 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
         let for_good = what == What::Delete
             && (trigger == Trigger::ShiftDelete || crate::stop_signs::never::empties_bin(pressed) || crate::stop_signs::never::empties_bin(&nearby));
         // Pasting: only what was on the clipboard when the user said yes.
-        let pasted = (what == What::Paste).then(|| vec![crate::connect::clipboard_text().unwrap_or_default()]);
+        let pasted = (what == What::Paste).then(|| vec![fingerprint(&crate::connect::clipboard_text().unwrap_or_default())]);
         hold_at(&window, what, pasted.as_deref(), for_good, &why, target, rect)?;
         asked.push(what);
         if matches!(action, Action::MouseDown) {

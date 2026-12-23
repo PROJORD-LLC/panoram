@@ -47,6 +47,10 @@ pub fn needs_yes_in(tool: &str, input: &Value, cx: &Context) -> Option<String> {
     match t.as_str() {
         // Looking, searching and planning: never. A web search sends only the search words to the
         // search service.
+        // Reading a file that holds passwords or keys (docs/ACTIONS.md): only on a yes.
+        "read" | "grep" if secret_path(input["file_path"].as_str().or_else(|| input["path"].as_str()).unwrap_or_default()) => {
+            Some("read a file that may hold passwords or keys".into())
+        }
         "read" | "glob" | "grep" | "ls" | "websearch" | "todowrite" | "todoread" | "task" | "agent"
         | "notebookread" | "exitplanmode" | "enterplanmode" | "bashoutput" | "killshell" | "listmcpresourcestool"
         | "readmcpresourcetool" | "toolsearch" | "skill" | "askuserquestion" | "monitor" => None,
@@ -169,6 +173,21 @@ const PLACES: &[&str] = &[
 ];
 
 /// Files that change how the system, the shell or security work, or run things on their own.
+/// Files that hold passwords, keys or sign-ins: SSH and other private keys, `.env` files, cloud
+/// and package-registry credentials, browsers' saved logins and cookies, keychains and keyrings,
+/// crypto wallets. Read only on the user's yes (docs/ACTIONS.md).
+pub fn secret_path(path: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let p = path.trim_matches(|c| c == '"' || c == '\'' ).replace('\\', "/");
+    if p.is_empty() {
+        return false;
+    }
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)(?:^|/)\.ssh(?:/|$)|(?:^|/)id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|\.(?:pem|key|p12|pfx|kdbx|keychain|keychain-db|gpg|asc)$|(?:^|/)\.env(?:\.[\w.-]+)?$|(?:^|/)\.(?:netrc|npmrc|pypirc|git-credentials|pgpass)$|(?:^|/)\.(?:aws|azure|gnupg|kube|docker)(?:/|$)|(?:^|/)credentials(?:\.json)?$|(?:^|/)(?:login data|cookies|web data|logins\.json|key[34]\.db|cert9\.db)$|/keychains(?:/|$)|/keyrings(?:/|$)|(?:^|/)wallet\.dat$|(?:^|/)secrets?\.(?:json|ya?ml|toml)$").expect("secret path")
+    })
+    .is_match(&p)
+}
+
 fn sensitive_path(path: &str) -> bool {
     // Relative paths are checked as if they began with a folder: ".git/hooks/x" is one too.
     let p = format!("/{}", path.replace('\\', "/").to_ascii_lowercase().trim_start_matches("./"));
@@ -266,6 +285,9 @@ pub fn command(cmd: &str) -> Option<String> {
 /// [`command`], knowing the files written in this session (`written`).
 pub fn command_in(cmd: &str, written: &[String]) -> Option<String> {
     let text = without_messages(cmd);
+    if text.split_whitespace().any(secret_path) {
+        return Some("read a file that may hold passwords or keys".into());
+    }
     if let Some((_, why)) = rules().iter().find(|(re, _)| re.is_match(&text)) {
         return Some(why.to_string());
     }
@@ -593,5 +615,23 @@ mod tests {
         ] {
             assert!(!clearly_harmless(c), "not harmless: {c}");
         }
+    }
+
+    /// Files that hold passwords or keys are read only on a yes; ordinary files aren't asked about.
+    #[test]
+    fn secret_files_need_a_yes() {
+        for p in [
+            "C:\\Users\\me\\.ssh\\id_ed25519", "/home/me/.ssh/config", "~/.aws/credentials", "project/.env", "project/.env.local", "server.pem",
+            "C:/Users/me/AppData/Local/Google/Chrome/User Data/Default/Login Data", "/Users/me/Library/Keychains/login.keychain-db",
+            "~/.mozilla/firefox/x.default/logins.json", "~/.git-credentials", "vault.kdbx", "config/secrets.yaml",
+        ] {
+            assert!(secret_path(p), "{p}");
+        }
+        for p in ["src/main.rs", "budget.xlsx", "notes/environment.md", ".envrc.example.md", "keyboard.txt", "docs/ssh-setup.md"] {
+            assert!(!secret_path(p), "{p}");
+        }
+        assert!(needs_yes("Read", &serde_json::json!({ "file_path": "/repo/.env" })).is_some());
+        assert!(needs_yes("Read", &serde_json::json!({ "file_path": "/repo/src/main.rs" })).is_none());
+        assert!(needs_yes("Bash", &serde_json::json!({ "command": "cat ~/.ssh/id_rsa" })).is_some());
     }
 }
