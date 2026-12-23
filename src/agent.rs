@@ -542,6 +542,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if projord && crate::projord::out_now().is_some() {
         return Err(crate::projord::OutOfUsage { resets_at: None }.into());
     }
+    // Projord's model gets its own step shape (screen.rs: screenshot size and how many are kept);
+    // every other model today's.
+    screen::use_projord_shape(projord);
     // Nothing was just clicked, so only wait briefly in case the screen is mid-animation.
     ctx.eyes.wait_quiet(Duration::from_millis(250), Duration::from_millis(400));
     let mut shot = screen::capture()?;
@@ -664,6 +667,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 projord = true;
                 chain = crate::projord::chain(level);
                 crate::projord::set_step_deadline(Some(level));
+                if screen::shape() != screen::projord_shape() {
+                    screen::use_projord_shape(true);
+                    shot = screen::capture()?;
+                }
                 let (i, s, session, turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
                 at = i;
                 (s, session, turn)
@@ -846,6 +853,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // Signed in: Projord's AI picks up from the screen as it is now, counted as usual.
             free = false;
             projord = true;
+            screen::use_projord_shape(true);
             can_step_up = level == crate::projord::Level::Everyday;
             since_start = 0;
             chain = crate::projord::chain(level);
@@ -947,6 +955,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 Err(e) if !projord && !cancelled(ctx) && crate::projord::switch_to_projord(&ctx.settings, &e) => {
                     ui.trace(format!("{} stopped answering ({e:#}); Projord's AI carries on", settings.agent_model));
                     projord = true;
+                    screen::use_projord_shape(true);
                     let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
                     chain = crate::projord::chain(level);
                     crate::projord::set_step_deadline(Some(level));

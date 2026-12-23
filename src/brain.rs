@@ -634,21 +634,30 @@ fn grid_to_pixels(name: &str, args: &mut Value, (w, h): (f64, f64)) {
 /// Screenshots kept in the conversation. Each costs a local model a lot of memory and time to
 /// read, so once there are more than `PRUNE_ABOVE`, all but the newest `KEEP_IMAGES` become a
 /// short note. Pruning in a batch, not one at a time, keeps the start of the conversation the
-/// same for many steps, so the server can reuse what it already read.
+/// same for many steps, so the server can reuse what it already read. These are today's numbers;
+/// the task's step shape (screen.rs `shape`) decides, which is today's unless Projord's model
+/// does the task under another shape.
+#[cfg(test)]
 const KEEP_IMAGES: usize = 3;
+#[cfg(test)]
 const PRUNE_ABOVE: usize = 8;
 
 fn prune_images(messages: &mut [Value]) {
+    let shape = crate::screen::shape();
+    prune_images_to(messages, shape.keep_images, shape.prune_above)
+}
+
+fn prune_images_to(messages: &mut [Value], keep_images: usize, prune_above: usize) {
     let is_image = |p: &Value| p["type"] == "image_url";
     let count: usize = messages
         .iter()
         .filter_map(|m| m["content"].as_array())
         .map(|parts| parts.iter().filter(|p| is_image(p)).count())
         .sum();
-    if count <= PRUNE_ABOVE {
+    if count <= prune_above {
         return;
     }
-    let mut to_drop = count - KEEP_IMAGES;
+    let mut to_drop = count - keep_images;
     for m in messages.iter_mut() {
         if to_drop == 0 {
             break;
@@ -685,6 +694,8 @@ pub(crate) fn openai_tools() -> Vec<Value> {
 /// sees what it learned. Placeholders in braces are filled per step.
 pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
     use crate::agent;
+    // Projord's model's step shape (screen.rs): its screenshot size and how many it keeps.
+    let shape = crate::screen::projord_shape();
     json!({
         "panoram": env!("CARGO_PKG_VERSION"),
         "os": format!("{os:?}").to_lowercase(),
@@ -703,8 +714,9 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
         "images_attached": IMAGES_ATTACHED,
         "images_for_call": images_for_call("{id}"),
         "older_screenshot": OLDER_SCREENSHOT,
-        "keep_images": KEEP_IMAGES,
-        "prune_above": PRUNE_ABOVE,
+        "step_shape": shape.name,
+        "keep_images": shape.keep_images,
+        "prune_above": shape.prune_above,
         "grid": 1000,
         // What a look returns after an action (agent.rs View::look): the whole screen, or only
         // the areas that changed (screen.rs changed_areas), with these notes.
@@ -724,8 +736,8 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
             "max_areas": crate::screen::MAX_AREAS,
         },
         // The screenshot's size: the screen scaled to fit these (screen.rs scale_for).
-        "max_edge": crate::screen::MAX_EDGE,
-        "max_pixels": crate::screen::MAX_PIXELS,
+        "max_edge": shape.max_edge,
+        "max_pixels": shape.max_pixels,
         // Topic notes, added when the request or the app in front names their topic
         // (knowledge.rs notes_for), and the connectors line with nothing connected.
         "knowledge": crate::knowledge::dump(),
@@ -1110,13 +1122,20 @@ mod tests {
     fn prunes_old_screenshots_in_a_batch() {
         let shot = |i: usize| json!({ "role": "user", "content": [{ "type": "text", "text": format!("step {i}") }, image_part("aGk=")] });
         let mut m: Vec<Value> = (0..PRUNE_ABOVE).map(shot).collect();
-        prune_images(&mut m);
+        prune_images_to(&mut m, KEEP_IMAGES, PRUNE_ABOVE);
         assert_eq!(images_left(&m), PRUNE_ABOVE, "nothing removed at the limit");
         m.push(shot(PRUNE_ABOVE));
-        prune_images(&mut m);
+        prune_images_to(&mut m, KEEP_IMAGES, PRUNE_ABOVE);
         assert_eq!(images_left(&m), KEEP_IMAGES);
         // The newest ones are the ones kept.
         assert_eq!(m.last().unwrap()["content"][1]["type"], "image_url");
         assert_eq!(m[0]["content"][1]["type"], "text");
+        // Today's shape is these numbers; "lean" keeps fewer.
+        let today = crate::screen::shape_named("today");
+        assert_eq!((today.keep_images, today.prune_above), (KEEP_IMAGES, PRUNE_ABOVE));
+        let lean = crate::screen::shape_named("lean");
+        let mut m: Vec<Value> = (0..=lean.prune_above).map(shot).collect();
+        prune_images_to(&mut m, lean.keep_images, lean.prune_above);
+        assert_eq!(images_left(&m), lean.keep_images);
     }
 }
