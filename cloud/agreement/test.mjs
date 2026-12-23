@@ -144,17 +144,18 @@ console.log("ok");
   };
   const old = now - KEEP_MS - DAY;
   for (let i = 0; i < 5; i++) {
-    put(`panoram/agreements/old${i}/a.json`, old);
-    put(`panoram/agreements/old${i}/a.wav.sealed`, old);
-    put(`panoram/copies/old${i}/seal-key.json`, old);
+    put(`consents/panoram/agreements/old${i}/a.json`, old);
+    put(`consents/panoram/agreements/old${i}/a.wav.sealed`, old);
+    put(`state/panoram/copies/old${i}/seal-key.json`, old);
   }
   // Agreed long ago, and again recently: still in use, so both stay.
-  put("panoram/agreements/used/1.json", old);
-  put("panoram/agreements/used/2.json", now - DAY);
+  put("consents/panoram/agreements/used/1.json", old);
+  put("consents/panoram/agreements/used/2.json", now - DAY);
+  // A first copy (Dec 23, 2026) under panoram/: still deleted on time.
   put("panoram/training/old9/t.json", old);
   put("panoram/versions/terms-3.html", old);
   // Copied from the old bucket recently, but first kept long ago: its own time counts.
-  store.set("panoram/connectors/moved/c.json", { key: "panoram/connectors/moved/c.json", uploaded: new Date(now - DAY).toISOString(), customMetadata: { kept_at: String(old) } });
+  store.set("consents/panoram/connectors/moved/c.json", { key: "consents/panoram/connectors/moved/c.json", uploaded: new Date(now - DAY).toISOString(), customMetadata: { kept_at: String(old) } });
   // Projord AI's evidence and other products' folders are never touched.
   put("projord-ai/evidence/blobs/x", old);
   // Two keys a page, one page a run: several runs make one pass.
@@ -162,8 +163,8 @@ console.log("ok");
   let done = false;
   for (let run = 0; run < 20 && !done; run++) done = (await purge(small, { now, pages: 1 })).done;
   assert.ok(done);
-  const left = [...store.keys()].filter((k) => k !== "panoram/purge.json").sort();
-  assert.deepEqual(left, ["panoram/agreements/used/1.json", "panoram/agreements/used/2.json", "panoram/versions/terms-3.html", "projord-ai/evidence/blobs/x"]);
+  const left = [...store.keys()].filter((k) => k !== "state/panoram/purge.json").sort();
+  assert.deepEqual(left, ["consents/panoram/agreements/used/1.json", "consents/panoram/agreements/used/2.json", "panoram/versions/terms-3.html", "projord-ai/evidence/blobs/x"]);
   // The lock lifts before a record is due: six years less a week, against six years.
   const { LOCK_SECONDS } = await import("./src/purge.js");
   assert.ok(LOCK_SECONDS * 1000 <= KEEP_MS - 7 * DAY);
@@ -244,7 +245,7 @@ console.log("ok");
     async get(k) { const v = store.get(k); return v == null ? null : { json: async () => JSON.parse(v), text: async () => String(v) }; },
     // As projord-legal's lock rules do: a locked object can't be written again.
     async put(k, v) {
-      if (store.has(k) && /^panoram\/(agreements|training|connectors|versions)\//.test(k)) throw new Error(`${k} is locked`);
+      if (store.has(k) && /^(consents\/|panoram\/versions\/)/.test(k)) throw new Error(`${k} is locked`);
       store.set(k, v);
     },
     async list({ prefix, limit = 1000 }) { return { objects: [...store.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit).map((key) => ({ key })) }; },
@@ -285,10 +286,10 @@ console.log("ok");
     assert.ok(!verify(null, Buffer.from(signedText({ ...rest, key_id: "r9" })), pub, Buffer.from(signature, "base64")));
   }
   // Confirmed: the copy may send lessons from now on.
-  assert.equal(JSON.parse(store.get(`panoram/copies/${R.record.install_id}/confirmed.json`)).seal_key, R.record.seal_key);
+  assert.equal(JSON.parse(store.get(`state/panoram/copies/${R.record.install_id}/confirmed.json`)).seal_key, R.record.seal_key);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
-  const base = `panoram/agreements/${R.record.install_id}/${R.record.record_id}`;
-  assert.ok(store.has(`${base}.wav.sealed`) && store.has(`panoram/copies/${R.record.install_id}/seal-key.json`));
+  const base = `consents/panoram/agreements/${R.record.install_id}/${R.record.record_id}`;
+  assert.ok(store.has(`${base}.wav.sealed`) && store.has(`state/panoram/copies/${R.record.install_id}/seal-key.json`));
   // The recording is kept sealed, as it arrived, never plain.
   assert.ok(!store.has(`${base}.wav`));
   assert.deepEqual(new Uint8Array(store.get(`${base}.wav.sealed`)), fromB64(R.record.audio_locked));
@@ -381,7 +382,7 @@ console.log("ok");
       return r;
     };
     const send = (r) => worker.fetch(new Request("https://x/v1/agreement", { method: "POST", body: JSON.stringify(r) }), tenv);
-    const keptOf = (r) => JSON.parse(store.get(`panoram/training/${r.install_id}/${r.record_id}.json`));
+    const keptOf = (r) => JSON.parse(store.get(`consents/panoram/training/${r.install_id}/${r.record_id}.json`));
 
     // A copy showing version 4 (released before version 5) joins as before, and its page is kept.
     const v4 = await joining(4, V3);
@@ -523,9 +524,9 @@ console.log("ok");
     const send = async (l, e = lenv) => worker.fetch(new Request("https://x/v1/lesson", { method: "POST", body: JSON.stringify(l) }), e);
     // Not a confirmed copy yet.
     assert.equal((await send(await make())).status, 403);
-    store.set(`panoram/copies/${install}/seal-key.json`, JSON.stringify({ seal_key: pub }));
+    store.set(`state/panoram/copies/${install}/seal-key.json`, JSON.stringify({ seal_key: pub }));
     assert.equal((await send(await make())).status, 403, "pinned but never confirmed");
-    store.set(`panoram/copies/${install}/confirmed.json`, JSON.stringify({ seal_key: pub }));
+    store.set(`state/panoram/copies/${install}/confirmed.json`, JSON.stringify({ seal_key: pub }));
     const ok = await send(await make());
     assert.equal(ok.status, 200, await ok.clone().text());
     assert.equal(sent.length, 1);
@@ -579,7 +580,7 @@ console.log("ok");
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
   const L = fixture("locked-audio.json");
-  const LOCKED = /^panoram\/(agreements|training|connectors|versions)\//;
+  const LOCKED = /^(consents\/|panoram\/(agreements|training|connectors|versions)\/)/;
   const bucketOf = (store, locked) => ({
     async head(k) { return store.has(k) ? {} : null; },
     async get(k) {
@@ -599,18 +600,18 @@ console.log("ok");
   });
 
   for (const [old, here] of [
-    ["agreements/i/r.json", "panoram/agreements/i/r.json"],
-    ["agreements/i/r.wav", "panoram/agreements/i/r.wav.sealed"],
-    ["agreements/i/seal-key.json", "panoram/copies/i/seal-key.json"],
-    ["agreements/i/confirmed.json", "panoram/copies/i/confirmed.json"],
-    ["training/i/r.receipt.json", "panoram/training/i/r.receipt.json"],
+    ["agreements/i/r.json", "consents/panoram/agreements/i/r.json"],
+    ["agreements/i/r.wav", "consents/panoram/agreements/i/r.wav.sealed"],
+    ["agreements/i/seal-key.json", "state/panoram/copies/i/seal-key.json"],
+    ["agreements/i/confirmed.json", "state/panoram/copies/i/confirmed.json"],
+    ["training/i/r.receipt.json", "consents/panoram/training/i/r.receipt.json"],
     ["versions/terms-4.html", "panoram/versions/terms-4.html"],
   ]) {
     assert.equal(newKeyOf(old), here);
     assert.equal(oldKeyOf(here), old);
   }
   assert.equal(newKeyOf("purge/state.json"), null);
-  assert.equal(oldKeyOf("panoram/purge.json"), null);
+  assert.equal(oldKeyOf("state/panoram/purge.json"), null);
   assert.equal(oldKeyOf("projord-ai/evidence/x"), null);
 
   const oldStore = new Map();
@@ -628,7 +629,7 @@ console.log("ok");
   const admin = (path, method = "GET") => worker.fetch(new Request(`https://x${path}`, { method, headers: { authorization: "Bearer s" } }), env);
 
   // Before the move: read from the old bucket, as the key it has here.
-  let r = await admin("/v1/admin/object?key=panoram/agreements/i/r.wav.sealed");
+  let r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed");
   assert.equal(r.status, 200);
   assert.deepEqual(new Uint8Array(await r.arrayBuffer()), plain);
   const listed = await (await admin("/v1/admin/agreements?install_id=00000000-0000-4000-8000-000000000001")).json();
@@ -639,8 +640,8 @@ console.log("ok");
   assert.equal(out.read, 2);
   out = await (await admin(`/v1/admin/move?limit=10&after=${encodeURIComponent(out.next)}`, "POST")).json();
   assert.ok(!out.next);
-  assert.deepEqual([...newStore.keys()].sort(), ["panoram/agreements/i/r.json", "panoram/agreements/i/r.wav.sealed", "panoram/copies/i/seal-key.json"]);
-  const moved = newStore.get("panoram/agreements/i/r.wav.sealed");
+  assert.deepEqual([...newStore.keys()].sort(), ["consents/panoram/agreements/i/r.json", "consents/panoram/agreements/i/r.wav.sealed", "state/panoram/copies/i/seal-key.json"]);
+  const moved = newStore.get("consents/panoram/agreements/i/r.wav.sealed");
   assert.ok(moved.body.length > plain.length && moved.body[0] === 0x50, "sealed (PLK1)");
   assert.equal(moved.customMetadata.key_id, testKey.kid);
   assert.ok(Number(moved.customMetadata.kept_at) > 0);
@@ -649,20 +650,60 @@ console.log("ok");
   assert.equal(out.copied, 0);
   assert.equal(out.already, 3);
   // The admin read opens the sealed recording; &sealed=1 gives the sealed bytes.
-  r = await admin("/v1/admin/object?key=panoram/agreements/i/r.wav.sealed");
+  r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed");
   assert.deepEqual(new Uint8Array(await r.arrayBuffer()), plain);
   assert.equal(r.headers.get("content-disposition"), "attachment");
-  r = await admin("/v1/admin/object?key=panoram/agreements/i/r.wav.sealed&sealed=1");
+  r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed&sealed=1");
   assert.deepEqual(new Uint8Array(await r.arrayBuffer()), moved.body);
   // No public key, no move: a plain recording is never copied unsealed.
   const { PROJORD_LOCK_PUBLIC_KEY, ...noKey } = env;
   assert.ok((await moveOld(noKey, new URL("https://x/"))).error);
+  // The first copies under panoram/ (Dec 23, 2026) move into consents/panoram/, keeping when they
+  // were first kept; the panoram/ pages and purge progress stay.
+  await BUCKET.put("panoram/training/j/t.json", "{}", { customMetadata: { kept_at: "123" } });
+  await BUCKET.put("panoram/copies/j/seal-key.json", "{}");
+  await BUCKET.put("panoram/versions/terms-4.html", "<p>");
+  out = await (await admin("/v1/admin/move?from=interim&limit=50", "POST")).json();
+  assert.equal(out.copied, 2);
+  assert.equal(newStore.get("consents/panoram/training/j/t.json").customMetadata.kept_at, "123");
+  assert.ok(newStore.has("state/panoram/copies/j/seal-key.json") && !newStore.has("consents/panoram/versions/terms-4.html"));
   console.log("projord-legal ok");
+}
+
+// Projord's one rule for consent records (rule.js): every product keeps them the same time, and
+// the bucket's one consents/ lock is a week shorter.
+{
+  const rule = await import("./src/rule.js");
+  const purgeMod = await import("./src/purge.js");
+  const consent = await import("./src/consent.js");
+  const DAY = 24 * 3600 * 1000;
+  assert.equal(rule.KEEP_MS, (6 * 365 + 2) * DAY);
+  // Panoram's agreement purge uses the shared rule, not its own.
+  assert.equal(purgeMod.KEEP_MS, rule.KEEP_MS);
+  assert.equal(purgeMod.LOCK_SECONDS, rule.LOCK_SECONDS);
+  // No product has its own keep period or folder outside consents/.
+  for (const [name, s] of Object.entries(consent.SOURCES)) {
+    assert.deepEqual(Object.keys(s).filter((k) => /keep|days|retention|lock/i.test(k)), [], `${name} has its own keep period`);
+  }
+  // One lock rule for every consent record, a week shorter than the keep period.
+  const consentLocks = rule.LOCK_RULES.filter((r) => r.prefix.startsWith(rule.CONSENTS));
+  assert.equal(consentLocks.length, 1);
+  assert.equal(consentLocks[0].prefix, rule.CONSENTS);
+  for (const r of rule.LOCK_RULES.filter((r) => r.condition.type === "Age")) {
+    assert.equal(r.condition.maxAgeSeconds, rule.LOCK_SECONDS, r.id);
+    assert.ok(r.condition.maxAgeSeconds * 1000 <= rule.KEEP_MS - 7 * DAY);
+  }
+  // Panoram's records live under consents/panoram/.
+  const { REC } = await import("./src/index.js");
+  assert.equal(REC, `${rule.CONSENTS}panoram/`);
+  console.log("one rule ok");
 }
 
 // Nightly locked copies of other products' consent records (consent.js).
 {
-  const { copyConsents, purgeConsents, enabledSources, SOURCES } = await import("./src/consent.js");
+  const { copyConsents, purgeConsents, enabledSources } = await import("./src/consent.js");
+  const { KEEP_MS } = await import("./src/rule.js");
+  const DAY = 24 * 3600 * 1000;
   const { openBytes } = await import("../shared/lock.js");
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
@@ -671,51 +712,66 @@ console.log("ok");
     async head(k) { return store.has(k) ? {} : null; },
     async get(k) { const o = store.get(k); return o ? { json: async () => JSON.parse(o.body) } : null; },
     async put(k, body, opts = {}) {
-      if (store.has(k) && !k.startsWith("state/")) throw new Error(`${k} is locked`);
+      if (store.has(k) && k.startsWith("consents/")) throw new Error(`${k} is locked`);
       store.set(k, { key: k, body, uploaded: new Date().toISOString(), ...opts });
     },
     async delete(keys) { for (const k of [].concat(keys)) store.delete(k); },
-    async list({ prefix }) { return { objects: [...store.values()].filter((o) => o.key.startsWith(prefix)), truncated: false }; },
+    async list({ prefix, delimiter }) {
+      const matching = [...store.values()].filter((o) => o.key.startsWith(prefix));
+      if (!delimiter) return { objects: matching, truncated: false };
+      const prefixes = new Set(matching.map((o) => o.key.slice(prefix.length)).filter((r) => r.includes(delimiter)).map((r) => prefix + r.slice(0, r.indexOf(delimiter) + 1)));
+      return { objects: [], delimitedPrefixes: [...prefixes], truncated: false };
+    },
   };
   const env = {
     BUCKET,
-    CONSENT_COPY_SOURCES: "accounts-purchases, callsies, nope",
-    ACCOUNTS_SUPABASE_PUBLISHABLE_KEY: "pk",
-    PROJORD_ACCOUNTS_LEGAL_COPY_KEY: "k",
+    CONSENT_COPY_SOURCES: "callsies, nope",
+    CALLSIES_SUPABASE_PUBLISHABLE_KEY: "pk",
+    PROJORD_CALLSIES_LEGAL_COPY_KEY: "k",
     PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`,
     [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private,
   };
-  // Only sources with a retention run: Callsies's policy deletes its records with the account.
-  assert.deepEqual(enabledSources(env), ["accounts-purchases"]);
-  assert.equal(SOURCES.callsies.keepDays, null);
+  assert.deepEqual(enabledSources(env), ["callsies"]);
+  const A = "00000000-0000-4000-8000-00000000000a";
+  const B = "00000000-0000-4000-8000-00000000000b";
   const calls = [];
-  let rows = [{ kind: "terms_consent", account_id: "a", accepted_at: "2026-12-23T01:00:00Z" }];
+  let rows = [
+    { kind: "terms", user_id: A, version: "2026-12-19", at: "2026-12-23T01:00:00Z" },
+    { kind: "voice", user_id: B, at: "2026-12-23T02:00:00Z" },
+  ];
+  let present = [A, B];
   globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), body: JSON.parse(init.body), apikey: init.headers.apikey });
-    return new Response(JSON.stringify({ until: "2026-12-23T04:00:00Z", rows }));
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(url), body, apikey: init.headers.apikey });
+    return new Response(JSON.stringify(body.p_set === "present" ? { present: body.p_ids.filter((id) => present.includes(id)) } : { until: "2026-12-23T04:00:00Z", rows }));
   };
   const now = Date.parse("2026-12-23T04:53:00Z");
   let out = await copyConsents(env, { now });
-  assert.equal(out["accounts-purchases"].rows, 1);
+  assert.deepEqual(out.callsies, { rows: 2, files: 2, ended: 0 });
   assert.equal(calls[0].body.p_since, "1970-01-01T00:00:00Z");
-  assert.equal(calls[0].body.p_set, "purchases");
+  assert.equal(calls[0].body.p_set, "consents");
   assert.equal(calls[0].apikey, "pk");
-  const file = out["accounts-purchases"].file;
-  assert.match(file, /^accounts\/purchase-consents\/2026-12-23-[0-9a-f]{64}\.jsonl\.sealed$/);
-  // Sealed, and opens to the rows.
-  const opened = new TextDecoder().decode(await openBytes(env, store.get(file).body));
-  assert.deepEqual(opened.trim().split("\n").map((l) => JSON.parse(l)), rows);
-  assert.ok(!new TextDecoder().decode(store.get(file).body).includes('"account_id"'));
-  // The next run asks from where the last one got to; nothing new, no file.
+  // One folder per account, sealed, opening to that account's rows only.
+  const fileOf = (id) => [...store.keys()].find((k) => k.startsWith(`consents/callsies/${id}/`));
+  assert.match(fileOf(A), /^consents\/callsies\/[0-9a-f-]{36}\/2026-12-23-[0-9a-f]{64}\.jsonl\.sealed$/);
+  const opened = new TextDecoder().decode(await openBytes(env, store.get(fileOf(A)).body));
+  assert.deepEqual(opened.trim().split("\n").map((l) => JSON.parse(l)), [rows[0]]);
+  assert.ok(!new TextDecoder().decode(store.get(fileOf(A)).body).includes(A));
+  // The next run asks from where the last one got to; B's account is gone, noted once.
   rows = [];
-  out = await copyConsents(env, { now: now + 86400000 });
-  assert.equal(calls[1].body.p_since, "2026-12-23T04:00:00Z");
-  assert.equal(out["accounts-purchases"].file, null);
+  present = [A];
+  out = await copyConsents(env, { now: now + DAY });
+  assert.equal(calls.at(-2).body.p_since, "2026-12-23T04:00:00Z");
+  assert.deepEqual(out.callsies, { rows: 0, files: 0, ended: 1 });
+  out = await copyConsents(env, { now: now + 2 * DAY });
+  assert.equal(out.callsies.ended, 0);
+  // B's records go KEEP_MS after the account was found gone, not before; A's stay.
+  assert.equal(await purgeConsents(BUCKET, { now: now + DAY + KEEP_MS - DAY }), 0);
+  assert.equal(await purgeConsents(BUCKET, { now: now + 2 * DAY + KEEP_MS }), 1);
+  assert.ok(!fileOf(B) && fileOf(A));
+  assert.ok(![...store.keys()].some((k) => k.includes(`ended/${B}`)));
   // No public key: nothing is copied unsealed.
   const { PROJORD_LOCK_PUBLIC_KEY, ...noKey } = env;
   await assert.rejects(copyConsents(noKey, { now }));
-  // Deleted after keepDays, not before.
-  assert.equal(await purgeConsents(BUCKET, { now: now + 7 * 365 * 86400000 }), 0);
-  assert.equal(await purgeConsents(BUCKET, { now: Date.now() + (7 * 365 + 3) * 86400000 }), 1);
   console.log("consent copies ok");
 }
