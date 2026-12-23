@@ -137,7 +137,7 @@ pub fn set_speech(place: String) {
 
 /// "Whisper base.en", from where the model is downloaded.
 fn speech_model() -> String {
-    if !crate::lang::is_english() {
+    if crate::whisper::hears_many() {
         return "OpenAI's Whisper base (multilingual)".to_string();
     }
     let name = crate::whisper::REPO.split('/').find(|s| s.starts_with("whisper-")).unwrap_or("whisper");

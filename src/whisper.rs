@@ -246,6 +246,15 @@ pub struct Stt {
     /// put after the start of the transcript; `<|en|>` for English hints. Empty for base.en.
     lang_tokens: Vec<u32>,
     english_tokens: Vec<u32>,
+    /// The multilingual model only: each of Pano's languages' token and its "previous text" (its
+    /// hint; [`PROMPT`] for English), in `lang::LANGUAGES` order. Empty for base.en.
+    lang_ids: Vec<u32>,
+    lang_prompts: Vec<Vec<u32>>,
+    /// How likely Whisper found each of Pano's languages for the last sentence (in
+    /// `lang::LANGUAGES` order, adding up to 1), when it was asked; empty when it wasn't.
+    pub last_languages: Vec<f32>,
+    /// The language the last sentence was heard in.
+    pub last_language: &'static crate::lang::Language,
 }
 
 /// The multilingual speech model of the same size, downloaded only when another language is
@@ -260,6 +269,17 @@ const MULTI_HALF_SHA256: &str = "dd98897b7d211ba50bbe53a476f5bf8ff5f8cdc32b91641
 /// The speech model's folder for a language: base.en for English, the multilingual one for the rest.
 pub fn dir_for(lang: &crate::lang::Language) -> std::path::PathBuf {
     crate::config::models_dir().join(if lang.code == "en" { DIR } else { DIR_MULTI })
+}
+
+/// The speech model Pano listens with: the multilingual one, which also names each sentence's
+/// language, when the default isn't English or it's already on this computer; base.en
+/// otherwise.
+pub fn hearing_dir(default: &crate::lang::Language) -> std::path::PathBuf {
+    let multi = crate::config::models_dir().join(DIR_MULTI);
+    if default.code != "en" || multi_files(&multi).iter().all(crate::fetch::is_checked) {
+        return multi;
+    }
+    dir_for(default)
 }
 
 /// The multilingual model's files in `dir`; the half-precision weights are "model.safetensors"
@@ -487,27 +507,82 @@ impl Stt {
             plain: false,
             lang_tokens: vec![],
             english_tokens: vec![],
+            lang_ids: vec![],
+            lang_prompts: vec![],
+            last_languages: vec![],
+            last_language: crate::lang::LANGUAGES[0],
         })
     }
 
     /// Hears `lang` (the multilingual model only; base.en hears English and nothing else): its
-    /// token after the start of the transcript, and its own hint as the "previous text".
-    pub fn set_language(&mut self, lang: &crate::lang::Language) -> Result<()> {
+    /// token after the start of the transcript, and its own hint as the "previous text". On the
+    /// multilingual model it's the language heard when Pano doesn't follow the speaker's
+    /// language (setup) or can't tell it (see [`Stt::decode`]).
+    pub fn set_language(&mut self, lang: &'static crate::lang::Language) -> Result<()> {
         let tok = |s: &str| self.tokenizer.token_to_id(s).ok_or_else(|| anyhow!("token {s} missing from tokenizer"));
-        let Ok(own) = tok(&format!("<|{}|>", lang.whisper)) else {
+        if tok(&format!("<|{}|>", lang.whisper)).is_err() {
             if lang.code == "en" {
                 return Ok(());
             }
             bail!("this speech model doesn't hear {}", lang.english_name);
-        };
-        let transcribe = tok("<|transcribe|>")?;
-        self.lang_tokens = vec![own, transcribe];
-        self.english_tokens = vec![tok("<|en|>")?, transcribe];
-        if !self.prompt.is_empty() && !lang.hint.is_empty() {
-            let enc = self.tokenizer.encode(lang.hint, false).map_err(|e| anyhow!("tokenizer: {e}"))?;
-            self.prompt = std::iter::once(self.prompt[0]).chain(enc.get_ids().iter().copied()).collect();
         }
+        let transcribe = tok("<|transcribe|>")?;
+        if self.lang_ids.is_empty() {
+            let english_prompt = self.prompt.clone();
+            for l in crate::lang::LANGUAGES.iter() {
+                self.lang_ids.push(tok(&format!("<|{}|>", l.whisper))?);
+                let prompt = if english_prompt.is_empty() || l.hint.is_empty() {
+                    english_prompt.clone()
+                } else {
+                    let enc = self.tokenizer.encode(l.hint, false).map_err(|e| anyhow!("tokenizer: {e}"))?;
+                    std::iter::once(english_prompt[0]).chain(enc.get_ids().iter().copied()).collect()
+                };
+                self.lang_prompts.push(prompt);
+            }
+        }
+        self.english_tokens = vec![tok("<|en|>")?, transcribe];
+        MANY.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.hear_in(lang);
         Ok(())
+    }
+
+    /// The next sentence is heard in `lang` (the multilingual model).
+    fn hear_in(&mut self, lang: &'static crate::lang::Language) {
+        let Some(i) = crate::lang::LANGUAGES.iter().position(|l| std::ptr::eq(*l, lang)) else { return };
+        if let (Some(&id), Some(prompt)) = (self.lang_ids.get(i), self.lang_prompts.get(i)) {
+            self.lang_tokens = vec![id, self.english_tokens[1]];
+            self.prompt = prompt.clone();
+        }
+        self.last_language = lang;
+    }
+
+    /// Whether this model hears more than English (the multilingual one).
+    /// See [`hears_many`] for the one Pano listens with.
+    pub fn multilingual(&self) -> bool {
+        !self.lang_ids.is_empty()
+    }
+
+    /// How likely each of Pano's languages is for the audio just encoded, as Whisper judges it at
+    /// the start of the transcript with nothing before it (its own language detection, limited to
+    /// Pano's languages): `lang::LANGUAGES` order, adding up to 1. One decoder step of one token
+    /// on the encoding the transcript uses anyway.
+    fn detect(&mut self) -> Result<Vec<f32>> {
+        let scores = self.model.step(&[self.sot], 0, 1)?;
+        Ok(among(&scores[0], &self.lang_ids))
+    }
+
+    /// Hears `pcm` on the full or the trimmed window and returns only how likely each of Pano's
+    /// languages is (lang/calibration.rs).
+    #[cfg(test)]
+    pub fn languages_on(&mut self, pcm: &[f32], full_window: bool) -> Result<Vec<f32>> {
+        let n_mels = self.config.num_mel_bins;
+        let mel = log_mel(pcm, &self.filters, n_mels);
+        let frames = mel.len() / n_mels;
+        let full = m::N_FRAMES.min(frames);
+        let speech = pcm.len() / m::HOP_LENGTH;
+        let trimmed = ((speech + TAIL_FRAMES).div_ceil(2) * 2).clamp(MIN_FRAMES, m::N_FRAMES).min(frames);
+        self.model.encode(&mel, frames, if full_window { full } else { trimmed })?;
+        self.detect()
     }
 
     /// How likely the last transcribed audio had no speech in it (0 to 1), as Whisper judges it.
@@ -548,11 +623,11 @@ impl Stt {
         self.last_full = false;
         if (self.use_full || force_full) && !force_trim || trimmed >= full {
             let started = std::time::Instant::now();
-            let tokens = self.decode(&mel, frames, full, true)?.unwrap_or_default();
+            let tokens = self.decode(pcm, &mel, frames, full, true)?.unwrap_or_default();
             self.note_full_window(started.elapsed().as_secs_f32() * 1000.0);
             return self.text(&tokens);
         }
-        let tokens = match self.decode(&mel, frames, trimmed, false)? {
+        let tokens = match self.decode(pcm, &mel, frames, trimmed, false)? {
             // A sentence said twice on the trimmed window, though it was said once: the short
             // window's mistake, so it's heard again on the full one.
             Some(t) if !self.text(&t)?.is_empty() && has_doubled_sentence(&self.text(&t)?) => None,
@@ -563,7 +638,7 @@ impl Stt {
             // Repeating itself on the trimmed window: full window.
             None => {
                 self.last_full = true;
-                self.decode(&mel, frames, full, true)?.unwrap_or_default()
+                self.decode(pcm, &mel, frames, full, true)?.unwrap_or_default()
             }
         };
         self.text(&tokens)
@@ -590,7 +665,7 @@ impl Stt {
         let learned = format!("{}{}", crate::heard_fixes::hint_words(), crate::name::hint_word());
         // In another language (the multilingual model), an English hint only for the steps agreed
         // to in English; otherwise the language's own prompt.
-        let other = !self.lang_tokens.is_empty();
+        let other = !self.lang_tokens.is_empty() && self.last_language.code != "en";
         let hint = match current_hint() {
             Some((_, false)) if other => return self.prompt.clone(),
             Some((h, _)) => format!(" {}{learned}", h.trim()),
@@ -649,15 +724,25 @@ impl Stt {
     /// Returns the text tokens, or None when `trusted` is false and the text started repeating
     /// itself (the caller retries on the full window). On a trusted window a runaway loop is cut
     /// back to its first copy, so it can never run on to the token limit.
-    fn decode(&mut self, mel: &[f32], stride: usize, window: usize, trusted: bool) -> Result<Option<Vec<u32>>> {
+    fn decode(&mut self, pcm: &[f32], mel: &[f32], stride: usize, window: usize, trusted: bool) -> Result<Option<Vec<u32>>> {
         self.model.encode(mel, stride, window)?;
+        // The multilingual model: the language. English for the steps agreed to in English;
+        // otherwise, once Pano follows the speaker's language, the one this sentence was said in
+        // when Whisper is sure enough, else the conversation's (lang/mod.rs `hear_in`).
+        let english = matches!(current_hint(), Some((_, true))) && !self.english_tokens.is_empty();
+        self.last_languages.clear();
+        if self.multilingual() && !english {
+            let to = if crate::lang::following() {
+                self.last_languages = self.detect()?;
+                crate::lang::hear_in(&self.last_languages, &|| crate::ears::voiced_ms(pcm))
+            } else {
+                crate::lang::current()
+            };
+            self.hear_in(to);
+        }
         // A short "previous text" of typical commands nudges the decoder towards command words.
         let mut tokens: Vec<u32> = self.prompt_tokens();
-        // The multilingual model: the language (English for the steps agreed to in English).
-        let lang: Vec<u32> = match current_hint() {
-            Some((_, true)) if !self.english_tokens.is_empty() => self.english_tokens.clone(),
-            _ => self.lang_tokens.clone(),
-        };
+        let lang: Vec<u32> = if english { self.english_tokens.clone() } else { self.lang_tokens.clone() };
         let start = tokens.len() + 2 + lang.len();
         let sot_at = tokens.len();
         tokens.push(self.sot);
@@ -710,6 +795,22 @@ impl Stt {
         }
         Ok(Some(tokens[start..].to_vec()))
     }
+}
+
+/// The speech model Pano listens with is the multilingual one (for Pano's facts, about.rs).
+static MANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn hears_many() -> bool {
+    MANY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Softmax over only the entries `ids` of `v`, in that order.
+fn among(v: &[f32], ids: &[u32]) -> Vec<f32> {
+    let picked: Vec<f32> = ids.iter().map(|&id| v[id as usize]).collect();
+    let top = picked.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let e: Vec<f32> = picked.iter().map(|x| (x - top).exp()).collect();
+    let sum: f32 = e.iter().sum();
+    e.into_iter().map(|x| x / sum).collect()
 }
 
 /// The probability softmax gives entry `i`.
@@ -782,6 +883,13 @@ fn norm_words(s: &str) -> Vec<String> {
 }
 
 /// Word-level edit distance (substitutions, insertions and deletions).
+/// Words said, and word errors in what was heard (calibration).
+#[cfg(test)]
+pub fn word_errors(said: &str, heard: &str) -> (usize, usize) {
+    let r = norm_words(said);
+    (r.len(), edit_distance(&r, &norm_words(heard)))
+}
+
 fn edit_distance(a: &[String], b: &[String]) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {
