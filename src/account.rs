@@ -8,8 +8,7 @@
 //! macOS Keychain, the Secret Service on Linux), never in config.json. The access token lasts 15
 //! minutes and is kept in memory only.
 //!
-//! Used for "Sign in" on the first screen, to make a signed-in copy's note results count more
-//! (notes.rs), and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
+//! Used for "Sign in" on the first screen, and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
 //! account's usage (a daily and a monthly limit), used when there's no AI key or model of the person's own.
 
 use anyhow::{anyhow, Result};

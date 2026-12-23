@@ -121,7 +121,7 @@ fn save(key: &str, l: &AppLessons) {
     }
 }
 
-/// The words that matter in a text, for matching lessons and notes to a request.
+/// The words that matter in a text, for matching lessons to a request.
 pub type Words = std::collections::BTreeSet<String>;
 
 pub fn words(text: &str) -> Words {

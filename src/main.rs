@@ -73,7 +73,6 @@ mod meter;
 mod model_stops;
 mod models;
 mod name;
-mod notes;
 mod orb;
 mod overlay;
 mod aec;
@@ -752,7 +751,6 @@ impl App {
                 cfg.save();
             }
             logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
-            telemetry::set_dev(true);
         }
         telemetry::start_counting(cfg.dev_upload_logs);
         // A "Delete my data" that didn't go through last time is tried again.
@@ -763,8 +761,8 @@ impl App {
                 }
             });
         }
-        // Shared notes: check for new ones in the background.
-        notes::refresh();
+        // Shared notes are retired: drop the copy an earlier version downloaded.
+        let _ = std::fs::remove_file(config::app_dir().join("notes.json"));
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
