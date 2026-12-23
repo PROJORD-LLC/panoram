@@ -76,6 +76,7 @@ mod name;
 mod notes;
 mod orb;
 mod overlay;
+mod aec;
 mod playback;
 mod player;
 mod pointer;

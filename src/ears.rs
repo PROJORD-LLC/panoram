@@ -175,42 +175,61 @@ fn run(
     let format = supported.sample_format();
     let config = supported.config();
     let channels = config.channels as usize;
-    let rate = config.sample_rate as usize;
+    let mic_rate = config.sample_rate as usize;
     let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
+    // Also record what the speakers play: the echo canceller takes it out of the microphone's
+    // sound (aec.rs), and what's left is checked against it again after transcription.
+    let playback = crate::playback::Playback::start();
+    crate::device::note("hears_computer", playback.is_some());
+    // With the canceller, the microphone's chunks go to it stamped, and the cleaned sound comes
+    // out at its rate; without it they go straight on, as they are.
+    let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<(std::time::Instant, Vec<f32>)>();
+    let rate = match &playback {
+        Some(pb) => {
+            crate::aec::spawn(raw_rx, mic_rate, pb.subscribe(), pb.rate, tx.clone());
+            crate::aec::OUT_RATE
+        }
+        None => mic_rate,
+    };
+    let cancel = playback.is_some();
+    let deliver = move |mono: Vec<f32>| {
+        if cancel {
+            let _ = raw_tx.send((std::time::Instant::now(), mono));
+        } else {
+            let _ = tx.send(mono);
+        }
+    };
 
     let stream = match format {
-        cpal::SampleFormat::F32 => device.build_input_stream(
-            config.clone(),
-            move |d: &[f32], _: &_| {
-                let _ = tx.send(to_mono(d.iter().copied(), channels));
-            },
-            |e| eprintln!("audio stream error: {e}"),
-            None,
-        )?,
-        cpal::SampleFormat::I16 => device.build_input_stream(
-            config.clone(),
-            move |d: &[i16], _: &_| {
-                let _ = tx.send(to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels));
-            },
-            |e| eprintln!("audio stream error: {e}"),
-            None,
-        )?,
+        cpal::SampleFormat::F32 => {
+            let deliver = deliver.clone();
+            device.build_input_stream(
+                config.clone(),
+                move |d: &[f32], _: &_| deliver(to_mono(d.iter().copied(), channels)),
+                |e| eprintln!("audio stream error: {e}"),
+                None,
+            )?
+        }
+        cpal::SampleFormat::I16 => {
+            let deliver = deliver.clone();
+            device.build_input_stream(
+                config.clone(),
+                move |d: &[i16], _: &_| deliver(to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels)),
+                |e| eprintln!("audio stream error: {e}"),
+                None,
+            )?
+        }
         cpal::SampleFormat::U16 => device.build_input_stream(
             config.clone(),
-            move |d: &[u16], _: &_| {
-                let _ = tx.send(to_mono(d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0), channels));
-            },
+            move |d: &[u16], _: &_| deliver(to_mono(d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0), channels)),
             |e| eprintln!("audio stream error: {e}"),
             None,
         )?,
         other => bail!("unsupported microphone sample format {other:?}"),
     };
     stream.play()?;
-    // Also record what the speakers play, to tell a voice in a video from the user's.
-    let playback = crate::playback::Playback::start();
-    crate::device::note("hears_computer", playback.is_some());
     if playback.is_some() {
-        ui.log("Also listening to this computer's own sound, so voices in videos aren't taken for commands.");
+        ui.log("Also listening to this computer's own sound, to take it out of what the microphone hears.");
     } else {
         ui.log("Can't hear this computer's own sound here, so a voice in a video could be taken for a command.");
     }
