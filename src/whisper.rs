@@ -74,8 +74,10 @@ impl Drop for HintGuard {
     }
 }
 
+/// The step's hint, or else Pano's open question (answering.rs): the words just said before the
+/// answer, so its choices are heard as themselves ("monthly", not "mentally").
 fn current_hint() -> Option<(String, bool)> {
-    HINT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    HINT.lock().unwrap_or_else(|e| e.into_inner()).clone().or_else(|| crate::answering::hint().map(|q| (q, false)))
 }
 
 /// Runs the network: candle's Whisper on the processor, or Panoram's engine on the graphics card.

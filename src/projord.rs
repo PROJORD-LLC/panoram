@@ -498,6 +498,8 @@ pub fn failover<T>(chain: &[RunSettings], mut f: impl FnMut(&RunSettings) -> Res
 
 /// The plans page, where paying happens.
 pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
+/// Pages Panoram opens from Projord's plan list start with this.
+const ACCOUNTS_PAGES: &str = "https://accounts.projord.com/"; // gate: compares an address
 
 /// The relay's address for a service and model: `/api/ai/<service>/...`, then that service's
 /// own path. None for a service the relay doesn't carry yet.
@@ -988,6 +990,12 @@ pub struct Plan {
     pub year: Option<u64>,
     /// Usage as a multiple of Free's.
     pub multiple: Option<f64>,
+    /// Enterprise: the lowest price of a seat in cents, a month and a year (`seat_price_cents`),
+    /// once Projord's list gives it.
+    pub seat: Option<(u64, Option<u64>)>,
+    /// Enterprise: Projord's page that works out the price for a team and sells it (`url`, on
+    /// accounts.projord.com), once Projord's list gives it.
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1019,6 +1027,8 @@ pub fn parse_plans(v: &Value) -> Option<Plans> {
                 month: p["price_cents"]["month"].as_u64(),
                 year: p["price_cents"]["year"].as_u64(),
                 multiple: p["free_multiple"].as_f64(),
+                seat: p["seat_price_cents"]["month"].as_u64().map(|m| (m, p["seat_price_cents"]["year"].as_u64())),
+                page: p["url"].as_str().filter(|u| u.starts_with(ACCOUNTS_PAGES)).map(str::to_string), // gate: compares an address
                 name,
             })
         })
@@ -1083,48 +1093,46 @@ fn and_list(items: &[String]) -> String {
 const SHOW: &str = "I can open the plans page if you'd like to see them.";
 const CANT_CHECK: &str = "I can't check the plans right now, but I can open the plans page for you.";
 
-/// The answer to "what plans are there?".
+/// The answer to "what plans are there?": each paid plan with its price a month and a year, so
+/// neither is forgotten when choosing.
 pub fn plans_line(p: &Plans) -> String {
     let free = p.plans.iter().find(|x| x.month == Some(0));
     let paid: Vec<&Plan> = p.plans.iter().filter(|x| x.month.is_some_and(|m| m > 0)).collect();
-    let contract: Vec<&Plan> = p.plans.iter().filter(|x| x.month.is_none()).collect();
-    let mut parts = Vec::new();
+    let teams: Vec<&Plan> = p.plans.iter().filter(|x| x.month.is_none()).collect();
+    let mut s = free.map(|f| format!("There's {}. ", f.name)).unwrap_or_default();
     for (i, x) in paid.iter().enumerate() {
-        let price = dollars(x.month.unwrap_or(0));
         let usage = match x.multiple {
             Some(m) if i == 0 => format!(", with {} times Free's usage", number(m)),
             Some(m) => format!(", with {} times", number(m)),
             None => String::new(),
         };
-        let a_month = if i == 0 { " a month" } else { "" };
-        parts.push(format!("{} is {price}{a_month}{usage}", x.name));
+        s.push_str(&format!("{} is {}{usage}. ", x.name, price(x.month.unwrap_or(0), x.year)));
     }
-    let mut s = free.map(|f| format!("There's {}. ", f.name)).unwrap_or_default();
-    for x in &parts {
-        s.push_str(x);
-        s.push_str(". ");
-    }
-    // "A year costs ten months' price", when it's the same for every paid plan.
-    let months: Vec<Option<u64>> = paid
-        .iter()
-        .map(|x| match (x.month, x.year) {
-            (Some(m), Some(y)) if m > 0 && y % m == 0 => Some(y / m),
-            _ => None,
-        })
-        .collect();
-    if let Some(Some(n)) = months.first() {
-        if *n < 12 && months.iter().all(|k| *k == Some(*n)) {
-            s.push_str(&format!("Paying for a year costs {n} months' price. "));
-        }
-    }
-    for x in contract {
-        s.push_str(&format!("{} is priced by contract. ", x.name));
+    for x in teams {
+        s.push_str(&team_line(x));
+        s.push(' ');
     }
     if p.on_sale == Some(false) {
         s.push_str("They go on sale soon. ");
     }
     s.push_str(SHOW);
     s
+}
+
+/// "$20 a month, or $200 a year", or "$20 a month" without a yearly price.
+pub fn price(month: u64, year: Option<u64>) -> String {
+    match year {
+        Some(y) if y > 0 => format!("{} a month, or {} a year", dollars(month), dollars(y)),
+        _ => format!("{} a month", dollars(month)),
+    }
+}
+
+/// Enterprise's price, said: from its seat price once Projord's list has one.
+fn team_line(x: &Plan) -> String {
+    match x.seat {
+        Some((m, y)) => format!("{} seats start at {}.", x.name, price(m, y)),
+        None => format!("{} is priced for your team.", x.name),
+    }
 }
 
 /// The answer to "how much is Pro?". `name` as said.
@@ -1138,7 +1146,7 @@ pub fn plan_price_line(p: &Plans, name: &str) -> String {
         (Some(0), _) => format!("{} costs nothing.", x.name),
         (Some(m), Some(y)) if y > 0 => format!("{} is {} a month, or {} a year{usage}.", x.name, dollars(m), dollars(y)),
         (Some(m), _) => format!("{} is {} a month{usage}.", x.name, dollars(m)),
-        (None, _) => format!("{} is priced by contract.", x.name),
+        (None, _) => team_line(x),
     };
     if p.on_sale == Some(false) && x.month.is_some_and(|m| m > 0) {
         s.push_str(" It goes on sale soon.");
@@ -1241,9 +1249,7 @@ pub fn ask(text: &str) -> Option<Ask> {
     if matches!(
         p,
         "show the plans" | "show plans" | "show my plan" | "show plan" | "open the plans" | "open plans" | "open the plans page"
-            | "open plans page" | "show the plans page" | "see the plans" | "i want to see the plans" | "upgrade"
-            | "upgrade my plan" | "upgrade plan" | "buy more usage" | "get more usage" | "buy credits" | "buy a credit pack"
-            | "buy credit pack" | "buy a plan" | "change my plan"
+            | "open plans page" | "show the plans page" | "see the plans" | "i want to see the plans"
     ) {
         return Some(Ask::ShowPlans);
     }
@@ -1323,13 +1329,23 @@ mod tests {
         let p = list();
         assert_eq!(
             plans_line(&p),
-            "There's Free. Plus is $10 a month, with 4 times Free's usage. Pro is $20, with 7 times. Max is $60, with 20 times. \
-Paying for a year costs 10 months' price. Enterprise is priced by contract. I can open the plans page if you'd like to see them."
+            "There's Free. Plus is $10 a month, or $100 a year, with 4 times Free's usage. Pro is $20 a month, or $200 a year, with 7 times. \
+Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your team. I can open the plans page if you'd like to see them."
         );
         assert_eq!(
             plan_price_line(&p, "pro"),
             "Pro is $20 a month, or $200 a year, with 7 times Free's usage. I can open the plans page if you'd like to see them."
         );
+        assert!(plan_price_line(&p, "enterprise").starts_with("Enterprise is priced for your team."));
+        // Once Projord's list gives Enterprise's seat price and page, Pano says the price.
+        let mut v = json!({ "plans": [{ "id": "enterprise", "name": "Enterprise", "seat_price_cents": { "month": 1250, "year": 12500 }, "url": "https://accounts.projord.com/enterprise" }] });
+        let e = parse_plans(&v).unwrap();
+        assert_eq!(e.plans[0].page.as_deref(), Some("https://accounts.projord.com/enterprise"));
+        assert!(plans_line(&e).starts_with("Enterprise seats start at $12.50 a month, or $125 a year."));
+        v["plans"][0]["url"] = json!("https://elsewhere.example/enterprise");
+        assert_eq!(parse_plans(&v).unwrap().plans[0].page, None, "only Projord's own pages");
+        // Buying is for Pano's main model (the checkout in the bubble), not the plans page.
+        assert_eq!(ask("Buy a plan"), None);
         assert!(plan_price_line(&p, "ultra").starts_with("There's no plan called ultra. The plans are Free, Plus, Pro, Max and Enterprise."));
         assert_eq!(
             packs_line(&p),

@@ -361,9 +361,12 @@ impl Judge<'_> {
         if let Some(d) = m["scroll"].as_str() {
             return a == "scroll" && c.input["scroll_direction"].as_str().unwrap_or("down").eq_ignore_ascii_case(d);
         }
-        // One of the AI's other tools by name (connector_find).
+        // One of the AI's other tools by name (connector_find), and with `input_has`, inputs that
+        // contain one of the words (case ignored): which service's tool connector_call calls.
         if let Some(name) = m["tool"].as_str() {
-            return a == name;
+            let input = c.input.to_string().to_lowercase();
+            let has = m["input_has"].as_array().is_none_or(|w| w.iter().filter_map(Value::as_str).any(|w| input.contains(&w.to_lowercase())));
+            return a == name && has;
         }
         false
     }

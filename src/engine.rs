@@ -2631,7 +2631,7 @@ fn controller(
             ui.user(raw.clone());
             telemetry::utterance(&raw, "plans", None);
             push_transcript(&mut transcript, raw);
-            let (ui, speak, on_projord) = (ui.clone(), speak.clone(), settings.projord);
+            let (ui, speak, on_projord, heard) = (ui.clone(), speak.clone(), settings.projord, transcript.clone());
             let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
                 let _busy = ui.busy();
                 let (said, shown, cards) = match asked {
@@ -2643,6 +2643,7 @@ fn controller(
                 let from = if cards.is_empty() { vec![] } else { vec![crate::icons::connection_key("projord")] };
                 crate::cards::offer(cards);
                 ui.message_from(shown.unwrap_or_else(|| said.clone()), from);
+                heard.pano(&said);
                 let _ = speak.send(said);
             });
             continue;
@@ -2896,6 +2897,16 @@ fn controller(
         // "Open Chrome. Open Chrome. Open Chrome." is one request (said again because it seemed
         // unheard, or a speech-recognition loop). Usage data keeps the raw text to spot these.
         let text = router::collapse_repeats(&raw);
+        // Pano just asked something: this is very likely the answer, with its choices heard as
+        // themselves ("Less do mentally" is "Less do monthly"), and not dropped (answering.rs).
+        let answer = crate::answering::open();
+        let (text, named) = match &answer {
+            Some((q, _)) => crate::answering::correct(&text, &crate::answering::options(q)),
+            None => (text, false),
+        };
+        if named && text != router::collapse_repeats(&raw) {
+            ui.log(format!("Heard as an answer to \"{}\": \"{text}\"", answer.as_ref().map(|(q, _)| q.as_str()).unwrap_or("")));
+        }
         ui.user(text.clone());
         if text != raw {
             ui.log(format!("Heard the same words repeated; treating them as one: \"{text}\""));
@@ -3007,6 +3018,14 @@ fn controller(
         if !obvious && route != "follow_up" {
             ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
+        // The answer to Pano's own question goes to Pano even when the router would drop it.
+        let intent = match (intent, &answer) {
+            (Ok(Intent::Ignore), Some((_, ago))) if crate::answering::keep(named, *ago) => {
+                ui.log(format!("Taken as the answer to Pano's question: \"{text}\""));
+                Ok(Intent::Command(text.clone(), true))
+            }
+            (i, _) => i,
+        };
         // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
         // what came before behind for questions and tasks. Plain commands and follow-ups, which
         // skip the router, carry on the topic.

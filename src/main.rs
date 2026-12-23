@@ -3,6 +3,7 @@
 #![cfg_attr(any(not(debug_assertions), feature = "local-servers"), windows_subsystem = "windows")]
 
 mod about;
+mod answering;
 mod actor;
 #[cfg(test)]
 mod reply_speed;

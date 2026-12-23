@@ -349,6 +349,13 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
     (&[], &[], "what's the email on my Projord account", None, "command"),
     (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
+    // An answer to Pano's own question, even misheard, is for Pano (owner's report, Dec 23, 2026:
+    // "Let's do monthly" heard as "Less do mentally" was dropped).
+    (&["I want to buy a plan.", "(Pano replied) Which plan would you like, Plus, Pro, or Max, and should it be billed monthly or yearly?", "Let's do Pro.", "(Pano replied) Would you like Pro billed monthly or yearly?"], &[], "Less do mentally.", None, "command"),
+    (&["(Pano replied) Would you like Pro billed monthly or yearly?"], &[], "early.", None, "command"),
+    (&["I want to buy a plan.", "(Pano replied) Which plan would you like, Plus, Pro, or Max?"], &[], "Pro.", None, "command"),
+    (&["what's the weather tomorrow", "(Pano replied) Do you mean in Chicago or in Denver?"], &[], "Denver", None, "command"),
+    (&["(Pano replied) Want me to open the plans page?"], &[], "yeah sure", None, "command"),
     (&[], &[], "Pano, what's the capital of Australia?", None, "question"),
     (&[], &[], "tell me the most recent news", None, "question"),
     (&[], &[], "hey Pano, what's 15% of 80", None, "question"),
