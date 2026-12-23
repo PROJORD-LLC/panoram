@@ -11,6 +11,7 @@ use std::sync::Mutex;
 #[derive(Clone, Default)]
 struct View {
     speak_replies: bool,
+    widget_sounds: bool,
     takeover: bool,
     start_with_computer: bool,
     provider: Option<Provider>,
@@ -38,6 +39,7 @@ pub fn publish(cfg: &Config) {
         .collect();
     let view = View {
         speak_replies: cfg.speak_replies,
+        widget_sounds: !cfg.widget_sounds_off,
         takeover: !cfg.no_takeover,
         start_with_computer: !cfg.autostart_off,
         provider: cfg.own_connected().then_some(cfg.provider).or_else(|| s.projord.then_some(s.provider)),
@@ -72,6 +74,8 @@ pub enum Change {
     DefaultModels,
     /// The language Pano speaks (lang/mod.rs code).
     Language(&'static str),
+    /// Widgets' sounds, for every widget at once ("mute the game").
+    WidgetSounds(bool),
 }
 
 impl Change {
@@ -177,12 +181,14 @@ pub fn list() -> String {
     format!(
         "Your settings:\n\
          \u{2022} Spoken replies: {}\n\
+         \u{2022} Game sounds: {}\n\
          \u{2022} Stop when you use the keyboard or mouse: {}\n\
          \u{2022} Start with your computer: {}\n\
          \u{2022} AI service: {}\n\
          \u{2022} Training Program: {training}\n\
          You can change any of these just by asking. Which models I use is in the advanced settings.",
         on_off(v.speak_replies),
+        on_off(v.widget_sounds),
         on_off(v.takeover),
         on_off(v.start_with_computer),
         service(&v),
@@ -255,6 +261,15 @@ pub fn change(text: &str) -> Option<Change> {
             }
         }
     }
+    // "Mute the game" / "unmute game sounds": every widget's sounds, one setting.
+    for (lead, on) in [("unmute ", true), ("mute ", false)] {
+        if let Some(r) = p.strip_prefix(lead) {
+            let r = r.trim_start_matches("the ").trim_start_matches("my ");
+            if matches!(r, "game" | "games" | "game sounds" | "game sound" | "widget sounds" | "the games") {
+                return Some(Change::WidgetSounds(on));
+            }
+        }
+    }
     let (on, rest) = if let Some(r) = p.strip_prefix("turn on ").or(p.strip_prefix("switch on ")).or(p.strip_prefix("enable ")) {
         (true, r)
     } else if let Some(r) = p.strip_prefix("turn off ").or(p.strip_prefix("switch off ")).or(p.strip_prefix("disable ")) {
@@ -271,6 +286,7 @@ pub fn change(text: &str) -> Option<Change> {
         "spoken replies" | "speak replies" | "speaking replies" | "voice replies" | "voice" | "speech" => {
             Some(Change::SpeakReplies(on))
         }
+        "game sounds" | "game sound" | "sounds in games" | "widget sounds" | "game sound effects" => Some(Change::WidgetSounds(on)),
         "stop when i use the keyboard or mouse" | "stop when i use the keyboard" | "stop when i use the mouse"
         | "taking over" | "take over" | "takeover" => Some(Change::Takeover(on)),
         "share usage data" | "sharing usage data" | "usage data" | "usage sharing" | "share usage data with projord" => {
@@ -346,6 +362,7 @@ pub fn ask(c: Change) -> (String, bool) {
     let v = view();
     let said = match &c {
         Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(*on)),
+        Change::WidgetSounds(on) => format!("Game sounds are {}.", on_off(*on)),
         Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
         Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.".to_string(),
         // Usage data is part of the Training Program since Dec 23, 2026: joining is its switch.
@@ -402,6 +419,10 @@ pub fn apply(cfg: &mut Config, c: &Change) -> bool {
         Change::Takeover(on) => {
             crate::takeover::set_enabled(on);
             cfg.no_takeover = !on;
+        }
+        Change::WidgetSounds(on) => {
+            crate::game_sound::set_muted(!on);
+            cfg.widget_sounds_off = !on;
         }
         // Never queued: usage data is part of the Training Program (see `ask`).
         Change::ShareUsage(_) => {}
@@ -552,6 +573,10 @@ mod tests {
 
     #[test]
     fn hears_changes() {
+        assert_eq!(change("mute the game"), Some(Change::WidgetSounds(false)));
+        assert_eq!(change("unmute the game"), Some(Change::WidgetSounds(true)));
+        assert_eq!(change("turn off game sounds"), Some(Change::WidgetSounds(false)));
+        assert_eq!(change("mute spotify"), None);
         assert_eq!(change("Turn off spoken replies."), Some(Change::SpeakReplies(false)));
         assert_eq!(change("Spoken replies on, please."), Some(Change::SpeakReplies(true)));
         assert_eq!(change("Turn on share usage data"), Some(Change::ShareUsage(true)));

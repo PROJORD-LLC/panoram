@@ -12,7 +12,7 @@ each game's first-use pack, not in Panoram:
 | Balls, cue, aiming guide | `src/games/pool/draw.rs` | Projord's own |
 | Colours | Projord's look, `assets/projord-look.json` | Projord's own |
 | Solitaire's sounds: snap, flip, shuffle, win | Synthesized from sine waves and fixed-seed noise, `games-wasm/examples/sounds.rs` | Projord's own |
-| Pool's sounds: clack, cushion, pocket, win, lose | Synthesized the same way, `games-wasm/examples/sounds.rs` | Projord's own |
+| Pool's sounds: cue, clack, cushion, pocket, win, lose | Synthesized the same way, `games-wasm/examples/sounds.rs` | Projord's own |
 | Ranks, numbers, time and moves | Inter SemiBold, `assets/fonts/Inter-SemiBold.ttf`, drawn by Panoram | SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`) |
 
 No asset was downloaded from the internet for them (checked Dec 23, 2026). If one is added, list

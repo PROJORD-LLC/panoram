@@ -9,7 +9,8 @@
 //!
 //! A game never acts on the computer itself: it hands back outputs and this decides what to do
 //! with them. Its sounds go through game_sound.rs, which plays only the ids in that game's own
-//! pack, quietly, while it shows, and not at all after "mute the game".
+//! pack, quietly, while it shows, and not at all while game sounds are off ("mute the game": one
+//! saved setting for every widget, settings.rs).
 
 use crate::games::canvas::{set_ink, Canvas, Ink};
 use crate::games::palette::{self, Style};
@@ -192,9 +193,11 @@ pub fn showing() -> Option<&'static str> {
 pub fn voice(said: &str) -> Option<Option<String>> {
     let mut g = GAME.lock().ok()?;
     let h = g.as_mut()?;
-    if let Some(on) = mute_words(said) {
-        crate::game_sound::set_muted(on);
-        return Some(Some(if on { "Game sounds off." } else { "Game sounds on." }.into()));
+    if let Some(mute) = mute_words(said) {
+        // One saved setting for every widget's sounds (settings.rs), muted at once.
+        crate::game_sound::set_muted(mute);
+        let (line, _) = crate::settings::ask(crate::settings::Change::WidgetSounds(!mute));
+        return Some(Some(line));
     }
     match h.game.voice(said) {
         Said::NotMine => None,
@@ -205,21 +208,15 @@ pub fn voice(said: &str) -> Option<Option<String>> {
     }
 }
 
-/// "mute the game" (Some(true)) or "unmute the game" (Some(false)), said while a game shows.
+/// Muting said while a game shows: the setting's own phrases (settings.rs), and a bare "mute" or
+/// "unmute". Some(true) mutes.
 fn mute_words(said: &str) -> Option<bool> {
     let w: String = said.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
-    let w = w.split_whitespace().collect::<Vec<_>>().join(" ");
-    let about = w.contains("game") || w.contains("sound") || matches!(w.as_str(), "mute" | "unmute");
-    if !about || w.split(' ').count() > 7 {
-        return None;
-    }
-    let has = |k: &str| w.split(' ').any(|x| x == k);
-    if has("unmute") || w.contains("sound on") || w.contains("sounds on") || w.contains("sounds back on") || w.contains("sound back on") || w.contains("turn on the sound") {
-        Some(false)
-    } else if has("mute") || w.contains("sound off") || w.contains("sounds off") || w.contains("turn off the sound") || w.contains("no sound") {
-        Some(true)
-    } else {
-        None
+    match (w.trim(), crate::settings::change(said)) {
+        (_, Some(crate::settings::Change::WidgetSounds(on))) => Some(!on),
+        ("mute", _) => Some(true),
+        ("unmute", _) => Some(false),
+        _ => None,
     }
 }
 
@@ -316,9 +313,9 @@ mod tests {
         for (said, want) in [
             ("mute the game", Some(true)),
             ("Mute.", Some(true)),
-            ("turn the game sounds off", Some(true)),
+            ("turn off game sounds", Some(true)),
             ("unmute the game", Some(false)),
-            ("game sounds back on", Some(false)),
+            ("game sounds on", Some(false)),
             ("mute spotify", None),
             ("what's the weather", None),
         ] {

@@ -28,6 +28,8 @@ fn main() {
         ("pool", "pocket", pocket(&mut n), -6.0),
         ("pool", "win", chime(&[0, 4, 7, 12], 0.11), -12.0),
         ("pool", "lose", chime(&[7, 3], 0.2), -12.0),
+        // Added later: last, so the noise the others take stays the same and their files don't change.
+        ("pool", "cue", cue(&mut n), -6.0),
     ];
     for (game, id, s, peak_db) in sounds {
         let dir = out.join(game);
@@ -161,6 +163,17 @@ fn clack(n: &mut Noise) -> Vec<f64> {
     let mut s = vec![0.0; len(0.07)];
     burst(&mut s, n, 0.0, 5000.0, 0.9, 0.0002, 0.0015, 1.0);
     for (f, tau, l) in [(2950.0, 0.012, 0.55), (4370.0, 0.009, 0.4), (6120.0, 0.006, 0.3), (7810.0, 0.004, 0.2)] {
+        ring(&mut s, 0.0, f, tau, l);
+    }
+    s
+}
+
+/// The cue's leather tip on the cue ball: a duller, shorter knock than two balls meeting, with
+/// a little wooden body from the cue.
+fn cue(n: &mut Noise) -> Vec<f64> {
+    let mut s = vec![0.0; len(0.06)];
+    burst(&mut s, n, 0.0, 2200.0, 1.1, 0.0004, 0.003, 1.0);
+    for (f, tau, l) in [(1650.0, 0.008, 0.45), (2480.0, 0.005, 0.3), (380.0, 0.012, 0.35)] {
         ring(&mut s, 0.0, f, tau, l);
     }
     s

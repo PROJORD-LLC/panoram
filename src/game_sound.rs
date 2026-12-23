@@ -5,7 +5,8 @@
 //! - its id is a file in that game's own pack, by this list ([`PACKS`]), not by what the game
 //!   claims (the pack downloads the first time the game is played, widgets/parts.rs);
 //! - the file is a plain short WAV (16-bit PCM, at most [`MAX_BYTES`]);
-//! - the game is showing, and game sounds aren't muted ("mute the game", game_host.rs).
+//! - the game is showing, and game sounds are on (one saved setting for every widget,
+//!   `widget_sounds_off`; "mute the game", settings.rs).
 //!
 //! They're plain game sounds (a card's snap, a ball's clack), not Pano's chorus pieces, so they
 //! aren't in chime.rs. They play quietly ([`LEVEL`]) on the default speakers, mixed in one output
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 /// Each game's pack: the sound files it holds, `<id>.wav`.
 pub const PACKS: &[(&str, &[&str])] = &[
     ("solitaire", &["snap", "flip", "shuffle", "win"]),
-    ("pool", &["clack", "cushion", "pocket", "win", "lose"]),
+    ("pool", &["cue", "clack", "cushion", "pocket", "win", "lose"]),
 ];
 
 /// How loud game sounds play, against full scale (the files peak at -6 dB already).

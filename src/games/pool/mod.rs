@@ -30,7 +30,7 @@ const MAX_PULL: f32 = 9.0;
 const SINK_FOR: f32 = 0.25;
 
 /// The sounds in pool's pack (`<id>.wav`).
-pub const SOUNDS: &[&str] = &["clack", "cushion", "pocket", "win", "lose"];
+pub const SOUNDS: &[&str] = &["cue", "clack", "cushion", "pocket", "win", "lose"];
 /// The most knocks one frame asks for (a break makes dozens at once); the loudest are kept.
 const KNOCKS_A_FRAME: usize = 4;
 /// Softer than this (metres a second) makes no sound.
@@ -222,6 +222,8 @@ impl Pool {
         self.shot_call = call;
         self.rules.in_hand = false;
         self.table.strike(shot);
+        // The tip on the cue ball: louder the harder the shot, never silent.
+        self.sounds.push(Sound { id: "cue", gain: (shot.speed / MAX_SPEED).sqrt().clamp(0.2, 1.0) as f32 });
         self.phase = Phase::Rolling;
         self.acc = 0.0;
         self.power = 0.0;
@@ -829,9 +831,11 @@ mod tests {
         assert!(p.over());
         heard.extend(p.take_sounds());
         assert!(most <= KNOCKS_A_FRAME + 1, "{most} in one frame");
-        for id in ["clack", "cushion", "pocket"] {
+        for id in ["cue", "clack", "cushion", "pocket"] {
             assert!(heard.iter().any(|s| s.id == id), "{id} heard");
         }
+        let cues: Vec<f32> = heard.iter().filter(|s| s.id == "cue").map(|s| s.gain).collect();
+        assert!(cues.iter().any(|g| *g > 0.7), "a break plays loud: {cues:?}");
         assert!(matches!(heard.last().unwrap().id, "win" | "lose"));
         assert!(heard.iter().all(|s| SOUNDS.contains(&s.id) && (0.0..=1.0).contains(&s.gain)));
         let clacks: Vec<f32> = heard.iter().filter(|s| s.id == "clack").map(|s| s.gain).collect();
