@@ -32,7 +32,7 @@ def put(key, path, dry, cache="public, max-age=86400"):
     print(f"  {key} ({os.path.getsize(path):,} bytes)")
     if dry:
         return
-    cmd = f'npx wrangler r2 object put "projord-builds/{key}" --file "{path}" --remote --cache-control "{cache}"'
+    cmd = f'npx wrangler r2 object put "projord-builds/{key}" --file "{os.path.abspath(path)}" --remote --cache-control "{cache}"'
     subprocess.run(cmd, cwd=WRANGLER_DIR, shell=True, check=True)
 
 
