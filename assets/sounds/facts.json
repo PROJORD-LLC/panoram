@@ -1,0 +1,197 @@
+{
+  "Intro": {
+    "sound": "Intro",
+    "fact": "The program plays a distinct introductory chime and displays a welcome overlay while simultaneously recording that the introduction has been viewed to prevent it from playing again on subsequent sessions.",
+    "lyrics": "Dai-sy, Dai-sy",
+    "notes": "D4 B3 G3 D3",
+    "sources": [
+      {
+        "file": "src/main.rs",
+        "start": "if start_asleep {"
+      }
+    ],
+    "code_sha256": "dcc262d6eff0e0d133b18b4d7a783a02a5677f9b49755a8dd76252512af08091",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "Start": {
+    "sound": "Start",
+    "fact": "The program initiates a listening sequence by displaying a visual meter and playing an auditory cue to signal that the system is now awake and ready to process incoming audio.",
+    "lyrics": "Dai-sy",
+    "notes": "D4 B3",
+    "sources": [
+      {
+        "file": "src/sleep.rs",
+        "start": "Step::OpenBar => {"
+      },
+      {
+        "file": "src/sleep.rs",
+        "start": "Step::Wake(text) => {"
+      },
+      {
+        "file": "src/main.rs",
+        "start": "if start_asleep {"
+      }
+    ],
+    "code_sha256": "708cf1dd907b13fa6b5432b2b476a241718653221bb5601655ed352316b0b735",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "Quit": {
+    "sound": "Quit",
+    "fact": "The audible chime confirms that the application is currently closing or has been instructed to exit, providing immediate auditory feedback that the quit command has been successfully processed.",
+    "lyrics": "Dai-sy",
+    "notes": "G3 D3",
+    "sources": [
+      {
+        "file": "src/main.rs",
+        "start": "tray::Action::Quit if self.leaving.is_none() => {"
+      },
+      {
+        "file": "src/main.rs",
+        "start": "chime::play_and_wait(chime::Sound::Quit);"
+      }
+    ],
+    "code_sha256": "cf99bdb2772609c8a8014c163fd5e88aa40d5c8f14f645471f7f7c19ccd53f40",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "Sleep": {
+    "sound": "Sleep",
+    "fact": "The program enters a low-power listening state where it pauses active operations and waits exclusively for a specific wake word before resuming interaction.",
+    "lyrics": "-sy",
+    "notes": "D3",
+    "sources": [
+      {
+        "file": "src/engine.rs",
+        "start": "if crate::sleep::asks_sleep(&raw) || router::is_turn_off(&raw) {"
+      },
+      {
+        "file": "src/main.rs",
+        "start": "fn go_to_sleep("
+      }
+    ],
+    "code_sha256": "869a24f1827c3dae0ecffe192565ef4ddc3770ed715decabb69baf4a9030be4b",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "Stopped": {
+    "sound": "Stopped",
+    "fact": "The sound signals that an active task or ongoing speech has been successfully canceled and halted.",
+    "lyrics": "sweet",
+    "notes": "A3, short",
+    "sources": [
+      {
+        "file": "src/engine.rs",
+        "start": "crate::hotkey::watch_escape(running.clone()"
+      },
+      {
+        "file": "src/engine.rs",
+        "start": "        if router::is_stop_phrase(&raw) {"
+      },
+      {
+        "file": "src/engine.rs",
+        "start": "            Intent::Stop => {"
+      }
+    ],
+    "code_sha256": "862c804a271914a6ec77358892ddd7481aea30a7304a87b0c6e5bfe9a16035ad",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "HeardNothing": {
+    "sound": "HeardNothing",
+    "fact": "The program plays a chime to signal that it did not understand the previous input and is now asking for clarification.",
+    "lyrics": "Give me",
+    "notes": "E3 F#3",
+    "sources": [
+      {
+        "file": "src/engine.rs",
+        "start": "None if unclear == 0 => {"
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn unclear()"
+      },
+      {
+        "file": "src/chime.rs",
+        "start": "pub fn play_before_words("
+      }
+    ],
+    "code_sha256": "2f26f37d2e1578a00792970f5de20dd5193f700c303cebe21f5631fb3baa815a",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  },
+  "Waiting": {
+    "sound": "Waiting",
+    "fact": "This sound signals that the program has presented a question and is now paused, waiting for your confirmation or response before proceeding with the requested task.",
+    "lyrics": "an-swer, do",
+    "notes": "E3 G3 D3",
+    "sources": [
+      {
+        "file": "src/screen_guard.rs",
+        "start": "fn ask_on("
+      },
+      {
+        "file": "src/chime.rs",
+        "start": "pub fn after_speech("
+      }
+    ],
+    "code_sha256": "25ea0c33b67aa1311930257cd47598a83d5ca121e92f07da03de6dea088e1a55",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": false,
+    "rejected": false
+  },
+  "TaskFinished": {
+    "sound": "TaskFinished",
+    "fact": "The program emits a subtle chime to signal that a lengthy operation has successfully completed, ensuring the notification plays only after the current voice output has finished to avoid distraction.",
+    "lyrics": "built for two",
+    "notes": "A3 D3 G3",
+    "sources": [
+      {
+        "file": "src/engine.rs",
+        "start": "if outcome == \"done\" && report.actions > 0"
+      },
+      {
+        "file": "src/engine.rs",
+        "start": "const LONG_TASK"
+      },
+      {
+        "file": "src/chime.rs",
+        "start": "pub fn after_speech("
+      }
+    ],
+    "code_sha256": "705316321b1d4414cea321f6ab36588c3e8942a9ed493efe6c1d83ca99501958",
+    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-22",
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-22"
+  }
+}
