@@ -656,7 +656,7 @@ mod tests {
         let (song, _) = crate::daisy::sing();
         crate::neural::kokoro::write_wav(&out.join("daisy-bell.wav"), &song).unwrap();
         let ps = m.phonemes("af_heart", "Hello. I am talking like an old computer until we are done.").unwrap();
-        crate::neural::kokoro::write_wav(&out.join("old-computer-voice.wav"), &crate::daisy::speak(&ps)).unwrap();
+        crate::neural::kokoro::write_wav(&out.join("old-computer-voice.wav"), &crate::daisy::speak(&ps, crate::intonation::Contour::Level)).unwrap();
         // Stopping: the same reply cut 1.3 s in, plain stop, fade then stop, fade then finish the
         // syllable.
         let sp = m.say("af_heart", "Chrome is open and showing its profile picker. Which profile should I use?", 1.0).unwrap();

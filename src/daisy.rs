@@ -223,16 +223,79 @@ fn phonemes(ps: &str) -> Vec<Ph> {
     ps.chars().filter_map(ph).collect()
 }
 
-/// Says misaki phonemes in the old computer voice: a low, level pitch that falls a little over
-/// each sentence. 24 kHz.
-pub fn speak(ps: &str) -> Vec<f32> {
+/// Says misaki phonemes in the old computer voice, with the sentence's end as `contour` gives it
+/// (intonation.rs, as Pano's own voice): a low pitch that falls over the sentence, a lift on each
+/// stressed syllable, as the Voder's operator played them with a foot pedal, a rise at the end of
+/// a yes/no question, a fall at the end of a statement, and higher throughout when it exclaims.
+/// 24 kHz.
+pub fn speak(ps: &str, contour: crate::intonation::Contour) -> Vec<f32> {
     let mut s = Synth::new();
-    let list = phonemes(ps);
-    let total: f32 = list.iter().map(|p| p.ms).sum::<f32>() / 1000.0;
-    s.say(&list, 1.0, &|t| 118.0 - 14.0 * (t / total.max(0.5)).min(1.0));
+    // Each sound with its lift in semitones: stressed vowels only (ˈ main, ˌ secondary).
+    let mut list: Vec<(Ph, Option<f32>)> = Vec::new();
+    let mut stress = 0.0f32;
+    for c in ps.chars() {
+        match c {
+            'ˈ' => stress = MAIN_LIFT,
+            'ˌ' => stress = SECOND_LIFT,
+            _ => {
+                if let Some(p) = ph(c) {
+                    let vowel = matches!(p.kind, Kind::Vowel | Kind::Glide(_));
+                    list.push((p, vowel.then_some(stress)));
+                    if vowel {
+                        stress = 0.0;
+                    }
+                }
+            }
+        }
+    }
+    let total: f32 = list.iter().map(|(p, _)| p.ms).sum::<f32>() / 1000.0;
+    let exclaims = ps.contains('!');
+    let (base, lift) = if exclaims { (132.0, 1.5) } else { (118.0, 1.0) };
+    // Where each vowel's middle falls, with its lift: the pitch moves smoothly between them.
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    let mut at = 0.0f32;
+    let mut last_stress = None;
+    for (p, l) in &list {
+        if let Some(l) = l {
+            points.push((at + p.ms / 2000.0, l * lift));
+            if *l >= MAIN_LIFT {
+                last_stress = Some(at);
+            }
+        }
+        at += p.ms / 1000.0;
+    }
+    // The end: from the last stressed syllable, up for a yes/no question, else down a little.
+    let end_from = last_stress.unwrap_or(total * 0.7);
+    let end_by = match contour {
+        crate::intonation::Contour::Rise(st) => st,
+        crate::intonation::Contour::Level => -END_FALL,
+    };
+    let lift_at = move |t: f32| -> f32 {
+        match points.iter().position(|&(pt, _)| pt > t) {
+            None => points.last().map_or(0.0, |p| p.1),
+            Some(0) => points[0].1,
+            Some(i) => {
+                let ((t0, a), (t1, b)) = (points[i - 1], points[i]);
+                a + (b - a) * ((t - t0) / (t1 - t0).max(1e-3))
+            }
+        }
+    };
+    let pitch = move |t: f32| {
+        let fall = base - 14.0 * (t / total.max(0.5)).min(1.0);
+        let end = if t > end_from { end_by * ((t - end_from) / (total - end_from).max(0.05)).min(1.0) } else { 0.0 };
+        fall * 2f32.powf((lift_at(t) + end) / 12.0)
+    };
+    let sounds: Vec<Ph> = list.iter().map(|(p, _)| *p).collect();
+    s.say(&sounds, 1.0, &pitch);
     s.run(60.0, Target { f: [500.0, 1500.0, 2500.0], voice: 0.0, hiss: 0.0, hiss_at: 4000.0, breath: 0.0 }, None, &|_| 100.0);
     s.out
 }
+
+/// Semitones a stressed syllable is lifted: main stress, and secondary.
+const MAIN_LIFT: f32 = 2.5;
+const SECOND_LIFT: f32 = 1.2;
+/// Semitones a statement falls over its last stretch.
+const END_FALL: f32 = 2.0;
 
 /// The chorus, a syllable at a time: (phonemes, note as a MIDI number, length in beats). The tune
 /// from the 1892 song in G major, 3/4, sung an octave down; 0 is a rest.
@@ -380,6 +443,11 @@ mod tests {
         std::fs::write(dir.join("daisy.f32"), bytes).unwrap();
         let notes: Vec<String> = SONG.iter().map(|(_, n, b)| format!("{n} {b}")).collect();
         std::fs::write(dir.join("daisy-notes.txt"), notes.join("\n")).unwrap();
+        use crate::intonation::Contour;
+        for (name, ps, c) in [("statement", "ɪts ˈɔn.", Contour::Level), ("question", "ɪz ɪt ˈɔn?", Contour::Rise(4.5)), ("exclaim", "ɪts ˈɔn!", Contour::Level)] {
+            let b: Vec<u8> = speak(ps, c).iter().flat_map(|x| x.to_le_bytes()).collect();
+            std::fs::write(dir.join(format!("old-{name}.f32")), b).unwrap();
+        }
     }
 
     #[test]
@@ -418,7 +486,7 @@ mod tests {
 
     #[test]
     fn speaks_any_phonemes() {
-        let a = speak("hˈɛloʊ, wˈɜɹld.");
+        let a = speak("hˈɛloʊ, wˈɜɹld.", crate::intonation::Contour::Level);
         assert!(a.len() > 12_000 && a.iter().all(|s| s.is_finite()));
     }
 }
