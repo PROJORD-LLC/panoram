@@ -2,6 +2,13 @@
 //! circling it while waiting on the network, and one still frame with Reduce Motion.
 
 use orb_web::*;
+use std::sync::Mutex;
+
+/// The orbs live in one list on the page's one thread: tests take turns.
+static SERIAL: Mutex<()> = Mutex::new(());
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const W: u32 = 120;
 
@@ -31,6 +38,7 @@ fn loader(kind: u32) -> u32 {
 
 #[test]
 fn loading_is_the_orb_alone() {
+    let _turn = turn();
     let id = loader(0);
     let mut px = Vec::new();
     for f in 0..120 {
@@ -45,6 +53,7 @@ fn loading_is_the_orb_alone() {
 
 #[test]
 fn internet_has_the_small_orb_circling() {
+    let _turn = turn();
     let id = loader(1);
     let mut seen = 0;
     for f in 0..240 {
@@ -56,10 +65,36 @@ fn internet_has_the_small_orb_circling() {
 
 #[test]
 fn reduce_motion_holds_still() {
+    let _turn = turn();
     let id = loader(1);
     let a = draw(id, 2.0, true);
     let b = draw(id, 4.7, true);
     assert!(outside(&a, 18.5 * W as f32 / 60.0) > 20, "the small orb shows, still");
     assert!(a == b, "the same frame at any time");
     orb_free(id);
+}
+
+/// Covered pixels anywhere.
+fn covered(px: &[u8]) -> usize {
+    px.chunks(4).filter(|p| p[3] > 128).count()
+}
+
+#[test]
+fn calm_has_no_breath() {
+    let _turn = turn();
+    let (calm, busy) = (loader(2), loader(0));
+    let (mut c, mut b) = (Vec::new(), Vec::new());
+    for f in 0..240 {
+        let t = f as f32 / 60.0;
+        let (pc, pb) = (draw(calm, t, false), draw(busy, t, false));
+        if f >= 120 {
+            c.push(covered(&pc));
+            b.push(covered(&pb));
+        }
+    }
+    let spread = |v: &[usize]| v.iter().max().unwrap() - v.iter().min().unwrap();
+    assert!(spread(&b) > 60, "the busy orb breathes ({})", spread(&b));
+    assert!(spread(&c) * 4 < spread(&b), "the calm orb holds its size ({} vs {})", spread(&c), spread(&b));
+    orb_free(calm);
+    orb_free(busy);
 }

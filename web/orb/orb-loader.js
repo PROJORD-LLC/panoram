@@ -2,18 +2,22 @@
 // moves as the bar's does):
 //   'loading'   the page itself is working: the bar's busy breath;
 //   'internet'  waiting on the network: the orb searching the web, a small
-//               orb circling it and passing behind on the far side.
+//               orb circling it and passing behind on the far side;
+//   'calm'      nothing is working: the orb at rest, no breath (a status
+//               page's orb, whose colours say how things are).
 //
 // orbLoader({ size, kind, delay }) gives a canvas `size` px square, the orb
 // 32/60 of it across (60 is the bar's own orb). With `delay` (ms) it eases in
 // only after that long, so a short wait never flashes it. One animation loop
 // draws every loader, only those on screen, and stops when none is. With
-// Reduce Motion each loader is one still orb.
+// Reduce Motion each loader is one still orb. `colors` (highlight, body,
+// rim) defaults to Pano's blue; setOrbColors eases a loader to others.
 
 import { ORB_COLORS } from './colors.js';
 
 const BOX = 60; // the bar's logical pixels across a loader
-const KINDS = { loading: 0, internet: 1 };
+const KINDS = { loading: 0, internet: 1, calm: 2 };
+const FADE = 450; // ms: a colour change, eased as the bar's tones are
 const EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
 const REST = 2000; // ms: the orb has settled by then
 const reduceQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -78,11 +82,34 @@ function draw(it, now) {
   const t = (now - it.t0) / 1000;
   const dt = it.last == null ? 0 : t - it.last;
   it.last = t;
+  tint(it, now);
   const w = canvas.width, h = canvas.height;
   const ptr = wasm.orb_draw(it.id, dt, t, it.reduce ? 1 : 0, w, h, w / BOX);
   if (!ptr) return;
   const px = new Uint8ClampedArray(wasm.memory.buffer, ptr, w * h * 4);
   it.ctx.putImageData(new ImageData(px, w, h), 0, 0);
+}
+
+const ease = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
+
+// Sets the orb's colours, part way from `from` to `to` while a change eases.
+function tint(it, now) {
+  const k = it.reduce ? 1 : Math.min(1, (now - it.since) / FADE);
+  const c = it.to.map((row, i) => row.map((v, j) => it.from[i][j] + (v - it.from[i][j]) * ease(k)));
+  it.now = c;
+  it.wasm.orb_colors(it.id, ...c.flat());
+}
+
+/** Eases a loader to other colours (highlight, body, rim; 0 to 255). */
+export function setOrbColors(canvas, colors) {
+  canvas.orbColors = colors;
+  const it = byCanvas.get(canvas);
+  if (!it || JSON.stringify(it.to) === JSON.stringify(colors)) return;
+  it.from = it.now;
+  it.to = colors;
+  it.since = performance.now();
+  if (it.still) draw(it, performance.now() + REST);
+  kick();
 }
 
 /**
@@ -102,10 +129,11 @@ export function setOrbKind(canvas, kind) {
  * A loader: a canvas with Panoram's orb, 'loading' (the page is working) or
  * 'internet' (waiting on the network). Taking it off the page ends it.
  */
-export function orbLoader({ size = BOX, kind = 'loading', delay = 0, label = 'Loading' } = {}) {
+export function orbLoader({ size = BOX, kind = 'loading', delay = 0, label = 'Loading', colors = ORB_COLORS } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'orb-loader';
   canvas.orbKind = kind;
+  canvas.orbColors = colors;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', label);
   const dpr = Math.min(3, Math.max(1, Math.round((globalThis.devicePixelRatio || 1) * 2) / 2));
@@ -130,11 +158,11 @@ export function orbLoader({ size = BOX, kind = 'loading', delay = 0, label = 'Lo
   preloadOrb().then((wasm) => {
     const t0 = performance.now();
     const id = wasm.orb_new(0);
-    const [[a, b, c], [d, e, f], [g, h, i]] = ORB_COLORS;
-    wasm.orb_colors(id, a, b, c, d, e, f, g, h, i);
+    const first = canvas.orbColors;
+    wasm.orb_colors(id, ...first.flat());
     wasm.orb_kind(id, KINDS[canvas.orbKind] ?? 0, 0);
     sweep();
-    it = { canvas, ctx: canvas.getContext('2d'), wasm, id, t0, last: null, reduce, still: reduce, visible: false, shown: false, placed: false };
+    it = { canvas, ctx: canvas.getContext('2d'), wasm, id, t0, last: null, from: first, to: first, now: first, since: t0, reduce, still: reduce, visible: false, shown: false, placed: false };
     live.add(it);
     watch(it);
     // Reduce Motion: one still orb, drawn as it rests.
