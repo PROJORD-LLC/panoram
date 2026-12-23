@@ -1,10 +1,43 @@
 // Checks the daily purge (node test.mjs).
 import assert from "node:assert/strict";
 import { purge, recordedAt, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS } from "./src/index.js";
+import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, replyKept, conversation, cleanSaid } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
+
+// The test key pair of ../shared/lock.test.mjs (it seals nothing real), and a mirror of Panoram's
+// sealing (src/lock.rs), so uploads here can be sealed.
+const TEST_PRIVATE = "6IGh2giBMr0/b421qTuTacPYu5NbeCfWSG6CiIAkVHc=";
+const TEST_PUBLIC = "vP8CYwcv454uP6yHwuNbb5BZ3U1RrghhxbYK92/ZdiI=";
+async function seal(plain, id = "t9") {
+  const pub = new Uint8Array(Buffer.from(TEST_PUBLIC, "base64"));
+  const eph = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const header = new Uint8Array([0x50, 0x4c, 0x4b, 0x31, 1, id.length, ...new TextEncoder().encode(id), ...ephPub, 0, 1, 0, 0]);
+  const peer = await crypto.subtle.importKey("raw", pub, { name: "X25519" }, false, []);
+  const shared = await crypto.subtle.deriveBits({ name: "X25519", public: peer }, eph.privateKey, 256);
+  const ikm = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array([...ephPub, ...pub]), info: new Uint8Array([...new TextEncoder().encode("panoram-lock-v1"), ...header]) },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const CHUNK = 64 * 1024;
+  const parts = [header];
+  for (let i = 0, c = 0; ; i += CHUNK, c++) {
+    const piece = plain.slice(i, i + CHUNK);
+    const last = piece.length < CHUNK;
+    const iv = new Uint8Array(12);
+    new DataView(iv.buffer).setUint32(7, c);
+    iv[11] = last ? 1 : 0;
+    parts.push(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, piece)));
+    if (last) break;
+  }
+  return new Uint8Array(Buffer.concat(parts));
+}
 
 /** An R2 bucket in memory, with the parts the purge uses. */
 function bucket(objects) {
@@ -76,6 +109,17 @@ assert.deepEqual(
   { actor_version: "1", restricted_frames: "120", correction_frames: "30", tasks: "1", actor_frames: "person=900;pano:openai:gpt-6-luna=120" },
 );
 
+// Replies kept only from models that may teach (Panoram's said::reply_kept).
+for (const a of ["pano:projord:projord-auto", "pano:local:qwen3.5-4b", "pano:rule"]) assert.ok(replyKept(a), a);
+for (const a of ["pano:anthropic:claude-x", "pano:openai:gpt-6-luna", "pano:google:gemini", "pano:projord:claude-x", "pano:local:gpt-oss", "unknown", "mixed", ""])
+  assert.ok(!replyKept(a), a);
+assert.equal(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule" }] }, 100), null);
+assert.match(conversation({ program: "Panoram", said: [{ text: null, decided_by: "pano:rule" }] }, 100), /doesn't say why/);
+assert.match(conversation({ program: "Panoram", said: new Array(501).fill({ text: "a", decided_by: "pano:rule" }) }, 100), /too many/);
+assert.match(conversation({ program: "Panoram", said: [] }, 5 * 1024 * 1024), /too large/);
+assert.deepEqual(cleanSaid({ said: [{ hidden: "mail", text: "secret", heard: "secret", reply: "x", reply_by: "pano:rule" }] }).said, [{ hidden: "mail", reply_by: "pano:rule" }]);
+assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}] }), { actor_version: "1", kind: "conversation", said: "2" });
+
 // --- Joining: Projord's receipt, once, one member per copy ---------------------------------------
 {
   const k = generateKeyPairSync("ed25519");
@@ -86,7 +130,7 @@ assert.deepEqual(
     n++;
     const r = {
       kind: "training", key_id: "t1", record_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-      install_id: "00000000-0000-4000-8000-0000000000a1", terms_version: 4, notice_version: 3, audio_sha256: "a".repeat(64),
+      install_id: "00000000-0000-4000-8000-0000000000a1", terms_version: TERMS_VERSION, notice_version: 3, audio_sha256: "a".repeat(64),
       confirmed_at_ms: nowMs, ...patch,
     };
     const text = `panoram-training-v2|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
@@ -111,19 +155,20 @@ assert.deepEqual(
   };
   const calls = new Map();
   const env = {
-    BUCKET, TOKEN_SECRET: "t".repeat(40),
+    BUCKET, TOKEN_SECRET: "t".repeat(40), LOCK_KEY_T9: TEST_PRIVATE,
     JOIN_LIMIT: { async limit({ key }) { calls.set(key, (calls.get(key) || 0) + 1); return { success: calls.get(key) <= 4 }; } },
   };
   const req = (path, method, body, token) =>
     worker.fetch(Object.assign(new Request(`https://x${path}`, { method, body: body == null ? undefined : typeof body === "string" ? body : JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {} }), { cf: { country: "US" } }), env);
   const join = (agreement, ip) =>
-    worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms: 4, agreement }), headers: { "cf-connecting-ip": ip || "1.1.1.1" } }), { cf: { country: "US" } }), env);
+    worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms: TERMS_VERSION, agreement }), headers: { "cf-connecting-ip": ip || "1.1.1.1" } }), { cf: { country: "US" } }), env);
 
   assert.equal((await join(undefined, "2.2.2.2")).status, 403, "no receipt");
   const first = receipt();
   const ok = await join(first, "2.2.2.2");
   assert.equal(ok.status, 200);
-  const { token } = await ok.json();
+  const { token, tester: firstMember } = await ok.json();
+  const member1 = () => firstMember;
   assert.equal((await join(first, "3.3.3.3")).status, 409, "a receipt joins once");
   assert.equal((await join(receipt(), "3.3.3.3")).status, 409, "one member per copy");
   assert.equal((await join(receipt({ install_id: "00000000-0000-4000-8000-0000000000b1" }), "4.4.4.4")).status, 200);
@@ -141,17 +186,53 @@ assert.deepEqual(
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /isn't sealed/);
   r = await put("meta.json", new TextEncoder().encode("{}"));
+  assert.equal(r.status, 400, "an unsealed meta.json");
+  r = await put("meta.json", await seal(new TextEncoder().encode(JSON.stringify({ program: "Paint", seconds_recorded: 60 }))));
   assert.equal(r.status, 409, "meta.json before the recording");
+
+  // A conversation recording: its sealed meta.json alone, sentences checked, replies only from
+  // models that may teach, deleted with the member.
+  const talk = "20270101-120500-panoram-conversation";
+  const putTalk = async (meta, session = talk) => {
+    const bytes = await seal(new TextEncoder().encode(JSON.stringify(meta)));
+    return worker.fetch(Object.assign(new Request(`https://x/v1/upload/${session}/meta.json`, { method: "PUT", body: bytes, headers: { authorization: `Bearer ${token}`, "content-length": String(bytes.length) }, duplex: "half" }), { cf: { country: "US" } }), env);
+  };
+  const said = [
+    { id: 1, text: "open the downloads folder", decided_by: "pano:projord:projord-auto", answer: "task", outcome: "done", replied: true, reply_by: "pano:projord:projord-auto", reply: "Opened Downloads." },
+    { id: 2, text: "what's the weather", decided_by: "pano:anthropic:claude-haiku-5-5", answer: "answered", replied: true, reply_by: "pano:anthropic:claude-haiku-5-5", reply: "Sunny." },
+    { id: 3, text: null, hidden: "chat", decided_by: "pano:rule", answer: "task", decision: { intent: "command", request: "type see you" } },
+  ];
+  const talkMeta = { kind: "conversation", program: "Panoram", actor_version: 1, said_version: 1, said };
+  r = await putTalk(talkMeta);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { stored: true, kept: true });
+  const kept = JSON.parse(store.get(`recordings/${member1()}/${talk}/meta.json`).body);
+  assert.equal(kept.said[0].reply, "Opened Downloads.");
+  assert.equal(kept.said[1].reply, undefined, "Anthropic's reply isn't kept");
+  assert.equal(kept.said[1].text, "what's the weather", "the member's own words are");
+  assert.equal(kept.said[2].decision.request, undefined);
+  const inbox = JSON.parse(store.get(`inbox/${member1()}/${talk}.json`).body);
+  assert.equal(inbox.kind, "conversation");
+  assert.equal(inbox.said, "3");
+  assert.equal((await putTalk({ ...talkMeta, said: [] }, "20270101-121000-panoram-conversation")).status, 200);
+  assert.ok(!store.has(`inbox/${member1()}/20270101-121000-panoram-conversation.json`), "nothing said: not kept");
+  assert.equal((await putTalk({ ...talkMeta, said: [{ id: 1, text: "x".repeat(3000), decided_by: "pano:rule" }] }, "20270101-121500-panoram-conversation")).status, 400);
+  assert.equal((await putTalk({ ...talkMeta, program: "Paint" }, "20270101-122000-panoram-conversation")).status, 400);
+  // Deleting it deletes it from storage and the trainer's inbox.
+  assert.equal((await req(`/v1/recording/${talk}`, "DELETE", null, token)).status, 200);
+  assert.ok(![...store.keys()].some((k) => k.includes(talk)));
+  assert.equal((await putTalk(talkMeta)).status, 200);
 
   // Renewing: a fresh receipt from the same copy, once.
   const renew = receipt();
-  assert.equal((await req("/v1/terms", "POST", { terms: 4, agreement: receipt({ install_id: "00000000-0000-4000-8000-0000000000d1" }) }, token)).status, 403, "another copy's");
-  assert.equal((await req("/v1/terms", "POST", { terms: 4, agreement: renew }, token)).status, 200);
-  assert.equal((await req("/v1/terms", "POST", { terms: 4, agreement: renew }, token)).status, 409);
+  assert.equal((await req("/v1/terms", "POST", { terms: TERMS_VERSION, agreement: receipt({ install_id: "00000000-0000-4000-8000-0000000000d1" }) }, token)).status, 403, "another copy's");
+  assert.equal((await req("/v1/terms", "POST", { terms: TERMS_VERSION, agreement: renew }, token)).status, 200);
+  assert.equal((await req("/v1/terms", "POST", { terms: TERMS_VERSION, agreement: renew }, token)).status, 409);
 
   // Leaving frees the copy to join again, with a new receipt.
   assert.ok(store.has(`receipts/${first.record_id}.json`) && store.has(`receipts/${renew.record_id}.json`));
   assert.equal((await req("/v1/me", "DELETE", null, token)).status, 200);
+  assert.ok(![...store.keys()].some((k) => k.includes(firstMember)), "leaving deletes every recording, conversations too");
   assert.ok(![...store.keys()].some((k) => k === `receipts/${first.record_id}.json` || k === `receipts/${renew.record_id}.json` || k === `installs/${first.install_id}.json`), "nothing about the member stays");
   assert.equal((await join(receipt(), "5.5.5.5")).status, 200);
 
@@ -199,6 +280,11 @@ assert.deepEqual(
   const env = { BUCKET, PROJORD_AI_TRIGGER_URL: "https://loop.example/trigger", PROJORD_AI_TRIGGER_SECRET: "k".repeat(40) };
   const usable = { tasks: [{ request: "save the file" }] };
   assert.equal(await countForTrainer(env, { tasks: [{ request: " " }] }), false, "no request: not counted");
+  assert.equal(await countForTrainer(env, { kind: "conversation", said: [{ answer: "ignored" }] }), false, "nothing for Pano: not counted");
+  const before = JSON.parse(store.get("trainer/projord-ai-pending.json") || "{}").uploads || 0;
+  assert.equal(await countForTrainer(env, { kind: "conversation", said: [{ answer: "task" }] }), false);
+  assert.equal(JSON.parse(store.get("trainer/projord-ai-pending.json")).uploads, before + 1, "something for Pano: counted");
+  store.delete("trainer/projord-ai-pending.json");
   for (let i = 1; i < TRIGGER_UPLOADS; i++) assert.equal(await countForTrainer(env, usable), false);
   assert.equal(sent.length, 0);
   assert.equal(await countForTrainer(env, usable), false, "the service didn't answer: kept for next time");

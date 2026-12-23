@@ -1,0 +1,736 @@
+//! What members say to Pano, kept as text for the Training Program (owner, Dec 22, 2026): every
+//! sentence heard while a member is in the program, Panoram is awake and recording isn't paused,
+//! with what Panoram made of it and what happened next, so Projord's models (Gate, the router
+//! above all) learn from real use. No sound is kept.
+//!
+//! Each sentence ([`Said`]) has the words as heard (and as first heard, when one of Panoram's
+//! learned fixes changed them: heard_fixes.rs), when, the program in front and the screen
+//! recording being made then (if any), who decided what it was (crate::actor: `pano:rule` for
+//! Panoram's own phrases, else the router's model) and what it decided, what Pano did (answered,
+//! looked something up, started a task, handled a control on the computer, ignored it), how that
+//! ended, and whether the member corrected it straight after ("no, I meant…", or saying it again
+//! in other words). Pano's reply is kept only when Projord's own model or a model on this
+//! computer wrote it; otherwise only that there was one, and whose (Training Terms §4).
+//!
+//! The screen recording's privacy rules carry over ([`Front`], set by the recorder each turn):
+//! - never kept: while paused, asleep or off; with a password field or password manager, a
+//!   sign-in or security prompt or a private window in front; or a program the member blocked;
+//! - kept without its words (`hidden`): said with a mail, messaging or money program or site in
+//!   front (the words could be what's typed there), about the member's or Pano's name (those stay
+//!   on this computer), and the voice print, as in usage data;
+//! - at most [`MAX_DAY`] sentences a day.
+//!
+//! Sentences go into recordings of their own, "conversation" recordings: program "Panoram", no
+//! pictures, only a sealed meta.json listing them (`said`). One is made every [`EVERY`], or at
+//! [`MAX_EACH`] sentences, pausing or closing; a sentence waits [`SETTLE`] first so its reply and
+//! any correction are in, and up to [`HOLD`] for a task it started to end. They upload, list and
+//! delete like any recording, and leaving deletes them with the rest.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::lock;
+
+/// Version of the `said` fields.
+pub const VERSION: u32 = 1;
+/// Sentences kept a day.
+pub const MAX_DAY: u32 = 1000;
+/// Most sentences in one conversation recording.
+pub const MAX_EACH: usize = 200;
+/// A conversation recording is made at least this often while sentences wait.
+pub const EVERY: Duration = Duration::from_secs(10 * 60);
+/// A sentence waits this long before it's put in a recording, for its reply and a correction.
+pub const SETTLE: Duration = Duration::from_secs(60);
+/// A sentence whose task is still running waits up to this long for it to end.
+pub const HOLD: Duration = Duration::from_secs(30 * 60);
+/// A sentence this soon after the one before can correct it.
+pub const CORRECTION: Duration = Duration::from_secs(20);
+/// Longest words, reply and request kept, in characters.
+const MAX_TEXT: usize = 1000;
+const MAX_REPLY: usize = 4000;
+
+/// What's in front, as the Training Program's recorder last saw it (tester.rs record_loop, which
+/// runs on Windows only for now).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Front {
+    /// Nothing may be kept: no recorder running, a password field or manager, a sign-in prompt, a
+    /// private window, a blocked program, a test run.
+    #[default]
+    Never,
+    /// Recording is paused, or Panoram is asleep.
+    Paused,
+    /// Panoram itself, or no window: kept, under program "Panoram".
+    Panoram,
+    /// A program: its name, the screen recording being made of it (if any), and whether it's a
+    /// mail, messaging or money window (censor::Place's name), whose sentences keep no words.
+    Program { program: String, clip: Option<String>, place: Option<&'static str> },
+}
+
+static FRONT: Mutex<Front> = Mutex::new(Front::Never);
+
+/// The recorder's view of what's in front, each turn.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn set_front(f: Front) {
+    let mut g = FRONT.lock().unwrap_or_else(|e| e.into_inner());
+    if *g != f {
+        *g = f;
+    }
+}
+
+fn front() -> Front {
+    FRONT.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// One sentence and what came of it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Said {
+    pub id: u64,
+    pub t_unix_ms: i64,
+    /// The words, after Panoram's learned fixes. None when `hidden`.
+    pub text: Option<String>,
+    /// The words as first heard, when a learned fix changed them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard: Option<String>,
+    /// Why the words aren't kept: "mail", "chat" or "bank" (in front), "name", "voiceprint".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
+    /// The program in front ("Panoram" for Panoram itself or no window).
+    pub program: String,
+    /// The screen recording being made of it then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    /// A task was running.
+    pub busy: bool,
+    /// What Panoram did with it, as its usage data names it (telemetry::utterance's route).
+    pub route: String,
+    /// Who decided what it was (crate::actor).
+    pub decided_by: String,
+    /// The router's decision, in the router's own fields (intent, effort, topic, request, aside,
+    /// web, about_pano); None when Panoram's own phrases decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Value>,
+    /// ignored, answered, looked_up, task, control, stop, sleep, refused, error.
+    pub answer: String,
+    /// done, stopped, said_no, undone, took_over, interrupted, error, refused; None while unknown
+    /// or for something ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// The task it started (crate::actor's id), with its outcome as actor.rs records it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<Value>,
+    /// Pano answered in words.
+    pub replied: bool,
+    /// Whose model wrote the reply ("unknown" when Panoram can't tell).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_by: Option<String>,
+    /// The reply, only when Projord's own model or a model on this computer wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    /// The sentence before, which this one corrects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects: Option<u64>,
+    /// The sentence after, which corrects this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrected_by: Option<u64>,
+    #[serde(skip)]
+    at: Option<Instant>,
+    #[serde(skip)]
+    task_id: Option<u64>,
+    #[serde(skip)]
+    task_reply: Option<String>,
+    #[serde(skip)]
+    words: String,
+}
+
+static SAID: Mutex<Vec<Said>> = Mutex::new(Vec::new());
+static NEXT: AtomicU64 = AtomicU64::new(1);
+/// The words as first heard and after the learned fixes, for the sentence being handled.
+static HEARD: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// The router's decision on the sentence being handled.
+static ROUTED: Mutex<Option<Routed>> = Mutex::new(None);
+/// The last sentence kept, for linking its reply or task.
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+struct Routed {
+    at: Instant,
+    by: String,
+    decision: Value,
+    /// What was said, when the router handed back one of Pano's control phrases in its place.
+    original: String,
+}
+
+/// A learned fix changed what was heard (ears.rs).
+pub fn heard_as(heard: &str, fixed: &str) {
+    if let Ok(mut h) = HEARD.lock() {
+        *h = Some((heard.to_string(), fixed.to_string()));
+    }
+}
+
+/// The router decided what `said` was (engine.rs), with `by`'s model.
+pub fn router(said: &str, intent: &crate::router::Intent, new_topic: bool, by: Option<&str>) {
+    let decision = decision(intent, new_topic);
+    if let Ok(mut r) = ROUTED.lock() {
+        *r = Some(Routed { at: Instant::now(), by: by.unwrap_or("pano:unknown").to_string(), decision, original: said.to_string() });
+    }
+}
+
+/// The router's decision in its own fields (projord-ai's gate/common.py canonical_answer).
+pub(crate) fn decision(intent: &crate::router::Intent, new_topic: bool) -> Value {
+    use crate::router::Intent;
+    let topic = if new_topic { "new" } else { "same" };
+    match intent {
+        Intent::Command(r, quick) => {
+            json!({ "intent": "command", "effort": if *quick { "quick" } else { "complex" }, "topic": topic, "request": r, "aside": false })
+        }
+        Intent::Question(q) => json!({ "intent": "command", "effort": "quick", "topic": topic, "request": q.text, "aside": true,
+            "web": q.web, "about_pano": q.about_pano }),
+        Intent::Stop => json!({ "intent": "stop" }),
+        Intent::Chat(_) => json!({ "intent": "chat", "topic": topic }),
+        Intent::Training(w) => json!({ "intent": "training", "topic": topic, "request": w }),
+        // The name stays on this computer.
+        Intent::Name(..) => json!({ "intent": "name", "topic": topic }),
+        Intent::Pano(p) => json!({ "intent": "pano", "topic": topic, "request": p }),
+        Intent::Ignore => json!({ "intent": "ignore" }),
+    }
+}
+
+/// Something new was said: a router decision still waiting belongs to nothing.
+pub fn forget_routed() {
+    if let Ok(mut r) = ROUTED.lock() {
+        *r = None;
+    }
+}
+
+/// Whose model answers a question with these settings, when Panoram can be sure: only the model
+/// on this computer, with nothing to fall back to. Projord's AI and its relay pick among several
+/// models per request, so which one wrote an answer isn't known here.
+pub fn sure_answerer(s: &crate::config::RunSettings) -> Option<String> {
+    let here = s.provider == crate::config::Provider::Local && !s.projord && s.simple_local.is_none();
+    (here && !crate::projord::falling_back(s)).then(|| crate::actor::for_settings(s))
+}
+
+/// Whether sentences are kept now, and what's in front if so.
+fn keeping() -> Option<Front> {
+    if super::test_only().is_some() || !super::joined() || !super::terms_current() || super::paused() || super::asleep() || !lock::ready() {
+        return None;
+    }
+    if super::with(false, |s| s.as_ref().is_none_or(|s| s.refused.is_some() || s.said >= MAX_DAY)) {
+        return None;
+    }
+    match front() {
+        Front::Never | Front::Paused => None,
+        f => Some(f),
+    }
+}
+
+/// What was heard was handled (telemetry::utterance, called once for each): kept if the member's
+/// sentences are being kept now. `route` says what Panoram did; `detail` is the request a task
+/// was started with. Returns the sentence's id.
+pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
+    LAST.store(0, Ordering::SeqCst);
+    let routed = ROUTED.lock().ok().and_then(|mut r| r.take()).filter(|r| r.at.elapsed() < Duration::from_secs(30));
+    let heard = HEARD.lock().ok().and_then(|mut h| h.take());
+    let front = keeping()?;
+    let _ = detail;
+    let busy = crate::actor::running_task().is_some();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut s = make(text, heard, route, routed, &front, busy, now);
+    s.at = Some(Instant::now());
+    let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(prev) = list.last_mut() {
+        if prev.at.is_some_and(|a| a.elapsed() < CORRECTION) && corrects(prev, &s.words, crate::actor::correcting().is_some()) {
+            prev.corrected_by = Some(s.id);
+            s.corrects = Some(prev.id);
+        }
+    }
+    let id = s.id;
+    list.push(s);
+    drop(list);
+    super::with(false, |st| {
+        if let Some(st) = st.as_mut() {
+            st.said += 1;
+        }
+    });
+    LAST.store(id, Ordering::SeqCst);
+    Some(id)
+}
+
+/// The last sentence kept, if any.
+pub fn last() -> Option<u64> {
+    Some(LAST.load(Ordering::SeqCst)).filter(|i| *i != 0)
+}
+
+fn with_said(id: u64, f: impl FnOnce(&mut Said)) {
+    if let Ok(mut list) = SAID.lock() {
+        if let Some(s) = list.iter_mut().find(|s| s.id == id) {
+            f(s);
+        }
+    }
+}
+
+/// The task sentence `id` started (crate::actor's task id).
+pub fn task(id: Option<u64>, task_id: u64) {
+    if let Some(id) = id {
+        with_said(id, |s| s.task_id = Some(task_id));
+    }
+}
+
+/// The task's reply when it ended: kept with the sentence if every model that acted on the task
+/// may be trained on (checked when the recording is made).
+pub fn task_reply(id: Option<u64>, summary: &str) {
+    if let Some(id) = id {
+        with_said(id, |s| s.task_reply = Some(summary.to_string()));
+    }
+}
+
+/// Pano answered sentence `id` in words. `by`: whose model wrote it, when Panoram knows.
+pub fn reply(id: Option<u64>, text: &str, by: Option<&str>) {
+    let Some(id) = id else { return };
+    with_said(id, |s| {
+        s.replied = true;
+        s.reply_by = Some(by.unwrap_or("unknown").to_string());
+        if s.hidden.is_none() && by.is_some_and(reply_kept) {
+            s.reply = Some(clip(text, MAX_REPLY));
+        }
+        if s.outcome.is_none() {
+            s.outcome = Some("done".into());
+        }
+    });
+}
+
+/// Whether a reply by `actor` is kept: Projord's own models and models on this computer whose
+/// makers allow training on them (Training Terms §4); projord-ai checks again, more strictly.
+pub(crate) fn reply_kept(actor: &str) -> bool {
+    (actor.starts_with("pano:projord:") || actor.starts_with("pano:local:") || actor == crate::actor::RULE) && !crate::actor::restricted(actor)
+}
+
+/// Builds a sentence's record.
+fn make(text: &str, heard: Option<(String, String)>, route: &str, routed: Option<Routed>, front: &Front, busy: bool, now_ms: i64) -> Said {
+    // The router handed back one of Pano's control phrases: what was said is the original.
+    let (words, routed) = match routed {
+        Some(r) => (if r.decision["intent"] == "pano" { r.original.clone() } else { text.to_string() }, Some(r)),
+        None => (text.to_string(), None),
+    };
+    let placeholder = words.starts_with('(') && words.ends_with(')');
+    let (program, clip_id, place) = match front {
+        Front::Program { program, clip, place } => (program.clone(), clip.clone(), *place),
+        _ => ("Panoram".to_string(), None, None),
+    };
+    let hidden = if placeholder || matches!(route, "name" | "rename") {
+        Some(if route == "rename" { "name".to_string() } else { route.to_string() })
+    } else {
+        place.map(str::to_string)
+    };
+    let heard = heard.filter(|(h, f)| *f == words && h != f).map(|(h, _)| clip(&h, MAX_TEXT));
+    let (decided_by, mut decision) = match routed {
+        Some(r) => (r.by, Some(r.decision)),
+        None => (crate::actor::RULE.to_string(), None),
+    };
+    if hidden.is_some() {
+        // The router's request repeats the words.
+        if let Some(d) = decision.as_mut().and_then(Value::as_object_mut) {
+            d.remove("request");
+        }
+    }
+    let answer = answer_of(route, decision.as_ref());
+    let outcome = match answer {
+        "control" | "stop" | "sleep" => Some("done"),
+        "refused" => Some("refused"),
+        "error" => Some("error"),
+        _ => None,
+    };
+    Said {
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
+        t_unix_ms: now_ms,
+        text: hidden.is_none().then(|| clip(&words, MAX_TEXT)),
+        heard: heard.filter(|_| hidden.is_none()),
+        hidden,
+        program,
+        clip: clip_id,
+        busy,
+        route: route.chars().take(32).collect(),
+        decided_by,
+        decision,
+        answer: answer.to_string(),
+        outcome: outcome.map(str::to_string),
+        task: None,
+        replied: false,
+        reply_by: None,
+        reply: None,
+        corrects: None,
+        corrected_by: None,
+        at: None,
+        task_id: None,
+        task_reply: None,
+        words,
+    }
+}
+
+/// What Pano did, from what Panoram called it (engine.rs's telemetry routes).
+fn answer_of(route: &str, decision: Option<&Value>) -> &'static str {
+    match route {
+        "ignore" => "ignored",
+        "command" | "fast" | "follow_up" => "task",
+        "question" if decision.is_some_and(|d| d["web"] == true) => "looked_up",
+        "question" => "answered",
+        // The router's own reply (the model on this computer); "show the chat" is a control.
+        "chat" if decision.is_some() => "answered",
+        "stop" => "stop",
+        "sleep" => "sleep",
+        "out_of_usage" | "free_limit" => "refused",
+        "router_error" => "error",
+        _ => "control",
+    }
+}
+
+/// Whether `now` (the words just said) corrects `prev`, said a moment before: "no, I meant…",
+/// "that's not what I said", or the same thing again in other words after Pano ignored it,
+/// stopped, or was told no (`correcting`: actor::correcting).
+fn corrects(prev: &Said, now: &str, correcting: bool) -> bool {
+    if crate::heard_fixes::is_no(now) {
+        return true;
+    }
+    if prev.answer == "ignored" || correcting || matches!(prev.outcome.as_deref(), Some("stopped" | "said_no" | "error")) {
+        return overlap(&prev.words, now) >= 0.5;
+    }
+    false
+}
+
+/// The share of the shorter sentence's words that are in the other.
+fn overlap(a: &str, b: &str) -> f64 {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| w.len() > 1).map(str::to_string).collect()
+    };
+    let (a, b) = (words(a), words(b));
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    if short.is_empty() {
+        return 0.0;
+    }
+    short.iter().filter(|w| long.contains(w)).count() as f64 / short.len() as f64
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.trim().chars().take(max).collect()
+}
+
+/// How a task ended, in the sentence's words.
+fn ended(t: &crate::actor::Task) -> Option<&'static str> {
+    ended_as(t.outcome.as_deref()?, t.said_no, t.person_undid)
+}
+
+fn ended_as(out: &str, said_no: u32, person_undid: bool) -> Option<&'static str> {
+    Some(if person_undid {
+        "undone"
+    } else if said_no > 0 && out != "done" {
+        "said_no"
+    } else {
+        match out {
+            "done" | "repeated" | "autoplayed" => "done",
+            "stopped" => "stopped",
+            "taken_over" => "took_over",
+            "interrupted" => "interrupted",
+            "out_of_usage" | "free_limit" => "refused",
+            _ => "error",
+        }
+    })
+}
+
+/// Fills in each sentence's task: how it ended, and its reply when every model on it may be
+/// trained on.
+fn finish_tasks(list: &mut [Said]) {
+    let (Some(from), Some(to)) = (list.iter().map(|s| s.t_unix_ms).min(), list.iter().map(|s| s.t_unix_ms).max()) else { return };
+    let tasks = crate::actor::tasks_between(from - 1000, to + HOLD.as_millis() as i64);
+    for s in list.iter_mut() {
+        let Some(t) = s.task_id.and_then(|id| tasks.iter().find(|t| t.id == id)) else { continue };
+        s.task = Some(json!({
+            "id": t.id,
+            "outcome": t.outcome,
+            "actors": t.actors,
+            "said_no": t.said_no,
+            "person_undid": t.person_undid,
+            "person_redid": t.person_redid,
+        }));
+        if let Some(e) = ended(t) {
+            s.outcome = Some(e.to_string());
+        }
+        if let Some(summary) = s.task_reply.take() {
+            s.replied = true;
+            let by = match t.actors.as_slice() {
+                [] => "unknown".to_string(),
+                [one] => one.clone(),
+                _ => "mixed".to_string(),
+            };
+            if s.hidden.is_none() && !t.actors.is_empty() && t.actors.iter().all(|a| reply_kept(a)) {
+                s.reply = Some(clip(&summary, MAX_REPLY));
+            }
+            s.reply_by = Some(by);
+        }
+    }
+}
+
+/// Whether a sentence is ready to go in a recording.
+fn ready(s: &Said, force: bool) -> bool {
+    let age = s.at.map(|a| a.elapsed()).unwrap_or(HOLD);
+    if force {
+        return true;
+    }
+    if age < SETTLE {
+        return false;
+    }
+    let running = s.task_id.is_some_and(|id| crate::actor::running_task() == Some(id));
+    !running || age >= HOLD
+}
+
+/// Called by the recorder each turn: makes a conversation recording when one is due (every
+/// [`EVERY`], at [`MAX_EACH`] sentences, or right away when paused or asleep).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn tick(paused: bool) {
+    let due = {
+        let list = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(first) = list.first() else { return };
+        paused || list.len() >= MAX_EACH || first.at.is_some_and(|a| a.elapsed() >= EVERY)
+    };
+    if due {
+        flush(paused);
+    }
+}
+
+/// Puts the sentences that are ready in a conversation recording (all of them with `force`).
+pub(crate) fn flush(force: bool) {
+    let mut take: Vec<Said> = {
+        let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let (ready_now, wait): (Vec<Said>, Vec<Said>) = list.drain(..).partition(|s| ready(s, force));
+        *list = wait;
+        ready_now
+    };
+    if take.is_empty() {
+        return;
+    }
+    // Not kept any more (left, or the terms changed): nothing is written.
+    if !super::joined() || !super::terms_current() {
+        return;
+    }
+    finish_tasks(&mut take);
+    // Sealed for Projord, or not kept at all.
+    let to = match lock::To::projord() {
+        Ok(to) => to,
+        Err(e) => {
+            crate::logs::append("train", &format!("couldn't keep {} sentences: {e:#}", take.len()));
+            return;
+        }
+    };
+    for part in take.chunks(MAX_EACH) {
+        if let Err(e) = write(&super::folder(), part, &to) {
+            crate::logs::append("train", &format!("couldn't keep {} sentences: {e:#}", part.len()));
+        }
+    }
+    // Today's count is kept on disk.
+    super::with(true, |_| {});
+    super::forget_pending();
+    super::UPLOAD_NOW.store(true, Ordering::Relaxed);
+}
+
+/// Forgets every sentence not yet in a recording (the member left).
+pub(crate) fn clear() {
+    if let Ok(mut l) = SAID.lock() {
+        l.clear();
+    }
+    if let Ok(mut r) = ROUTED.lock() {
+        *r = None;
+    }
+    LAST.store(0, Ordering::SeqCst);
+}
+
+/// The description of a conversation recording.
+pub(crate) fn meta(said: &[Said]) -> Value {
+    let first = said.first().map(|s| s.t_unix_ms).unwrap_or(0);
+    let started = chrono::DateTime::from_timestamp_millis(first).map(|t| t.with_timezone(&chrono::Local)).unwrap_or_else(chrono::Local::now);
+    json!({
+        "tester": true,
+        "kind": "conversation",
+        "program": "Panoram",
+        "window_title": "",
+        "started": started.to_rfc3339(),
+        "started_unix_ms": first,
+        "finished_unix": super::now_s(),
+        "seconds_recorded": 0.0,
+        "said_version": VERSION,
+        "said": said,
+        "actor_version": crate::actor::VERSION,
+        "os": std::env::consts::OS,
+        "panoram_version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// Writes one conversation recording into `root`: its listing, then its sealed meta.json (named
+/// last, so a folder with a meta.json is complete).
+fn write(root: &std::path::Path, said: &[Said], to: &lock::To) -> anyhow::Result<std::path::PathBuf> {
+    let meta = meta(said);
+    let started = chrono::DateTime::parse_from_rfc3339(meta["started"].as_str().unwrap_or_default())
+        .map(|t| t.with_timezone(&chrono::Local))
+        .unwrap_or_else(|_| chrono::Local::now());
+    let base = format!("{}-panoram-conversation", started.format("%Y%m%d-%H%M%S"));
+    let mut id = base.clone();
+    let mut n = 2;
+    while root.join(&id).exists() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    let dir = root.join(&id);
+    std::fs::create_dir_all(&dir)?;
+    super::write_listing(&dir, &meta);
+    lock::write_file(&dir.join("meta.thin.json"), to, serde_json::to_string(&meta)?.as_bytes())?;
+    std::fs::rename(dir.join("meta.thin.json"), dir.join("meta.json"))?;
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::Intent;
+
+    fn routed(intent: Intent, by: &str, said: &str) -> Option<Routed> {
+        Some(Routed { at: Instant::now(), by: by.into(), decision: decision(&intent, false), original: said.into() })
+    }
+
+    fn program(place: Option<&'static str>) -> Front {
+        Front::Program { program: "Notepad".into(), clip: Some("20261222-101500-notepad".into()), place }
+    }
+
+    #[test]
+    fn keeps_the_words_and_the_decision() {
+        let s = make(
+            "open the downloads folder",
+            Some(("open the down loads folder".into(), "open the downloads folder".into())),
+            "command",
+            routed(Intent::Command("open the downloads folder".into(), true), "pano:projord:projord-auto", "open the downloads folder"),
+            &program(None),
+            false,
+            1,
+        );
+        assert_eq!(s.text.as_deref(), Some("open the downloads folder"));
+        assert_eq!(s.heard.as_deref(), Some("open the down loads folder"));
+        assert_eq!(s.program, "Notepad");
+        assert_eq!(s.clip.as_deref(), Some("20261222-101500-notepad"));
+        assert_eq!(s.decided_by, "pano:projord:projord-auto");
+        assert_eq!(s.decision.as_ref().unwrap()["effort"], "quick");
+        assert_eq!(s.answer, "task");
+        // Said with no program recording in front: under Panoram.
+        let p = make("hi Pano", None, "chat", routed(Intent::Chat("Hi!".into()), "pano:local:qwen3.5-4b", "hi Pano"), &Front::Panoram, false, 1);
+        assert_eq!((p.program.as_str(), p.answer.as_str(), p.clip.as_deref()), ("Panoram", "answered", None));
+        // Panoram's own phrases decided it.
+        let r = make("turn off spoken replies", None, "voice_toggle", None, &Front::Panoram, false, 1);
+        assert_eq!((r.decided_by.as_str(), r.answer.as_str(), r.outcome.as_deref()), (crate::actor::RULE, "control", Some("done")));
+    }
+
+    #[test]
+    fn private_places_keep_no_words() {
+        let s = make(
+            "type see you at six",
+            Some(("type sea you at six".into(), "type see you at six".into())),
+            "command",
+            routed(Intent::Command("type see you at six".into(), true), "pano:openai:gpt-6-luna", "type see you at six"),
+            &program(Some("chat")),
+            false,
+            1,
+        );
+        assert_eq!((s.text.as_deref(), s.heard.as_deref(), s.hidden.as_deref()), (None, None, Some("chat")));
+        // The routing and what happened stay; the router's request, which repeats the words, goes.
+        assert_eq!(s.decision.as_ref().unwrap()["intent"], "command");
+        assert!(s.decision.as_ref().unwrap().get("request").is_none());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("six"), "{json}");
+        // Names stay on this computer, as in usage data.
+        let n = make("(about the user's name)", None, "name", None, &Front::Panoram, false, 1);
+        assert_eq!((n.text.as_deref(), n.hidden.as_deref()), (None, Some("name")));
+        let r = make("call yourself Max", None, "rename", None, &Front::Panoram, false, 1);
+        assert_eq!((r.text.as_deref(), r.hidden.as_deref()), (None, Some("name")));
+    }
+
+    #[test]
+    fn a_control_phrase_keeps_what_was_said() {
+        // The router turned "could you quit talking out loud" into a control phrase, which went
+        // round again: the sentence is what the member said.
+        let s = make(
+            "turn off spoken replies",
+            None,
+            "voice_toggle",
+            routed(Intent::Pano("turn off spoken replies".into()), "pano:anthropic:claude-haiku-5-5", "could you quit talking out loud"),
+            &Front::Panoram,
+            false,
+            1,
+        );
+        assert_eq!(s.text.as_deref(), Some("could you quit talking out loud"));
+        assert_eq!(s.decided_by, "pano:anthropic:claude-haiku-5-5");
+        assert_eq!(s.answer, "control");
+    }
+
+    #[test]
+    fn replies_only_from_models_that_may_teach() {
+        for a in ["pano:projord:projord-auto", "pano:local:qwen3.5-4b", crate::actor::RULE] {
+            assert!(reply_kept(a), "{a}");
+        }
+        for a in ["pano:anthropic:claude-sonnet-5-5", "pano:openai:gpt-6-luna", "pano:google:gemini-3.8-flash", "pano:projord:claude-x",
+            "pano:openrouter:qwen:qwen3-vl", "unknown", "mixed", "pano:skill:minecraft"]
+        {
+            assert!(!reply_kept(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn corrections() {
+        let prev = make("open spot if I", None, "ignore", None, &Front::Panoram, false, 1);
+        assert!(corrects(&prev, "open Spotify", false));
+        assert!(!corrects(&prev, "what's the weather", false));
+        let task = make("close the tab", None, "command", None, &Front::Panoram, false, 1);
+        assert!(corrects(&task, "no, I meant the window", false));
+        assert!(!corrects(&task, "now open mail", false));
+        assert!(corrects(&task, "close the other tab", true));
+    }
+
+    #[test]
+    fn task_outcomes() {
+        assert_eq!(ended_as("done", 0, false), Some("done"));
+        assert_eq!(ended_as("done", 0, true), Some("undone"));
+        assert_eq!(ended_as("stopped", 1, false), Some("said_no"));
+        assert_eq!(ended_as("taken_over", 0, false), Some("took_over"));
+        assert_eq!(ended_as("too_many_steps", 0, false), Some("error"));
+    }
+
+    /// A conversation recording is one sealed meta.json and its listing: nothing readable here
+    /// but the program and time.
+    #[test]
+    fn written_sealed() {
+        let root = std::env::temp_dir().join(format!("panoram-said-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = make("open the secret plans", None, "command", None, &Front::Panoram, false, 1_766_400_000_000);
+        s.reply = Some("Opened them.".into());
+        let (to, key) = {
+            let k = lock::new_key().unwrap();
+            (lock::To::Local(k), k)
+        };
+        let dir = write(&root, &[s.clone()], &to).unwrap();
+        let name = dir.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.ends_with("-panoram-conversation"), "{name}");
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        for f in &files {
+            let bytes = std::fs::read(dir.join(f)).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("secret"), "{f} can be read");
+        }
+        let meta: Value = serde_json::from_slice(&lock::read_file(&dir.join("meta.json"), Some(&key)).unwrap()).unwrap();
+        assert_eq!(meta["kind"], "conversation");
+        assert_eq!(meta["program"], "Panoram");
+        assert_eq!(meta["said"][0]["text"], "open the secret plans");
+        // A second one in the same second gets its own folder.
+        let again = write(&root, &[s], &to).unwrap();
+        assert_ne!(again, dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

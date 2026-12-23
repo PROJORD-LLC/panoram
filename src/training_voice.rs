@@ -210,7 +210,7 @@ pub fn delete_last() -> String {
 }
 
 /// Raise when the question changes (with TRAINING_NOTICES in the agreement service).
-pub const NOTICE_VERSION: u32 = 4;
+pub const NOTICE_VERSION: u32 = 5;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL)];
 
@@ -247,7 +247,7 @@ fn fingerprint(text: &str) -> String {
 /// Asked once to a member when the Training Terms change (tester::TERMS_VERSION rose since they
 /// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
 /// stops training and deletes what they sent. The agreement service checks its fingerprint too.
-pub const RENEW: &str = "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
+pub const RENEW: &str = "{name}, the Training Terms have changed. While you're helping, I'd also keep what you say to me, as text, with what I did next. I keep no sound. If you agree, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
 pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
 pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";

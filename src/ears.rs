@@ -400,6 +400,7 @@ fn run(
                         let fixed = crate::heard_fixes::next_said(&text);
                         if fixed != text {
                             ui.log(format!("Heard \"{text}\", taken as \"{fixed}\" (learned from before)"));
+                            crate::tester::said::heard_as(&text, &fixed);
                         }
                         fixed
                     };
