@@ -744,6 +744,8 @@ impl App {
         }
         // Agreed and confirmed, or agreed here with the record waiting to be sent (sent from now).
         let agreed = agreement::check_at_start(&mut cfg);
+        // Connections kept in the Projord account: read now and every 5 minutes.
+        connectors::in_account::start();
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();

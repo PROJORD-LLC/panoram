@@ -8,7 +8,9 @@
 //! 3. Open the service's own sign-in page in the browser. It sends the browser back to a one-time
 //!    address on this computer (127.0.0.1), with a code that only this sign-in can use (PKCE).
 //! 4. Swap the code for tokens, kept in this computer's credential store (as the Projord sign-in
-//!    is, account.rs), never in a file. They're refreshed when they run out.
+//!    is, account.rs), never in a file. They're refreshed when they run out. When someone is
+//!    signed in to Projord they then move into the Projord account (in_account.rs), and only
+//!    Projord's server renews them.
 //!
 //! Panoram never sees the person's password: it's typed on the service's own page.
 
@@ -216,13 +218,21 @@ pub fn load(id: &str) -> Option<Tokens> {
 }
 
 /// Forgets a service's tokens, after asking the service to cancel them (when it offers that).
+/// One kept in the Projord account is removed from it, and the account asks the service.
 pub fn forget(id: &str) {
+    super::in_account::remove(id);
     if let Some(t) = load(id) {
         if let Some(url) = &t.revoke_url {
             let token = t.refresh.as_deref().unwrap_or(&t.access);
             let _ = agent().post(url).send_form([("token", token), ("client_id", t.client_id.as_str())]);
         }
     }
+    delete_here(id);
+}
+
+/// Deletes the copy in this computer's credential store, without asking the service anything
+/// (the sign-in moved into the Projord account, or was cancelled there).
+pub fn delete_here(id: &str) {
     for i in 0..=load_count(id).max(1) {
         if let Ok(e) = entry(id, i) {
             let _ = e.delete_credential();
@@ -235,8 +245,12 @@ fn now_s() -> i64 {
 }
 
 /// A token that works now: refreshed first if it has run out (or `force`). None: not signed in,
-/// or the sign-in can't be renewed (signing in again is needed).
+/// or the sign-in can't be renewed (signing in again is needed). One kept in the Projord account
+/// comes from the account, which alone renews it (in_account.rs).
 pub fn access(id: &str, force: bool) -> Result<Option<String>> {
+    if super::in_account::is_kept(id) {
+        return super::in_account::access(id, force);
+    }
     let Some(mut t) = load(id) else { return Ok(None) };
     let stale = t.expires_at > 0 && t.expires_at - 60 < now_s();
     if !(force || stale) {
@@ -526,7 +540,10 @@ pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized, cancel: &st
         ..Default::default()
     };
     take_tokens(&mut t, &v)?;
-    save(id, &t)
+    save(id, &t)?;
+    // Used from here until it moves into the Projord account (in_account.rs).
+    super::in_account::signed_in_here(id);
+    Ok(())
 }
 
 #[cfg(test)]
