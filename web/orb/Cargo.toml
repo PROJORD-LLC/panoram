@@ -1,0 +1,25 @@
+# Panoram's orb for web pages: src/orb.rs itself, compiled to WebAssembly, so
+# accounts.projord.com, the Wallet and projord.com show the same orb as the bar.
+# Built by build.mjs here, which copies the result into each site.
+[package]
+name = "orb-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# build.mjs makes the WebAssembly (a cdylib) with `cargo rustc --crate-type cdylib`.
+crate-type = ["rlib"]
+path = "src/lib.rs"
+# orb.rs's own tests need the rest of Panoram: tests/ checks the drawing instead.
+test = false
+
+# Its own workspace: not part of Panoram's build.
+[workspace]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
