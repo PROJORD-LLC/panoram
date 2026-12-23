@@ -25,12 +25,13 @@ fn main() {
 }
 
 /// The open model's tool descriptions (descriptions/<tool>.json) and fact sentences about other
-/// subjects (descriptions/subjects/<subject>.json), included for src/descriptions.rs.
+/// subjects (descriptions/subjects/<subject>.json) and lines the AI reads
+/// (descriptions/messages/<message>.json), included for src/descriptions.rs.
 fn list_descriptions() {
     println!("cargo:rerun-if-changed=descriptions");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("descriptions");
     let mut s = String::new();
-    for (name, dir) in [("FILES", dir.clone()), ("SUBJECT_FILES", dir.join("subjects"))] {
+    for (name, dir) in [("FILES", dir.clone()), ("SUBJECT_FILES", dir.join("subjects")), ("MESSAGE_FILES", dir.join("messages"))] {
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
             .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect())
             .unwrap_or_default();

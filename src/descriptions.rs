@@ -8,12 +8,16 @@
 //! Pano's fact sentence replaces the built-in one in about.rs the same way: when Pano answered
 //! every question the task set asks about the tool rightly with it (`"fact_use": true`), or the
 //! owner approved it, and only for the code it was written from (owner's decisions, Dec 22,
-//! 2026). The test below fails when a described tool's code changes, so the
-//! description is written again from the new code.
+//! 2026). The test below fails when the code behind a description or fact sentence in use changes,
+//! so it's written again from the new code.
 //!
 //! Fact sentences about things that aren't one tool (such as which models Projord's AI uses) are
 //! kept the same way in `descriptions/subjects/<subject>.json` (projord-ai `describe.subjects`)
 //! and used by the same rule ([`subject_fact`]).
+//!
+//! Lines the acting AI reads that aren't a tool's description (a refusal a tool call gets back, a
+//! line of its instructions) are kept in `descriptions/messages/<message>.json` (projord-ai
+//! `python -m steer write message`) and used once the owner approved them ([`message`]).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -21,7 +25,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 // FILES: each descriptions/<tool>.json, by tool name; SUBJECT_FILES: each
-// descriptions/subjects/<subject>.json, by subject (build.rs).
+// descriptions/subjects/<subject>.json, by subject; MESSAGE_FILES: each
+// descriptions/messages/<message>.json, by message (build.rs).
 include!(concat!(env!("OUT_DIR"), "/descriptions.rs"));
 
 struct Entry {
@@ -147,6 +152,22 @@ pub fn subject_fact(subject: &str) -> Option<String> {
     subject_entries().iter().find(|e| e.subject == subject).and_then(|e| e.fact.clone())
 }
 
+/// A line the AI reads in place of the built-in one (`descriptions/messages/<message>.json`): the
+/// open model's, once the owner approved it. A test fails when an approved one's code changes, so
+/// it's written again from the new code.
+pub fn message(name: &str) -> Option<String> {
+    MESSAGE_FILES
+        .iter()
+        .filter(|(n, _)| *n == name)
+        .find_map(|(_, text)| used_message(&serde_json::from_str(text).ok()?))
+}
+
+/// A message file's text when the owner approved it and hasn't rejected it.
+fn used_message(v: &Value) -> Option<String> {
+    let text = v["text"].as_str()?.trim();
+    (v["approved"] == true && v["rejected"] != true && !text.is_empty()).then(|| text.to_string())
+}
+
 /// The code from the first line containing `start` to the end of the block it opens, without
 /// comment lines. training/describe/code.py `code_of` is the same: change both together.
 pub fn code_of(text: &str, start: &str) -> Option<String> {
@@ -252,6 +273,35 @@ mod tests {
         );
     }
 
+    /// An approved message whose code changed: it may be wrong now.
+    #[test]
+    fn messages_match_their_code() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let stale: Vec<&str> = MESSAGE_FILES
+            .iter()
+            .filter(|(_, text)| {
+                let v: Value = serde_json::from_str(text).unwrap();
+                used_message(&v).is_some()
+                    && code_sha256(&sources_of(&v).unwrap(), |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != v["code_sha256"].as_str()
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "\nThe code behind these lines the AI reads changed: {stale:?}.\n\
+             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m steer write message --changed\n"
+        );
+    }
+
+    #[test]
+    fn a_message_counts_once_the_owner_approved_it() {
+        let v = |approved: bool, rejected: bool| serde_json::json!({ "message": "m", "text": " A line. ", "approved": approved, "rejected": rejected });
+        assert_eq!(used_message(&v(true, false)).as_deref(), Some("A line."));
+        assert_eq!(used_message(&v(false, false)), None);
+        assert_eq!(used_message(&v(true, true)), None);
+        assert_eq!(message("no_such_message"), None);
+    }
+
     #[test]
     fn a_subject_file_reads_like_a_tool_file() {
         let v = serde_json::json!({ "subject": "projord_ai", "sources": [{ "file": "src/projord.rs", "start": "fn a(" }],
@@ -261,12 +311,15 @@ mod tests {
         assert_eq!(subject_fact("no_such_subject"), None);
     }
 
-    /// A described tool's code changed: its description may be wrong now.
+    /// A described tool's code changed: its description or fact sentence in use may be wrong now.
+    /// One not in use is left alone (the built-in text is used), and is written again by
+    /// `--changed`, as for a subject.
     #[test]
     fn descriptions_match_their_code() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let stale: Vec<&str> = entries()
             .iter()
+            .filter(|e| e.used || e.fact.is_some())
             .filter(|e| code_sha256(&e.sources, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != Some(e.code_sha256.as_str()))
             .map(|e| e.tool.as_str())
             .collect();
