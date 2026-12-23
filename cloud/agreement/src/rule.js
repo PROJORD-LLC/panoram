@@ -32,13 +32,9 @@ export const POLICY_SENTENCE =
 export const keptAt = (o) => Number(o.customMetadata?.kept_at) || new Date(o.uploaded).getTime();
 
 /** projord-legal's lock rules, as set on the bucket (Cloudflare API PUT .../r2/buckets/projord-legal/lock).
- * Consent records: one rule. Public proof (pages agreed to, terms evidence): for good. The three
- * panoram/ rules cover the first copies made on Dec 23, 2026, until they're deleted. */
+ * Consent records: one rule. Public proof (pages agreed to, terms evidence): for good. */
 export const LOCK_RULES = [
   { id: "consents-6y", prefix: CONSENTS, enabled: true, condition: { type: "Age", maxAgeSeconds: LOCK_SECONDS } },
   { id: "panoram-versions-forever", prefix: "panoram/versions/", enabled: true, condition: { type: "Indefinite" } },
   { id: "projord-ai-evidence-forever", prefix: "projord-ai/evidence/", enabled: true, condition: { type: "Indefinite" } },
-  { id: "panoram-agreements-6y", prefix: "panoram/agreements/", enabled: true, condition: { type: "Age", maxAgeSeconds: LOCK_SECONDS } },
-  { id: "panoram-training-6y", prefix: "panoram/training/", enabled: true, condition: { type: "Age", maxAgeSeconds: LOCK_SECONDS } },
-  { id: "panoram-connectors-6y", prefix: "panoram/connectors/", enabled: true, condition: { type: "Age", maxAgeSeconds: LOCK_SECONDS } },
 ];

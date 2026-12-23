@@ -15,12 +15,8 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
   "ai": { "binding": "AI" },
-  // Projord's locked bucket for legal proof (everything under panoram/, src/index.js lists it), and
-  // the old bucket, read for anything not yet copied until it's removed.
-  "r2_buckets": [
-    { "binding": "BUCKET", "bucket_name": "projord-legal" },
-    { "binding": "OLD_BUCKET", "bucket_name": "panoram-agreements" }
-  ],
+  // Projord's locked bucket for legal proof (src/index.js lists what's kept where).
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "projord-legal" }],
   // Rate limits, checked before any work (a missing binding refuses every request). Per
   // Cloudflare location, so approximate. namespace_id must be unique in Projord's account.
   "ratelimits": [
@@ -37,8 +33,8 @@
     "SUPABASE_URL": "https://asjkxwosqbjttagtycwv.supabase.co",
     // The publishable key (telemetry.rs PUBLISHABLE_KEY): it may only call panoram_job_report.
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
-    // The public half of PROJORD_LOCK_KEY_P1 (Panoram's src/lock.rs KEYS): what's copied from the
-    // old bucket is sealed to it. Not secret.
+    // The public half of PROJORD_LOCK_KEY_P1 (Panoram's src/lock.rs KEYS): records, receipts and
+    // consent copies are sealed to it before they're kept. Not secret.
     "PROJORD_LOCK_PUBLIC_KEY": "p1:FAcp1mgwxPNgGTgWqjKDgiIpxtxBWU1feRpN++VseVk=",
     // Nightly locked copies of other products' consent records (src/consent.js, under the one
     // rule in src/rule.js): the products to copy, comma-separated (accounts, callsies). Empty:

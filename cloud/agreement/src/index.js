@@ -76,23 +76,15 @@
 // The bucket's lock rules (Bucket Lock) stop anything under consents/ being changed or deleted
 // for six years less a week after it's written (rule.js LOCK_SECONDS), and panoram/versions/
 // ever. So every object there is written once (putOnce).
-// For a few hours on Dec 23, 2026 records were written under panoram/agreements/ etc. (with
-// their own lock rules); POST /v1/admin/move?from=interim copied them to consents/panoram/, and
-// purge.js still deletes those first copies on time.
 // A record that doesn't check out is not kept. "Delete my data" doesn't delete agreements: they're
 // kept for the period in the Privacy Policy, to show the terms were agreed to. Once a day (the
 // cron trigger) purge.js deletes every record of a copy whose newest is six years old.
 //
-// Until it's removed, the old bucket panoram-agreements (OLD_BUCKET: the same layout without
-// panoram/, plain .wav recordings, and the copies' files in agreements/<install_id>/) is read when
-// something isn't found here. POST /v1/admin/move copies it here (moveOld).
-//
 // For Projord only, with the PROJORD_AGREEMENT_ADMIN_SECRET as bearer token:
 //   GET /v1/admin/agreements?install_id=   every agreement from one copy of Panoram
-//   GET /v1/admin/object?key=              read one stored object; a .wav.sealed recording is
-//                                          opened (&sealed=1 for the sealed bytes)
-//   POST /v1/admin/move?limit=&after=      copy the old bucket here, sealing its recordings
-//                                          (&from=interim: the panoram/ copies, see above)
+//   GET /v1/admin/object?key=              read one stored object; a .sealed one is opened
+//                                          (&sealed=1 for the sealed bytes)
+//   POST /v1/admin/reseal?step=            the one-off sealing of records kept plain (reseal.js)
 //
 // Secrets (npx wrangler secret put ...): PROJORD_AGREEMENT_RECEIPT_KEY (the Ed25519 private key,
 // JWK), PROJORD_AGREEMENT_ADMIN_SECRET, PROJORD_LOCK_KEY_<ID> (Projord's X25519 private keys for
@@ -103,11 +95,12 @@
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
 // comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_ACCEPTED_FROM, TRAINING_TERMS_PUBLISHED,
 // TRAINING_NOTICES, TRAINING_EARLY_KEYS, RECEIPT_KEY_ID, PROJORD_LOCK_PUBLIC_KEY (the public half
-// of PROJORD_LOCK_KEY_P1, to seal the old bucket's plain recordings). Bindings: BUCKET
-// (projord-legal), OLD_BUCKET (panoram-agreements), AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT
+// of PROJORD_LOCK_KEY_P1, to seal records before they're kept). Bindings: BUCKET
+// (projord-legal), AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT
 // (Cloudflare rate limits).
 
 import { purge, report } from "./purge.js";
+import { reseal } from "./reseal.js";
 import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
@@ -165,51 +158,12 @@ export const toB64 = (buf) => {
 export const REC = `${CONSENTS}panoram/`;
 export const VERSIONS = "panoram/versions/";
 export const COPIES = `${STATE}panoram/copies/`;
-const OLD_COPY_FILE = /^agreements\/([^/]+)\/(seal-key|confirmed)\.json$/;
-const RECORDS = /^(agreements|training|connectors)\//;
 
-/** The old bucket's key for a key here, or null when it has none. */
-export function oldKeyOf(key) {
-  if (key.startsWith(COPIES)) {
-    const [id, file] = key.slice(COPIES.length).split("/");
-    return `agreements/${id}/${file}`;
-  }
-  if (key.startsWith(VERSIONS)) return `versions/${key.slice(VERSIONS.length)}`;
-  if (key.startsWith(REC)) return key.slice(REC.length).replace(/\.wav\.sealed$/, ".wav").replace(/\.json\.sealed$/, ".json");
-  return null;
-}
+/** A kept object, or null. */
+const read = (env, key) => env.BUCKET.get(key);
 
-/** The key here for a key in the old bucket, or null for what isn't moved (its purge state). */
-export function newKeyOf(old) {
-  const m = OLD_COPY_FILE.exec(old);
-  if (m) return `${COPIES}${m[1]}/${m[2]}.json`;
-  if (old.startsWith("versions/")) return VERSIONS + old.slice("versions/".length);
-  if (RECORDS.test(old)) return REC + old.replace(/\.wav$/, ".wav.sealed");
-  return null;
-}
-
-/** The key now for a copy written under panoram/ on Dec 23, 2026, or null. */
-export function interimKeyOf(key) {
-  if (!key.startsWith("panoram/")) return null;
-  const rest = key.slice("panoram/".length);
-  if (rest.startsWith("copies/")) return COPIES + rest.slice("copies/".length);
-  return RECORDS.test(rest) ? REC + rest : null;
-}
-
-/** An object here, else (until it's removed) the old bucket's. */
-async function read(env, key) {
-  const o = await env.BUCKET.get(key);
-  if (o || !env.OLD_BUCKET) return o;
-  const old = oldKeyOf(key);
-  return old ? env.OLD_BUCKET.get(old) : null;
-}
-
-/** Whether an object is kept, here or in the old bucket. */
-async function exists(env, key) {
-  if (await env.BUCKET.head(key)) return true;
-  const old = env.OLD_BUCKET && oldKeyOf(key);
-  return old ? !!(await env.OLD_BUCKET.head(old)) : false;
-}
+/** Whether an object is kept. */
+const exists = async (env, key) => !!(await env.BUCKET.head(key));
 
 /** A kept JSON object, sealed or (kept before Dec 23, 2026) plain, opened in memory. */
 export async function openJson(env, o) {
@@ -672,11 +626,10 @@ async function agree(request, env) {
     const r = (await read(env, `${base}.receipt.json.sealed`)) || (await read(env, `${base}.receipt.json`));
     return r ? json({ receipt: await openJson(env, r), place: placeOf(request) }) : fail(409, "outdated");
   }
-  // A copy keeps only so many records (here and, until it's removed, in the old bucket).
+  // A copy keeps only so many records.
   const folder = `${folderOf(rec)}/${rec.install_id}/`;
   const limit = MAX_RECORDS * 3 + 5;
   const held = new Set((await env.BUCKET.list({ prefix: REC + folder, limit })).objects.map((o) => o.key.slice(REC.length)));
-  if (env.OLD_BUCKET) for (const o of (await env.OLD_BUCKET.list({ prefix: folder, limit })).objects) held.add(o.key);
   if ([...held].filter((k) => /\.json(\.sealed)?$/.test(k) && !/\.receipt\.json(\.sealed)?$|\/(seal-key|confirmed)\.json$/.test(k)).length >= MAX_RECORDS)
     return fail(429, "too many records from this copy");
 
@@ -873,7 +826,7 @@ async function isAdmin(request, env) {
 }
 
 async function adminRoute(request, env, url) {
-  if (url.pathname === "/v1/admin/move") return request.method === "POST" ? json(await moveOld(env, url)) : fail(405, "method");
+  if (url.pathname === "/v1/admin/reseal") return request.method === "POST" ? json(await reseal(env, url)) : fail(405, "method");
   if (request.method !== "GET") return fail(405, "method");
   if (url.pathname === "/v1/admin/agreements") {
     const id = url.searchParams.get("install_id") || "";
@@ -882,17 +835,6 @@ async function adminRoute(request, env, url) {
     for (const prefix of [`${REC}agreements/${id}/`, `${REC}training/${id}/`, `${REC}connectors/${id}/`, `${COPIES}${id}/`]) {
       const list = await env.BUCKET.list({ prefix });
       objects.push(...list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })));
-    }
-    // Until it's removed, what's only in the old bucket, under the key it has here.
-    if (env.OLD_BUCKET) {
-      const here = new Set(objects.map((o) => o.key));
-      for (const folder of [`agreements/${id}/`, `training/${id}/`, `connectors/${id}/`]) {
-        const list = await env.OLD_BUCKET.list({ prefix: folder });
-        for (const o of list.objects) {
-          const key = newKeyOf(o.key);
-          if (key && !here.has(key)) objects.push({ key, size: o.size, uploaded: o.uploaded, old_bucket: true });
-        }
-      }
     }
     return json({ objects });
   }
@@ -903,7 +845,7 @@ async function adminRoute(request, env, url) {
     if (!o) return fail(404, "not found");
     const download = { "content-disposition": "attachment", "x-content-type-options": "nosniff", "cache-control": "no-store" };
     // A sealed recording or record is opened here, in memory, for Projord only; &sealed=1 gives
-    // the sealed bytes. The old bucket's are already plain.
+    // the sealed bytes.
     if (key.endsWith(".sealed") && url.searchParams.get("sealed") !== "1") {
       const bytes = new Uint8Array(await o.arrayBuffer());
       const plain = isSealed(bytes) ? await openBytes(env, bytes) : bytes;
@@ -915,54 +857,6 @@ async function adminRoute(request, env, url) {
     return new Response(o.body, { headers: { "content-type": type, ...download } });
   }
   return fail(404, "not found");
-}
-
-/** Copies the old bucket here, up to `limit` objects after `after`: each to its key here
- * (newKeyOf), a plain recording sealed to Projord's key (PROJORD_LOCK_PUBLIC_KEY) and checked to
- * open to the same bytes, with when it was first kept as `kept_at` (purge.js counts from it, not
- * from the copy). Anything already here is left as it is. Returns counts and where to carry on. */
-export async function moveOld(env, url) {
-  // From the old bucket, or (from=interim) from panoram/ in this bucket.
-  const interim = url.searchParams.get("from") === "interim";
-  const from = interim ? env.BUCKET : env.OLD_BUCKET;
-  const keyOf = interim ? interimKeyOf : newKeyOf;
-  if (!from) return { error: "no old bucket" };
-  const to = publicKey(env, "PROJORD_LOCK_PUBLIC_KEY");
-  if (!to) return { error: "PROJORD_LOCK_PUBLIC_KEY isn't set" };
-  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 25, 1), 200);
-  const page = await from.list({ prefix: interim ? "panoram/" : undefined, startAfter: url.searchParams.get("after") || undefined, limit, include: ["customMetadata"] });
-  const out = { read: 0, copied: 0, sealed: 0, already: 0, skipped: 0 };
-  for (const o of page.objects) {
-    out.read++;
-    const key = keyOf(o.key);
-    if (!key) {
-      out.skipped++;
-      continue;
-    }
-    if (await env.BUCKET.head(key)) {
-      out.already++;
-      continue;
-    }
-    const got = await from.get(o.key);
-    if (!got) continue;
-    let body = new Uint8Array(await got.arrayBuffer());
-    // When it was first kept: a copy keeps its original's time.
-    const customMetadata = { ...(got.customMetadata || {}), kept_at: String(Number(got.customMetadata?.kept_at) || new Date(o.uploaded).getTime()) };
-    let httpMetadata = got.httpMetadata;
-    if (o.key.endsWith(".wav") && !isSealed(body)) {
-      const plain = body;
-      body = await sealBytes(to, plain);
-      // Opened again before it's kept: the sealed copy must give back exactly the same bytes.
-      if ((await sha256(await openBytes(env, body))) !== (await sha256(plain))) throw new Error(`sealing ${o.key} didn't round-trip`);
-      customMetadata.key_id = to.id;
-      httpMetadata = { contentType: "application/octet-stream" };
-      out.sealed++;
-    }
-    await env.BUCKET.put(key, body, { httpMetadata, customMetadata });
-    out.copied++;
-  }
-  if (page.truncated) out.next = page.objects[page.objects.length - 1]?.key;
-  return out;
 }
 
 /** The daily six-year purge, reported for legal_checks(). */

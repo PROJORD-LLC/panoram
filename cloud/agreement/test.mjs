@@ -152,8 +152,6 @@ console.log("ok");
   // Agreed long ago, and again recently: still in use, so both stay.
   put("consents/panoram/agreements/used/1.json", old);
   put("consents/panoram/agreements/used/2.json", now - DAY);
-  // A first copy (Dec 23, 2026) under panoram/: still deleted on time.
-  put("panoram/training/old9/t.json", old);
   put("panoram/versions/terms-3.html", old);
   // Copied from the old bucket recently, but first kept long ago: its own time counts.
   store.set("consents/panoram/connectors/moved/c.json", { key: "consents/panoram/connectors/moved/c.json", uploaded: new Date(now - DAY).toISOString(), customMetadata: { kept_at: String(old) } });
@@ -609,16 +607,16 @@ console.log("ok");
   console.log("connector terms ok");
 }
 
-// projord-legal: locked folders are written once, the old bucket is read until it's removed, and
-// moving it seals its plain recordings.
+// projord-legal: locked folders are written once, the admin read opens what's sealed, and the
+// one-off reseal seals records kept plain without losing a byte.
 {
-  const { moveOld, oldKeyOf, newKeyOf } = await import("./src/index.js");
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
   const L = fixture("locked-audio.json");
-  const LOCKED = /^(consents\/|panoram\/(agreements|training|connectors|versions)\/)/;
-  const bucketOf = (store, locked) => ({
-    async head(k) { return store.has(k) ? {} : null; },
+  const LOCKED = /^(consents\/|panoram\/versions\/)/;
+  let lockOn = true;
+  const bucketOf = (store) => ({
+    async head(k) { return store.has(k) ? store.get(k) : null; },
     async get(k) {
       const o = store.get(k);
       if (!o) return null;
@@ -626,8 +624,12 @@ console.log("ok");
       return { ...o, json: async () => JSON.parse(new TextDecoder().decode(bytes)), text: async () => new TextDecoder().decode(bytes), arrayBuffer: async () => bytes.slice().buffer, body: bytes };
     },
     async put(k, body, opts = {}) {
-      if (locked && store.has(k) && LOCKED.test(k)) throw new Error(`${k} is locked`);
+      if (store.has(k) && LOCKED.test(k)) throw new Error(`${k} is locked`);
       store.set(k, { key: k, body: typeof body === "string" ? body : new Uint8Array(body), uploaded: new Date().toISOString(), ...opts });
+    },
+    async delete(k) {
+      if (lockOn && LOCKED.test(k)) throw new Error(`${k} is locked`);
+      store.delete(k);
     },
     async list({ prefix = "", startAfter, limit = 1000 }) {
       const keys = [...store.keys()].filter((k) => k.startsWith(prefix) && (!startAfter || k > startAfter)).sort();
@@ -635,90 +637,83 @@ console.log("ok");
     },
   });
 
-  for (const [old, here] of [
-    ["agreements/i/r.json", "consents/panoram/agreements/i/r.json"],
-    ["agreements/i/r.wav", "consents/panoram/agreements/i/r.wav.sealed"],
-    ["agreements/i/seal-key.json", "state/panoram/copies/i/seal-key.json"],
-    ["agreements/i/confirmed.json", "state/panoram/copies/i/confirmed.json"],
-    ["training/i/r.receipt.json", "consents/panoram/training/i/r.receipt.json"],
-    ["versions/terms-4.html", "panoram/versions/terms-4.html"],
-  ]) {
-    assert.equal(newKeyOf(old), here);
-    assert.equal(oldKeyOf(here), old);
-  }
-  assert.equal(newKeyOf("purge/state.json"), null);
-  assert.equal(oldKeyOf("state/panoram/purge.json"), null);
-  assert.equal(oldKeyOf("projord-ai/evidence/x"), null);
-
-  const oldStore = new Map();
-  const newStore = new Map();
-  const OLD_BUCKET = bucketOf(oldStore, false);
-  const BUCKET = bucketOf(newStore, true);
-  const plain = fromB64(L.wav_b64);
-  await OLD_BUCKET.put("agreements/i/r.wav", plain, { httpMetadata: { contentType: "audio/wav" } });
-  await OLD_BUCKET.put("agreements/i/r.json", JSON.stringify({ status: "confirmed" }), { httpMetadata: { contentType: "application/json" } });
-  await OLD_BUCKET.put("agreements/i/seal-key.json", JSON.stringify({ seal_key: "k" }));
-  await OLD_BUCKET.put("purge/state.json", "{}");
-  const env = { BUCKET, OLD_BUCKET, [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`, ADMIN_SECRET: "s" };
+  const store = new Map();
+  const BUCKET = bucketOf(store);
+  const env = { BUCKET, [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`, ADMIN_SECRET: "s" };
   // Workers' own constant-time compare, which Node doesn't have.
   crypto.subtle.timingSafeEqual ||= (a, b) => Buffer.from(a).equals(Buffer.from(b));
   const admin = (path, method = "GET") => worker.fetch(new Request(`https://x${path}`, { method, headers: { authorization: "Bearer s" } }), env);
+  const id = "00000000-0000-4000-8000-000000000001";
+  const plain = fromB64(L.wav_b64);
+  const sealedWav = fromB64(L.audio_locked);
+  await BUCKET.put(`consents/panoram/agreements/${id}/r.wav.sealed`, sealedWav, { customMetadata: { key_id: testKey.kid } });
 
-  // Before the move: read from the old bucket, as the key it has here.
-  let r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed");
-  assert.equal(r.status, 200);
-  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), plain);
-  const listed = await (await admin("/v1/admin/agreements?install_id=00000000-0000-4000-8000-000000000001")).json();
-  assert.deepEqual(listed.objects, []);
-
-  // The move: two pages, everything but the purge state, the recording sealed.
-  let out = await (await admin("/v1/admin/move?limit=2", "POST")).json();
-  assert.equal(out.read, 2);
-  out = await (await admin(`/v1/admin/move?limit=10&after=${encodeURIComponent(out.next)}`, "POST")).json();
-  assert.ok(!out.next);
-  assert.deepEqual([...newStore.keys()].sort(), ["consents/panoram/agreements/i/r.json", "consents/panoram/agreements/i/r.wav.sealed", "state/panoram/copies/i/seal-key.json"]);
-  const moved = newStore.get("consents/panoram/agreements/i/r.wav.sealed");
-  assert.ok(moved.body.length > plain.length && moved.body[0] === 0x50, "sealed (PLK1)");
-  assert.equal(moved.customMetadata.key_id, testKey.kid);
-  assert.ok(Number(moved.customMetadata.kept_at) > 0);
-  // Moving again changes nothing (and would be refused by the lock if it tried).
-  out = await (await admin("/v1/admin/move?limit=10", "POST")).json();
-  assert.equal(out.copied, 0);
-  assert.equal(out.already, 3);
   // The admin read opens the sealed recording; &sealed=1 gives the sealed bytes.
-  r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed");
-  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), plain);
+  let r = await admin(`/v1/admin/object?key=consents/panoram/agreements/${id}/r.wav.sealed`);
+  assert.equal(r.status, 200);
+  assert.equal(createHash("sha256").update(new Uint8Array(await r.arrayBuffer())).digest("hex"), L.audio_sha256);
   assert.equal(r.headers.get("content-disposition"), "attachment");
-  r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/r.wav.sealed&sealed=1");
-  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), moved.body);
+  r = await admin(`/v1/admin/object?key=consents/panoram/agreements/${id}/r.wav.sealed&sealed=1`);
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), sealedWav);
+  // Nothing is read from anywhere else: a key that isn't here is not found.
+  assert.equal((await admin("/v1/admin/object?key=agreements/x/r.json")).status, 404);
+  assert.equal((await admin("/v1/admin/move", "POST")).status, 405, "no move any more");
   // A sealed record opens the same way, as JSON; &sealed=1 gives its sealed bytes.
+  const { sealJson } = await import("./src/index.js");
   {
-    const { sealJson } = await import("./src/index.js");
     const record = { status: "confirmed", ip: "203.0.113.9" };
     const s = await sealJson(env, record);
     assert.ok(isSealed(s.body) && !new TextDecoder().decode(s.body).includes("203.0.113.9"));
-    await BUCKET.put("consents/panoram/agreements/i/s.json.sealed", s.body, s.options);
-    r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/s.json.sealed");
+    await BUCKET.put(`consents/panoram/agreements/${id}/s.json.sealed`, s.body, s.options);
+    r = await admin(`/v1/admin/object?key=consents/panoram/agreements/${id}/s.json.sealed`);
     assert.equal(r.headers.get("content-type"), "application/json");
     assert.deepEqual(await r.json(), record);
-    r = await admin("/v1/admin/object?key=consents/panoram/agreements/i/s.json.sealed&sealed=1");
+    r = await admin(`/v1/admin/object?key=consents/panoram/agreements/${id}/s.json.sealed&sealed=1`);
     assert.deepEqual(new Uint8Array(await r.arrayBuffer()), s.body);
-    newStore.delete("consents/panoram/agreements/i/s.json.sealed");
+    store.delete(`consents/panoram/agreements/${id}/s.json.sealed`);
     // Without the public key nothing is sealed (so nothing is kept).
     await assert.rejects(sealJson({ ...env, PROJORD_LOCK_PUBLIC_KEY: "" }, record));
   }
-  // No public key, no move: a plain recording is never copied unsealed.
-  const { PROJORD_LOCK_PUBLIC_KEY, ...noKey } = env;
-  assert.ok((await moveOld(noKey, new URL("https://x/"))).error);
-  // The first copies under panoram/ (Dec 23, 2026) move into consents/panoram/, keeping when they
-  // were first kept; the panoram/ pages and purge progress stay.
-  await BUCKET.put("panoram/training/j/t.json", "{}", { customMetadata: { kept_at: "123" } });
-  await BUCKET.put("panoram/copies/j/seal-key.json", "{}");
-  await BUCKET.put("panoram/versions/terms-4.html", "<p>");
-  out = await (await admin("/v1/admin/move?from=interim&limit=50", "POST")).json();
-  assert.equal(out.copied, 2);
-  assert.equal(newStore.get("consents/panoram/training/j/t.json").customMetadata.kept_at, "123");
-  assert.ok(newStore.has("state/panoram/copies/j/seal-key.json") && !newStore.has("consents/panoram/versions/terms-4.html"));
+  const listed = await (await admin(`/v1/admin/agreements?install_id=${id}`)).json();
+  assert.deepEqual(listed.objects.map((o) => o.key), [`consents/panoram/agreements/${id}/r.wav.sealed`]);
+
+  // The reseal: records kept plain are sealed, byte for byte, keeping when they were first kept.
+  {
+    const { MANIFEST, DONE } = await import("./src/reseal.js");
+    const rec = `consents/panoram/agreements/${id}/r.json`;
+    const receipt = `consents/panoram/agreements/${id}/r.receipt.json`;
+    const recText = JSON.stringify({ status: "confirmed", ip: "203.0.113.9" }, null, 2);
+    await BUCKET.put(rec, recText, { customMetadata: { kept_at: "1797752856212" } });
+    await BUCKET.put(receipt, '{"record_id":"r"}', { customMetadata: { kept_at: "1797752856212" } });
+    const reseal = (step) => admin(`/v1/admin/reseal?step=${step}`, "POST").then((x) => x.json());
+    assert.ok((await reseal("write")).error, "no manifest, no writing");
+    let out = await reseal("prepare");
+    assert.equal(out.manifest.records.length, 2);
+    const m = out.manifest.records.find((x) => x.key === rec);
+    assert.equal(m.sha256, createHash("sha256").update(recText).digest("hex"));
+    assert.equal(m.size, recText.length);
+    assert.equal(m.kept_at, 1797752856212);
+    // The manifest is kept once, sealed (its keys name installs).
+    assert.ok(isSealed(store.get(MANIFEST).body) && !new TextDecoder().decode(store.get(MANIFEST).body).includes(id));
+    assert.ok((await reseal("prepare")).already);
+    // Writing the sealed twins works while the lock is on; deleting the originals doesn't.
+    out = await reseal("write");
+    assert.deepEqual([out.written, out.bad.length], [2, 0]);
+    assert.equal(store.get(`${rec}.sealed`).customMetadata.kept_at, "1797752856212");
+    assert.equal((await reseal("write")).already, 2);
+    out = await reseal("delete");
+    assert.equal(out.deleted, 0);
+    assert.equal(out.refused.length, 2);
+    assert.ok(store.has(rec) && !store.has(DONE), "nothing done while locked");
+    // With the lock off for the moment: each original goes once its sealed twin opens to it.
+    lockOn = false;
+    out = await reseal("delete");
+    lockOn = true;
+    assert.deepEqual([out.deleted, out.refused.length], [2, 0]);
+    assert.ok(!store.has(rec) && !store.has(receipt) && store.has(DONE));
+    r = await admin(`/v1/admin/object?key=${encodeURIComponent(rec + ".sealed")}`);
+    assert.equal(await r.text(), recText);
+  }
   console.log("projord-legal ok");
 }
 
