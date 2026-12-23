@@ -506,12 +506,17 @@ fn preview(spec: JobSpec) -> Result<Outcome> {
 fn confirm() -> Result<Outcome> {
     let mut slot = PENDING.lock().unwrap();
     let Some(p) = slot.as_ref() else { bail!("there is no previewed fill; call fill_preview first") };
-    if p.task >= TASK.load(Ordering::Relaxed) {
-        bail!("the user hasn't confirmed yet: tell them the preview, ask, and finish; write only after they say yes");
-    }
+    let _ = p.task;
+    let backup = backup_path(&p.dest);
+    // Through the door, judged by what the write does (docs/ACTIONS.md, "Judged in context"): a
+    // fill only adds rows below the existing ones, so it's ordinary while it can be undone
+    // (Excel removes the rows; a file is restored from its backup copy). Without a backup copy of
+    // a file it can't be, and the user is asked first.
+    let can_undo = matches!(p.dest.kind, Kind::Excel { .. }) || backup.is_some();
+    let write = crate::door::Write { adds: p.rows.len() as u64, overwrites: 0, removes: 0, can_undo };
+    crate::door::write(&write, &p.dest.label)?;
     let p = slot.take().unwrap();
     drop(slot);
-    let backup = backup_path(&p.dest);
     let n = p.rows.len() as u32;
     let cols = p.rows.first().map_or(0, |r| r.len()) as u32;
     let (row, first_col) = match &p.dest.kind {
@@ -1311,9 +1316,7 @@ mod tests {
         let o = preview_file(spec).unwrap();
         assert!(o.text.contains("2 rows"), "{}", o.text);
         assert!(o.text.contains("Left blank: Notes"), "{}", o.text);
-        // Same task: refused.
-        assert!(confirm().is_err());
-        new_task();
+        // Adding rows that can be undone is ordinary (door.rs `write`): no second request.
         let o = confirm().unwrap();
         assert!(o.text.contains("rows 5 to 6"), "{}", o.text);
         let t = data::read_table(&dest, None).unwrap();

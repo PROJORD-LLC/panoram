@@ -360,6 +360,8 @@ pub struct Player {
     inner: Arc<(Mutex<Shared>, Condvar)>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Screenshot pixels per physical screen pixel.
+    scale: f64,
     /// The game keeps the card awake: no keep-awake pulses meanwhile.
     _playing: crate::neural::awake::Playing,
 }
@@ -382,7 +384,7 @@ impl Player {
                 }
             })
             .ok();
-        Player { inner, stop, thread, _playing: crate::neural::awake::Playing::start() }
+        Player { inner, stop, thread, scale, _playing: crate::neural::awake::Playing::start() }
     }
 
     /// Replace the standing orders. Predictions count from now.
@@ -493,7 +495,16 @@ impl Player {
         drop(s);
         let a = orders.area;
         let ages: Vec<String> = picked.iter().map(|(t, _)| format!("{:.1}s", now.duration_since(*t).as_secs_f64())).collect();
-        let frames: Vec<String> = picked.iter().filter_map(|(_, img)| screen::encode_jpeg(img, 70).ok()).collect();
+        // The one redaction step (redact.rs) before the coach sees them: password managers and
+        // fields that take a secret, where they are now.
+        let origin = ((a[0] / self.scale).round() as i32, (a[1] / self.scale).round() as i32);
+        let frames: Vec<String> = picked
+            .iter_mut()
+            .filter_map(|(_, img)| {
+                crate::redact::picture_scaled(img, origin, self.scale);
+                screen::encode_jpeg(img, 70).ok()
+            })
+            .collect();
         if !frames.is_empty() {
             text.push_str(&format!(
                 "Attached: the game area [{:.0}, {:.0}, {:.0}, {:.0}] as it was {} ago, oldest first, at screenshot scale \
@@ -595,10 +606,18 @@ struct Input {
     /// Taps to let go of, and when.
     taps: Vec<(Instant, Vec<Key>)>,
     ipp: f64,
+    /// A purchase prompt is on screen (door::fast_keys_ok, read on the guard thread): no key is
+    /// pressed but Escape, which backs out.
+    held_back: Arc<AtomicBool>,
 }
 
 impl Input {
     fn key(&mut self, k: Key, dir: Direction) {
+        // A game's purchase confirmation can be answered by any key the game chooses, so while one
+        // is up every press waits, whichever key; letting go is always fine.
+        if dir != Direction::Release && k != Key::Escape && self.held_back.load(Ordering::Relaxed) {
+            return;
+        }
         if k == Key::Escape {
             crate::hotkey::note_self_escape();
         }
@@ -667,6 +686,7 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
         held: vec![],
         taps: vec![],
         ipp: screen::input_per_pixel(),
+        held_back: Arc::new(AtomicBool::new(false)),
     };
     let mut version = 0;
     let mut orders: Option<Orders> = None;
@@ -679,15 +699,21 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
     let mut judged: Vec<bool> = vec![];
     let mut last = Instant::now();
     // The fast player presses keys and clicks many times a second, too fast to ask about each one
-    // (screen_guard.rs). So it holds still whenever the window in front is a checkout, payment,
-    // mail or chat window, checked twice a second on a thread of its own.
+    // (door.rs). So it holds still whenever the window in front is a checkout, payment, mail or
+    // chat window, and presses no key while the game shows a purchase prompt
+    // (door::fast_keys_ok), both checked on a thread of its own so the loop only reads a flag.
+    // Every half second, the guard's pace already: reading the middle of the window took 120 to
+    // 150 ms on Windows (redact::tests::cost), a quarter of a core on this thread and nothing on
+    // the game loop, which only reads a flag. A prompt that appears is caught within half a
+    // second plus that read.
     let blocked = Arc::new(AtomicBool::new(false));
     let watching = Arc::new(AtomicBool::new(true));
     {
-        let (blocked, watching) = (blocked.clone(), watching.clone());
+        let (blocked, watching, held_back) = (blocked.clone(), watching.clone(), input.held_back.clone());
         let _ = std::thread::Builder::new().name("player-guard".into()).spawn(move || {
             while watching.load(Ordering::Relaxed) {
                 blocked.store(crate::screen_guard::player_blocked(&crate::desktop::front_window()).is_some(), Ordering::Relaxed);
+                held_back.store(!crate::door::fast_keys_ok(), Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(500));
             }
         });

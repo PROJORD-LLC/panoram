@@ -637,7 +637,10 @@ pub fn plan(elements: &[Element], hint: Option<Place>, browser: bool) -> Plan {
         let text = if e.value.is_empty() { e.name.clone() } else { format!("{} {}", e.name, e.value) };
         // A document's value is its address, shown in the address bar, not on the page.
         let found = if e.kind == Kind::Document { sensitive(&e.name, bank) } else { sensitive(&text, bank) };
-        if e.password || found.is_some() {
+        // Fields that take a secret (redact.rs, the rule every capture shares): a card's security
+        // code or expiry is too short to look like anything on its own.
+        let secret_field = e.kind == Kind::Edit && crate::redact::secret_field(&e.name, e.password);
+        if e.password || found.is_some() || secret_field {
             out.mask.hide.push(e.rect);
             out.hot |= found.is_some();
         }
@@ -991,11 +994,48 @@ pub mod live {
     }
 
     #[cfg(windows)]
-    /// Every element of the window, with its text and box, in one request.
     fn read(uia: &uiautomation::UIAutomation, req: &uiautomation::core::UICacheRequest, w: &Want) -> Result<Plan, String> {
-        let window = uia.element_from_handle(Handle::from(w.hwnd)).map_err(|e| e.to_string())?;
+        read_elements(uia, req, w).map(|elements| plan(&elements, w.hint, w.browser))
+    }
+
+    /// Every element of a window, read once now (rects as shares of `rect`, the window's inside):
+    /// for the shared redaction step (redact.rs, through tester.rs `front_secret_fields`).
+    pub(in crate::tester) fn elements(hwnd: isize, pid: u32, title: &str, rect: (i32, i32, u32, u32)) -> Option<Vec<Element>> {
+        let want = Want { hwnd, pid, title: title.to_string(), rect, hint: None, browser: false, after: Instant::now() };
+        // On Windows only the fields: text boxes, combo boxes and password fields, in one request
+        // (a whole window's elements took about 300 ms here, too long before every screenshot).
+        #[cfg(windows)]
+        {
+            use uiautomation::variants::Variant;
+            thread_local! {
+                static UIA: Option<(uiautomation::UIAutomation, uiautomation::core::UICacheRequest)> =
+                    uiautomation::UIAutomation::new().ok().and_then(|u| cache_request(&u).ok().map(|r| (u, r)));
+            }
+            UIA.with(|u| {
+                let (u, req) = u.as_ref()?;
+                let kind = |t: ControlType| u.create_property_condition(UIProperty::ControlType, Variant::from(t as i32), None).ok();
+                let password = u.create_property_condition(UIProperty::IsPassword, Variant::from(true), None).ok()?;
+                let fields = u.create_or_condition(kind(ControlType::Edit)?, kind(ControlType::ComboBox)?).ok()?;
+                let cond = u.create_or_condition(fields, password).ok()?;
+                read_matching(u, req, &want, &cond).ok()
+            })
+        }
+        #[cfg(not(windows))]
+        super::super::os::read(&want).ok()
+    }
+
+    #[cfg(windows)]
+    /// Every element of the window, with its text and box, in one request.
+    fn read_elements(uia: &uiautomation::UIAutomation, req: &uiautomation::core::UICacheRequest, w: &Want) -> Result<Vec<Element>, String> {
         let all = uia.create_true_condition().map_err(|e| e.to_string())?;
-        let found = window.find_all_build_cache(TreeScope::Subtree, &all, req).map_err(|e| e.to_string())?;
+        read_matching(uia, req, w, &all)
+    }
+
+    #[cfg(windows)]
+    /// The window's elements that meet `cond`, with their text and box, in one request.
+    fn read_matching(uia: &uiautomation::UIAutomation, req: &uiautomation::core::UICacheRequest, w: &Want, cond: &uiautomation::core::UICondition) -> Result<Vec<Element>, String> {
+        let window = uia.element_from_handle(Handle::from(w.hwnd)).map_err(|e| e.to_string())?;
+        let found = window.find_all_build_cache(TreeScope::Subtree, cond, req).map_err(|e| e.to_string())?;
         let (x, y, cw, ch) = (w.rect.0 as f32, w.rect.1 as f32, w.rect.2.max(1) as f32, w.rect.3.max(1) as f32);
         let mut elements = Vec::with_capacity(found.len());
         for e in found {
@@ -1021,7 +1061,7 @@ pub mod live {
                 focused: e.has_cached_keyboard_focus().unwrap_or(false),
             });
         }
-        Ok(plan(&elements, w.hint, w.browser))
+        Ok(elements)
     }
 
     #[cfg(windows)]
@@ -1263,7 +1303,8 @@ mod tests {
         let p = plan(&els, None, true);
         assert_eq!(p.place, None);
         assert!(!p.mask.cover && p.hot && p.hide_typing && p.complete);
-        assert_eq!(p.mask.hide, vec![[0.1, 0.3, 0.5, 0.35], [0.1, 0.4, 0.4, 0.45]]);
+        // The security code field too: a field that takes a secret (redact.rs), whatever's in it.
+        assert_eq!(p.mask.hide, vec![[0.1, 0.3, 0.5, 0.35], [0.1, 0.4, 0.4, 0.45], [0.1, 0.5, 0.2, 0.55]]);
     }
 
     #[test]

@@ -145,7 +145,17 @@ fn scale_in(s: StepShape, w: u32, h: u32) -> f64 {
 
 pub fn capture() -> Result<Shot> {
     // The bubble drawn inside a full-screen game is hidden first: the AI never sees it.
-    let full = crate::ingame::hidden(capture_full)?;
+    // The one redaction step (redact.rs): password managers' windows and fields that take a
+    // secret are blanked before the AI or anything else gets the picture. Found beside the
+    // capture, which takes about as long.
+    let (full, boxes) = std::thread::scope(|s| {
+        let boxes = s.spawn(crate::redact::secret_boxes);
+        let full = crate::ingame::hidden(capture_full);
+        (full, boxes.join().unwrap_or_default())
+    });
+    let mut full = full?;
+    let origin = primary_monitor().ok().map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0))).unwrap_or((0, 0));
+    crate::redact::picture_with(&mut full, origin, 1.0, boxes);
     let scale = scale_for(full.width(), full.height());
     let width = ((full.width() as f64) * scale).round().max(1.0) as u32;
     let height = ((full.height() as f64) * scale).round().max(1.0) as u32;

@@ -120,6 +120,26 @@ pub fn read_around(p: (i32, i32)) -> Option<String> {
     read_box([p.0 - w, p.1 - h, p.0 + w, p.1 + h])
 }
 
+/// The words in the window in front, read off the screen: what a request's question and the
+/// check at the press compare (sight.rs). None when it can't be read.
+pub fn read_window() -> Option<String> {
+    if let Some(f) = fake() {
+        return f.2;
+    }
+    read_box(front_rect()?)
+}
+
+/// The words in the middle of the window in front (half its width and height), where games put
+/// their prompts: a quarter of the window, so read in about a quarter of the time.
+pub fn read_middle() -> Option<String> {
+    if let Some(f) = fake() {
+        return f.2;
+    }
+    let r = front_rect()?;
+    let (w, h) = ((r[2] - r[0]) / 4, (r[3] - r[1]) / 4);
+    read_box([r[0] + w, r[1] + h, r[2] - w, r[3] - h])
+}
+
 /// The words on screen in a box, with a little room around it.
 pub fn read_box(r: [i32; 4]) -> Option<String> {
     if let Some(f) = fake() {

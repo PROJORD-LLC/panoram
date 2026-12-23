@@ -1007,14 +1007,49 @@ fn prune_sent() {
     }
 }
 
-/// Password managers: never recorded (lowercase program file names, without .exe).
-/// The Mac's Keychain Access and Passwords, GNOME's Passwords and Keys (seahorse) and Secrets, and
-/// KDE's wallet manager are password managers too.
-const PASSWORD_MANAGERS: &[&str] = &[
-    "1password", "1password 7", "bitwarden", "keepass", "keepass2", "keepassxc", "lastpass", "dashlane", "keeper",
-    "keeperpasswordmanager", "enpass", "nordpass", "roboform", "protonpass", "proton pass", "passwordsafe", "pwsafe",
-    "sticky password", "keychain access", "passwords", "seahorse", "secrets", "kwalletmanager5", "kwalletmanager6",
-];
+/// For the shared redaction step (redact.rs): every password manager's window on screen, as boxes
+/// in the coordinates os.rs gives windows (pixels on Windows and Linux, points on a Mac). A few
+/// milliseconds.
+pub(crate) fn password_manager_boxes() -> Vec<[i32; 4]> {
+    let mut out = vec![];
+    for w in os::visible() {
+        let exe = os::exe_path(w);
+        let title = os::title(w);
+        if crate::redact::password_manager(&os::stem(exe.as_deref()), &os::app_name(exe.as_deref(), &title)) {
+            out.extend(os::client_rect(w).map(|r| [r.0, r.1, r.0 + r.2 as i32, r.1 + r.3 as i32]));
+        }
+    }
+    out
+}
+
+/// For the shared redaction step: the window in front (its id, title and inside), and every
+/// field in it that takes a secret or shows a card number, in the same coordinates. Reads the
+/// whole window through the accessibility interface, which can take half a second.
+pub(crate) fn front_secret_fields() -> Option<(String, Vec<[i32; 4]>)> {
+    let front = os::front();
+    let r = (front != 0).then(|| os::client_rect(front)).flatten()?;
+    let title = os::title(front);
+    let key = format!("{front} {title} {r:?}");
+    let elements = censor::live::elements(front, os::pid(front), &title, r)?;
+    let (w, h) = (r.2 as f32, r.3 as f32);
+    let boxes = elements
+        .into_iter()
+        .filter(|e| {
+            let field = matches!(e.kind, censor::Kind::Edit) && crate::redact::secret_field(&e.name, e.password);
+            e.password || field || crate::redact::card_number(&e.value) || crate::redact::card_number(&e.name)
+        })
+        .map(|e| [r.0 + (e.rect[0] * w).floor() as i32, r.1 + (e.rect[1] * h).floor() as i32, r.0 + (e.rect[2] * w).ceil() as i32, r.1 + (e.rect[3] * h).ceil() as i32])
+        .collect();
+    Some((key, boxes))
+}
+
+/// The window in front's key, as [`front_secret_fields`] gives it, and its title, cheaply.
+pub(crate) fn front_key() -> (String, String) {
+    let front = os::front();
+    let title = os::title(front);
+    let r = os::client_rect(front);
+    (format!("{front} {title} {:?}", r.unwrap_or_default()), title)
+}
 
 /// A private browsing window, told by its title (Edge, Firefox).
 fn private_title(title: &str) -> bool {
@@ -1293,7 +1328,7 @@ mod imp {
                     return Err("not the test window".into());
                 }
             }
-            if PASSWORD_MANAGERS.contains(&s.stem.as_str()) || PASSWORD_MANAGERS.contains(&s.program.to_lowercase().as_str()) {
+            if crate::redact::password_manager(&s.stem, &s.program) {
                 return Err("a password manager is in front".into());
             }
             if os::SECURITY.contains(&s.stem.as_str()) {

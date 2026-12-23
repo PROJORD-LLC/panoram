@@ -411,8 +411,6 @@ fn disconnect(t: &Target) -> String {
     format!("Okay, {} is disconnected, and its sign-in is gone from {where_kept}.", s.name)
 }
 
-/// An address Projord hasn't checked, waiting for the person's yes after the warning.
-static UNCHECKED: Mutex<Option<(Instant, Target)>> = Mutex::new(None);
 /// A service the AI offered to connect ("Notion isn't connected yet. Want me to connect it?").
 static OFFERED: Mutex<Option<(Instant, Target)>> = Mutex::new(None);
 
@@ -435,6 +433,24 @@ pub fn listed_warning(f: &registry::Found) -> String {
 
 fn host_of(url: &str) -> String {
     url.trim_start_matches("https://").split('/').next().unwrap_or(url).to_string()
+}
+
+/// A server Projord hasn't checked, connected by voice: the warning is the door's question
+/// (door.rs), asked on a thread of its own so the answer can be heard, and connecting starts
+/// only on the user's own spoken yes. Returns nothing to say now: the question is said by the
+/// door.
+fn ask_then_connect(t: Target, warning: String, name: String, ui: &UiHandle, speak: &crate::voice::Speak) -> String {
+    let (ui, speak) = (ui.clone(), speak.clone());
+    let _ = std::thread::Builder::new().name("connect-ask".into()).spawn(move || {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let said = match crate::door::ask_for_background(&ui, &speak, &cancel, &warning, &format!("connect {name}"), crate::door::ASK_TIMEOUT) {
+            Ok(()) => start_connect(t, &ui, &speak, true),
+            Err(_) => "Okay, I won't connect it.".to_string(),
+        };
+        ui.message(said.clone());
+        let _ = speak.send(said);
+    });
+    String::new()
 }
 
 /// Starts connecting. `confirmed`: the person already said yes to the unchecked-server warning.
@@ -469,10 +485,7 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
                 return start_connect(Target::Checked(k.id), ui, speak, confirmed);
             }
             if !confirmed {
-                if let Ok(mut u) = UNCHECKED.lock() {
-                    *u = Some((Instant::now(), Target::Address(url.clone())));
-                }
-                return unchecked_warning(&host);
+                return ask_then_connect(Target::Address(url.clone()), unchecked_warning(&host), host, ui, speak);
             }
             let id: String = host.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
             (id, host, url.clone(), false)
@@ -486,10 +499,7 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
                 return start_connect(Target::Checked(k.id), ui, speak, confirmed);
             }
             if !f.own && !confirmed {
-                if let Ok(mut u) = UNCHECKED.lock() {
-                    *u = Some((Instant::now(), t.clone()));
-                }
-                return listed_warning(f);
+                return ask_then_connect(t.clone(), listed_warning(f), f.name.clone(), ui, speak);
             }
             let id: String = host.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
             (id, f.name.clone(), f.url.clone(), false)
@@ -595,8 +605,9 @@ pub fn take_used() -> Vec<String> {
     USED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
 }
 
-/// A yes or no said while a connect question is up (the unchecked-server warning, the AI's offer
-/// to connect, or a connection's terms). Returns what Pano says, or None when no such question is up.
+/// A yes or no said while a connect question is up (the AI's offer to connect, or a connection's
+/// terms). Returns what Pano says, or None when no such question is up. The unchecked-server
+/// warning is the door's own question ([`ask_then_connect`]), answered there.
 pub fn hear_answer(text: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Option<String> {
     // "I agree" to a connection's part of the Connection Terms (terms.rs).
     if let Some(said) = terms::hear(text) {
@@ -604,9 +615,6 @@ pub fn hear_answer(text: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Op
     }
     let fresh = |at: Instant| at.elapsed() < Duration::from_secs(60);
     let yes = crate::screen_guard::answer(text)?;
-    if let Some((_, t)) = UNCHECKED.lock().ok()?.take().filter(|(at, _)| fresh(*at)) {
-        return Some(if yes { start_connect(t, ui, speak, true) } else { "Okay, I won't connect it.".into() });
-    }
     if let Some((_, t)) = OFFERED.lock().ok()?.take().filter(|(at, _)| fresh(*at)) {
         return Some(if yes { start_connect(t, ui, speak, false) } else { "Okay.".into() });
     }
@@ -882,10 +890,19 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             // Connecting gives Pano access to the account and keeps it: the call is the request,
             // and it goes ahead only on the user's spoken yes (door.rs). Built-in, already
             // connected and not-yet-checked services have their own lines and questions.
-            if matches!(&t, Target::Listed(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_none() && *id != "projord" && *id != crate::home::ID) {
+            // A server Projord hasn't checked (an address, or a catalog entry someone else made):
+            // the warning is the question, asked through the door, and the yes connects it.
+            let unchecked = match &t {
+                Target::Address(url) if !CHECKED.iter().any(|k| !k.url.is_empty() && host_of(k.url) == host_of(url)) => Some(unchecked_warning(&host_of(url))),
+                Target::Listed(f) if !f.own && !CHECKED.iter().any(|k| !k.url.is_empty() && host_of(k.url) == host_of(&f.url)) => Some(listed_warning(f)),
+                _ => None,
+            };
+            if let Some(warning) = &unchecked {
+                crate::door::ask_for_call(warning, &format!("connect {service}"))?;
+            } else if matches!(&t, Target::Listed(_) | Target::Device(_)) || matches!(&t, Target::Checked(id) if made(id).is_none() && *id != "projord" && *id != crate::home::ID) {
                 crate::door::ask_for_call(&format!("Should I connect {service}?"), &format!("connect {service}"))?;
             }
-            let said = start_connect(t, ui, speak, false);
+            let said = start_connect(t, ui, speak, unchecked.is_some());
             ui.message(said.clone());
             let _ = speak.send(said.clone());
             ok(format!("Done; Panoram told the user: \u{201c}{said}\u{201d} Finish now without repeating it."))
@@ -974,6 +991,12 @@ pub fn needs_yes(s: &Saved, t: Option<&mcp::Tool>, tool: &str, args: &Value) -> 
     None
 }
 
+/// How many items a tool call acts on, when its inputs carry a list (ids, messages, files): the
+/// longest list among them. None when there's no list.
+fn items_in(args: &Value) -> Option<usize> {
+    args.as_object()?.values().filter_map(|v| v.as_array().map(Vec::len)).max()
+}
+
 fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out> {
     let tools = tools_of(s)?;
     let t = tools.iter().find(|t| t.name == tool);
@@ -981,7 +1004,9 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
         bail!("{} has no tool called {tool}. Its tools: {}", s.name, tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "));
     }
     if let Some(why) = needs_yes(s, t, tool, &args) {
-        crate::door::ask_for_call(&format!("Should I {why} in {}?", s.name), &format!("{why} in {}", s.name))?;
+        // Item 11: a call on many items says how many, from the call's own list.
+        let many = items_in(&args).filter(|n| *n > 1).map(|n| format!(" That's {n} items.")).unwrap_or_default();
+        crate::door::ask_for_call(&format!("Should I {why} in {}?{many}", s.name), &format!("{why} in {}", s.name))?;
     }
     // Something that starts playing: what's playing now stops first.
     let lower = tool.to_lowercase();
@@ -1121,6 +1146,12 @@ mod tests {
         let u = Saved { checked: false, id: "x".into(), name: "x.com".into(), url: "https://x.com".into() };
         assert!(needs_yes(&u, Some(&tool("make_thing", None, None)), "make_thing", &json!({})).is_some());
         assert!(needs_yes(&u, Some(&tool("list_things", Some(true), None)), "list_things", &json!({})).is_none());
+    }
+
+    #[test]
+    fn counts_the_items_a_call_acts_on() {
+        assert_eq!(items_in(&json!({ "ids": ["a", "b", "c"], "labels": ["x"] })), Some(3));
+        assert_eq!(items_in(&json!({ "id": "a" })), None);
     }
 
     #[test]
