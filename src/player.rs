@@ -382,6 +382,11 @@ impl Player {
         let inner = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (i2, s2) = (inner.clone(), stop.clone());
+        // Its first input takes the mouse and keyboard, and its stopping hands them back, once
+        // each however many keys it presses (control.rs; its own tests stand in for this, as
+        // players in other tests would count there too).
+        #[cfg(not(test))]
+        crate::control::player_started();
         let thread = std::thread::Builder::new()
             .name("player".into())
             .spawn(move || {
@@ -532,6 +537,8 @@ impl Drop for Player {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        #[cfg(not(test))]
+        crate::control::player_stopped();
     }
 }
 
@@ -647,6 +654,12 @@ impl Input {
                 self.key(*k, Direction::Press);
             }
         }
+        // Keys held, or let go: the bubble's held look (orb.rs).
+        match (self.held.is_empty(), want.is_empty()) {
+            (true, false) => crate::orb::hand(crate::orb::Hand::Press),
+            (false, true) => crate::orb::hand(crate::orb::Hand::Release),
+            _ => {}
+        }
         self.held = want.to_vec();
     }
 
@@ -657,6 +670,7 @@ impl Input {
             }
         }
         self.taps.push((Instant::now() + TAP, keys.to_vec()));
+        crate::orb::hand(crate::orb::Hand::Keys(1));
     }
 
     fn settle_taps(&mut self) {
@@ -1087,12 +1101,14 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
                         }
                         None => {
                             { let _sending = crate::actor::sending(); let _ = input.enigo.move_mouse((target[0] * k).round() as i32, (target[1] * k).round() as i32, Coordinate::Abs); }
+                            crate::orb::hand(crate::orb::Hand::Pointer { x: (target[0] / scale) as f32, y: (target[1] / scale) as f32 });
                         }
                     }
                     // Not on a shop's Buy button or anything else that needs a request
                     // (screen_guard.rs): the player can't ask, so it skips that click.
                     if *click && due(*every) && input.enigo.location().ok().is_none_or(crate::door::fast_press_ok) {
                         { let _sending = crate::actor::sending(); let _ = input.enigo.button(Button::Left, Direction::Click); }
+                        crate::orb::hand(crate::orb::Hand::Click { count: 1, right: false });
                         last_fire.insert(i, now);
                         fired.push(r.label.clone());
                     }
