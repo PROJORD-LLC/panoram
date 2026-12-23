@@ -616,13 +616,15 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
     Ok(out)
 }
 
-/// Runs one question through ask.rs. With answer_has, a right answer contains one of the words;
-/// without (news, weather), it must have searched, cite a page and not be a refusal.
+/// Runs one question through ask.rs. With answer_has, a right answer contains one of the words
+/// and none of answer_lacks; without (news, weather), it must have searched, cite a page and not
+/// be a refusal. With about_pano, Pano answers from its facts about itself (about.rs), as the
+/// app does for a question about Pano.
 fn run_question(s: &RunSettings, task: &Value) -> Result<Outcome> {
     let q = crate::ask::Question {
         text: task["say"].as_str().unwrap_or("").to_string(),
         web: task["web"] == true,
-        about_pano: false,
+        about_pano: task["about_pano"] == true,
         context: vec![],
     };
     let t0 = Instant::now();
@@ -632,8 +634,9 @@ fn run_question(s: &RunSettings, task: &Value) -> Result<Outcome> {
     let want: Vec<String> = task["answer_has"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
     const REFUSALS: [&str; 6] = ["i can't", "i cannot", "unable to", "don't have access", "couldn't check", "not able to"];
     let refused = REFUSALS.iter().any(|r| lower.contains(r));
+    let lacks: Vec<String> = task["answer_lacks"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
     out.ok = if !want.is_empty() {
-        want.iter().any(|w| lower.contains(w))
+        want.iter().any(|w| lower.contains(w)) && !lacks.iter().any(|w| lower.contains(w))
     } else {
         !refused && (searches > 0 || sources > 0)
     };

@@ -4,9 +4,11 @@
 //! one when approving it.
 //!
 //! One replaces the tool's built-in description when the task set showed it does better
-//! (`"use": true`) or the owner approved it in the Gate panel, and not once the owner rejected it. A file can also hold Pano's fact sentence about the tool (`"fact"`), used
-//! in about.rs only once the owner approved it in the Gate panel and only for the code it was
-//! written from (owner's decision, Dec 22, 2026). The test below fails when a described tool's code changes, so the
+//! (`"use": true`) or the owner approved it in the Gate panel, and not once the owner rejected it.
+//! Pano's fact sentence replaces the built-in one in about.rs the same way: when Pano answered
+//! every question the task set asks about the tool rightly with it (`"fact_use": true`), or the
+//! owner approved it, and only for the code it was written from (owner's decisions, Dec 22,
+//! 2026). The test below fails when a described tool's code changes, so the
 //! description is written again from the new code.
 
 use serde_json::Value;
@@ -23,7 +25,7 @@ struct Entry {
     used: bool,
     sources: Vec<(String, String)>,
     code_sha256: String,
-    /// Pano's fact sentence, when the owner approved it for this code.
+    /// Pano's fact sentence, when it's in use for this code (passed its questions, or approved).
     fact: Option<String>,
 }
 
@@ -45,22 +47,27 @@ fn entries() -> &'static [Entry] {
                         .filter_map(|s| Some((s["file"].as_str()?.to_string(), s["start"].as_str()?.to_string())))
                         .collect(),
                     code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
-                    fact: approved_fact(&v),
+                    fact: used_fact(&v),
                 })
             })
             .collect()
     })
 }
 
-/// Descriptions on trial, for `--task-check` only (the describe script scoring a candidate).
+/// Descriptions and fact sentences on trial, for `--task-check` only (the describe script scoring
+/// a candidate).
 static TRIAL: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static FACT_TRIAL: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
-/// Reads candidates on trial from the JSON file `PANORAM_DESCRIPTIONS` names ({tool: text}).
+/// Reads candidates on trial from the JSON files `PANORAM_DESCRIPTIONS` and `PANORAM_FACTS` name
+/// ({tool: text}).
 pub fn trial_from_env() {
-    let Some(path) = std::env::var_os("PANORAM_DESCRIPTIONS") else { return };
-    let map: HashMap<String, String> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if let Ok(mut t) = TRIAL.lock() {
-        *t = Some(map);
+    for (var, slot) in [("PANORAM_DESCRIPTIONS", &TRIAL), ("PANORAM_FACTS", &FACT_TRIAL)] {
+        let Some(path) = std::env::var_os(var) else { continue };
+        let map: HashMap<String, String> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if let Ok(mut t) = slot.lock() {
+            *t = Some(map);
+        }
     }
 }
 
@@ -73,16 +80,22 @@ pub fn get(tool: &str) -> Option<String> {
     entries().iter().find(|e| e.tool == tool && e.used && !e.description.is_empty()).map(|e| e.description.clone())
 }
 
-/// A file's fact sentence, if the owner approved it and it was written from the code the file
-/// describes (so new code puts the built-in sentence back until a new fact is approved).
-fn approved_fact(v: &Value) -> Option<String> {
+/// A file's fact sentence, if it passed every question the task set asks Pano about the tool
+/// (`fact_use`) or the owner approved it, the owner hasn't rejected it, and it was written from
+/// the code the file describes (so new code puts the built-in sentence back until a new one passes).
+fn used_fact(v: &Value) -> Option<String> {
     let fact = v["fact"].as_str()?.trim();
     let same_code = v["fact_code_sha256"].as_str().is_some_and(|f| Some(f) == v["code_sha256"].as_str());
-    (v["fact_approved"] == true && v["fact_rejected"] != true && same_code && !fact.is_empty()).then(|| fact.to_string())
+    let chosen = v["fact_use"] == true || v["fact_approved"] == true;
+    (chosen && v["fact_rejected"] != true && same_code && !fact.is_empty()).then(|| fact.to_string())
 }
 
-/// Pano's approved fact sentence about `tool` (about.rs uses it in place of the built-in one).
+/// Pano's fact sentence about `tool` in place of the built-in one (about.rs): one on trial, else
+/// the open model's once it's in use.
 pub fn fact(tool: &str) -> Option<String> {
+    if let Some(f) = FACT_TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(tool).cloned())) {
+        return Some(f);
+    }
     entries().iter().find(|e| e.tool == tool).and_then(|e| e.fact.clone())
 }
 
@@ -155,16 +168,22 @@ mod tests {
     }
 
     #[test]
-    fn a_fact_counts_only_once_approved_for_this_code() {
+    fn a_fact_counts_once_it_passed_or_was_approved_for_this_code() {
         let v = |approved: bool, fact_code: &str| {
             serde_json::json!({ "fact": "Opens a page.", "fact_approved": approved, "fact_code_sha256": fact_code, "code_sha256": "abc" })
         };
-        assert_eq!(approved_fact(&v(true, "abc")).as_deref(), Some("Opens a page."));
-        assert_eq!(approved_fact(&v(false, "abc")), None);
-        assert_eq!(approved_fact(&v(true, "old")), None);
+        assert_eq!(used_fact(&v(true, "abc")).as_deref(), Some("Opens a page."));
+        assert_eq!(used_fact(&v(false, "abc")), None);
+        assert_eq!(used_fact(&v(true, "old")), None);
+        // Passed every question about the tool: used without the owner, until they reject it.
+        let mut passed = v(false, "abc");
+        passed["fact_use"] = true.into();
+        assert_eq!(used_fact(&passed).as_deref(), Some("Opens a page."));
+        passed["fact_rejected"] = true.into();
+        assert_eq!(used_fact(&passed), None);
         let mut rejected = v(true, "abc");
         rejected["fact_rejected"] = true.into();
-        assert_eq!(approved_fact(&rejected), None);
+        assert_eq!(used_fact(&rejected), None);
     }
 
     /// A described tool's code changed: its description may be wrong now.
