@@ -270,7 +270,7 @@ pub fn dump_router_spec() -> Result<()> {
 
 /// Actions that only look, wait or move the pointer: never wrong by themselves.
 fn looks(action: &str) -> bool {
-    matches!(action, "screenshot" | "zoom" | "cursor_position" | "wait" | "wait_for_screen_change" | "mouse_move" | "remember" | "express")
+    matches!(action, "screenshot" | "zoom" | "cursor_position" | "wait" | "wait_for_screen_change" | "mouse_move" | "remember")
 }
 
 fn combo(s: &str) -> Option<Vec<String>> {

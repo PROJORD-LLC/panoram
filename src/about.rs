@@ -40,9 +40,6 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     ),
     // The owner writes this sentence (Pano's facts are model input Projord AI is trained on).
     (&["open_page"], "Open a web page in the default browser, by its URL. Returns a screenshot of the page after it loads."),
-    // PLACEHOLDER, not to ship as is: Pano's sentence about this tool is written by the open model
-    // (projord-ai `python -m describe express`), never by Claude.
-    (&["express"], "express"),
     (
         &["about_pano"],
         "Answer questions about itself and Panoram from this fact sheet.",
@@ -118,8 +115,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-// Re-read Dec 23, 2026 with `express` added: its sentence above is still a placeholder.
-const CHECKED_TOOLS: &str = "6b9908de618f4d0a";
+const CHECKED_TOOLS: &str = "119eafca09035b84";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
