@@ -140,6 +140,8 @@ pub(crate) struct Media {
     player_version: u64,
     checkout: bool,
     pub reduce: bool,
+    /// A payment card from Projord Wallet (paycard.rs), above the cards, with its message.
+    pay: Option<crate::paycard::Shown>,
 }
 
 impl Media {
@@ -150,6 +152,7 @@ impl Media {
         self.cards_h = 0.0;
         self.cards_w = 0.0;
         self.list = None;
+        self.pay = crate::paycard::take().map(|f| crate::paycard::Shown::new(&f, dpi));
         let Some(cards) = cards else { return };
         if cards.len() > 1 && cards.iter().all(|c| !matches!(c.pic, Pic::Image(_))) {
             self.set_list(cards, dpi, max_w);
@@ -196,12 +199,20 @@ impl Media {
     }
 
     pub fn has_cards(&self) -> bool {
-        !self.rows.is_empty()
+        !self.rows.is_empty() || self.pay.is_some()
+    }
+
+    /// The payment card's room at the top, with the gap under it (0 without one).
+    fn pay_h(&self) -> f32 {
+        self.pay.as_ref().map_or(0.0, |p| p.box_h + ROW_GAP * self.dpi)
     }
 
     /// Takes in the latest player and checkout state. Returns whether the size may have changed.
     pub fn sync(&mut self, dpi: f32, max_w: f32) -> bool {
         self.dpi = dpi;
+        if let Some(p) = self.pay.as_mut() {
+            p.frame(self.reduce);
+        }
         let mut changed = false;
         let checkout = crate::checkout::is_open();
         if checkout != self.checkout {
@@ -264,7 +275,7 @@ impl Media {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.player.is_none() && !self.checkout
+        self.rows.is_empty() && self.player.is_none() && !self.checkout && self.pay.is_none()
     }
 
     fn player_y(&self) -> f32 {
@@ -299,18 +310,22 @@ impl Media {
         } else {
             h -= if self.player.is_some() || !self.rows.is_empty() { ROW_GAP * d } else { 0.0 };
         }
+        if let Some(p) = &self.pay {
+            w = w.max(p.box_w);
+            h = if h > 0.0 || self.checkout { h + self.pay_h() } else { p.box_h };
+        }
         (w, h.max(0.0))
     }
 
     /// The checkout's room, from the media area's top left (x, y, w, h).
     pub fn checkout_room(&self) -> Option<(f32, f32, f32, f32)> {
-        self.checkout.then(|| (0.0, self.checkout_y(), crate::checkout::WIDTH * self.dpi, crate::checkout::HEIGHT * self.dpi))
+        self.checkout.then(|| (0.0, self.pay_h() + self.checkout_y(), crate::checkout::WIDTH * self.dpi, crate::checkout::HEIGHT * self.dpi))
     }
 
     /// Whether the next frame looks different: a moving orb, or a playing track.
     pub fn animating(&self) -> bool {
         let orbs = !self.reduce && self.rows.iter().any(|r| matches!(r.pic, PicView::Orb(_, e) if !e.still));
-        orbs || self.player.as_ref().is_some_and(|p| p.now.playing)
+        orbs || self.player.as_ref().is_some_and(|p| p.now.playing) || self.pay.as_ref().is_some_and(|p| p.animating(self.reduce))
     }
 
     /// Whether a point (from the media area's top left) is in the checkout's room: drawn clear,
@@ -321,6 +336,17 @@ impl Media {
 
     /// Draws the pixel at (x, y) from the media area's top left over `c`/`a`, at opacity `k`.
     pub fn paint(&self, x: f32, y: f32, t: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        // The payment card first, at the top; everything else is below it.
+        let y = match &self.pay {
+            Some(p) if y >= 0.0 && y < p.box_h => {
+                if x >= 0.0 && x < p.box_w {
+                    p.paint(x, y, c, a, k);
+                }
+                return;
+            }
+            Some(_) => y - self.pay_h(),
+            None => y,
+        };
         if x < 0.0 || y < 0.0 {
             return;
         }
