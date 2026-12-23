@@ -372,12 +372,11 @@ fn send(kind: &str, fields: Value) {
     let _ = sender().send(row);
 }
 
+/// `text` without the AI key in use, or anything shaped like a key or a service's sign-in
+/// (logs.rs `scrub`).
 fn redact(text: &str, key: &str) -> String {
-    if key.len() >= 8 {
-        text.replace(key, "[api key]")
-    } else {
-        text.to_string()
-    }
+    let text = if key.len() >= 8 { text.replace(key, "[api key]") } else { text.to_string() };
+    crate::logs::scrub(&text)
 }
 
 /// At most `max` characters, cut on a character boundary.

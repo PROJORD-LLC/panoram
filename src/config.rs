@@ -308,6 +308,9 @@ impl Config {
             .and_then(|s| serde_json::from_str(&s).ok())
             // A first start gets the same defaults as a settings file missing a setting.
             .unwrap_or_else(|| serde_json::from_str("{}").unwrap_or_default());
+        if !cfg!(test) {
+            keep_folder_private();
+        }
         // AI keys come from the credential store; any still in the file move there.
         if crate::keys::after_load(&mut cfg) && !cfg!(test) {
             cfg.write();
@@ -520,6 +523,20 @@ pub fn app_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
     app_dir().join("config.json")
+}
+
+/// On macOS and Linux, makes Panoram's data folder (settings, logs, history, notes, Training
+/// Program clips waiting to upload) readable by this user only (0700), whatever the system's
+/// default. Windows already keeps each user's %LOCALAPPDATA% to them.
+pub fn keep_folder_private() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = app_dir();
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
 }
 
 pub fn models_dir() -> PathBuf {
