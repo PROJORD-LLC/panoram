@@ -246,6 +246,12 @@ pub fn atspi_focused<T: Tree>(t: &T) -> Option<Element> {
     describe_chain(t, &[found])
 }
 
+/// The accessibility bus (AT-SPI), for skip_ads.rs.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn atspi_bus() -> Option<&'static zbus::blocking::Connection> {
+    lin::bus()
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod lin {
     //! AT-SPI over D-Bus. Programs that don't put their controls on the bus, or a desktop with the
@@ -260,7 +266,7 @@ mod lin {
     type Node = (String, OwnedObjectPath);
     const NULL: &str = "/org/a11y/atspi/null";
 
-    fn bus() -> Option<&'static Connection> {
+    pub(crate) fn bus() -> Option<&'static Connection> {
         static BUS: OnceLock<Option<Connection>> = OnceLock::new();
         BUS.get_or_init(|| {
             let session = Connection::session().ok()?;
@@ -581,7 +587,7 @@ mod win {
 
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     //! The macOS accessibility interface (the permission Panoram already has to use the mouse
     //! and keyboard), and Apple's text recognition.
     use super::{Caption, Element, Role};
@@ -613,7 +619,7 @@ mod mac {
     const SIZE: u32 = 2;
 
     /// An owned Core Foundation object, released when dropped.
-    struct Cf(CFTypeRef);
+    pub(crate) struct Cf(pub(crate) CFTypeRef);
     impl Drop for Cf {
         fn drop(&mut self) {
             if !self.0.is_null() {
@@ -622,18 +628,18 @@ mod mac {
         }
     }
 
-    fn cfstr(s: &str) -> Cf {
+    pub(crate) fn cfstr(s: &str) -> Cf {
         Cf(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, UTF8, 0) })
     }
 
-    fn attr(e: &Cf, name: &str) -> Option<Cf> {
+    pub(crate) fn attr(e: &Cf, name: &str) -> Option<Cf> {
         let key = cfstr(name);
         let mut v: CFTypeRef = std::ptr::null();
         let err = unsafe { AXUIElementCopyAttributeValue(e.0, key.0, &mut v) };
         (err == 0 && !v.is_null()).then(|| Cf(v))
     }
 
-    fn string(v: &Cf) -> Option<String> {
+    pub(crate) fn string(v: &Cf) -> Option<String> {
         unsafe {
             if CFGetTypeID(v.0) != CFStringGetTypeID() {
                 return None;
@@ -648,7 +654,7 @@ mod mac {
         }
     }
 
-    fn text(e: &Cf, name: &str) -> String {
+    pub(crate) fn text(e: &Cf, name: &str) -> String {
         attr(e, name).and_then(|v| string(&v)).unwrap_or_default()
     }
 
@@ -714,7 +720,7 @@ mod mac {
         Some(Element { name: name.chars().take(400).collect(), role, rect: at })
     }
 
-    fn system() -> Cf {
+    pub(crate) fn system() -> Cf {
         let s = Cf(unsafe { AXUIElementCreateSystemWide() });
         unsafe { AXUIElementSetMessagingTimeout(s.0, 0.5) };
         s

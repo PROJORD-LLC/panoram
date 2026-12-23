@@ -423,7 +423,7 @@ pub fn playing_line(n: &Now) -> String {
 pub fn app_name(app: &str) -> String {
     let a = app.to_lowercase();
     for (k, v) in [
-        ("spotify", "Spotify"), ("chrome", "Chrome"), ("msedge", "Edge"), ("edge", "Edge"), ("firefox", "Firefox"),
+        ("spotify", "Spotify"), ("308046b0af4a39cb", "Firefox"), ("chrome", "Chrome"), ("msedge", "Edge"), ("edge", "Edge"), ("firefox", "Firefox"),
         ("zunemusic", "Media Player"), ("zunevideo", "Media Player"), ("vlc", "VLC"), ("itunes", "iTunes"),
         ("music", "Music"), ("brave", "Brave"), ("opera", "Opera"), ("tidal", "Tidal"), ("deezer", "Deezer"),
         ("youtube", "YouTube"), ("rhythmbox", "Rhythmbox"),
@@ -446,6 +446,32 @@ pub fn before_new_sound() {
             sys::control(Control::Pause);
         }
     }
+}
+
+/// The app playing now, as the system names it, while it plays (skip_ads.rs).
+pub fn playing_app() -> Option<String> {
+    sys::now(false).filter(|n| n.playing).map(|n| n.app)
+}
+
+/// A message each time what's playing changes, where the system says (Windows); None elsewhere.
+pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
+    sys::changes()
+}
+
+/// A program's file name, by its process id (Windows).
+#[cfg(windows)]
+pub use sys::process_name;
+
+/// The part of an app's name its program file carries, lower case: "chrome" for "Chrome",
+/// "zunevideo" for "Microsoft.ZuneVideo_8wekyb3d8bbwe!Microsoft.ZuneVideo". Firefox names itself
+/// to Windows' media controls by a code for where it's installed, the usual one here.
+pub fn app_stem(app: &str) -> String {
+    let stem = app.to_lowercase();
+    if stem == "308046b0af4a39cb" {
+        return "firefox".into();
+    }
+    let stem = stem.rsplit(['\\', '!']).next().unwrap_or(&stem).trim_end_matches(".exe").to_string();
+    stem.split('_').next().unwrap_or(&stem).rsplit('.').next().unwrap_or(&stem).to_string()
 }
 
 // ───────────────────────────── Turning it down while people talk ─────────────────────────────
@@ -663,9 +689,7 @@ mod sys {
         use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
         // The volumes before turning down, by process id.
         static SAVED: Mutex<Vec<(u32, f32)>> = Mutex::new(Vec::new());
-        let stem = app.to_lowercase();
-        let stem = stem.rsplit(['\\', '!']).next().unwrap_or(&stem).trim_end_matches(".exe").to_string();
-        let stem = stem.split('_').next().unwrap_or(&stem).rsplit('.').next().unwrap_or(&stem).to_string();
+        let stem = super::app_stem(app);
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return false };
@@ -702,7 +726,7 @@ mod sys {
         }
     }
 
-    fn process_name(pid: u32) -> String {
+    pub fn process_name(pid: u32) -> String {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
         unsafe {

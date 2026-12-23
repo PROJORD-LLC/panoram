@@ -91,6 +91,7 @@ mod shortcut;
 mod sign;
 mod sheets;
 mod skill;
+mod skip_ads;
 mod start;
 mod stream;
 mod takeover;
@@ -734,6 +735,8 @@ impl App {
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
         takeover::set_enabled(!cfg.no_takeover);
+        // Projord's own connectors that work on this computer, as they were left.
+        connectors::start_made();
         // The agreement record names this copy, so it has an ID from the start.
         if cfg.install_id.is_empty() {
             cfg.install_id = uuid::Uuid::new_v4().to_string();
