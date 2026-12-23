@@ -12,6 +12,17 @@
 //                                   for large files; it errors if anything was changed or cut short
 //
 // Each throws (or the stream errors) on a changed, cut-short or unknown file.
+//
+// Sealing again, to the trainer (Training Program files are stored sealed, so only Projord's trainer
+// can open them, not the storage provider or this service): the same format, to a public key given
+// as "<id>:<base64>" (the tester's PROJORD_TRAINER_LOCK_PUBLIC_KEY var). Its private half is only
+// the trainer's (projord-ai/training/pano_train/lock.py opens it).
+//
+//   trainerKey(env)                 { id, pub } from PROJORD_TRAINER_LOCK_PUBLIC_KEY, or null unset
+//   sealBytes(to, bytes)            the sealed bytes
+//   sealStream(to, stream, size)    { body, size }: a stream of `size` opened bytes, sealed, and
+//                                   the sealed length (so R2 can store it as it streams)
+//   sealedSize(size, id)            the sealed length of `size` bytes
 
 import { envFirst } from "./env.js";
 
@@ -171,4 +182,110 @@ export async function openStream(env, stream, size) {
     },
   });
   return { body, size: total };
+}
+
+// ── Sealing ────────────────────────────────────────────────────────────────
+
+/** The trainer's public key from PROJORD_TRAINER_LOCK_PUBLIC_KEY ("<id>:<base64>"), or null when
+ * it isn't set. Throws when it's set but malformed, so a typo never stores files unsealed. */
+export function trainerKey(env) {
+  const v = String(env?.PROJORD_TRAINER_LOCK_PUBLIC_KEY || "").trim();
+  if (!v) return null;
+  const m = /^([a-z0-9]{1,32}):([A-Za-z0-9+/=]{43,44})$/.exec(v);
+  if (!m) throw new Error("PROJORD_TRAINER_LOCK_PUBLIC_KEY isn't <id>:<base64>");
+  const pub = unb64(m[2]);
+  if (pub.length !== 32) throw new Error("PROJORD_TRAINER_LOCK_PUBLIC_KEY isn't 32 bytes");
+  return { id: m[1], pub };
+}
+
+/** The sealed length of `size` opened bytes under key id `id`. */
+export function sealedSize(size, id) {
+  const chunks = Math.floor(size / CHUNK) + 1; // the last chunk is always shorter than a full one
+  return 6 + new TextEncoder().encode(id).length + 32 + 4 + size + chunks * TAG;
+}
+
+/** A new header and its AES key, for sealing to `to` ({ id, pub }). */
+async function sealKey(to) {
+  const idBytes = new TextEncoder().encode(to.id);
+  const eph = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const size = new Uint8Array(4);
+  new DataView(size.buffer).setUint32(0, CHUNK);
+  const header = concat(Uint8Array.from(MAGIC), Uint8Array.of(KIND_PROJORD, idBytes.length), idBytes, ephPub, size);
+  const peer = await crypto.subtle.importKey("raw", to.pub, { name: "X25519" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: peer }, eph.privateKey, 256));
+  const ikm = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: concat(ephPub, to.pub), info: concat(INFO, header) },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  return { header, key };
+}
+
+const sealChunk = async (key, counter, last, plain) =>
+  new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce(counter, last), tagLength: 128 }, key, plain));
+
+/** Seals bytes held in memory to `to` ({ id, pub }). */
+export async function sealBytes(to, bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : typeof bytes === "string" ? new TextEncoder().encode(bytes) : new Uint8Array(bytes);
+  const { header, key } = await sealKey(to);
+  const parts = [header];
+  for (let at = 0, counter = 0; ; at += CHUNK, counter++) {
+    const piece = b.slice(at, at + CHUNK);
+    const last = piece.length < CHUNK;
+    parts.push(await sealChunk(key, counter, last, piece));
+    if (last) break;
+  }
+  return concat(...parts);
+}
+
+/** Seals a stream of exactly `size` bytes to `to` as it flows. The result's stream errors if the
+ * input is shorter or longer than `size`. */
+export async function sealStream(to, stream, size) {
+  const { header, key } = await sealKey(to);
+  const reader = stream.getReader();
+  let buf = new Uint8Array(0);
+  let seen = 0;
+  let ended = false;
+  let counter = 0;
+  let started = false;
+  const fill = async (n) => {
+    while (buf.length < n && !ended) {
+      const { value, done } = await reader.read();
+      if (done) ended = true;
+      else {
+        const v = value instanceof Uint8Array ? value : new Uint8Array(value);
+        seen += v.length;
+        buf = concat(buf, v);
+      }
+    }
+  };
+  const body = new ReadableStream({
+    async pull(controller) {
+      try {
+        if (!started) {
+          started = true;
+          controller.enqueue(header);
+        }
+        await fill(CHUNK);
+        if (seen > size) throw new Error("longer than its size");
+        const last = buf.length < CHUNK;
+        if (last && seen !== size) throw new Error("shorter than its size");
+        const piece = buf.slice(0, CHUNK);
+        buf = buf.slice(piece.length);
+        controller.enqueue(await sealChunk(key, counter++, last, piece));
+        if (last) controller.close();
+      } catch (e) {
+        reader.cancel().catch(() => {});
+        controller.error(e);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { body, size: sealedSize(size, to.id) };
 }

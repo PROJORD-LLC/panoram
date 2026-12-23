@@ -1,5 +1,5 @@
-import { purge, report } from "./purge.js";
-import { isSealed, openBytes, openStream } from "../../shared/lock.js";
+import { purge, report, sealStored } from "./purge.js";
+import { isSealed, openBytes, openStream, sealBytes, sealStream, trainerKey } from "../../shared/lock.js";
 import { envFirst } from "../../shared/env.js";
 
 // Panoram Training Program service: members join, upload recordings as soon as each is finished,
@@ -23,8 +23,12 @@ import { envFirst } from "../../shared/env.js";
 // Training Terms needs a receipt too, from the same copy.
 //
 // Panoram seals each file to Projord's public key before it's sent (src/lock.rs): it's opened here as
-// it arrives (cloud/shared/lock.js, with the PROJORD_LOCK_KEY_<id> secret), so what's stored, and what the
-// trainer reads, is the recording as made. Files that aren't sealed are refused.
+// it arrives (cloud/shared/lock.js, with the PROJORD_LOCK_KEY_<id> secret), checked, and sealed again
+// to the trainer's public key (PROJORD_TRAINER_LOCK_PUBLIC_KEY, "<id>:<base64>") as it streams into
+// storage, so R2 holds only files that the trainer's private key opens (a Modal secret, never this
+// service's; projord-ai/training/pano_train/lock.py). Each sealed object has "sealed": <key id> in
+// its metadata; the daily run seals files stored before this (purge.js sealStored). Until the var
+// is set, files are stored opened, as before. Files that aren't sealed are refused.
 //
 // When a recording's meta.json arrives the recording is complete: its video and inputs must be
 // here already; it's checked for quality by the numbers Panoram sent (junk is deleted at once) and
@@ -54,8 +58,9 @@ import { envFirst } from "../../shared/env.js";
 // never leaves the owner's computer.
 //
 // Once a day (the cron trigger) the purge in purge.js deletes unfinished uploads, recordings past
-// three years, and recordings of members who didn't agree to version 4 in time, then reports to
-// Panoram's database, with when the trainer last checked in (trainer/last-check.json).
+// one year, and recordings of members who didn't agree to version 4 in time, seals files stored
+// before sealing began, then reports to Panoram's database, with when the trainer last checked in
+// (trainer/last-check.json).
 //
 // Projord AI's training loop (projord-ai/training/projord_ai/autoloop.py) runs only when called, never on a
 // timer: after every TRIGGER_UPLOADS new usable recordings (ones with a request in them), and when
@@ -85,7 +90,8 @@ const MAX_SAID_TEXT = 2000;
 const MAX_SAID_REPLY = 8000;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // Raise with Panoram's tester::TERMS_VERSION (and the agreement service's TRAINING_TERMS_VERSION).
-// From version 4, recordings are kept while the member stays (up to three years): a member who
+// From version 4, recordings are kept while the member stays (up to one year since Dec 23, 2026; three
+// before): a member who
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
 export const TERMS_VERSION = 5;
@@ -438,10 +444,13 @@ async function daily(env) {
   const released = env.TERMS_RELEASED ? Date.parse(env.TERMS_RELEASED) : null;
   try {
     const counts = await purge(env.BUCKET, { termsVersion: KEEP_FROM, released: Number.isNaN(released) ? null : released });
-    console.log("purge", JSON.stringify(counts));
-    await report(env, "training", true, JSON.stringify(counts));
+    // Files stored before sealing began: sealed to the trainer, a few GB a day.
+    const to = trainerKey(env);
+    const sealing = to ? await sealStored(env.BUCKET, to) : { unsealed: "no trainer key" };
+    console.log("purge", JSON.stringify(counts), "seal", JSON.stringify(sealing));
+    await report(env, "training", true, JSON.stringify({ ...counts, seal: sealing }));
     // Recordings the trainer may have used were deleted, or an earlier deletion's call failed.
-    if (counts.three_years || counts.not_a_member || counts.not_agreed || (await pending(env)).deleted) await deletedForTrainer(env);
+    if (counts.one_year || counts.not_a_member || counts.not_agreed || (await pending(env)).deleted) await deletedForTrainer(env);
   } catch (e) {
     console.error("purge failed", e);
     await report(env, "training", false, `purge failed: ${e.message}`).catch(() => {});
@@ -596,6 +605,14 @@ export default {
       if (size > MAX_FILE) return fail(413, "file too large");
       const sent = await sentToday(env, id);
       if (sent + size > MAX_DAY) return fail(429, "Today's upload limit is reached; the rest goes tomorrow.");
+      // The trainer's key, to seal what's stored (null while it isn't set: stored opened).
+      let to;
+      try {
+        to = trainerKey(env);
+      } catch (e) {
+        console.error(e.message);
+        return fail(503, "storage isn't set up; try again later");
+      }
       let body = request.body;
       // A sealed file streams through being opened as it's stored.
       let opening = null;
@@ -668,7 +685,12 @@ export default {
         } catch (e) {
           return fail(400, `couldn't open ${file}: ${e.message}`);
         }
-        // R2 stores a stream only when its length is known.
+        // Sealed again to the trainer as it flows; R2 stores a stream only when its length is known.
+        if (to) {
+          const sealed = await sealStream(to, from, length);
+          from = sealed.body;
+          length = sealed.size;
+        }
         const fixed = new FixedLengthStream(length);
         opening = from.pipeTo(fixed.writable);
         body = fixed.readable;
@@ -685,9 +707,10 @@ export default {
       try {
         // A sealed file that doesn't open fully (changed or cut short) errors its stream, so the
         // put fails and nothing is stored.
+        if (meta && to) body = await sealBytes(to, body);
         await Promise.all([
           env.BUCKET.put(`recordings/${id}/${session}/${file}`, body, {
-            customMetadata: { country: where, ...(meta ? actors(meta) : {}) },
+            customMetadata: { country: where, ...(meta ? actors(meta) : {}), ...(to ? { sealed: to.id } : {}) },
           }),
           opening,
         ]);

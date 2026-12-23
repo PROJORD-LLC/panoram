@@ -1,6 +1,7 @@
 // Checks the daily purge (node test.mjs).
 import assert from "node:assert/strict";
-import { purge, recordedAt, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
+import { purge, recordedAt, sealStored, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
+import { openBytes } from "../shared/lock.js";
 import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, replyKept, conversation, cleanSaid } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
@@ -73,7 +74,7 @@ const b = bucket([
   member("agreed", 4),
   member("old", 0),
   ...rec("agreed", now - 2 * DAY), // kept
-  ...rec("agreed", now - KEEP_MS - DAY), // over three years
+  ...rec("agreed", now - KEEP_MS - DAY), // over a year
   ...rec("agreed", now - UNFINISHED_MS - DAY, ["video.h264"]), // never finished
   ...rec("agreed", now - DAY, ["video.h264"]), // still arriving: kept
   ...rec("old", released - 10 * DAY), // made before version 4, never agreed: deleted
@@ -81,7 +82,19 @@ const b = bucket([
   { key: `inbox/old/${session(released - 10 * DAY)}.json`, uploaded: at(released) },
 ]);
 const counts = await purge(b, { now, termsVersion: 4, released });
-assert.deepEqual(counts, { unfinished: 1, three_years: 1, not_a_member: 1, not_agreed: 1, kept: 2 });
+assert.deepEqual(counts, { unfinished: 1, one_year: 1, not_a_member: 1, not_agreed: 1, kept: 2 });
+// One year (and a leap day) is the limit: a recording 364 days old stays, one 367 days old goes.
+assert.equal(KEEP_MS, 366 * DAY);
+{
+  const y = bucket([member("m", 5), ...rec("m", now - 364 * DAY), ...rec("m", now - 367 * DAY)]);
+  assert.deepEqual(await purge(y, { now, termsVersion: 4, released: null }), { unfinished: 0, one_year: 1, not_a_member: 0, not_agreed: 0, kept: 1 });
+}
+// A file sealed after it arrived keeps its first upload time: sealing never makes it look newer.
+{
+  const old = rec("m", now - 367 * DAY).map((o) => ({ ...o, uploaded: at(now), customMetadata: { sealed: "t9", uploaded: o.uploaded } }));
+  const z = bucket([member("m", 5), ...old.map((o) => ({ ...o, key: o.key.replace(/\/\d{8}-\d{6}-/, "/x-") }))]);
+  assert.equal((await purge(z, { now, termsVersion: 4, released: null })).one_year, 1);
+}
 assert.ok(![...b.store.keys()].some((k) => k.startsWith("inbox/old/")));
 
 // Before the release date is set, nobody's recordings go for not agreeing.
@@ -317,6 +330,83 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     // A member below version 4 sends nothing.
     store.get(`testers/${m5}.json`).meta.terms = "3";
     assert.equal((await up("20270102-094000-paint", "video.h264", new Uint8Array(10), t5)).status, 409);
+  }
+
+  // With the trainer's key set, what's stored is sealed to it: this service can't open it, the
+  // trainer's key can, and the object says which key in its metadata.
+  {
+    const kp = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", kp.privateKey));
+    const trainerPrivate = Buffer.from(pkcs8.slice(pkcs8.length - 32)).toString("base64");
+    const trainerPublic = Buffer.from(await crypto.subtle.exportKey("raw", kp.publicKey)).toString("base64");
+    const trainerEnv = { PROJORD_LOCK_KEY_TR9: trainerPrivate };
+    env.PROJORD_TRAINER_LOCK_PUBLIC_KEY = `tr9:${trainerPublic}`;
+    const r = await join(receipt({ install_id: "00000000-0000-4000-8000-0000000009a1" }), "7.7.7.7");
+    const { token: ts, tester: ms } = await r.json();
+    const up = async (session, file, plain) => {
+      const bytes = await seal(plain);
+      return worker.fetch(Object.assign(new Request(`https://x/v1/upload/${session}/${file}`, { method: "PUT", body: bytes, headers: { authorization: `Bearer ${ts}`, "content-length": String(bytes.length) }, duplex: "half" }), { cf: { country: "US" } }), env);
+    };
+    const screen = "20270103-090000-paint";
+    const video = new Uint8Array(200_000).map((_, i) => i % 251);
+    assert.equal((await up(screen, "video.h264", video)).status, 200);
+    assert.equal((await up(screen, "frames.jsonl", new TextEncoder().encode('{"t":0}\n'))).status, 200);
+    const metaPlain = { program: "Paint", seconds_recorded: 60, windows: ["Untitled - Paint"] };
+    assert.deepEqual(await (await up(screen, "meta.json", new TextEncoder().encode(JSON.stringify(metaPlain)))).json(), { stored: true, kept: true });
+    for (const f of ["video.h264", "frames.jsonl", "meta.json"]) {
+      const o = store.get(`recordings/${ms}/${screen}/${f}`);
+      assert.equal(o.meta.sealed, "tr9", `${f} says it's sealed`);
+      const bytes = new Uint8Array(typeof o.body === "string" ? Buffer.from(o.body) : o.body);
+      assert.deepEqual([...bytes.slice(0, 4)], [0x50, 0x4c, 0x4b, 0x31], `${f} is stored sealed`);
+      await assert.rejects(openBytes(env, bytes), `${f}: this service's own key doesn't open it`);
+    }
+    const stored = (f) => new Uint8Array(store.get(`recordings/${ms}/${screen}/${f}`).body);
+    assert.deepEqual(await openBytes(trainerEnv, stored("video.h264")), video);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(await openBytes(trainerEnv, stored("meta.json")))), metaPlain);
+    // The inbox entry and the object's numbers stay readable, for the trainer's lists.
+    assert.equal(JSON.parse(store.get(`inbox/${ms}/${screen}.json`).body).program, "paint");
+    // A malformed key refuses uploads rather than storing them opened.
+    env.PROJORD_TRAINER_LOCK_PUBLIC_KEY = "tr9:short";
+    assert.equal((await up("20270103-091000-paint", "video.h264", video)).status, 503);
+    delete env.PROJORD_TRAINER_LOCK_PUBLIC_KEY;
+
+    // Files stored before sealing began are sealed by the daily run, keeping their upload time and
+    // metadata; a file deleted meanwhile stays deleted; the limits leave the rest for the next run.
+    const objs = new Map();
+    let etag = 0;
+    const put = (key, bytes, meta, uploaded = "2027-01-01T00:00:00.000Z") => objs.set(key, { bytes, meta, uploaded, etag: String(++etag) });
+    put("recordings/a/s1/video.h264", video, { country: "US" });
+    put("recordings/a/s1/meta.json", new TextEncoder().encode('{"program":"Paint"}'), { country: "US", actor_version: "1" });
+    put("recordings/a/s2/video.h264", video, { country: "US" });
+    put("recordings/a/s3/video.h264", new Uint8Array(10), { sealed: "tr9" });
+    const ob = {
+      async list({ prefix }) {
+        return { objects: [...objs.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => ({ key: k, size: objs.get(k).bytes.length, customMetadata: objs.get(k).meta })), truncated: false };
+      },
+      async get(key) {
+        const o = objs.get(key);
+        if (!o) return null;
+        if (key.endsWith("s2/video.h264")) objs.delete(key); // deleted while being sealed
+        return { body: new Blob([o.bytes]).stream(), size: o.bytes.length, etag: o.etag, uploaded: new Date(o.uploaded), customMetadata: o.meta, httpMetadata: {} };
+      },
+      async put(key, body, opts) {
+        const was = objs.get(key);
+        if (opts.onlyIf && (!was || was.etag !== opts.onlyIf.etagMatches)) return null;
+        objs.set(key, { bytes: new Uint8Array(await new Response(body).arrayBuffer()), meta: opts.customMetadata, uploaded: "2030-01-01T00:00:00.000Z", etag: String(++etag) });
+        return {};
+      },
+    };
+    const to = { id: "tr9", pub: new Uint8Array(Buffer.from(trainerPublic, "base64")) };
+    assert.deepEqual(await sealStored(ob, to, { maxFiles: 1 }), { sealed: 1, bytes: 19, left: true });
+    const res = await sealStored(ob, to);
+    assert.equal(res.sealed, 1);
+    assert.equal(res.left, false);
+    assert.ok(!objs.has("recordings/a/s2/video.h264"), "a file deleted meanwhile stays deleted");
+    const v = objs.get("recordings/a/s1/video.h264");
+    assert.deepEqual(v.meta, { country: "US", sealed: "tr9", uploaded: "2027-01-01T00:00:00.000Z" });
+    assert.deepEqual(await openBytes(trainerEnv, v.bytes), video);
+    assert.equal(objs.get("recordings/a/s1/meta.json").meta.actor_version, "1");
+    assert.deepEqual((await sealStored(ob, to)), { sealed: 0, bytes: 0, left: false }, "nothing twice");
   }
 
   // Skills carry Projord's offline signature when there is one.
