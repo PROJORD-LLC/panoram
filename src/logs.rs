@@ -159,10 +159,42 @@ fn scrub_sign_ins(text: &str) -> String {
     out
 }
 
+/// Tags whose lines are what was said: what Pano heard and what it said back (ui_state.rs).
+const SPEECH: &[&str] = &["heard", "said"];
+
+/// A line as it may be kept, given whether the terms are agreed (consent before collection,
+/// owner's rule): before them, nothing said is kept. What was heard and Pano's replies (which can
+/// repeat it) aren't written at all, and words in quotes in any other line ("couldn't speak
+/// \"...\"", "Heard a clear no: \"...\"") become [speech]. Steps, timings and errors stay, for
+/// finding faults.
+fn kept(tag: &str, text: &str, agreed: bool) -> Option<String> {
+    if agreed {
+        return Some(text.to_string());
+    }
+    if SPEECH.contains(&tag) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let Some((at, open)) = rest.char_indices().find(|(_, c)| matches!(c, '"' | '\u{201c}')) else { break };
+        let close = if open == '"' { '"' } else { '\u{201d}' };
+        let after = &rest[at + open.len_utf8()..];
+        let Some(end) = after.find(close) else { break };
+        out.push_str(&rest[..at]);
+        out.push_str("[speech]");
+        rest = &after[end + close.len_utf8()..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 /// Adds one line: local time to the millisecond, a short tag, the text (API keys taken out).
+/// Before the terms are agreed, nothing said is kept ([`kept`]).
 pub fn append(tag: &str, text: &str) {
+    let Some(text) = kept(tag, text, crate::agreement::accepted()) else { return };
     // The one redaction step (redact.rs): keys, sign-ins, card numbers, codes and passwords out.
-    let text = &crate::redact::text(text);
+    let text = &crate::redact::text(&text);
     let Ok(mut cur) = CURRENT.lock() else { return };
     let path = cur.get_or_insert_with(create).clone();
     drop(cur);
@@ -224,6 +256,11 @@ pub fn file_name(path: &std::path::Path) -> String {
 
 /// Sends the current log, for "Send log". Blocks: call it off the UI thread.
 pub fn send_current(install_id: &str, keys: &[String]) -> anyhow::Result<()> {
+    // Only this session's log goes, and only once the terms are agreed: a log from before them
+    // (an older version's, or an earlier session's) is never sent.
+    if !crate::agreement::accepted() {
+        anyhow::bail!("the terms aren't agreed yet");
+    }
     let path = current().ok_or_else(|| anyhow::anyhow!("nothing logged yet"))?;
     let (body, _) = read_from(&path, 0, keys).ok_or_else(|| anyhow::anyhow!("couldn't read the log"))?;
     if body.trim().is_empty() {
@@ -260,6 +297,31 @@ pub fn start_dev_upload(install_id: String, keys: Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    /// Before the terms nothing said reaches the log: not what was heard, not Pano's replies, not
+    /// words quoted in an event. After them, as before.
+    #[test]
+    fn nothing_said_before_the_terms_is_kept() {
+        use super::kept;
+        assert_eq!(kept("heard", "qx zz", false), None);
+        assert_eq!(kept("said", "Happy to help with qx once an AI is connected.", false), None);
+        assert_eq!(kept("event", "Heard a clear no to the terms: \"qx zz\". Closing Panoram.", false).as_deref(), Some("Heard a clear no to the terms: [speech]. Closing Panoram."));
+        assert_eq!(kept("voice", "couldn't speak \u{201c}qx\u{201d}: no device", false).as_deref(), Some("couldn't speak [speech]: no device"));
+        assert_eq!(kept("event", "setup: step key reached, 3 ms", false).as_deref(), Some("setup: step key reached, 3 ms"));
+        assert_eq!(kept("heard", "qx zz", true).as_deref(), Some("qx zz"));
+        // The whole path, when no other test has marked the terms agreed in this process: speech
+        // never reaches the file, and no log goes out through "Send log".
+        if crate::agreement::accepted() {
+            return;
+        }
+        super::append("heard", "qxpretermsmarker");
+        super::append("event", "Heard \"qxpretermsmarker2\"");
+        if let Some(p) = super::current() {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            assert!(!text.contains("qxpretermsmarker"), "{text}");
+        }
+        assert!(super::send_current("test", &[]).is_err());
+    }
+
     #[test]
     fn keeps_keys_out_of_the_log() {
         super::hide("my-custom-key-12345");
