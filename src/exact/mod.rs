@@ -17,6 +17,7 @@ pub mod num;
 pub mod parse;
 pub mod say;
 pub mod timer;
+pub mod tool;
 pub mod units;
 pub mod zones;
 

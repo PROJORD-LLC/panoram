@@ -5,6 +5,13 @@ use super::*;
 use chrono::TimeZone;
 use parse::{parse, Ctx};
 
+/// Held by each test that sets, reads or cancels the process's timers, so they don't meet.
+pub(super) static TIMERS_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn timers_mine() -> std::sync::MutexGuard<'static, ()> {
+    TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn cx(code: &str) -> Ctx<'_> {
     Ctx { code, timer_running: false, last: None }
 }
@@ -26,6 +33,7 @@ fn say(code: &str, s: &str) -> String {
 /// The kinds each language reads, with a sentence for each and its answer at [`noonish`].
 #[test]
 fn each_kind_in_each_language() {
+    let _timers = timers_mine();
     let cases: &[(&str, &str, &str)] = &[
         // English.
         ("en", "What time is it?", "It's 12:34 pm."),
@@ -140,6 +148,7 @@ fn each_kind_in_each_language() {
 /// know, live facts, and things only near one of these.
 #[test]
 fn partial_and_other_requests_go_to_the_ai() {
+    let _timers = timers_mine();
     let not: &[(&str, &str)] = &[
         ("en", "what time is it and open Chrome"),
         ("en", "open Chrome"),
@@ -194,6 +203,7 @@ fn partial_and_other_requests_go_to_the_ai() {
 /// A follow-up is read with the answer just given, and only then.
 #[test]
 fn follow_ups() {
+    let _timers = timers_mine();
     let time = Ask::Time;
     let after_time = Ctx { code: "en", timer_running: false, last: Some(&time) };
     let a = parse("and in Tokyo?", &after_time).unwrap();
@@ -224,6 +234,7 @@ fn follow_ups() {
 /// exact answer: after anything else, it's the AI's.
 #[test]
 fn follow_ups_need_the_answer_to_be_last() {
+    let _timers = timers_mine();
     crate::lang::set("en");
     let (_, a) = try_answer("what time is it", None, None).unwrap();
     assert!(try_answer("and in Tokyo?", None, Some(&a.text)).is_some());
@@ -300,4 +311,15 @@ fn parse_cost() {
         }
         println!("{code}: {:.1} µs a sentence", start.elapsed().as_secs_f64() * 1e6 / n as f64);
     }
+}
+
+/// A timer's end says what it was for, in the language it was set in.
+#[test]
+fn a_timer_end_says_its_label() {
+    let ten = std::time::Duration::from_secs(600);
+    assert_eq!(say::timer_done("en", ten, None), "Your timer for 10 minutes is done.");
+    assert_eq!(say::timer_done("en", ten, Some(" call mom ")), "Your timer for 10 minutes is done. Call mom.");
+    assert_eq!(say::timer_done("en", ten, Some("Call mom!")), "Your timer for 10 minutes is done. Call mom!");
+    assert_eq!(say::timer_done("ja", ten, Some("母に電話")), "10分のタイマーが終わりました。母に電話。");
+    assert_eq!(say::timer_done("hi", ten, Some("माँ को फ़ोन")), "10 मिनट का टाइमर पूरा हुआ। माँ को फ़ोन।");
 }

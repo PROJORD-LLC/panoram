@@ -1129,6 +1129,13 @@ fn execute_batch(
                 }
             }
             "about_pano" => Ok(note(&crate::about::facts())),
+            crate::exact::tool::TOOL => match crate::exact::tool::run(&call.input) {
+                Ok(out) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::exact::tool::TOOL.into()));
+                    Ok(note(&out))
+                }
+                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+            },
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

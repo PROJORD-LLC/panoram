@@ -15,8 +15,8 @@
 //!   title and who it's by, and the track under them, a line with rounded ends whose played part
 //!   fills smoothly as it plays. A video clip Pano plays (clip/) shows its picture above them, as
 //!   wide as the row and at most VIDEO_MAX_H tall, with the one corner.
-//! - **A timer** (exact/timer.rs), in a panel too: the time left as a clock over "Timer" (with
-//!   "+2" when two more run), and the track under them, full when it starts and emptying as it
+//! - **A timer** (exact/timer.rs), in a panel too: the time left as a clock over its label, or
+//!   "Timer" without one (with "+2" when two more run), and the track under them, full when it starts and emptying as it
 //!   runs. Only the next to end shows; it stays up while any runs.
 //! - **The checkout's room**: left empty (clear), with the checkout's own window in it.
 
@@ -124,7 +124,7 @@ struct TimerView {
     ends: std::time::Instant,
     total: std::time::Duration,
     /// What the words say (the clock, how many more, the language): laid out again when it changes.
-    key: (String, usize, &'static str),
+    key: (String, usize, &'static str, Option<String>),
 }
 
 /// A video clip's picture: its box and the latest frame fitted into it.
@@ -292,7 +292,7 @@ impl Media {
             self.timer_ticked = None;
             return self.timer.take().is_some();
         };
-        let key = (crate::exact::timer::clock(sign.left), sign.more, sign.lang);
+        let key = (crate::exact::timer::clock(sign.left), sign.more, sign.lang, sign.label.clone());
         let ends = std::time::Instant::now() + sign.left;
         if let Some(t) = self.timer.as_mut().filter(|t| t.key == key) {
             t.ends = ends;
@@ -300,8 +300,9 @@ impl Media {
         }
         let d = dpi;
         let pad = PAD * d;
-        let label = crate::exact::say::timer_label(sign.lang);
-        let label = if sign.more > 0 { format!("{label} +{}", sign.more) } else { label.to_string() };
+        // What it's for when it was set with a label ("Call mom"), else "Timer".
+        let label = sign.label.as_deref().map(|l| l.trim().to_string()).unwrap_or_else(|| crate::exact::say::timer_label(sign.lang).to_string());
+        let label = if sign.more > 0 { format!("{label} +{}", sign.more) } else { label };
         let lines: Vec<(&str, bool, usize)> = vec![(key.0.as_str(), false, 1), (label.as_str(), false, 1)];
         let text_w = (max_w - 2.0 * pad).max(MIN_TEXT_W * d);
         let text = layout(&lines, TEXT_PX * d, LINE * d, text_w, &[]);
