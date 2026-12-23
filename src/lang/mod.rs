@@ -36,7 +36,7 @@ mod pt;
 mod zh;
 
 #[cfg(test)]
-mod check;
+pub(crate) mod check;
 #[cfg(test)]
 mod calibration;
 

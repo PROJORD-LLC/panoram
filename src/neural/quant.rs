@@ -179,17 +179,7 @@ pub fn write(t: &Tensors, s: &Scheme, kind: &str, path: &std::path::Path) -> Res
         }
         let (rows, cols) = (shape[0], shape[1]);
         let row_bytes = cols * s.bits as usize / 8;
-        let (mut packed, mut scales, mut lows) = (Vec::with_capacity(rows * row_bytes), vec![], vec![]);
-        let mut x = [0f32; BLOCK];
-        for chunk in h.chunks_exact(BLOCK) {
-            for (v, &hv) in x.iter_mut().zip(chunk) {
-                *v = from_half(hv);
-            }
-            let b = quantize_block(&x, s);
-            pack(&b.q, s.bits, &mut packed);
-            scales.extend_from_slice(&b.d.to_le_bytes());
-            lows.extend_from_slice(&b.m.to_le_bytes());
-        }
+        let (packed, scales, lows) = store(h, s);
         parts.push((name.clone(), "U8", vec![rows, row_bytes], packed));
         parts.push((format!("{name}.scale"), "F16", vec![rows, cols / BLOCK], scales));
         if s.offset {
@@ -217,6 +207,23 @@ pub fn write(t: &Tensors, s: &Scheme, kind: &str, path: &std::path::Path) -> Res
     std::fs::write(&tmp, &out)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// Halves (a whole number of blocks) stored with `s`: the packed numbers, and each block's scale
+/// and lowest value as little-endian halves.
+pub fn store(h: &[u16], s: &Scheme) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let (mut packed, mut scales, mut lows) = (Vec::with_capacity(h.len() * s.bits as usize / 8), vec![], vec![]);
+    let mut x = [0f32; BLOCK];
+    for chunk in h.chunks_exact(BLOCK) {
+        for (v, &hv) in x.iter_mut().zip(chunk) {
+            *v = from_half(hv);
+        }
+        let b = quantize_block(&x, s);
+        pack(&b.q, s.bits, &mut packed);
+        scales.extend_from_slice(&b.d.to_le_bytes());
+        lows.extend_from_slice(&b.m.to_le_bytes());
+    }
+    (packed, scales, lows)
 }
 
 /// Packs a block's numbers: 8 bits one a byte; 4 bits two a byte (low half first); 5 and 6 bits

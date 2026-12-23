@@ -327,8 +327,14 @@ pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
 
 impl Model {
     pub fn load(dir: &Path) -> Result<Model> {
+        Model::load_with(dir, &dir.join("kokoro.safetensors"))
+    }
+
+    /// The voice with another weights file, such as the 8-bit copy in the listening test
+    /// (`eight_bit_ab`); the voices and pronunciation still come from `dir`.
+    pub fn load_with(dir: &Path, weights: &Path) -> Result<Model> {
         crate::pronounce::data::set_dir(dir);
-        let kokoro = Kokoro::load(Weights::read(&dir.join("kokoro.safetensors"))?)?;
+        let kokoro = Kokoro::load(Weights::read(weights)?)?;
         let v = Weights::read(&dir.join("voices.safetensors"))?;
         let mut styles = HashMap::new();
         for info in VOICES {
@@ -646,6 +652,259 @@ mod tests {
                 peak
             );
         }
+    }
+
+    /// Writes the 8-bit copy of the voice's weights (q8_0 in blocks of 32, neural/quant.rs) from
+    /// the half-precision kokoro.safetensors in the models folder. It's only for the listening
+    /// test below; what ships stays `FILES`.
+    /// PANORAM_VOICE_8BIT=<file to write> cargo test --profile quick write_voice_8bit -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn write_voice_8bit() {
+        let Ok(to) = std::env::var("PANORAM_VOICE_8BIT") else { return };
+        let to = PathBuf::from(to);
+        let from = dir().join("kokoro.safetensors");
+        crate::neural::kokoro::write_quant(&from, &to, "q8_0").unwrap();
+        let (a, b) = (std::fs::metadata(&from).unwrap().len(), std::fs::metadata(&to).unwrap().len());
+        println!("{}: {a} bytes; {}: {b} bytes ({:.1}% of it)", from.display(), to.display(), b as f64 * 100.0 / a as f64);
+    }
+
+    /// The blind listening test for the 8-bit weights against the half-precision ones that ship:
+    /// 20 lines across the voices on this computer, each made by both with the same random
+    /// numbers, written as NN-X.wav and NN-Y.wav in an order picked from a fixed seed. Which is
+    /// which, with what was measured (each band's level difference, length, what Whisper heard in
+    /// both, load and first-sound times), goes in key/ in the same folder.
+    /// The lines are ones already in the repo (lang/check.rs `LINES` and `half_precision_ab`).
+    /// PANORAM_VOICE_8BIT=<8-bit file from write_voice_8bit>
+    /// PANORAM_VOICE_AB=<out folder> cargo test --profile quick eight_bit_ab -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn eight_bit_ab() {
+        use std::fmt::Write as _;
+        let (Ok(eight), Ok(out)) = (std::env::var("PANORAM_VOICE_8BIT"), std::env::var("PANORAM_VOICE_AB")) else { return };
+        let (eight, out) = (PathBuf::from(eight), PathBuf::from(out));
+        std::fs::create_dir_all(out.join("key")).unwrap();
+        let half_file = dir().join("kokoro.safetensors");
+        // Load times: the quicker of three each, taken in turns.
+        let (mut load16, mut load8) = (f32::MAX, f32::MAX);
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            drop(Model::load(&dir()).unwrap());
+            load16 = load16.min(t.elapsed().as_secs_f32() * 1000.0);
+            let t = std::time::Instant::now();
+            drop(Model::load_with(&dir(), &eight).unwrap());
+            load8 = load8.min(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        let m16 = Model::load(&dir()).unwrap();
+        let m8 = Model::load_with(&dir(), &eight).unwrap();
+
+        let en = crate::lang::check::LINES.iter().find(|(c, _)| *c == "en").unwrap().1;
+        let ab16 = ["Chrome is open and showing its profile picker. Which profile should I use?", "Done. I renamed the file and moved it to your Documents folder."];
+        let mut lines: Vec<(&str, String, String)> = vec![
+            ("af_heart", en[0].into(), "lang/check.rs LINES en 1".into()),
+            ("af_heart", ab16[0].into(), "voices.rs half_precision_ab line 3".into()),
+            ("am_fenrir", en[1].into(), "lang/check.rs LINES en 2".into()),
+            ("am_fenrir", ab16[1].into(), "voices.rs half_precision_ab line 4".into()),
+            ("bf_isabella", en[2].into(), "lang/check.rs LINES en 3".into()),
+            ("bf_isabella", en[4].into(), "lang/check.rs LINES en 5".into()),
+            ("bm_fable", en[3].into(), "lang/check.rs LINES en 4".into()),
+        ];
+        // Each other language's voices on this computer: the first says its second line, the
+        // second its fourth.
+        for v in OTHER_VOICES {
+            if !pack_dir(v.lang).join("voices.safetensors").exists() {
+                continue;
+            }
+            let ls = crate::lang::check::LINES.iter().find(|(c, _)| *c == v.lang).unwrap().1;
+            let nth = OTHER_VOICES.iter().filter(|o| o.lang == v.lang).position(|o| o.id == v.id).unwrap();
+            let i = 1 + 2 * nth;
+            lines.push((v.id, ls[i].into(), format!("lang/check.rs LINES {} {}", v.lang, i + 1)));
+        }
+
+        // Each band's level, frame by frame (Hann window of 1,024, a quarter apart), for the mean
+        // difference in dB where the half-precision sound is within 60 dB of its loudest frame.
+        const BANDS: [(f32, f32); 7] = [(0.0, 250.0), (250.0, 500.0), (500.0, 1000.0), (1000.0, 2000.0), (2000.0, 4000.0), (4000.0, 8000.0), (8000.0, 12000.0)];
+        fn fft(re: &mut [f32], im: &mut [f32]) {
+            let n = re.len();
+            let mut j = 0;
+            for i in 1..n {
+                let mut bit = n >> 1;
+                while j & bit != 0 {
+                    j ^= bit;
+                    bit >>= 1;
+                }
+                j |= bit;
+                if i < j {
+                    re.swap(i, j);
+                    im.swap(i, j);
+                }
+            }
+            let mut len = 2;
+            while len <= n {
+                let ang = -2.0 * std::f32::consts::PI / len as f32;
+                for s in (0..n).step_by(len) {
+                    for k in 0..len / 2 {
+                        let (c, sn) = ((ang * k as f32).cos(), (ang * k as f32).sin());
+                        let (a, b) = (s + k, s + k + len / 2);
+                        let (tr, ti) = (re[b] * c - im[b] * sn, re[b] * sn + im[b] * c);
+                        re[b] = re[a] - tr;
+                        im[b] = im[a] - ti;
+                        re[a] += tr;
+                        im[a] += ti;
+                    }
+                }
+                len <<= 1;
+            }
+        }
+        let bands = |x: &[f32]| -> Vec<[f32; 7]> {
+            const N: usize = 1024;
+            let win: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
+            let mut frames = vec![];
+            let mut at = 0;
+            while at + N <= x.len() {
+                let mut re: Vec<f32> = x[at..at + N].iter().zip(&win).map(|(a, w)| a * w).collect();
+                let mut im = vec![0f32; N];
+                fft(&mut re, &mut im);
+                let mut e = [0f32; 7];
+                for k in 1..N / 2 {
+                    let hz = k as f32 * 24000.0 / N as f32;
+                    if let Some(b) = BANDS.iter().position(|&(lo, hi)| hz >= lo && hz < hi) {
+                        e[b] += re[k] * re[k] + im[k] * im[k];
+                    }
+                }
+                frames.push(e);
+                at += N / 4;
+            }
+            frames
+        };
+        let band_diff = |a: &[f32], b: &[f32]| -> [f32; 7] {
+            let (fa, fb) = (bands(a), bands(b));
+            let mut out = [0f32; 7];
+            for k in 0..7 {
+                let loudest = fa.iter().map(|f| f[k]).fold(0f32, f32::max);
+                let (mut sum, mut n) = (0f32, 0);
+                for (x, y) in fa.iter().zip(&fb) {
+                    if x[k] > loudest * 1e-6 && x[k] > 0.0 {
+                        sum += (10.0 * (y[k].max(1e-20) / x[k]).log10()).abs();
+                        n += 1;
+                    }
+                }
+                out[k] = if n > 0 { sum / n as f32 } else { f32::NAN };
+            }
+            out
+        };
+        // Each band's level over the whole line, which doesn't need the two to line up (a line
+        // one frame longer shifts every frame after the change).
+        let band_level = |a: &[f32], b: &[f32]| -> [f32; 7] {
+            let (fa, fb) = (bands(a), bands(b));
+            let mut out = [0f32; 7];
+            for (k, o) in out.iter_mut().enumerate() {
+                let (ea, eb): (f32, f32) = (fa.iter().map(|f| f[k]).sum(), fb.iter().map(|f| f[k]).sum());
+                *o = 10.0 * (eb.max(1e-20) / ea.max(1e-20)).log10();
+            }
+            out
+        };
+        let snr = |a: &[f32], b: &[f32]| -> f32 {
+            let sig: f64 = a.iter().map(|&x| (x as f64).powi(2)).sum();
+            let err: f64 = a.iter().zip(b).map(|(&x, &y)| (x as f64 - y as f64).powi(2)).sum();
+            (10.0 * (sig / err.max(1e-30)).log10()) as f32
+        };
+        let words = |s: &str| -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ") };
+
+        let mut stt = crate::whisper::Stt::load(&crate::whisper::hearing_dir()).ok();
+        // The order: a fixed seed through splitmix64, one coin per line.
+        let mut state: u64 = 20_261_223;
+        let mut coin = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) & 1 == 1
+        };
+        let mut key = String::from("line\tX\tY\n");
+        let mut listing = String::from("Each line twice, as NN-X.wav and NN-Y.wav. One of each pair is the voice that ships, the other the 8-bit copy. Say for each line which you think is which, or that you can't tell.\n\n");
+        let mut measures = String::from("line\tvoice\tseconds 16-bit\tseconds 8-bit\tsame length\twaveform SNR dB\tband dB difference frame by frame (0-250, 250-500, 500-1k, 1-2k, 2-4k, 4-8k, 8-12k Hz)\tband level over the line, 8-bit minus 16-bit dB (same bands)\twhisper 16-bit\twhisper 8-bit\tsame words\tsource\ttext\n");
+        for (i, (voice, text, source)) in lines.iter().enumerate() {
+            let n = i + 1;
+            m16.warm(voice);
+            m8.warm(voice);
+            let ps = m16.phonemes(voice, text).unwrap();
+            let contour = crate::intonation::contour(crate::intonation::lang_of_voice(voice), text);
+            let seed = Some(800 + n as u64);
+            let a = m16.make(voice, &ps, 1.0, contour, seed).unwrap().samples;
+            let b = m8.make(voice, &ps, 1.0, contour, seed).unwrap().samples;
+            assert!(a.iter().chain(&b).all(|v| v.is_finite()), "line {n}: a sample isn't a number");
+            let eight_is_x = coin();
+            let (x, y) = if eight_is_x { (&b, &a) } else { (&a, &b) };
+            crate::neural::kokoro::write_wav(&out.join(format!("{n:02}-X.wav")), x).unwrap();
+            crate::neural::kokoro::write_wav(&out.join(format!("{n:02}-Y.wav")), y).unwrap();
+            let (lx, ly) = if eight_is_x { ("8-bit", "16-bit (ships)") } else { ("16-bit (ships)", "8-bit") };
+            writeln!(key, "{n:02}\t{lx}\t{ly}").unwrap();
+            writeln!(listing, "{n:02}  {} ({})  {text}", info(voice).name, info(voice).lang).unwrap();
+            let len = a.len().min(b.len());
+            let bd = band_diff(&a[..len], &b[..len]);
+            let bl = band_level(&a, &b);
+            let (h16, h8) = match stt.as_mut() {
+                Some(s) => {
+                    let lang = crate::lang::by_code(info(voice).lang).unwrap();
+                    s.set_language(lang).unwrap();
+                    let hear = |s: &mut crate::whisper::Stt, x: &[f32]| s.transcribe(&crate::ears::resample_to_16k(x, crate::neural::kokoro::RATE as usize)).unwrap_or_default();
+                    (hear(s, &a), hear(s, &b))
+                }
+                None => (String::new(), String::new()),
+            };
+            let line = format!(
+                "{n:02}\t{voice}\t{:.3}\t{:.3}\t{}\t{:.1}\t{}\t{}\t{}\t{}\t{}\t{source}\t{text}",
+                a.len() as f32 / 24000.0,
+                b.len() as f32 / 24000.0,
+                if a.len() == b.len() { "yes" } else { "no" },
+                if a.len() == b.len() { snr(&a, &b) } else { f32::NAN },
+                bd.iter().map(|d| format!("{d:.2}")).collect::<Vec<_>>().join(" "),
+                bl.iter().map(|d| format!("{d:+.2}")).collect::<Vec<_>>().join(" "),
+                h16.trim(),
+                h8.trim(),
+                if words(&h16) == words(&h8) { "yes" } else { "no" },
+            );
+            println!("{line}");
+            writeln!(measures, "{line}").unwrap();
+        }
+
+        // How soon the first sound is ready: the first piece of each of first_sound_timing's
+        // lines, the quickest of five, with each weights file.
+        let firsts: Vec<String> = ["Jordan, want me to get better at Chrome and your other apps?", "I'd learn from recordings of how you use them.", "Before we start, please read the terms and privacy notice on screen.", "Sure, I opened Spotify."]
+            .iter()
+            .map(|l| {
+                let s = sentences(l).remove(0);
+                first_piece(&s).map_or(s, |(h, _)| h)
+            })
+            .collect();
+        let mut first_ms = [0f32; 2];
+        for (k, m) in [&m16, &m8].into_iter().enumerate() {
+            m.warm("af_heart");
+            let _ = m.say("af_heart", "Warming up.", 1.0);
+            for f in &firsts {
+                let mut best = f32::MAX;
+                for _ in 0..5 {
+                    let t = std::time::Instant::now();
+                    m.say("af_heart", f, 1.0).unwrap();
+                    best = best.min(t.elapsed().as_secs_f32() * 1000.0);
+                }
+                first_ms[k] += best / firsts.len() as f32;
+            }
+        }
+        let (s16, s8) = (std::fs::metadata(&half_file).unwrap().len(), std::fs::metadata(&eight).unwrap().len());
+        let summary = format!(
+            "\nsize: 16-bit {s16} bytes, 8-bit {s8} bytes ({:.1}%)\nload (voice model, quickest of 3): 16-bit {load16:.0} ms, 8-bit {load8:.0} ms\nfirst piece made (af_heart, mean of {} lines, quickest of 5 each): 16-bit {:.0} ms, 8-bit {:.0} ms\n",
+            s8 as f64 * 100.0 / s16 as f64,
+            firsts.len(),
+            first_ms[0],
+            first_ms[1]
+        );
+        print!("{summary}");
+        measures.push_str(&summary);
+        std::fs::write(out.join("lines.txt"), listing).unwrap();
+        std::fs::write(out.join("key").join("key.txt"), key).unwrap();
+        std::fs::write(out.join("key").join("measures.tsv"), measures).unwrap();
     }
 
     #[test]

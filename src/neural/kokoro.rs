@@ -39,7 +39,9 @@ impl Weights {
         let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
         let header: serde_json::Value = serde_json::from_slice(bytes.get(8..8 + n).ok_or_else(|| anyhow!("short file"))?)?;
         let data = &bytes[8 + n..];
+        let quant = super::quant::kind_of(&header)?;
         let mut map = HashMap::new();
+        let mut packed: Vec<(String, Vec<usize>, Vec<u8>)> = vec![];
         for (name, t) in header.as_object().ok_or_else(|| anyhow!("bad header"))? {
             if name == "__metadata__" {
                 continue;
@@ -52,6 +54,10 @@ impl Weights {
                 Some("F32") => raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
                 Some("F16") => raw.chunks_exact(2).map(|c| super::speech::from_half(u16::from_le_bytes([c[0], c[1]]))).collect(),
                 Some("I64") => raw.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap()) as f32).collect(),
+                Some("U8") if quant.is_some() => {
+                    packed.push((name.clone(), shape, raw.to_vec()));
+                    continue;
+                }
                 other => bail!("{name}: unsupported type {other:?}"),
             };
             if v.len() != shape.iter().product::<usize>() {
@@ -59,7 +65,47 @@ impl Weights {
             }
             map.insert(name.clone(), (shape, v));
         }
+        if let Some(s) = quant {
+            Weights::expand(&header, &s, packed, &mut map)?;
+        }
         Ok(Weights { map })
+    }
+
+    /// Matrices stored as whole numbers in blocks (neural/quant.rs, written by [`write_quant`]),
+    /// turned back into halves and then 32-bit floats: each row padded with zeros to whole
+    /// blocks, the shape it had kept in the file's metadata.
+    fn expand(header: &serde_json::Value, s: &super::quant::Scheme, packed: Vec<(String, Vec<usize>, Vec<u8>)>, map: &mut HashMap<String, (Vec<usize>, Vec<f32>)>) -> Result<()> {
+        use rayon::prelude::*;
+        let shapes: HashMap<String, Vec<usize>> = match header["__metadata__"].get(SHAPES).and_then(|v| v.as_str()) {
+            Some(j) => serde_json::from_str(j)?,
+            None => bail!("stored matrices without their shapes"),
+        };
+        let mut jobs = vec![];
+        for (name, stored, raw) in packed {
+            let shape = shapes.get(&name).ok_or_else(|| anyhow!("{name}: no shape"))?.clone();
+            let (rows, padded) = (stored[0], stored.get(1).copied().unwrap_or(0) * 8 / s.bits as usize);
+            let halves = |suffix: &str, map: &mut HashMap<String, (Vec<usize>, Vec<f32>)>| -> Result<Vec<u16>> {
+                let v = map.remove(&format!("{name}.{suffix}")).ok_or_else(|| anyhow!("{name}: no {suffix}"))?.1;
+                Ok(v.into_iter().map(super::quant::round_half).collect())
+            };
+            let scales = halves("scale", map)?;
+            let lows = if s.offset { Some(halves("low", map)?) } else { None };
+            jobs.push((name, shape, rows, padded, raw, scales, lows));
+        }
+        let done: Vec<(String, (Vec<usize>, Vec<f32>))> = jobs
+            .into_par_iter()
+            .map(|(name, shape, rows, padded, raw, scales, lows)| {
+                let h = super::quant::expand(s, &raw, &scales, lows.as_deref(), rows * padded)?;
+                let cols = shape.iter().product::<usize>() / rows.max(1);
+                if shape.first() != Some(&rows) || cols > padded {
+                    bail!("{name}: stored matrix doesn't match its shape");
+                }
+                let v = h.chunks_exact(padded).flat_map(|r| r[..cols].iter().map(|&x| super::speech::from_half(x))).collect();
+                Ok((name, (shape, v)))
+            })
+            .collect::<Result<_>>()?;
+        map.extend(done);
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Result<&(Vec<usize>, Vec<f32>)> {
@@ -77,6 +123,79 @@ impl Weights {
     fn vec(&mut self, name: &str) -> Result<Vec<f32>> {
         Ok(self.take(name)?.1)
     }
+}
+
+/// The metadata entry that keeps each stored matrix's own shape (a JSON object as a string, as
+/// safetensors metadata values are strings).
+const SHAPES: &str = "panoram_shapes";
+
+/// Writes the voice model's half-precision weights (`src`) as a smaller file: every weight matrix
+/// (two or more dimensions, two or more rows, each at least a block long) is stored as whole numbers in blocks
+/// with `kind` (neural/quant.rs, "q8_0" for 8 bits), each row padded with zeros to whole blocks;
+/// the rest stay as they are. [`Weights::read`] turns them back as it reads. For the listening
+/// test (voices.rs `eight_bit_ab`); Panoram downloads and reads `voices::FILES`.
+#[cfg(test)]
+pub fn write_quant(src: &Path, dst: &Path, kind: &str) -> Result<()> {
+    use super::quant::{store, Scheme, BLOCK};
+    let s = Scheme::parse(kind)?;
+    let bytes = std::fs::read(src).with_context(|| format!("read {}", src.display()))?;
+    let n = u64::from_le_bytes(bytes[..8].try_into()?) as usize;
+    let header: serde_json::Value = serde_json::from_slice(&bytes[8..8 + n])?;
+    let data = &bytes[8 + n..];
+    let mut names: Vec<&String> = header.as_object().ok_or_else(|| anyhow!("bad header"))?.keys().filter(|k| *k != "__metadata__").collect();
+    names.sort();
+    let mut parts: Vec<(String, String, Vec<usize>, Vec<u8>)> = vec![];
+    let mut shapes = serde_json::Map::new();
+    for name in names {
+        let t = &header[name];
+        let shape: Vec<usize> = serde_json::from_value(t["shape"].clone())?;
+        let dtype = t["dtype"].as_str().unwrap_or_default().to_string();
+        let off: Vec<usize> = serde_json::from_value(t["data_offsets"].clone())?;
+        let raw = &data[off[0]..off[1]];
+        let rows = shape.first().copied().unwrap_or(1);
+        let cols = shape.iter().product::<usize>() / rows.max(1);
+        // Snake's alphas ([1, C, 1], divided by) and the one-row projections stay: a value
+        // rounded to zero there turns the sound into NaN.
+        if shape.len() < 2 || rows < 2 || cols < BLOCK || !name.contains("weight") || dtype != "F16" {
+            parts.push((name.clone(), dtype, shape, raw.to_vec()));
+            continue;
+        }
+        let padded = cols.div_ceil(BLOCK) * BLOCK;
+        let mut h = vec![0u16; rows * padded];
+        for (r, row) in raw.chunks_exact(cols * 2).enumerate() {
+            for (i, c) in row.chunks_exact(2).enumerate() {
+                h[r * padded + i] = u16::from_le_bytes([c[0], c[1]]);
+            }
+        }
+        let (packed, scales, lows) = store(&h, &s);
+        parts.push((name.clone(), "U8".into(), vec![rows, padded * s.bits as usize / 8], packed));
+        parts.push((format!("{name}.scale"), "F16".into(), vec![rows, padded / BLOCK], scales));
+        if s.offset {
+            parts.push((format!("{name}.low"), "F16".into(), vec![rows, padded / BLOCK], lows));
+        }
+        shapes.insert(name.clone(), serde_json::json!(shape));
+    }
+    let mut out_header = serde_json::Map::new();
+    out_header.insert("__metadata__".into(), serde_json::json!({ "panoram_quant": kind, SHAPES: serde_json::Value::Object(shapes).to_string() }));
+    let mut at = 0usize;
+    for (name, dtype, shape, b) in &parts {
+        out_header.insert(name.clone(), serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [at, at + b.len()]}));
+        at += b.len();
+    }
+    let mut head = serde_json::to_vec(&serde_json::Value::Object(out_header))?;
+    while head.len() % 8 != 0 {
+        head.push(b' ');
+    }
+    let mut out = Vec::with_capacity(8 + head.len() + at);
+    out.extend_from_slice(&(head.len() as u64).to_le_bytes());
+    out.extend_from_slice(&head);
+    for (_, _, _, b) in &parts {
+        out.extend_from_slice(b);
+    }
+    let tmp = dst.with_extension("part");
+    std::fs::write(&tmp, &out)?;
+    std::fs::rename(&tmp, dst)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1230,6 +1349,47 @@ mod tests {
         let sig: f64 = reference.iter().map(|&x| (x as f64).powi(2)).sum();
         let err: f64 = reference.iter().zip(other).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum();
         (10.0 * (sig / err.max(1e-30)).log10()) as f32
+    }
+
+    /// The 8-bit file reads back as each matrix's round trip, rows that aren't whole blocks
+    /// included, with the shapes, the small tensors and the whole numbers as they were.
+    #[test]
+    fn quantized_file_reads_back() {
+        use crate::neural::quant::{round_half, round_trip, Scheme, BLOCK};
+        let conv: Vec<u16> = (0..4 * 11 * 3).map(|i| round_half(((i * 37 % 101) as f32 - 50.0) / 300.0)).collect();
+        let bias: Vec<u16> = vec![round_half(0.5); 4];
+        let tensors: [(&str, &str, Vec<usize>, Vec<u8>); 3] = [
+            ("a.conv.weight", "F16", vec![4, 11, 3], conv.iter().flat_map(|h| h.to_le_bytes()).collect()),
+            ("a.conv.bias", "F16", vec![4], bias.iter().flat_map(|h| h.to_le_bytes()).collect()),
+            ("ids", "I64", vec![2], [3i64, 9].iter().flat_map(|v| v.to_le_bytes()).collect()),
+        ];
+        let mut header = serde_json::Map::new();
+        let mut data = vec![];
+        for (name, dtype, shape, b) in &tensors {
+            header.insert(name.to_string(), serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [data.len(), data.len() + b.len()]}));
+            data.extend_from_slice(b);
+        }
+        let head = serde_json::to_vec(&serde_json::Value::Object(header)).unwrap();
+        let mut file = (head.len() as u64).to_le_bytes().to_vec();
+        file.extend(head);
+        file.extend(data);
+        let dir = std::env::temp_dir();
+        let (src, dst) = (dir.join("panoram-kokoro-q-src.safetensors"), dir.join("panoram-kokoro-q.safetensors"));
+        std::fs::write(&src, file).unwrap();
+        write_quant(&src, &dst, "q8_0").unwrap();
+        let w = Weights::read(&dst).unwrap();
+        let _ = (std::fs::remove_file(&src), std::fs::remove_file(&dst));
+        // Each row of 33 is padded to 64 and stored on its own.
+        let mut want = vec![];
+        for row in conv.chunks_exact(33) {
+            let mut padded = row.to_vec();
+            padded.resize(2 * BLOCK, 0);
+            want.extend(round_trip(&padded, &Scheme::parse("q8_0").unwrap())[..33].iter().map(|&h| crate::neural::speech::from_half(h)));
+        }
+        assert_eq!(w.get("a.conv.weight").unwrap(), &(vec![4, 11, 3], want));
+        assert_eq!(w.get("a.conv.bias").unwrap().1, vec![0.5; 4]);
+        assert_eq!(w.get("ids").unwrap().1, vec![3.0, 9.0]);
+        assert!(!w.has("a.conv.weight.scale"));
     }
 
     fn diff(name: &str, a: &[f32], b: &[f32]) -> (f32, f32) {

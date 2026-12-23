@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-const LINES: &[(&str, &[&str])] = &[
+pub(crate) const LINES: &[(&str, &[&str])] = &[
     ("en", &["I opened Chrome for you.", "It's sunny and twenty degrees in Paris today.", "Your meeting starts at three thirty.", "I couldn't find that file in your Downloads.", "Should I send the email now?"]),
     ("es", &["He abierto Chrome.", "Hoy hace sol y veinte grados en Madrid.", "Tu reunión empieza a las tres y media.", "No encontré ese archivo en tus descargas.", "¿Envío el correo ahora?"]),
     ("fr", &["J'ai ouvert Chrome.", "Il fait beau et vingt degrés à Paris aujourd'hui.", "Ta réunion commence à quinze heures trente.", "Je n'ai pas trouvé ce fichier dans tes téléchargements.", "J'envoie le mail maintenant ?"]),
