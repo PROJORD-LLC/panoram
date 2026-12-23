@@ -2079,6 +2079,7 @@ fn controller(
     {
         let (meter, echo) = (voice_meter.clone(), echo.clone());
         crate::media::duck_while_talking(running.clone(), move || meter.read().active, move || echo.speaking());
+        crate::media::show_when_anything_plays(running.clone());
     }
     crate::checkout::set_voice(&ui, &speak);
     // The voice print's model, loaded now rather than on the first thing said.
