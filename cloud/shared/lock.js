@@ -19,6 +19,7 @@
 // the trainer's (projord-ai/training/pano_train/lock.py opens it).
 //
 //   trainerKey(env)                 { id, pub } from PROJORD_TRAINER_LOCK_PUBLIC_KEY, or null unset
+//   publicKey(env, name)            { id, pub } from the var `name`, or null unset
 //   sealBytes(to, bytes)            the sealed bytes
 //   sealStream(to, stream, size)    { body, size }: a stream of `size` opened bytes, sealed, and
 //                                   the sealed length (so R2 can store it as it streams)
@@ -189,12 +190,18 @@ export async function openStream(env, stream, size) {
 /** The trainer's public key from PROJORD_TRAINER_LOCK_PUBLIC_KEY ("<id>:<base64>"), or null when
  * it isn't set. Throws when it's set but malformed, so a typo never stores files unsealed. */
 export function trainerKey(env) {
-  const v = String(env?.PROJORD_TRAINER_LOCK_PUBLIC_KEY || "").trim();
+  return publicKey(env, "PROJORD_TRAINER_LOCK_PUBLIC_KEY");
+}
+
+/** A public key to seal to, from the var `name` ("<id>:<base64>"), or null when it isn't set.
+ * Throws when it's set but malformed, so a typo never stores files unsealed. */
+export function publicKey(env, name) {
+  const v = String(env?.[name] || "").trim();
   if (!v) return null;
   const m = /^([a-z0-9]{1,32}):([A-Za-z0-9+/=]{43,44})$/.exec(v);
-  if (!m) throw new Error("PROJORD_TRAINER_LOCK_PUBLIC_KEY isn't <id>:<base64>");
+  if (!m) throw new Error(`${name} isn't <id>:<base64>`);
   const pub = unb64(m[2]);
-  if (pub.length !== 32) throw new Error("PROJORD_TRAINER_LOCK_PUBLIC_KEY isn't 32 bytes");
+  if (pub.length !== 32) throw new Error(`${name} isn't 32 bytes`);
   return { id: m[1], pub };
 }
 
