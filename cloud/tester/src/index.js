@@ -31,8 +31,8 @@ import { envFirst } from "../../shared/env.js";
 // put in the trainer's inbox (inbox/<member>/<session>.json). The trainer measures each recording
 // again itself (projord-ai/training/pano_train/quality.py): these numbers are only a first sieve.
 //
-// Conversation recordings (Panoram's tester/said.rs, from Training Terms version 5): what a member
-// said to Pano, as text, with what Panoram did with it, in a meta.json alone ("kind":
+// Conversation recordings (Panoram's tester/said.rs, from Training Terms version 5, and accepted
+// only from members who agreed to version 5): what a member said to Pano, as text, with what Panoram did with it, in a meta.json alone ("kind":
 // "conversation", program "Panoram", its sentences in "said"; conversation()). No video or inputs
 // come before it, it isn't junk while it has sentences, and Pano's replies are kept in it only when
 // Projord's own model or a model on the member's computer wrote them (cleanSaid()).
@@ -89,10 +89,20 @@ const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
 export const TERMS_VERSION = 5;
-// Members who agreed to at least this version keep the recordings they sent while they decide on a
-// newer one (nothing is sent or trained on meanwhile); recordings by members below it are deleted
-// 30 days after TERMS_RELEASED (version 4's release) unless they agree (purge.js).
-const KEEP_FROM = 4;
+// The oldest version still accepted, while copies of Panoram that show it are in use: such a copy
+// can join, agree and send screen recordings under it. Members who agreed to at least this version
+// keep the recordings they sent; recordings by members below it are deleted 30 days after
+// TERMS_RELEASED (version 4's release) unless they agree (purge.js). Raise it to TERMS_VERSION once
+// copies showing older terms should stop sending (they are then asked to update).
+export const KEEP_FROM = 4;
+// Conversation recordings (what members say to Pano, as text) come only from members who agreed
+// to this version or later: earlier versions don't cover them.
+export const CONVERSATIONS_FROM = 5;
+/** Whether a copy may join or agree under `terms` (a version it showed and the member agreed to).
+ * Terms whose page isn't published yet need no check here: the agreement service gives a receipt
+ * for them only to Projord's own copies (its TRAINING_EARLY_KEYS), and joining and agreeing need
+ * that receipt, for that version. */
+const acceptedTerms = (terms) => Number.isInteger(terms) && terms >= KEEP_FROM && terms <= TERMS_VERSION;
 // The agreement service's public keys by key id (RECEIPT_KEYS in Panoram's agreement.rs; the
 // service signs with RECEIPT_KEY_ID). Add a new key here before the service starts using it;
 // remove one only if it leaked (docs/keys.md).
@@ -111,10 +121,10 @@ function receiptKeys(env, r) {
   return env.RECEIPT_PUBLIC_KEY ? { [String(r?.key_id)]: env.RECEIPT_PUBLIC_KEY } : RECEIPT_KEYS;
 }
 
-/** Whether `r` is the agreement service's receipt for joining under the current terms, signed by
- * one of `keys`, and fresh. */
+/** Whether `r` is the agreement service's receipt for joining under terms still accepted
+ * (KEEP_FROM to TERMS_VERSION), signed by one of `keys`, and fresh. */
 export async function joiningReceiptOk(r, now = Date.now(), keys = RECEIPT_KEYS) {
-  if (!r || typeof r !== "object" || r.kind !== "training" || r.terms_version !== TERMS_VERSION) return false;
+  if (!r || typeof r !== "object" || r.kind !== "training" || !acceptedTerms(r.terms_version)) return false;
   if (!UUID.test(String(r.record_id)) || !UUID.test(String(r.install_id))) return false;
   if (!Number.isInteger(r.confirmed_at_ms) || r.confirmed_at_ms > now + 5 * 60 * 1000 || now - r.confirmed_at_ms > RECEIPT_FRESH_MS) return false;
   const pub = Object.hasOwn(keys, String(r.key_id)) ? keys[r.key_id] : null;
@@ -472,10 +482,11 @@ export default {
       if (!body || typeof body !== "object") return fail(400, "bad request");
       if (BLOCKED.has(where))
         return fail(451, "Testing isn't offered in the EU, UK or Switzerland, or when your location can't be told (Tor).");
-      if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
+      if (!acceptedTerms(body.terms)) return fail(409, "Please update Panoram to accept the current tester terms.");
       // Joined by voice: Projord's receipt (18 or older, agreeing to the Training Terms) is required.
       const r = body.agreement;
-      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r)))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r))) || r.terms_version !== body.terms)
+        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       // One member per copy of Panoram at a time.
       const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
       if (bound) {
@@ -487,7 +498,7 @@ export default {
       const record = {
         joined: new Date().toISOString(),
         country: where,
-        terms: TERMS_VERSION,
+        terms: body.terms,
         app_version: String(body.app_version || "").slice(0, 32),
         agreement: { record_id: r.record_id, install_id: r.install_id },
         receipts: [r.record_id],
@@ -523,9 +534,10 @@ export default {
       } catch {
         return fail(400, "bad request");
       }
-      if (body.terms !== TERMS_VERSION) return fail(409, "Please update Panoram to accept the current tester terms.");
+      if (!acceptedTerms(body.terms)) return fail(409, "Please update Panoram to accept the current tester terms.");
       const r = body.agreement;
-      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r)))) return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
+      if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r))) || r.terms_version !== body.terms)
+        return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
       const o = await env.BUCKET.get(`testers/${id}.json`);
       const record = o ? await o.json() : {};
       // The same copy that joined.
@@ -534,11 +546,12 @@ export default {
       if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used.");
       record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
       const now = new Date().toISOString();
-      record.agreed = [...(record.agreed || []), { terms: TERMS_VERSION, at: now, country: where }];
-      record.terms = TERMS_VERSION;
+      record.agreed = [...(record.agreed || []), { terms: body.terms, at: now, country: where }];
+      // An agreement to newer terms stands while the member stays, even if an older copy agrees again.
+      record.terms = Math.max(Number(record.terms) || 0, body.terms);
       record.agreement = { record_id: r.record_id, install_id: r.install_id };
       await putMember(env, id, record);
-      return json({ terms: TERMS_VERSION });
+      return json({ terms: record.terms });
     }
 
     if (parts[1] === "me" && parts.length === 2) {
@@ -577,7 +590,7 @@ export default {
       const [, , session, file] = parts;
       if (!SESSION.test(session) || !FILES.has(file)) return fail(400, "bad name");
       if (BLOCKED.has(where)) return fail(451, "Uploads aren't accepted from the EU, UK or Switzerland.");
-      if (member.terms < TERMS_VERSION) return fail(409, "The Training Terms changed: agree to the new ones to send recordings.");
+      if (member.terms < KEEP_FROM) return fail(409, "The Training Terms changed: agree to the new ones to send recordings.");
       const size = Number(request.headers.get("content-length"));
       if (!Number.isFinite(size) || size <= 0) return fail(411, "size needed");
       if (size > MAX_FILE) return fail(413, "file too large");
@@ -604,6 +617,15 @@ export default {
         if (!meta || typeof meta !== "object" || Array.isArray(meta)) return fail(400, "meta.json isn't an object");
         body = text;
         if (meta.kind === "conversation") {
+          // Only under terms that cover it. Answered as a recording not kept (as for junk), so
+          // Panoram drops it and goes on sending the member's other recordings; nothing is stored
+          // or counted.
+          if (member.terms < CONVERSATIONS_FROM)
+            return json({
+              stored: false,
+              kept: false,
+              reason: `what you say to Pano is kept only under version ${CONVERSATIONS_FROM} of the Training Terms or later, and you agreed to version ${member.terms}`,
+            });
           // What was said, alone: no video or inputs come with it.
           const why = conversation(meta, bytes.length);
           if (why) return fail(400, `conversation: ${why}`);
