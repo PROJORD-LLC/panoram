@@ -553,7 +553,7 @@ pub fn sync_connectors(root: &Path) {
 }
 
 /// Names of things built into Panoram that people may ask to remove.
-const BUILT_IN: &[&str] = &["plans", "plans list", "list", "wallet", "wallet card", "card", "player", "checkout", "flight", "flight card", "projord", "home"];
+const BUILT_IN: &[&str] = &["plans", "plans list", "list", "wallet", "wallet card", "card", "player", "checkout", "flight", "flight card", "projord", "home", "clock", "alarm", "alarms", "timer", "timers"];
 
 /// Finds an item by what was said: its name or id, ignoring case.
 fn find<'a>(items: &'a [(Item, u64)], said: &str) -> Option<&'a (Item, u64)> {
