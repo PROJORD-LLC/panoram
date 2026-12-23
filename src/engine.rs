@@ -2196,23 +2196,26 @@ fn controller(
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
-    // When this loop ends (Pano going to sleep), a timer that ends still rings, without words:
-    // Pano stays asleep, and a stop word or Esc stops it (sleep.rs). Quitting ends the ring with
-    // Panoram.
+    // When this loop ends (Pano going to sleep), a timer or alarm still rings, without words:
+    // Pano stays asleep, and a stop or snooze word or Esc stops it (sleep.rs). Quitting ends the
+    // ring with Panoram.
     struct RingAsleep;
     impl Drop for RingAsleep {
         fn drop(&mut self) {
-            crate::exact::timer::on_ring(|_| crate::chime::ring());
+            crate::clock::on_ring(|_| crate::chime::ring());
         }
     }
     let _ring_asleep = RingAsleep;
-    // A timer's end (set by voice or by the AI's timer tool): it rings, and Pano shows and says
-    // it, with what it was for, into this conversation.
+    // A timer's end or an alarm (set by voice or by Clock's tools): it rings, and Pano shows and
+    // says it, with what it was for, into this conversation.
     {
         let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
-        crate::exact::timer::on_ring(move |rung| {
+        crate::clock::on_ring(move |rung| {
             crate::chime::ring();
-            let line = crate::exact::say::timer_done(rung.lang, rung.total, rung.label.as_deref());
+            let line = match rung.what {
+                crate::clock::What::Timer(total) => crate::exact::say::timer_done(rung.lang, total, rung.label.as_deref()),
+                crate::clock::What::Alarm(at) => crate::clock::say::rang(rung.lang, at, rung.label.as_deref()),
+            };
             ui.message(line.clone());
             said.pano(&line);
             let _ = speak.send(voice::reply(line));
@@ -2998,15 +3001,33 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
-        // A timer ringing: a stop word stops the ring. With nothing else to stop, that's all it
-        // does; otherwise it goes on to stop the rest below.
-        if router::is_stop_phrase(&raw) && crate::chime::stop_ring() {
-            ui.log("Stopped the timer's ring.");
-            if current.is_none() && !echo.speaking() {
-                ui.user(raw.clone());
-                telemetry::utterance(&raw, "stop", Some("timer_ring"));
-                push_transcript(&mut transcript, raw);
-                continue;
+        // A timer or alarm ringing: a stop word stops the ring ("okay, stop", "turn it off"), a
+        // snooze word rings it again later ("snooze", "five more minutes"). With nothing else to
+        // stop, that's all it does; otherwise a stop goes on to stop the rest below.
+        if crate::chime::ringing() {
+            match crate::clock::ring_word(&raw) {
+                Some(crate::clock::RingWord::Snooze(after)) => {
+                    if let Some(d) = crate::clock::snooze(after) {
+                        ui.user(raw.clone());
+                        telemetry::utterance(&raw, "stop", Some("snooze"));
+                        push_transcript(&mut transcript, raw);
+                        let line = crate::clock::say::snoozed(crate::lang::current().code, d);
+                        ui.message(line.clone());
+                        transcript.pano(&line);
+                        let _ = speak.send(voice::reply(line));
+                        continue;
+                    }
+                }
+                Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
+                    ui.log("Stopped the ring.");
+                    if (current.is_none() && !echo.speaking()) || !router::is_stop_phrase(&raw) {
+                        ui.user(raw.clone());
+                        telemetry::utterance(&raw, "stop", Some("timer_ring"));
+                        push_transcript(&mut transcript, raw);
+                        continue;
+                    }
+                }
+                _ => {}
             }
         }
         // Instant local interrupt: never wait on the network to stop the hands.
@@ -3220,9 +3241,9 @@ fn controller(
         }
         let asked_now = ASKED.load(Ordering::Relaxed);
 
-        // The router heard a stop in other words: a timer's ring stops too.
+        // The router heard a stop in other words: a ring stops too.
         if matches!(intent, Intent::Stop) && crate::chime::stop_ring() {
-            ui.log("Stopped the timer's ring.");
+            ui.log("Stopped the ring.");
         }
 
         // A request with one exact answer the computer knows (the time, a date, a sum, a unit,
@@ -3240,7 +3261,7 @@ fn controller(
             fragments.clear();
             settle(&ui, &current);
             if let crate::exact::Then::StartTimer(total) = answer.then {
-                crate::exact::timer::start(total, crate::lang::current().code, None);
+                crate::clock::timer::start(total, crate::lang::current().code, None);
             }
             crate::tester::said::reply(said_id, &answer.text, Some(crate::actor::RULE));
             ui.message(answer.text.clone());

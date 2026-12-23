@@ -1,0 +1,289 @@
+//! Clock: Projord's own built-in connector for timers and alarms (connectors.rs `ALWAYS_ON`, part of
+//! Panoram, never removed). Everything that sets, lists or stops them goes through here: the
+//! sentences answered on the computer (exact/), the main model's `timer` and `alarm` tools
+//! ([`tool`]) and the stop and snooze words said while one rings.
+//!
+//! - [`timer`]: timers that count down, kept across a restart by their end time.
+//! - [`alarm`]: alarms at a time of day, once or repeating, kept in clock.json.
+//! - One ringing state for both: [`rang`] rings (chime.rs `ring`, until stopped) and hands the
+//!   ring to the engine to say; [`snooze`] rings it again later as the same timer or alarm.
+//! - Their list is the list widget (widgets/list.rs), with a clock face for each.
+
+pub mod alarm;
+pub mod parse;
+pub mod say;
+mod store;
+pub mod timer;
+pub mod tool;
+pub mod wake;
+
+use chrono::NaiveTime;
+use std::sync::{Arc, Mutex};
+
+/// Held by each test that sets, lists or cancels timers, since they share one list.
+#[cfg(test)]
+pub(crate) static TIMERS_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+use std::time::Duration;
+
+/// The id Clock goes by among connectors, and in the list of items.
+pub const ID: &str = "clock";
+
+/// What rang: a timer of this length, or an alarm set for this time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    Timer(Duration),
+    Alarm(NaiveTime),
+}
+
+/// A timer or alarm that rang, for what rings and says so ([`on_ring`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rung {
+    pub what: What,
+    /// The language it was set in: it's said in it.
+    pub lang: &'static str,
+    /// What it's for ("call mom"), when it was set with one.
+    pub label: Option<String>,
+}
+
+type Ringer = Arc<dyn Fn(Rung) + Send + Sync>;
+
+/// What happens when one rings: set by the engine (ring, show and say it).
+static RINGER: Mutex<Option<Ringer>> = Mutex::new(None);
+/// The last that rang, for a snooze.
+static LAST: Mutex<Option<Rung>> = Mutex::new(None);
+
+/// Sets what happens when a timer or alarm rings, replacing what was set before.
+pub fn on_ring(f: impl Fn(Rung) + Send + Sync + 'static) {
+    *RINGER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+}
+
+/// A timer or alarm rings: through [`on_ring`], or the ring alone before Pano has been awake.
+pub(crate) fn rang(rung: Rung) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(rung.clone());
+    let ringer = RINGER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match ringer {
+        Some(r) => r(rung),
+        None => crate::chime::ring(),
+    }
+}
+
+/// Stops the ring and rings the same timer or alarm again after `after` (or [`SNOOZE`]), as a
+/// timer that counts down in the bubble. Returns how long, or None when nothing was ringing.
+pub fn snooze(after: Option<Duration>) -> Option<Duration> {
+    if !crate::chime::stop_ring() {
+        return None;
+    }
+    let after = after.unwrap_or(SNOOZE).clamp(Duration::from_secs(60), timer::LONGEST);
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (lang, label, what) = match last {
+        Some(r) => (r.lang, r.label, Some(r.what)),
+        None => (crate::lang::current().code, None, None),
+    };
+    timer::start_as(after, lang, label, what).map(|_| after)
+}
+
+/// The language a saved timer or alarm was set in, as one of Pano's.
+pub(crate) fn lang_of(code: &str) -> &'static str {
+    crate::lang::LANGUAGES.iter().find(|l| l.code == code).map_or("en", |l| l.code)
+}
+
+/// Sets an alarm said in words (exact/), shows the list and returns what Pano says: when it
+/// rings, in words, or why it wasn't set.
+pub fn set_said(said: &parse::Said, code: &'static str, now: crate::exact::Now) -> String {
+    let spec = match parse::resolve(said, now) {
+        Ok(s) => s,
+        Err(parse::Refused::Past(t, d)) => return say::past(code, t, d),
+    };
+    match alarm::set(spec, code, now) {
+        Ok(a) => {
+            offer_list(code, now);
+            let line = say::set(code, &a, now);
+            match must_run_once(code, (a.next - now.utc).to_std().unwrap_or_default()) {
+                Some(more) => format!("{line} {more}"),
+                None => line,
+            }
+        }
+        Err(alarm::NotSet::TooMany) => say::too_many(code),
+        Err(alarm::NotSet::Past) => say::none(code).to_string(),
+    }
+}
+
+/// Once a run, for an alarm set more than a few hours ahead: Panoram rings only while it's
+/// running (and, when it doesn't start with the computer, says that too).
+fn must_run_once(code: &str, ahead: Duration) -> Option<&'static str> {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ahead < Duration::from_secs(3 * 3600) || cfg!(test) || SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    Some(say::must_run(code, crate::autostart::is_set()))
+}
+
+/// The list said aloud, with the list widget showing each alarm and timer.
+pub fn list_said(code: &'static str, now: crate::exact::Now) -> String {
+    let alarms = alarm::all();
+    let timers = timer::list();
+    offer_list(code, now);
+    if alarms.is_empty() && !timers.is_empty() {
+        return crate::exact::say::timer_left(code, &timer::left());
+    }
+    say::list(code, &alarms, now)
+}
+
+/// Offers the list widget the timers and alarms, soonest first, for the next message.
+pub fn offer_list(code: &str, now: crate::exact::Now) {
+    // Tests read the rows themselves: the list offered is shared with the bar's own tests.
+    if !cfg!(test) {
+        crate::widgets::list::offer(list_items(code, now));
+    }
+}
+
+/// The list's rows: a clock face at the time each rings, then its time, how it repeats (or a
+/// timer's length) and its label.
+pub fn list_items(code: &str, now: crate::exact::Now) -> Vec<crate::widgets::list::Item> {
+    use crate::widgets::list::{Item, Pic, MAX_ITEMS};
+    let minutes = |t: NaiveTime| (chrono::Timelike::hour(&t) * 60 + chrono::Timelike::minute(&t)) as u16;
+    let local = |u: chrono::DateTime<chrono::Utc>| match now.here {
+        Some(tz) => u.with_timezone(&tz).time(),
+        None => u.with_timezone(&chrono::Local).time(),
+    };
+    let mut rows: Vec<(chrono::DateTime<chrono::Utc>, Item)> = vec![];
+    for t in timer::list() {
+        let ends = now.utc + chrono::Duration::from_std(t.left).unwrap_or_default();
+        let lines = [Some(say::clock(code, local(ends))), Some(crate::exact::say::timer_label(code).to_string() + ", " + &crate::exact::say::span(code, t.total)), t.label.clone()];
+        rows.push((ends, Item { pic: Pic::Clock(minutes(local(ends))), lines: lines.into_iter().flatten().collect() }));
+    }
+    for a in alarm::all() {
+        let lines = [Some(say::clock(code, a.at)), Some(say::repeat_words(code, &a, now)), a.label.clone()];
+        rows.push((a.next, Item { pic: Pic::Clock(minutes(a.at)), lines: lines.into_iter().flatten().collect() }));
+    }
+    rows.sort_by_key(|(at, _)| *at);
+    rows.truncate(MAX_ITEMS);
+    rows.into_iter().map(|(_, i)| i).collect()
+}
+
+/// At start: timers and alarms kept from before come back, alarms are watched for, and the next
+/// one wakes the computer where it can ([`wake`]).
+pub fn start() {
+    store::load();
+    alarm::watch();
+}
+
+/// How long a snooze lasts when no time is said.
+pub const SNOOZE: Duration = Duration::from_secs(10 * 60);
+
+/// What someone said to a ringing timer or alarm, in any of Pano's languages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingWord {
+    Stop,
+    /// Ring again later: after the time said, or [`SNOOZE`].
+    Snooze(Option<Duration>),
+}
+
+/// The words that stop or snooze a ring. Only short sayings count ("okay, stop", "stop the
+/// alarm", "five more minutes"), heard while something rings (engine.rs, and sleep.rs while
+/// asleep), so a sentence that only mentions stopping doesn't.
+pub fn ring_word(text: &str) -> Option<RingWord> {
+    let lower = text.to_lowercase();
+    let norm: String = lower.chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() || c == '\'' { c } else { ' ' }).collect();
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    let chars = norm.chars().filter(|c| !c.is_whitespace()).count();
+    let cjk = norm.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c));
+    if words.is_empty() || (!cjk && words.len() > 6) || (cjk && chars > 14) {
+        return None;
+    }
+    let spaced = format!(" {} ", words.join(" "));
+    let has = |list: &[&str]| list.iter().any(|w| if cjk { norm.contains(w) } else { spaced.contains(&format!(" {w} ")) });
+    const SNOOZE: &[&str] = &[
+        "snooze", "more minutes", "more minute", "later", // en
+        "pospón", "posponer", "pospon", "minutos más", "minuto más", "más tarde", // es
+        "reporte", "encore", "plus tard", // fr
+        "posponi", "rimanda", "altri", "più tardi", // it
+        "soneca", "adiar", "adia", "mais", "depois", // pt
+        "बाद में", "स्नूज़", "थोड़ी देर", // hi
+        "スヌーズ", "あと", "後で", // ja
+        "贪睡", "再睡", "稍后", "等会", // zh
+    ];
+    const STOP: &[&str] = &[
+        "stop", "cancel", "dismiss", "enough", "off", "quiet", "silence", "shut up", "i'm up", "im up", "i'm awake", // en
+        "para", "pare", "detente", "basta", "apaga", "apágala", "apágalo", "cállate", "silencio", "cancela", // es
+        "arrête", "arrete", "assez", "éteins", "tais toi", "annule", // fr
+        "ferma", "fermati", "spegni", "silenzio", "annulla", // it
+        "chega", "desliga", "silêncio", "cancela", // pt
+        "बंद", "रुको", "रोको", "बस", "स्टॉप", // hi
+        "止め", "とめて", "ストップ", "やめて", "消して", "うるさい", // ja
+        "停", "关掉", "关了", "别响", "闭嘴", "够了", "取消", // zh
+    ];
+    if has(SNOOZE) {
+        let rest: String = words.iter().filter(|w| !matches!(**w, "more" | "más" | "encore" | "ancora" | "altri" | "mais" | "snooze" | "for")).copied().collect::<Vec<_>>().join(" ");
+        let after = crate::lang::LANGUAGES.iter().find_map(|l| crate::exact::parse::duration(l.code, &rest).or_else(|| crate::exact::parse::duration(l.code, &norm)));
+        return Some(RingWord::Snooze(after.map(Duration::from_secs)));
+    }
+    has(STOP).then_some(RingWord::Stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_and_snooze_words() {
+        for s in ["Stop.", "Okay, stop.", "Stop the alarm.", "Stop it here.", "Turn it off", "Para", "Arrête !", "Basta", "Desliga", "止めて", "关掉", "बंद करो"] {
+            assert_eq!(ring_word(s), Some(RingWord::Stop), "{s}");
+        }
+        assert_eq!(ring_word("Snooze"), Some(RingWord::Snooze(None)));
+        assert_eq!(ring_word("Five more minutes."), Some(RingWord::Snooze(Some(Duration::from_secs(300)))));
+        assert_eq!(ring_word("snooze for 10 minutes"), Some(RingWord::Snooze(Some(Duration::from_secs(600)))));
+        for s in ["Open.", "Click the search bar.", "I think we should stop at the store on the way home today"] {
+            assert_eq!(ring_word(s), None, "{s}");
+        }
+    }
+
+    /// The list: timers and alarms together, soonest first, each with its clock face, time,
+    /// repeat or length, and label.
+    #[test]
+    fn list_contents() {
+        use chrono::TimeZone;
+        let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        timer::cancel_all();
+        alarm::cancel_all();
+        let tz = chrono_tz::America::New_York;
+        let now = crate::exact::Now { utc: chrono::Utc::now().with_timezone(&tz).with_timezone(&chrono::Utc), here: Some(tz) };
+        assert!(list_items("en", now).is_empty());
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        // An alarm in about a day and one in about a week, and a timer ending first.
+        let local = now.utc.with_timezone(&tz);
+        let soon = (local + chrono::Duration::hours(23)).time();
+        let soon = at(chrono::Timelike::hour(&soon), 0);
+        alarm::set(alarm::Spec { at: soon, repeat: alarm::Repeat::Daily, label: Some("Gym".into()) }, "en", now).unwrap();
+        alarm::set(alarm::Spec { at: at(9, 0), repeat: alarm::Repeat::Once((local + chrono::Duration::days(6)).date_naive()), label: None }, "en", now).unwrap();
+        timer::start(Duration::from_secs(600), "en", Some("pasta".into())).unwrap();
+        let rows = list_items("en", now);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].lines[1..], ["Timer, 10 minutes".to_string(), "pasta".to_string()]);
+        assert_eq!(rows[1].lines[1..], ["Every day".to_string(), "Gym".to_string()]);
+        assert_eq!(rows[2].lines[0], "9 am");
+        assert!(matches!(rows[1].pic, crate::widgets::list::Pic::Clock(m) if m == chrono::Timelike::hour(&soon) as u16 * 60));
+        timer::cancel_all();
+        alarm::cancel_all();
+    }
+
+    /// A snooze rings again as what rang, after the time said or ten minutes.
+    #[test]
+    fn snooze_rings_again_as_itself() {
+        let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        timer::cancel_all();
+        assert_eq!(snooze(None), None, "nothing rang");
+        let seven = NaiveTime::from_hms_opt(7, 0, 0).unwrap();
+        rang(Rung { what: What::Alarm(seven), lang: "es", label: Some("gym".into()) });
+        assert!(crate::chime::ringing());
+        assert_eq!(snooze(Some(Duration::from_secs(300))), Some(Duration::from_secs(300)));
+        assert!(!crate::chime::ringing());
+        let t = timer::kept();
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].total, t[0].lang, t[0].label.as_deref(), t[0].rings_as), (Duration::from_secs(300), "es", Some("gym"), Some(What::Alarm(seven))));
+        rang(Rung { what: What::Timer(Duration::from_secs(60)), lang: "en", label: None });
+        assert_eq!(snooze(None), Some(SNOOZE));
+        timer::cancel_all();
+    }
+}

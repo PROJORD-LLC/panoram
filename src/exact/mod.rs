@@ -11,13 +11,12 @@
 //! answered ([`Memory`]), or goes to the AI with the conversation.
 
 pub mod battery;
+use crate::clock::timer;
 pub mod dates;
 pub mod math;
 pub mod num;
 pub mod parse;
 pub mod say;
-pub mod timer;
-pub mod tool;
 pub mod units;
 pub mod zones;
 
@@ -46,6 +45,10 @@ pub enum Ask {
     TimerSet(Duration),
     TimerLeft,
     TimerCancel,
+    AlarmSet(crate::clock::parse::Said),
+    /// The list of alarms and timers.
+    AlarmList,
+    AlarmCancel,
     Battery,
     Charging,
 }
@@ -69,6 +72,9 @@ impl Ask {
             Ask::TimerSet(_) => "timer_set",
             Ask::TimerLeft => "timer_left",
             Ask::TimerCancel => "timer_cancel",
+            Ask::AlarmSet(_) => "alarm_set",
+            Ask::AlarmList => "alarm_list",
+            Ask::AlarmCancel => "alarm_cancel",
             Ask::Battery => "battery",
             Ask::Charging => "charging",
         }
@@ -95,6 +101,11 @@ impl Now {
         }
     }
 
+    /// The same moment, `utc`.
+    pub fn at_utc(&self, utc: DateTime<Utc>) -> Now {
+        Now { utc, here: self.here }
+    }
+
     fn at(&self, z: zones::Zone) -> NaiveDateTime {
         match z {
             zones::Zone::Tz(tz) => self.utc.with_timezone(&tz).naive_local(),
@@ -104,7 +115,7 @@ impl Now {
 
     /// A local date and time here as UTC: the first of two at a clock change, and the first
     /// moment after a gap ("2:30 am" on the night the clocks go forward).
-    fn to_utc(&self, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    pub(crate) fn to_utc(&self, local: NaiveDateTime) -> Option<DateTime<Utc>> {
         fn first<T: TimeZone>(tz: &T, l: NaiveDateTime) -> Option<DateTime<Utc>> {
             match tz.from_local_datetime(&l) {
                 chrono::LocalResult::Single(t) => Some(t.with_timezone(&Utc)),
@@ -179,6 +190,12 @@ pub fn answer(ask: &Ask, code: &str, now: Now) -> Option<Answer> {
             let rang = crate::chime::stop_ring();
             say::timer_cancelled(code, timer::cancel_all().max(usize::from(rang)))
         }
+        Ask::AlarmSet(said) => crate::clock::set_said(said, crate::clock::lang_of(code), now),
+        Ask::AlarmList => crate::clock::list_said(crate::clock::lang_of(code), now),
+        Ask::AlarmCancel => {
+            let rang = crate::chime::stop_ring();
+            crate::clock::say::cancelled(code, crate::clock::alarm::cancel_all().max(usize::from(rang)))
+        }
         Ask::Battery => say::battery(code, battery::read()),
         Ask::Charging => say::charging(code, battery::read()),
     };
@@ -216,7 +233,7 @@ fn said_back(code: &str, t: &dates::Target, said: &str, d: NaiveDate) -> String 
 }
 
 /// The first letter in capitals (a line can start with a day's name: "el 31 de diciembre…").
-fn cap_first(s: String) -> String {
+pub(crate) fn cap_first(s: String) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) if f.is_lowercase() => f.to_uppercase().chain(c).collect(),
@@ -265,4 +282,4 @@ pub fn now_for_ai() -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

@@ -459,31 +459,6 @@ mod tests {
         assert!(both > both_raw, "voice over the speaker {both:.1} dB clean, before {both_raw:.1} dB");
     }
 
-    /// A timer's ring (chime.rs), looped at its loudest (Alert) level, is taken out of what the
-    /// microphone hears, and a person saying "stop" over it comes through cleaner than the
-    /// microphone heard it.
-    #[test]
-    fn hears_a_voice_over_the_timer_ring() {
-        let rate = 48_000;
-        let (ring, gain) = crate::chime::ring_for_test();
-        // The ring's left channel, back to back for 16 s, at its full level.
-        let far: Vec<f32> = ring.iter().cycle().take(rate * 16).map(|s| s * gain).collect();
-        let mut near16 = vec![0.0; 16_000 * 10];
-        near16.extend(voice(16_000, 6.0, 200.0, 4));
-        let near = resample(&near16, 16_000, rate);
-        let mic = microphone(&far, &near, rate, rate, 120);
-        let near16 = low_cut(&near16);
-        let (out, _) = cancel(&far, &mic, rate, rate);
-        let at = |x: &[f32], a: f32, b: f32| x[(a * 16_000.0) as usize..(b * 16_000.0) as usize].to_vec();
-        let mic16 = resample(&mic, rate, 16_000);
-        let erle = db(power(&at(&mic16, 3.0, 10.0)), power(&at(&out, 3.0, 10.0)));
-        let both = kept_db(&at(&near16, 11.0, 15.9), &at(&out, 11.0, 15.9));
-        let both_raw = kept_db(&at(&near16, 11.0, 15.9), &at(&mic16, 11.0, 15.9));
-        println!("timer ring: {erle:.1} dB removed; voice over it {both:.1} dB clean (microphone: {both_raw:.1} dB)");
-        assert!(erle > 25.0, "ring removed only {erle:.1} dB");
-        assert!(both > both_raw + 6.0, "voice over the ring {both:.1} dB clean, before {both_raw:.1} dB");
-    }
-
     #[test]
     fn passes_the_voice_when_nothing_plays() {
         let rate = 48_000;

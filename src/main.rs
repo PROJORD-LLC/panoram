@@ -55,6 +55,7 @@ mod device;
 mod ears;
 mod e2e;
 mod engine;
+mod clock;
 mod exact;
 mod flights;
 mod found_sounds;
@@ -755,6 +756,8 @@ impl App {
         takeover::set_enabled(!cfg.no_takeover);
         // Projord's own connectors that work on this computer, as they were left.
         connectors::start_made();
+        // Clock: timers and alarms kept from before, and the watch for alarms.
+        clock::start();
         // The agreement record names this copy, so it has an ID from the start.
         if cfg.install_id.is_empty() {
             cfg.install_id = uuid::Uuid::new_v4().to_string();

@@ -185,6 +185,11 @@ pub fn path(id: &str, kind: Kind, name: &str, rel: &str) -> Result<PathBuf> {
     path_in(&root(), id, kind, name, rel)
 }
 
+/// [`note_in`] in Panoram's data folder.
+pub fn note(id: &str, kind: Kind, name: &str, f: impl FnOnce(&mut Item)) -> Result<()> {
+    note_in(&root(), id, kind, name, f)
+}
+
 /// Records what an item has outside its own files (a record in a shared file, a secret, an
 /// account entry), making the item if it's new.
 pub fn note_in(root: &Path, id: &str, kind: Kind, name: &str, f: impl FnOnce(&mut Item)) -> Result<()> {

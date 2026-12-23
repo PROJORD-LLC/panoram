@@ -319,11 +319,22 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
             // Heard once, for a ring or an interruption, whichever is up.
             let up = crate::chime::ringing() || showing.borrow().is_some();
             let heard = if up && voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
-            // A timer ringing while asleep: a stop word stops it, and Pano stays asleep. Nothing
-            // else said is taken until the name.
-            if crate::chime::ringing() && crate::router::is_stop_phrase(&heard) && crate::chime::stop_ring() {
-                ui.log("Stopped the timer's ring; still asleep.");
-                return true;
+            // A timer or alarm ringing while asleep: a stop word stops it and a snooze word rings
+            // it again later, and Pano stays asleep. Nothing else said is taken until the name.
+            if crate::chime::ringing() {
+                match crate::clock::ring_word(&heard) {
+                    Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
+                        ui.log("Stopped the ring; still asleep.");
+                        return true;
+                    }
+                    Some(crate::clock::RingWord::Snooze(after)) => {
+                        if let Some(d) = crate::clock::snooze(after) {
+                            ui.log(format!("Snoozed the ring for {} s; still asleep.", d.as_secs()));
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
             }
             // While an interruption shows, only its answers are heard; nothing else, the name
             // included, does anything, and nothing heard is kept.
@@ -908,6 +919,76 @@ pub fn start_notice(greeting: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run by hand (needs the speech model and Pano's voice downloaded): Pano's own voices say a
+    /// stop word at points through a timer's ring playing from the speakers, the echo canceller
+    /// cleans the microphone's sound as when asleep, and the speech model's words go through the
+    /// stop check. Prints how often "stop" was heard, with the ring at its first (Normal) level and
+    /// its full (Alert) level, and with the ring turned down as while someone talks.
+    #[test]
+    #[ignore]
+    fn stop_is_heard_over_the_ring() {
+        let model = crate::voice::model(&|s| eprintln!("{s}")).expect("Pano's voice");
+        let mut stt = load_stt().expect("the speech model");
+        let (ring, alert) = crate::chime::ring_for_test();
+        let start = alert / 10f32.powf(crate::chime::ALERT_DB / 20.0);
+        // The ring at 16 kHz (every third sample of a 3-sample average), looped for 6 s.
+        let ring16: Vec<f32> = ring.chunks_exact(3).map(|c| (c[0] + c[1] + c[2]) / 3.0).collect();
+        let phrases = ["Stop.", "Stop it.", "Okay, stop.", "Stop the alarm."];
+        for (name, level) in [("first level", start), ("full level", alert), ("full, turned down", alert * 0.33)] {
+            let (mut heard, mut of) = (0, 0);
+            let mut missed = Vec::new();
+            for p in phrases {
+                for v in crate::voices::VOICES.iter().take(4) {
+                    let Ok(spoken) = model.say(v.id, p, 1.0) else { continue };
+                    let near = ears::resample_to_16k(&spoken.samples, crate::neural::kokoro::RATE as usize);
+                    // Said at four points through the ring's repeat: over the tone and in its quiet.
+                    for offset_ms in [200usize, 600, 1000, 1400] {
+                        let n = 16_000 * 6;
+                        let far: Vec<f32> = ring16.iter().cycle().take(n).map(|s| s * level).collect();
+                        let at = 16_000 * 2 + 16 * offset_ms;
+                        let delay = 16 * 120;
+                        let mut mic = vec![0f32; n];
+                        let mut seed = 0x1234_5678u32;
+                        for i in 0..n {
+                            if let Some(j) = i.checked_sub(delay) {
+                                mic[i] += 0.5 * far[j] + 0.1 * far.get(j.saturating_sub(16 * 7)).copied().unwrap_or(0.0);
+                            }
+                            if i >= at && i - at < near.len() {
+                                mic[i] += 0.5 * near[i - at];
+                            }
+                            seed ^= seed << 13;
+                            seed ^= seed >> 17;
+                            seed ^= seed << 5;
+                            mic[i] += (seed as f32 / u32::MAX as f32 - 0.5) * 0.002;
+                        }
+                        let mut c = crate::aec::Canceller::new(16_000, 16_000);
+                        let base = std::time::Instant::now();
+                        let mut out = Vec::new();
+                        for k in 0..n / 160 {
+                            let t = base + Duration::from_millis(10 * (k as u64 + 1));
+                            c.reference(t, &far[k * 160..(k + 1) * 160]);
+                            out.extend(c.capture(t, &mic[k * 160..(k + 1) * 160]));
+                        }
+                        // What the ears would hand on: the stretch with the words, a little either side.
+                        let from = at.saturating_sub(4800);
+                        let to = (at + near.len() + 4800).min(out.len());
+                        let text = stt.transcribe(&out[from..to]).unwrap_or_default();
+                        of += 1;
+                        if crate::clock::ring_word(&text) == Some(crate::clock::RingWord::Stop) {
+                            heard += 1;
+                        } else {
+                            missed.push(format!("{p} ({}, {offset_ms} ms): {text:?}", v.name));
+                        }
+                    }
+                }
+            }
+            println!("{name}: stop heard {heard} of {of}");
+            for m in &missed {
+                println!("  missed {m}");
+            }
+        }
+    }
 
     #[test]
     fn hears_the_name_at_the_start() {

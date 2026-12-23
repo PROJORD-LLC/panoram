@@ -61,6 +61,8 @@ pub const CHECKED: &[Known] = &[
     // Built in too: flight status (flights.rs). Its tool stays a direct one for speed; this entry
     // puts it in the installed items as part of Panoram, with the connectors' permissions.
     Known { id: crate::flights::ID, name: "Flight status", url: "", about: crate::flights::UNWRITTEN, heard: &["flight status", "flights"], ask_always: &[] },
+    // Built in too: timers and alarms (clock/). Its tools stay direct ones (brain.rs); what it's for is the open model's to write.
+    Known { id: crate::clock::ID, name: "Clock", url: "", about: crate::clock::tool::UNWRITTEN, heard: &["clock", "the clock", "alarm clock", "clock connector"], ask_always: &[] },
     // Made by Projord, working on this computer ([`MADE`]).
     Known {
         id: crate::skip_ads::ID,
@@ -152,7 +154,7 @@ fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak
 /// the model needs at once keeps its tool as a direct tool too (brain.rs) and lists none here, so
 /// there's one way to call it. Flight status is the first; Clock (timers and alarms) follows it.
 const ALWAYS_ON: &[(&str, fn() -> Vec<mcp::Tool>, CallFn)] =
-    &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call), (crate::flights::ID, no_tools, no_call)];
+    &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call), (crate::flights::ID, no_tools, no_call), (crate::clock::ID, no_tools, no_call)];
 
 /// One of Projord's always-on connectors besides Projord and Home, which have their own lines.
 fn built_in_feature(id: &str) -> Option<&'static Known> {

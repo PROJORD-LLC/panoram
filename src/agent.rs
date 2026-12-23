@@ -1139,13 +1139,6 @@ fn execute_batch(
                 }
             }
             "about_pano" => Ok(note(&crate::about::facts())),
-            crate::exact::tool::TOOL => match crate::exact::tool::run(&call.input) {
-                Ok(out) => {
-                    stats.done.push(crate::truth::Done::Tool(crate::exact::tool::TOOL.into()));
-                    Ok(note(&out))
-                }
-                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
-            },
             crate::items::LIST_TOOL => Ok(note(&crate::items::for_model())),
             crate::items::REMOVE_TOOL => match crate::items::remove_named(call.input["name"].as_str().unwrap_or("")) {
                 Ok(said) => {
@@ -1179,6 +1172,16 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
             },
+            crate::clock::tool::TOOL | crate::clock::tool::ALARM => {
+                let r = if call.name == crate::clock::tool::TOOL { crate::clock::tool::run(&call.input) } else { crate::clock::tool::run_alarm(&call.input, crate::exact::Now::now()) };
+                match r {
+                    Ok(out) => {
+                        stats.done.push(crate::truth::Done::Tool(call.name.clone()));
+                        Ok(note(&out))
+                    }
+                    Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+                }
+            }
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

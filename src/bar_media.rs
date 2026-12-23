@@ -376,7 +376,7 @@ mod tests {
             let revoked = crate::widgets::addon::manifest::Revoked::default();
             let t = crate::widgets::addon::manifest::Trust { keys: &keys, revoked: &revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" };
             let addon = AddOn::load(&dir, &t, dpi, room).unwrap();
-            let sign = crate::exact::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
+            let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
             let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
             let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
             let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());

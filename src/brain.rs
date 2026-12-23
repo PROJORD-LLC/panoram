@@ -296,8 +296,10 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
         // Flight status through Projord (flights.rs): its description is the open model's.
         (crate::flights::TOOL, crate::flights::UNWRITTEN.into(), crate::flights::schema()),
-        // Timers, the same ones set by voice (exact/tool.rs): its description is the open model's.
-        (crate::exact::tool::TOOL, crate::exact::tool::UNWRITTEN.into(), crate::exact::tool::schema()),
+        // Clock's timers and alarms (clock/tool.rs), kept as direct tools for speed; Clock is also
+        // listed among the built-in connectors. Their descriptions are the open model's.
+        (crate::clock::tool::TOOL, crate::clock::tool::UNWRITTEN.into(), crate::clock::tool::schema()),
+        (crate::clock::tool::ALARM, crate::clock::tool::UNWRITTEN.into(), crate::clock::tool::alarm_schema()),
         ("start_game", START_GAME_DESC.into(), json!({
             "type": "object",
             "properties": {

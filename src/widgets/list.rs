@@ -33,6 +33,8 @@ pub enum Pic {
     Image(Arc<Picture>),
     /// No picture (one past the pictures fetched for a long list).
     Blank,
+    /// A clock face showing a time of day, in minutes from midnight (Clock's timers and alarms).
+    Clock(u16),
 }
 
 /// One row of the list.
@@ -102,6 +104,7 @@ fn pic_view(p: Pic, size: f32) -> PicView {
         Pic::Tokens(n) => PicView::Tokens(n.clamp(1, 3)),
         Pic::Image(p) => PicView::Image(p.fit(size as usize)),
         Pic::Blank => PicView::Blank,
+        Pic::Clock(min) => PicView::Clock(min % (24 * 60)),
     }
 }
 
@@ -111,6 +114,7 @@ enum PicView {
     Tokens(u8),
     Image(Fitted),
     Blank,
+    Clock(u16),
 }
 
 /// An item's row, in the panel (pixels from the panel's top left).
@@ -227,6 +231,7 @@ impl List {
                 ring_px(x - cx, y - cy, RING_R * d, TRACK / 2.0 * d, *f, c, a, k);
             }
             PicView::Tokens(n) => tokens_px(x - cx, y - cy - 4.0 * d, *n, d, c, a, k),
+            PicView::Clock(min) => clock_px(x - cx, y - cy, *min, d, c, a, k),
         }
     }
 }
@@ -367,6 +372,26 @@ fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mu
     }
     if ang <= f * std::f32::consts::TAU {
         over(c, a, usage_colour(f), on * k);
+    }
+}
+
+/// A clock face: the usage ring's track as its rim, and two hands in the text colour.
+fn clock_px(dx: f32, dy: f32, min: u16, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    let (r, half) = (RING_R * d, TRACK / 2.0 * d);
+    let rim = (half + 0.5 - (dx.hypot(dy) - r).abs()).clamp(0.0, 1.0);
+    if rim > 0.0 {
+        over(c, a, look().text, rim * look().line * k);
+    }
+    let hand = |turn: f32, len: f32| -> f32 {
+        // How close (dx, dy) is to the segment from the centre along `turn` (0 is 12 o'clock).
+        let (ux, uy) = ((turn * std::f32::consts::TAU).sin(), -(turn * std::f32::consts::TAU).cos());
+        let t = (dx * ux + dy * uy).clamp(0.0, len);
+        (half + 0.5 - (dx - ux * t).hypot(dy - uy * t)).clamp(0.0, 1.0)
+    };
+    let (h, m) = (f32::from(min / 60 % 12), f32::from(min % 60));
+    let on = hand((h + m / 60.0) / 12.0, r * 0.5).max(hand(m / 60.0, r * 0.78));
+    if on > 0.0 {
+        over(c, a, look().text, on * k);
     }
 }
 
