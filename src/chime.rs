@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn safe_listening_leaves_the_chimes_alone() {
         crate::safe_listening::set_for_test(true);
-        let all = [Sound::Intro, Sound::Start, Sound::Quit, Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished];
+        let all = [Sound::Intro, Sound::Start, Sound::Quit, Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished, Sound::TakeControl, Sound::HandBack];
         let mut g = crate::safe_listening::Guard::new(RATE as u32, CHANNELS);
         for s in all {
             let x: Vec<f32> = s.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
