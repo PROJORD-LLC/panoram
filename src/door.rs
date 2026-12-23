@@ -21,7 +21,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use crate::screen_guard::{fast_press_ok, request, request_schema, set_repeating, What, REQUEST_DESC, REQUEST_TOOL};
+/// How long the door's question waits for the user; silence is a no.
+pub const ASK_TIMEOUT: Duration = crate::screen_guard::ASK_TIMEOUT;
+
+pub use crate::screen_guard::{fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, What, REQUEST_DESC, REQUEST_TOOL};
 
 /// Before any click, key or typing the AI asks for (hands.rs).
 pub fn press(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
@@ -44,6 +47,47 @@ pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &A
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
 }
 
+/// What a write into a file or a sheet would do (owner, Dec 23: the door judges the action in
+/// context, not the program).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Write {
+    /// Rows or cells added where there was nothing.
+    pub adds: u64,
+    /// Cells with something in them that would be replaced.
+    pub overwrites: u64,
+    /// Rows, sheets or files removed.
+    pub removes: u64,
+    /// Whether it can be undone afterwards (a backup copy, or the program's own undo).
+    pub can_undo: bool,
+}
+
+/// The question a write needs before it goes ahead, or None when it's ordinary: adding where there
+/// was nothing, in a way that can be undone. Replacing or removing anything, or a write that
+/// can't be undone, is asked about, with how much it touches.
+pub fn write_question(w: &Write, place: &str) -> Option<String> {
+    let rows = |n: u64| if n == 1 { "1 row".to_string() } else { format!("{n} rows") };
+    let cells = |n: u64| if n == 1 { "1 cell".to_string() } else { format!("{n} cells") };
+    if w.overwrites > 0 {
+        return Some(format!("This replaces what's in {} in {place}. Should I go ahead?", cells(w.overwrites)));
+    }
+    if w.removes > 0 {
+        return Some(format!("This removes {} from {place}. Should I go ahead?", rows(w.removes)));
+    }
+    if !w.can_undo {
+        return Some(format!("I can't undo this one. Should I add {} to {place}?", rows(w.adds)));
+    }
+    None
+}
+
+/// A write the AI asked for: goes ahead at once when it's ordinary ([`write_question`]), and
+/// otherwise only on the user's spoken yes, as for any direct command.
+pub fn write(w: &Write, place: &str) -> anyhow::Result<()> {
+    match write_question(w, place) {
+        None => Ok(()),
+        Some(q) => crate::screen_guard::ask_spoken(&q, &format!("change {place}")),
+    }
+}
+
 /// After `buy`'s yes, the checkout page's own Pay press goes through once (connectors/builtin.rs).
 pub fn allow_checkout(order: &str) {
     crate::screen_guard::allow_checkout(order)
@@ -51,6 +95,17 @@ pub fn allow_checkout(order: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::{write_question, Write};
+
+    #[test]
+    fn writes_are_judged_by_what_they_do() {
+        let add = Write { adds: 40, can_undo: true, ..Default::default() };
+        assert_eq!(write_question(&add, "Sales.xlsx"), None, "adding rows that can be undone is ordinary");
+        assert_eq!(write_question(&Write { can_undo: false, ..add.clone() }, "Sales.xlsx").unwrap(), "I can't undo this one. Should I add 40 rows to Sales.xlsx?");
+        assert_eq!(write_question(&Write { overwrites: 12, ..add.clone() }, "Sales.xlsx").unwrap(), "This replaces what's in 12 cells in Sales.xlsx. Should I go ahead?");
+        assert!(write_question(&Write { removes: 3, ..add }, "Sales.xlsx").unwrap().contains("removes 3 rows"));
+    }
+
     /// Every source file, with its path relative to src/.
     fn sources() -> Vec<(String, String)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
@@ -80,7 +135,7 @@ mod tests {
         // Where keyboard and mouse input is sent, and why that's safe.
         let input_ok: &[(&str, &str)] = &[
             ("hands.rs", "the AI's steps: door::press runs before every one"),
-            ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok"),
+            ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok, and no key is pressed while door::fast_keys_ok says a purchase prompt is up"),
             ("skill.rs", "a learned model: only in its game's window, presses go through door::fast_press_ok"),
             ("screen_guard.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
             ("stop_signs/look.rs", "Escape and closing a scam page's tab, Panoram's own safety step after the user's yes"),

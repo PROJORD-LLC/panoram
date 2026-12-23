@@ -387,7 +387,7 @@ fn send(kind: &str, fields: Value) {
 /// (logs.rs `scrub`).
 fn redact(text: &str, key: &str) -> String {
     let text = if key.len() >= 8 { text.replace(key, "[api key]") } else { text.to_string() };
-    crate::logs::scrub(&text)
+    crate::redact::text(&text)
 }
 
 /// At most `max` characters, cut on a character boundary.

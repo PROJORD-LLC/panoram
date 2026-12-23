@@ -1127,7 +1127,7 @@ fn execute_batch(
             // The AI asks for one action that needs the user's yes; a no or silence comes back
             // as NotDone and is handled below like a refused click.
             crate::door::REQUEST_TOOL => {
-                let r = crate::door::request(call.input["kind"].as_str().unwrap_or(""), call.input["what"].as_str().unwrap_or(""));
+                let r = crate::door::request(call.input["kind"].as_str().unwrap_or(""), call.input["what"].as_str().unwrap_or(""), call.input["count"].as_u64());
                 if r.is_ok() {
                     stats.actions += 1;
                 }

@@ -138,7 +138,9 @@ pub enum Learned {
 
 /// Keeps a lesson for `app`. A near-copy of one already kept counts as learning it again.
 pub fn remember(app: &str, text: &str, source: &str) -> Result<Learned, &'static str> {
-    let text = text.trim();
+    // Kept and shared with everyone: the one redaction step (redact.rs) first.
+    let text = crate::redact::text(text.trim());
+    let text = text.as_str();
     if let Some(why) = refuse(text) {
         return Err(why);
     }

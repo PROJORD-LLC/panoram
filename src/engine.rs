@@ -2636,8 +2636,11 @@ fn controller(
         if let Some(asked) = crate::connectors::ask(&raw) {
             ui.user(raw.clone());
             let said = crate::connectors::handle(asked, &ui, &speak);
-            ui.message(said.clone());
-            let _ = speak.send(said);
+            // Empty when the door asks its own question (an unchecked server's warning).
+            if !said.is_empty() {
+                ui.message(said.clone());
+                let _ = speak.send(said);
+            }
             telemetry::utterance(&raw, "connectors", None);
             push_transcript(&mut transcript, raw);
             continue;

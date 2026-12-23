@@ -161,7 +161,8 @@ fn scrub_sign_ins(text: &str) -> String {
 
 /// Adds one line: local time to the millisecond, a short tag, the text (API keys taken out).
 pub fn append(tag: &str, text: &str) {
-    let text = &scrub(text);
+    // The one redaction step (redact.rs): keys, sign-ins, card numbers, codes and passwords out.
+    let text = &crate::redact::text(text);
     let Ok(mut cur) = CURRENT.lock() else { return };
     let path = cur.get_or_insert_with(create).clone();
     drop(cur);

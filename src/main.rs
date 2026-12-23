@@ -87,6 +87,7 @@ mod player;
 mod pointer;
 mod popup;
 mod recorder;
+mod redact;
 mod router;
 mod screen;
 mod search;
