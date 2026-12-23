@@ -601,6 +601,51 @@ fn norm(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Pano's voice with the weights at half precision against the 32-bit ones: the same lines,
+    /// the same random numbers, the difference measured and both written as WAVs to listen to.
+    /// PANORAM_VOICE_HALF=<folder with the 16-bit kokoro.safetensors and the other voice files>
+    /// PANORAM_VOICE_AB=<out folder> cargo test --profile quick half_precision_ab -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn half_precision_ab() {
+        let (Ok(half), Ok(out)) = (std::env::var("PANORAM_VOICE_HALF"), std::env::var("PANORAM_VOICE_AB")) else { return };
+        let out = std::path::PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        let full = Model::load(&dir()).unwrap();
+        let half = Model::load(std::path::Path::new(&half)).unwrap();
+        let lines = [
+            "Hi! I'm Pano. What can I do for you?",
+            "Your Gmail inbox shows three unread emails.",
+            "Chrome is open and showing its profile picker. Which profile should I use?",
+            "Done. I renamed the file and moved it to your Documents folder.",
+            "Is it okay if I close this tab?",
+        ];
+        let snr = |a: &[f32], b: &[f32]| -> f32 {
+            let sig: f64 = a.iter().map(|&x| (x as f64).powi(2)).sum();
+            let err: f64 = a.iter().zip(b).map(|(&x, &y)| (x as f64 - y as f64).powi(2)).sum();
+            (10.0 * (sig / err.max(1e-30)).log10()) as f32
+        };
+        for (i, line) in lines.iter().enumerate() {
+            let ps = full.phonemes(DEFAULT_VOICE, line).unwrap();
+            let seed = Some(100 + i as u64);
+            let a = full.make(DEFAULT_VOICE, &ps, 1.0, crate::intonation::Contour::Level, seed).unwrap().samples;
+            let b = half.make(DEFAULT_VOICE, &ps, 1.0, crate::intonation::Contour::Level, seed).unwrap().samples;
+            crate::neural::kokoro::write_wav(&out.join(format!("line{}-32bit.wav", i + 1)), &a).unwrap();
+            crate::neural::kokoro::write_wav(&out.join(format!("line{}-16bit.wav", i + 1)), &b).unwrap();
+            let same_len = a.len() == b.len();
+            let peak = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+            println!(
+                "AB line {}: {:.2} s vs {:.2} s, {} ; {:.1} dB from 32-bit, largest sample difference {:.4}",
+                i + 1,
+                a.len() as f32 / 24000.0,
+                b.len() as f32 / 24000.0,
+                if same_len { "same length" } else { "length differs" },
+                if same_len { snr(&a, &b) } else { f32::NAN },
+                peak
+            );
+        }
+    }
+
     #[test]
     fn hears_the_default_voice() {
         for ask in ["Can you change back to your default voice?", "Go back to your original voice", "Use the default voice"] {
