@@ -525,8 +525,12 @@ pub fn submit(rec: &Record) -> Outcome {
     if crate::gate::check(&url).is_err() {
         return Outcome::Rejected;
     }
+    // Connecting has its own limit, shared out over the server's addresses (IPv6 first): an
+    // address that doesn't answer gives way in seconds, instead of taking most of the 30
+    // (Dec 22, 2026: two stalled IPv6 addresses took 24 s, and the answer came after 30).
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(8)))
         .http_status_as_error(false)
         .build()
         .into();
@@ -869,13 +873,11 @@ pub fn waiting_line(o: &Outcome) -> &'static str {
     }
 }
 
-/// After "I agree" when it can't reach Projord yet: setup carries on, and the answer is sent
-/// once it can be.
-pub fn later_line(o: &Outcome) -> &'static str {
-    match o {
-        Outcome::ProjordDown | Outcome::NotReady => "Thanks. Projord's servers aren't answering, so I'll send your answer once they are.",
-        _ => "Thanks. You're offline, so I'll send your answer to Projord once you're back online.",
-    }
+/// After "I agree" when Projord can't be reached yet (green): the agreement is kept here and
+/// Panoram can be used, so there's nothing for the person to do. It's sent in the background;
+/// only a refusal from Projord is ever mentioned (it asks again).
+pub fn agreed_line() -> String {
+    format!("You agreed to the Terms of Use of {TERMS_DATE}.")
 }
 
 /// After agreeing, with an AI service connected: Pano is ready. With the Projord account's first

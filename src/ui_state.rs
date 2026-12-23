@@ -105,6 +105,11 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// The notice waiting for an answer (the terms) was answered: status lines show again.
+    pub fn answered(&self) {
+        self.captions.unpin();
+    }
+
     /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
@@ -349,6 +354,13 @@ impl Captions {
         self.put(text, false, Tone::Normal);
     }
 
+    /// The notice waiting for an answer was answered: the next status line may replace it.
+    pub fn unpin(&self) {
+        if let Ok(mut l) = self.latest.lock() {
+            l.pinned = false;
+        }
+    }
+
     /// A message to read (a reply, a question, a preview): stacks under the bubble and stays
     /// up for its reading time.
     pub fn set_message(&self, text: String) {
@@ -450,6 +462,15 @@ fn append_log_file(kind: Kind, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answered_terms_make_way_for_status() {
+        let c = Captions::default();
+        c.put_full("Do you agree?".into(), true, Tone::Normal, &[], true);
+        c.unpin();
+        c.set("Confirming with Projord".into());
+        assert_eq!(c.get_full().text, "Confirming with Projord");
+    }
 
     #[test]
     fn thinking_never_hides_the_terms() {
