@@ -314,5 +314,65 @@
     "made": "2026-12-23",
     "approved": false,
     "rejected": false
+  },
+  "ListWidget": {
+    "look": "ListWidget",
+    "fact": "The code snippet manages the display of a list of items (likely chat messages or status updates) by enforcing strict limits on the number of items and lines shown to prevent UI clutter, while a separate method dynamically decides whether the list should animate (move) based on whether any active visual elements (like blinking orbs) are present.",
+    "sources": [
+      {
+        "file": "src/widgets/list.rs",
+        "start": "pub fn offer("
+      },
+      {
+        "file": "src/widgets/list.rs",
+        "start": "fn moving("
+      }
+    ],
+    "code_sha256": "aefd8eb7dbf448ae9bb223f408a6e42492ae3deb6964a6055e277767b9f23c1d",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "CheckoutWidget": {
+    "look": "CheckoutWidget",
+    "fact": "The method calculates the precise screen coordinates and dimensions for the \"Checkout\" room widget by first determining the lead-in padding based on screen DPI, then locating the room's block in the layout, and finally returning the adjusted width (original width minus lead padding) alongside the top-left position and height.",
+    "sources": [
+      {
+        "file": "src/widgets/checkout.rs",
+        "start": "pub struct Room {"
+      },
+      {
+        "file": "src/bar_media.rs",
+        "start": "pub fn checkout_room("
+      }
+    ],
+    "code_sha256": "5acb157284d3dfae75cf97ee9ef853b62b79686eb5474da5b99b131988492f9b",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "PlayerWidget": {
+    "look": "PlayerWidget",
+    "fact": "The code implements a background watcher that automatically displays the current media player's status (like Spotify or Apple Music) in the UI whenever a new track starts playing, ensuring the interface stays synchronized with the system's active media without requiring manual interaction.",
+    "sources": [
+      {
+        "file": "src/media.rs",
+        "start": "pub fn shown()"
+      },
+      {
+        "file": "src/media.rs",
+        "start": "pub fn show_when_anything_plays("
+      }
+    ],
+    "code_sha256": "ad75b33b32a77ca0ec033bd3ae1a3c8605a01070e125be8afc42a039c0b11336",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   }
 }
