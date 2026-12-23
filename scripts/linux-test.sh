@@ -8,7 +8,10 @@
 #
 # The image is built once. Compiled libraries stay in Docker volumes (panoram-linux-target,
 # panoram-linux-cargo), so after the first run only what changed is rebuilt. The source is
-# copied in read-only from the folder this runs in.
+# copied from the folder this runs in into a third volume (panoram-linux-src) by content: a file
+# that differs from the last run's copy, from any checkout, gets the current time, so cargo
+# always rebuilds what changed (copying each file's own date let a checkout with older dates
+# than the last build reuse that build's output).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 image=panoram-linux-test
@@ -23,5 +26,6 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$(cygpath -w "$here" 2>/dev/null || echo "$here"):/repo:ro" \
   -v panoram-linux-target:/target \
   -v panoram-linux-cargo:/root/.cargo/registry \
+  -v panoram-linux-src:/src \
   -e CARGO_TARGET_DIR=/target \
-  "$image" bash -c "rsync_like() { mkdir -p /src && cd /repo && tar --exclude=./target --exclude=./.git --exclude=./.claude -cf - . | (cd /src && tar -xf -); }; rsync_like && cd /src && $cmd"
+  "$image" bash -c "rsync -rc --delete --exclude=/target --exclude=/.git --exclude=/.claude /repo/ /src/ && cd /src && $cmd"
