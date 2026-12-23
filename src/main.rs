@@ -30,6 +30,7 @@ mod chime;
 mod control;
 mod ripple;
 mod clip;
+mod fade;
 mod chat;
 mod claude_code;
 mod config;

@@ -22,10 +22,10 @@ pub use guard::{Guard, Steady};
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// The loudness Panoram keeps sound at or under, in LUFS: AES77-2023's level for music
-/// streaming (Apple's Sound Check uses the same). Louder sound is lowered to it; quieter sound is
-/// never raised.
-pub const TARGET: f64 = -16.0;
+/// The loudness Panoram keeps sound at or under, in LUFS: the owner's middle ground (Dec 23,
+/// 2026) between AES77-2023's -16 for music streaming and Spotify's and YouTube's -14. Louder
+/// sound is lowered to it; quieter sound is never raised.
+pub const TARGET: f64 = -15.0;
 /// Sound measured more than this many LU over the target is lowered. Within it, nothing changes
 /// (Spotify's and YouTube's -14 LUFS sit inside it).
 pub const TOLERANCE: f64 = 2.0;
@@ -33,7 +33,7 @@ pub const TOLERANCE: f64 = 2.0;
 pub const MAX_CUT: f64 = 24.0;
 /// A jump is a rise of more than this many LU over the three seconds before...
 pub const JUMP_RISE: f64 = 20.0;
-/// ...that also goes past this loudness (measured over 20 ms), LUFS: 10 LU over the target,
+/// ...that also goes past this loudness (measured over the 5 ms about to play), LUFS: 10 LU over the target,
 /// about as loud as the loudest moments of a loudly mastered song.
 pub const JUMP_FLOOR: f64 = TARGET + 10.0;
 /// The most a louder level class (an alert, such as the timer's ring) may sit above the target,
@@ -153,7 +153,7 @@ mod tests {
     fn cuts_only_what_is_far_over() {
         assert_eq!(cut_for(-23.0), 0.0);
         assert_eq!(cut_for(-14.0), 0.0);
-        assert!((cut_for(-8.0) + 8.0).abs() < 1e-9);
+        assert!((cut_for(-8.0) + 7.0).abs() < 1e-9);
         assert_eq!(cut_for(20.0), -MAX_CUT);
     }
 

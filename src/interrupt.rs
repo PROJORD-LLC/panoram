@@ -186,7 +186,7 @@ impl Watch {
                 // Only a voice fades it down: a thud or a tap (no pitch) leaves it alone.
                 if !self.ducked && self.other >= DUCK_FRAMES && self.pitched >= 1 {
                     self.ducked = true;
-                    ctl.fade_to(DUCKED, 60);
+                    ctl.fade_to(DUCKED, crate::fade::DOWN_MS);
                     return Act::Duck;
                 }
                 if self.ducked && self.pitched >= STOP_PITCHED {
@@ -204,7 +204,7 @@ impl Watch {
                     self.other = 0;
                     self.pitched = 0;
                     self.onset = None;
-                    ctl.fade_to(1.0, 150);
+                    ctl.fade_to(1.0, crate::fade::UP_MS);
                     return Act::Resume;
                 }
             }

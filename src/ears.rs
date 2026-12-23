@@ -309,7 +309,7 @@ fn run(
             // volume, not at the faded level (it sounded as if Pano stopped).
             if watch.ducked() {
                 if let Some(ctl) = echo.control() {
-                    ctl.fade_to(1.0, 0);
+                    ctl.fade_to(1.0, 0.0);
                 }
             }
             watch.reset();
@@ -330,7 +330,7 @@ fn run(
         // Reading the terms: it carries on at full volume whatever is said (interrupt.rs `hold`).
         if crate::interrupt::held() {
             if watch.ducked() {
-                ctl.fade_to(1.0, 0);
+                ctl.fade_to(1.0, 0.0);
             }
             watch.reset();
             return;

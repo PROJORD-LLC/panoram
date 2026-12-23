@@ -1,27 +1,31 @@
 //! The guard every one of Panoram's own sounds passes through on its way to the speakers (its
 //! voice, chimes, clips, the metronome, and any widget or game sound). Three parts, in order:
 //!
-//! 1. **One steady gain.** A clip measured whole before it plays ([`super::measure_clip`]) gets
-//!    one gain for all of it, so its own loud and quiet parts stay as they were. Sound with no
-//!    known end is measured as it plays: gated loudness over the last 30 seconds, followed
-//!    slowly (2 dB a second down, 1 dB a second up).
-//! 2. **Sudden jumps.** When the sound leaps more than [`super::JUMP_RISE`] LU above the three
-//!    seconds before it and past [`super::JUMP_FLOOR`] (a blast after quiet), it's held to that
-//!    level and let back over the following seconds as the jump becomes the new level.
+//! 1. **One steady gain.** Sound is measured as it plays: gated loudness over the last 30
+//!    seconds. A clip measured whole ([`super::measure_clip`], on its own thread while it starts
+//!    playing) then gets one gain for all of it, so its own loud and quiet parts stay as they
+//!    were. The gain moves with the talk-over fade (crate::fade), the same one Pano's voice uses
+//!    when someone talks over it: a sound that grows too loud comes down over 60 ms.
+//! 2. **New and sudden sounds**, from the first sample. A fast estimate reads the 5 ms about to
+//!    play. When it's past [`super::JUMP_FLOOR`] and more than [`super::JUMP_RISE`] LU above the
+//!    three seconds before (a new sound out of quiet, or a blast), the gain goes down at once,
+//!    before that sound plays, and comes back with the talk-over fade as the steady gain takes
+//!    over.
 //! 3. **True-peak limiter** at [`super::CEILING_DBTP`]: only peaks that would otherwise clip.
 //!
-//! None of it raises anything: it only ever lowers. The sound is delayed 2 ms so a jump or a
-//! peak is caught before it plays. Nothing is kept beyond the last 3.5 seconds of loudness
-//! figures (numbers, not sound).
+//! None of it raises anything: it only ever lowers. The sound is delayed 5 ms ([`LOOKAHEAD_MS`])
+//! so a new sound or a peak is caught before it plays. Nothing is kept beyond the last 3.5
+//! seconds of loudness figures (numbers, not sound).
 
 use super::meter::{self, KWeight, Steps, TruePeak, TP_DELAY};
+use crate::fade::Fade;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// How far ahead the guard sees: the delay it adds.
-const LOOKAHEAD_MS: f64 = 2.0;
-/// The fast loudness that catches jumps: power smoothed over this.
+/// How far ahead the guard sees: the delay it adds, and the span of the fast estimate.
+pub const LOOKAHEAD_MS: f64 = 5.0;
+/// The fast estimate falls over this once the sound ahead gets quieter.
 const FAST_MS: f64 = 20.0;
 /// The limiter's recovery after a peak (as Spotify's limiter: 100 ms).
 const RELEASE_MS: f64 = 100.0;
@@ -66,7 +70,7 @@ pub struct Stats {
     pub limited: u64,
     /// Frames the jump guard turned down.
     pub jumped: u64,
-    /// The lowest steady gain used, dB.
+    /// The lowest steady gain aimed for, dB.
     pub lowest_steady_db: f32,
 }
 
@@ -88,22 +92,24 @@ pub struct Guard {
     measured: Option<Steady>,
     /// How far above the target this sound may sit, dB (an alert's level class, chime.rs).
     above: f64,
-    steady_db: f32,
+    rate: f32,
+    /// The steady gain it's aiming for, dB.
     steady_to: f32,
+    /// The gain, moving with the talk-over fade.
+    fade: Fade,
+    /// Power of each frame in the lookahead, their sum, and where the next goes.
+    ahead: Vec<f64>,
+    ahead_sum: f64,
+    ahead_at: usize,
+    /// The fast estimate (power): the lookahead's, held as it falls.
     fast: f64,
-    fast_a: f64,
-    jump_db: f32,
+    fast_fall: f64,
     /// Frames until a big sample's neighbourhood has been checked by the oversampler.
     hot: usize,
     /// Limiter requirements not yet played: frames until they play, and the gain they need.
     pending: VecDeque<(usize, f32)>,
     lim: f32,
     rel: f32,
-    /// dB per frame the steady gain and the jump guard move by.
-    down_step: f32,
-    up_step: f32,
-    measured_step: f32,
-    jump_release: f32,
     /// The gain on the way out (linear), recomputed once per frame.
     out_gain: f32,
     sounding: bool,
@@ -120,7 +126,6 @@ impl Guard {
         let ch = ch.max(1);
         let rate_f = rate.max(1) as f64;
         let la = ((rate_f * LOOKAHEAD_MS / 1000.0) as usize).max(TP_DELAY + 2);
-        let per_frame = |db_per_s: f64| (db_per_s / rate_f) as f32;
         Guard {
             ch,
             k: KWeight::new(rate, ch),
@@ -134,19 +139,18 @@ impl Guard {
             c: 0,
             measured: None,
             above: 0.0,
-            steady_db: 0.0,
+            rate: rate_f as f32,
             steady_to: 0.0,
+            fade: Fade::new(1.0),
+            ahead: vec![0.0; la],
+            ahead_sum: 0.0,
+            ahead_at: 0,
             fast: 0.0,
-            fast_a: 1.0 - (-1000.0 / (FAST_MS * rate_f)).exp(),
-            jump_db: 0.0,
+            fast_fall: (-1000.0 / (FAST_MS * rate_f)).exp(),
             hot: 0,
             pending: VecDeque::new(),
             lim: 1.0,
             rel: 1.0 - (-1000.0 / (RELEASE_MS * rate_f)).exp() as f32,
-            down_step: per_frame(2.0),
-            up_step: per_frame(1.0),
-            measured_step: per_frame(3.0),
-            jump_release: per_frame(6.0),
             out_gain: 1.0,
             sounding: false,
             stats: Stats::default(),
@@ -157,14 +161,14 @@ impl Guard {
     /// it measures as it plays.
     pub fn measured(mut self, steady: Steady) -> Guard {
         if let Some(db) = steady.get() {
-            self.steady_db = db.min(0.0);
-            self.steady_to = self.steady_db;
+            self.steady_to = db.min(0.0);
+            self.fade.set(db_to_gain(self.steady_to));
         }
         self.measured = Some(steady);
         self
     }
 
-    /// The next interleaved sample in; the sample to play out (2 ms behind).
+    /// The next interleaved sample in; the sample to play out (5 ms behind).
     #[inline]
     pub fn next(&mut self, v: f32) -> f32 {
         let i = self.pos * self.ch + self.c;
@@ -206,8 +210,16 @@ impl Guard {
         let on = super::on();
         self.stats.frames += 1;
         let p = self.k.frame(&self.frame);
-        let steady = db_to_gain(self.steady_db);
-        self.fast += self.fast_a * (p * (steady * steady) as f64 - self.fast);
+        // The fast estimate: the mean power of the frames between what plays now and the newest,
+        // so a new sound is fully read before its first sample plays. It falls over FAST_MS.
+        self.ahead_sum += p - self.ahead[self.ahead_at];
+        self.ahead[self.ahead_at] = p;
+        self.ahead_at = (self.ahead_at + 1) % self.ahead.len();
+        if self.ahead_at == 0 {
+            // Summed afresh once per lap, so rounding never builds up.
+            self.ahead_sum = self.ahead.iter().sum();
+        }
+        self.fast = (self.ahead_sum / self.ahead.len() as f64).max(0.0).max(self.fast * self.fast_fall);
         if p > 1e-10 {
             self.sounding = true;
         }
@@ -215,36 +227,24 @@ impl Guard {
             self.step(step, on);
         }
 
-        // The steady gain glides to where it should be.
-        let before_total = self.steady_db + self.jump_db;
-        let to = if on { self.steady_to } else { 0.0 };
-        let rate = if self.measured.as_ref().and_then(|m| m.get()).is_some() {
-            self.measured_step
-        } else if to < self.steady_db {
-            self.down_step
-        } else {
-            self.up_step
-        };
-        self.steady_db += (to - self.steady_db).clamp(-rate, rate);
-
-        // Sudden jumps, judged on the sound after the steady gain.
-        let need = if on { self.jump_need() } else { 0.0 };
-        if need < self.jump_db {
-            self.jump_db = need;
-        } else {
-            self.jump_db = (self.jump_db + self.jump_release).min(need);
-            // While the steady gain is still coming down to meet a louder sound, the hold lets go
-            // only as fast as it does: the sound never rises back between the two.
-            if self.steady_to < self.steady_db - 0.05 {
-                self.jump_db = self.jump_db.min(before_total - self.steady_db).min(0.0);
+        // Where the gain should be: the steady gain, or lower for a new or sudden sound.
+        let steady = if on { self.steady_to } else { 0.0 };
+        let allowed = if on { self.allowed() } else { 0.0 };
+        let target = db_to_gain(steady.min(allowed));
+        if allowed < steady - 0.01 {
+            self.stats.jumped += 1;
+            if target < self.fade.gain() {
+                // Down at once, before the sound plays.
+                self.fade.set(target);
             }
         }
-        if self.jump_db < -0.01 {
-            self.stats.jumped += 1;
+        // Everything else moves with the talk-over fade: down over 60 ms, up over 150 ms.
+        if (target - self.fade.target()).abs() > target * 0.005 {
+            self.fade.talk_over(target, self.rate);
         }
+        let g = self.fade.next();
 
         // Peaks that would clip, between samples too.
-        let g = db_to_gain(self.steady_db + self.jump_db);
         let ceiling = db_to_gain(super::CEILING_DBTP);
         if self.frame.iter().any(|x| x.abs() * g * self.tp.gain_bound >= ceiling) {
             self.hot = meter::TAPS;
@@ -275,7 +275,7 @@ impl Guard {
             self.stats.limited += 1;
         }
         self.out_gain = g * lim;
-        self.stats.lowest_steady_db = self.stats.lowest_steady_db.min(self.steady_db);
+        self.stats.lowest_steady_db = self.stats.lowest_steady_db.min(steady);
     }
 
     /// Every 100 ms: the slow estimate, and the "before" for jumps.
@@ -304,18 +304,19 @@ impl Guard {
         }
     }
 
-    /// The jump guard's gain now, dB (0 when there's no jump).
-    fn jump_need(&self) -> f32 {
+    /// The most gain a new or sudden sound allows, dB (0 when there's none): what keeps it at
+    /// [`super::JUMP_RISE`] above the three seconds before, and never under
+    /// [`super::JUMP_FLOOR`].
+    fn allowed(&self) -> f32 {
         let fast = meter::lufs(self.fast);
         if fast <= super::JUMP_FLOOR {
             return 0.0;
         }
         let n = self.recent.len();
         let before: Vec<f64> = BEFORE.filter_map(|back| n.checked_sub(back + 1).map(|i| self.recent[i])).collect();
-        let steady = db_to_gain(self.steady_db) as f64;
-        let before = if before.is_empty() { f64::NEG_INFINITY } else { meter::lufs(before.iter().sum::<f64>() / before.len() as f64 * steady * steady) };
-        let cap = (before + super::JUMP_RISE).max(super::JUMP_FLOOR);
-        if fast > cap { (cap - fast) as f32 } else { 0.0 }
+        let before = if before.is_empty() { f64::NEG_INFINITY } else { meter::lufs(before.iter().sum::<f64>() / before.len() as f64) };
+        let cap = (before + self.steady_to as f64 + super::JUMP_RISE).max(super::JUMP_FLOOR);
+        (cap - fast).min(0.0) as f32
     }
 }
 
@@ -347,7 +348,7 @@ mod tests {
         let steady = Steady::new();
         steady.set(-10.0);
         let mut g = Guard::new(rate, 2).measured(steady);
-        // Let it settle at -10 dB first (it glides at 3 dB a second from 0).
+        // A few seconds of silence first.
         run(&mut g, &vec![0.0; rate as usize * 4 * 2]);
         let out = run(&mut g, &s);
         let la = g.la * 2;
@@ -358,30 +359,75 @@ mod tests {
         assert_eq!(g.stats.jumped, 0);
     }
 
+    /// The guard's output from `at` (an index into its input) on, `t` seconds in: past its delay.
+    fn at_s(g: &Guard, rate: u32, ch: usize, at: usize) -> impl Fn(f64) -> usize {
+        let start = at + g.la * ch;
+        move |t: f64| start + (rate as f64 * t) as usize * ch
+    }
+
     #[test]
-    fn a_blast_after_quiet_is_held_and_let_back() {
+    fn a_blast_after_quiet_is_held_from_its_first_sample() {
         super::super::set_for_test(true);
         let rate = 48_000;
-        // 4 s at -40 dBFS, then a full-scale blast (the "earrape" clip).
+        // 4 s at -40 dBFS, then a full-scale blast (the "earrape" clip): about 0 LUFS.
         let mut s = sine(rate, 2, 1000.0, -40.0, 4.0, 0.0);
         let at = s.len();
         s.extend(sine(rate, 2, 1000.0, 0.0, 6.0, 0.0));
         let mut g = Guard::new(rate, 2);
         let out = run(&mut g, &s);
-        let ms = |t: f64| at + (rate as f64 * t) as usize * 2;
-        // 50 ms in: held near the jump cap, far below the blast's 0 LUFS.
-        let early = rms_db(&out[ms(0.05)..ms(0.25)]);
-        assert!(early < -6.0 && early > -14.0, "early {early:.1}");
-        // Peaks never pass the ceiling (beyond the first frames the detector needs).
-        let peak = out[ms(0.01)..].iter().fold(0f32, |m, v| m.max(v.abs()));
+        let ms = at_s(&g, rate, 2, at);
+        // Its first 5 ms already play at the jump floor (-5 LUFS, -8 dB RMS), not the blast's
+        // 0 LUFS (-3 dB RMS).
+        let first = rms_db(&out[ms(0.0)..ms(0.005)]);
+        assert!(first < -7.5, "first 5 ms {first:.1}");
+        // Peaks never pass the ceiling.
+        let peak = out[ms(0.0)..].iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!(peak <= db_to_gain(super::super::CEILING_DBTP) + 1e-3, "peak {peak}");
-        // Seconds on, the jump guard has let go and the slow estimate holds it down instead:
-        // never louder than while held.
-        let late = rms_db(&out[ms(5.5)..ms(6.0)]);
-        assert!(late < early + 1.0 && late > -25.0, "late {late:.1} early {early:.1}");
-        let profile: Vec<i32> = (0..60).map(|t| rms_db(&out[ms(t as f64 * 0.1)..ms(t as f64 * 0.1 + 0.1)]).round() as i32).collect();
-        assert!(profile.iter().all(|p| (*p as f64) < early + 1.5), "early {early:.1}, by 100 ms: {profile:?}");
+        // Then down to the target with the talk-over fade, and never back up: each 100 ms is no
+        // louder than the one before.
+        let profile: Vec<f64> = (0..59).map(|t| rms_db(&out[ms(t as f64 * 0.1)..ms(t as f64 * 0.1 + 0.1)])).collect();
+        assert!(profile[0] < -7.5 && profile.windows(2).all(|w| w[1] <= w[0] + 0.1), "by 100 ms: {profile:.1?}");
+        let late = rms_db(&out[ms(5.4)..ms(5.9)]);
+        assert!((late - (super::super::TARGET - 3.0)).abs() < 1.0, "late {late:.1}");
         assert!(g.stats.jumped > 0);
+    }
+
+    #[test]
+    fn a_loud_start_is_held_from_its_first_sample() {
+        super::super::set_for_test(true);
+        // A new sound out of nothing, at full scale from its first sample.
+        let rate = 44_100;
+        let s = sine(rate, 2, 300.0, 0.0, 1.0, 0.0);
+        let mut g = Guard::new(rate, 2);
+        let out = run(&mut g, &s);
+        let ms = at_s(&g, rate, 2, 0);
+        let first = rms_db(&out[ms(0.0)..ms(0.005)]);
+        assert!(first < -7.5, "first 5 ms {first:.1}");
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak <= db_to_gain(super::super::CEILING_DBTP) + 1e-3, "peak {peak}");
+    }
+
+    #[test]
+    fn a_gradual_rise_comes_down_with_the_fade() {
+        super::super::set_for_test(true);
+        // A tone growing 1 dB a second from -30 to 0 dBFS: never a jump, only the steady gain
+        // (moving with the talk-over fade), and by the end it's well under what came in.
+        let rate = 48_000;
+        let secs = 30.0;
+        let n = (rate as f64 * secs) as usize;
+        let s: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let t = i as f64 / rate as f64;
+                let v = (db_to_gain((-30.0 + t) as f32) as f64 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as f32;
+                [v, v]
+            })
+            .collect();
+        let mut g = Guard::new(rate, 2);
+        let out = run(&mut g, &s);
+        assert_eq!(g.stats.jumped, 0);
+        let end = (n - rate as usize) * 2;
+        let (o, x) = (rms_db(&out[end..]), rms_db(&s[end - g.la * 2..s.len() - g.la * 2]));
+        assert!(o < x - 5.0, "out {o:.1}, in {x:.1}");
     }
 
     #[test]
