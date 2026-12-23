@@ -183,7 +183,6 @@ fn request_text(set: &Set, task: &Value) -> String {
         text.push_str(&crate::agent::pages_note(&crate::ask::pages_list(&pages)));
     }
     let wins = windows(set, task);
-    let front = wins.lines().find(|l| l.ends_with("[focused]")).and_then(|l| l.split(" | ").nth(1)).unwrap_or("").to_string();
     let request = task["request"].as_str().unwrap_or(say);
     let asked = format!("{request} {say}");
     text.push_str(&crate::agent::open_windows_note(&wins));
