@@ -283,7 +283,7 @@ mod tests {
     fn only_models_that_may_teach() {
         noticed_in_action("open spottify", "pano:anthropic:claude-opus-5-5", &serde_json::json!({"app": "Spotify"}));
         assert!(PENDING.lock().unwrap().is_empty());
-        noticed_in_action("open spottify", "pano:projord:projord-1", &serde_json::json!({"app": "Spotify"}));
+        noticed_in_action("open spottify", "pano:projord:projord-standard", &serde_json::json!({"app": "Spotify"}));
         assert_eq!(PENDING.lock().unwrap().as_slice(), &[("spottify".to_string(), "Spotify".to_string())]);
         PENDING.lock().unwrap().clear();
     }

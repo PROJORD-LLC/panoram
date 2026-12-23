@@ -642,6 +642,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // Projord's AI: the level's models in order, then the levels above (projord.rs `chain`); the
     // task keeps to the one that answers, so its prompt cache holds.
     let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
+    // Where the task stands, for Projord's server choosing which of its models answers
+    // (projord.rs `Hint`): the step each request decides, and the steps in a row that got nowhere.
+    let mut stuck_steps = 0u32;
+    crate::projord::set_task_progress(1, 0);
     let mut chain = if projord { crate::projord::chain(level) } else { Vec::new() };
     if projord {
         crate::projord::set_step_deadline(Some(level));
@@ -687,9 +691,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         if cancelled(ctx) {
             return Ok(("Stopped.".into(), "stopped"));
         }
+        let by = turn.model.as_deref().map(|m| format!(" ({m})")).unwrap_or_default();
         ui.trace(match turn.calls.len() {
-            0 => format!("AI answered in {:.1}s: finished", asked.elapsed().as_secs_f32()),
-            n => format!("AI answered in {:.1}s: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
+            0 => format!("AI answered in {:.1}s{by}: finished", asked.elapsed().as_secs_f32()),
+            n => format!("AI answered in {:.1}s{by}: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
         });
         let say = turn.text.trim().to_string();
         if turn.calls.is_empty() && projord && !cancelled(ctx) {
@@ -783,7 +788,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             }
             let _ = ctx.speak.send(spoken(&summary));
             if let Some((actions, every)) = plan.repeat.take() {
-                acting.set(crate::actor::for_settings(&settings));
+                acting.set(actor_of(&settings, &turn));
                 run_repeat(ctx, &mut hands, shot.scale, &actions, every, stats);
                 return Ok((summary, "repeated"));
             }
@@ -807,13 +812,18 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         // What the AI says it's doing is one more reason to ask before a click (screen_guard.rs).
         crate::screen_guard::set_described(&say);
 
-        acting.set(crate::actor::for_settings(&settings));
+        acting.set(actor_of(&settings, &turn));
+        let failed_before = stats.failed_actions;
         let outs = execute_batch(ctx, &mut hands, &mut shot, &mut view, &turn.calls, stats, &mut plan, &format!("{} {}", h.request, user_words(h)));
         if cancelled(ctx) {
             return Ok(("Stopped.".into(), "stopped"));
         }
         steps += 1;
         since_start += 1;
+        // A step got nowhere when an action failed or the screen didn't change.
+        let unchanged = outs.iter().any(|o| o.text.contains(NOTHING_CHANGED) || o.text.contains(NO_CHANGE));
+        stuck_steps = if stats.failed_actions > failed_before || unchanged { stuck_steps + 1 } else { 0 };
+        crate::projord::set_task_progress(steps as u32 + 1, stuck_steps);
         if !plan.ongoing && steps >= MAX_TURNS {
             let msg = "I stopped because the task was taking too many steps.".to_string();
             ctx.ui.message(msg.clone());
@@ -862,7 +872,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             if !projord {
                 settings = with_model(&settings, &ctx.settings.agent_model);
             }
-            ui.log(format!("Handing this to {}, the stronger model.", settings.agent_model));
+            // Projord's own models go by Projord AI wherever a name shows.
+            let name = if settings.provider == crate::config::Provider::Projord { "Projord AI" } else { settings.agent_model.as_str() };
+            ui.log(format!("Handing this to {name}, the stronger model."));
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
             shot = screen::capture()?;
             hands.note_focus();
@@ -958,6 +970,15 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
                 Err(e) => return Err(e),
             };
         }
+    }
+}
+
+/// Who acts for this turn (actor.rs): the model the settings name, or for Projord's own model,
+/// the one of its models that answered.
+fn actor_of(settings: &crate::config::RunSettings, turn: &brain::Turn) -> String {
+    match &turn.model {
+        Some(m) if settings.provider == crate::config::Provider::Projord => crate::actor::for_model(settings.provider, m),
+        _ => crate::actor::for_settings(settings),
     }
 }
 

@@ -81,10 +81,56 @@ pub const ROUTES: [(Level, &[Route]); 3] = [
 pub const LUNA: &str = "gpt-6-luna";
 pub const SONNET: &str = "claude-sonnet-5-5";
 
-/// Projord's own model: an open-weight vision model Projord hosts, through the relay's
-/// `/api/ai/projord/` route (projord-accounts docs/PROJORD-MODEL.md). It speaks the OpenAI Chat
-/// Completions format, as a model on this computer does.
-pub const OWN_MODEL: &str = "projord-1";
+/// Projord's own model, as Panoram asks for it: open-weight vision models Projord hosts, through
+/// the relay's `/api/ai/projord/` route (projord-accounts docs/PROJORD-MODEL.md). They speak the
+/// OpenAI Chat Completions format, as a model on this computer does. Projord serves three
+/// (projord-lite, projord-standard and projord-max, least to most complex); asked for
+/// `projord-auto`, its server decides which answers each request, from the request and the
+/// [`Hint`] sent with it. The reply names the one that answered ([`answered`]).
+pub const OWN_MODEL: &str = "projord-auto";
+
+/// Which of Projord's models answered a reply from its route: the relay's `x-projord-model`
+/// header (put in the reply's `model` by llm.rs `post_json`), else the reply's own `model`. None
+/// when it names none, or only the name asked for.
+pub fn answered(v: &Value) -> Option<String> {
+    let m = v["model"].as_str()?.trim();
+    (m.starts_with("projord-") && m != OWN_MODEL).then(|| m.to_string())
+}
+
+/// What Panoram tells Projord's server about a request on its own model, for the server's choice
+/// of which of its models answers: sent as `"projord": {"effort", "stuck", "step"}` in the body
+/// (llm.rs `local_extras`). Everything but a task's steps is quick, step 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hint {
+    /// The task is on the hard level (agent.rs: what the router and gate decided wasn't a quick
+    /// command, or a quick one that stepped up); otherwise quick.
+    pub complex: bool,
+    /// How many steps in a row the task has failed or changed nothing on the screen.
+    pub stuck: u32,
+    /// The step this request decides, from 1; 0 outside a task.
+    pub step: u32,
+}
+
+impl Hint {
+    pub fn json(self) -> Value {
+        serde_json::json!({ "effort": if self.complex { "complex" } else { "quick" }, "stuck": self.stuck, "step": self.step })
+    }
+}
+
+thread_local! {
+    static HINT: std::cell::Cell<Hint> = const { std::cell::Cell::new(Hint { complex: false, stuck: 0, step: 0 }) };
+}
+
+/// This thread's [`Hint`] for its next request on Projord's own model.
+pub fn hint() -> Hint {
+    HINT.with(|h| h.get())
+}
+
+/// Where this thread's task is: the step its next request decides (from 1), and how many steps in
+/// a row have failed or changed nothing.
+pub fn set_task_progress(step: u32, stuck: u32) {
+    HINT.with(|h| h.set(Hint { step, stuck, ..h.get() }));
+}
 
 /// Whether Projord's own model is one of the models ([`set_own_model`], from
 /// `Config::projord_model_off`). On from launch: the router picks it when it's the best choice.
@@ -100,13 +146,28 @@ pub fn set_own_model(on: bool) {
 /// 2026, projord-ai/cloud/projord-model/COST.md: 72.5% of 240 tasks, 93.6% of clicks on target), but not
 /// yet beside the models above on the same runs (no company keys on the measuring computer), so
 /// for simple and everyday requests it comes after them, the next company when they fail.
-/// projord-ai/cloud/projord-model/compare_routes.py gives its place once they're compared. Not for hard
-/// ones: it can't search the web and isn't measured on long tasks.
+/// projord-ai/cloud/projord-model/compare_routes.py gives its place once they're compared. Hard
+/// tasks too (owner, Dec 22, 2026): Projord's server picks which of its models answers, and the
+/// hint tells it the step is complex. Questions that search the web never get it
+/// ([`question_chain`]): it can't search the web.
 fn own_model_place(level: Level) -> Option<usize> {
     match level {
-        Level::Simple | Level::Everyday => Some(usize::MAX),
-        Level::Hard => None,
+        Level::Simple | Level::Everyday | Level::Hard => Some(usize::MAX),
     }
+}
+
+/// A question's models: [`chain`] at its level, without Projord's own model when it searches the web.
+pub fn question_chain(web: bool) -> Vec<RunSettings> {
+    question_chain_with(web, OWN_MODEL_ON.load(Ordering::Relaxed))
+}
+
+/// [`question_chain`], with Projord's own model on or off.
+pub fn question_chain_with(web: bool, own: bool) -> Vec<RunSettings> {
+    let mut out = chain_with(question_level(web), own);
+    if web {
+        out.retain(|s| s.provider != Provider::Projord);
+    }
+    out
 }
 
 /// A level's models, best first, with Projord's own model in its place when `own` is on.
@@ -349,9 +410,11 @@ thread_local! {
 }
 
 /// Sets the deadline for this thread's relay requests (a task's steps), or None.
+/// The level also sets whether the task is complex for [`Hint`]; None ends the task's hint too.
 pub fn set_step_deadline(level: Option<Level>) {
     let d = level.map(|l| if l == Level::Hard { STEP_DEADLINE_HARD } else { STEP_DEADLINE_EVERYDAY });
     STEP_DEADLINE.with(|c| c.set(d));
+    HINT.with(|h| h.set(if level.is_some() { Hint { complex: level == Some(Level::Hard), ..h.get() } } else { Hint::default() }));
 }
 
 /// This thread's deadline for a relay request's answer to start, if any.
@@ -486,16 +549,17 @@ fn task_id() -> Option<String> {
     TASK.with(|t| t.borrow().clone())
 }
 
-/// This thread's relay context (the task id and the step deadline), for a helper thread that
-/// makes the task's request (agent.rs, so Stop needn't wait for it).
-pub fn thread_context() -> (Option<String>, Option<Duration>) {
-    (task_id(), step_deadline())
+/// This thread's relay context (the task id, the step deadline and the [`Hint`]), for a helper
+/// thread that makes the task's request (agent.rs, so Stop needn't wait for it).
+pub fn thread_context() -> (Option<String>, Option<Duration>, Hint) {
+    (task_id(), step_deadline(), hint())
 }
 
 /// Takes on another thread's relay context ([`thread_context`]).
-pub fn adopt(c: (Option<String>, Option<Duration>)) {
+pub fn adopt(c: (Option<String>, Option<Duration>, Hint)) {
     TASK.with(|t| *t.borrow_mut() = c.0);
     STEP_DEADLINE.with(|d| d.set(c.1));
+    HINT.with(|h| h.set(c.2));
 }
 
 /// Whether a request goes to Projord's relay (its answers carry usage, and 429 can mean out of
@@ -1336,9 +1400,11 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
             assert_eq!(chain[own].agent_model, OWN_MODEL);
             assert!(chain[own].projord && chain[own].api_key.is_empty(), "through the relay, with the sign-in");
         }
-        // Not for hard ones (no web search of its own): a web question never gets it.
-        assert_eq!(routes_with(Level::Hard, true), routes_with(Level::Hard, false));
-        assert!(chain_with(question_level(true), true).iter().all(|s| s.provider != Provider::Projord));
+        // Hard tasks get it last too, but a web question never does (no web search of its own).
+        let hard = routes_with(Level::Hard, true);
+        assert_eq!(hard.last(), Some(&Route { provider: Provider::Projord, model: OWN_MODEL }));
+        assert!(question_chain_with(true, true).iter().all(|s| s.provider != Provider::Projord));
+        assert!(question_chain_with(false, true).iter().any(|s| s.provider == Provider::Projord));
         // Each model once, however many levels a request steps up through.
         let models: Vec<String> = chain_with(Level::Simple, true).into_iter().map(|s| s.agent_model).collect();
         assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len());
@@ -1424,6 +1490,40 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         assert_eq!(task_id(), None, "none once the task ends");
         let _next = task_scope();
         assert_ne!(task_id(), Some(first), "a new id for each task");
+    }
+
+    #[test]
+    fn tells_projords_server_about_the_request() {
+        // Outside a task: quick, step 0.
+        assert_eq!(hint().json(), serde_json::json!({ "effort": "quick", "stuck": 0, "step": 0 }));
+        {
+            let _task = task_scope();
+            set_task_progress(1, 0);
+            set_step_deadline(Some(Level::Everyday));
+            assert_eq!(hint(), Hint { complex: false, stuck: 0, step: 1 });
+            set_task_progress(4, 2);
+            // Stepping up to the hard level keeps the count.
+            set_step_deadline(Some(Level::Hard));
+            assert_eq!(hint().json(), serde_json::json!({ "effort": "complex", "stuck": 2, "step": 4 }));
+            // A helper thread making the request carries the same hint.
+            let c = thread_context();
+            let seen = std::thread::spawn(move || {
+                adopt(c);
+                hint()
+            })
+            .join()
+            .unwrap();
+            assert_eq!(seen, hint());
+        }
+        assert_eq!(hint(), Hint::default(), "none once the task ends");
+    }
+
+    #[test]
+    fn reads_which_model_answered() {
+        assert_eq!(answered(&serde_json::json!({ "model": "projord-standard" })).as_deref(), Some("projord-standard"));
+        assert_eq!(answered(&serde_json::json!({ "model": OWN_MODEL })), None, "only the name asked for");
+        assert_eq!(answered(&serde_json::json!({ "model": "gpt-6-luna" })), None);
+        assert_eq!(answered(&serde_json::json!({})), None);
     }
 
     #[test]

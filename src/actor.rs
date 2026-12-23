@@ -165,7 +165,7 @@ pub fn for_model(provider: crate::config::Provider, model: &str) -> String {
         Provider::OpenAI => format!("pano:openai:{model}"),
         Provider::Gemini => format!("pano:google:{model}"),
         Provider::Local => format!("pano:local:{model}"),
-        // Projord's own model (projord-1), through the relay.
+        // Projord's own models (projord-lite, -standard, -max), through the relay.
         Provider::Projord => format!("pano:projord:{model}"),
         Provider::OpenRouter => {
             // "anthropic/claude-sonnet-4.5": the company, then its model.
