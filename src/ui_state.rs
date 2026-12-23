@@ -48,10 +48,7 @@ impl UiHandle {
                 log: Vec::new(),
                 skip_user: false,
             })),
-            captions: Arc::new(Captions {
-                ctx: Mutex::new(Some(ctx.clone())),
-                ..Default::default()
-            }),
+            captions: Arc::new(Captions::default()),
             ctx,
         }
     }
@@ -113,7 +110,7 @@ impl UiHandle {
     /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
-        // macOS/Linux show it in the main window, which must redraw to pick it up.
+        // Wakes eframe's loop, which runs `App::logic`.
         self.ctx.request_repaint();
     }
 
@@ -147,12 +144,6 @@ impl UiHandle {
         crate::overlay::wake();
         self.ctx.request_repaint();
         Busy(self.captions.clone())
-    }
-
-    /// The newest error since the last clear, if any.
-    pub fn last_error(&self) -> Option<String> {
-        let d = self.inner.lock().ok()?;
-        d.log.iter().rev().find(|e| e.kind == Kind::Error).map(|e| e.text.clone())
     }
 
     /// A behind-the-scenes event.
@@ -305,8 +296,6 @@ pub struct Captions {
     busy: std::sync::atomic::AtomicUsize,
     /// How many lines to read were shown (see [`UiHandle::said_count`]).
     said: std::sync::atomic::AtomicU64,
-    /// To wake the main window when a caption is clicked.
-    ctx: Mutex<Option<eframe::egui::Context>>,
 }
 
 /// Holds Panoram "busy" while alive.
@@ -432,7 +421,7 @@ impl Captions {
         crate::overlay::wake();
     }
 
-    /// The latest caption's id and text (the main window shows it on macOS and Linux).
+    /// The latest caption's id and text.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn get(&self) -> (u64, String) {
         self.latest.lock().map(|l| (l.id, crate::overlay::plain(&l.text))).unwrap_or_default()
@@ -441,14 +430,6 @@ impl Captions {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn get_full(&self) -> Shown {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
-    }
-
-    /// A caption was clicked: open the chat in the main window.
-    pub fn open_chat(&self) {
-        crate::chat::open();
-        if let Some(ctx) = self.ctx.lock().ok().and_then(|c| c.clone()) {
-            ctx.request_repaint();
-        }
     }
 }
 

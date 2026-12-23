@@ -63,18 +63,6 @@ impl Provider {
         }
     }
 
-    /// Short steps for getting a key, shown when hovering the "Get a key" link.
-    pub fn key_steps(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "1. Sign in to the Claude Console (or create an account).\n2. Click \"Create Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits under Billing first: usage is pay-as-you-go.\n\nA Claude Pro or Max subscription doesn't include API access.",
-            Provider::OpenAI => "1. Sign in to the OpenAI Platform (or create an account).\n2. Click \"Create new secret key\", name it Panoram, and copy it.\n3. Paste it here. Add a payment method under Billing first.\n\nA ChatGPT Plus subscription doesn't include API access.",
-            Provider::Gemini => "1. Sign in to Google AI Studio with your Google account.\n2. Click \"Create API key\" and copy it.\n3. Paste it here. There's a free tier with lower limits.",
-            Provider::OpenRouter => "1. Sign in to OpenRouter (or create an account).\n2. Click \"Create API Key\", name it Panoram, and copy it.\n3. Paste it here. Add credits for the best models; a few free models work without any, with a daily limit.",
-            Provider::Projord => "",
-            Provider::Local => "Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.",
-        }
-    }
-
     /// The address of a service that speaks the OpenAI format; empty for the others. Local's
     /// address is the user's, from [`Config::local_url`].
     pub fn fixed_url(self) -> &'static str {

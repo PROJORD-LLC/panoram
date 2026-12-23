@@ -93,8 +93,8 @@ impl std::error::Error for ApiError {}
 
 pub enum SignIn {
     Done(User),
-    /// Sign-up was never finished: a code was emailed; pass it to `verify`.
-    NeedsCode { account_id: String },
+    /// Sign-up was never finished: a code was emailed, and the account page finishes it.
+    NeedsCode,
 }
 
 fn agent() -> &'static ureq::Agent {
@@ -192,20 +192,6 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Access>> {
     SESSION.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// Creating an account and resetting a password need Turnstile's bot check, which only runs in a
-// web page, so for these two the sign-in form opens accounts.projord.com in the browser. The page
-// names Panoram, its emails say Panoram, and when it's done it says to come back here and sign in.
-
-/// The page for creating a Projord account.
-pub fn sign_up_url() -> String {
-    format!("{ACCOUNTS_URL}/sign-up?product={PRODUCT}") // gate: a page opened in the browser
-}
-
-/// The page for resetting a forgotten password.
-pub fn forgot_url() -> String {
-    format!("{ACCOUNTS_URL}/forgot?product={PRODUCT}") // gate: a page opened in the browser
-}
-
 /// Who is signed in on this computer, without asking the service. None when nobody is.
 pub fn signed_in() -> Option<User> {
     load().map(|s| s.user)
@@ -216,8 +202,7 @@ pub fn sign_in(email: &str, password: &str) -> Result<SignIn> {
     let mut access = lock();
     let (status, body) = post("/api/sign-in", serde_json::json!({ "email": email.trim(), "password": password }))?;
     if status == 202 || body["needs_code"].as_bool() == Some(true) {
-        let account_id = body["account_id"].as_str().unwrap_or_default().to_string();
-        return Ok(SignIn::NeedsCode { account_id });
+        return Ok(SignIn::NeedsCode);
     }
     Ok(SignIn::Done(keep(&body, &mut access)?))
 }
@@ -231,15 +216,6 @@ fn agreement_first() -> Result<()> {
         Err(Outcome::ProjordDown) => Err(anyhow!("Projord's servers aren't answering. Try again in a moment.")),
         Err(_) => Err(anyhow!("Your agreement to the terms needs to be given again before you sign in.")),
     }
-}
-
-/// Finishes a sign-up with the 6-digit code that was emailed.
-pub fn verify(account_id: &str, code: &str) -> Result<User> {
-    agreement_first()?;
-    let mut access = lock();
-    let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
-    let (_, body) = post("/api/sign-up/verify", serde_json::json!({ "account_id": account_id, "code": code }))?;
-    keep(&body, &mut access)
 }
 
 // --- Agreeing again --------------------------------------------------------------------------------
@@ -644,7 +620,7 @@ pub fn check() -> Result<Vec<String>> {
     let mut out = vec![];
     let user = match sign_in(&email, &password)? {
         SignIn::Done(u) => u,
-        SignIn::NeedsCode { .. } => return Err(anyhow!("that account's sign-up isn't finished")),
+        SignIn::NeedsCode => return Err(anyhow!("that account's sign-up isn't finished")),
     };
     out.push(format!("signed in: {}", user.id));
     out.push(format!("stored: {}", signed_in().as_ref() == Some(&user)));

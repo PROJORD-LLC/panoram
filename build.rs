@@ -67,7 +67,6 @@ fn minify_embedded() {
         ("assets/sounds/facts.json", "sounds-facts.json"),
         ("src/neural/speech.wgsl", "speech.wgsl"),
         ("src/neural/shaders.wgsl", "shaders.wgsl"),
-        ("src/backdrop.wgsl", "backdrop.wgsl"),
     ] {
         println!("cargo:rerun-if-changed={from}");
         let text = std::fs::read_to_string(root.join(from)).unwrap_or_else(|e| panic!("reading {from}: {e}"));
@@ -248,12 +247,12 @@ fn civil_date(days: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The fonts Panoram embeds, compressed into OUT_DIR (theme.rs unpacks each once): about half
+/// The font Panoram embeds, compressed into OUT_DIR (fonts.rs unpacks it once): about half
 /// the size in the program, for a millisecond or so at start.
 fn compress_fonts() {
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    for name in ["Inter-Regular.ttf", "Inter-SemiBold.ttf"] {
+    for name in ["Inter-SemiBold.ttf"] {
         let src = format!("assets/fonts/{name}");
         println!("cargo:rerun-if-changed={src}");
         let data = std::fs::read(&src).expect("reading a font");

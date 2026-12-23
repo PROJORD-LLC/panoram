@@ -420,7 +420,7 @@ fn split_code(word: &str) -> Option<(&str, &str)> {
 
 pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
     static FONT: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::theme::inter_semibold()).ok()).as_ref()
+    FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::fonts::inter_semibold()).ok()).as_ref()
 }
 
 /// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
@@ -2776,9 +2776,8 @@ mod imp {
                 bar.game_pointer(if released { crate::games::Ev::Up } else { crate::games::Ev::Move }, mx, my);
                 game_held = !released;
             } else if released && bar.release() {
-                match bar.take_link() {
-                    Some(url) => open_page(url),
-                    None => captions.open_chat(),
+                if let Some(url) = bar.take_link() {
+                    open_page(url);
                 }
             }
             if let Some(cmd) = captions.take_command() {
@@ -3155,11 +3154,8 @@ mod other {
                 bar.drag_to(mx, my);
             }
             if !down && bar.dragging() && bar.release() {
-                match bar.take_link() {
-                    Some(url) => {
-                        crate::connect::open_page(url);
-                    }
-                    None => captions.open_chat(),
+                if let Some(url) = bar.take_link() {
+                    crate::connect::open_page(url);
                 }
             }
             if let Some(cmd) = captions.take_command() {

@@ -176,18 +176,6 @@ fn parse(v: &Value) -> Totals {
     }
 }
 
-/// 1234567 -> "1,234,567".
-pub fn group(x: u64) -> String {
-    let s = x.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {
@@ -210,7 +198,6 @@ mod tests {
         let t = parse(&r);
         assert_eq!((t.input, t.cached, t.output), (1200, 1000, 40));
         assert_eq!(cost_usd(&r), Some(0.0031));
-        assert_eq!(group(1234567), "1,234,567");
         // Claude Opus 5.5: 1,000 new + 10,000 cached + 2,000 written (1h) input, 500 output.
         let c = cost_usd(&json!({"model": "claude-opus-5-5", "usage": {"input_tokens": 1000,
             "cache_read_input_tokens": 10000, "cache_creation_input_tokens": 2000,
@@ -221,6 +208,5 @@ mod tests {
         assert!(price("gpt-6.3-astra").is_none());
         assert_eq!(dollars(0.0873), "$0.087");
         assert_eq!(dollars(1.236), "$1.24");
-        assert_eq!(group(12), "12");
     }
 }

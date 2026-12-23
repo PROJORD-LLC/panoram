@@ -1,58 +1,11 @@
-//! The models each AI service offers, for the model dropdowns. Fetched from the service's own
-//! model list with the user's key, so the choices stay current without an app update, and only
-//! include models that key can use.
+//! The models each AI service offers, for choosing models by voice. Fetched from the service's
+//! own model list with the user's key, so the choices stay current without an app update, and
+//! only include models that key can use.
 
 use crate::config::Provider;
 use anyhow::Result;
 use serde_json::Value;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-#[derive(Clone, PartialEq)]
-pub enum List {
-    Loading,
-    /// Model ids, newest first.
-    Ready(Vec<String>),
-    Failed,
-}
-
-/// The fetched lists, one per service, each tied to the key it was fetched with.
-#[derive(Clone, Default)]
-pub struct Catalog {
-    lists: Arc<Mutex<HashMap<Provider, (String, List)>>>,
-}
-
-impl Catalog {
-    /// The list for this service and key (for Local: the server's address). Starts fetching it
-    /// (in the background) the first time it's asked for, and again when the key changes.
-    pub fn get(&self, p: Provider, key: &str, ctx: &eframe::egui::Context) -> Option<List> {
-        let key = key.trim();
-        // Too short to be a real key: someone is still typing or pasting it.
-        if (p.needs_key() && key.len() < 20) || key.is_empty() {
-            return None;
-        }
-        let mut lists = self.lists.lock().ok()?;
-        if let Some((k, list)) = lists.get(&p) {
-            if k == key {
-                return Some(list.clone());
-            }
-        }
-        lists.insert(p, (key.to_string(), List::Loading));
-        let (me, key, ctx) = (self.clone(), key.to_string(), ctx.clone());
-        std::thread::spawn(move || {
-            let list = fetch(p, &key).map(List::Ready).unwrap_or(List::Failed);
-            if let Ok(mut lists) = me.lists.lock() {
-                // Only if the key wasn't changed again meanwhile.
-                if lists.get(&p).is_some_and(|(k, _)| *k == key) {
-                    lists.insert(p, (key, list));
-                }
-            }
-            ctx.request_repaint();
-        });
-        Some(List::Loading)
-    }
-}
 
 /// The models this service offers this key (for Local: the server's address), newest first.
 pub fn list(p: Provider, key: &str) -> Result<Vec<String>> {
