@@ -131,6 +131,7 @@ mod profile;
 mod projord;
 mod voice_check;
 mod voiceprint;
+mod wake;
 mod fetch;
 mod bundle;
 mod free_model;

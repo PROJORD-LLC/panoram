@@ -400,7 +400,7 @@ fn print() -> Option<Vec<f32>> {
 /// The engine's window: one second (100 frames of 10 ms). gate.py measured it as good as two
 /// seconds on spoken commands, at half the work.
 pub const FRAMES: usize = 100;
-const MELS: usize = 80;
+pub(crate) const MELS: usize = 80;
 const DIM: usize = 256;
 /// Each of the model's last 2,560 rows (256 channels × 10 frequency bands) over 13 steps.
 const ROWS: usize = 2560;
@@ -588,16 +588,16 @@ pub fn similarity(a: &[f32], b: &[f32]) -> f32 {
 // ---------------------------------------------------------------------------------------------
 // Kaldi filterbank features, as WeSpeaker computes them (projord-ai/training/voiceprint/fbank.py)
 
-const FRAME: usize = 400;
-const HOP: usize = 160;
-const FFT: usize = 512;
+pub(crate) const FRAME: usize = 400;
+pub(crate) const HOP: usize = 160;
+pub(crate) const FFT: usize = 512;
 
 fn mel(f: f64) -> f64 {
     1127.0 * (1.0 + f / 700.0).ln()
 }
 
 /// (80, 257) triangular filters on Kaldi's mel scale, 20 Hz to 8 kHz.
-fn mel_banks() -> Vec<f32> {
+pub(crate) fn mel_banks() -> Vec<f32> {
     let (lo, hi) = (mel(20.0), mel(8000.0));
     let delta = (hi - lo) / (MELS + 1) as f64;
     let bins = FFT / 2 + 1;
@@ -615,7 +615,7 @@ fn mel_banks() -> Vec<f32> {
 }
 
 /// 80 log mel energies per 10 ms (frames × 80), each band's mean over the clip taken off.
-fn fbank(pcm16: &[f32], banks: &[f32], fft: &Fft) -> Vec<f32> {
+pub(crate) fn fbank(pcm16: &[f32], banks: &[f32], fft: &Fft) -> Vec<f32> {
     if pcm16.len() < FRAME {
         return vec![];
     }
@@ -660,14 +660,14 @@ fn fbank(pcm16: &[f32], banks: &[f32], fft: &Fft) -> Vec<f32> {
 }
 
 /// A radix-2 complex FFT of one size.
-struct Fft {
+pub(crate) struct Fft {
     n: usize,
     cos: Vec<f64>,
     sin: Vec<f64>,
 }
 
 impl Fft {
-    fn new(n: usize) -> Fft {
+    pub(crate) fn new(n: usize) -> Fft {
         let (cos, sin) = (0..n / 2).map(|k| {
             let a = -2.0 * std::f64::consts::PI * k as f64 / n as f64;
             (a.cos(), a.sin())

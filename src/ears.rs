@@ -151,25 +151,20 @@ pub fn spawn(
         .expect("spawn ears thread");
 }
 
-fn run(
-    running: &AtomicBool,
-    echo: &Echo,
-    out: &Sender<Heard>,
-    ui: &UiHandle,
-    voice: &VoiceMeter,
-) -> Result<()> {
-    // The multilingual model, which also names each sentence's language (lang/mod.rs), heard
-    // first in the default language; see whisper.rs `hearing_dir`.
-    let lang = crate::lang::default();
-    let dir = whisper::ready(ui)?;
-    if !running.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    ui.status("Loading speech model…");
-    let mut stt = Stt::load(&dir)?;
-    stt.set_language(lang)?;
-    crate::device::note("speech", stt.describe());
+/// The microphone as Panoram listens to it, awake (here) or asleep (sleep.rs): mono chunks on
+/// `rx` at `rate`, with what the speakers play taken out first (aec.rs) where it can be recorded.
+pub(crate) struct Mic {
+    pub rx: Receiver<Vec<f32>>,
+    pub rate: usize,
+    /// What the speakers play, when it can be recorded: the canceller's reference, and what
+    /// transcriptions are checked against.
+    pub playback: Option<crate::playback::Playback>,
+    /// Closing it (dropping) stops the microphone.
+    pub stream: cpal::Stream,
+}
 
+/// Opens the default microphone and starts it.
+pub(crate) fn open_mic() -> Result<Mic> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -231,6 +226,29 @@ fn run(
         other => bail!("unsupported microphone sample format {other:?}"),
     };
     stream.play()?;
+    Ok(Mic { rx, rate, playback, stream })
+}
+
+fn run(
+    running: &AtomicBool,
+    echo: &Echo,
+    out: &Sender<Heard>,
+    ui: &UiHandle,
+    voice: &VoiceMeter,
+) -> Result<()> {
+    // The multilingual model, which also names each sentence's language (lang/mod.rs), heard
+    // first in the default language; see whisper.rs `hearing_dir`.
+    let lang = crate::lang::default();
+    let dir = whisper::ready(ui)?;
+    if !running.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    ui.status("Loading speech model…");
+    let mut stt = Stt::load(&dir)?;
+    stt.set_language(lang)?;
+    crate::device::note("speech", stt.describe());
+
+    let Mic { rx, rate, playback, stream } = open_mic()?;
     if playback.is_some() {
         ui.log("Also listening to this computer's own sound, to take it out of what the microphone hears.");
     } else {
