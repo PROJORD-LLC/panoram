@@ -632,6 +632,10 @@ impl Hands {
         let k = self.ipp / scale;
         let to_input = |(x, y): (i64, i64)| (((x as f64) * k).round() as i32, ((y as f64) * k).round() as i32);
         let here = self.last_at.or_else(|| self.enigo.location().ok()).unwrap_or((0, 0));
+        // Safeguard: a security warning on screen (a dangerous site, a scam page, an unknown
+        // program, an administrator prompt, an antivirus alert, a lookalike sign-in page) stops
+        // the keyboard and mouse until the user's spoken yes (stop_signs.rs).
+        crate::stop_signs::before_step(action, &to_input, here)?;
         crate::screen_guard::check(action, &to_input, here)?;
         // Using the keyboard or mouse: from here your own key or click takes over (takeover.rs).
         if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
@@ -655,9 +659,11 @@ impl Hands {
         }
         // Whatever is in front after Panoram's own action is where it's working now.
         self.note_focus();
-        // Watch for the program showing an error, hanging or closing because of it (failsigns.rs).
+        // One of Pano's steps, for the trainer: signs after it are noted on it (actor.rs). Then the
+        // program is watched for an error, a hang or closing because of it (stop_signs/failure.rs).
         if r.is_ok() && !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
-            crate::failsigns::after_step();
+            crate::actor::note_step();
+            crate::stop_signs::after_step();
         }
         r
     }

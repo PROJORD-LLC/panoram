@@ -239,8 +239,13 @@ pub struct Task {
     /// The person used the keyboard or mouse soon after Pano was stopped, taken over or told no:
     /// they redid it themselves (those frames are marked "correction").
     pub person_redid: bool,
-    /// Signs from the system that one of Pano's steps went wrong (failsigns.rs), with when.
+    /// Signs from the system (stop_signs.rs: an error box, a crash, a dangerous site, an
+    /// administrator prompt...), with when. Kept beside `steps` until recordings with steps are
+    /// the only ones the trainer reads; then removed.
     pub signs: Vec<Sign>,
+    /// Pano's keyboard and mouse steps in this request, each with the signs seen after it: the one
+    /// record per step the trainer scores (projord-ai training_program.py).
+    pub steps: Vec<Step>,
     #[serde(skip)]
     ended: Option<Instant>,
 }
@@ -269,6 +274,7 @@ pub fn task_begin(request: &str, actor: Option<&str>) -> u64 {
             person_undid: false,
             person_redid: false,
             signs: Vec::new(),
+            steps: Vec::new(),
             ended: None,
         });
     }
@@ -307,19 +313,51 @@ pub fn task_end(id: u64, outcome: &str) {
     let _ = RUNNING.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
 }
 
-/// A sign from the system, after one of Pano's steps (failsigns::KINDS).
+/// A sign from the system, after one of Pano's steps (stop_signs::KINDS).
 #[derive(Clone, Serialize, Debug)]
 pub struct Sign {
     pub kind: &'static str,
     pub at_unix_ms: i64,
+    /// The step it came after ([`Step::id`]), if Pano had taken one in this request.
+    pub step: Option<u32>,
 }
 
-/// The program showed an error, hung, crashed or closed just after one of Pano's steps.
-pub fn note_sign(id: u64, kind: &'static str) {
-    debug_assert!(crate::failsigns::KINDS.contains(&kind));
+/// One of Pano's keyboard or mouse steps, and what the system showed after it.
+#[derive(Clone, Serialize, Debug)]
+pub struct Step {
+    /// 1, 2, 3... within the request.
+    pub id: u32,
+    /// When the step was sent. Its screenshot is the recording's last frame before this (the
+    /// screen Pano chose it on); the trainer turns that into the step's picture.
+    pub at_unix_ms: i64,
+    /// The signs after it, before Pano's next step.
+    pub signs: Vec<Sign>,
+    /// Room for a person's later "did this go wrong?" label (Gate); none is set yet.
+    pub label: Option<String>,
+}
+
+/// Pano sent a keyboard or mouse step for the running request.
+pub fn note_step() {
+    let Some(id) = running_task() else { return };
     with_task(id, |t| {
+        if t.steps.len() < 500 {
+            let n = t.steps.len() as u32 + 1;
+            t.steps.push(Step { id: n, at_unix_ms: unix_ms(), signs: Vec::new(), label: None });
+        }
+    });
+}
+
+/// A sign from the system (stop_signs::KINDS), noted on the request and on its last step.
+pub fn note_sign(id: u64, kind: &'static str) {
+    debug_assert!(crate::stop_signs::KINDS.contains(&kind));
+    with_task(id, |t| {
+        let step = t.steps.last().map(|s| s.id);
+        let sign = Sign { kind, at_unix_ms: unix_ms(), step };
+        if let Some(s) = t.steps.last_mut().filter(|s| s.signs.len() < 20) {
+            s.signs.push(sign.clone());
+        }
         if t.signs.len() < 50 {
-            t.signs.push(Sign { kind, at_unix_ms: unix_ms() });
+            t.signs.push(sign);
         }
     });
 }

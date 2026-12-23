@@ -282,6 +282,14 @@ fn context(cwd: Option<&str>) -> guard::Context {
 
 /// Whether a tool call goes ahead, and the reason Claude Code is given when it doesn't.
 fn decide(tool: &str, input: &Value, cwd: Option<&str>) -> (bool, String) {
+    // What Pano never does, even after a yes: wiping drives, deleting system folders, turning off
+    // security or updates, changing accounts (stop_signs/never.rs).
+    if matches!(tool.to_ascii_lowercase().as_str(), "bash" | "powershell" | "shell") {
+        let cmd = input["command"].as_str().unwrap_or_default();
+        if let Some(why) = crate::stop_signs::never::command(cmd) {
+            return (false, crate::stop_signs::never::not_done(why));
+        }
+    }
     let cx = context(cwd);
     let verdict = guard::needs_yes_in(tool, input, &cx);
     let allow = match &verdict {
