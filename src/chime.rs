@@ -3,7 +3,8 @@
 //! chime when it closes normally, and five short ones for moments Pano doesn't put into words
 //! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task),
 //! and two that mark Pano taking the mouse and keyboard and handing them back (control.rs).
-//! A timer's end rings "I'm half cra-", mixed from two of those ([`ring`]).
+//! A timer's end rings with the owner's own sound (assets/sounds/timer_ring.wav, carried as FLAC like the rest), over and over
+//! until it's stopped ([`ring`]).
 //! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
 //! The owner's WAV files are the source; Panoram carries a FLAC copy of each (the same samples at
 //! about a sixth of the size), made by scripts/sounds-to-flac.sh. A test fails while any FLAC
@@ -13,7 +14,7 @@
 //! quietly: nothing here can stop Panoram starting or closing.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -30,6 +31,9 @@ static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.fla
 // WAV files replace these two under the same names (then scripts/sounds-to-flac.sh).
 static TAKE_CONTROL: &[u8] = include_bytes!("../assets/sounds/take_control.flac");
 static HAND_BACK: &[u8] = include_bytes!("../assets/sounds/hand_back.flac");
+// The owner's timer ring. Its whole length, the silence at its end included, is how often it
+// rings: it repeats back to back with no gap.
+static TIMER_RING: &[u8] = include_bytes!("../assets/sounds/timer_ring.flac");
 
 #[derive(Clone, Copy, Debug)]
 pub enum Sound {
@@ -128,10 +132,136 @@ fn decode(flac: &'static [u8]) -> Vec<u8> {
     out
 }
 
+/// What Panoram plays from its own files: a chime, or a timer's ring.
+#[derive(Clone, Copy, Debug)]
+pub enum Played {
+    Chime(Sound),
+    TimerRing,
+}
+
+/// How loud a sound plays. Set here in code, never by changing its file, so a quieter or louder
+/// recording lands at its class's level all the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Level {
+    /// The chimes, as their files are.
+    Normal,
+    /// What must be heard across a room (a timer's ring): it starts at the loudest Normal
+    /// sound's level and rises, eased, over [`ALERT_RISE_S`] to [`ALERT_DB`] above it, then holds
+    /// there, never clipping. Each time it starts it starts soft again.
+    Alert,
+}
+
+/// Every sound's level class, in one table: a new sound has to be given one.
+pub fn level(p: Played) -> Level {
+    match p {
+        Played::TimerRing => Level::Alert,
+        Played::Chime(
+            Sound::Intro
+            | Sound::Start
+            | Sound::Quit
+            | Sound::Sleep
+            | Sound::Stopped
+            | Sound::HeardNothing
+            | Sound::Waiting
+            | Sound::TaskFinished
+            | Sound::TakeControl
+            | Sound::HandBack,
+        ) => Level::Normal,
+    }
+}
+
+/// How far above the loudest Normal sound an Alert plays (each over its loudest [`LEVEL_WINDOW_MS`]).
+pub const ALERT_DB: f32 = 6.0;
+/// How long an Alert takes to rise from the Normal level to its own.
+pub const ALERT_RISE_S: f32 = 30.0;
+/// The stretch loudness is compared over: about a syllable or a note, as loudness meters' "momentary" reading.
+const LEVEL_WINDOW_MS: f64 = 400.0;
+/// The highest peak a raised sound may reach (-1 dBFS), so raising never clips.
+const PEAK_LIMIT: f32 = 0.891;
+
+/// The 16-bit samples a played sound comes from.
+fn samples_of(p: Played) -> &'static [u8] {
+    match p {
+        Played::Chime(s) => s.samples(),
+        Played::TimerRing => {
+            static RING: OnceLock<Vec<u8>> = OnceLock::new();
+            RING.get_or_init(|| decode(TIMER_RING))
+        }
+    }
+}
+
+/// The gain a sound plays at: 1 for Normal; for Alert, what puts it [`ALERT_DB`] above the
+/// loudest Normal sound, lowered if that would take its peak past [`PEAK_LIMIT`]. Worked out
+/// from the files once.
+pub fn gain(p: Played) -> f32 {
+    if level(p) == Level::Normal {
+        return 1.0;
+    }
+    static NORMAL: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let normal = *NORMAL.get_or_init(|| {
+        ALL.iter().filter(|s| level(Played::Chime(**s)) == Level::Normal).map(|s| loudest_of(s.samples(), LEVEL_WINDOW_MS)).fold(0.0, f32::max)
+    });
+    let own = samples_of(p);
+    let (loud, peak) = (loudest_of(own, LEVEL_WINDOW_MS), peak_of(own));
+    if loud <= 0.0 || peak <= 0.0 {
+        return 1.0;
+    }
+    (normal * 10f32.powf(ALERT_DB / 20.0) / loud).min(PEAK_LIMIT / peak)
+}
+
+/// The gain `secs` after a sound started: an Alert rises from the Normal level to [`gain`]'s,
+/// eased in and out (smoothstep) over [`ALERT_RISE_S`], continuous to the sample; anything else
+/// stays at [`gain`]. Never above the peak cap, since the end level is already under it.
+pub fn gain_at(p: Played, secs: f32) -> f32 {
+    let end = gain(p);
+    if level(p) != Level::Alert {
+        return end;
+    }
+    rise(end, secs)
+}
+
+/// An Alert's gain `secs` into its rise to `end` (see [`gain_at`]): cheap enough for every sample.
+fn rise(end: f32, secs: f32) -> f32 {
+    let start = end / 10f32.powf(ALERT_DB / 20.0);
+    let t = (secs / ALERT_RISE_S).clamp(0.0, 1.0);
+    start + (end - start) * t * t * (3.0 - 2.0 * t)
+}
+
+/// Every chime, for comparing levels.
+const ALL: [Sound; 10] = [
+    Sound::Intro,
+    Sound::Start,
+    Sound::Quit,
+    Sound::Sleep,
+    Sound::Stopped,
+    Sound::HeardNothing,
+    Sound::Waiting,
+    Sound::TaskFinished,
+    Sound::TakeControl,
+    Sound::HandBack,
+];
+
+/// The ring's left channel as -1 to 1, and its Alert level's gain, for the echo canceller's test.
+#[cfg(test)]
+pub fn ring_for_test() -> (Vec<f32>, f32) {
+    let s = samples_of(Played::TimerRing).chunks_exact(4).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    (s, gain(Played::TimerRing))
+}
+
+/// The highest sample, 0 to 1.
+fn peak_of(samples: &[u8]) -> f32 {
+    samples.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0
+}
+
 /// The sound's level over its loudest stretch of `window_ms` (root mean square of both channels),
 /// for sounds made on the fly to match Pano's chimes (the metronome's clicks).
 pub fn loudest(sound: Sound, window_ms: f64) -> f32 {
-    let s: Vec<f32> = sound.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    loudest_of(sound.samples(), window_ms)
+}
+
+/// [`loudest`] for any 16-bit stereo samples.
+fn loudest_of(samples: &[u8], window_ms: f64) -> f32 {
+    let s: Vec<f32> = samples.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
     let w = ((RATE as f64 * window_ms / 1000.0) as usize * CHANNELS).max(1);
     if s.len() < w {
         return (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
@@ -178,7 +308,7 @@ pub fn play_clip(wav: Arc<Vec<u8>>) -> bool {
         return true;
     }
     let _ = std::thread::Builder::new().name("chime".into()).spawn(move || {
-        let _ = play_bytes(&wav[44..]);
+        let _ = play_bytes(&wav[44..], 1.0);
     });
     true
 }
@@ -243,58 +373,157 @@ pub fn play_and_wait(sound: Sound) {
 
 /// Plays on this thread until the sound ends. None when there's no way to play it.
 fn play_now(sound: Sound) -> Option<()> {
-    play_bytes(sound.samples())
+    play_bytes(sound.samples(), gain(Played::Chime(sound)))
 }
 
-/// The timer's ring: "I'm half cra-" (A, then D B), the chorus line after "give me your answer,
-/// do", made from the Stopped chime's A and the start chime's "Dai-sy" a beat later, rung twice.
-/// Plays without waiting.
+/// Whether a timer's ring is sounding (or starting), and whether it's turned down while someone
+/// talks (media.rs `duck_while_talking`).
+static RINGING: AtomicBool = AtomicBool::new(false);
+static RING_DUCK: AtomicBool = AtomicBool::new(false);
+
+/// Starts the timer's ring: the owner's sound over and over, back to back, until [`stop_ring`]
+/// (a stop word, Esc, cancelling the timer, sleep or quitting). Several timers ending ring as one.
 pub fn ring() {
-    if cfg!(test) {
+    if RINGING.swap(true, Ordering::SeqCst) || cfg!(test) {
         return;
     }
-    let _ = std::thread::Builder::new().name("chime".into()).spawn(|| {
-        let _ = play_bytes(ring_samples());
+    // Esc stops it too, whatever is in front (the key is only watched, never taken).
+    crate::hotkey::watch_escape_while(ringing, || {
+        stop_ring();
+    });
+    let _ = std::thread::Builder::new().name("timer-ring".into()).spawn(|| {
+        if ring_loop(samples_of(Played::TimerRing)).is_none() {
+            // No speakers: nothing sounds, and nothing is left ringing.
+            RINGING.store(false, Ordering::SeqCst);
+        }
     });
 }
 
-/// The ring's samples, mixed once.
-fn ring_samples() -> &'static [u8] {
-    static RING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    RING.get_or_init(|| {
-        let pcm = |s: Sound| -> Vec<i16> { s.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect() };
-        let (a, daisy) = (pcm(Sound::Stopped), pcm(Sound::Start));
-        // Offsets in frames (stereo pairs).
-        let beat = RATE * RING_BEAT_MS / 1000;
-        let again = RATE * RING_AGAIN_MS / 1000;
-        let phrase = (a.len() / CHANNELS).max(beat + daisy.len() / CHANNELS);
-        let total = again + phrase;
-        let mut mix = vec![0f32; total * CHANNELS];
-        let mut add = |src: &[i16], at: usize| {
-            for (i, v) in src.iter().enumerate() {
-                if let Some(m) = mix.get_mut(at * CHANNELS + i) {
-                    *m += *v as f32;
-                }
-            }
-        };
-        for start in [0, again] {
-            add(&a, start);
-            add(&daisy, start + beat);
-        }
-        // Back to 16 bits, no louder than the chimes themselves.
-        let peak = mix.iter().fold(0f32, |m, v| m.max(v.abs()));
-        let own = a.iter().chain(&daisy).fold(0f32, |m, v| m.max((*v as f32).abs()));
-        let k = if peak > own && peak > 0.0 { own / peak } else { 1.0 };
-        mix.iter().flat_map(|v| ((v * k).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes()).collect()
-    })
+/// Stops the timer's ring. True when it was ringing.
+pub fn stop_ring() -> bool {
+    RINGING.swap(false, Ordering::SeqCst)
 }
 
-/// The ring's beat between the A and "Dai-sy", and when it rings the second time.
-const RING_BEAT_MS: usize = 220;
-const RING_AGAIN_MS: usize = 1500;
+pub fn ringing() -> bool {
+    RINGING.load(Ordering::SeqCst)
+}
 
-/// Plays 16-bit stereo samples at [`RATE`] on this thread until they end.
-fn play_bytes(samples: &[u8]) -> Option<()> {
+/// Turns the ring down while someone talks (true), or back up, as a clip Pano plays is.
+pub fn duck_ring(on: bool) {
+    RING_DUCK.store(on, Ordering::Relaxed);
+}
+
+/// How far the ring goes down while someone talks, as a clip does (clip/player.rs), and how
+/// quickly it goes down or up, and out when stopped.
+const RING_DUCKED: f32 = 0.33;
+const RING_RAMP_S: f32 = 0.2;
+const RING_OUT_S: f32 = 0.02;
+
+/// Where in the ring a device frame `i` falls, counted from after the lead silence, as a
+/// position in the ring's own frames: it wraps at the ring's exact length, so the period holds
+/// to the sample whatever the device's rate.
+fn ring_pos(i: usize, step: f64, n: usize) -> (usize, usize, f32) {
+    let pos = (i as f64 * step) % n as f64;
+    let k = pos as usize % n;
+    (k, (k + 1) % n, (pos - k as f64) as f32)
+}
+
+/// Plays the ring on this thread, looped, until [`RINGING`] goes false, then fades it out over
+/// a moment. None when there's no way to play it.
+fn ring_loop(samples: &[u8]) -> Option<()> {
+    let device = cpal::default_host().default_output_device()?;
+    let config = device.default_output_config().ok()?;
+    let format = config.sample_format();
+    let config = config.config();
+    let out_ch = config.channels as usize;
+    let out_rate = config.sample_rate as usize;
+    let src: Arc<Vec<[f32; 2]>> = Arc::new(
+        samples
+            .chunks_exact(4)
+            .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
+            .collect(),
+    );
+    if src.is_empty() {
+        return None;
+    }
+    let step = RATE as f64 / out_rate as f64;
+    let lead = out_rate * LEAD_MS / 1000;
+    let (ramp, out_step) = (1.0 / (RING_RAMP_S * out_rate as f32), 1.0 / (RING_OUT_S * out_rate as f32));
+    let at = Arc::new(AtomicUsize::new(0));
+    // Its class's level, reached by the rise (an Alert's), worked out once.
+    let end = gain(Played::TimerRing);
+    let alert = level(Played::TimerRing) == Level::Alert;
+    let fill = {
+        let (at, src) = (at.clone(), src.clone());
+        let mut gain = 1.0f32;
+        move |out: &mut dyn FnMut(usize, f32), len: usize| {
+            let frames = len / out_ch.max(1);
+            let start = at.fetch_add(frames, Ordering::Relaxed);
+            let (on, target) = (RINGING.load(Ordering::Relaxed), if RING_DUCK.load(Ordering::Relaxed) { RING_DUCKED } else { 1.0 });
+            for n in 0..frames {
+                gain = if on { gain + (target - gain).clamp(-ramp, ramp) } else { (gain - out_step).max(0.0) };
+                let [l, r] = match (start + n).checked_sub(lead) {
+                    None => [0.0, 0.0],
+                    Some(i) => {
+                        let (k, k1, f) = ring_pos(i, step, src.len());
+                        let (a, b) = (src[k], src[k1]);
+                        // The Alert's rise, from when the ring's first sample sounds.
+                        let g = gain * if alert { rise(end, i as f32 / out_rate as f32) } else { end };
+                        [(a[0] + (b[0] - a[0]) * f) * g, (a[1] + (b[1] - a[1]) * f) * g]
+                    }
+                };
+                for c in 0..out_ch {
+                    let v = match (out_ch, c) {
+                        (1, _) => 0.5 * (l + r),
+                        (_, 0) => l,
+                        (_, 1) => r,
+                        _ => 0.0,
+                    };
+                    out(n * out_ch + c, v);
+                }
+            }
+        }
+    };
+    // What goes to the speakers, for the echo canceller where they can't be recorded
+    // (playback.rs), so a stop word is heard over the ring.
+    let mut tap = crate::playback::own::Tap::new(out_rate, out_ch);
+    let mut fill = fill;
+    let stream = match format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |d: &mut [f32], _: &_| {
+                let len = d.len();
+                fill(&mut |i, v| { d[i] = v; tap.sample(i, v) }, len);
+                tap.send()
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |d: &mut [i16], _: &_| {
+                let len = d.len();
+                fill(&mut |i, v| { d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16; tap.sample(i, v) }, len);
+                tap.send()
+            },
+            |_| {},
+            None,
+        ),
+        _ => return None,
+    }
+    .ok()?;
+    stream.play().ok()?;
+    while RINGING.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The fade out, then the device's own delay (Bluetooth plays behind what's handed over).
+    std::thread::sleep(Duration::from_millis((RING_OUT_S * 1000.0) as u64 + 100));
+    Some(())
+}
+
+/// Plays 16-bit stereo samples at [`RATE`] on this thread until they end, at `gain` (its level
+/// class's, [`gain`]).
+fn play_bytes(samples: &[u8], gain: f32) -> Option<()> {
     let length = Duration::from_secs_f64(samples.len() as f64 / (2 * CHANNELS * RATE) as f64);
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
@@ -321,8 +550,8 @@ fn play_bytes(samples: &[u8]) -> Option<()> {
             let k = pos as usize;
             let f = (pos - k as f64) as f32;
             match (src.get(k), src.get(k + 1)) {
-                (Some(a), Some(b)) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f],
-                (Some(a), None) => *a,
+                (Some(a), Some(b)) => [(a[0] + (b[0] - a[0]) * f) * gain, (a[1] + (b[1] - a[1]) * f) * gain],
+                (Some(a), None) => [a[0] * gain, a[1] * gain],
                 _ => [0.0, 0.0],
             }
         }
@@ -470,15 +699,96 @@ mod tests {
         }
     }
 
-    /// The timer's ring is the A and "Dai-sy" twice, as loud as the chimes and no longer than
-    /// three seconds.
+    /// The owner's timer ring: the sounds' format, and the length it repeats at.
     #[test]
-    fn ring_is_two_short_phrases() {
-        let r = ring_samples();
-        assert_eq!(r.len() % (2 * CHANNELS), 0);
-        let secs = r.len() as f64 / (2 * CHANNELS * RATE) as f64;
-        assert!((2.5..3.5).contains(&secs), "{secs}");
-        let peak = r.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
-        assert!(peak > 3000, "{peak}");
+    fn timer_ring_is_the_owners_file() {
+        let wav: &[u8] = include_bytes!("../assets/sounds/timer_ring.wav");
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u16::from_le_bytes([wav[22], wav[23]]) as usize, CHANNELS);
+        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]) as usize, RATE);
+        assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16);
+        assert_eq!(u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]) as usize, wav.len() - 44);
+        assert_eq!((stream_info(TIMER_RING).0, stream_info(TIMER_RING).1), (RATE, CHANNELS));
+        assert!(samples_of(Played::TimerRing) == &wav[44..], "the ring's FLAC copy is out of date: run scripts/sounds-to-flac.sh");
+        let frames = (wav.len() - 44) / (2 * CHANNELS);
+        assert!(frames > RATE / 2, "{frames} frames");
+    }
+
+    /// The loop repeats at the ring's exact length, at any device rate: no gap, no overlap.
+    #[test]
+    fn the_ring_repeats_at_its_exact_length() {
+        let n = samples_of(Played::TimerRing).len() / (2 * CHANNELS);
+        // At the file's own rate, frame n is the start again, and frame n - 1 the last.
+        assert_eq!(ring_pos(n, 1.0, n).0, 0);
+        assert_eq!(ring_pos(n - 1, 1.0, n), (n - 1, 0, 0.0));
+        assert_eq!(ring_pos(5 * n + 7, 1.0, n).0, 7);
+        // At 44.1 kHz the ring's start comes round every n * 44100 / 48000 device frames: after
+        // an hour of ringing, still within a sample of where it should be.
+        let step = 48_000.0 / 44_100.0;
+        let hour = 44_100 * 3600;
+        let (k, _, f) = ring_pos(hour, step, n);
+        let want = (hour as f64 * step) % n as f64;
+        assert!(((k as f64 + f as f64) - want).abs() < 1e-3);
+    }
+
+    /// Alert plays ALERT_DB above the loudest Normal sound, set by gain alone, and never clips;
+    /// Normal plays as its file is.
+    #[test]
+    fn alert_is_louder_by_its_margin_and_never_clips() {
+        assert_eq!(level(Played::TimerRing), Level::Alert);
+        for s in ALL {
+            assert_eq!(level(Played::Chime(s)), Level::Normal);
+            assert_eq!(gain(Played::Chime(s)), 1.0);
+        }
+        let normal = ALL.iter().map(|s| loudest(*s, LEVEL_WINDOW_MS)).fold(0.0, f32::max);
+        let ring = samples_of(Played::TimerRing);
+        let g = gain(Played::TimerRing);
+        let loud = loudest_of(ring, LEVEL_WINDOW_MS) * g;
+        let above = 20.0 * (loud / normal).log10();
+        let peak = peak_of(ring) * g;
+        println!("ring gain {:+.1} dB: {above:+.1} dB above the loudest chime, peak {:.1} dBFS", 20.0 * g.log10(), 20.0 * peak.log10());
+        assert!((above - ALERT_DB).abs() < 0.1, "ring is {above:.2} dB above the chimes");
+        assert!(peak <= PEAK_LIMIT + 1e-4, "ring peaks at {peak}");
+    }
+
+    /// An Alert starts at the loudest Normal sound's level, rises smoothly to its own over
+    /// ALERT_RISE_S and holds; it never clips on the way.
+    #[test]
+    fn alert_rises_from_normal_over_its_time() {
+        let p = Played::TimerRing;
+        let normal = ALL.iter().map(|s| loudest(*s, LEVEL_WINDOW_MS)).fold(0.0, f32::max);
+        let loud = loudest_of(samples_of(p), LEVEL_WINDOW_MS);
+        let db = |g: f32| 20.0 * (loud * g / normal).log10();
+        assert!(db(gain_at(p, 0.0)).abs() < 0.1, "starts {:.2} dB from the chimes", db(gain_at(p, 0.0)));
+        assert!((db(gain_at(p, ALERT_RISE_S)) - ALERT_DB).abs() < 0.1);
+        assert_eq!(gain_at(p, ALERT_RISE_S), gain(p));
+        assert_eq!(gain_at(p, ALERT_RISE_S * 10.0), gain(p));
+        // Still below its level just before the time, and rising all the way, in small steps:
+        // at most 0.01 dB between samples at 48 kHz anywhere on the way.
+        assert!(gain_at(p, ALERT_RISE_S * 0.9) < gain(p));
+        let (peak, end) = (peak_of(samples_of(p)), gain(p));
+        let mut last = rise(end, 0.0);
+        for i in 1..(ALERT_RISE_S * 48_000.0) as usize + 10 {
+            let g = rise(end, i as f32 / 48_000.0);
+            assert!(g >= last - 1e-7 && 20.0 * (g / last).log10() < 0.01, "jump at {i}");
+            assert!(peak * g <= PEAK_LIMIT + 1e-4);
+            last = g;
+        }
+        // Normal sounds don't rise.
+        assert_eq!(gain_at(Played::Chime(Sound::Start), 0.0), 1.0);
+    }
+
+    /// Ringing is one loop however many timers end, and stopping says whether it rang. A new
+    /// ring counts its rise from its own start (the loop's frames start at 0 each time).
+    #[test]
+    fn one_ring_and_its_stop() {
+        let _one = crate::exact::tests::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        stop_ring();
+        ring();
+        ring();
+        assert!(ringing());
+        assert!(stop_ring());
+        assert!(!ringing() && !stop_ring());
     }
 }

@@ -495,7 +495,8 @@ pub fn ducking() -> bool {
 }
 
 /// While the person speaks (`listening`) or Pano does (`speaking`), what plays is turned down
-/// to a third, smoothly, and keeps playing: a clip Pano plays (clip/) and the app in the player.
+/// to a third, smoothly, and keeps playing: a clip Pano plays (clip/), a timer's ring and the app
+/// in the player.
 /// It comes back up, as smoothly, half a second after both stop. Runs until `running` goes false.
 /// With nothing to turn down (no clip, no player, nothing turned down or waiting to come back),
 /// it sleeps until a clip starts or the player shows ([`wake_duck`]), instead of looking every
@@ -518,8 +519,8 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
         let mut clip_ducked = false;
         while running.load(Ordering::Relaxed) {
             let player_up = SHOWN.lock().map(|s| s.is_some()).unwrap_or(true);
-            if ducked.is_none() && !clip_ducked && !player_up && !crate::clip::active() {
-                // Nothing to turn down: asleep until a clip or the player starts (or a second
+            if ducked.is_none() && !clip_ducked && !player_up && !crate::clip::active() && !crate::chime::ringing() {
+                // Nothing to turn down: asleep until a clip, a ring or the player starts (or a second
                 // passes, to notice `running`).
                 std::thread::park_timeout(IDLE_CHECK);
             } else {
@@ -527,12 +528,15 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
             }
             let talking = listening() || speaking();
             // A clip Pano plays: its own player ramps the volume (clip/player.rs).
+            // A timer's ring is turned down the same way (chime.rs).
             if talking {
                 crate::clip::duck(true);
+                crate::chime::duck_ring(true);
                 clip_ducked = true;
                 clip_quiet_since = None;
             } else if clip_quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500) {
                 crate::clip::duck(false);
+                crate::chime::duck_ring(false);
                 clip_ducked = false;
             }
             if talking {
@@ -564,6 +568,7 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
             }
         }
         crate::clip::duck(false);
+        crate::chime::duck_ring(false);
         if let Some(app) = ducked {
             sys::duck(&app, 1.0);
         }
