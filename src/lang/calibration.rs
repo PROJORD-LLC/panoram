@@ -91,8 +91,11 @@ struct Row {
 const FIRST: usize = 5;
 
 fn read() -> Vec<Row> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    read_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE))
+}
+
+fn read_from(path: &std::path::Path) -> Vec<Row> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut lines = text.lines().filter(|l| !l.starts_with('#'));
     let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let codes: Vec<&str> = LANGUAGES.iter().map(|l| l.code).collect();
@@ -171,11 +174,67 @@ fn cut_off_is_measured() {
 #[test]
 #[ignore]
 fn measure() {
-    use std::fmt::Write as _;
-    let model = crate::voices::Model::load(&crate::voices::dir()).unwrap();
-    let dir = crate::config::models_dir().join(crate::whisper::DIR_MULTI);
+    let dir = crate::config::models_dir().join(crate::whisper::DIR);
     let mut stt = crate::whisper::Stt::load_with(&dir, crate::whisper::Runner::EngineCpu).unwrap();
     stt.set_language(LANGUAGES[0]).unwrap();
+    let (clips, skipped) = make_clips();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let t = std::time::Instant::now();
+    let out = rows_for(&mut stt, &clips, &["trimmed", "full"]);
+    std::fs::write(&path, out).unwrap();
+    let rows = read();
+    println!(
+        "{} clips ({skipped} couldn't be said), {} detections in {:.0} s; cut-off {:?}",
+        clips.len(),
+        rows.len(),
+        t.elapsed().as_secs_f32(),
+        measured(&rows)
+    );
+    let mut worst: Vec<(&Row, (usize, f32))> = rows.iter().filter_map(|r| mistake(r).map(|m| (r, m))).collect();
+    worst.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+    for (r, (i, p)) in worst.iter().take(15) {
+        println!("  {} ({}) heard as {} at {p:.4}", r.said, r.kind, LANGUAGES[*i].code);
+    }
+}
+
+/// A clip: the language it was said in, the voice, the kind, the words and the sound (16 kHz).
+type Clip = (String, String, String, String, Vec<f32>);
+
+/// The file's text for `clips` heard on each of `windows` ("trimmed", "full").
+fn rows_for(stt: &mut crate::whisper::Stt, clips: &[Clip], windows: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("# Made by lang::calibration::measure; see src/lang/calibration.rs.\n");
+    let _ = writeln!(out, "said\tvoice\tkind\twindow\tvoiced\t{}\twords", LANGUAGES.iter().map(|l| l.code).collect::<Vec<_>>().join("\t"));
+    for (said, voice, kind, words, pcm) in clips {
+        for window in windows {
+            let p = stt.languages_on(pcm, *window == "full").unwrap();
+            let ps: Vec<String> = p.iter().map(|x| format!("{x:.5}")).collect();
+            let _ = writeln!(out, "{said}\t{voice}\t{kind}\t{window}\t{}\t{}\t{}", crate::ears::voiced_ms(pcm), ps.join("\t"), words.replace(['\t', '\n'], " "));
+        }
+    }
+    out
+}
+
+/// The clips the file is made from: Pano's voices saying each kind, then the speech test set
+/// (PANORAM_SPEECH_CLIPS) when set. With PANORAM_LANG_CLIPS set to a folder, they're made once
+/// and kept there (32-bit sound, so they're exactly the same each time).
+fn make_clips() -> (Vec<Clip>, usize) {
+    let kept = std::env::var_os("PANORAM_LANG_CLIPS").map(std::path::PathBuf::from);
+    if let Some(index) = kept.as_ref().map(|k| k.join("index.tsv")).filter(|i| i.exists()) {
+        let text = std::fs::read_to_string(&index).unwrap();
+        let clips = text
+            .lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                let raw = std::fs::read(index.parent().unwrap().join(f[4])).unwrap();
+                let pcm = raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                (f[0].to_string(), f[1].to_string(), f[2].to_string(), f[3].to_string(), pcm)
+            })
+            .collect();
+        return (clips, 0);
+    }
+    let model = crate::voices::Model::load(&crate::voices::dir()).unwrap();
     for l in LANGUAGES.iter().skip(1) {
         model.add_language(l.code).unwrap();
     }
@@ -224,32 +283,139 @@ fn measure() {
             clips.push(("en".into(), stem.clone(), "recorded", words.to_string(), crate::whisper::read_wav(&p).unwrap()));
         }
     }
-    let mut out = String::from("# Made by lang::calibration::measure; see src/lang/calibration.rs.\n");
-    let _ = writeln!(out, "said\tvoice\tkind\twindow\tvoiced\t{}\twords", LANGUAGES.iter().map(|l| l.code).collect::<Vec<_>>().join("\t"));
-    let t = std::time::Instant::now();
-    let mut detections = 0u32;
-    for (said, voice, kind, words, pcm) in &clips {
-        for (window, full) in [("trimmed", false), ("full", true)] {
-            let p = stt.languages_on(pcm, full).unwrap();
-            detections += 1;
-            let ps: Vec<String> = p.iter().map(|x| format!("{x:.5}")).collect();
-            let _ = writeln!(out, "{said}\t{voice}\t{kind}\t{window}\t{}\t{}\t{}", crate::ears::voiced_ms(pcm), ps.join("\t"), words.replace(['\t', '\n'], " "));
+    let clips: Vec<Clip> = clips.into_iter().map(|(a, b, k, w, s)| (a, b, k.to_string(), w, s)).collect();
+    if let Some(dir) = kept {
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut index = String::new();
+        for (i, (said, voice, kind, words, pcm)) in clips.iter().enumerate() {
+            let name = format!("{i:04}.f32");
+            std::fs::write(dir.join(&name), pcm.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            index.push_str(&format!("{said}\t{voice}\t{kind}\t{}\t{name}\n", words.replace(['\t', '\n'], " ")));
         }
+        std::fs::write(dir.join("index.tsv"), index).unwrap();
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, out).unwrap();
-    let rows = read();
-    println!(
-        "{} clips ({skipped} couldn't be said), {detections} detections in {:.0} s; cut-off {:?}",
-        clips.len(),
-        t.elapsed().as_secs_f32(),
-        measured(&rows)
-    );
-    let mut worst: Vec<(&Row, (usize, f32))> = rows.iter().filter_map(|r| mistake(r).map(|m| (r, m))).collect();
-    worst.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
-    for (r, (i, p)) in worst.iter().take(15) {
-        println!("  {} ({}) heard as {} at {p:.4}", r.said, r.kind, LANGUAGES[*i].code);
+    (clips, skipped)
+}
+
+/// Speech model files compared (docs/optimization-plan.md, 1l): the multilingual model at half
+/// precision and stored as whole numbers (neural/quant.rs). For each: file size, load time,
+/// word errors and time a clip on the speech test set (told English, and detecting each
+/// sentence's language), and language detection on this file's clips: mistakes, what the cut-off
+/// in use does with them, and the cut-off they'd give. The processor (`PANORAM_SPEECH=engine` for
+/// the graphics card).
+///
+/// PANORAM_SPEECH_CLIPS=<speech set> PANORAM_LANG_CLIPS=<folder> PANORAM_QUANT_OUT=<folder>
+/// [PANORAM_QUANT=f16,q8_0,...] [PANORAM_QUANT_WINDOWS=trimmed] cargo test --profile quick
+/// lang::calibration::quant_candidates -- --ignored --nocapture
+#[test]
+#[ignore]
+fn quant_candidates() {
+    use crate::neural::quant;
+    use crate::whisper::{Runner, Stt};
+    let runner = match std::env::var("PANORAM_SPEECH").as_deref() {
+        Ok("engine") => Runner::Engine,
+        _ => Runner::EngineCpu,
+    };
+    let list = std::env::var("PANORAM_QUANT").unwrap_or_else(|_| "f16,q8_0,q8_0+tokens,q8_0+tokens+positions,q6_0+tokens+positions,q5_1+tokens+positions,q5_0+tokens+positions,q4_1+tokens+positions,q4_0+tokens+positions".into());
+    let windows_env = std::env::var("PANORAM_QUANT_WINDOWS").unwrap_or_else(|_| "trimmed,full".into());
+    // "none": only the speech test set (for timing).
+    let windows: Vec<&str> = windows_env.split(',').filter(|w| !w.is_empty() && *w != "none").collect();
+    let out = std::path::PathBuf::from(std::env::var("PANORAM_QUANT_OUT").expect("PANORAM_QUANT_OUT"));
+    let source = crate::config::models_dir().join(crate::whisper::DIR);
+    let t = crate::neural::speech::Tensors::read(&source.join("model-f16.safetensors")).unwrap();
+    // The speech test set.
+    let folder = std::env::var("PANORAM_SPEECH_CLIPS").expect("PANORAM_SPEECH_CLIPS");
+    let phrases = std::fs::read_to_string(std::path::Path::new(&folder).join("phrases.txt")).unwrap();
+    let truth: std::collections::HashMap<&str, &str> = phrases.lines().filter_map(|l| l.split_once('\t')).collect();
+    let mut names: Vec<_> = std::fs::read_dir(&folder).unwrap().filter_map(|d| d.ok().map(|d| d.path())).filter(|p| p.extension().is_some_and(|x| x == "wav")).collect();
+    names.sort();
+    let speech: Vec<(String, Vec<f32>)> = names
+        .iter()
+        .filter_map(|p| {
+            let id = p.file_stem()?.to_string_lossy().split(['_', ' ']).next()?.to_string();
+            Some((truth.get(id.as_str())?.to_string(), crate::whisper::read_wav(p).ok()?))
+        })
+        .collect();
+    let (clips, _) = make_clips();
+    println!("{} speech clips, {} language clips, windows {windows:?}", speech.len(), clips.len());
+    for kind in list.split(',') {
+        let dir = out.join(kind.replace('+', "-"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["config.json", "tokenizer.json"] {
+            std::fs::copy(source.join(f), dir.join(f)).unwrap();
+        }
+        let file = if kind == "f16" {
+            let f = dir.join("model-f16.safetensors");
+            t.write(&f).unwrap();
+            f
+        } else {
+            let s = quant::Scheme::parse(kind).unwrap();
+            let f = dir.join(crate::whisper::QUANT_FILE);
+            quant::write(&t, &s, kind, &f).unwrap();
+            f
+        };
+        let size = std::fs::metadata(&file).unwrap().len();
+        let mut load_ms = f64::MAX;
+        for _ in 0..3 {
+            let at = std::time::Instant::now();
+            drop(Stt::load_with(&dir, runner).unwrap());
+            load_ms = load_ms.min(at.elapsed().as_secs_f64() * 1000.0);
+        }
+        let mut stt = Stt::load_with(&dir, runner).unwrap();
+        stt.set_language(LANGUAGES[0]).unwrap();
+        let wer = |stt: &mut Stt, label: &str| {
+            let _ = stt.transcribe(&speech[0].1);
+            let (mut words, mut errors, mut ms) = (0, 0, 0f64);
+            for (said, pcm) in &speech {
+                let at = std::time::Instant::now();
+                let heard = stt.transcribe(pcm).unwrap();
+                ms += at.elapsed().as_secs_f64() * 1000.0;
+                let (w, e) = crate::whisper::word_errors(said, &heard);
+                words += w;
+                errors += e;
+                if e > 0 {
+                    println!("    {kind} {label}: said {said:?}, heard {heard:?}");
+                }
+            }
+            format!("{errors}/{words} word errors {label}, {:.1} ms a clip", ms / speech.len() as f64)
+        };
+        super::follow(false);
+        let told = wer(&mut stt, "told English");
+        super::follow(true);
+        let detected = wer(&mut stt, "detecting");
+        super::follow(false);
+        if windows.is_empty() {
+            println!("{kind}: {:.1} MB, load {load_ms:.0} ms; {told}; {detected}", size as f64 / 1e6);
+            continue;
+        }
+        let at = std::time::Instant::now();
+        let text = rows_for(&mut stt, &clips, &windows);
+        let detect_s = at.elapsed().as_secs_f32();
+        let tsv = out.join(format!("{}.tsv", kind.replace('+', "-")));
+        std::fs::write(&tsv, text).unwrap();
+        let rows = read_from(&tsv);
+        let mistakes = |pred: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| pred(r)).filter(|r| mistake(r).is_some()).count();
+        let sentences = rows.iter().filter(|r| sentence(r)).count();
+        let right = ["native", "accent", "english", "recorded"]
+            .iter()
+            .map(|k| {
+                let n = rows
+                    .iter()
+                    .filter(|r| r.kind == *k)
+                    .filter(|r| mistake(r).is_none() && r.p.iter().copied().fold(0f32, f32::max) >= SWITCH_AT && r.voiced >= SWITCH_VOICED_MS)
+                    .count();
+                format!("{k} {n}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let wrong = rows.iter().filter(|r| r.kind != "accent-strong" && switches_wrongly(r, SWITCH_AT, SWITCH_VOICED_MS)).count();
+        println!(
+            "{kind}: {:.1} MB, load {load_ms:.0} ms; {told}; {detected}; detection: {} of {sentences} sentences' likeliest language wrong ({} counting short words), at the cut-off in use {right} change to their own language and {wrong} wrongly; own cut-off {:?}; {detect_s:.0} s",
+            size as f64 / 1e6,
+            mistakes(&|r| sentence(r)),
+            mistakes(&|r| r.kind != "accent-strong"),
+            measured(&rows)
+        );
     }
 }
 
@@ -295,10 +461,10 @@ fn english_models() {
         }
         println!("{label}: {errors} word errors of {words} ({:.2}%), {:.1} ms a clip ({} clips)", errors as f64 * 100.0 / words as f64, ms / clips.len() as f64, clips.len());
     };
-    let mut en = crate::whisper::Stt::load_with(&models.join(crate::whisper::DIR), runner).unwrap();
+    let mut en = crate::whisper::Stt::load_with(&models.join(crate::whisper::OLD_DIR), runner).unwrap();
     run(&mut en, "base.en");
     drop(en);
-    let mut multi = crate::whisper::Stt::load_with(&models.join(crate::whisper::DIR_MULTI), runner).unwrap();
+    let mut multi = crate::whisper::Stt::load_with(&models.join(crate::whisper::DIR), runner).unwrap();
     multi.set_language(LANGUAGES[0]).unwrap();
     super::follow(false);
     run(&mut multi, "base, told English");

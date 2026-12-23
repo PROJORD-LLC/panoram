@@ -62,11 +62,14 @@ pub struct Detector {
 
 impl Detector {
     pub fn load() -> Result<Detector> {
-        let dir = crate::config::models_dir().join("whisper-base.en");
+        let dir = whisper::hearing_dir();
         if !dir.join("tokenizer.json").exists() {
             bail!("the speech model isn't downloaded yet");
         }
-        Ok(Detector { stt: Stt::load_with(&dir, Runner::EngineCpu)?, heard: String::new() })
+        let mut stt = Stt::load_with(&dir, Runner::EngineCpu)?;
+        // The multilingual model needs a language to hear in (base.en, on an older copy, only English).
+        let _ = stt.set_language(crate::lang::default());
+        Ok(Detector { stt, heard: String::new() })
     }
 
     /// Checks the first [`HEAD_S`] seconds of `pcm16` (16 kHz mono) for the name.

@@ -47,7 +47,7 @@ fn languages_round_trip() {
             continue;
         }
         let lang = super::by_code(code).unwrap();
-        let mut stt = crate::whisper::Stt::load(&crate::whisper::dir_for(lang)).expect("speech model");
+        let mut stt = crate::whisper::Stt::load(&crate::whisper::hearing_dir()).expect("speech model");
         stt.set_language(lang).expect("language");
         let voice = lang.voices[0];
         model.warm(voice);
@@ -104,10 +104,10 @@ fn languages_download() {
         crate::fetch::get(code, &[source.as_str()], &files, &stop, &quiet).unwrap();
         println!("{code}: {} files in {} ms", files.len(), t.elapsed().as_millis());
     }
-    let dir = to.join("whisper-base");
+    let dir = to.join(crate::whisper::DIR);
     std::fs::create_dir_all(&dir).unwrap();
     let t = std::time::Instant::now();
-    crate::fetch::get("whisper-base", &[crate::whisper::OWN_REPO_MULTI], &crate::whisper::multi_files(&dir), &stop, &quiet).unwrap(); // gate: fetch::get checks each source
+    crate::fetch::get("whisper-base", &crate::whisper::SOURCES, &crate::whisper::files(&dir), &stop, &quiet).unwrap(); // gate: fetch::get checks each source
     println!("whisper-base: {} ms", t.elapsed().as_millis());
     let _ = std::fs::remove_dir_all(&to);
 }

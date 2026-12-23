@@ -108,7 +108,7 @@ static MOVED: AtomicBool = AtomicBool::new(false);
 /// sentences, and words like "okay" and "Chrome" in every voice) would change to a language it
 /// wasn't said in. `calibration::cut_off_is_measured` checks them against the file, and
 /// `calibration::measure` remakes it (lang/calibration.rs says how).
-pub const SWITCH_AT: f32 = 0.969;
+pub const SWITCH_AT: f32 = 0.966;
 pub const SWITCH_VOICED_MS: usize = 690;
 
 /// The language Pano speaks now.
