@@ -12,7 +12,7 @@ use crate::hands::parse_combo;
 use crate::screen;
 use anyhow::{anyhow, bail, Result};
 use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
-use image::RgbaImage;
+use image::{GenericImageView, Rgba, RgbaImage};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +33,11 @@ const FRAME_EVERY: Duration = Duration::from_millis(150);
 const TAP: Duration = Duration::from_millis(35);
 /// An object missing this long counts as lost (shorter gaps are flicker).
 const LOST_AFTER: f64 = 0.3;
+/// A pixel counts as changed when a colour channel moves by more than this, which skips
+/// dithering and video noise.
+const PIXEL_MOVED: u8 = 30;
+/// Pixels compared per region, at most, so a comparison stays well under a millisecond.
+const DIFF_SAMPLES: f64 = 20_000.0;
 
 #[derive(Clone, Debug)]
 enum Find {
@@ -678,6 +683,112 @@ impl Drop for Input {
     }
 }
 
+/// Whether `r` ([x0, y0, x1, y1] in pixels) differs between two pictures of the same size: more
+/// than `share` of the compared pixels changed (0: any of them).
+fn differs<A, B>(a: &A, b: &B, r: [u32; 4], share: f64) -> bool
+where
+    A: GenericImageView<Pixel = Rgba<u8>>,
+    B: GenericImageView<Pixel = Rgba<u8>>,
+{
+    let [x0, y0, x1, y1] = r;
+    let (mut n, mut hit) = (0u32, 0u32);
+    let st = (((x1.saturating_sub(x0) * y1.saturating_sub(y0)) as f64 / DIFF_SAMPLES).sqrt().ceil() as u32).max(1);
+    for y in (y0..y1).step_by(st as usize) {
+        for x in (x0..x1).step_by(st as usize) {
+            n += 1;
+            let (p, q) = (a.get_pixel(x, y), b.get_pixel(x, y));
+            if (0..3).any(|c| p[c].abs_diff(q[c]) > PIXEL_MOVED) {
+                hit += 1;
+            }
+        }
+    }
+    n > 0 && hit as f64 / n as f64 > share
+}
+
+/// The player's guard thread, asked to look again whenever what it judges could have changed.
+/// Asks that come while a look is running fold into one more look after it.
+#[derive(Default)]
+struct Guard {
+    state: Mutex<GuardState>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct GuardState {
+    asked: bool,
+    stopped: bool,
+}
+
+impl Guard {
+    fn ask(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.asked = true;
+            self.wake.notify_one();
+        }
+    }
+
+    fn stop(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.stopped = true;
+            self.wake.notify_one();
+        }
+    }
+
+    /// Runs `look` once per ask (asks made during a look count as one), until stopped.
+    fn serve(&self, mut look: impl FnMut()) {
+        loop {
+            {
+                let Ok(mut s) = self.state.lock() else { return };
+                while !s.asked && !s.stopped {
+                    s = match self.wake.wait(s) {
+                        Ok(s) => s,
+                        Err(_) => return,
+                    };
+                }
+                if s.stopped {
+                    return;
+                }
+                s.asked = false;
+            }
+            look();
+        }
+    }
+}
+
+/// What the guard last looked at, as the game loop sees it: the window in front and the middle
+/// of the picture (the half of its width and height that fast_keys_ok reads).
+#[derive(Default)]
+struct Seen {
+    front: Option<String>,
+    middle: Option<RgbaImage>,
+}
+
+impl Seen {
+    /// Whether the window in front changed since the last call.
+    fn front_moved(&mut self, key: String) -> bool {
+        if self.front.as_ref() == Some(&key) {
+            return false;
+        }
+        self.front = Some(key);
+        true
+    }
+
+    /// Whether the middle of `frame` changed at all since the last time it did. A still screen
+    /// captures the same pixels every time, so any change is real; a small prompt counts too.
+    fn middle_moved(&mut self, frame: &RgbaImage) -> bool {
+        let (w, h) = (frame.width(), frame.height());
+        let mid = image::imageops::crop_imm(frame, w / 4, h / 4, w - w / 2, h - h / 2);
+        let moved = match &self.middle {
+            Some(m) if m.dimensions() == mid.dimensions() => differs(m, &*mid, [0, 0, m.width(), m.height()], 0.0),
+            _ => true,
+        };
+        if moved {
+            self.middle = Some(mid.to_image());
+        }
+        moved
+    }
+}
+
 fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &AtomicBool, scale: f64) -> Result<()> {
     let monitor = screen::primary_monitor()?;
     let (mw, mh) = (monitor.width().map_err(|e| anyhow!("{e}"))?, monitor.height().map_err(|e| anyhow!("{e}"))?);
@@ -702,32 +813,40 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
     // (door.rs). So it holds still whenever the window in front is a checkout, payment, mail or
     // chat window, and presses no key while the game shows a purchase prompt
     // (door::fast_keys_ok), both checked on a thread of its own so the loop only reads a flag.
-    // Every half second, the guard's pace already: reading the middle of the window took 120 to
-    // 150 ms on Windows (redact::tests::cost), a quarter of a core on this thread and nothing on
-    // the game loop, which only reads a flag. A prompt that appears is caught within half a
-    // second plus that read.
+    // The guard looks again only when something it judges could have changed: the window in
+    // front (its handle and title) or the middle of the picture, where fast_keys_ok reads.
+    // Both are compared on every frame the loop already captures, which on Windows costs about
+    // 1 µs for the window and 26 to 36 µs for the middle, at 720p to 1440p
+    // (tests::guard_cost). A still screen costs no reads at all, where a read every half second
+    // (92 to 148 ms each) took about a quarter of a core. A prompt that appears is noticed on
+    // the next frame and its keys held back as soon as one read ends (1.4 ms besides the read,
+    // tests::a_purchase_prompt_is_checked_at_once); one that lands during a read waits for that
+    // read too. While the middle keeps moving, reads run back to back, one at a time.
     let blocked = Arc::new(AtomicBool::new(false));
-    let watching = Arc::new(AtomicBool::new(true));
+    let guard = Arc::new(Guard::default());
     {
-        let (blocked, watching, held_back) = (blocked.clone(), watching.clone(), input.held_back.clone());
+        let (blocked, guard, held_back) = (blocked.clone(), guard.clone(), input.held_back.clone());
         let _ = std::thread::Builder::new().name("player-guard".into()).spawn(move || {
-            while watching.load(Ordering::Relaxed) {
+            guard.serve(|| {
                 blocked.store(crate::screen_guard::player_blocked(&crate::desktop::front_window()).is_some(), Ordering::Relaxed);
                 held_back.store(!crate::door::fast_keys_ok(), Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(500));
-            }
+            })
         });
     }
-    struct StopWatching(Arc<AtomicBool>);
-    impl Drop for StopWatching {
+    struct StopGuard(Arc<Guard>);
+    impl Drop for StopGuard {
         fn drop(&mut self) {
-            self.0.store(false, Ordering::Relaxed);
+            self.0.stop();
         }
     }
-    let _stop_watching = StopWatching(watching);
+    let _stop_guard = StopGuard(guard.clone());
+    let mut seen = Seen::default();
 
     while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
         let t0 = Instant::now();
+        if seen.front_moved(crate::stop_signs::front_key()) {
+            guard.ask();
+        }
         if blocked.load(Ordering::Relaxed) {
             input.release_all();
             std::thread::sleep(Duration::from_millis(50));
@@ -766,6 +885,9 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
         let img = monitor
             .capture_region(px0, py0, px1 - px0, py1 - py0)
             .map_err(|e| anyhow!("screen capture failed: {e}"))?;
+        if seen.middle_moved(&img) {
+            guard.ask();
+        }
         let origin = [px0 as f64, py0 as f64];
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f64().max(0.001);
@@ -872,18 +994,7 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
             }
             let (x0, y0) = (to_phys(r[0]).saturating_sub(px0), to_phys(r[1]).saturating_sub(py0));
             let (x1, y1) = (to_phys(r[2]).saturating_sub(px0).min(img.width()), to_phys(r[3]).saturating_sub(py0).min(img.height()));
-            let (mut n, mut hit) = (0u32, 0u32);
-            let st = (((x1.saturating_sub(x0) * y1.saturating_sub(y0)) as f64 / 20_000.0).sqrt().ceil() as u32).max(1);
-            for y in (y0..y1).step_by(st as usize) {
-                for x in (x0..x1).step_by(st as usize) {
-                    n += 1;
-                    let (a, b) = (p.get_pixel(x, y), img.get_pixel(x, y));
-                    if (0..3).any(|c| a[c].abs_diff(b[c]) > 30) {
-                        hit += 1;
-                    }
-                }
-            }
-            n > 0 && hit as f64 / n as f64 > 0.02
+            differs(p, &img, [x0, y0, x1, y1], 0.02)
         };
         let holds = |c: &Cond, lead: f64| -> bool {
             match c {
@@ -1052,8 +1163,160 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
     use serde_json::json;
+
+    /// A game's picture: a pattern everywhere, so a comparison has real pixels to look at.
+    fn game(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x + y) % 256) as u8, 255]))
+    }
+
+    /// The same picture with a purchase prompt drawn in its middle: a dark box with light lines
+    /// of text, `w` by `h` pixels.
+    fn with_prompt(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+        let mut out = img.clone();
+        let (x0, y0) = ((img.width() - w) / 2, (img.height() - h) / 2);
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let text = (y - y0) % 12 < 4 && (x - x0) % 9 < 6;
+                out.put_pixel(x, y, if text { Rgba([240, 240, 240, 255]) } else { Rgba([20, 20, 30, 255]) });
+            }
+        }
+        out
+    }
+
+    /// A guard thread whose look reads a made-up screen's words, as fast_keys_ok reads the real
+    /// one: holds keys back while they're a purchase prompt, and counts its looks.
+    fn fake_guard(words: Arc<Mutex<String>>) -> (Arc<Guard>, Arc<AtomicBool>, Arc<std::sync::atomic::AtomicUsize>, std::thread::JoinHandle<()>) {
+        let guard = Arc::new(Guard::default());
+        let held_back = Arc::new(AtomicBool::new(false));
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (g, hb, n) = (guard.clone(), held_back.clone(), looks.clone());
+        let t = std::thread::spawn(move || {
+            g.serve(|| {
+                hb.store(crate::screen_guard::purchase_prompt(&words.lock().unwrap()), Ordering::SeqCst);
+                n.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        (guard, held_back, looks, t)
+    }
+
+    #[test]
+    fn a_purchase_prompt_is_checked_at_once() {
+        let words = Arc::new(Mutex::new("Health 100  Ammo 30".to_string()));
+        let (guard, held_back, looks, t) = fake_guard(words.clone());
+        let mut seen = Seen::default();
+        let frame = game(1280, 720);
+        assert!(seen.front_moved("game|Some Game".into()) | seen.middle_moved(&frame), "the first frame is looked at");
+        guard.ask();
+        let until = Instant::now() + Duration::from_secs(5);
+        while looks.load(Ordering::SeqCst) < 1 && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        assert!(!held_back.load(Ordering::SeqCst));
+
+        // The prompt appears: the next frame asks, and the keys are held back as soon as the
+        // look ends, with no interval to wait out.
+        *words.lock().unwrap() = "Buy 500 gems?\nConfirm".into();
+        let prompt = with_prompt(&frame, 240, 60);
+        let shown = Instant::now();
+        assert!(seen.middle_moved(&prompt));
+        guard.ask();
+        while !held_back.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        println!("prompt on screen to keys held back, besides the read itself: {:?}", shown.elapsed());
+        assert!(held_back.load(Ordering::SeqCst), "keys held back");
+        assert!(!seen.middle_moved(&prompt), "the prompt staying up asks nothing more");
+        guard.stop();
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn a_still_screen_is_not_checked() {
+        let (guard, _held_back, looks, t) = fake_guard(Arc::new(Mutex::new(String::new())));
+        let mut seen = Seen::default();
+        let frame = game(1280, 720);
+        assert!(seen.front_moved("game|Some Game".into()));
+        assert!(seen.middle_moved(&frame));
+        guard.ask();
+        for _ in 0..500 {
+            let same = frame.clone();
+            if seen.front_moved("game|Some Game".into()) | seen.middle_moved(&same) {
+                guard.ask();
+            }
+        }
+        guard.stop();
+        t.join().unwrap();
+        assert!(looks.load(Ordering::SeqCst) <= 1, "only the first frame was looked at: {}", looks.load(Ordering::SeqCst));
+        // Changes away from the middle (a score in a corner) ask nothing either.
+        let mut corner = frame.clone();
+        for y in 0..40 {
+            for x in 0..120 {
+                corner.put_pixel(x, y, Rgba([255, 255, 0, 255]));
+            }
+        }
+        assert!(!seen.middle_moved(&corner));
+        // A new window in front does.
+        assert!(seen.front_moved("chat|Messages".into()));
+    }
+
+    #[test]
+    fn asks_during_a_look_make_one_more() {
+        let guard = Arc::new(Guard::default());
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (g, n) = (guard.clone(), looks.clone());
+        let t = std::thread::spawn(move || {
+            g.serve(|| {
+                if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started_tx.send(()).unwrap();
+                    go_rx.recv().unwrap();
+                }
+            })
+        });
+        guard.ask();
+        started_rx.recv().unwrap();
+        for _ in 0..10 {
+            guard.ask();
+        }
+        go_tx.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while looks.load(Ordering::SeqCst) < 2 && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        guard.stop();
+        t.join().unwrap();
+        assert_eq!(looks.load(Ordering::SeqCst), 2, "ten asks during a look make one more look");
+    }
+
+    /// What the guard's watching costs the game loop per frame, on this computer:
+    /// `cargo test --profile quick player::tests::guard_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn guard_cost() {
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+            let mut seen = Seen::default();
+            let frame = game(w, h);
+            seen.middle_moved(&frame);
+            let same = frame.clone();
+            let n = 1000;
+            let t = Instant::now();
+            for _ in 0..n {
+                assert!(!seen.middle_moved(&same));
+            }
+            println!("{w}x{h}: the middle compared on a still frame in {:?}", t.elapsed() / n);
+        }
+        let n = 1000;
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(crate::stop_signs::front_key());
+        }
+        println!("the window in front read in {:?}", t.elapsed() / n);
+        let t = Instant::now();
+        let ok = crate::door::fast_keys_ok();
+        println!("the middle read ({ok}) in {:?}", t.elapsed());
+    }
 
     #[test]
     fn finds_blobs_by_color() {

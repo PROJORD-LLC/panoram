@@ -40,6 +40,7 @@ mod look;
 pub mod never;
 
 pub use failure::after_step;
+pub use look::front_key;
 
 use crate::hands::Action;
 use std::collections::HashSet;
