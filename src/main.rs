@@ -60,7 +60,6 @@ mod icons;
 mod ingame;
 mod intonation;
 mod keys;
-mod knowledge;
 mod link;
 mod llm;
 mod lessons;
@@ -112,6 +111,7 @@ mod spoken;
 mod daisy;
 mod uncover;
 mod heard_fixes;
+mod corrections;
 mod taskbar_thumb;
 mod interrupt;
 mod whisper;
@@ -571,13 +571,6 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // Shows which notes and live context a request would get: `Panoram --notes "open chrome"`.
-    if std::env::args().nth(1).as_deref() == Some("--notes") {
-        let text = std::env::args().skip(2).collect::<Vec<_>>().join(" ");
-        println!("{}", knowledge::notes_for(&text, ""));
-        return Ok(());
-    }
-
     gui()
 }
 
@@ -763,6 +756,8 @@ impl App {
         }
         // Shared notes are retired: drop the copy an earlier version downloaded.
         let _ = std::fs::remove_file(config::app_dir().join("notes.json"));
+        // Names misheard and lessons from earlier versions move into the one store of corrections.
+        corrections::migrate();
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
@@ -1335,13 +1330,10 @@ impl App {
         }
         if pressed[1]
             .clone()
-            .tip("What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.")
+            .tip("What Panoram learned from your corrections, in one file: names it misheard and lessons about your apps. Delete an entry, or the whole file, to make it forget.")
             .clicked()
         {
-            let dir = lessons::dir();
-            let _ = std::fs::create_dir_all(&dir);
-            let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-            let _ = std::process::Command::new(opener).arg(&dir).spawn();
+            corrections::show();
         }
         if let Some(s) = &sent {
             ui.label(egui::RichText::new(s).small().color(pal.muted));

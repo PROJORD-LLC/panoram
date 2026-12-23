@@ -28,7 +28,7 @@ Nothing yet this session.	这次还没有内容。
 This session: {asks}, free (a model on this computer).	这次：{asks}，免费（这台电脑上的模型）。
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	这次：{asks}，大约 {}。这是估算：以服务商的账单为准。
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	这次：{asks}。我不知道这个模型的价格，所以算不出费用。
-I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	我打开了课程文件夹：每个应用一个文件，里面是我从你的纠正中学到的东西。删掉一个文件，我就会忘掉那个应用的课程。
+I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	我打开了记录我从你的纠正中学到内容的文件：我听错的名字和关于你的应用的课程。删掉一条或整个文件，我就会忘掉它。
 This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	这会删除这台电脑发给 Projord 的内容：我听到的话、你的指令是否成功、你发送的日志和我学到的课程。你对条款的同意会保留，训练计划的录制内容另外处理。要删除吗？
 Okay, nothing was deleted.	好的，什么都没删。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
@@ -170,7 +170,7 @@ Press a key or click while Panoram is doing something and it stops, so you can t
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram 听到了什么，以及每条指令是否成功。不会发送截图、音频或你的 API 密钥。
 Helps us find where commands fail.	帮我们找出指令在哪里出错。
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	如果出了问题，把发生的事发给我们：这次的日志，包括 Panoram 听到了什么、做了什么，以及它操作过的窗口名称。不会发送截图、音频或你的 API 密钥。
-What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Panoram 从你的纠正中学到的东西，每个应用一个文件。删掉一个文件，它就会忘掉那个应用的课程。
+What Panoram learned from your corrections, in one file: names it misheard and lessons about your apps. Delete an entry, or the whole file, to make it forget.	Panoram 从你的纠正中学到的内容，都在一个文件里：它听错的名字和关于你的应用的课程。删掉一条或整个文件，它就会忘掉。
 Disable Panoram to change models.	要更换模型，请先停用 Panoram。
 Start a model server on this computer to see its models.	在这台电脑上启动模型服务器，就能看到它的模型。
 Paste your API key to see every model it can use.	粘贴你的 API 密钥，就能看到它能用的所有模型。
