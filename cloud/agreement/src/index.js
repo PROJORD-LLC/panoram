@@ -43,8 +43,13 @@
 // answer is just "I agree" (Panoram doesn't ask where the computer is set to the EU, EEA, UK or
 // Switzerland). Notice versions 1 and 2 asked for three answers in one clip: 18 or older, living
 // outside those places, and agreeing to the Training Program Terms; older copies still send those.
-// Each kind's receipt is signed under its own label, so one can't pass for the other; the tester
-// service checks the training receipt.
+// A third kind, "connector:<slug>", is agreeing to one of Projord's connectors' own terms
+// (projord.com/connectors/<slug>/terms/v<N>, Panoram's connectors/terms.rs). Its notice is Pano's
+// question, which names the connector's terms and quotes "I agree"; the version agreed to must have
+// its own page, and the plain address says which version is in force (none yet: only Projord's
+// early copies, TRAINING_EARLY_KEYS, may agree).
+// Each kind's receipt is signed under its own label (a connector's names the connector), so one
+// can't pass for another; the tester service checks the training receipt.
 //
 // What's kept, in the private R2 bucket panoram-agreements:
 //   agreements/<install_id>/<record_id>.json   the record, with when and from where it arrived
@@ -54,6 +59,8 @@
 //   versions/privacy-<version>.html            each privacy page as served, once
 //   training/<install_id>/<record_id>.json|.wav|.receipt.json   joining the Training Program
 //   versions/tester-terms-<version>.html       each Training Program Terms page as served, once
+//   connectors/<install_id>/<record_id>.json|.wav|.receipt.json   agreeing to a connector's terms
+//   versions/connector-<slug>-<version>.html   each connector terms page as served, once
 // A record that doesn't check out is not kept. "Delete my data" doesn't delete agreements: they're
 // kept for the period in the Privacy Policy, to show the terms were agreed to. Once a day (the
 // cron trigger) purge.js deletes every record of a copy whose newest is six years old.
@@ -81,6 +88,8 @@ const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
 const TESTER_TERMS_URL = "https://www.projord.com/panoram/training-terms";
 const TRAINING = "training";
+const CONNECTORS_URL = "https://www.projord.com/connectors/";
+const CONNECTOR = /^connector:([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 const MAX_BODY = 3 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -190,6 +199,13 @@ const JOIN_AGREE = new Set(["i agree", "yes i agree"]);
 export const isClearJoiningAnswer = (heard) => JOIN_AGREE.has(normalize(heard));
 
 const isTraining = (rec) => rec.kind === TRAINING;
+/** The connector a record agrees to the terms of ("connector:<slug>"), or null. */
+export const connectorSlug = (rec) => {
+  const m = CONNECTOR.exec(typeof rec?.kind === "string" ? rec.kind : "");
+  return m && m[1].length <= 64 ? m[1] : null;
+};
+/** Where a record of this kind is kept. */
+const folderOf = (rec) => (isTraining(rec) ? "training" : connectorSlug(rec) ? "connectors" : "agreements");
 const singleAnswer = (rec) => isTraining(rec) && rec.notice_version >= SINGLE_ANSWER_FROM;
 export const clearFor = (rec, heard) =>
   !isTraining(rec) ? isClearAgreement(heard) : singleAnswer(rec) ? isClearJoiningAnswer(heard) : isClearJoining(heard);
@@ -302,7 +318,7 @@ export async function problem(rec, env) {
   const s = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
   const n = (v) => Number.isInteger(v) && v >= 0;
   if (!rec || typeof rec !== "object") return "not a record";
-  if (rec.kind != null && rec.kind !== TRAINING) return "unknown kind";
+  if (rec.kind != null && rec.kind !== TRAINING && !connectorSlug(rec)) return "unknown kind";
   if (!UUID.test(rec.record_id || "") || !UUID.test(rec.install_id || "")) return "bad ids";
   if (rec.account_id != null && !s(rec.account_id, 64)) return "bad account";
   if (![rec.app_version, rec.os, rec.arch, rec.language].every((v) => s(v, 32))) return "bad details";
@@ -316,8 +332,14 @@ export async function problem(rec, env) {
   // The seal: always, and the right shape.
   if (!s(rec.seal, 100) || !s(rec.seal_key, 60)) return "bad seal";
   if ((await sha256(enc.encode(rec.notice_text))) !== rec.notice_sha256) return "notice doesn't match its fingerprint";
-  const allowed = String((isTraining(rec) ? env.TRAINING_NOTICES : env.NOTICES) || "").split(",").map((x) => x.trim());
-  if (!allowed.includes(rec.notice_sha256)) return "not a notice Panoram shows";
+  if (connectorSlug(rec)) {
+    // Pano's question about a connector: it quotes the legal "I agree" (and nothing else).
+    const quotes = rec.notice_text.split("\u201c").length - 1;
+    if (!rec.notice_text.includes("\u201cI agree\u201d") || quotes > 2) return "not a notice Panoram shows";
+  } else {
+    const allowed = String((isTraining(rec) ? env.TRAINING_NOTICES : env.NOTICES) || "").split(",").map((x) => x.trim());
+    if (!allowed.includes(rec.notice_sha256)) return "not a notice Panoram shows";
+  }
   if (!clearFor(rec, rec.transcript)) return "the transcript isn't a clear agreement";
   return null;
 }
@@ -402,12 +424,39 @@ export const earlyCopy = (rec, env) =>
   String(env.TRAINING_EARLY_KEYS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(rec.seal_key);
 
 export const NOT_PUBLISHED = "These Training Terms aren't published yet; please use the released Panoram.";
+export const CONNECTOR_NOT_PUBLISHED = "These terms aren't in effect yet; please use the released Panoram.";
+
+/** A connector's terms page for `version`: kept once, if its own page shows that version.
+ * { missing } when it doesn't (not published, or Projord's side is behind); otherwise its
+ * fingerprint, and from the plain address which version is in force: `newer` when a later one is
+ * (the record is kept, without a receipt), `unpublished` when none or an older one is. */
+export async function connectorPages(env, slug, version) {
+  const key = `versions/connector-${slug}-${version}.html`;
+  let stored = await env.BUCKET.get(key);
+  if (!stored) {
+    const text = await pageShowing(versionedUrl(`${CONNECTORS_URL}${slug}/terms`, version), version);
+    if (text == null) return { missing: true };
+    await env.BUCKET.put(key, text, { customMetadata: { fetched: new Date().toISOString() } });
+    stored = { text: async () => text };
+  }
+  const out = { connector_terms_sha256: await sha256(enc.encode(await stored.text())) };
+  let seen = null;
+  try {
+    const res = await fetch(`${CONNECTORS_URL}${slug}/terms`, { cf: { cacheTtl: 0 } });
+    if (res.ok) seen = pageVersion(await res.text());
+  } catch {
+    // Unreadable: treated as not in force yet.
+  }
+  if (seen != null && seen > version) out.newer = seen;
+  else if (seen == null || seen < version) out.unpublished = true;
+  return out;
+}
 
 // --- The receipt -------------------------------------------------------------------------------
 
 // The key id is signed too, so a receipt can't be moved to another key's id.
 export const signedText = (r) =>
-  `${r.kind === TRAINING ? "panoram-training-v2" : "panoram-agreement-v2"}|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
+  `${r.kind === TRAINING ? "panoram-training-v2" : connectorSlug(r) ? `panoram-connector-v1:${connectorSlug(r)}` : "panoram-agreement-v2"}|${r.key_id}|${r.record_id}|${r.install_id}|${r.terms_version}|${r.notice_version}|${r.audio_sha256}|${r.confirmed_at_ms}`;
 
 /** The id of the key receipts are signed with now (RECEIPT_KEY_ID): lowercase letters and digits. */
 export function receiptKeyId(env) {
@@ -495,11 +544,13 @@ async function agree(request, env) {
 
   // The cheap checks first, before any audio is opened or heard.
   const now = Date.now();
-  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
-  if (rec.terms_version > current) return fail(422, "unknown terms version");
+  const connector = connectorSlug(rec);
+  // A connector's versions come from its pages (below), not from vars.
+  const current = connector ? rec.terms_version : Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
+  if (rec.terms_version > current || (connector && rec.terms_version < 1)) return fail(422, "unknown terms version");
   // Terms a receipt is still given for: the current ones, or for joining, older ones still shown.
-  const accepted = rec.terms_version >= acceptedFrom(rec, env);
-  const late = clockProblem(rec, env, now);
+  let accepted = connector ? true : rec.terms_version >= acceptedFrom(rec, env);
+  const late = connector ? (rec.said_at_ms > now + SKEW_MS ? "said in the future" : null) : clockProblem(rec, env, now);
   if (late) return fail(422, late);
   if (!(await sealHolds(rec))) return fail(422, "seal doesn't check out");
   if (!(await allowed(env.COPY_LIMIT, rec.install_id))) return fail(429, "too many requests");
@@ -510,21 +561,28 @@ async function agree(request, env) {
   if (pin && pin.seal_key !== rec.seal_key) return fail(409, "seal key changed");
 
   // Sent again after a lost answer: the same receipt, before any more work.
-  const base = `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/${rec.record_id}`;
+  const base = `${folderOf(rec)}/${rec.install_id}/${rec.record_id}`;
   if (await env.BUCKET.head(`${base}.json`)) {
     const r = await env.BUCKET.get(`${base}.receipt.json`);
     return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
   }
   // A copy keeps only so many records.
-  const held = await env.BUCKET.list({ prefix: `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/`, limit: MAX_RECORDS * 3 + 5 });
+  const held = await env.BUCKET.list({ prefix: `${folderOf(rec)}/${rec.install_id}/`, limit: MAX_RECORDS * 3 + 5 });
   if (held.objects.filter((o) => o.key.endsWith(".json") && !/\.receipt\.json$|\/(seal-key|confirmed)\.json$/.test(o.key)).length >= MAX_RECORDS)
     return fail(429, "too many records from this copy");
 
   // The pages agreed to, before the audio is heard: terms whose page isn't live yet are refused,
   // except from Projord's own copies.
-  const pages = accepted ? await keepPages(env, rec.terms_version, isTraining(rec)) : {};
+  let pages;
+  if (connector) {
+    pages = await connectorPages(env, connector, rec.terms_version);
+    if (pages.missing) return fail(422, "unknown terms version");
+    if (pages.newer) accepted = false;
+  } else {
+    pages = accepted ? await keepPages(env, rec.terms_version, isTraining(rec)) : {};
+  }
   if (pages.unpublished) {
-    if (!earlyCopy(rec, env)) return fail(409, NOT_PUBLISHED);
+    if (!earlyCopy(rec, env)) return fail(409, connector ? CONNECTOR_NOT_PUBLISHED : NOT_PUBLISHED);
     delete pages.unpublished;
     pages.accepted_early = true;
   }
@@ -575,7 +633,7 @@ async function agree(request, env) {
   if (!accepted) return fail(409, "outdated");
 
   const receipt = {
-    ...(isTraining(rec) ? { kind: TRAINING } : {}),
+    ...(isTraining(rec) || connector ? { kind: rec.kind } : {}),
     key_id: receiptKeyId(env),
     record_id: rec.record_id,
     install_id: rec.install_id,
@@ -587,7 +645,7 @@ async function agree(request, env) {
   receipt.signature = await signReceipt(env, receipt);
   await env.BUCKET.put(`${base}.receipt.json`, JSON.stringify(receipt));
   // The copy's terms agreement is confirmed: from now on it may send lessons, signed with its key.
-  if (!isTraining(rec))
+  if (!rec.kind)
     await env.BUCKET.put(
       `agreements/${rec.install_id}/confirmed.json`,
       JSON.stringify({ seal_key: rec.seal_key, record_id: rec.record_id, terms_version: rec.terms_version, at_ms: now }),
@@ -696,7 +754,7 @@ async function adminRoute(request, env, url) {
     const id = url.searchParams.get("install_id") || "";
     if (!UUID.test(id)) return fail(400, "bad install_id");
     const objects = [];
-    for (const prefix of [`agreements/${id}/`, `training/${id}/`]) {
+    for (const prefix of [`agreements/${id}/`, `training/${id}/`, `connectors/${id}/`]) {
       const list = await env.BUCKET.list({ prefix });
       objects.push(...list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })));
     }

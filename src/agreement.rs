@@ -221,11 +221,27 @@ pub fn wants_notice_again(heard: &str) -> bool {
 /// [`Record::kind`] for joining the Training Program.
 pub const TRAINING: &str = "training";
 
+/// [`Record::kind`] for agreeing to one of Projord's connectors' own terms: this, then the
+/// connector's slug ("connector:ad-skipper"; connectors/terms.rs).
+pub const CONNECTOR: &str = "connector:";
+
+/// Whether `kind` names one of Projord's connectors by a well-formed slug.
+pub fn is_connector_kind(kind: &str) -> bool {
+    kind.strip_prefix(CONNECTOR).is_some_and(|slug| {
+        !slug.is_empty() && slug.len() <= 64 && slug.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+    })
+}
+
+/// The SHA-256 of a notice's words, as records carry it.
+pub fn fingerprint_of(text: &str) -> String {
+    hex(&Sha256::digest(text.as_bytes()))
+}
+
 /// What's sent to Projord.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
     /// Empty for Panoram's terms; "training" for joining the Training Program (its own terms,
-    /// age and country answers).
+    /// age and country answers); "connector:<slug>" for one of Projord's connectors' terms.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
     pub record_id: String,
@@ -393,7 +409,7 @@ impl Record {
         if !uuid(&self.record_id) || !uuid(&self.install_id) {
             return Err("bad ids");
         }
-        if self.kind != "" && self.kind != TRAINING {
+        if self.kind != "" && self.kind != TRAINING && !is_connector_kind(&self.kind) {
             return Err("unknown kind");
         }
         if self.account_id.as_ref().is_some_and(|a| a.is_empty() || a.len() > 64) {
@@ -454,7 +470,14 @@ impl Receipt {
     /// What Projord signs. Each kind has its own label, so one can't pass for the other, and the
     /// key id is signed too. cloud/agreement signedText is the same.
     pub fn signed_text(&self) -> String {
-        let label = if self.kind == TRAINING { "panoram-training-v2" } else { "panoram-agreement-v2" };
+        // A connector's receipt names the connector in its label, so it can't pass for another's.
+        let label = if self.kind == TRAINING {
+            "panoram-training-v2".to_string()
+        } else if let Some(slug) = self.kind.strip_prefix(CONNECTOR) {
+            format!("panoram-connector-v1:{slug}")
+        } else {
+            "panoram-agreement-v2".to_string()
+        };
         format!(
             "{label}|{}|{}|{}|{}|{}|{}|{}",
             self.key_id, self.record_id, self.install_id, self.terms_version, self.notice_version, self.audio_sha256, self.confirmed_at_ms
@@ -479,9 +502,20 @@ impl Receipt {
             && self.signed_by_projord()
     }
 
+    /// Whether Projord signed it as agreeing to that connector's terms, at `version` or later.
+    pub fn valid_for_connector(&self, install_id: &str, kind: &str, version: u32) -> bool {
+        is_connector_kind(kind) && self.kind == kind && self.install_id == install_id && self.terms_version >= version && self.signed_by_projord()
+    }
+
     fn valid_as(&self, rec: &Record) -> bool {
         self.kind == rec.kind
-            && if rec.kind == TRAINING { self.valid_for_training(&rec.install_id) } else { self.valid_for(&rec.install_id) }
+            && if rec.kind == TRAINING {
+                self.valid_for_training(&rec.install_id)
+            } else if is_connector_kind(&rec.kind) {
+                self.valid_for_connector(&rec.install_id, &rec.kind, rec.terms_version)
+            } else {
+                self.valid_for(&rec.install_id)
+            }
     }
 }
 
@@ -511,10 +545,10 @@ pub enum Outcome {
     KeyChanged,
 }
 
-/// Sends the record and checks the receipt. A Training Program record goes only once the terms
-/// agreement is confirmed: a pending one is sent first.
+/// Sends the record and checks the receipt. A Training Program or connector record goes only once
+/// the terms agreement is confirmed: a pending one is sent first.
 pub fn submit(rec: &Record) -> Outcome {
-    if rec.kind == TRAINING && !confirmed() {
+    if !rec.kind.is_empty() && !confirmed() {
         match send_pending_now() {
             Some(Outcome::Confirmed(_)) => {}
             Some(o @ (Outcome::Offline | Outcome::ProjordDown)) => return o,
@@ -596,7 +630,7 @@ pub fn save_pending(rec: &Record) -> Result<()> {
     save_pending_to(&pending_path(), rec)
 }
 
-fn save_pending_to(path: &std::path::Path, rec: &Record) -> Result<()> {
+pub(crate) fn save_pending_to(path: &std::path::Path, rec: &Record) -> Result<()> {
     rec.check(Some(&rec.seal_key)).map_err(|why| anyhow!("the record isn't ready to keep: {why}"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -626,8 +660,9 @@ pub fn load_pending() -> Option<Record> {
     }
 }
 
-/// Reads a kept record: `Ok(None)` if there's none, `Err` if there's one that doesn't check out.
-fn read_pending(path: &std::path::Path, key: Option<&str>) -> std::result::Result<Option<Record>, &'static str> {
+/// Reads any kept record (connectors/terms.rs keeps its own): `Ok(None)` if there's none, `Err`
+/// if there's one that doesn't check out as sealed by this copy (`key`).
+pub(crate) fn read_record(path: &std::path::Path, key: Option<&str>) -> std::result::Result<Option<Record>, &'static str> {
     let file = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(_) => return Ok(None),
@@ -637,6 +672,12 @@ fn read_pending(path: &std::path::Path, key: Option<&str>) -> std::result::Resul
     }
     let rec: Record = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| "not a record")?;
     rec.check(key)?;
+    Ok(Some(rec))
+}
+
+/// Reads a kept record: `Ok(None)` if there's none, `Err` if there's one that doesn't check out.
+fn read_pending(path: &std::path::Path, key: Option<&str>) -> std::result::Result<Option<Record>, &'static str> {
+    let Some(rec) = read_record(path, key)? else { return Ok(None) };
     // Only the terms are kept this way, and only for the terms and notice of this copy.
     if !rec.kind.is_empty() || rec.terms_version != config::TERMS_VERSION || rec.notice_version != NOTICE_VERSION {
         return Err("not for the current terms");
@@ -1201,5 +1242,35 @@ mod tests {
         assert_eq!(r.signed_text(), "panoram-agreement-v2|r2|r|i|".to_string() + &format!("{}|{}|a|1", config::TERMS_VERSION, NOTICE_VERSION));
         // An unknown key id is never valid.
         assert!(receipt_key("r9").is_none() && receipt_key("r1").is_some());
+        // A connector's receipt names the connector: it can't pass for another's, or the terms'.
+        r.kind = "connector:ad-skipper".into();
+        assert!(r.signed_text().starts_with("panoram-connector-v1:ad-skipper|r2|"));
+        r.kind = "connector:reactive-metronome".into();
+        assert!(r.signed_text().starts_with("panoram-connector-v1:reactive-metronome|"));
+    }
+
+    #[test]
+    fn a_connector_record_is_sealed_kept_and_read_back() {
+        for (kind, ok) in [("connector:ad-skipper", true), ("connector:a1-b2", true), ("connector:", false), ("connector:Ad", false), ("connector:a--b", false), ("connector:a b", false), ("other", false)] {
+            assert_eq!(is_connector_kind(kind), ok, "{kind}");
+        }
+        let key = test_key();
+        let public = crate::sign::public_b64(&key);
+        let mut rec = agreed(&key);
+        rec.kind = "connector:ad-skipper".into();
+        rec.terms_version = 1;
+        rec.notice_text = "Ad Skipper presses the Skip button. The Ad Skipper Terms are linked here.".into();
+        rec.notice_sha256 = fingerprint_of(&rec.notice_text);
+        rec.seal_with(&key);
+        assert_eq!(rec.check(Some(&public)), Ok(()));
+        let path = temp_file();
+        save_pending_to(&path, &rec).unwrap();
+        assert_eq!(read_record(&path, Some(&public)).unwrap().unwrap().kind, "connector:ad-skipper");
+        // Not Panoram's terms: never read back as the terms agreement.
+        assert!(read_pending(&path, Some(&public)).is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        rec.kind = "connector:Bad Slug".into();
+        rec.seal_with(&key);
+        assert_eq!(rec.check(Some(&public)), Err("unknown kind"));
     }
 }

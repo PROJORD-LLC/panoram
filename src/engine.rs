@@ -2229,6 +2229,8 @@ fn controller(
                     continue;
                 }
                 let sure = !h.doubtful && h.mine != Some(false);
+                // The sound, for the record of an "I agree" to a connector's terms (connectors/terms.rs).
+                crate::connectors::terms::heard(&h.audio);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {

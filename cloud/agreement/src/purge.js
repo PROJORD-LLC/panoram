@@ -1,8 +1,8 @@
 // Agreement records are kept while someone uses Panoram and for six years afterwards (the
 // Privacy Policy and the Training Terms). A copy of Panoram that's still used agrees again each
 // time the terms change, so its newest record says when it was last known to be in use: once
-// that's six years old, every record from that copy goes (agreements/<install_id>/ and
-// training/<install_id>/). Runs daily from the Worker's cron trigger, and reports to Panoram's
+// that's six years old, every record from that copy goes (agreements/<install_id>/,
+// training/<install_id>/ and connectors/<install_id>/, each on its own). Runs daily from the Worker's cron trigger, and reports to Panoram's
 // database for legal_checks().
 //
 // R2 lists keys in order, so one copy's records come together. A pass that runs out of its
@@ -13,7 +13,7 @@ import { envFirst } from "../../shared/env.js";
 
 const DAY = 24 * 3600 * 1000;
 export const KEEP_MS = (6 * 365 + 2) * DAY; // six years, leap days included
-const PREFIXES = ["agreements/", "training/"];
+const PREFIXES = ["agreements/", "training/", "connectors/"];
 const STATE = "purge/state.json";
 
 /**
