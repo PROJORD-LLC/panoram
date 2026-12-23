@@ -43,6 +43,8 @@ pub enum Ask {
     SendLog,
     DeleteData,
     Lessons,
+    /// "Forget what you've learned": clears the store of corrections, after a spoken yes.
+    Forget,
     Spending,
 }
 
@@ -73,6 +75,18 @@ pub fn ask(text: &str) -> Option<Ask> {
     }
     if matches!(
         p,
+        // "you" and "me" are dropped as filler: "forget what you learned" is "forget what learned".
+        "forget what you've learned" | "forget what learned" | "forget what have learned" | "forget what you'd learned"
+            | "forget everything you've learned" | "forget everything learned" | "forget all you've learned"
+            | "forget what you've learned from" | "forget what learned from" | "forget everything learned from"
+            | "forget my lessons" | "forget your lessons" | "forget all lessons" | "forget all your lessons"
+            | "forget my corrections" | "delete my lessons" | "delete your lessons" | "clear my lessons"
+            | "clear your lessons" | "unlearn everything"
+    ) {
+        return Some(Ask::Forget);
+    }
+    if matches!(
+        p,
         "how much have i spent" | "how much did i spend" | "how much has this cost" | "how much did this cost"
             | "what have i spent" | "spending" | "how much am i spending" | "what's this costing"
             | "what is this costing" | "cost" | "costs" | "usage" | "how much have i used"
@@ -86,6 +100,50 @@ pub fn ask(text: &str) -> Option<Ask> {
 pub const DELETE_QUESTION: &str = "This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?";
 pub const DELETE_CANCELLED: &str = "Okay, nothing was deleted.";
 pub const SENDING_LOG: &str = "Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.";
+
+/// The question before forgetting what was learned from corrections (corrections.rs), or None
+/// when there's nothing to forget.
+pub fn forget_question() -> Option<String> {
+    let (lessons, names) = crate::corrections::counts();
+    if lessons + names == 0 {
+        return None;
+    }
+    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let what = match (lessons, names) {
+        (l, 0) => count(l, "lesson", "lessons"),
+        (0, n) => count(n, "name I'd learned to hear", "names I'd learned to hear"),
+        (l, n) => format!("{} and {}", count(l, "lesson", "lessons"), count(n, "name I'd learned to hear", "names I'd learned to hear")),
+    };
+    let them = if lessons + names == 1 { "it" } else { "them" };
+    Some(match crate::corrections::trash_name() {
+        Some(_) => format!("That forgets {what}. Forget {them}?"),
+        None => format!("That forgets {what}, for good: there's no trash to put {them} in. Forget {them}?"),
+    })
+}
+pub const NOTHING_LEARNED: &str = "I haven't learned anything from your corrections yet.";
+pub const FORGET_CANCELLED: &str = "Okay, I'll keep what I learned.";
+
+/// A clear yes to forgetting.
+pub fn confirms_forget(text: &str) -> bool {
+    confirms_delete(text)
+        || matches!(
+            phrase(text).as_str(),
+            "forget" | "forget them" | "forget it" | "yes forget" | "yes forget them" | "yes forget it" | "forget all"
+                | "yeah forget them" | "sure forget them" | "go ahead forget them"
+        )
+}
+
+/// Forgets what was learned, after the yes, and says so in a few words.
+pub fn forget_learned() -> String {
+    match crate::corrections::forget() {
+        Ok(true) => match crate::corrections::trash_name() {
+            Some(bin) => format!("Forgotten. The file is in the {bin}."),
+            None => "Forgotten.".to_string(),
+        },
+        Ok(false) => "Forgotten.".to_string(),
+        Err(e) => format!("I couldn't forget them: {e}. Nothing was deleted."),
+    }
+}
 
 /// A clear yes to deleting.
 pub fn confirms_delete(text: &str) -> bool {
@@ -130,6 +188,11 @@ mod tests {
         assert_eq!(ask("Pano, send my log."), Some(Ask::SendLog));
         assert_eq!(ask("Delete my data."), Some(Ask::DeleteData));
         assert_eq!(ask("Show me my lessons"), Some(Ask::Lessons));
+        assert_eq!(ask("Pano, forget what you've learned."), Some(Ask::Forget));
+        assert_eq!(ask("Forget everything you learned"), Some(Ask::Forget));
+        assert!(confirms_forget("Yes, forget them."));
+        assert!(!confirms_forget("No, keep them."));
+        assert!(!confirms_forget("wait"));
         assert_eq!(ask("How much have I spent?"), Some(Ask::Spending));
         assert_eq!(ask("Delete this file"), None);
         assert_eq!(ask("Send an email to Sam"), None);

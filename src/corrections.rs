@@ -228,6 +228,130 @@ pub fn show() {
     };
 }
 
+/// How many lessons and names misheard the store holds.
+pub fn counts() -> (usize, usize) {
+    read(|e| {
+        let names = e.iter().filter(|x| matches!(x, Entry::Heard(_))).count();
+        (e.len() - names, names)
+    })
+}
+
+/// What the computer's trash is called, or None where there's none to use, so forgetting is
+/// permanent.
+pub fn trash_name() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("Recycle Bin")
+    } else if cfg!(target_os = "macos") {
+        Some("Trash")
+    } else {
+        linux_trash().map(|_| "trash")
+    }
+}
+
+/// "Forget what you've learned": the store goes to the trash (or, with no trash, is deleted), so
+/// nothing learned is used again. True when it went to the trash.
+pub fn forget() -> std::io::Result<bool> {
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(Cache { stamp: None, broken: false, entries: vec![] });
+    if cfg!(test) {
+        return Ok(true);
+    }
+    let p = path();
+    if !p.exists() {
+        return Ok(true);
+    }
+    // Asked with the trash named, so if it refuses, nothing is deleted.
+    if trash_name().is_some() {
+        to_trash(&p)?;
+        return Ok(true);
+    }
+    std::fs::remove_file(&p)?;
+    Ok(false)
+}
+
+#[cfg(windows)]
+fn to_trash(p: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    // A list of paths, each ending in a nul, ended by one more.
+    let from: Vec<u16> = p.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16,
+        ..Default::default()
+    };
+    match unsafe { SHFileOperationW(&mut op) } {
+        0 if op.fAnyOperationsAborted == 0 => Ok(()),
+        code => Err(std::io::Error::other(format!("the Recycle Bin refused it ({code})"))),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn to_trash(p: &std::path::Path) -> std::io::Result<()> {
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    let ok = autoreleasepool(|_| unsafe {
+        let path = NSString::from_str(&p.to_string_lossy());
+        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), fileURLWithPath: &*path];
+        let Some(url) = url else { return false };
+        let fm: Option<Retained<AnyObject>> = msg_send![class!(NSFileManager), defaultManager];
+        let Some(fm) = fm else { return false };
+        let ok: bool = msg_send![&*fm, trashItemAtURL: &*url, resultingItemURL: std::ptr::null_mut::<*mut AnyObject>(), error: std::ptr::null_mut::<*mut AnyObject>()];
+        ok
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("the Trash refused it"))
+    }
+}
+
+/// The freedesktop.org home trash (`$XDG_DATA_HOME/Trash`), when it's on the same drive as the
+/// store, so moving the file there is a rename.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_trash() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let trash = dirs::data_dir()?.join("Trash");
+    std::fs::create_dir_all(trash.join("files")).ok()?;
+    std::fs::create_dir_all(trash.join("info")).ok()?;
+    let here = std::fs::metadata(crate::config::app_dir()).ok()?.dev();
+    (std::fs::metadata(&trash).ok()?.dev() == here).then_some(trash)
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn linux_trash() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn to_trash(p: &std::path::Path) -> std::io::Result<()> {
+    let trash = linux_trash().ok_or_else(|| std::io::Error::other("there's no trash on this drive"))?;
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "corrections".into());
+    let mut name = format!("{stem}.json");
+    let mut n = 1;
+    while trash.join("files").join(&name).exists() || trash.join("info").join(format!("{name}.trashinfo")).exists() {
+        n += 1;
+        name = format!("{stem}.{n}.json");
+    }
+    // The trash's record of where the file came from, so it can be put back.
+    let original: String = p
+        .to_string_lossy()
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    let info = format!("[Trash Info]\nPath={original}\nDeletionDate={}\n", chrono::Local::now().format("%Y-%m-%dT%H:%M:%S"));
+    let info_path = trash.join("info").join(format!("{name}.trashinfo"));
+    std::fs::write(&info_path, info)?;
+    if let Err(e) = std::fs::rename(p, trash.join("files").join(&name)) {
+        let _ = std::fs::remove_file(&info_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +404,7 @@ mod tests {
         assert!(!heard.exists());
         assert!(!lessons.join("paint.json").exists());
         assert!(lessons.join("broken.json").exists(), "a file that can't be read stays");
+        assert!(counts().0 >= 1 && counts().1 >= 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
