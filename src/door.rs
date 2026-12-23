@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use crate::screen_guard::{fast_press_ok, request, request_schema, What, REQUEST_DESC, REQUEST_TOOL};
+pub use crate::screen_guard::{fast_press_ok, request, request_schema, set_repeating, What, REQUEST_DESC, REQUEST_TOOL};
 
 /// Before any click, key or typing the AI asks for (hands.rs).
 pub fn press(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
