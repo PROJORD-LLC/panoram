@@ -621,6 +621,8 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if ctx.free_limits && crate::free_split::one_step(&h.request) {
         text.push_str(crate::free_split::FREE_NOTE);
     }
+    // The tone the person keeps and the moment (tone.rs), as data.
+    text.push_str(&crate::tone::request_note(&front));
     text.push_str(&request_line(&h.request));
 
     // Auto: quick commands go to the fast model, the rest to the strong one.
@@ -1182,6 +1184,13 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
                 }
             }
+            crate::tone::TOOL => match crate::tone::run(&call.input) {
+                Ok(kept) => {
+                    stats.done.push(crate::truth::Done::Tool(crate::tone::TOOL.into()));
+                    Ok(note(&kept))
+                }
+                Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
+            },
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

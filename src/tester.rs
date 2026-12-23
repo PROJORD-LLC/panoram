@@ -47,7 +47,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::lock;
 
-mod censor;
+pub(crate) mod censor;
 mod keyframes;
 mod os;
 pub mod said;
