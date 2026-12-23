@@ -62,8 +62,8 @@
 //   training/<install_id>/<record_id>.*        joining the Training Program, the same files
 //   connectors/<install_id>/<record_id>.*      a connector's terms, the same files
 // Everything sealed is opened only in memory: to check it, to send a lost receipt again, and by
-// the admin read below. Records kept before Dec 23, 2026 are plain .json and .receipt.json (they
-// are locked, so they can't be sealed in place); both are read. Nothing the purge needs is inside
+// the admin read below. Records kept plain before Dec 23, 2026 were sealed that day (manifests in
+// consents/manifests/); a plain one would still be read. Nothing the purge needs is inside
 // a seal: it goes by the key (the install id) and kept_at or the upload time.
 // the public pages and notices agreed to, under panoram/versions/ (VERSIONS),
 //   notice-<sha256>.txt                        each notice's words, once
@@ -84,7 +84,6 @@
 //   GET /v1/admin/agreements?install_id=   every agreement from one copy of Panoram
 //   GET /v1/admin/object?key=              read one stored object; a .sealed one is opened
 //                                          (&sealed=1 for the sealed bytes)
-//   POST /v1/admin/reseal?step=            the one-off sealing of records kept plain (reseal.js)
 //
 // Secrets (npx wrangler secret put ...): PROJORD_AGREEMENT_RECEIPT_KEY (the Ed25519 private key,
 // JWK), PROJORD_AGREEMENT_ADMIN_SECRET, PROJORD_LOCK_KEY_<ID> (Projord's X25519 private keys for
@@ -100,7 +99,6 @@
 // (Cloudflare rate limits).
 
 import { purge, report } from "./purge.js";
-import { reseal } from "./reseal.js";
 import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
@@ -826,7 +824,6 @@ async function isAdmin(request, env) {
 }
 
 async function adminRoute(request, env, url) {
-  if (url.pathname === "/v1/admin/reseal") return request.method === "POST" ? json(await reseal(env, url)) : fail(405, "method");
   if (request.method !== "GET") return fail(405, "method");
   if (url.pathname === "/v1/admin/agreements") {
     const id = url.searchParams.get("install_id") || "";

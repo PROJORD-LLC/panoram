@@ -607,14 +607,13 @@ console.log("ok");
   console.log("connector terms ok");
 }
 
-// projord-legal: locked folders are written once, the admin read opens what's sealed, and the
-// one-off reseal seals records kept plain without losing a byte.
+// projord-legal: locked folders are written once, and the admin read opens what's sealed.
 {
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
   const L = fixture("locked-audio.json");
   const LOCKED = /^(consents\/|panoram\/versions\/)/;
-  let lockOn = true;
+  const lockOn = true;
   const bucketOf = (store) => ({
     async head(k) { return store.has(k) ? store.get(k) : null; },
     async get(k) {
@@ -677,43 +676,6 @@ console.log("ok");
   const listed = await (await admin(`/v1/admin/agreements?install_id=${id}`)).json();
   assert.deepEqual(listed.objects.map((o) => o.key), [`consents/panoram/agreements/${id}/r.wav.sealed`]);
 
-  // The reseal: records kept plain are sealed, byte for byte, keeping when they were first kept.
-  {
-    const { MANIFEST, DONE } = await import("./src/reseal.js");
-    const rec = `consents/panoram/agreements/${id}/r.json`;
-    const receipt = `consents/panoram/agreements/${id}/r.receipt.json`;
-    const recText = JSON.stringify({ status: "confirmed", ip: "203.0.113.9" }, null, 2);
-    await BUCKET.put(rec, recText, { customMetadata: { kept_at: "1797752856212" } });
-    await BUCKET.put(receipt, '{"record_id":"r"}', { customMetadata: { kept_at: "1797752856212" } });
-    const reseal = (step) => admin(`/v1/admin/reseal?step=${step}`, "POST").then((x) => x.json());
-    assert.ok((await reseal("write")).error, "no manifest, no writing");
-    let out = await reseal("prepare");
-    assert.equal(out.manifest.records.length, 2);
-    const m = out.manifest.records.find((x) => x.key === rec);
-    assert.equal(m.sha256, createHash("sha256").update(recText).digest("hex"));
-    assert.equal(m.size, recText.length);
-    assert.equal(m.kept_at, 1797752856212);
-    // The manifest is kept once, sealed (its keys name installs).
-    assert.ok(isSealed(store.get(MANIFEST).body) && !new TextDecoder().decode(store.get(MANIFEST).body).includes(id));
-    assert.ok((await reseal("prepare")).already);
-    // Writing the sealed twins works while the lock is on; deleting the originals doesn't.
-    out = await reseal("write");
-    assert.deepEqual([out.written, out.bad.length], [2, 0]);
-    assert.equal(store.get(`${rec}.sealed`).customMetadata.kept_at, "1797752856212");
-    assert.equal((await reseal("write")).already, 2);
-    out = await reseal("delete");
-    assert.equal(out.deleted, 0);
-    assert.equal(out.refused.length, 2);
-    assert.ok(store.has(rec) && !store.has(DONE), "nothing done while locked");
-    // With the lock off for the moment: each original goes once its sealed twin opens to it.
-    lockOn = false;
-    out = await reseal("delete");
-    lockOn = true;
-    assert.deepEqual([out.deleted, out.refused.length], [2, 0]);
-    assert.ok(!store.has(rec) && !store.has(receipt) && store.has(DONE));
-    r = await admin(`/v1/admin/object?key=${encodeURIComponent(rec + ".sealed")}`);
-    assert.equal(await r.text(), recText);
-  }
   console.log("projord-legal ok");
 }
 
