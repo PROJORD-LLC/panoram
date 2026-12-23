@@ -242,7 +242,6 @@ mod tests {
     /// repeat or length, and label.
     #[test]
     fn list_contents() {
-        use chrono::TimeZone;
         let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
         timer::cancel_all();
         alarm::cancel_all();
