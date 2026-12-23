@@ -462,6 +462,38 @@ pub fn showing(name: &str) -> bool {
     SHOWING.lock().ok().is_some_and(|n| n.as_deref() == Some(name))
 }
 
+/// An installed widget to open in the bubble by name (an interruption while asleep): the bar
+/// opens it at its own scale and room ([`open_installed`]).
+static TO_OPEN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Puts the installed widget `name` in the bubble, without downloading anything.
+pub fn show_installed(name: &str) {
+    CLOSE.store(false, Ordering::SeqCst);
+    if let Ok(mut n) = TO_OPEN.lock() {
+        *n = Some(name.to_string());
+    }
+    if let Ok(mut n) = SHOWING.lock() {
+        *n = Some(name.to_string());
+    }
+    crate::overlay::wake();
+}
+
+/// For the bar: the installed widget to open, if one was asked for.
+pub(crate) fn take_to_open() -> Option<String> {
+    TO_OPEN.lock().ok().and_then(|mut n| n.take())
+}
+
+/// Starts an installed widget from its folder, checked as at any start (signature, revocation,
+/// versions), fetching nothing.
+pub fn open_installed(name: &str, dpi: f32, room: f32) -> Result<AddOn> {
+    let (dir, _) = installed(name).ok_or_else(|| anyhow::anyhow!("{name} isn't installed"))?;
+    let root = root();
+    let revoked = revoked_now();
+    let high = highest(&root, name);
+    let t = Trust { keys: manifest::KEYS, revoked: &revoked, highest: high.as_deref(), now: now(), panoram: env!("CARGO_PKG_VERSION") };
+    AddOn::load(&dir, &t, dpi, room)
+}
+
 /// For the bar: a widget newly handed over, and whether the one showing should close.
 pub(crate) fn take() -> (Option<AddOn>, bool) {
     let new = SHOWN.lock().ok().and_then(|mut s| s.take());

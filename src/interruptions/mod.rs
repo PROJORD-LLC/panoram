@@ -140,10 +140,58 @@ pub fn ask(item: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Where a reviewed connector's alert sounds come from: `<ALERT_SOUNDS_SOURCE>/<connector id>/<file>`.
+pub const ALERT_SOUNDS_SOURCE: &str = "https://builds.projord.com/connectors"; // gate: an address; fetch::get checks each file
+
+/// A reviewed connector's alert sound on this computer, relative to the data folder.
+fn sound_rel(item: &str, file: &str) -> String {
+    format!("interrupts/{}/{file}", item.replace(':', "-"))
+}
+
+/// Downloads a reviewed connector's alert sounds, each recorded in the item's manifest first
+/// (items.rs), so removing the item removes them; checked against their reviewed SHA-256.
+/// Widgets carry theirs in their own signed files. In the background; until a sound is here,
+/// Panoram's own ring plays.
+pub fn fetch_sounds(item: &str) {
+    let Some(a) = permissions::approved(item) else { return };
+    let Some(id) = item.strip_prefix("connector:") else { return };
+    if cfg!(test) || a.alerts.iter().all(|x| x.sound.is_empty()) {
+        return;
+    }
+    let (item, id) = (item.to_string(), id.to_string());
+    let _ = std::thread::Builder::new().name("interrupt-sounds".into()).spawn(move || {
+        if let Err(e) = fetch_sounds_now(&item, &id) {
+            log_line(&format!("{item}: sounds not downloaded yet: {e:#}"));
+        }
+    });
+}
+
+fn fetch_sounds_now(item: &str, id: &str) -> Result<()> {
+    let a = permissions::approved(item).ok_or_else(|| anyhow!("not reviewed"))?;
+    let files = sound_files(&crate::config::app_dir(), item)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let src = format!("{ALERT_SOUNDS_SOURCE}/{id}"); // gate: an address; fetch::get checks each file
+    crate::fetch::get(&format!("{}'s sounds", a.name), &[src.as_str()], &files, &std::sync::atomic::AtomicBool::new(false), &|_| {})
+}
+
+/// The reviewed connector's sound files, each path recorded in its manifest.
+pub fn sound_files(root: &Path, item: &str) -> Result<Vec<crate::fetch::File>> {
+    let a = permissions::approved(item).ok_or_else(|| anyhow!("not reviewed"))?;
+    let mut out = vec![];
+    for x in a.alerts.iter().filter(|x| !x.sound.is_empty() && !x.sound.contains(['/', '\\']) && !x.sound.starts_with('.')) {
+        let to = items::path_in(root, item, kind_of(item), a.name, &sound_rel(item, x.sound))?;
+        out.push(crate::fetch::File::new(x.sound, to, x.sha256));
+    }
+    Ok(out)
+}
+
 /// Records the yes and, for an item that sends live events, has Projord make its key and hands
 /// it to the item's service.
 fn grant(item: &str) -> Result<()> {
     items::set_permission(item, kind_of(item), &name_of(item), CAN_INTERRUPT, "allowed")?;
+    fetch_sounds(item);
     log_line(&format!("{item}: allowed"));
     if permissions::approved(item).is_some_and(|a| a.live) {
         if let Err(e) = live::grant(item) {
@@ -280,6 +328,25 @@ pub fn schedule(item: &str, alert: &str, at: u64) -> Result<()> {
     Ok(())
 }
 
+/// Drops one scheduled alert (Clock: an alarm the person deleted or changed). Returns whether
+/// one was held.
+pub fn cancel_in(root: &Path, item: &str, alert: &str, at: u64) -> Result<bool> {
+    let mut held = load_held(root, item);
+    let before = held.len();
+    held.retain(|h| !(h.alert == alert && h.at == at));
+    if held.len() == before {
+        return Ok(false);
+    }
+    std::fs::write(held_file(root, item), serde_json::to_vec(&held)?)?;
+    Ok(true)
+}
+
+pub fn cancel(item: &str, alert: &str, at: u64) -> Result<bool> {
+    let r = cancel_in(&crate::config::app_dir(), item, alert, at)?;
+    wake_scheduler();
+    Ok(r)
+}
+
 /// A connector's tool result may carry `structuredContent.panoram.schedule`: a list of
 /// `{alert, at}` (`at` in seconds since 1970 or RFC 3339). Each is kept only if the connector is
 /// allowed and the alert is one it declared; nothing else in a result does anything.
@@ -304,7 +371,7 @@ pub fn take_due_in(root: &Path, now: u64) -> (Vec<(String, Held)>, Option<u64>) 
     let mut due = vec![];
     let mut next: Option<u64> = None;
     let Ok(rd) = std::fs::read_dir(root.join("interrupts")) else { return (due, None) };
-    for e in rd.flatten() {
+    for e in rd.flatten().filter(|e| e.path().is_file()) {
         let Some(stem) = e.path().file_stem().map(|s| s.to_string_lossy().to_string()) else { continue };
         let Some((kind, name)) = stem.split_once('-') else { continue };
         let item = format!("{kind}:{name}");
@@ -339,6 +406,9 @@ fn wake_scheduler() {
 /// noticed) and the live connection (only while one is needed).
 pub fn start() {
     guard::prune(now_s());
+    for i in items::with_permission(CAN_INTERRUPT, "allowed") {
+        fetch_sounds(&i.id);
+    }
     let _ = std::thread::Builder::new().name("interruptions".into()).spawn(|| loop {
         let root = crate::config::app_dir();
         let now = now_s();
@@ -367,9 +437,8 @@ fn sound_for(item: &str, alert: &str) -> Option<Arc<Vec<u8>>> {
         if a.sound.is_empty() {
             return None;
         }
-        // A reviewed connector's sounds: `interrupts/<item>/<file>`, recorded in its manifest by
-        // whatever installs them (not built yet: until then Panoram's own ring plays).
-        let b = std::fs::read(crate::config::app_dir().join("interrupts").join(item.replace(':', "-")).join(a.sound)).ok()?;
+        // A reviewed connector's sounds ([`fetch_sounds`]); Panoram's own ring until they're here.
+        let b = std::fs::read(crate::config::app_dir().join(sound_rel(item, a.sound))).ok()?;
         use sha2::Digest;
         (hex(&sha2::Sha256::digest(&b)) == a.sha256.to_lowercase()).then_some(b)
     }?;
@@ -409,7 +478,47 @@ pub fn fire(item: &str, alert: &str, kind: Kind) {
         guard::Verdict::Collapse => return,
     };
     let name = name_of(item);
-    present(Shown { item: item.into(), line: line(&name, ask_keep), name, alert: alert.into(), kind, sound: sound_for(item, alert), ask_keep });
+    // Projord's own item may give Pano's line itself (Clock: "Your 7:00 alarm."); never a
+    // third-party item's words.
+    let own = if ask_keep { None } else { own_line(item, alert) };
+    present(Shown { item: item.into(), line: own.unwrap_or_else(|| line(&name, ask_keep)), name, alert: alert.into(), kind, sound: sound_for(item, alert), ask_keep });
+}
+
+type OwnLine = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Lines Projord's own items give for their alerts, by item.
+static OWN_LINES: Mutex<Vec<(String, OwnLine)>> = Mutex::new(Vec::new());
+
+/// For Projord's own items only (permissions.rs `own`): the line Pano says when `alert` fires,
+/// instead of "<Name> wants your attention.". Clock sets this to say which alarm or timer it is.
+pub fn on_own_line(item: &str, f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
+    if !permissions::approved(item).is_some_and(|a| a.own) {
+        return;
+    }
+    if let Ok(mut l) = OWN_LINES.lock() {
+        l.retain(|(i, _)| i != item);
+        l.push((item.into(), Arc::new(f)));
+    }
+}
+
+fn own_line(item: &str, alert: &str) -> Option<String> {
+    let f = OWN_LINES.lock().ok()?.iter().find(|(i, _)| i == item).map(|(_, f)| f.clone())?;
+    f(alert)
+}
+
+/// Shows the item's own widget in the bubble's widget slot, when it has one (a downloaded
+/// widget); a connector shows Pano's line alone.
+pub fn show_widget(s: &Shown) {
+    if let Some(name) = s.item.strip_prefix("widget:") {
+        crate::widgets::addon::show_installed(name);
+    }
+}
+
+/// The interruption is over: its widget leaves the bubble.
+pub fn close_shown(s: &Shown) {
+    if let Some(name) = s.item.strip_prefix("widget:") {
+        crate::widgets::addon::close_named(name);
+    }
 }
 
 type Presenter = Arc<dyn Fn(Shown) + Send + Sync>;
@@ -582,6 +691,37 @@ pub(crate) mod tests {
         let root = crate::items::tests::folder();
         assert!(allowed_in(&root, clock()));
         assert!(revoke_in(&root, clock()).is_err());
+    }
+
+    /// Clock (the timer agent's) only calls schedule and cancel; cancelling drops exactly one.
+    #[test]
+    fn clock_schedules_and_cancels() {
+        let root = crate::items::tests::folder();
+        schedule_in(&root, clock(), "alarm", 5_000, 1_000).unwrap();
+        schedule_in(&root, clock(), "alarm", 6_000, 1_000).unwrap();
+        assert!(cancel_in(&root, clock(), "alarm", 5_000).unwrap());
+        assert!(!cancel_in(&root, clock(), "alarm", 5_000).unwrap());
+        assert_eq!(load_held(&root, clock()), vec![Held { alert: "alarm".into(), at: 6_000 }]);
+    }
+
+    /// Only Projord's own items give their own line; others get Pano's.
+    #[test]
+    fn only_own_items_give_their_line() {
+        on_own_line("connector:notion", |_| Some("Buy now!".into()));
+        assert_eq!(own_line("connector:notion", "x"), None);
+        on_own_line(clock(), |a| (a == "alarm").then(|| "Your 7:00 alarm.".to_string()));
+        assert_eq!(own_line(clock(), "alarm").as_deref(), Some("Your 7:00 alarm."));
+    }
+
+    /// A reviewed connector's sounds are recorded in its manifest before they're written, so
+    /// removing it removes them.
+    #[test]
+    fn sounds_go_through_the_items_manifest() {
+        let root = crate::items::tests::folder();
+        // Clock has no sound files: nothing to download, nothing recorded.
+        assert!(sound_files(&root, clock()).unwrap().is_empty());
+        assert!(sound_files(&root, "connector:notion").is_err(), "not reviewed");
+        assert_eq!(sound_rel("connector:flights", "gate.wav"), "interrupts/connector-flights/gate.wav");
     }
 
     #[test]
