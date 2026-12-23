@@ -1,28 +1,37 @@
-// Agreement records are kept while someone uses Panoram and for six years afterwards (the
-// Privacy Policy and the Training Terms). A copy of Panoram that's still used agrees again each
+// Agreement records are kept while someone uses Panoram and for six years afterwards (Projord's one
+// rule for consent records, rule.js; the Privacy Policy and the Training Terms). A copy of Panoram that's still used agrees again each
 // time the terms change, so its newest record says when it was last known to be in use: once
-// that's six years old, every record from that copy goes (in projord-legal, under panoram/:
-// agreements/<install_id>/, training/<install_id>/, connectors/<install_id>/ and the copy's own
-// files in copies/<install_id>/, each on its own). Runs daily from the Worker's cron trigger, and
+// that's six years old, every record from that copy goes (in projord-legal, under
+// consents/panoram/: agreements/<install_id>/, training/<install_id>/, connectors/<install_id>/,
+// and the copy's own files in state/panoram/copies/<install_id>/, each on its own; and the first
+// copies written under panoram/ on Dec 23, 2026, which stay locked where they are). Runs daily from the Worker's cron trigger, and
 // reports to Panoram's database for legal_checks().
 //
-// An object's time is when it was first kept: `kept_at` (milliseconds) for what was copied from
-// the old bucket panoram-agreements, else when it was written. The bucket's lock rules keep each
-// record from being deleted for six years less a week after it's written (copies were made within
-// days of the original), so the lock has always lifted by the time a record is due.
+// An object's time is when it was first kept (rule.js keptAt): `kept_at` for a copy, else when it
+// was written. The bucket's lock rules keep each record from being deleted for six years less a
+// week after it's written (copies were made within days of the original), so the lock has always
+// lifted by the time a record is due.
 //
 // R2 lists keys in order, so one copy's records come together. A pass that runs out of its
-// budget saves where it got to (panoram/purge.json, with the copy it was reading) and the next run
-// carries on from there.
+// budget saves where it got to (state/panoram/purge.json, with the copy it was reading) and the
+// next run carries on from there.
 
 import { envFirst } from "../../shared/env.js";
+import { CONSENTS, KEEP_MS, LOCK_SECONDS, STATE as STATE_DIR, keptAt } from "./rule.js";
 
-const DAY = 24 * 3600 * 1000;
-export const KEEP_MS = (6 * 365 + 2) * DAY; // six years, leap days included
-// The lock rules on these folders (Age, in seconds): six years less a week.
-export const LOCK_SECONDS = (6 * 365 - 7) * 24 * 3600;
-const PREFIXES = ["panoram/agreements/", "panoram/training/", "panoram/connectors/", "panoram/copies/"];
-const STATE = "panoram/purge.json";
+export { KEEP_MS, LOCK_SECONDS };
+const PREFIXES = [
+  `${CONSENTS}panoram/agreements/`,
+  `${CONSENTS}panoram/training/`,
+  `${CONSENTS}panoram/connectors/`,
+  `${STATE_DIR}panoram/copies/`,
+  // The first copies, Dec 23, 2026 (see above).
+  "panoram/agreements/",
+  "panoram/training/",
+  "panoram/connectors/",
+  "panoram/copies/",
+];
+const STATE = `${STATE_DIR}panoram/purge.json`;
 
 /**
  * One run: lists up to `pages` pages from where the last run stopped, deleting each copy's
@@ -50,7 +59,7 @@ export async function purge(bucket, { now = Date.now(), pages = 500 } = {}) {
       if (group && group.id !== id) await finish();
       group ||= { id, keys: [], newest: 0 };
       group.keys.push(o.key);
-      group.newest = Math.max(group.newest, Number(o.customMetadata?.kept_at) || new Date(o.uploaded).getTime());
+      group.newest = Math.max(group.newest, keptAt(o));
       after = o.key;
     }
     if (!page.truncated) {
