@@ -10,6 +10,59 @@ use std::io::Cursor;
 pub(crate) const MAX_EDGE: f64 = 1366.0;
 pub(crate) const MAX_PIXELS: f64 = 1_150_000.0;
 
+/// How big a step to Projord's model is: the screenshot's size limits and how many screenshots
+/// the conversation keeps (brain.rs prune_images). Projord's model trains on the same numbers
+/// (projord-ai/training/projord_ai/prompt.py STEP_SHAPES, read from `--dump-request`), so a
+/// shape is only switched on both sides at once. Qwen3.5 reads a picture in 32x32-pixel pieces,
+/// one token each: 1366x768 is 1,032 tokens, 1120x630 is 700.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StepShape {
+    pub name: &'static str,
+    pub max_edge: f64,
+    pub max_pixels: f64,
+    /// Once there are more than `prune_above` screenshots, all but the newest `keep_images`
+    /// become a short note.
+    pub keep_images: usize,
+    pub prune_above: usize,
+}
+
+/// The shapes a quality test compares. "today" is what every provider gets, and Projord's model
+/// too unless `PROJORD_AI_STEP_SHAPE` names another (testing only, until one is chosen).
+pub(crate) const STEP_SHAPES: [StepShape; 4] = [
+    StepShape { name: "today", max_edge: MAX_EDGE, max_pixels: MAX_PIXELS, keep_images: 3, prune_above: 8 },
+    // A third fewer picture tokens; the same number of screenshots.
+    StepShape { name: "small", max_edge: 1120.0, max_pixels: 773_000.0, keep_images: 3, prune_above: 8 },
+    // Today's size; at most 5 screenshots, 2 kept after pruning.
+    StepShape { name: "fewer", max_edge: MAX_EDGE, max_pixels: MAX_PIXELS, keep_images: 2, prune_above: 5 },
+    // Both.
+    StepShape { name: "lean", max_edge: 1120.0, max_pixels: 773_000.0, keep_images: 2, prune_above: 5 },
+];
+
+/// Projord's model's shape: `PROJORD_AI_STEP_SHAPE` (a name in STEP_SHAPES), else "today".
+pub(crate) fn projord_shape() -> StepShape {
+    let name = std::env::var("PROJORD_AI_STEP_SHAPE").unwrap_or_default();
+    shape_named(name.trim())
+}
+
+pub(crate) fn shape_named(name: &str) -> StepShape {
+    STEP_SHAPES.iter().copied().find(|s| s.name == name).unwrap_or(STEP_SHAPES[0])
+}
+
+/// The shape captures and the conversation use now (an index in STEP_SHAPES): Projord's while
+/// Projord's model does the task, "today" otherwise. One task runs at a time.
+static SHAPE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Sets the shape for the task from here on: Projord's when `projord`, else "today".
+pub(crate) fn use_projord_shape(projord: bool) {
+    let s = if projord { projord_shape() } else { STEP_SHAPES[0] };
+    let i = STEP_SHAPES.iter().position(|x| *x == s).unwrap_or(0);
+    SHAPE.store(i, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn shape() -> StepShape {
+    STEP_SHAPES[SHAPE.load(std::sync::atomic::Ordering::Relaxed).min(STEP_SHAPES.len() - 1)]
+}
+
 pub struct Shot {
     /// Full-resolution capture (physical pixels).
     pub full: RgbaImage,
@@ -82,8 +135,12 @@ pub fn region(r: [i32; 4]) -> Option<RgbaImage> {
 }
 
 pub fn scale_for(w: u32, h: u32) -> f64 {
+    scale_in(shape(), w, h)
+}
+
+fn scale_in(s: StepShape, w: u32, h: u32) -> f64 {
     let (w, h) = (w as f64, h as f64);
-    (MAX_EDGE / w.max(h)).min((MAX_PIXELS / (w * h)).sqrt()).min(1.0)
+    (s.max_edge / w.max(h)).min((s.max_pixels / (w * h)).sqrt()).min(1.0)
 }
 
 pub fn capture() -> Result<Shot> {
@@ -259,8 +316,9 @@ pub fn zoom(shot: &Shot, region: [i64; 4]) -> Result<String> {
     let x1 = to_phys(region[0].max(region[2])).clamp(x0 + 1, fw);
     let y1 = to_phys(region[1].max(region[3])).clamp(y0 + 1, fh);
     let crop = image::imageops::crop_imm(&shot.full, x0, y0, x1 - x0, y1 - y0).to_image();
-    let s = (MAX_EDGE / (crop.width().max(crop.height()) as f64))
-        .min((MAX_PIXELS / (crop.width() as f64 * crop.height() as f64)).sqrt());
+    let shape = shape();
+    let s = (shape.max_edge / (crop.width().max(crop.height()) as f64))
+        .min((shape.max_pixels / (crop.width() as f64 * crop.height() as f64)).sqrt());
     let out = if (s - 1.0).abs() > 0.01 {
         let w = ((crop.width() as f64) * s).round().max(1.0) as u32;
         let h = ((crop.height() as f64) * s).round().max(1.0) as u32;
@@ -289,6 +347,24 @@ pub fn input_per_pixel() -> f64 {
 mod tests {
     use super::changed_areas;
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn step_shapes_size_the_screenshot() {
+        use super::{scale_in, shape_named, STEP_SHAPES};
+        let size = |name: &str, w: u32, h: u32| {
+            let s = scale_in(shape_named(name), w, h);
+            (((w as f64) * s).round() as u32, ((h as f64) * s).round() as u32)
+        };
+        // projord-ai's prompt.model_size gives the same sizes (test_request_format).
+        assert_eq!(size("today", 1920, 1080), (1366, 768));
+        assert_eq!(size("today", 2560, 1600), (1356, 848));
+        assert_eq!(size("small", 1920, 1080), (1120, 630));
+        assert_eq!(size("small", 2560, 1600), (1112, 695));
+        assert_eq!(size("lean", 1280, 720), (1120, 630));
+        // An unknown name is today's shape, which is what every provider gets.
+        assert_eq!(shape_named("nonsense"), STEP_SHAPES[0]);
+        assert_eq!((STEP_SHAPES[0].keep_images, STEP_SHAPES[0].prune_above), (3, 8));
+    }
 
     fn fill(img: &mut RgbaImage, b: [u32; 4], c: [u8; 3]) {
         for y in b[1]..b[3] {
