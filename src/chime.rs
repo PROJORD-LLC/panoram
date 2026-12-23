@@ -5,28 +5,31 @@
 //! and two that mark Pano taking the mouse and keyboard and handing them back (control.rs).
 //! A timer's end rings "I'm half cra-", mixed from two of those ([`ring`]).
 //! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
+//! The owner's WAV files are the source; Panoram carries a FLAC copy of each (the same samples at
+//! about a sixth of the size), made by scripts/sounds-to-flac.sh. A test fails while any FLAC
+//! copy doesn't give back its WAV's samples exactly, so a new WAV needs that script run once.
 //!
 //! A sound that can't play (no speakers, a device that refuses, Panoram being ended) is skipped
 //! quietly: nothing here can stop Panoram starting or closing.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-static INTRO: &[u8] = include_bytes!("../assets/sounds/intro.wav");
-static START: &[u8] = include_bytes!("../assets/sounds/start.wav");
-static QUIT: &[u8] = include_bytes!("../assets/sounds/quit.wav");
-static SLEEP: &[u8] = include_bytes!("../assets/sounds/sleep.wav");
-static STOPPED: &[u8] = include_bytes!("../assets/sounds/stopped.wav");
-static HEARD_NOTHING: &[u8] = include_bytes!("../assets/sounds/heard_nothing.wav");
-static WAITING: &[u8] = include_bytes!("../assets/sounds/waiting.wav");
-static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.wav");
+static INTRO: &[u8] = include_bytes!("../assets/sounds/intro.flac");
+static START: &[u8] = include_bytes!("../assets/sounds/start.flac");
+static QUIT: &[u8] = include_bytes!("../assets/sounds/quit.flac");
+static SLEEP: &[u8] = include_bytes!("../assets/sounds/sleep.flac");
+static STOPPED: &[u8] = include_bytes!("../assets/sounds/stopped.flac");
+static HEARD_NOTHING: &[u8] = include_bytes!("../assets/sounds/heard_nothing.flac");
+static WAITING: &[u8] = include_bytes!("../assets/sounds/waiting.flac");
+static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.flac");
 // PLACEHOLDERS until the owner's recordings arrive: plain tones of the same notes, synthesized
 // in the other sounds' octave and format (48 kHz, 16-bit stereo, 44-byte header). The owner's
-// files replace these two under the same names.
-static TAKE_CONTROL: &[u8] = include_bytes!("../assets/sounds/take_control.wav");
-static HAND_BACK: &[u8] = include_bytes!("../assets/sounds/hand_back.wav");
+// WAV files replace these two under the same names (then scripts/sounds-to-flac.sh).
+static TAKE_CONTROL: &[u8] = include_bytes!("../assets/sounds/take_control.flac");
+static HAND_BACK: &[u8] = include_bytes!("../assets/sounds/hand_back.flac");
 
 #[derive(Clone, Copy, Debug)]
 pub enum Sound {
@@ -59,8 +62,8 @@ const RATE: usize = 48_000;
 const CHANNELS: usize = 2;
 
 impl Sound {
-    /// The 16-bit samples after the 44-byte WAV header.
-    fn samples(self) -> &'static [u8] {
+    /// The built-in FLAC copy of the sound.
+    fn flac(self) -> &'static [u8] {
         let wav = match self {
             Sound::Intro => INTRO,
             Sound::Start => START,
@@ -73,13 +76,56 @@ impl Sound {
             Sound::TakeControl => TAKE_CONTROL,
             Sound::HandBack => HAND_BACK,
         };
-        &wav[44..]
+        wav
     }
 
-    /// How long it plays.
-    pub fn length(self) -> Duration {
-        Duration::from_secs_f64(self.samples().len() as f64 / (2 * CHANNELS * RATE) as f64)
+    /// The 16-bit samples (little-endian, left and right in turn, as in the WAV files), decoded
+    /// once, on first use.
+    fn samples(self) -> &'static [u8] {
+        static DECODED: [OnceLock<Vec<u8>>; 10] = [const { OnceLock::new() }; 10];
+        DECODED[self as usize].get_or_init(|| decode(self.flac()))
     }
+
+    /// How long it plays, from the FLAC header (nothing is decoded).
+    pub fn length(self) -> Duration {
+        Duration::from_secs_f64(stream_info(self.flac()).3 as f64 / RATE as f64)
+    }
+}
+
+/// From a FLAC file's first block (STREAMINFO): sample rate, channels, bits per sample and frames.
+fn stream_info(flac: &[u8]) -> (usize, usize, u32, u64) {
+    let v = u64::from_be_bytes(flac[18..26].try_into().unwrap_or_default());
+    ((v >> 44) as usize, ((v >> 41) & 7) as usize + 1, ((v >> 36) & 31) as u32 + 1, v & ((1 << 36) - 1))
+}
+
+/// A built-in FLAC file's 16-bit samples, interleaved, little-endian. Empty if it can't be read,
+/// which a test rules out for every sound.
+fn decode(flac: &'static [u8]) -> Vec<u8> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+    let mut out = Vec::with_capacity(stream_info(flac).3 as usize * CHANNELS * 2);
+    let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(flac)), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("flac");
+    let Ok(probed) = symphonia::default::get_probe().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default()) else {
+        return out;
+    };
+    let mut format = probed.format;
+    let Some(track) = format.default_track() else { return out };
+    let Ok(mut decoder) = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()) else {
+        return out;
+    };
+    while let Ok(packet) = format.next_packet() {
+        let Ok(buf) = decoder.decode(&packet) else { break };
+        let mut s = SampleBuffer::<i16>::new(buf.capacity() as u64, *buf.spec());
+        s.copy_interleaved_ref(buf);
+        out.extend(s.samples().iter().flat_map(|v| v.to_le_bytes()));
+    }
+    out
 }
 
 /// The sound's level over its loudest stretch of `window_ms` (root mean square of both channels),
@@ -370,14 +416,45 @@ mod tests {
         assert_eq!(g.stats.lowest_steady_db, 0.0);
     }
 
+    /// The owner's WAV files, the source of the built-in FLAC copies.
+    const WAVS: [(Sound, &[u8]); 10] = [
+        (Sound::Intro, include_bytes!("../assets/sounds/intro.wav")),
+        (Sound::Start, include_bytes!("../assets/sounds/start.wav")),
+        (Sound::Quit, include_bytes!("../assets/sounds/quit.wav")),
+        (Sound::Sleep, include_bytes!("../assets/sounds/sleep.wav")),
+        (Sound::Stopped, include_bytes!("../assets/sounds/stopped.wav")),
+        (Sound::HeardNothing, include_bytes!("../assets/sounds/heard_nothing.wav")),
+        (Sound::Waiting, include_bytes!("../assets/sounds/waiting.wav")),
+        (Sound::TaskFinished, include_bytes!("../assets/sounds/task_finished.wav")),
+        (Sound::TakeControl, include_bytes!("../assets/sounds/take_control.wav")),
+        (Sound::HandBack, include_bytes!("../assets/sounds/hand_back.wav")),
+    ];
+
+    /// Each built-in FLAC copy gives back its WAV's samples exactly. When this fails after a WAV
+    /// was replaced, run scripts/sounds-to-flac.sh.
+    #[test]
+    fn flac_copies_match_the_wav_files() {
+        for (s, wav) in WAVS {
+            let t = std::time::Instant::now();
+            assert!(s.samples() == &wav[44..], "{s:?}: its FLAC copy is out of date: run scripts/sounds-to-flac.sh");
+            assert_eq!(stream_info(s.flac()).3 as usize, (wav.len() - 44) / (2 * CHANNELS), "{s:?}: frames");
+            println!("{s:?}: decoded in {:?}", t.elapsed());
+        }
+    }
+
     #[test]
     fn sounds_are_48k_16_bit_stereo() {
-        for wav in [INTRO, START, QUIT, SLEEP, STOPPED, HEARD_NOTHING, WAITING, TASK_FINISHED, TAKE_CONTROL, HAND_BACK] {
-            assert_eq!(&wav[0..4], b"RIFF");
-            assert_eq!(&wav[36..40], b"data", "the samples start right after a 44-byte header");
-            assert_eq!(u16::from_le_bytes([wav[22], wav[23]]) as usize, CHANNELS);
-            assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]) as usize, RATE);
-            assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16);
+        for (s, wav) in WAVS {
+            assert_eq!(&wav[0..4], b"RIFF", "{s:?}");
+            assert_eq!(&wav[36..40], b"data", "{s:?}: the samples start right after a 44-byte header");
+            assert_eq!(u16::from_le_bytes([wav[22], wav[23]]) as usize, CHANNELS, "{s:?}");
+            assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]) as usize, RATE, "{s:?}");
+            assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16, "{s:?}");
+            let flac = s.flac();
+            assert_eq!(&flac[0..4], b"fLaC", "{s:?}");
+            assert_eq!(flac[4] & 0x7f, 0, "{s:?}: STREAMINFO comes first");
+            let (rate, channels, bits, _) = stream_info(flac);
+            assert_eq!((rate, channels, bits), (RATE, CHANNELS, 16), "{s:?}");
         }
         assert!((Sound::Intro.length().as_secs_f32() - 3.0).abs() < 0.01);
         assert!((Sound::Start.length().as_secs_f32() - 1.714).abs() < 0.01);
