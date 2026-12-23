@@ -411,6 +411,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
             let outcome = {
                 let _busy = ui.busy();
+                // Answered: the terms make way for what Pano is doing, beside the busy orb.
+                ui.answered();
                 ui.caption("Confirming with Projord");
                 ui.status("Confirming with Projord");
                 agreement::send_answer_now()
@@ -422,10 +424,12 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                     ui.success(line.clone());
                     line
                 }
-                Some(o @ (Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady)) => {
+                // Not through yet: kept here, so Panoram can be used, and sent in the background
+                // without a word. Only a refusal from Projord is said (it asks again).
+                Some(Outcome::Offline | Outcome::ProjordDown | Outcome::NotReady) => {
                     agreement::send_in_background();
-                    let line = agreement::later_line(o).to_string();
-                    ui.message(line.clone());
+                    let line = agreement::agreed_line();
+                    ui.success(line.clone());
                     line
                 }
                 // The window gives this copy a new ID and asks again (main.rs).
