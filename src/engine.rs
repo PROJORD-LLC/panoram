@@ -2087,6 +2087,8 @@ fn controller(
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);
+    // Lines about the Projord account's key (a recovery code, or a key to allow on another device).
+    crate::e2e::set_voice(&ui, &speak);
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);

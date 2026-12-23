@@ -1774,6 +1774,29 @@ impl eframe::App for App {
                 self.cfg.save();
             }
         }
+        // AI keys from the Projord account (connectors/in_account.rs): added, changed or removed
+        // on another computer or the website. Pano starts again when the one in use changed.
+        let from_account = connectors::in_account::take_ai_keys();
+        if !from_account.is_empty() {
+            let in_use = from_account.iter().any(|(p, _)| *p == self.cfg.provider);
+            for (p, key) in from_account {
+                match key {
+                    Some(k) => {
+                        self.cfg.keys.insert(p, k);
+                    }
+                    None => {
+                        self.cfg.keys.remove(&p);
+                    }
+                }
+            }
+            self.cfg.save();
+            connectors::in_account::ai_keys_saved();
+            if in_use {
+                if let Some(engine) = self.engine.take() {
+                    self.start_with(Some(engine.hand_over()), None);
+                }
+            }
+        }
         // An AI service connected by voice: keep it.
         if let Some(c) = connect::take_delivered() {
             let before = self.cfg.provider;

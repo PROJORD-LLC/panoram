@@ -9,8 +9,9 @@
 //!    address on this computer (127.0.0.1), with a code that only this sign-in can use (PKCE).
 //! 4. Swap the code for tokens, kept in this computer's credential store (as the Projord sign-in
 //!    is, account.rs), never in a file. They're refreshed when they run out. When someone is
-//!    signed in to Projord they then move into the Projord account (in_account.rs), and only
-//!    Projord's server renews them.
+//!    signed in to Projord they then move into the Projord account (in_account.rs), sealed so
+//!    only the person's devices can read them; a device renews them while it holds the
+//!    account's renewal lock, so two computers never renew at once.
 //!
 //! Panoram never sees the person's password: it's typed on the service's own page.
 
@@ -218,16 +219,25 @@ pub fn load(id: &str) -> Option<Tokens> {
 }
 
 /// Forgets a service's tokens, after asking the service to cancel them (when it offers that).
-/// One kept in the Projord account is removed from it, and the account asks the service.
+/// One kept in the Projord account is cancelled from here too, then removed from the account.
 pub fn forget(id: &str) {
     super::in_account::remove(id);
     if let Some(t) = load(id) {
-        if let Some(url) = &t.revoke_url {
-            let token = t.refresh.as_deref().unwrap_or(&t.access);
-            let _ = agent().post(url).send_form([("token", token), ("client_id", t.client_id.as_str())]);
-        }
+        revoke(&t);
     }
     delete_here(id);
+}
+
+/// Asks the service to cancel a sign-in, where it offers that. Never fails.
+pub fn revoke(t: &Tokens) {
+    if let Some(url) = &t.revoke_url {
+        let token = t.refresh.as_deref().unwrap_or(&t.access);
+        let mut form = vec![("token", token), ("client_id", t.client_id.as_str())];
+        if t.refresh.is_some() {
+            form.push(("token_type_hint", "refresh_token"));
+        }
+        let _ = agent().post(url).send_form(form);
+    }
 }
 
 /// Deletes the copy in this computer's credential store, without asking the service anything
@@ -246,17 +256,32 @@ fn now_s() -> i64 {
 
 /// A token that works now: refreshed first if it has run out (or `force`). None: not signed in,
 /// or the sign-in can't be renewed (signing in again is needed). One kept in the Projord account
-/// comes from the account, which alone renews it (in_account.rs).
+/// is read from there, and renewed under the account's lock (in_account.rs).
 pub fn access(id: &str, force: bool) -> Result<Option<String>> {
     if super::in_account::is_kept(id) {
         return super::in_account::access(id, force);
     }
     let Some(mut t) = load(id) else { return Ok(None) };
-    let stale = t.expires_at > 0 && t.expires_at - 60 < now_s();
-    if !(force || stale) {
+    if !force && usable(&t) {
         return Ok(Some(t.access));
     }
-    let Some(refresh) = t.refresh.clone() else { return Ok(None) };
+    if !refresh(&mut t)? {
+        return Ok(None);
+    }
+    save(id, &t)?;
+    Ok(Some(t.access))
+}
+
+/// Whether the access token can be used as it is: until a minute before it runs out, or (when
+/// the service didn't say) until the service turns it down.
+pub fn usable(t: &Tokens) -> bool {
+    t.expires_at == 0 || t.expires_at - 60 > now_s()
+}
+
+/// Renews a sign-in at the service, in place. Ok(false): the service refused, or there's no
+/// renewal key, so signing in again is needed. Err: the service didn't answer.
+pub fn refresh(t: &mut Tokens) -> Result<bool> {
+    let Some(refresh) = t.refresh.clone() else { return Ok(false) };
     let mut form = vec![
         ("grant_type", "refresh_token".to_string()),
         ("refresh_token", refresh),
@@ -269,12 +294,11 @@ pub fn access(id: &str, force: bool) -> Result<Option<String>> {
     let v = match token_request(&t.token_url, &form) {
         Ok(v) => v,
         // Refused (expired or cancelled on the service's side): a new sign-in is needed.
-        Err(e) if e.downcast_ref::<Refused>().is_some() => return Ok(None),
+        Err(e) if e.downcast_ref::<Refused>().is_some() => return Ok(false),
         Err(e) => return Err(e),
     };
-    take_tokens(&mut t, &v)?;
-    save(id, &t)?;
-    Ok(Some(t.access))
+    take_tokens(t, &v)?;
+    Ok(true)
 }
 
 /// The sign-in server said no (as opposed to not answering).
