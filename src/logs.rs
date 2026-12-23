@@ -189,10 +189,26 @@ fn kept(tag: &str, text: &str, agreed: bool) -> Option<String> {
     Some(out)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own answer to "are the terms agreed?", on its thread only, whatever other tests
+    /// set in the shared agreement state.
+    static AGREED_FOR_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the terms are agreed (agreement.rs), or a test's own answer on its thread.
+fn agreed() -> bool {
+    #[cfg(test)]
+    if let Some(a) = AGREED_FOR_TEST.with(|c| c.get()) {
+        return a;
+    }
+    crate::agreement::accepted()
+}
+
 /// Adds one line: local time to the millisecond, a short tag, the text (API keys taken out).
 /// Before the terms are agreed, nothing said is kept ([`kept`]).
 pub fn append(tag: &str, text: &str) {
-    let Some(text) = kept(tag, text, crate::agreement::accepted()) else { return };
+    let Some(text) = kept(tag, text, agreed()) else { return };
     // The one redaction step (redact.rs): keys, sign-ins, card numbers, codes and passwords out.
     let text = &crate::redact::text(&text);
     let Ok(mut cur) = CURRENT.lock() else { return };
@@ -258,7 +274,7 @@ pub fn file_name(path: &std::path::Path) -> String {
 pub fn send_current(install_id: &str, keys: &[String]) -> anyhow::Result<()> {
     // Only this session's log goes, and only once the terms are agreed: a log from before them
     // (an older version's, or an earlier session's) is never sent.
-    if !crate::agreement::accepted() {
+    if !agreed() {
         anyhow::bail!("the terms aren't agreed yet");
     }
     let path = current().ok_or_else(|| anyhow::anyhow!("nothing logged yet"))?;
@@ -308,18 +324,17 @@ mod tests {
         assert_eq!(kept("voice", "couldn't speak \u{201c}qx\u{201d}: no device", false).as_deref(), Some("couldn't speak [speech]: no device"));
         assert_eq!(kept("event", "setup: step key reached, 3 ms", false).as_deref(), Some("setup: step key reached, 3 ms"));
         assert_eq!(kept("heard", "qx zz", true).as_deref(), Some("qx zz"));
-        // The whole path, when no other test has marked the terms agreed in this process: speech
-        // never reaches the file, and no log goes out through "Send log".
-        if crate::agreement::accepted() {
-            return;
-        }
+        // The whole path, with the terms not agreed on this thread whatever other tests set:
+        // speech never reaches the file, and no log goes out through "Send log".
+        super::AGREED_FOR_TEST.with(|c| c.set(Some(false)));
+        super::append("event", "pre-terms check starts");
         super::append("heard", "qxpretermsmarker");
         super::append("event", "Heard \"qxpretermsmarker2\"");
-        if let Some(p) = super::current() {
-            let text = std::fs::read_to_string(p).unwrap_or_default();
-            assert!(!text.contains("qxpretermsmarker"), "{text}");
-        }
-        assert!(super::send_current("test", &[]).is_err());
+        let text = std::fs::read_to_string(super::current().expect("a log file")).unwrap();
+        assert!(text.contains("Heard [speech]") && !text.contains("qxpretermsmarker"), "{text}");
+        let sent = super::send_current("test", &[]);
+        assert!(sent.as_ref().is_err_and(|e| e.to_string().contains("terms")), "{sent:?}");
+        super::AGREED_FOR_TEST.with(|c| c.set(None));
     }
 
     #[test]
