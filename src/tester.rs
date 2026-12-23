@@ -59,9 +59,17 @@ mod thin;
 pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 #[cfg(feature = "local-servers")]
 pub const SERVICE: &str = crate::local_servers::TESTER_URL;
-/// Bump when the tester terms change: testers who joined earlier are asked again.
-pub const TERMS_VERSION: u32 = 5;
-pub const TERMS_URL: &str = "https://www.projord.com/panoram/training-terms";
+/// [`TERMS_VERSION`] as a literal, so the page address can carry it.
+macro_rules! training_terms_version {
+    () => {
+        5
+    };
+}
+/// Bump when the tester terms change: testers who joined earlier are asked again. Raise it in
+/// `training_terms_version!` above.
+pub const TERMS_VERSION: u32 = training_terms_version!();
+/// This version's own page (see [`crate::config::legal_page`]).
+pub const TERMS_URL: &str = crate::config::legal_page!("training-terms", training_terms_version!());
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
 /// Video bitrate of a clip as sent, at about 20 frames a second (more when more frames are kept).

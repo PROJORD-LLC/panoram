@@ -1,5 +1,5 @@
 # Warns when a push or pull request changes code that may make Panoram's legal pages wrong
-# (projord.com/panoram/terms, /privacy, /panoram/tester-terms). It never fails the build: it lists
+# (projord.com/panoram/terms, /privacy, /training-terms). It never fails the build: it lists
 # the files and the pages to review. See "Legal check" in CLAUDE.md.
 name: legal check
 
@@ -31,6 +31,10 @@ jobs:
             echo
             echo "$changed" | sed 's/^/- `/; s/$/`/'
             echo
-            echo "Review projord.com/panoram/terms, /privacy and /panoram/tester-terms (projord repo, public/pages/) against this change, and raise TERMS_VERSION if it's material. See \"Legal check\" in CLAUDE.md."
+            echo "Review projord.com/panoram/terms, /privacy and /training-terms (projord repo, public/pages/) against this change, and raise TERMS_VERSION if it's material. See \"Legal check\" in CLAUDE.md."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::warning title=Legal check::Changes in $(echo "$changed" | wc -l) file(s) may affect the terms or privacy policy. Review them before releasing (see the run summary)."
+      # Whether the versions this code asks people to agree to are live (release.yml refuses to
+      # keep build files until they are). Here it only warns.
+      - name: Legal pages for this code's terms versions
+        run: node scripts/check-legal-pages.mjs || echo "::warning title=Legal pages not live::release.yml won't keep build files until projord.com shows these versions (see the log)."

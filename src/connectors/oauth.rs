@@ -389,8 +389,10 @@ fn register(plan: &Plan, redirect: &str) -> Result<(String, Option<String>)> {
     let body = serde_json::json!({
         "client_name": "Panoram",
         "client_uri": "https://projord.com/panoram", // gate: an identifier, not a request
-        "tos_uri": crate::config::TERMS_URL,
-        "policy_uri": crate::config::PRIVACY_URL,
+        // The plain addresses, as in the published client document (docs/connector-client.json):
+        // a server keeps a registration longer than one terms version lasts.
+        "tos_uri": crate::config::legal_page!("terms"),
+        "policy_uri": crate::config::legal_page!("privacy"),
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
