@@ -2196,6 +2196,10 @@ fn controller(
         };
         // The router's phrase isn't what the user said: the chat keeps their own words.
         ui.skip_next_user(replayed.is_some());
+        // Something new was said: an earlier router decision belongs to nothing (tester/said.rs).
+        if replayed.is_none() {
+            crate::tester::said::forget_routed();
+        }
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
         let (raw, sure) = match next {
@@ -2287,6 +2291,7 @@ fn controller(
         // The answer to a click or key press Pano held to ask about (screen_guard.rs): a yes lets
         // it go ahead; anything else cancels it, and what isn't a plain yes or no is handled below.
         if crate::screen_guard::hear(&raw, sure) == crate::screen_guard::Heard::Answered {
+            crate::tester::said::decided(&raw, "guard_answer", None);
             ui.user(raw.clone());
             push_transcript(&mut transcript, raw);
             continue;
@@ -2961,6 +2966,8 @@ fn controller(
         ASKED.store(asked_before, Ordering::Relaxed);
         let routed = Instant::now();
         let mut new_topic = false;
+        // The router decides (not a plain command, follow-up or a control phrase going round).
+        let by_router = fast.is_none() && replayed.is_none();
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
@@ -3031,6 +3038,11 @@ fn controller(
             }
         };
         drop(routing);
+        // Who decided, for the Training Program's record of what was said (tester/said.rs).
+        let router_by = crate::llm::simple_answered_by();
+        if by_router {
+            crate::tester::said::router(&text, &intent, new_topic, router_by.as_deref());
+        }
         if !matches!(intent, Intent::Ignore | Intent::Pano(_)) {
             ASKED.store(asked_before + 1, Ordering::Relaxed);
         }
@@ -3053,6 +3065,7 @@ fn controller(
                     None => reply,
                 };
                 telemetry::utterance(&raw, "chat", None);
+                let said_id = crate::tester::said::last();
                 fragments.clear();
                 settle(&ui, &current);
                 // They spoke again while this was worked out (asked again, or something else):
@@ -3061,6 +3074,7 @@ fn controller(
                     ui.log("Skipped a reply: you said something newer while it was worked out.");
                     continue;
                 }
+                crate::tester::said::reply(said_id, &reply, router_by.as_deref());
                 ui.message(reply.clone());
                 push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
                 let _ = speak.send(voice::reply(reply));
@@ -3068,6 +3082,7 @@ fn controller(
             Intent::Question(mut q) => {
                 // Answered in the background like a chat reply: a running task carries on.
                 telemetry::utterance(&raw, "question", None);
+                let said_id = crate::tester::said::last();
                 fragments.clear();
                 settle(&ui, &current);
                 // What was said just before, so a follow-up ("what type?") is about it.
@@ -3094,6 +3109,7 @@ fn controller(
                             ui.message_from_linked(a.clone(), sources, links);
                             // Only the answer shown goes into the conversation.
                             said.pano(&a);
+                            crate::tester::said::reply(said_id, &a, crate::tester::said::sure_answerer(&settings).as_deref());
                             let _ = speak.send(voice::reply(a));
                         }
                         Err(e) if crate::projord::is_out(&e) => {
@@ -3186,6 +3202,7 @@ fn controller(
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));
+                let said_id = crate::tester::said::last();
                 // Asked to play something (in their words or the router's): the bar's player shows it once
                 // it starts (media.rs).
                 crate::media::show_when_it_plays(&format!("{raw} {asked_for}"));
@@ -3254,6 +3271,7 @@ fn controller(
                         let _busy = task_busy;
                         let started = Instant::now();
                         let task_id = crate::actor::task_begin(&asked_for, None);
+                        crate::tester::said::task(said_id, task_id);
                         let mut report = agent::run_task(&ctx, handoff);
                         let took_over = crate::takeover::task_ended(&ctx.cancel);
                         let outcome = if took_over {
@@ -3295,6 +3313,7 @@ fn controller(
                         );
                         if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
                             said.pano(&report.summary);
+                            crate::tester::said::task_reply(said_id, &report.summary);
                         }
                         if let Ok(mut l) = last.lock() {
                             *l = Some((req2, report.summary));

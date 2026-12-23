@@ -156,7 +156,7 @@ pub fn noticed_in_action(heard: &str, actor: &str, input: &serde_json::Value) {
 }
 
 /// Whether what was said takes back what Pano just did.
-fn is_no(text: &str) -> bool {
+pub(crate) fn is_no(text: &str) -> bool {
     let t = format!(" {} ", squash_words(text));
     [" no ", " nope ", " not that ", " wrong ", " i said ", " that's not ", " thats not ", " undo ", " go back ", " i meant "]
         .iter()

@@ -64,8 +64,13 @@ assert.equal(sha(V3), "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207c
 const RENEW =
   "{name}, the Training Terms have changed. I'd now keep your recordings while you're helping, for up to three years, so each new version of me learns from all of them. If you agree, say \u201cI agree\u201d. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
 assert.equal(sha(RENEW), "e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252");
+// Version 5's RENEW: what members say is kept as text.
+const RENEW5 =
+  "{name}, the Training Terms have changed. While you're helping, I'd also keep what you say to me, as text, with what I did next. I keep no sound. If you agree, say \u201cI agree\u201d. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
+assert.equal(sha(RENEW5), "16b8b2cd7212fcd1b06459d64a1afe097d047839e373a30acce5c8ff6ad9f775");
+for (const n of [V3, RENEW, RENEW5]) assert.ok(env.TRAINING_NOTICES.includes(sha(n)), n);
 // Only the legal "I agree" is quoted in the notices on the list (WRITING.md: don't script what people say).
-for (const n of [V3, RENEW]) assert.equal(n.split("\u201c").length - 1, n.split("\u201cI agree\u201d").length - 1, n);
+for (const n of [V3, RENEW, RENEW5]) assert.equal(n.split("\u201c").length - 1, n.split("\u201cI agree\u201d").length - 1, n);
 assert.ok(!env.TRAINING_NOTICES.includes(sha(V3.replace("If you'd rather not, just tell me.", "Otherwise, just say no."))), "the old wording is off the list");
 const rec = (notice_text, notice_version, transcript) => ({
   kind: "training", record_id: "00000000-0000-4000-8000-000000000001", install_id: "00000000-0000-4000-8000-000000000002",

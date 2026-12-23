@@ -20,6 +20,11 @@
 //!
 //! Each program is recorded for at most two hours a day: more of the same teaches little.
 //!
+//! What a member says to Pano is kept too, as text with what came of it, in "conversation"
+//! recordings of its own (said.rs), under the same rules: never while paused or asleep, with a
+//! password field, password manager, private window or blocked program in front; without the words
+//! in front of a mail, messaging or money window.
+//!
 //! A clip's files are locked as they're written, with a key held only in memory. When the clip
 //! ends, it's thinned and every file is sealed for Projord (lock.rs): from then on nothing on this
 //! computer can read it, only Projord's tester service, which opens each file as it arrives. Only
@@ -47,6 +52,7 @@ use crate::lock;
 mod censor;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keyframes;
+pub mod said;
 mod thin;
 
 #[cfg(not(feature = "local-servers"))]
@@ -54,7 +60,7 @@ pub const SERVICE: &str = "https://panoram-tester.jmiller-08c.workers.dev";
 #[cfg(feature = "local-servers")]
 pub const SERVICE: &str = crate::local_servers::TESTER_URL;
 /// Bump when the tester terms change: testers who joined earlier are asked again.
-pub const TERMS_VERSION: u32 = 4;
+pub const TERMS_VERSION: u32 = 5;
 pub const TERMS_URL: &str = "https://www.projord.com/panoram/training-terms";
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
@@ -101,6 +107,9 @@ struct State {
     day: String,
     #[serde(default)]
     seconds: HashMap<String, f64>,
+    /// Sentences kept today (said.rs).
+    #[serde(default)]
+    said: u32,
     #[serde(default)]
     sent_bytes: u64,
     #[serde(default)]
@@ -328,6 +337,7 @@ fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
         if s.day != today() {
             s.day = today();
             s.seconds.clear();
+            s.said = 0;
         }
     }
     let r = f(&mut g);
@@ -501,6 +511,7 @@ pub fn leave() -> Result<()> {
         }
     }
     LEFT.store(true, Ordering::Relaxed);
+    said::clear();
     with(true, |s| *s = None);
     // The recorder lets go of the clip it was writing first.
     std::thread::sleep(Duration::from_millis(800));
@@ -784,9 +795,9 @@ fn ascii_slug(s: &str) -> String {
 fn upload(p: &Pending, token: &str) -> std::result::Result<Option<String>, (u16, String)> {
     let dir = folder().join(&p.id);
     for file in FILES {
-        // Clips recorded before detail squares have none, and a clip without clicks or typing has
-        // no keyframes.
-        if (file == "detail.h264" || file == keyframes::FILE) && !dir.join(file).exists() {
+        // Clips recorded before detail squares have none, a clip without clicks or typing has no
+        // keyframes, and a conversation recording (said.rs) is its meta.json alone.
+        if file != "meta.json" && !dir.join(file).exists() {
             continue;
         }
         let url = format!("{SERVICE}/v1/upload/{}/{file}", p.id);
@@ -1274,11 +1285,16 @@ mod imp {
         /// What UI Automation last said about the field with the keyboard: (focus moves counted
         /// before asking, the window then in front, password field).
         asked: Option<(u64, isize, bool)>,
+        /// The last check's window: (program, file name, title), when there was one, and whether
+        /// nothing said may be kept while it's in front (said.rs): a password field or manager, a
+        /// sign-in prompt, a private window, a blocked program or a test run.
+        pub last: Option<(String, String, String)>,
+        pub never: bool,
     }
 
     impl Watch {
         pub fn new() -> Watch {
-            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new(), asked: None }
+            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new(), asked: None, last: None, never: false }
         }
 
         /// Whether the field with the keyboard is a password field, asking UI Automation only
@@ -1304,6 +1320,15 @@ mod imp {
         /// The window, if it may be recorded; else why not. `in_front`: also check the field
         /// that has the keyboard (only the window in front has one).
         pub fn check(&mut self, hwnd: HWND, in_front: bool) -> std::result::Result<Seen, String> {
+            self.last = None;
+            self.never = false;
+            let r = self.check_window(hwnd, in_front);
+            // Refusals for these windows: everything but Panoram in front and today's limit.
+            self.never = r.is_err() && self.last.is_some() && !matches!(&r, Err(why) if why.starts_with("today's "));
+            r
+        }
+
+        fn check_window(&mut self, hwnd: HWND, in_front: bool) -> std::result::Result<Seen, String> {
             if hwnd.is_null() {
                 return Err("nothing is in front".into());
             }
@@ -1326,6 +1351,7 @@ mod imp {
                 self.seen.insert(key, Seen { stem, exe, title: t, program, private });
             }
             let s = self.seen[&key].clone();
+            self.last = Some((s.program.clone(), s.stem.clone(), s.title.clone()));
             if let Some(f) = test_only() {
                 if !s.title.to_lowercase().contains(&f) {
                     return Err("not the test window".into());
@@ -1465,6 +1491,7 @@ mod imp {
         loop {
             if SHUTDOWN.load(Ordering::Relaxed) {
                 close(open.take());
+                said::flush(true);
                 SHUT_DONE.store(true, Ordering::Relaxed);
                 return;
             }
@@ -1480,6 +1507,10 @@ mod imp {
                     o => close(o),
                 }
                 input = None;
+                said::set_front(said::Front::Never);
+                if LEFT.load(Ordering::Relaxed) {
+                    said::clear();
+                }
                 let why = if !lock::ready() {
                     "this copy of Panoram can't lock recordings yet"
                 } else if active() {
@@ -1538,6 +1569,10 @@ mod imp {
                 // Pausing finishes the clip, so it shows up right away to look at or delete.
                 close(open.take());
             }
+            if paused_now {
+                said::set_front(said::Front::Paused);
+            }
+            said::tick(paused_now);
             let t_check = Instant::now();
             let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
@@ -1547,6 +1582,19 @@ mod imp {
                         o.clip.gap();
                         o.policy.gap();
                         o.excluded_s += step.as_secs_f64();
+                    }
+                    if !paused_now {
+                        said::set_front(match &watch.last {
+                            _ if watch.never => said::Front::Never,
+                            // Today's limit for this program: what's said is still kept.
+                            Some((program, stem, title)) => said::Front::Program {
+                                program: program.clone(),
+                                clip: None,
+                                place: censor::place_of_program(stem, program).or_else(|| censor::place_of_title(title)).map(censor::Place::name),
+                            },
+                            // Panoram in front, or nothing.
+                            None => said::Front::Panoram,
+                        });
                     }
                     set_live(None, Some(why));
                     continue;
@@ -1588,8 +1636,22 @@ mod imp {
                 changed_at,
             };
             let (mask, hide_typing, place, host) = match reader.decide(&front) {
-                censor::Decision::Record { mask, hide_typing, place, host } => (mask, hide_typing, place, host),
+                censor::Decision::Record { mask, hide_typing, place, host } => {
+                    // A program in front: what's said goes with its name (no words in a mail,
+                    // messaging or money window).
+                    said::set_front(said::Front::Program {
+                        program: s.program.clone(),
+                        clip: open.as_ref().map(|o| o.id.clone()),
+                        place: place.or(front.hint).map(censor::Place::name),
+                    });
+                    (mask, hide_typing, place, host)
+                }
                 censor::Decision::Wait(why) => {
+                    said::set_front(said::Front::Program {
+                        program: s.program.clone(),
+                        clip: None,
+                        place: Some(front.hint.map(censor::Place::name).unwrap_or("private")),
+                    });
                     shown = None;
                     if let Some(o) = open.as_mut() {
                         o.clip.gap();

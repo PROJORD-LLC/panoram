@@ -342,10 +342,30 @@ pub fn complete_simple(s: &RunSettings, system: &str, user: &str) -> Result<Stri
     crate::projord::own_first(s, |c| complete_simple_on(c, system, user))
 }
 
+thread_local! {
+    /// Who answered this thread's last [`complete_simple`] (crate::actor's names).
+    static SIMPLE_BY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The actor (crate::actor) whose model answered this thread's last [`complete_simple`]: what the
+/// Training Program records as having decided what a sentence was (tester/said.rs).
+pub fn simple_answered_by() -> Option<String> {
+    SIMPLE_BY.with(|b| b.borrow().clone())
+}
+
+fn answered_by(s: &RunSettings, model: &str) {
+    let actor = crate::actor::for_model(s.provider, model);
+    SIMPLE_BY.with(|b| *b.borrow_mut() = Some(actor));
+}
+
 fn complete_simple_on(s: &RunSettings, system: &str, user: &str) -> Result<String> {
+    SIMPLE_BY.with(|b| *b.borrow_mut() = None);
     if let Some(local) = &s.simple_local {
         match complete_text(local, &local.router_model, system, user) {
-            Ok(t) if !t.trim().is_empty() => return Ok(t),
+            Ok(t) if !t.trim().is_empty() => {
+                answered_by(local, &local.router_model);
+                return Ok(t);
+            }
             Ok(_) => crate::logs::append("projord", "the local model answered nothing; stepping up"),
             Err(e) => crate::logs::append("projord", &format!("the local model failed ({e:#}); stepping up")),
         }
@@ -354,9 +374,16 @@ fn complete_simple_on(s: &RunSettings, system: &str, user: &str) -> Result<Strin
         use crate::projord::{chain, first_word_wait, race, Level};
         let (system, user) = (system.to_string(), user.to_string());
         let ask = std::sync::Arc::new(move |c: &crate::config::RunSettings| complete_text(c, &c.router_model, &system, &user));
-        return race(&chain(Level::Simple), first_word_wait(Level::Simple), ask).map(|(_, t)| t);
+        let routes = chain(Level::Simple);
+        let (i, t) = race(&routes, first_word_wait(Level::Simple), ask)?;
+        if let Some(c) = routes.get(i) {
+            answered_by(c, &c.router_model);
+        }
+        return Ok(t);
     }
-    complete_text(s, &s.router_model, system, user)
+    let t = complete_text(s, &s.router_model, system, user)?;
+    answered_by(s, &s.router_model);
+    Ok(t)
 }
 
 /// One-shot text completion with the given model. Used by the Tier 2 intent router.

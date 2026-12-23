@@ -9,6 +9,7 @@ import { envFirst } from "../../shared/env.js";
 //   POST   /v1/join                      join with Projord's receipt -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
 //   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, detail.h264 and keyframes.bin if any, frames.jsonl, then meta.json)
+//                                         or a conversation recording's meta.json alone
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
 //   POST   /v1/terms                     a member agrees to the current Training Terms
@@ -29,6 +30,12 @@ import { envFirst } from "../../shared/env.js";
 // here already; it's checked for quality by the numbers Panoram sent (junk is deleted at once) and
 // put in the trainer's inbox (inbox/<member>/<session>.json). The trainer measures each recording
 // again itself (projord-ai/training/pano_train/quality.py): these numbers are only a first sieve.
+//
+// Conversation recordings (Panoram's tester/said.rs, from Training Terms version 5): what a member
+// said to Pano, as text, with what Panoram did with it, in a meta.json alone ("kind":
+// "conversation", program "Panoram", its sentences in "said"; conversation()). No video or inputs
+// come before it, it isn't junk while it has sentences, and Pano's replies are kept in it only when
+// Projord's own model or a model on the member's computer wrote them (cleanSaid()).
 //
 // Who did each step (actors(): the person, or Panoram for which AI model) is stored with the
 // meta.json object and in the inbox entry, so the trainer can leave out steps chosen by models
@@ -70,12 +77,22 @@ const BLOCKED = new Set([
 const FILES = new Set(["video.h264", "detail.h264", "keyframes.bin", "frames.jsonl", "meta.json"]);
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
+// A conversation recording's meta.json, and its sentences (Panoram writes at most 200 of up to
+// 1,000 characters, with replies of up to 4,000).
+const MAX_CONVERSATION = 4 * 1024 * 1024;
+const MAX_SAID = 500;
+const MAX_SAID_TEXT = 2000;
+const MAX_SAID_REPLY = 8000;
 const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // Raise with Panoram's tester::TERMS_VERSION (and the agreement service's TRAINING_TERMS_VERSION).
 // From version 4, recordings are kept while the member stays (up to three years): a member who
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
-const TERMS_VERSION = 4;
+export const TERMS_VERSION = 5;
+// Members who agreed to at least this version keep the recordings they sent while they decide on a
+// newer one (nothing is sent or trained on meanwhile); recordings by members below it are deleted
+// 30 days after TERMS_RELEASED (version 4's release) unless they agree (purge.js).
+const KEEP_FROM = 4;
 // The agreement service's public keys by key id (RECEIPT_KEYS in Panoram's agreement.rs; the
 // service signs with RECEIPT_KEY_ID). Add a new key here before the service starts using it;
 // remove one only if it leaked (docs/keys.md).
@@ -210,6 +227,7 @@ const slug = (s) =>
  * Panoram measured while recording (meta.quality); older recordings without them are kept.
  */
 function junk(meta) {
+  if (meta.kind === "conversation") return Array.isArray(meta.said) && meta.said.length ? null : "nothing was said";
   const q = meta.quality || {};
   const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   if ((n(meta.seconds_recorded) ?? 0) < 20) return "shorter than 20 seconds";
@@ -217,6 +235,54 @@ function junk(meta) {
   if ((n(q.input_share) ?? 1) < 0.03) return "almost no keys or mouse";
   if ((n(q.changing_share) ?? 1) < 0.03) return "the picture hardly changes";
   return null;
+}
+
+/** Whether Pano's reply by `actor` may be kept: Projord's own models and models on the member's
+ * computer, never one naming Anthropic's, OpenAI's or Google's (Panoram's actor::restricted and
+ * said::reply_kept; projord-ai checks again). */
+export function replyKept(actor) {
+  const a = String(actor || "");
+  if (a === "pano:rule") return true;
+  const m = /^pano:(projord|local):(.+)$/.exec(a);
+  if (!m) return false;
+  return !/^(claude|gpt-|gemini|anthropic|openai|google)/i.test(m[2]);
+}
+
+/** Why a conversation recording's meta.json can't be stored, or null. */
+export function conversation(meta, size) {
+  if (size > MAX_CONVERSATION) return "too large";
+  if (meta.program !== "Panoram") return "not Panoram's";
+  const said = meta.said;
+  if (!Array.isArray(said) || said.length > MAX_SAID) return "no list of sentences, or too many";
+  for (const s of said) {
+    if (!s || typeof s !== "object" || Array.isArray(s)) return "a sentence isn't an object";
+    if (s.text != null && (typeof s.text !== "string" || s.text.length > MAX_SAID_TEXT)) return "a sentence's words are too long";
+    if (s.text == null && typeof s.hidden !== "string") return "a sentence without words doesn't say why";
+    if (s.heard != null && (typeof s.heard !== "string" || s.heard.length > MAX_SAID_TEXT)) return "a sentence as heard is too long";
+    if (s.reply != null && (typeof s.reply !== "string" || s.reply.length > MAX_SAID_REPLY)) return "a reply is too long";
+    if (typeof s.decided_by !== "string" || !/^[a-z0-9:._\/-]{1,120}$/i.test(s.decided_by)) return "a sentence doesn't say who decided";
+  }
+  return null;
+}
+
+/** A conversation's sentences with every reply a model that may not teach wrote taken out, and
+ * no words where the member's words weren't to be kept. */
+export function cleanSaid(meta) {
+  const said = (meta.said || []).map((s) => {
+    const out = { ...s };
+    if (out.reply != null && !replyKept(out.reply_by)) delete out.reply;
+    if (out.hidden != null) {
+      delete out.text;
+      delete out.heard;
+      delete out.reply;
+      if (out.decision && typeof out.decision === "object") {
+        out.decision = { ...out.decision };
+        delete out.decision.request;
+      }
+    }
+    return out;
+  });
+  return { ...meta, said };
 }
 
 /**
@@ -227,6 +293,10 @@ function junk(meta) {
 export function actors(meta) {
   const v = Number(meta.actor_version);
   if (!Number.isInteger(v) || v < 1) return {};
+  if (meta.kind === "conversation") {
+    const said = Array.isArray(meta.said) ? meta.said : [];
+    return { actor_version: String(v), kind: "conversation", said: String(said.length) };
+  }
   const n = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.round(x) : 0);
   const frames = meta.actor_frames && typeof meta.actor_frames === "object" ? meta.actor_frames : {};
   const by = Object.entries(frames)
@@ -328,7 +398,10 @@ async function pending(env) {
 
 /** Counts a finished recording with a request in it; every TRIGGER_UPLOADS, calls the loop. */
 export async function countForTrainer(env, meta) {
-  if (!(meta.tasks || []).some((t) => String(t?.request || "").trim())) return false;
+  const asked = (meta.tasks || []).some((t) => String(t?.request || "").trim());
+  // A conversation counts when something in it was for Pano.
+  const said = (meta.said || []).some((s) => s && s.answer && s.answer !== "ignored");
+  if (!asked && !said) return false;
   const p = await pending(env);
   const n = (p.uploads || 0) + 1;
   if (n >= TRIGGER_UPLOADS && (await notifyTrainer(env, "uploads"))) {
@@ -354,7 +427,7 @@ export async function deletedForTrainer(env) {
 async function daily(env) {
   const released = env.TERMS_RELEASED ? Date.parse(env.TERMS_RELEASED) : null;
   try {
-    const counts = await purge(env.BUCKET, { termsVersion: TERMS_VERSION, released: Number.isNaN(released) ? null : released });
+    const counts = await purge(env.BUCKET, { termsVersion: KEEP_FROM, released: Number.isNaN(released) ? null : released });
     console.log("purge", JSON.stringify(counts));
     await report(env, "training", true, JSON.stringify(counts));
     // Recordings the trainer may have used were deleted, or an earlier deletion's call failed.
@@ -515,12 +588,6 @@ export default {
       let opening = null;
       let meta = null;
       if (file === "meta.json") {
-        // The recording comes before its description: a meta.json alone is refused.
-        const [video, frames] = await Promise.all([
-          env.BUCKET.head(`recordings/${id}/${session}/video.h264`),
-          env.BUCKET.head(`recordings/${id}/${session}/frames.jsonl`),
-        ]);
-        if (!video || !frames) return fail(409, "send the recording before its meta.json");
         let bytes = new Uint8Array(await request.arrayBuffer());
         if (!isSealed(bytes)) return fail(400, "meta.json isn't sealed");
         try {
@@ -534,7 +601,22 @@ export default {
         } catch {
           return fail(400, "meta.json isn't JSON");
         }
+        if (!meta || typeof meta !== "object" || Array.isArray(meta)) return fail(400, "meta.json isn't an object");
         body = text;
+        if (meta.kind === "conversation") {
+          // What was said, alone: no video or inputs come with it.
+          const why = conversation(meta, bytes.length);
+          if (why) return fail(400, `conversation: ${why}`);
+          meta = cleanSaid(meta);
+          body = JSON.stringify(meta);
+        } else {
+          // The recording comes before its description: a meta.json alone is refused.
+          const [video, frames] = await Promise.all([
+            env.BUCKET.head(`recordings/${id}/${session}/video.h264`),
+            env.BUCKET.head(`recordings/${id}/${session}/frames.jsonl`),
+          ]);
+          if (!video || !frames) return fail(409, "send the recording before its meta.json");
+        }
       } else {
         // The first bytes say whether it's sealed; the stream goes on from them either way.
         const reader = request.body.getReader();
