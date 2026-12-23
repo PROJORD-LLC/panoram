@@ -192,6 +192,11 @@ pub struct Model {
     gb: OnceLock<Result<Pronouncer, String>>,
     /// The other languages' pronunciation, each loaded the first time it's needed.
     others: Mutex<HashMap<&'static str, Arc<Other>>>,
+    /// The voice's folder.
+    dir: PathBuf,
+    /// When British pronunciation was last asked for while missing, and whether its download is
+    /// running ([`GB_FILES`]).
+    gb_fetch: Arc<Mutex<(Option<std::time::Instant>, bool)>>,
 }
 
 /// A sentence turned into sound.
@@ -303,12 +308,30 @@ pub const FILES: &[(&str, &str)] = &[
     ("kokoro.safetensors", "82e2cbef05da2a5038be3d8d9c939bdfd17729c7364d9554e31e756a771b3e9e"),
     ("voices.safetensors", "59f431c8ea0e78a8d6c8807d482860d4098e5c80803f27dd1c828431d55441cf"),
     ("us_gold.json", "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f"),
-    ("gb_gold.json", "29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71"),
     ("tagger.bin", "0f884fe5841b110c7457a3dd46c78236ad91dc6d028d4ebc37bb9f4c93c22bf3"),
     ("tagger_labels.txt", "b79457e307ea2d9264fb6dd79c83f75af636cb51bf05b513541536bcd16acea8"),
     ("guess_us.bin", "0b2f3fd62bce78b4e89fcab4a91161c607460b5d32d374001afc64a1cee65642"),
+];
+
+/// British English pronunciation (14 MB), from the same place as [`FILES`]. Only the British
+/// voices use it, so it isn't in the download: it comes the first time one of them speaks (owner,
+/// Dec 23, 2026). Until it's on this computer, those voices' lines are said in the default voice,
+/// so setup and everything else work offline.
+pub const GB_FILES: &[(&str, &str)] = &[
+    ("gb_gold.json", "29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71"),
     ("guess_gb.bin", "334188b56eb05159d7359990ae919a8f6200bf5b538f3ab3c1231471a1f2f09c"),
 ];
+
+/// Whether British pronunciation is in `dir` (a download lands under its own name only once its
+/// SHA-256 checks out, fetch.rs).
+pub fn gb_ready(dir: &Path) -> bool {
+    GB_FILES.iter().all(|(f, _)| dir.join(f).is_file())
+}
+
+/// How long after a failed British download (offline, say) the next British line tries again.
+const GB_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a British line waits for that download before it's said in the default voice.
+const GB_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The files, in `dir`.
 pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
@@ -344,7 +367,59 @@ impl Model {
             }
             styles.insert(info.id.to_string(), Arc::new(s.clone()));
         }
-        Ok(Model { kokoro, styles: RwLock::new(styles), us: OnceLock::new(), gb: OnceLock::new(), others: Mutex::new(HashMap::new()) })
+        Ok(Model {
+            kokoro,
+            styles: RwLock::new(styles),
+            us: OnceLock::new(),
+            gb: OnceLock::new(),
+            others: Mutex::new(HashMap::new()),
+            dir: dir.to_path_buf(),
+            gb_fetch: Arc::new(Mutex::new((None, false))),
+        })
+    }
+
+    /// The voice to speak in: `voice`, or the default voice while a British voice's pronunciation
+    /// isn't here. Then it starts that download (once a minute at most while it fails) and waits
+    /// for it up to [`GB_WAIT`] after it started: online, the 14 MB usually arrive in that time
+    /// and the British voice speaks; offline, the line goes on at once in the default voice.
+    fn voice_now<'a>(&self, voice: &'a str) -> &'a str {
+        if !info(voice).british || gb_ready(&self.dir) {
+            return voice;
+        }
+        if let Ok(mut f) = self.gb_fetch.lock() {
+            let (last, running) = *f;
+            if !running && last.is_none_or(|t| t.elapsed() > GB_RETRY) {
+                *f = (Some(std::time::Instant::now()), true);
+                let (dir, state) = (self.dir.clone(), self.gb_fetch.clone());
+                let _ = std::thread::Builder::new().name("british pronunciation".into()).spawn(move || {
+                    let files: Vec<crate::fetch::File> = GB_FILES.iter().map(|(f, sha)| crate::fetch::File::new(f, dir.join(f), sha)).collect();
+                    let stop = std::sync::atomic::AtomicBool::new(false);
+                    let r = crate::fetch::get("Pano's British voice", &SOURCES, &files, &stop, &|_| {});
+                    crate::logs::append("voice", &match r {
+                        Ok(()) => "British pronunciation downloaded".to_string(),
+                        Err(e) => format!("British pronunciation not downloaded yet: {e:#}"),
+                    });
+                    if let Ok(mut f) = state.lock() {
+                        f.1 = false;
+                    }
+                });
+            }
+        }
+        loop {
+            let started = match self.gb_fetch.lock() {
+                Ok(f) if f.1 => f.0,
+                _ => None,
+            };
+            match started {
+                Some(t) if t.elapsed() < GB_WAIT => std::thread::sleep(std::time::Duration::from_millis(50)),
+                _ => break,
+            }
+        }
+        if gb_ready(&self.dir) {
+            voice
+        } else {
+            DEFAULT_VOICE
+        }
     }
 
     /// Loads another language's voices and pronunciation from its folder (after [`ensure_pack`]).
@@ -380,7 +455,7 @@ impl Model {
 
     /// Loads the pronunciation for this voice now, so the first sentence doesn't wait for it.
     pub fn warm(&self, voice: &str) {
-        let v = info(voice);
+        let v = info(self.voice_now(voice));
         if v.lang != "en" {
             let _ = self.add_language(v.lang);
         }
@@ -388,7 +463,7 @@ impl Model {
     }
 
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {
-        let v = info(voice);
+        let v = info(self.voice_now(voice));
         if v.lang == "en" {
             return Ok(self.pronouncer(v.british)?.phonemes(text));
         }
@@ -406,6 +481,7 @@ impl Model {
     /// A sentence, or a piece of one, with the end's pitch given: a sentence said in pieces takes
     /// the whole sentence's contour on its last piece.
     pub fn say_with(&self, voice: &str, text: &str, speed: f32, contour: crate::intonation::Contour) -> Result<Spoken> {
+        let voice = self.voice_now(voice);
         let ps = self.phonemes(voice, text)?;
         self.make(voice, &ps, speed, contour, None)
     }
@@ -608,6 +684,22 @@ fn norm(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// British pronunciation isn't in the download: the full set and the British set don't
+    /// overlap, a folder without the British files isn't ready, and one with them is.
+    #[test]
+    fn british_pronunciation_comes_on_first_use() {
+        assert!(GB_FILES.iter().all(|(g, _)| FILES.iter().all(|(f, _)| f != g)));
+        assert!(VOICES.iter().any(|v| v.british) && !info(DEFAULT_VOICE).british);
+        let dir = std::env::temp_dir().join(format!("panoram-gb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!gb_ready(&dir));
+        for (f, _) in GB_FILES {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(gb_ready(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Pano's voice with the weights at half precision against the 32-bit ones: the same lines,
     /// the same random numbers, the difference measured and both written as WAVs to listen to.
