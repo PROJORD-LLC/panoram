@@ -490,18 +490,30 @@ pub fn app_stem(app: &str) -> String {
 /// (safe_listening/apps.rs leaves it alone meanwhile).
 static DUCKING: AtomicBool = AtomicBool::new(false);
 
+/// How long after the talking stops what was turned down comes back up.
+pub(crate) const BACK_AFTER: Duration = Duration::from_millis(500);
+
 pub fn ducking() -> bool {
     DUCKING.load(Ordering::Relaxed)
 }
 
 /// While the person speaks (`listening`) or Pano does (`speaking`), what plays is turned down
 /// to a third, smoothly, and keeps playing: a clip Pano plays (clip/), a timer's ring and the app
-/// in the player.
-/// It comes back up, as smoothly, half a second after both stop. Runs until `running` goes false.
+/// in the player. The one duck for all of them, awake (engine.rs) and asleep (sleep.rs).
+/// The ring goes down on `ring_listening` instead: a voice's first frame clear of the speakers'
+/// leftover sound (meter.rs `voice_heard`), since confirmed talking also fires on the ring's own
+/// echo, which would turn the ring down by itself.
+/// Each comes back up, as smoothly, [`BACK_AFTER`] after its signal and Pano's voice stop (so a
+/// sound that wasn't speech brings it back up the same way).
 /// With nothing to turn down (no clip, no player, nothing turned down or waiting to come back),
 /// it sleeps until a clip starts or the player shows ([`wake_duck`]), instead of looking every
 /// 40 ms; it then looks at once, so the clip hears whether someone is talking before it plays.
-pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool + Send + 'static, speaking: impl Fn() -> bool + Send + 'static) {
+pub fn duck_while_talking(
+    running: Arc<AtomicBool>,
+    listening: impl Fn() -> bool + Send + 'static,
+    ring_listening: impl Fn() -> bool + Send + 'static,
+    speaking: impl Fn() -> bool + Send + 'static,
+) {
     /// How far down, and how long the way down or up takes (in steps of TICK).
     const DOWN: f32 = 1.0 / 3.0;
     const TICK: Duration = Duration::from_millis(40);
@@ -515,8 +527,21 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
         let mut share = 1.0_f32;
         let mut quiet_since: Option<Instant> = None;
         let mut clip_quiet_since: Option<Instant> = None;
+        let mut ring_quiet_since: Option<Instant> = None;
         // What the clip was last told (false: not turned down).
         let mut clip_ducked = false;
+        // Down at once while `talking`; back up once it has been quiet for BACK_AFTER.
+        // None: leave it as it is.
+        let held = |talking: bool, since: &mut Option<Instant>| -> Option<bool> {
+            if talking {
+                *since = None;
+                Some(true)
+            } else if since.get_or_insert_with(Instant::now).elapsed() > BACK_AFTER {
+                Some(false)
+            } else {
+                None
+            }
+        };
         while running.load(Ordering::Relaxed) {
             let player_up = SHOWN.lock().map(|s| s.is_some()).unwrap_or(true);
             if ducked.is_none() && !clip_ducked && !player_up && !crate::clip::active() && !crate::chime::ringing() {
@@ -528,16 +553,13 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
             }
             let talking = listening() || speaking();
             // A clip Pano plays: its own player ramps the volume (clip/player.rs).
-            // A timer's ring is turned down the same way (chime.rs).
-            if talking {
-                crate::clip::duck(true);
-                crate::chime::duck_ring(true);
-                clip_ducked = true;
-                clip_quiet_since = None;
-            } else if clip_quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500) {
-                crate::clip::duck(false);
-                crate::chime::duck_ring(false);
-                clip_ducked = false;
+            if let Some(down) = held(talking, &mut clip_quiet_since) {
+                crate::clip::duck(down);
+                clip_ducked = down;
+            }
+            // A timer's ring, the same way (chime.rs), on its own signal.
+            if let Some(down) = held(ring_listening() || speaking(), &mut ring_quiet_since) {
+                crate::chime::duck_ring(down);
             }
             if talking {
                 quiet_since = None;
@@ -549,7 +571,7 @@ pub fn duck_while_talking(running: Arc<AtomicBool>, listening: impl Fn() -> bool
             }
             DUCKING.store(ducked.is_some(), Ordering::Relaxed);
             let Some(app) = ducked.clone() else { continue };
-            let back = !talking && quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(500);
+            let back = !talking && quiet_since.get_or_insert_with(Instant::now).elapsed() > BACK_AFTER;
             let target = if back { 1.0 } else if talking { DOWN } else { share };
             if (share - target).abs() < 1e-3 {
                 if back {

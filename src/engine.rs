@@ -2090,7 +2090,8 @@ fn controller(
     // The audio player (media.rs): what's playing is turned down while the person or Pano talks.
     {
         let (meter, echo) = (voice_meter.clone(), echo.clone());
-        crate::media::duck_while_talking(running.clone(), move || meter.read().active, move || echo.speaking());
+        let ring_meter = meter.clone();
+        crate::media::duck_while_talking(running.clone(), move || meter.read().active, move || ring_meter.voice_heard(), move || echo.speaking());
         crate::media::show_when_anything_plays(running.clone());
     }
     crate::widgets::checkout::set_voice(&ui, &speak);
