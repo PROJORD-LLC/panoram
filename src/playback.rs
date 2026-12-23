@@ -15,6 +15,8 @@ const KEEP: Duration = Duration::from_secs(30);
 pub struct Playback {
     /// Mono chunks, each stamped with when it arrived.
     chunks: Arc<Mutex<VecDeque<(Instant, Vec<f32>)>>>,
+    /// Where each chunk also goes as it arrives, once the echo canceller asks (aec.rs).
+    live: Arc<Mutex<Option<crossbeam_channel::Sender<(Instant, Vec<f32>)>>>>,
     pub rate: usize,
     _stream: cpal::Stream,
 }
@@ -40,11 +42,18 @@ impl Playback {
         let channels = config.channels as usize;
         let rate = config.sample_rate as usize;
         let chunks: Arc<Mutex<VecDeque<(Instant, Vec<f32>)>>> = Arc::default();
+        let live: Arc<Mutex<Option<crossbeam_channel::Sender<(Instant, Vec<f32>)>>>> = Arc::default();
         let push = {
             let chunks = chunks.clone();
+            let live = live.clone();
             move |mono: Vec<f32>| {
+                let now = Instant::now();
+                if let Ok(mut l) = live.lock() {
+                    if l.as_ref().is_some_and(|tx| tx.send((now, mono.clone())).is_err()) {
+                        *l = None;
+                    }
+                }
                 if let Ok(mut c) = chunks.lock() {
-                    let now = Instant::now();
                     c.push_back((now, mono));
                     while c.front().is_some_and(|(at, _)| now.duration_since(*at) > KEEP) {
                         c.pop_front();
@@ -74,9 +83,20 @@ impl Playback {
         stream.play().ok()?;
         Some(Playback {
             chunks,
+            live,
             rate,
             _stream: stream,
         })
+    }
+
+    /// Each chunk from now on, stamped with when it arrived, for the echo canceller. Asking
+    /// again replaces the earlier receiver.
+    pub fn subscribe(&self) -> crossbeam_channel::Receiver<(Instant, Vec<f32>)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        if let Ok(mut l) = self.live.lock() {
+            *l = Some(tx);
+        }
+        rx
     }
 
     /// What played between `from` and `to` (silence while nothing plays may be left out).
