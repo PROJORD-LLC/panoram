@@ -2120,6 +2120,9 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    // Asking: the mouse and keyboard are handed back first (control.rs), so the question is the
+    // last thing said.
+    crate::control::end(crate::control::End::Asking);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut a) = ASK.lock() {
         *a = Some(Ask { id, question: q.clone(), answer: None });

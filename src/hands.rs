@@ -4,6 +4,7 @@
 
 use anyhow::{anyhow, bail, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
+use crate::orb::Hand;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::sleep;
@@ -642,7 +643,24 @@ impl Hands {
             if !crate::takeover::may_use_hands() {
                 bail!("stopped: you took over");
             }
+            // The first input of a stretch waits for the take-control sound (control.rs): a stop
+            // meanwhile means it doesn't go ahead.
             crate::takeover::hands_used();
+            if crate::control::stopped() {
+                bail!("stopped");
+            }
+            // Where Pano's pointer is about to be, in the bar's pixels, for the bubble's mini
+            // bubble to face (orb.rs): from Pano's own moves, never by reading the system's.
+            let to = match action {
+                Action::Click { at: Some(p), .. } | Action::Scroll { at: Some(p), .. } | Action::MouseMove(p) => to_input(*p),
+                Action::Drag { to, .. } => to_input(*to),
+                _ => here,
+            };
+            let ipp = self.ipp.max(0.01) as f32;
+            crate::orb::hand(Hand::Pointer { x: to.0 as f32 / ipp, y: to.1 as f32 / ipp });
+            if matches!(action, Action::Drag { .. } | Action::MouseDown | Action::HoldKey { .. } | Action::Draw { .. }) {
+                crate::orb::hand(Hand::Press);
+            }
         }
         // Escape stops Pano when you press it, but not when Panoram presses it itself.
         let own_escape = matches!(action,
@@ -659,6 +677,25 @@ impl Hands {
         }
         // Whatever is in front after Panoram's own action is where it's working now.
         self.note_focus();
+        // What the hands did, for the bubble (orb.rs): a held button or key is let go even if the
+        // step failed.
+        match action {
+            Action::Drag { .. } | Action::MouseUp | Action::HoldKey { .. } | Action::Draw { .. } => crate::orb::hand(Hand::Release),
+            _ if r.is_err() => {}
+            Action::Click { button, count, .. } => crate::orb::hand(Hand::Click { count: *count, right: *button == Button::Right }),
+            Action::Type(text) => crate::orb::hand(Hand::Keys(text.chars().count() as u32)),
+            Action::Key { repeat, .. } => crate::orb::hand(Hand::Keys((*repeat).max(1))),
+            Action::Scroll { direction, .. } => {
+                let (dx, dy) = match direction.as_str() {
+                    "up" => (0.0, -1.0),
+                    "left" => (-1.0, 0.0),
+                    "right" => (1.0, 0.0),
+                    _ => (0.0, 1.0),
+                };
+                crate::orb::hand(Hand::Scroll { dx, dy });
+            }
+            _ => {}
+        }
         // One of Pano's steps, for the trainer: signs after it are noted on it (actor.rs). Then the
         // program is watched for an error, a hang or closing because of it (stop_signs/failure.rs).
         if r.is_ok() && !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {

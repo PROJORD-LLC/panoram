@@ -1,7 +1,8 @@
 //! Panoram's sounds, each a piece of the "Daisy Bell" chorus (Harry Dacre, 1892), in G major: the
 //! intro the first time it ever starts, the start chime every other time and on waking, the quit
 //! chime when it closes normally, and five short ones for moments Pano doesn't put into words
-//! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task).
+//! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task),
+//! and two that mark Pano taking the mouse and keyboard and handing them back (control.rs).
 //! A timer's end rings "I'm half cra-", mixed from two of those ([`ring`]).
 //! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
 //!
@@ -21,6 +22,11 @@ static STOPPED: &[u8] = include_bytes!("../assets/sounds/stopped.wav");
 static HEARD_NOTHING: &[u8] = include_bytes!("../assets/sounds/heard_nothing.wav");
 static WAITING: &[u8] = include_bytes!("../assets/sounds/waiting.wav");
 static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.wav");
+// PLACEHOLDERS until the owner's recordings arrive: plain tones of the same notes, synthesized
+// in the other sounds' octave and format (48 kHz, 16-bit stereo, 44-byte header). The owner's
+// files replace these two under the same names.
+static TAKE_CONTROL: &[u8] = include_bytes!("../assets/sounds/take_control.wav");
+static HAND_BACK: &[u8] = include_bytes!("../assets/sounds/hand_back.wav");
 
 #[derive(Clone, Copy, Debug)]
 pub enum Sound {
@@ -40,6 +46,12 @@ pub enum Sound {
     Waiting,
     /// A D G: "built for two", home.
     TaskFinished,
+    /// A D B G: "I'm half cra-zy". Pano starts using the mouse and keyboard (control.rs).
+    /// Placeholder file until the owner's: assets/sounds/take_control.wav.
+    TakeControl,
+    /// A B A: "love of you". Pano hands the mouse and keyboard back (control.rs).
+    /// Placeholder file until the owner's: assets/sounds/hand_back.wav.
+    HandBack,
 }
 
 /// The sounds' sample rate and channels (checked in a test).
@@ -58,6 +70,8 @@ impl Sound {
             Sound::HeardNothing => HEARD_NOTHING,
             Sound::Waiting => WAITING,
             Sound::TaskFinished => TASK_FINISHED,
+            Sound::TakeControl => TAKE_CONTROL,
+            Sound::HandBack => HAND_BACK,
         };
         &wav[44..]
     }
@@ -305,7 +319,7 @@ mod tests {
 
     #[test]
     fn sounds_are_48k_16_bit_stereo() {
-        for wav in [INTRO, START, QUIT, SLEEP, STOPPED, HEARD_NOTHING, WAITING, TASK_FINISHED] {
+        for wav in [INTRO, START, QUIT, SLEEP, STOPPED, HEARD_NOTHING, WAITING, TASK_FINISHED, TAKE_CONTROL, HAND_BACK] {
             assert_eq!(&wav[0..4], b"RIFF");
             assert_eq!(&wav[36..40], b"data", "the samples start right after a 44-byte header");
             assert_eq!(u16::from_le_bytes([wav[22], wav[23]]) as usize, CHANNELS);
@@ -319,6 +333,11 @@ mod tests {
             assert!(s.length() < Duration::from_millis(1300), "{s:?} is {:?}", s.length());
         }
         assert!(Sound::Stopped.length() < Duration::from_millis(600));
+        // Taking control comes before Pano's first click and waits for it, and handing back
+        // comes before its reply: both stay under 2 s.
+        for s in [Sound::TakeControl, Sound::HandBack] {
+            assert!(s.length() > Duration::from_millis(300) && s.length() < Duration::from_secs(2), "{s:?} is {:?}", s.length());
+        }
     }
 
     /// The timer's ring is the A and "Dai-sy" twice, as loud as the chimes and no longer than

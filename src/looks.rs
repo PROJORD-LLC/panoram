@@ -38,6 +38,7 @@ pub const LOOKS: &[Look] = &[
     Look { name: "Cards", sources: &[("src/cards.rs", "pub fn offer(")] },
     Look { name: "Player", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
     Look { name: "CheckoutRoom", sources: &[("src/bar_media.rs", "pub fn checkout_room(")] },
+    Look { name: "InControl", sources: &[("src/orb.rs", "pub fn in_control("), ("src/orb.rs", "pub fn hand("), ("src/orb.rs", "pub(crate) fn feed("), ("src/ripple.rs", "pub fn at(")] },
 ];
 
 static LOOK_FACTS: &str = include_str!("../assets/looks/facts.json");

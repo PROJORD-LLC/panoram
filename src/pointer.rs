@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 const GLIDE: f32 = 0.32;
 const LINGER: f32 = 0.6;
 const FADE: f32 = 0.35;
-const RING_LIFE: f32 = 0.45;
+const RING_LIFE: f32 = crate::ripple::LIFE;
 /// Window size around the tip, at 100% scaling.
 const BOX: f32 = 96.0;
 
@@ -150,14 +150,7 @@ fn orb_start() -> Option<(f32, f32)> {
     }
 }
 
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
+use crate::ripple::ease;
 
 fn position(m: &Motion, now: Instant) -> (f32, f32) {
     let k = ease(now.duration_since(m.start).as_secs_f32() / GLIDE);
@@ -306,7 +299,6 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
         let n = (x * x + y * y + z * z).sqrt();
         (x / n, y / n, z / n)
     };
-    const BLUE: [f32; 3] = [18.0, 104.0, 255.0];
 
     for y in 0..size {
         for x in 0..size {
@@ -321,14 +313,13 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
                 }
                 *a = na;
             };
-            // Click rings around the tip.
+            // Click ripples around the tip (ripple.rs: the bubble's are the same), in the orb's
+            // colour.
             let dc = ((p.0 - c).powi(2) + (p.1 - c).powi(2)).sqrt();
             for age in &rings {
-                let t = age / RING_LIFE;
-                let r = (4.0 + 22.0 * ease(t)) * dpi;
-                let ring = (1.0 - (dc - r).abs() / (2.0 * dpi)).max(0.0);
+                let ring = crate::ripple::at(*age, dc, crate::ripple::POINTER_REACH, crate::ripple::LIFE, dpi, false);
                 if ring > 0.0 {
-                    over(&mut a, &mut col, ring * (1.0 - t) * 0.9, BLUE);
+                    over(&mut a, &mut col, ring, deep);
                 }
             }
             let d = dist(p);
