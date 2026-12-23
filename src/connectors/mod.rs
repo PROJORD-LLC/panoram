@@ -945,7 +945,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
 /// What needs the person's yes before a service's tool runs, in a few words, or None.
 pub fn needs_yes(s: &Saved, t: Option<&mcp::Tool>, tool: &str, args: &Value) -> Option<String> {
     // The same check as any MCP tool Claude Code uses (guard.rs), by the tool's name.
-    if let Some(why) = crate::guard::needs_yes(&format!("mcp__{}__{tool}", s.id), args) {
+    if let Some(why) = crate::door::command_needs_yes(&format!("mcp__{}__{tool}", s.id), args, &Default::default()) {
         return Some(why);
     }
     if known(&s.id).is_some_and(|k| k.ask_always.contains(&tool)) {
@@ -970,7 +970,7 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
         bail!("{} has no tool called {tool}. Its tools: {}", s.name, tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "));
     }
     if let Some(why) = needs_yes(s, t, tool, &args) {
-        crate::screen_guard::ask_spoken(&format!("Should I {why} in {}?", s.name), &format!("{why} in {}", s.name))?;
+        crate::door::ask_for_call(&format!("Should I {why} in {}?", s.name), &format!("{why} in {}", s.name))?;
     }
     // Something that starts playing: what's playing now stops first.
     let lower = tool.to_lowercase();

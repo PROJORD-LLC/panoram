@@ -1,0 +1,109 @@
+//! The one door for risky actions: every way Panoram or the AI could send, pay, delete, give
+//! access, sign in, upload, enter a secret or do anything else hard to take back goes through
+//! here. The rule, in plain words, is in [docs/ACTIONS.md](../docs/ACTIONS.md); this module is
+//! where the code meets it.
+//!
+//! - Presses on the screen (hands.rs): [`press`]. Refused unless the AI asked first
+//!   ([`request`], the [`REQUEST_TOOL`]) and the user said yes out loud; secrets never typed.
+//! - Direct commands (Claude Code's tools, a connected service's tools): the call itself is the
+//!   named request, so [`ask_for_call`] / [`ask_for_background`] put the same spoken question
+//!   before it runs; [`command_needs_yes`] decides which do.
+//! - The fast game player and learned models, which can't ask: [`fast_press_ok`].
+//!
+//! What decides lives in screen_guard.rs (presses, the kinds, permits, the question and the
+//! user's answer) and guard.rs (which commands need a yes). Nothing else asks for a yes before
+//! an AI action, and nothing else sends input for the AI: the `one_door` test below fails when a
+//! new path does.
+
+use crate::hands::Action;
+use crate::ui_state::UiHandle;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub use crate::screen_guard::{fast_press_ok, request, request_schema, What, REQUEST_DESC, REQUEST_TOOL};
+
+/// Before any click, key or typing the AI asks for (hands.rs).
+pub fn press(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
+    crate::screen_guard::check(action, to_input, here)
+}
+
+/// What a direct command (a Claude Code or MCP tool call) would do that needs a yes, or None.
+pub fn command_needs_yes(tool: &str, input: &serde_json::Value, cx: &crate::guard::Context) -> Option<String> {
+    crate::guard::needs_yes_in(tool, input, cx)
+}
+
+/// The spoken question before a direct command the AI called in a task: the call is the request,
+/// and only the user's own spoken yes lets it run.
+pub fn ask_for_call(question: &str, doing: &str) -> anyhow::Result<()> {
+    crate::screen_guard::ask_spoken(question, doing)
+}
+
+/// The same for Claude Code working in the background, outside a task.
+pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
+    crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
+}
+
+/// After `buy`'s yes, the checkout page's own Pay press goes through once (connectors/builtin.rs).
+pub fn allow_checkout(order: &str) {
+    crate::screen_guard::allow_checkout(order)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every source file, with its path relative to src/.
+    fn sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let rel = p.strip_prefix(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().to_string_lossy().replace('\\', "/");
+                    out.push((rel, std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n")));
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut out);
+        out
+    }
+
+    /// The one door: no file but this one reaches the deciding and asking functions, and only
+    /// the files listed here send keyboard or mouse input or call a connected service's tool, each
+    /// for the reason given. A new path fails this until it goes through the door (or, for input
+    /// Panoram sends on its own behalf, is added here with its reason).
+    #[test]
+    fn one_door() {
+        // Reached only through this module.
+        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "guard::needs_yes_in(", "guard::needs_yes("];
+        // Where keyboard and mouse input is sent, and why that's safe.
+        let input_ok: &[(&str, &str)] = &[
+            ("hands.rs", "the AI's steps: door::press runs before every one"),
+            ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok"),
+            ("skill.rs", "a learned model: only in its game's window, presses go through door::fast_press_ok"),
+            ("screen_guard.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
+            ("stop_signs/look.rs", "Escape and closing a scam page's tab, Panoram's own safety step after the user's yes"),
+            ("selftest.rs", "the self-test's Escape"),
+            ("engine.rs", "reads where the pointer is; sends nothing"),
+            ("actor.rs", "the input settings every sender uses"),
+            ("takeover.rs", "`--takeover-check`, run by hand: one F24 key nothing uses"),
+        ];
+        for (file, text) in sources() {
+            let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&text);
+            if !matches!(file.as_str(), "door.rs" | "screen_guard.rs" | "guard.rs") {
+                for call in inner {
+                    let bare = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(call));
+                    assert!(!bare, "{file} calls {call} directly: go through crate::door");
+                }
+            }
+            let sends = ["Enigo::new(", ".move_mouse(", "SendInput(", "CGEventPost(", "XTestFake"].iter().any(|s| code.contains(s));
+            if sends && file != "door.rs" {
+                assert!(input_ok.iter().any(|(f, _)| *f == file), "{file} sends keyboard or mouse input outside the door (src/door.rs)");
+            }
+            if code.contains(".call_tool(") {
+                assert!(matches!(file.as_str(), "connectors/mod.rs" | "connectors/mcp.rs"), "{file} calls a connected service's tool outside call_remote, which asks first");
+            }
+        }
+    }
+}

@@ -1113,8 +1113,8 @@ fn execute_batch(
             "about_pano" => Ok(note(&crate::about::facts())),
             // The AI asks for one action that needs the user's yes; a no or silence comes back
             // as NotDone and is handled below like a refused click.
-            crate::screen_guard::REQUEST_TOOL => {
-                let r = crate::screen_guard::request(call.input["kind"].as_str().unwrap_or(""), call.input["what"].as_str().unwrap_or(""));
+            crate::door::REQUEST_TOOL => {
+                let r = crate::door::request(call.input["kind"].as_str().unwrap_or(""), call.input["what"].as_str().unwrap_or(""));
                 if r.is_ok() {
                     stats.actions += 1;
                 }

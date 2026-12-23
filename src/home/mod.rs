@@ -636,7 +636,7 @@ fn control(said: &str, action: &Action, ui: &UiHandle) -> Result<String> {
                 Action::Close => "close",
                 _ => "change",
             };
-            crate::screen_guard::ask_spoken(&format!("Should I {doing} {}?", p.name), &format!("{doing} {}", p.name))?;
+            crate::door::ask_for_call(&format!("Should I {doing} {}?", p.name), &format!("{doing} {}", p.name))?;
         }
     }
     let mut done = Vec::new();

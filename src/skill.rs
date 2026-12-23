@@ -731,10 +731,18 @@ mod imp {
             for b in self.buttons.difference(&want) {
                 let _ = enigo.button(button(b).unwrap(), Direction::Release);
             }
+            // A new press only where nothing needs a request, such as a game's shop button
+            // (screen_guard.rs): the learned model can't ask, so that press is skipped.
+            let pressing = want.difference(&self.buttons).next().is_some();
+            let ok = !pressing || enigo.location().ok().is_none_or(crate::door::fast_press_ok);
+            let mut kept = self.buttons.intersection(&want).cloned().collect::<HashSet<String>>();
             for b in want.difference(&self.buttons) {
-                let _ = enigo.button(button(b).unwrap(), Direction::Press);
+                if ok {
+                    let _ = enigo.button(button(b).unwrap(), Direction::Press);
+                    kept.insert(b.clone());
+                }
             }
-            self.buttons = want;
+            self.buttons = kept;
         }
 
         fn release(&mut self, enigo: &mut Enigo) {
