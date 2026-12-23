@@ -7,8 +7,9 @@
 //!   are followed) are known by name ([`CHECKED`]). Projord's own plans, usage and credit packs
 //!   are the first connector ([`builtin`]), built in the same shape as the rest.
 //! - **Connecting** costs nothing. It's done by voice: the service's own sign-in opens in the
-//!   browser (oauth.rs), and the sign-in is kept in the system's credential store. Disconnecting
-//!   by voice forgets it and asks the service to cancel it.
+//!   browser (oauth.rs), and the sign-in is kept in the system's credential store, or, when
+//!   someone is signed in to Projord, in the Projord account, so it works on every computer
+//!   (in_account.rs). Disconnecting by voice forgets it and asks the service to cancel it.
 //! - **Using one.** The AI gets two tools: one lists a connected service's tools, the other calls
 //!   one. A service's tools are sent only when a request needs them (when the request names it,
 //!   or the AI asks), since every tool's description adds to the size of each AI request.
@@ -19,6 +20,7 @@
 //!   tool that doesn't say it only reads.
 
 pub mod builtin;
+pub mod in_account;
 pub mod mcp;
 pub mod oauth;
 pub mod registry;
@@ -390,11 +392,12 @@ fn disconnect(t: &Target) -> String {
         return format!("{name} isn't connected.");
     };
     let s = list.remove(i);
+    let where_kept = if in_account::is_kept(&s.id) { "your Projord account" } else { "this computer" };
     oauth::forget(&s.id);
     let _ = save_list(&list);
     forget_tools(&s.id);
     crate::logs::append("connectors", &format!("disconnected {} ({})", s.name, s.url));
-    format!("Okay, {} is disconnected, and its sign-in is gone from this computer.", s.name)
+    format!("Okay, {} is disconnected, and its sign-in is gone from {where_kept}.", s.name)
 }
 
 /// An address Projord hasn't checked, waiting for the person's yes after the warning.
@@ -530,6 +533,8 @@ fn connect_now(id: &str, name: &str, url: &str, checked: bool) -> Result<usize> 
     list.retain(|s| s.id != id);
     list.push(Saved { id: id.into(), name: name.into(), url: url.into(), checked });
     save_list(&list)?;
+    // Signed in to Projord: the sign-in moves into the account, for every computer.
+    in_account::after_connect(Saved { id: id.into(), name: name.into(), url: url.into(), checked });
     let n = tools.len();
     keep_tools(id, tools);
     // A checked service's own icon starts Pano's replies that use it (icons.rs). Others show the
