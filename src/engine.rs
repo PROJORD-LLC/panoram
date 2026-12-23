@@ -2941,11 +2941,11 @@ fn controller(
         // themselves ("Less do mentally" is "Less do monthly"), and not dropped (answering.rs).
         let answer = crate::answering::open();
         let (text, named) = match &answer {
-            Some((q, _)) => crate::answering::correct(&text, &crate::answering::options(q)),
+            Some(q) => crate::answering::correct(&text, &crate::answering::options(q)),
             None => (text, false),
         };
         if named && text != router::collapse_repeats(&raw) {
-            ui.log(format!("Heard as an answer to \"{}\": \"{text}\"", answer.as_ref().map(|(q, _)| q.as_str()).unwrap_or("")));
+            ui.log(format!("Heard as an answer to \"{}\": \"{text}\"", answer.as_deref().unwrap_or("")));
         }
         ui.user(text.clone());
         if text != raw {
@@ -3058,9 +3058,10 @@ fn controller(
         if !obvious && route != "follow_up" {
             ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
-        // The answer to Pano's own question goes to Pano even when the router would drop it.
+        // The first thing said after Pano's own question goes to Pano even when the router would
+        // drop it: very likely the answer.
         let intent = match (intent, &answer) {
-            (Ok(Intent::Ignore), Some((_, ago))) if crate::answering::keep(named, *ago) => {
+            (Ok(Intent::Ignore), Some(_)) => {
                 ui.log(format!("Taken as the answer to Pano's question: \"{text}\""));
                 Ok(Intent::Command(text.clone(), true))
             }
@@ -3276,6 +3277,8 @@ fn controller(
                 }
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
+                // A task starting closes Pano's open question (answering.rs).
+                crate::answering::close();
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));

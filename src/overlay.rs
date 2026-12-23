@@ -1203,7 +1203,7 @@ impl Bar {
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, self.dpi, 0.0);
+                self.media.set_cards(None, self.dpi, 0.0, 0.0);
                 // The words go; a player that's still playing stays (its own "stop" ends it).
                 if !crate::media::shown().is_some_and(|(n, _)| n.playing) {
                     crate::media::close();
@@ -1398,7 +1398,7 @@ impl Bar {
                 self.next = None;
                 self.held = None;
                 self.steps.clear();
-                self.media.set_cards(None, dpi, 0.0);
+                self.media.set_cards(None, dpi, 0.0, 0.0);
             } else if self.content.as_ref().is_some_and(|c| c.under.is_some()) {
                 // The status line under a message being said cleared.
                 self.steps.clear();
@@ -1484,7 +1484,9 @@ impl Bar {
         let text = shown.text.trim().to_string();
         let max_w = self.max_text_w();
         // Cards offered for this message come up with it (cards.rs).
-        self.media.set_cards(crate::cards::take(), dpi, max_w);
+        // A list spans the bubble: the room beside the orb plus the orb's column, less its margin.
+        let list_w = max_w + (TEXT_X + TEXT_RIGHT - 2.0 * TEXT_TOP) * dpi;
+        self.media.set_cards(crate::cards::take(), dpi, max_w, list_w);
         let block = self.lay_message(&text, None, shown.links);
         let mut c = Content {
             word_at: vec![f32::INFINITY; block.words],
@@ -1732,7 +1734,7 @@ impl Bar {
         }
         // Cards leave with their message; the player and a checkout stay until they're done.
         if self.media.has_cards() && !self.content.as_ref().is_some_and(|c| c.kind == Kind::Message) {
-            self.media.set_cards(None, dpi, 0.0);
+            self.media.set_cards(None, dpi, 0.0, 0.0);
         }
         self.media.reduce = self.reduce;
         let max_w = self.max_text_w();
@@ -1781,17 +1783,21 @@ impl Bar {
         let block = self.block();
         let (mw, mh) = self.media.size();
         let gap = if block.is_some() && mh > 0.0 { crate::bar_media::TOP_GAP * dpi } else { 0.0 };
+        // Beside the media: the orb's column and the text's right margin, or for a list, which
+        // spans the bubble, the bubble's own margin (TEXT_TOP) on both sides.
+        let media_side = (if self.media.is_list() { 2.0 * TEXT_TOP } else { TEXT_X + TEXT_RIGHT }) * dpi;
         let ready = !self.closing && t >= self.open_at && self.intro_until.is_none();
         let (tw, th) = match block {
             // During Panoram's start, only the circle: text in the big bar would look broken, so
             // anything to say waits until it has settled at its usual size.
             Some(b) if ready => (
-                (TEXT_X + TEXT_RIGHT) * dpi + (icons_w + b.w as f32).max(mw),
+                ((TEXT_X + TEXT_RIGHT) * dpi + icons_w + b.w as f32).max(media_side + mw),
                 (b.h as f32 + gap + mh + 2.0 * TEXT_TOP * dpi).max(circle),
             ),
-            None if ready && mh > 0.0 => ((TEXT_X + TEXT_RIGHT) * dpi + mw, (mh + 2.0 * TEXT_TOP * dpi).max(circle)),
+            None if ready && mh > 0.0 => (media_side + mw, (mh + 2.0 * TEXT_TOP * dpi).max(circle)),
             _ => (circle, circle),
         };
+        self.media.fill_w = tw - 2.0 * TEXT_TOP * dpi;
         // Place: under the pointer while dragged, else from the spot.
         let (a, g) = (self.area, EDGE_GAP * dpi);
         let (tx, ty) = if let Some(d) = &self.drag {
@@ -1981,7 +1987,8 @@ impl Bar {
     fn media_origin(&self) -> (f32, f32) {
         let dpi = self.dpi;
         let below = self.block().map_or(0.0, |b| b.h as f32 + crate::bar_media::TOP_GAP * dpi);
-        (self.x.p + TEXT_X * dpi, self.y.p + TEXT_TOP * dpi + below)
+        let left = if self.media.is_list() { TEXT_TOP } else { TEXT_X };
+        (self.x.p + left * dpi, self.y.p + TEXT_TOP * dpi + below)
     }
 
     /// The checkout's room on screen, once the bar has settled around it (None while it moves).

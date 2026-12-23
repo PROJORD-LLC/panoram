@@ -5,61 +5,116 @@
 //!   answer (whisper.rs), so "monthly" is heard as "monthly", not "mentally". A word still heard
 //!   a little differently from one of the choices the question offered is put right
 //!   ([`correct`]: "Less do mentally" is "Less do monthly").
-//! - **Kept for Pano.** If the router would drop it as not for Pano, it goes to Pano anyway when it
-//!   names one of the choices, or when it's the first thing said soon after the question
-//!   ([`keep`]). The main model, with the whole conversation, decides what it means.
+//! - **Kept for Pano.** While the question is open, the first thing said goes to the main model
+//!   even if the router would drop it as not for Pano: very likely the answer, and the main model,
+//!   with the whole conversation, decides what it means.
 //!
-//! Only questions Pano asked in its own words count: a question Pano asked while it waits for a
-//! spoken yes (screen_guard.rs) has its own listening.
+//! The question opens when Pano's voice finishes saying it (the end of its playback, voice.rs),
+//! or, with spoken replies off, when the voice passes over it. It closes when Pano says anything
+//! else, when a task starts, or once the person has said one thing. Only questions Pano asked in its
+//! own words count: a question Pano asks while it waits for a spoken yes (screen_guard.rs) has its
+//! own listening.
 
+#[cfg(not(test))]
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
-/// How long after Pano finished asking an answer naming one of its choices is still taken as the
-/// answer.
-const NAMED_WITHIN: Duration = Duration::from_secs(60);
-/// How long after Pano finished asking the first thing said is taken as the answer, whatever it is.
-const FIRST_WITHIN: Duration = Duration::from_secs(20);
-/// Characters Pano says a second, about: a long question takes a while to say, and the time to
-/// answer starts when it ends.
-const CHARS_A_SECOND: f32 = 14.0;
-
-/// Pano's open question and when it was asked: set when Pano's line ends in a question mark,
-/// cleared by the next thing heard (conversation.rs).
-static OPEN: Mutex<Option<(Instant, String)>> = Mutex::new(None);
-
-/// Pano said `line` (a question opens; anything else closes the one before), or something was
-/// heard (`line` None: the question has had its answer).
-pub fn said(line: Option<&str>) {
-    let open = line.map(str::trim).filter(|l| l.ends_with('?')).map(|l| (Instant::now(), l.to_string()));
-    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = open;
+#[derive(Clone, Debug, PartialEq)]
+enum State {
+    /// Pano is still saying it.
+    Saying(String),
+    Open(String),
 }
 
-/// Pano's open question, and how long ago Pano finished saying it (zero while it's still being
-/// said), if that was in the last minute.
-pub fn open() -> Option<(String, Duration)> {
-    let (at, q) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-    let ago = since_said(&q, at.elapsed());
-    (ago < NAMED_WITHIN).then_some((q, ago))
+/// The question, and the end of the line Pano's voice last finished ([`ending`]): a short line can
+/// finish before it's added to the conversation.
+#[derive(Default)]
+struct Shared {
+    state: Option<State>,
+    finished: String,
 }
 
-/// How long ago a line was finished, `elapsed` after Pano started saying it.
-fn since_said(line: &str, elapsed: Duration) -> Duration {
-    elapsed.saturating_sub(Duration::from_secs_f32(line.chars().count() as f32 / CHARS_A_SECOND))
+#[cfg(not(test))]
+static SHARED: Mutex<Shared> = Mutex::new(Shared { state: None, finished: String::new() });
+
+#[cfg(not(test))]
+fn with<T>(f: impl FnOnce(&mut Shared) -> T) -> T {
+    f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// The words speech recognition is shown before the answer: the question itself, as it was
-/// said just before (None when no question is open), its last 200 characters at most, in whole
-/// words: the decoder's previous text is kept short.
-pub fn hint() -> Option<String> {
-    open().map(|(q, _)| {
-        let n = q.chars().count();
-        if n <= 200 {
-            return q;
+// Each test thread has its own, so tests that add to a conversation don't move another's question.
+#[cfg(test)]
+thread_local! {
+    static SHARED: std::cell::RefCell<Shared> = std::cell::RefCell::new(Shared::default());
+}
+
+#[cfg(test)]
+fn with<T>(f: impl FnOnce(&mut Shared) -> T) -> T {
+    SHARED.with(|s| f(&mut s.borrow_mut()))
+}
+
+/// A line's last sentence: the question, when the line ends in one.
+fn last_sentence(text: &str) -> &str {
+    let t = text.trim().trim_end_matches(['.', '!', '?', ' ']);
+    let from = t.rfind(['.', '!', '?']).map_or(0, |i| i + 1);
+    text.trim()[from..].trim()
+}
+
+/// A line's last sentence, letters and digits only, to tell the line said from the line shown
+/// (the voice's copy can differ in punctuation and spacing).
+fn ending(text: &str) -> String {
+    last_sentence(text).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn set(s: Option<State>) {
+    with(|x| x.state = s);
+}
+
+fn get() -> Option<State> {
+    with(|x| x.state.clone())
+}
+
+/// Pano said or showed `line`: a question waits to be heard out (open at once if the voice has
+/// already finished it); anything else closes the one before.
+pub fn said(line: &str) {
+    let line = line.trim();
+    let done = !line.is_empty() && with(|x| x.finished == ending(line));
+    set(line.ends_with('?').then(|| if done { State::Open(line.to_string()) } else { State::Saying(line.to_string()) }));
+}
+
+/// Pano's voice finished `line` (or passed over it, with spoken replies off): if it's the question
+/// being said, the question is open.
+pub fn finished_speaking(line: &str) {
+    let end = ending(line);
+    with(|x| {
+        if let Some(State::Saying(q)) = &x.state {
+            if ending(q) == end {
+                x.state = Some(State::Open(q.clone()));
+            }
         }
-        let tail: String = q.chars().skip(n - 200).collect();
-        tail.split_once(' ').map(|(_, t)| t.to_string()).unwrap_or(tail)
-    })
+        x.finished = end;
+    });
+}
+
+/// The person said something, or a task started: the question has had its turn.
+pub fn close() {
+    set(None);
+}
+
+/// Pano's open question, if one is waiting for its answer.
+pub fn open() -> Option<String> {
+    match get()? {
+        State::Open(q) => Some(q),
+        State::Saying(_) => None,
+    }
+}
+
+/// The words speech recognition is shown before the answer: the question's own sentence, while
+/// Pano says it and after (None when there's none). Only the question: a long line before it
+/// would crowd Whisper's short previous text.
+pub fn hint() -> Option<String> {
+    match get()? {
+        State::Saying(q) | State::Open(q) => Some(last_sentence(&q).to_string()),
+    }
 }
 
 /// The choices a question offers, lower case: the words either side of each "or", and the list
@@ -162,12 +217,6 @@ pub fn correct(utterance: &str, options: &[String]) -> (String, bool) {
     (fixed.join(" "), named)
 }
 
-/// Whether an utterance the router dropped goes to Pano after all, as the answer to its question:
-/// it names one of the choices, or it's the first thing said soon after the question.
-pub fn keep(named: bool, asked_ago: Duration) -> bool {
-    named || asked_ago < FIRST_WITHIN
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,17 +251,42 @@ mod tests {
         assert_eq!(correct("Open Spotify", &options(PERIOD)).1, false);
     }
 
+    /// Every test here moves the one question state: run as one test so they don't race.
     #[test]
-    fn the_time_to_answer_starts_when_the_question_ends() {
-        let long = "x".repeat(280);
-        assert_eq!(since_said(&long, Duration::from_secs(10)), Duration::ZERO);
-        assert_eq!(since_said(&long, Duration::from_secs(25)), Duration::from_secs(5));
-    }
-
-    #[test]
-    fn keeps_answers_soon_after_or_naming_a_choice() {
-        assert!(keep(true, Duration::from_secs(45)));
-        assert!(keep(false, Duration::from_secs(5)));
-        assert!(!keep(false, Duration::from_secs(30)));
+    fn a_question_opens_when_said_and_closes_on_each_event() {
+        // Opens only when the voice finishes saying it.
+        said(PERIOD);
+        assert_eq!(open(), None);
+        assert_eq!(hint().as_deref(), Some(PERIOD), "heard as its choices while it's being said");
+        finished_speaking("Something else.");
+        assert_eq!(open(), None, "another line ending isn't this one");
+        finished_speaking("Pro is $20 a month. Would you like Pro billed monthly or yearly");
+        assert_eq!(open().as_deref(), Some(PERIOD));
+        // Pano says anything else: closed.
+        said("Okay, the checkout is open.");
+        assert_eq!(open(), None);
+        assert_eq!(hint(), None);
+        // A short line the voice finished before it reached the conversation opens at once.
+        finished_speaking(PLAN);
+        said(PLAN);
+        assert_eq!(open().as_deref(), Some(PLAN));
+        // A task starting closes it.
+        close();
+        assert_eq!(open(), None);
+        // Something heard closes it (conversation.rs closes it for every line heard), and Pano's
+        // line through the conversation is a question waiting to be said.
+        let talk = crate::conversation::Recent::default();
+        talk.pano(PERIOD);
+        finished_speaking(PERIOD);
+        assert_eq!(open().as_deref(), Some(PERIOD));
+        talk.push("Less do mentally.".into());
+        assert_eq!(open(), None);
+        // Only the question's own sentence is the hint.
+        said("Pro is $20 a month, or $200 a year. Would you like it monthly or yearly?");
+        assert_eq!(hint().as_deref(), Some("Would you like it monthly or yearly?"));
+        close();
+        // The end of speech with no question waiting opens nothing.
+        finished_speaking("Hello.");
+        assert_eq!(open(), None);
     }
 }

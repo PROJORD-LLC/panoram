@@ -238,6 +238,13 @@ I can't check the plans right now, but I can open the plans page for you.	我现
 {} is {} a month, or {} a year{usage}.	{} 每月 {}，或每年 {}{usage}。
 {} is {} a month{usage}.	{} 每月 {}{usage}。
 {} is priced for your team.	{} 按你的团队定价。
+Costs nothing	免费
+{} a month, or {} a year	每月 {}，或每年 {}
+{} a month	每月 {}
+Seats from {}	席位 {} 起
+Priced for your team	按你的团队定价
+{}× Free's monthly usage	Free 每月额度的 {}×
+Monthly usage for everyday questions	日常提问的每月额度
 I've opened the plans page.	我已经打开了套餐页面。
 The game was closed.	游戏已关闭。
 Mom: did you eat yet?	妈妈：你吃饭了吗？

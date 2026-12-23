@@ -101,6 +101,10 @@ pub enum Pic {
     Image(Arc<Picture>),
 }
 
+/// Before a card's line: the bar draws Projord's clock glyph in front of it, as the Plans page
+/// does before a plan's usage (pa-launch site/src/glyphs.js).
+pub const CLOCK: char = '\u{E000}';
+
 #[derive(Debug, Clone)]
 pub struct Card {
     pub pic: Pic,

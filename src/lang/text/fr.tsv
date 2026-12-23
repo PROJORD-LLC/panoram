@@ -238,6 +238,13 @@ I can't check the plans right now, but I can open the plans page for you.	Je ne 
 {} is {} a month, or {} a year{usage}.	{} coûte {} par mois, ou {} par an{usage}.
 {} is {} a month{usage}.	{} coûte {} par mois{usage}.
 {} is priced for your team.	Le prix de {} est fait pour ton équipe.
+Costs nothing	Gratuit
+{} a month, or {} a year	{} par mois, ou {} par an
+{} a month	{} par mois
+Seats from {}	Postes à partir de {}
+Priced for your team	Prix fait pour ton équipe
+{}× Free's monthly usage	{}× le quota mensuel de Free
+Monthly usage for everyday questions	Quota mensuel pour les questions du quotidien
 I've opened the plans page.	J'ai ouvert la page des forfaits.
 The game was closed.	Le jeu a été fermé.
 Mom: did you eat yet?	Maman : tu as mangé ?
