@@ -252,7 +252,7 @@ enum Said {
 fn make(model: &crate::voices::Model, voice: &str, sentence: &str, contour: crate::intonation::Contour) -> Result<Said, String> {
     if old_computer() {
         let ps = model.phonemes("af_heart", sentence).map_err(|e| format!("{e:#}"))?;
-        return Ok(Said::Old(crate::daisy::speak(&ps)));
+        return Ok(Said::Old(crate::daisy::speak(&ps, contour)));
     }
     model.say_with(voice, sentence, 1.0, contour).map(Said::Voice).map_err(|e| format!("{e:#}"))
 }
