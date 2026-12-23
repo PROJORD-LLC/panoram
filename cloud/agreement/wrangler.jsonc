@@ -15,7 +15,12 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
   "ai": { "binding": "AI" },
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "panoram-agreements" }],
+  // Projord's locked bucket for legal proof (everything under panoram/, src/index.js lists it), and
+  // the old bucket, read for anything not yet copied until it's removed.
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "projord-legal" },
+    { "binding": "OLD_BUCKET", "bucket_name": "panoram-agreements" }
+  ],
   // Rate limits, checked before any work (a missing binding refuses every request). Per
   // Cloudflare location, so approximate. namespace_id must be unique in Projord's account.
   "ratelimits": [
@@ -32,6 +37,17 @@
     "SUPABASE_URL": "https://asjkxwosqbjttagtycwv.supabase.co",
     // The publishable key (telemetry.rs PUBLISHABLE_KEY): it may only call panoram_job_report.
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz",
+    // The public half of PROJORD_LOCK_KEY_P1 (Panoram's src/lock.rs KEYS): what's copied from the
+    // old bucket is sealed to it. Not secret.
+    "PROJORD_LOCK_PUBLIC_KEY": "p1:FAcp1mgwxPNgGTgWqjKDgiIpxtxBWU1feRpN++VseVk=",
+    // Nightly locked copies of other products' consent records (src/consent.js): the sources to
+    // copy, comma-separated (accounts-purchases, accounts-agreements, callsies). Empty: none.
+    // Each needs its key (PROJORD_ACCOUNTS_LEGAL_COPY_KEY, PROJORD_CALLSIES_LEGAL_COPY_KEY, made by
+    // projord-ops) and its database's legal_consent_rows function first.
+    "CONSENT_COPY_SOURCES": "",
+    // The databases' publishable keys (they may only call legal_consent_rows with the key above).
+    "ACCOUNTS_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_zkcZ9BrhtlgDJrKi3hVtcA_Cj-yIg77",
+    "CALLSIES_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_yAqrctfCQ0Gs8GPprtGJ5Q_d3vRwUu7",
     // Raise with config::TERMS_VERSION in the same release.
     "TERMS_VERSION": "4",
     // The id of the key in the RECEIPT_KEY secret, signed into every receipt. Change it together
