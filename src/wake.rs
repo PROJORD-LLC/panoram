@@ -37,7 +37,7 @@ pub const SHA256: &str = "";
 /// Projord's public keys for published models (Ed25519), by key id. The private half stays on the
 /// owner's PC (projord-ai training/wake/publish.py, `python -m wake key`). Empty until it's made:
 /// then no `live.json` is trusted, nothing is downloaded and the Whisper check runs, as today.
-const MODEL_KEYS: &[(&str, &str)] = &[];
+const MODEL_KEYS: &[(&str, &str)] = &[("m1", "y9R58fVP5u0nCdp7Y8YVU7zAlA51dmkvGNLt07dT+G0=")];
 
 /// The first two seconds of a stretch, as the Whisper check reads (sleep.rs `HEAD_S`).
 pub const HEAD: usize = 32_000;
