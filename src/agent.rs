@@ -1127,6 +1127,18 @@ fn execute_batch(
                 }
             }
             "about_pano" => Ok(note(&crate::about::facts())),
+            crate::flights::TOOL => {
+                ctx.ui.caption("Checking the flight");
+                match crate::flights::look_up(&call.input) {
+                    Ok(crate::flights::Reply::Found(found)) => {
+                        stats.done.push(crate::truth::Done::Tool(crate::flights::TOOL.into()));
+                        Ok(note(&crate::flights::for_model(&found)))
+                    }
+                    // Free without credits: Projord's line, said as it is.
+                    Ok(crate::flights::Reply::NeedsPlanOrCredits(line)) => Ok(note(&line)),
+                    Err(e) => Ok(ToolOut { text: format!("Couldn't check the flight: {e:#}"), images: vec![], is_error: true }),
+                }
+            }
             // The AI asks for one action that needs the user's yes; a no or silence comes back
             // as NotDone and is handled below like a refused click.
             crate::door::REQUEST_TOOL => {

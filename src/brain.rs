@@ -289,6 +289,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["question"]
         })),
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
+        // Flight status through Projord (flights.rs): its description is the open model's.
+        (crate::flights::TOOL, crate::flights::UNWRITTEN.into(), crate::flights::schema()),
         // Asking the user before one action that needs their yes (screen_guard.rs): a press like
         // that is refused without it.
         (crate::door::REQUEST_TOOL, crate::door::REQUEST_DESC.into(), crate::door::request_schema()),

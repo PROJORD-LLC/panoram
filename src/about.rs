@@ -20,6 +20,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     // For the open model to write (`python -m steer write fact request_permission`); marked until then.
     (&["request_permission"], "(sentence not written yet)"),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
+    // For the open model to write (`python -m steer write fact flight_status`); marked until then.
+    (&["flight_status"], "(sentence not written yet)"),
     (
         &["remember"],
         "Learn from corrections and quicker ways: when the user corrects how something was done in an app, a step fails and another way works, or a quicker way does the same job, save a short lesson about that app on this computer and follow it next time.",
@@ -118,7 +120,7 @@ fn limits() -> Vec<String> {
 /// The tools as checked: a hash of every tool's name and description when [`CAPABILITIES`] was
 /// last re-read against them. See the `tools_checked` test.
 #[cfg(test)]
-const CHECKED_TOOLS: &str = "119eafca09035b84";
+const CHECKED_TOOLS: &str = "bfee710f5cf301c4";
 
 /// Where speech recognition runs ("the graphics card (NVIDIA …)" or "the processor"), set by
 /// whisper.rs once the model loads.
