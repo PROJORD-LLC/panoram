@@ -2170,14 +2170,14 @@ fn controller(
     let mut last_command_at: Option<Instant> = None;
     // The chat page last shown by voice, and when: "earlier" goes back from it.
     let mut chat_page: Option<(usize, Instant)> = None;
-    // When Pano asked "Delete it?": the next thing said answers it.
-    let mut pending_delete: Option<Instant> = None;
-    // "Forget what you've learned" asked, waiting for a yes (care.rs).
-    let mut pending_forget: Option<Instant> = None;
+    // Questions waiting for a spoken yes: "Delete it?" (delete my data), "Forget them?" (forget
+    // what you've learned, care.rs) and "Leave?" (the Training Program). Each is answered by the
+    // next thing said, and stays open until then unless Pano says something else first.
+    let mut pending_delete: Option<Asked> = None;
+    let mut pending_forget: Option<Asked> = None;
     // When the voices were last listed: a bare name right after picks one.
     let mut voices_offered: Option<Instant> = None;
-    // When Pano asked "Leave?" about the Training Program.
-    let mut pending_leave: Option<Instant> = None;
+    let mut pending_leave: Option<Asked> = None;
     // The service's models, for changing them by voice (settings.rs): one free request, in the
     // background, when Pano starts.
     let model_list: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(None));
@@ -2278,6 +2278,10 @@ fn controller(
         let raw = crate::profile::strip_marker(&raw);
         // Renamed (name.rs): the new name said to Pano reads as "Pano" from here on.
         let raw = crate::name::heard(&raw);
+        // This is the next thing said: it answers a question waiting for a yes, or closes it.
+        let answers_delete = still_open(pending_delete.take(), &ui);
+        let answers_forget = still_open(pending_forget.take(), &ui);
+        let answers_leave = still_open(pending_leave.take(), &ui);
         // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
         let routing = ui.busy();
 
@@ -2476,7 +2480,7 @@ fn controller(
         }
 
         // The answer to "Delete it?": only a clear yes deletes; anything else cancels.
-        if pending_delete.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        if answers_delete {
             ui.user(raw.clone());
             let said = if crate::care::confirms_delete(&raw) {
                 crate::care::queue(crate::care::Request::DeleteData);
@@ -2490,7 +2494,7 @@ fn controller(
             continue;
         }
         // The answer to "Forget them?": only a clear yes forgets; anything else keeps them.
-        if pending_forget.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        if answers_forget {
             ui.user(raw.clone());
             let said = if crate::care::confirms_forget(&raw) {
                 crate::care::forget_learned()
@@ -2503,7 +2507,7 @@ fn controller(
             continue;
         }
         // The answer to "Should I stop?" about training: only a yes stops it.
-        if pending_leave.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        if answers_leave {
             ui.user(raw.clone());
             if crate::training_voice::confirms_leave(&raw) {
                 ui.status("Stopping training");
@@ -2584,15 +2588,15 @@ fn controller(
                     continue;
                 }
                 _ if !member => tv::NOT_JOINED.to_string(),
-                Ask::Leave => {
-                    pending_leave = Some(Instant::now());
-                    tv::LEAVE_QUESTION.to_string()
-                }
+                Ask::Leave => tv::LEAVE_QUESTION.to_string(),
                 Ask::Block(name) => tv::block(&name),
                 Ask::Unblock(name) => tv::unblock(&name),
                 Ask::DeleteLast => tv::delete_last(),
             };
             ui.message(said.clone());
+            if said == tv::LEAVE_QUESTION {
+                pending_leave = waiting_for_yes(&ui);
+            }
             let _ = speak.send(said.replace('\u{2022}', ""));
             telemetry::utterance(&raw, "training", None);
             push_transcript(&mut transcript, raw);
@@ -2675,16 +2679,13 @@ fn controller(
                     crate::care::queue(crate::care::Request::SendLog);
                     crate::care::SENDING_LOG.to_string()
                 }
-                Ask::DeleteData => {
-                    pending_delete = Some(Instant::now());
-                    crate::care::DELETE_QUESTION.to_string()
-                }
+                Ask::DeleteData => crate::care::DELETE_QUESTION.to_string(),
                 Ask::Lessons => crate::care::open_lessons(),
                 // A question before something destructive: red, and up until it's answered.
                 Ask::Forget => match crate::care::forget_question() {
                     Some(q) => {
-                        pending_forget = Some(Instant::now());
                         ui.confirm(q.clone());
+                        pending_forget = waiting_for_yes(&ui);
                         let _ = speak.send(q);
                         push_transcript(&mut transcript, raw);
                         continue;
@@ -2696,6 +2697,9 @@ fn controller(
                 Ask::Spending => crate::care::spending_line(),
             };
             ui.message(said.clone());
+            if asked == Ask::DeleteData {
+                pending_delete = waiting_for_yes(&ui);
+            }
             let _ = speak.send(said);
             if asked != Ask::DeleteData {
                 telemetry::utterance(&raw, "care", None);
@@ -3215,14 +3219,14 @@ fn controller(
                         handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None);
                         continue;
                     }
-                    "stop" if member => {
-                        pending_leave = Some(Instant::now());
-                        tv::LEAVE_QUESTION.to_string()
-                    }
+                    "stop" if member => tv::LEAVE_QUESTION.to_string(),
                     "stop" => tv::NOT_JOINED.to_string(),
                     _ => tv::status(),
                 };
                 ui.message(said.clone());
+                if said == tv::LEAVE_QUESTION {
+                    pending_leave = waiting_for_yes(&ui);
+                }
                 let _ = speak.send(said.replace('\u{2022}', ""));
             }
             Intent::Stop => {
@@ -3419,6 +3423,22 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 /// heard again (`waiting`).
 fn stale(asked: u64, now: u64, waiting: bool) -> bool {
     asked != now || waiting
+}
+
+/// A question waiting for a spoken yes, and how many lines Pano had shown when it asked
+/// (ui_state.rs `said_count`).
+#[derive(Clone, Copy)]
+struct Asked(u64);
+
+/// Marks the question just shown as waiting for its answer.
+fn waiting_for_yes(ui: &UiHandle) -> Option<Asked> {
+    Some(Asked(ui.said_count()))
+}
+
+/// Whether a waiting question is still the last thing Pano said, so what was just heard answers
+/// it. No clock: it stays open until the next thing said, or until Pano says something else.
+fn still_open(q: Option<Asked>, ui: &UiHandle) -> bool {
+    q.is_some_and(|q| q.0 == ui.said_count())
 }
 
 fn push_transcript(t: &mut crate::conversation::Recent, text: String) {

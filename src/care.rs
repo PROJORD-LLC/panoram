@@ -105,21 +105,25 @@ pub const SENDING_LOG: &str = "Sending this session's log to Projord: what I hea
 /// when there's nothing to forget.
 pub fn forget_question() -> Option<String> {
     let (lessons, names) = crate::corrections::counts();
-    if lessons + names == 0 {
-        return None;
-    }
-    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let what = match (lessons, names) {
-        (l, 0) => count(l, "lesson", "lessons"),
-        (0, n) => count(n, "name I'd learned to hear", "names I'd learned to hear"),
-        (l, n) => format!("{} and {}", count(l, "lesson", "lessons"), count(n, "name I'd learned to hear", "names I'd learned to hear")),
+    // Whole lines, so each language's table has them (lang/text): the counts are their values.
+    let question = match (lessons, names) {
+        (0, 0) => return None,
+        (1, 0) => "That forgets 1 lesson. Forget it?".to_string(),
+        (l, 0) => format!("That forgets {l} lessons. Forget them?"),
+        (0, 1) => "That forgets 1 name I'd learned to hear. Forget it?".to_string(),
+        (0, n) => format!("That forgets {n} names I'd learned to hear. Forget them?"),
+        (1, 1) => "That forgets 1 lesson and 1 name I'd learned to hear. Forget them?".to_string(),
+        (1, n) => format!("That forgets 1 lesson and {n} names I'd learned to hear. Forget them?"),
+        (l, 1) => format!("That forgets {l} lessons and 1 name I'd learned to hear. Forget them?"),
+        (l, n) => format!("That forgets {l} lessons and {n} names I'd learned to hear. Forget them?"),
     };
-    let them = if lessons + names == 1 { "it" } else { "them" };
     Some(match crate::corrections::trash_name() {
-        Some(_) => format!("That forgets {what}. Forget {them}?"),
-        None => format!("That forgets {what}, for good: there's no trash to put {them} in. Forget {them}?"),
+        Some(_) => question,
+        None => format!("{} {}", crate::lang::tr(NO_TRASH), crate::lang::tr(&question)),
     })
 }
+/// Said first where there's no trash to put the file in.
+pub const NO_TRASH: &str = "There's no trash on this drive, so this is for good.";
 pub const NOTHING_LEARNED: &str = "I haven't learned anything from your corrections yet.";
 pub const FORGET_CANCELLED: &str = "Okay, I'll keep what I learned.";
 
@@ -136,11 +140,10 @@ pub fn confirms_forget(text: &str) -> bool {
 /// Forgets what was learned, after the yes, and says so in a few words.
 pub fn forget_learned() -> String {
     match crate::corrections::forget() {
-        Ok(true) => match crate::corrections::trash_name() {
-            Some(bin) => format!("Forgotten. The file is in the {bin}."),
-            None => "Forgotten.".to_string(),
-        },
-        Ok(false) => "Forgotten.".to_string(),
+        Ok(true) if cfg!(windows) => "Forgotten. The file is in the Recycle Bin.".to_string(),
+        Ok(true) if cfg!(target_os = "macos") => "Forgotten. The file is in the Trash.".to_string(),
+        Ok(true) if crate::corrections::trash_name().is_some() => "Forgotten. The file is in the trash.".to_string(),
+        Ok(_) => "Forgotten.".to_string(),
         Err(e) => format!("I couldn't forget them: {e}. Nothing was deleted."),
     }
 }

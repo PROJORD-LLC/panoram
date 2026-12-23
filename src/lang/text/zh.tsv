@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	使用数据现在是训练计划的一部分，而你已经加入了。要停止分享，可以暂停录制或退出训练计划。
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	使用数据现在是训练计划的一部分。如果你想分享，可以让我帮你加入训练计划。
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	使用数据现在是训练计划的一部分，你没有加入，所以我不会发送任何数据。
+That forgets 1 lesson. Forget it?	这会忘掉 1 条课程。要忘掉吗？
+That forgets {} lessons. Forget them?	这会忘掉 {} 条课程。要忘掉吗？
+That forgets 1 name I'd learned to hear. Forget it?	这会忘掉 1 个我学会听对的名字。要忘掉吗？
+That forgets {} names I'd learned to hear. Forget them?	这会忘掉 {} 个我学会听对的名字。要忘掉吗？
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	这会忘掉 1 条课程和 1 个我学会听对的名字。要忘掉吗？
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	这会忘掉 1 条课程和 {} 个我学会听对的名字。要忘掉吗？
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	这会忘掉 {} 条课程和 1 个我学会听对的名字。要忘掉吗？
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	这会忘掉 {} 条课程和 {} 个我学会听对的名字。要忘掉吗？
+There's no trash on this drive, so this is for good.	这个磁盘上没有回收站，所以删除后无法恢复。
+I haven't learned anything from your corrections yet.	我还没有从你的纠正中学到任何东西。
+Okay, I'll keep what I learned.	好的，我会保留学到的内容。
+Forgotten. The file is in the Recycle Bin.	已忘掉。文件在回收站里。
+Forgotten. The file is in the Trash.	已忘掉。文件在废纸篓里。
+Forgotten. The file is in the trash.	已忘掉。文件在回收站里。
+Forgotten.	已忘掉。
+I couldn't forget them: {}. Nothing was deleted.	我没能忘掉它们：{}。没有删除任何东西。

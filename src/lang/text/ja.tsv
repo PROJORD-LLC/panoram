@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	利用データは今はトレーニングプログラムの一部で、あなたは参加しています。共有をやめるには、録画を一時停止するか、トレーニングプログラムをやめてください。
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	利用データは今はトレーニングプログラムの一部です。共有したいときは、トレーニングプログラムへの参加を頼んでください。
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	利用データは今はトレーニングプログラムの一部で、あなたは参加していないので、何も送っていません。
+That forgets 1 lesson. Forget it?	レッスン1件を忘れます。忘れますか？
+That forgets {} lessons. Forget them?	レッスン{}件を忘れます。忘れますか？
+That forgets 1 name I'd learned to hear. Forget it?	聞き取れるように覚えた名前1件を忘れます。忘れますか？
+That forgets {} names I'd learned to hear. Forget them?	聞き取れるように覚えた名前{}件を忘れます。忘れますか？
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	レッスン1件と、聞き取れるように覚えた名前1件を忘れます。忘れますか？
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	レッスン1件と、聞き取れるように覚えた名前{}件を忘れます。忘れますか？
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	レッスン{}件と、聞き取れるように覚えた名前1件を忘れます。忘れますか？
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	レッスン{}件と、聞き取れるように覚えた名前{}件を忘れます。忘れますか？
+There's no trash on this drive, so this is for good.	このドライブにはゴミ箱がないので、元に戻せません。
+I haven't learned anything from your corrections yet.	まだあなたの訂正から何も学んでいません。
+Okay, I'll keep what I learned.	わかりました。学んだことはそのままにします。
+Forgotten. The file is in the Recycle Bin.	忘れました。ファイルはごみ箱にあります。
+Forgotten. The file is in the Trash.	忘れました。ファイルはゴミ箱にあります。
+Forgotten. The file is in the trash.	忘れました。ファイルはゴミ箱にあります。
+Forgotten.	忘れました。
+I couldn't forget them: {}. Nothing was deleted.	忘れられませんでした：{}。何も削除していません。

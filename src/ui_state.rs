@@ -117,6 +117,12 @@ impl UiHandle {
         self.ctx.request_repaint();
     }
 
+    /// How many lines Pano has shown to read (messages, warnings, questions; not status lines
+    /// such as "Thinking"). A question waiting for a yes stays open until this moves on.
+    pub fn said_count(&self) -> u64 {
+        self.captions.said.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The caption slot the on-screen bubble reads.
     pub fn captions(&self) -> Arc<Captions> {
         self.captions.clone()
@@ -297,6 +303,8 @@ pub struct Captions {
     command: Mutex<Option<BarCommand>>,
     /// How many things are in progress (see [`UiHandle::busy`]).
     busy: std::sync::atomic::AtomicUsize,
+    /// How many lines to read were shown (see [`UiHandle::said_count`]).
+    said: std::sync::atomic::AtomicU64,
     /// To wake the main window when a caption is clicked.
     ctx: Mutex<Option<eframe::egui::Context>>,
 }
@@ -388,6 +396,9 @@ impl Captions {
 
     pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         let raw = (message && !text.trim().is_empty()).then(|| text.clone());
+        if raw.is_some() {
+            self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
         // legal ones (the terms, the Training Program): those stay as written, in English.
