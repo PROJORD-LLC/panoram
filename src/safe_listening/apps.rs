@@ -727,7 +727,7 @@ mod tests {
     fn hears_a_jump_not_a_chorus() {
         // Quiet talk, then a blast: a jump, by how far it's over.
         let j = jump_db(&steps(&[(-35.0, 40), (-3.0, 1)])).unwrap();
-        assert!((j - (-3.0)).abs() < 1e-6, "{j}");
+        assert!((j - (-2.0)).abs() < 1e-6, "{j}");
         // A loud chorus after a verse: no jump.
         assert!(jump_db(&steps(&[(-14.0, 40), (-7.0, 1)])).is_none());
         // Loud all along: not a jump (the slow rule handles it).

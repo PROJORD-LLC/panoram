@@ -234,18 +234,21 @@ fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
     let played = Arc::new(AtomicU64::new(0));
     let fill = {
         let (queue, played) = (queue.clone(), played.clone());
-        let mut gain = 1.0f32;
+        // Down and up with the talk-over fade (crate::fade, Panoram's one fade).
+        let mut gain = crate::fade::Fade::new(1.0);
+        let rate = config.sample_rate as f32;
         move |out: &mut dyn FnMut(usize, f32), len: usize| {
             let paused = SHARED.lock().map(|s| s.paused).unwrap_or(false);
             let target = if DUCK.load(Ordering::Relaxed) { DUCKED } else { 1.0 };
+            if target != gain.target() {
+                gain.talk_over(target, rate);
+            }
             let frames = len / ch.max(1);
-            // About a fifth of a second to go down or up.
-            let step = 1.0 / (0.2 * 48_000.0);
             let mut sum = 0f32;
             let mut q = queue.lock().ok();
             let mut taken = 0u64;
             for n in 0..frames {
-                gain += (target - gain).clamp(-step, step);
+                let g = gain.next();
                 for c in 0..ch {
                     let v = match (&mut q, paused) {
                         (Some(q), false) => match q.pop_front() {
@@ -253,7 +256,7 @@ fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
                                 if c == 0 {
                                     taken += 1;
                                 }
-                                v * gain
+                                v * g
                             }
                             None => 0.0,
                         },
@@ -399,21 +402,18 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
         return fail(String::new());
     }
     let info = dec.info().clone();
-    // Safe listening: sound alone is measured whole first (on its own thread, with its own
-    // decoder), so the clip gets one steady gain and its loud and quiet parts stay as they are.
-    // Up to half a second is waited for that; a longer read sets the gain when it's done. A video
-    // is measured as it plays.
+    // Safe listening: the guard acts from the first sample (a fast estimate and the peak
+    // limiter), so nothing waits. Sound alone is also measured whole meanwhile, on its own thread
+    // with its own decoder: once that's known (in a second or so), the clip gets one steady gain
+    // and its loud and quiet parts stay as they are. A video is measured as it plays.
     let steady = crate::safe_listening::Steady::new();
     if info.audio.is_some() && info.video.is_none() && crate::safe_listening::on() {
-        let (tx, rx) = std::sync::mpsc::channel();
         let (p, s) = (path.clone(), steady.clone());
         let _ = std::thread::Builder::new().name("clip-loudness".into()).spawn(move || {
             if let Some(m) = crate::safe_listening::measure_clip(&p, Duration::from_secs(8)) {
                 s.set(crate::safe_listening::cut_for(m.lufs) as f32);
             }
-            let _ = tx.send(());
         });
-        let _ = rx.recv_timeout(Duration::from_millis(500));
     }
     let out = match info.audio {
         Some(_) => match open_speakers(steady) {

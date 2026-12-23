@@ -9,14 +9,15 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use crate::fade::Fade;
 
 pub const RATE: usize = crate::neural::kokoro::RATE as usize;
 /// The fade at a stop: 12 ms, short enough to sound like a stop and long enough not to click.
 const STOP_FADE: usize = RATE * 12 / 1000;
-/// The fade in as Pano starts speaking after a quiet spell: 10 ms, too short to hear as a fade.
-const START_FADE: usize = RATE * 10 / 1000;
-/// The fade in as Pano carries on after being held: 40 ms.
-const CARRY_ON_FADE: usize = RATE * 40 / 1000;
+/// The fade in as Pano starts speaking after a quiet spell (ms): too short to hear as a fade.
+const START_FADE: f32 = 10.0;
+/// The fade in as Pano carries on after being held (ms).
+const CARRY_ON_FADE: f32 = 40.0;
 /// Played samples kept for comparing with the microphone.
 const KEEP: usize = RATE * 3;
 
@@ -26,10 +27,8 @@ struct State {
     start: u64,
     /// Where playback is, in 24 kHz samples (fractional for resampling).
     pos: f64,
-    gain: f32,
-    target: f32,
-    /// Change in gain per 24 kHz sample.
-    step: f32,
+    /// The voice's volume (crate::fade, Panoram's one fade).
+    fade: Fade,
     /// Silence from this sample on (with the stop fade before it).
     stop_at: Option<u64>,
     /// Held quiet at this sample, keeping the rest: someone made a sound over Pano, and until
@@ -61,8 +60,7 @@ impl State {
                 self.buf.truncate(keep.min(self.buf.len()));
                 self.stop_at = None;
                 self.marks.clear();
-                self.gain = 1.0;
-                self.target = 1.0;
+                self.fade.set(1.0);
             }
             return 0.0;
         }
@@ -70,10 +68,7 @@ impl State {
         let a = self.buf[(i - self.start) as usize];
         let b = self.buf[(i + 1 - self.start) as usize];
         let mut v = a + (b - a) * f;
-        if self.gain != self.target {
-            self.gain = if self.gain < self.target { (self.gain + self.step).min(self.target) } else { (self.gain - self.step).max(self.target) };
-        }
-        v *= self.gain;
+        v *= self.fade.next();
         if let Some(s) = self.stop_at.into_iter().chain(self.hold_at).min() {
             let left = s.saturating_sub(i) as f32;
             if left < STOP_FADE as f32 {
@@ -112,9 +107,7 @@ impl Speaker {
             buf: VecDeque::new(),
             start: 0,
             pos: 0.0,
-            gain: 1.0,
-            target: 1.0,
-            step: 0.0,
+            fade: Fade::new(1.0),
             stop_at: None,
             hold_at: None,
             marks: VecDeque::new(),
@@ -204,9 +197,8 @@ impl Control {
                 // And up to full volume from silence over START_FADE: a fade-down for a sound
                 // that wasn't talking must not carry over into what Pano says next, and starting
                 // from silence means no jump in the sound (heard as a pop as Pano starts).
-                s.gain = 0.0;
-                s.target = 1.0;
-                s.step = 1.0 / START_FADE as f32;
+                s.fade.set(0.0);
+                s.fade.to(1.0, START_FADE, RATE as f32);
             }
             s.buf.extend(samples.iter().copied());
             s.marks.extend(marks.iter().copied());
@@ -229,10 +221,9 @@ impl Control {
     }
 
     /// Fades to `gain` (1 is full) over `ms`.
-    pub fn fade_to(&self, gain: f32, ms: u32) {
+    pub fn fade_to(&self, gain: f32, ms: f32) {
         if let Ok(mut s) = self.state.lock() {
-            s.target = gain;
-            s.step = (s.gain - gain).abs().max(1e-3) / (RATE as f32 * ms.max(1) as f32 / 1000.0);
+            s.fade.to(gain, ms, RATE as f32);
         }
     }
 
@@ -265,9 +256,8 @@ impl Control {
     pub fn carry_on(&self) {
         if let Ok(mut s) = self.state.lock() {
             if s.hold_at.take().is_some() {
-                s.gain = 0.0;
-                s.target = 1.0;
-                s.step = 1.0 / CARRY_ON_FADE as f32;
+                s.fade.set(0.0);
+                s.fade.to(1.0, CARRY_ON_FADE, RATE as f32);
             }
         }
     }

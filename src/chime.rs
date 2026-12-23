@@ -627,7 +627,7 @@ mod tests {
     use super::*;
 
     /// Pano's sounds already sit at a safe level: safe listening's guard passes every one
-    /// unchanged (the 2 ms delay aside), one after another as they'd play.
+    /// unchanged (the 5 ms delay aside), one after another as they'd play.
     #[test]
     fn safe_listening_leaves_the_chimes_alone() {
         crate::safe_listening::set_for_test(true);

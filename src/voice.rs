@@ -550,7 +550,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 SPEAKING_NOW.store(true, Ordering::Relaxed);
                 let ctl = &sp.ctl;
                 // Full loudness, in case the last reply ended while it was faded down.
-                ctl.fade_to(1.0, 1);
+                ctl.fade_to(1.0, 1.0);
                 let stopping = || echo.hush.load(Ordering::Relaxed) || echo.cut.load(Ordering::Relaxed) || !running.load(Ordering::Relaxed);
                 // A newer answer came: this one stops where it is, with the short fade.
                 let mut replaced = false;
@@ -744,7 +744,7 @@ pub fn play(echo: &Echo, samples: &[f32], words: &str) -> bool {
     echo.hush.store(false, Ordering::Relaxed);
     echo.cut.store(false, Ordering::Relaxed);
     echo.speaking.store(true, Ordering::Relaxed);
-    ctl.fade_to(1.0, 1);
+    ctl.fade_to(1.0, 1.0);
     ctl.push(samples, &[]);
     true
 }
