@@ -53,12 +53,18 @@
 //
 // What's kept, in Projord's private R2 bucket for legal proof, projord-legal. Consent records
 // follow Projord's one rule for every product (rule.js): under consents/panoram/ (REC),
-//   agreements/<install_id>/<record_id>.json   the record, with when and from where it arrived
+//   agreements/<install_id>/<record_id>.json.sealed   the record, with when and from where it
+//                                              arrived, sealed to Projord's key
+//                                              (PROJORD_LOCK_PUBLIC_KEY) before it's kept
 //   agreements/<install_id>/<record_id>.wav.sealed   the answer's audio, still sealed to Projord's
-//                                              key as it arrived: opened only in memory, to check
-//                                              it, and by the admin read below
-//   training/<install_id>/<record_id>.json|.wav.sealed|.receipt.json   joining the Training Program
-//   connectors/<install_id>/<record_id>.json|.wav.sealed|.receipt.json   a connector's terms
+//                                              key as it arrived
+//   agreements/<install_id>/<record_id>.receipt.json.sealed   its receipt, sealed
+//   training/<install_id>/<record_id>.*        joining the Training Program, the same files
+//   connectors/<install_id>/<record_id>.*      a connector's terms, the same files
+// Everything sealed is opened only in memory: to check it, to send a lost receipt again, and by
+// the admin read below. Records kept before Dec 23, 2026 are plain .json and .receipt.json (they
+// are locked, so they can't be sealed in place); both are read. Nothing the purge needs is inside
+// a seal: it goes by the key (the install id) and kept_at or the upload time.
 // the public pages and notices agreed to, under panoram/versions/ (VERSIONS),
 //   notice-<sha256>.txt                        each notice's words, once
 //   terms-<version>.html, privacy-<version>.html, tester-terms-<version>.html,
@@ -169,7 +175,7 @@ export function oldKeyOf(key) {
     return `agreements/${id}/${file}`;
   }
   if (key.startsWith(VERSIONS)) return `versions/${key.slice(VERSIONS.length)}`;
-  if (key.startsWith(REC)) return key.slice(REC.length).replace(/\.wav\.sealed$/, ".wav");
+  if (key.startsWith(REC)) return key.slice(REC.length).replace(/\.wav\.sealed$/, ".wav").replace(/\.json\.sealed$/, ".json");
   return null;
 }
 
@@ -203,6 +209,24 @@ async function exists(env, key) {
   if (await env.BUCKET.head(key)) return true;
   const old = env.OLD_BUCKET && oldKeyOf(key);
   return old ? !!(await env.OLD_BUCKET.head(old)) : false;
+}
+
+/** A kept JSON object, sealed or (kept before Dec 23, 2026) plain, opened in memory. */
+export async function openJson(env, o) {
+  const b = new Uint8Array(await o.arrayBuffer());
+  return JSON.parse(new TextDecoder().decode(isSealed(b) ? await openBytes(env, b) : b));
+}
+
+/** `value` as JSON sealed to Projord's key (PROJORD_LOCK_PUBLIC_KEY), checked to open again to
+ * the same text before it's kept: a locked file that can't be opened could never be replaced.
+ * Throws without the key or when it doesn't open. */
+export async function sealJson(env, value) {
+  const to = publicKey(env, "PROJORD_LOCK_PUBLIC_KEY");
+  if (!to) throw new Error("PROJORD_LOCK_PUBLIC_KEY isn't set");
+  const text = JSON.stringify(value, null, 2);
+  const body = await sealBytes(to, enc.encode(text));
+  if (new TextDecoder().decode(await openBytes(env, body)) !== text) throw new Error("a sealed record didn't open");
+  return { body, options: { httpMetadata: { contentType: "application/octet-stream" }, customMetadata: { key_id: to.id } } };
 }
 
 /** Writes an object unless one is already kept here: a locked object can't be written again. */
@@ -644,16 +668,16 @@ async function agree(request, env) {
 
   // Sent again after a lost answer: the same receipt, before any more work.
   const base = `${REC}${folderOf(rec)}/${rec.install_id}/${rec.record_id}`;
-  if (await exists(env, `${base}.json`)) {
-    const r = await read(env, `${base}.receipt.json`);
-    return r ? json({ receipt: await r.json(), place: placeOf(request) }) : fail(409, "outdated");
+  if ((await exists(env, `${base}.json.sealed`)) || (await exists(env, `${base}.json`))) {
+    const r = (await read(env, `${base}.receipt.json.sealed`)) || (await read(env, `${base}.receipt.json`));
+    return r ? json({ receipt: await openJson(env, r), place: placeOf(request) }) : fail(409, "outdated");
   }
   // A copy keeps only so many records (here and, until it's removed, in the old bucket).
   const folder = `${folderOf(rec)}/${rec.install_id}/`;
   const limit = MAX_RECORDS * 3 + 5;
   const held = new Set((await env.BUCKET.list({ prefix: REC + folder, limit })).objects.map((o) => o.key.slice(REC.length)));
   if (env.OLD_BUCKET) for (const o of (await env.OLD_BUCKET.list({ prefix: folder, limit })).objects) held.add(o.key);
-  if ([...held].filter((k) => k.endsWith(".json") && !/\.receipt\.json$|\/(seal-key|confirmed)\.json$/.test(k)).length >= MAX_RECORDS)
+  if ([...held].filter((k) => /\.json(\.sealed)?$/.test(k) && !/\.receipt\.json(\.sealed)?$|\/(seal-key|confirmed)\.json$/.test(k)).length >= MAX_RECORDS)
     return fail(429, "too many records from this copy");
 
   // The pages agreed to, before the audio is heard: terms whose page isn't live yet are refused,
@@ -691,11 +715,6 @@ async function agree(request, env) {
   }
   if (!clearFor(rec, heard)) return fail(422, "no clear agreement heard");
 
-  if (!pin)
-    await putOnce(env, pinKey, JSON.stringify({ seal_key: rec.seal_key, first_record_id: rec.record_id, at_ms: now }), {
-      httpMetadata: { contentType: "application/json" },
-    });
-  await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
   const kept = Object.fromEntries(KEPT.filter((k) => rec[k] != null).map((k) => [k, rec[k]]));
   const stored = {
     ...kept,
@@ -711,28 +730,44 @@ async function agree(request, env) {
     audio_seconds: secs,
     status: accepted ? "confirmed" : "outdated",
   };
+  // The receipt, then the record and receipt sealed before either is kept: never kept plain.
+  let receipt = null;
+  if (accepted) {
+    receipt = {
+      ...(isTraining(rec) || connector ? { kind: rec.kind } : {}),
+      key_id: receiptKeyId(env),
+      record_id: rec.record_id,
+      install_id: rec.install_id,
+      terms_version: rec.terms_version,
+      notice_version: rec.notice_version,
+      audio_sha256: rec.audio_sha256,
+      confirmed_at_ms: now,
+    };
+    receipt.signature = await signReceipt(env, receipt);
+  }
+  let sealedRecord, sealedReceipt;
+  try {
+    sealedRecord = await sealJson(env, stored);
+    sealedReceipt = receipt && (await sealJson(env, receipt));
+  } catch {
+    return fail(503, "couldn't keep the record");
+  }
+
+  if (!pin)
+    await putOnce(env, pinKey, JSON.stringify({ seal_key: rec.seal_key, first_record_id: rec.record_id, at_ms: now }), {
+      httpMetadata: { contentType: "application/json" },
+    });
+  await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
   // The recording as it arrived, sealed to Projord's key (recording() checked it opens).
   await putOnce(env, `${base}.wav.sealed`, fromB64(rec.audio_locked), {
     httpMetadata: { contentType: "application/octet-stream" },
     customMetadata: { key_id: rec.audio_key_id },
   });
-  await putOnce(env, `${base}.json`, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+  await putOnce(env, `${base}.json.sealed`, sealedRecord.body, sealedRecord.options);
 
   // Kept as a true record of what was agreed, but not for terms still accepted: no receipt.
   if (!accepted) return fail(409, "outdated");
-
-  const receipt = {
-    ...(isTraining(rec) || connector ? { kind: rec.kind } : {}),
-    key_id: receiptKeyId(env),
-    record_id: rec.record_id,
-    install_id: rec.install_id,
-    terms_version: rec.terms_version,
-    notice_version: rec.notice_version,
-    audio_sha256: rec.audio_sha256,
-    confirmed_at_ms: now,
-  };
-  receipt.signature = await signReceipt(env, receipt);
-  await putOnce(env, `${base}.receipt.json`, JSON.stringify(receipt));
+  await putOnce(env, `${base}.receipt.json.sealed`, sealedReceipt.body, sealedReceipt.options);
   // The copy's terms agreement is confirmed: from now on it may send lessons, signed with its key.
   if (!rec.kind)
     await env.BUCKET.put(
@@ -867,11 +902,13 @@ async function adminRoute(request, env, url) {
     const o = await read(env, key);
     if (!o) return fail(404, "not found");
     const download = { "content-disposition": "attachment", "x-content-type-options": "nosniff", "cache-control": "no-store" };
-    // A recording is opened here, in memory, for Projord only; the old bucket's is already plain.
-    if (key.endsWith(".wav.sealed") && url.searchParams.get("sealed") !== "1") {
+    // A sealed recording or record is opened here, in memory, for Projord only; &sealed=1 gives
+    // the sealed bytes. The old bucket's are already plain.
+    if (key.endsWith(".sealed") && url.searchParams.get("sealed") !== "1") {
       const bytes = new Uint8Array(await o.arrayBuffer());
-      const wav = isSealed(bytes) ? await openBytes(env, bytes) : bytes;
-      return new Response(wav, { headers: { "content-type": "audio/wav", ...download } });
+      const plain = isSealed(bytes) ? await openBytes(env, bytes) : bytes;
+      const type = key.endsWith(".wav.sealed") ? "audio/wav" : key.endsWith(".json.sealed") ? "application/json" : "application/octet-stream";
+      return new Response(plain, { headers: { "content-type": type, ...download } });
     }
     // Always a download, never shown or run in the browser, whatever was stored.
     const type = o.httpMetadata?.contentType === "audio/wav" ? "audio/wav" : o.httpMetadata?.contentType === "application/json" ? "application/json" : "application/octet-stream";
