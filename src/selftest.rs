@@ -122,7 +122,7 @@ fn overlay_check() -> Result<()> {
     };
     let before = corner(&screen::capture_full()?);
     let voice = crate::meter::VoiceMeter::new();
-    voice.set(0.7, 0.5, true);
+    voice.set(0.7, 0.5, true, true);
     let captions = std::sync::Arc::new(crate::ui_state::Captions::default());
     captions.set("Typing \u{201c}hello world\u{201d}".into());
     let overlay = crate::overlay::Overlay::show(voice, captions);

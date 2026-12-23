@@ -19,6 +19,9 @@ const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
 /// Frames with a voice's steady pitch (about 120 ms) before the bubble shows: a tap on the mic, a
 /// door or a cough is loud but has no pitch, so it doesn't raise the bubble.
 const TALKING_FRAMES: usize = 4;
+/// How far above the speakers' leftover sound (aec.rs `echo_left`) a frame must be to count as
+/// a voice starting.
+const ECHO_MARGIN: f32 = 2.0;
 /// Above this "no speech" likelihood from Whisper, a transcript is a sound, not words. Real
 /// speech rates about 0.00 to 0.01; taps on the mic rated 0.70 to 0.93 in testing.
 pub(crate) const NO_SPEECH_MAX: f32 = 0.5;
@@ -622,13 +625,16 @@ pub(crate) fn vad_loop(
             } else if !in_speech && !held {
                 pitched = 0;
             }
-            on_frame(rms, voiced, has_pitch);
             let talking = pitched >= TALKING_FRAMES;
             // Speech under way, or a sentence held for its end: it will be transcribed soon.
             if in_speech || held {
                 wake(false);
             }
-            voice.set(meter::level_from_rms(rms, noise), pitch, talking && (voiced || in_speech));
+            // A voice's first sign: loud and pitched, and well above what's left of the speakers'
+            // sound (a ring's echo is pitched too, and mustn't count).
+            let clear = rms > ECHO_MARGIN * crate::aec::echo_left();
+            voice.set(meter::level_from_rms(rms, noise), pitch, talking && (voiced || in_speech), voiced && has_pitch && clear);
+            on_frame(rms, voiced, has_pitch);
 
             if !in_speech {
                 if !voiced {

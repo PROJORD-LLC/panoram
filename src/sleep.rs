@@ -286,6 +286,19 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
         }
     }
     let _awake_after = Awake;
+    // The one duck (media.rs), asleep too: a ring goes down when a voice starts, and never on
+    // its own echo. It ends with this listener.
+    struct DuckEnds(Arc<AtomicBool>);
+    impl Drop for DuckEnds {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Relaxed);
+        }
+    }
+    let duck = DuckEnds(Arc::new(AtomicBool::new(true)));
+    {
+        let (m, ring_m) = (meter.clone(), meter.clone());
+        crate::media::duck_while_talking(duck.0.clone(), move || m.read().active, move || ring_m.voice_heard(), || false);
+    }
     ears::vad_loop(
         &rx,
         rate,
@@ -931,56 +944,122 @@ pub fn start_notice(greeting: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    /// Run by hand (needs the speech model and Pano's voice downloaded): Pano's own voices say a
-    /// stop word at points through a timer's ring playing from the speakers, the echo canceller
-    /// cleans the microphone's sound as when asleep, and the speech model's words go through the
-    /// stop check. Prints how often "stop" was heard, with the ring at its first (Normal) level and
-    /// its full (Alert) level, and with the ring turned down as while someone talks.
+    /// Measured by hand (it loads the voice and speech models): Pano's voice says a stop word at
+    /// points through a timer's ring playing from the speakers; the echo canceller cleans the
+    /// microphone's sound and the ears' voice detection runs on what's left (ears.rs `vad_loop`),
+    /// as when asleep, and the speech model's words go through the stop check. The ring is turned
+    /// down as the one duck does (media.rs `duck_while_talking`, chime.rs `RING_DUCKED`,
+    /// `RING_RAMP_S`, back up after `BACK_AFTER`), driven by:
+    /// - nothing (asleep before Dec 23: no duck);
+    /// - confirmed talking (`active`, the ring's awake duck before Dec 23; clips and apps still);
+    /// - the first voiced, pitched frame clear of the echo (`voice_heard`, the ring's duck now,
+    ///   awake and asleep).
+    /// Prints how often "stop" was heard each way at the ring's first (Normal) and full (Alert)
+    /// level, how soon after the voice started the duck came, and any frame the ring's own echo
+    /// turned it down before anyone spoke (it mustn't).
     #[test]
     #[ignore]
     fn stop_is_heard_over_the_ring() {
+        use crate::meter::VoiceMeter;
         let model = crate::voice::model(&|s| eprintln!("{s}")).expect("Pano's voice");
         let mut stt = load_stt().expect("the speech model");
         let (ring, alert) = crate::chime::ring_for_test();
         let start = alert / 10f32.powf(crate::chime::ALERT_DB / 20.0);
-        // The ring at 16 kHz (every third sample of a 3-sample average), looped for 6 s.
+        // The ring at 16 kHz (every third sample of a 3-sample average).
         let ring16: Vec<f32> = ring.chunks_exact(3).map(|c| (c[0] + c[1] + c[2]) / 3.0).collect();
         let phrases = ["Stop.", "Stop it.", "Okay, stop.", "Stop the alarm."];
-        for (name, level) in [("first level", start), ("full level", alert), ("full, turned down", alert * 0.33)] {
-            let (mut heard, mut of) = (0, 0);
-            let mut missed = Vec::new();
-            for p in phrases {
-                for v in crate::voices::VOICES.iter().take(4) {
-                    let Ok(spoken) = model.say(v.id, p, 1.0) else { continue };
-                    let near = ears::resample_to_16k(&spoken.samples, crate::neural::kokoro::RATE as usize);
+        let mut voices = vec![];
+        for p in phrases {
+            for v in crate::voices::VOICES.iter().take(4) {
+                let Ok(spoken) = model.say(v.id, p, 1.0) else { continue };
+                voices.push((p, v.name, ears::resample_to_16k(&spoken.samples, crate::neural::kokoro::RATE as usize)));
+            }
+        }
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum By {
+            Nothing,
+            Talking,
+            FirstVoice,
+        }
+        let (frame, block) = (480usize, 160usize);
+        let ramp = 1.0 / (crate::chime::RING_RAMP_S * 16_000.0);
+        let back_frames = (crate::media::BACK_AFTER.as_millis() / 30) as usize;
+        for (name, level) in [("first level", start), ("full level", alert)] {
+            for by in [By::Nothing, By::Talking, By::FirstVoice] {
+                let (mut heard, mut of, mut self_ducked) = (0, 0, 0);
+                let mut late_ms: Vec<usize> = vec![];
+                let mut missed = Vec::new();
+                for (p, voice, near) in &voices {
                     // Said at four points through the ring's repeat: over the tone and in its quiet.
                     for offset_ms in [200usize, 600, 1000, 1400] {
-                        let n = 16_000 * 6;
-                        let far: Vec<f32> = ring16.iter().cycle().take(n).map(|s| s * level).collect();
+                        let n = 16_000 * 6 / frame * frame;
                         let at = 16_000 * 2 + 16 * offset_ms;
+                        // Where the voice itself begins, after the speech's own lead-in silence.
+                        let onset = at + near.iter().position(|x| x.abs() > 0.02).unwrap_or(0);
                         let delay = 16 * 120;
-                        let mut mic = vec![0f32; n];
+                        let (mut far, mut mic) = (vec![0f32; n], vec![0f32; n]);
                         let mut seed = 0x1234_5678u32;
-                        for i in 0..n {
-                            if let Some(j) = i.checked_sub(delay) {
-                                mic[i] += 0.5 * far[j] + 0.1 * far.get(j.saturating_sub(16 * 7)).copied().unwrap_or(0.0);
-                            }
-                            if i >= at && i - at < near.len() {
-                                mic[i] += 0.5 * near[i - at];
-                            }
-                            seed ^= seed << 13;
-                            seed ^= seed >> 17;
-                            seed ^= seed << 5;
-                            mic[i] += (seed as f32 / u32::MAX as f32 - 0.5) * 0.002;
-                        }
                         let mut c = crate::aec::Canceller::new(16_000, 16_000);
                         let base = std::time::Instant::now();
-                        let mut out = Vec::new();
-                        for k in 0..n / 160 {
-                            let t = base + Duration::from_millis(10 * (k as u64 + 1));
-                            c.reference(t, &far[k * 160..(k + 1) * 160]);
-                            out.extend(c.capture(t, &mic[k * 160..(k + 1) * 160]));
-                        }
+                        let mut out = Vec::with_capacity(n);
+                        let (mut gain, mut ducked, mut quiet, mut first_duck) = (1.0f32, false, 0usize, None);
+                        let meter = VoiceMeter::new();
+                        let running = AtomicBool::new(true);
+                        let (to_ears, from_mic) = crossbeam_channel::unbounded::<Vec<f32>>();
+                        let (done, framed) = crossbeam_channel::unbounded::<()>();
+                        std::thread::scope(|sc| {
+                            let m = meter.clone();
+                            let running = &running;
+                            sc.spawn(move || {
+                                ears::vad_loop(&from_mic, 16_000, running, &m, |_| {}, |_, _, _| done.send(()).unwrap_or(()), |_| {}, |_, _| true);
+                            });
+                            for f in 0..n / frame {
+                                for k in (f * frame / block)..((f + 1) * frame / block) {
+                                    for i in k * block..(k + 1) * block {
+                                        let target = if ducked { crate::chime::RING_DUCKED } else { 1.0 };
+                                        gain += (target - gain).clamp(-ramp, ramp);
+                                        far[i] = ring16[i % ring16.len()] * level * gain;
+                                        if let Some(j) = i.checked_sub(delay) {
+                                            mic[i] += 0.5 * far[j] + 0.1 * j.checked_sub(16 * 7).map_or(0.0, |j| far[j]);
+                                        }
+                                        if i >= at && i - at < near.len() {
+                                            mic[i] += 0.5 * near[i - at];
+                                        }
+                                        seed ^= seed << 13;
+                                        seed ^= seed >> 17;
+                                        seed ^= seed << 5;
+                                        mic[i] += (seed as f32 / u32::MAX as f32 - 0.5) * 0.002;
+                                    }
+                                    let t = base + Duration::from_millis(10 * (k as u64 + 1));
+                                    c.reference(t, &far[k * block..(k + 1) * block]);
+                                    out.extend(c.capture(t, &mic[k * block..(k + 1) * block]));
+                                }
+                                to_ears.send(out[f * frame..(f + 1) * frame].to_vec()).unwrap();
+                                framed.recv().unwrap();
+                                let trigger = match by {
+                                    By::Nothing => false,
+                                    By::Talking => meter.read().active,
+                                    By::FirstVoice => meter.voice_heard(),
+                                };
+                                // The duck looks every 40 ms; here every 30 ms frame, for the next one.
+                                if trigger {
+                                    if (f + 1) * frame <= at {
+                                        self_ducked += 1;
+                                    } else if first_duck.is_none() {
+                                        first_duck = Some(((f + 1) * frame).saturating_sub(onset) / 16);
+                                    }
+                                    ducked = true;
+                                    quiet = 0;
+                                } else {
+                                    quiet += 1;
+                                    if quiet > back_frames {
+                                        ducked = false;
+                                    }
+                                }
+                            }
+                            drop(to_ears);
+                        });
+                        late_ms.extend(first_duck);
                         // What the ears would hand on: the stretch with the words, a little either side.
                         let from = at.saturating_sub(4800);
                         let to = (at + near.len() + 4800).min(out.len());
@@ -989,14 +1068,16 @@ mod tests {
                         if crate::clock::ring_word(&text) == Some(crate::clock::RingWord::Stop) {
                             heard += 1;
                         } else {
-                            missed.push(format!("{p} ({}, {offset_ms} ms): {text:?}", v.name));
+                            missed.push(format!("{p} ({voice}, {offset_ms} ms): {text:?}"));
                         }
                     }
                 }
-            }
-            println!("{name}: stop heard {heard} of {of}");
-            for m in &missed {
-                println!("  missed {m}");
+                late_ms.sort();
+                let median = late_ms.get(late_ms.len() / 2).copied();
+                println!("{name}, duck by {by:?}: stop heard {heard} of {of}; ducked {} times, median {median:?} ms after the voice began; the ring's own echo ducked it in {self_ducked} frames", late_ms.len());
+                for m in &missed {
+                    println!("  missed {m}");
+                }
             }
         }
     }

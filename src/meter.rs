@@ -9,6 +9,9 @@ pub struct VoiceMeter {
     level: AtomicU32,
     pitch: AtomicU32,
     active: AtomicBool,
+    /// This frame is loud, pitched and clear of the speakers' leftover sound: the first sign of a
+    /// voice, about 30 ms in, before it's confirmed as talking (`active`, about 120 ms in).
+    voiced: AtomicBool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +29,8 @@ impl VoiceMeter {
         Arc::new(VoiceMeter::default())
     }
 
-    pub fn set(&self, level: f32, pitch: f32, active: bool) {
+    pub fn set(&self, level: f32, pitch: f32, active: bool, voiced: bool) {
+        self.voiced.store(voiced, Ordering::Relaxed);
         self.level.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.pitch.store(pitch.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         // Speech wakes the bar; the overlay sleeps while nothing happens.
@@ -34,6 +38,13 @@ impl VoiceMeter {
             crate::overlay::wake();
         }
         self.active.store(active, Ordering::Relaxed);
+    }
+
+    /// A voice is heard: a loud, pitched frame clear of the speakers' leftover sound, from the
+    /// voice's first one. A timer's ring goes down on this (media.rs `duck_while_talking`): it
+    /// can't be set off by the ring's own echo.
+    pub fn voice_heard(&self) -> bool {
+        self.voiced.load(Ordering::Relaxed)
     }
 
     pub fn read(&self) -> Reading {

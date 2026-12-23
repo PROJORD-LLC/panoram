@@ -416,8 +416,8 @@ pub fn duck_ring(on: bool) {
 
 /// How far the ring goes down while someone talks, as a clip does (clip/player.rs), and how
 /// quickly it goes down or up, and out when stopped.
-const RING_DUCKED: f32 = 0.33;
-const RING_RAMP_S: f32 = 0.2;
+pub(crate) const RING_DUCKED: f32 = 0.33;
+pub(crate) const RING_RAMP_S: f32 = 0.2;
 const RING_OUT_S: f32 = 0.02;
 
 /// Where in the ring a device frame `i` falls, counted from after the lead silence, as a

@@ -40,6 +40,29 @@ pub struct Canceller {
     mic_chunk: Duration,
     frame_out: Vec<f32>,
     frame_ref_out: Vec<f32>,
+    /// The speakers' loudness (RMS) in each of the last [`ECHO_SPAN`] frames given.
+    ref_levels: VecDeque<f32>,
+    /// How loud what's left of the speakers is after cancelling, for each unit of their
+    /// loudness, at its highest lately: it rises over about a second (too slowly for a voice's
+    /// start to raise it) and falls over several, so the loudest parts of a repeating sound
+    /// such as a ring stay covered.
+    coupling: f32,
+}
+
+/// How many 10 ms frames of the speakers' sound the echo left over can come from: the delay
+/// from speaker to microphone, and the room's tail.
+const ECHO_SPAN: usize = 25;
+
+/// How loud the speakers' sound left in the cleaned sound probably is now (RMS), for the voice
+/// detection to look past (ears.rs): the latest canceller's.
+static ECHO_LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn echo_left() -> f32 {
+    f32::from_bits(ECHO_LEFT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn rms(s: &[f32]) -> f32 {
+    (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt()
 }
 
 impl Canceller {
@@ -68,6 +91,8 @@ impl Canceller {
             mic_chunk: Duration::ZERO,
             frame_out: vec![0.0; OUT_RATE / 100],
             frame_ref_out: vec![0.0; ref_rate / 100],
+            ref_levels: VecDeque::with_capacity(ECHO_SPAN + 1),
+            coupling: 2.0,
         }
     }
 
@@ -125,6 +150,7 @@ impl Canceller {
                 .is_ok();
             if ok {
                 out.extend_from_slice(&self.frame_out);
+                self.note_echo_left();
             } else {
                 out.extend(crate::ears::resample_to_16k(src, self.mic.sample_rate_hz() as usize));
             }
@@ -132,6 +158,20 @@ impl Canceller {
         }
         self.mic_pending.drain(..used);
         out
+    }
+
+    /// After each cleaned frame: how loud the speakers' sound left in it probably is: the
+    /// loudest speaker frame within reach times the coupling.
+    fn note_echo_left(&mut self) {
+        let loudest = self.ref_levels.iter().copied().fold(0.0f32, f32::max);
+        let left = if loudest < 1e-4 {
+            0.0
+        } else {
+            let ratio = rms(&self.frame_out) / loudest;
+            self.coupling = if ratio > self.coupling { self.coupling + (ratio - self.coupling) * 0.01 } else { self.coupling * 0.999 };
+            self.coupling * loudest
+        };
+        ECHO_LEFT.store(left.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn push_silence(&mut self, d: Duration) {
@@ -146,6 +186,10 @@ impl Canceller {
         let frame = self.reference.num_frames();
         while self.ref_pending.len() >= frame {
             let src: Vec<f32> = self.ref_pending.drain(..frame).collect();
+            self.ref_levels.push_back(rms(&src));
+            if self.ref_levels.len() > ECHO_SPAN {
+                self.ref_levels.pop_front();
+            }
             let _ = self.apm.process_render_f32_with_config(
                 &[&src],
                 &self.reference,
