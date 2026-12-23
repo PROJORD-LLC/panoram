@@ -215,9 +215,16 @@ fn svg(t: f32) -> String {
     o + "\n"
 }
 
+/// The smallest PNG the image library makes (best compression, each row's filter chosen),
+/// the same pixels as any other setting. The committed icons were then squeezed further,
+/// pixel for pixel the same, by re-filtering each row and recompressing (Dec 23, 2026).
 fn png(img: &RgbaImage) -> Vec<u8> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
     let mut out = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Best, FilterType::Adaptive)
+        .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
+        .unwrap();
     out
 }
 
@@ -254,7 +261,7 @@ fn app_icon() {
     println!("the orb at t = {t:.3} s, {:.1}% out of round", out_of_round(&Orb::default(), t) * 100.0);
     let set: Vec<RgbaImage> = ICO_SIZES.iter().map(|&s| render(t, s)).collect();
     std::fs::write(out.join("panoram.ico"), ico(&set)).unwrap();
-    render(t, 256).save(out.join("panoram-256.png")).unwrap();
-    render(t, 1024).save(out.join("panoram-1024.png")).unwrap();
+    std::fs::write(out.join("panoram-256.png"), png(&render(t, 256))).unwrap();
+    std::fs::write(out.join("panoram-1024.png"), png(&render(t, 1024))).unwrap();
     std::fs::write(out.join("panoram-bubble.svg"), svg(t)).unwrap();
 }
