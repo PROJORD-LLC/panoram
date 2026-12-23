@@ -1,16 +1,18 @@
 //! Sound Search, one of Projord's own connectors (connectors `MADE`): finds sound effects that are
-//! free to use ("a fart", "a drum roll", "rain") through Openverse's audio search
-//! (api.openverse.org), and hands back what it found as data. It never downloads, plays or does
+//! free to use ("a fart", "a drum roll", "rain") through Openverse's audio search, and hands back
+//! what it found as data. It never downloads, plays or does
 //! anything else in Panoram: Panoram decides what to play (found_sounds.rs), the same way it
 //! decides what any connector's answer leads to (owner, Dec 23, 2026: "the connector does not
 //! decide which actions our program takes").
 //!
 //! **What's sent.** The sound's name ("fart"), and nothing about the person: no account, no
-//! install id, a plain user agent. Openverse sees the computer's internet address, as any website
-//! does. Results for a name are kept for a day in this connector's own folder ([`DIR`], recorded
-//! in the installed-items list, items.rs), so "more gassy" or "shorter" after a fart ranks the
-//! same results again instead of searching again: Openverse lets an anonymous client search about
-//! ten times a day per address (its `x-ratelimit-limit-anon_search` header, Dec 23, 2026).
+//! install id, a plain user agent. It goes to Projord's Sound Search server ([`SERVICE`],
+//! cloud/sounds), which searches Openverse with Panoram's registered Openverse client (owner,
+//! Dec 23, 2026): Openverse lets an app without one search only about ten times a day per address
+//! (its `x-ratelimit-limit-anon_search` header), and the client's secret has to stay on a server.
+//! So Openverse sees Projord's server, not this computer. Results for a name are kept for a day
+//! in this connector's own folder ([`DIR`], recorded in the installed-items list, items.rs), so
+//! "more gassy" or "shorter" after a fart ranks the same results again instead of searching again.
 //!
 //! **Licences.** Only results whose licence lets anyone play them for any purpose, commercial
 //! included, and that ask at most for credit: CC0 1.0, the Public Domain Mark, CC BY and CC BY-SA
@@ -34,20 +36,22 @@ pub const DIR: &str = "sounds";
 pub const ITEM: &str = "connector:sounds";
 pub const NAME: &str = "Sound Search";
 
-/// Openverse's audio search.
-const API: &str = "https://api.openverse.org/v1/audio/";
+/// Projord's Sound Search server (cloud/sounds): searches Openverse for Panoram.
+pub const SERVICE: &str = "https://panoram-sounds.jmiller-08c.workers.dev/v1/search";
 /// The licences asked for (Openverse's codes): free to use for any purpose, at most with credit.
 pub const LICENCES: &[&str] = &["cc0", "pdm", "by", "by-sa"];
 /// Where a found sound's file may come from: the hosts of Openverse's audio sources that serve
-/// files directly (Freesound's previews, Wikimedia Commons, Jamendo, ccMixter). Anything else is
-/// left out of the results, so Panoram never downloads from an address a result made up.
-pub const HOSTS: &[&str] = &["cdn.freesound.org", "upload.wikimedia.org", "prod-1.storage.jamendo.com", "mp3d.jamendo.com", "ccmixter.org"];
+/// files directly (Wikimedia Commons, Jamendo, ccMixter). Anything else is left out of the
+/// results, so Panoram never downloads from an address a result made up.
+pub const HOSTS: &[&str] = &["upload.wikimedia.org", "prod-1.storage.jamendo.com", "mp3d.jamendo.com", "ccmixter.org"];
+/// Sources left out. Freesound stays off until it grants commercial terms (owner, Dec 23, 2026):
+/// its site terms forbid commercial use without a written agreement, and Panoram is sold. Its
+/// results are dropped here and by the server, and its file host isn't in [`HOSTS`].
+pub const EXCLUDED: &[&str] = &["freesound"];
 /// A file bigger than this isn't offered (a sound effect is far smaller).
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// Results for a sound's name are kept this long.
 const KEPT: Duration = Duration::from_secs(24 * 3600);
-/// Results asked for in one search (Openverse's most for an anonymous client).
-const PAGE: usize = 20;
 
 /// One sound found: everything Panoram needs to choose it, fetch it and credit it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +71,7 @@ pub struct Found {
     pub licence_version: String,
     pub licence_url: String,
     pub creator: String,
-    /// Where it's from ("freesound") and its page there.
+    /// Where it's from ("wikimedia_audio") and its page there.
     pub source: String,
     pub page: String,
 }
@@ -96,8 +100,8 @@ impl Found {
     }
 
     /// The credit shown while it plays (CC BY 4.0 §3(a): creator, licence, source; shown in a
-    /// reasonable manner for a player that's read, not clicked): "Ezcah, CC0 1.0, Freesound via
-    /// Openverse". Openverse's terms (§4) ask apps to say they use it.
+    /// reasonable manner for a player that's read, not clicked): "Ezcah, CC0 1.0, Wikimedia
+    /// Commons via Openverse". Openverse's terms (§4) ask apps to say they use it.
     pub fn credit(&self) -> String {
         let by = if self.creator.trim().is_empty() { "Unknown creator".to_string() } else { self.creator.trim().to_string() };
         format!("{by}, {}, {} via Openverse", self.licence_name(), self.source_name())
@@ -140,6 +144,7 @@ fn found_of(r: &Value) -> Option<Found> {
     };
     let ok = !f.id.is_empty()
         && LICENCES.contains(&f.licence.as_str())
+        && !EXCLUDED.iter().any(|x| f.source.eq_ignore_ascii_case(x))
         && allowed(&f.url)
         && f.bytes <= MAX_BYTES
         && r["mature"].as_bool() != Some(true);
@@ -177,7 +182,7 @@ fn read_kept(words: &str) -> Option<Vec<Found>> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
 
-/// Openverse's search said no: its limit for today is used up, or it's down.
+/// The search said no: a limit is used up, or the server or Openverse is down.
 #[derive(Debug)]
 pub struct Refused(pub String);
 
@@ -205,24 +210,19 @@ pub fn search(sound: &str) -> Result<Vec<Found>> {
         .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let page = PAGE.to_string();
-    let licences = LICENCES.join(",");
+    crate::gate::check(SERVICE)?;
     let mut res = agent
-        .get(API)
-        .query("q", &words)
-        .query("license", &licences)
-        .query("page_size", &page)
-        .query("mature", "false")
-        .call()
-        .map_err(|e| anyhow!("Openverse couldn't be reached ({e})"))?;
+        .post(SERVICE)
+        .send_json(serde_json::json!({ "q": words }))
+        .map_err(|e| anyhow!("Projord's Sound Search server couldn't be reached ({e})"))?;
     let status = res.status().as_u16();
     if status == 429 {
-        return Err(Refused("Openverse's limit on searches from this computer is used up for now; it lets an anonymous app search about ten times a day".into()).into());
+        return Err(Refused("the limit on sound searches is used up for now; try again in a minute".into()).into());
     }
     if status != 200 {
-        return Err(Refused(format!("Openverse's search answered {status}")).into());
+        return Err(Refused(format!("Projord's Sound Search server answered {status}")).into());
     }
-    let body: Value = res.body_mut().with_config().limit(2 * 1024 * 1024).read_json().map_err(|e| anyhow!("Openverse's answer couldn't be read ({e})"))?;
+    let body: Value = res.body_mut().with_config().limit(2 * 1024 * 1024).read_json().map_err(|e| anyhow!("the search's answer couldn't be read ({e})"))?;
     let found = parse(&body);
     if let Some(p) = kept_path(&words) {
         if let Some(dir) = p.parent() {
@@ -360,12 +360,12 @@ mod tests {
         json!({
             "id": id, "title": title, "url": url, "filesize": 56685, "filetype": "mp3",
             "license": licence, "license_version": "4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/",
-            "creator": "Ezcah", "source": "freesound", "foreign_landing_url": "https://freesound.org/people/Ezcah/sounds/242004",
+            "creator": "Ezcah", "source": "wikimedia_audio", "foreign_landing_url": "https://commons.wikimedia.org/wiki/File:Fart.ogg",
             "tags": tags.iter().map(|t| json!({ "name": t })).collect::<Vec<_>>(), "duration": ms, "mature": false
         })
     }
 
-    const FS: &str = "https://cdn.freesound.org/previews/242/242004_1900515-hq.mp3";
+    const FS: &str = "https://upload.wikimedia.org/wikipedia/commons/2/24/Fart.ogg";
 
     #[test]
     fn keeps_only_free_licences_from_known_hosts() {
@@ -374,7 +374,7 @@ mod tests {
             result("b", "by-nc", FS, "Fart nc", &["fart"], 1000),
             result("c", "by-nd", FS, "Fart nd", &["fart"], 1000),
             result("d", "by", "https://evil.example.com/f.mp3", "Fart elsewhere", &["fart"], 1000),
-            result("e", "by", "http://cdn.freesound.org/f.mp3", "Fart plain http", &["fart"], 1000),
+            result("e", "by", "http://upload.wikimedia.org/f.mp3", "Fart plain http", &["fart"], 1000),
             result("f", "by-sa", "https://upload.wikimedia.org/wikipedia/commons/f.ogg", "Fart", &[], 1436),
             result("g", "sampling+", FS, "Fart sampling", &["fart"], 1000),
         ]});
@@ -382,14 +382,25 @@ mod tests {
         assert_eq!(ids, vec!["a", "f"]);
     }
 
+    /// Freesound stays off until it grants commercial terms: its results and its file host.
+    #[test]
+    fn freesound_is_left_out() {
+        let mut r = result("a", "cc0", FS, "Fart", &["fart"], 1000);
+        r["source"] = json!("freesound");
+        let mut cdn = result("b", "cc0", "https://cdn.freesound.org/previews/242/242004_1900515-hq.mp3", "Fart", &["fart"], 1000);
+        cdn["source"] = json!("wikimedia_audio");
+        assert!(parse(&json!({ "results": [r, cdn] })).is_empty());
+        assert!(!allowed("https://cdn.freesound.org/x.mp3"));
+    }
+
     #[test]
     fn refuses_tricky_addresses() {
         assert!(allowed(FS));
-        assert!(!allowed("https://cdn.freesound.org.evil.com/x.mp3"));
-        assert!(!allowed("https://user@cdn.freesound.org/x.mp3"));
-        assert!(!allowed("https://cdn.freesound.org:8443/x.mp3"));
-        assert!(!allowed("ftp://cdn.freesound.org/x.mp3"));
-        assert!(!allowed("https://evil.com/?u=https://cdn.freesound.org/x.mp3"));
+        assert!(!allowed("https://upload.wikimedia.org.evil.com/x.mp3"));
+        assert!(!allowed("https://user@upload.wikimedia.org/x.mp3"));
+        assert!(!allowed("https://upload.wikimedia.org:8443/x.mp3"));
+        assert!(!allowed("ftp://upload.wikimedia.org/x.mp3"));
+        assert!(!allowed("https://evil.com/?u=https://upload.wikimedia.org/x.mp3"));
     }
 
     #[test]
@@ -404,13 +415,13 @@ mod tests {
     #[test]
     fn credits_as_the_licence_asks() {
         let f = parse(&json!({ "results": [result("a", "by", FS, "FART 24.mp3", &["fart"], 2574)] })).remove(0);
-        assert_eq!(f.credit(), "Ezcah, CC BY 4.0, Freesound via Openverse");
+        assert_eq!(f.credit(), "Ezcah, CC BY 4.0, Wikimedia Commons via Openverse");
         assert_eq!(f.seconds, 2.574);
         let mut z = f.clone();
         z.licence = "cc0".into();
         z.licence_version = "1.0".into();
         z.creator = String::new();
-        assert_eq!(z.credit(), "Unknown creator, CC0 1.0, Freesound via Openverse");
+        assert_eq!(z.credit(), "Unknown creator, CC0 1.0, Wikimedia Commons via Openverse");
     }
 
     #[test]
@@ -432,7 +443,7 @@ mod tests {
             licence_version: "1.0".into(),
             licence_url: String::new(),
             creator: "x".into(),
-            source: "freesound".into(),
+            source: "wikimedia_audio".into(),
             page: String::new(),
         }
     }

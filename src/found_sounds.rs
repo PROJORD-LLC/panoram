@@ -349,7 +349,7 @@ mod tests {
             licence_version: "1.0".into(),
             licence_url: String::new(),
             creator: "Ezcah".into(),
-            source: "freesound".into(),
+            source: "wikimedia_audio".into(),
             page: String::new(),
         };
         with(|s| {
@@ -360,7 +360,7 @@ mod tests {
         forget();
     }
 
-    /// A real search and download (network; Openverse allows about ten anonymous searches a day):
+    /// A real search and download (network, through Projord's Sound Search server once it's deployed):
     /// `cargo test --profile quick found_sounds -- --ignored`.
     #[test]
     #[ignore]
