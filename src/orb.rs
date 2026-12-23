@@ -18,7 +18,7 @@
 //! And Pano's expressions (approved Dec 23, 2026), each grown out of the orb's own shape and
 //! eased back to round, one at a time ([`express`]):
 //!
-//! - **Smile**: a crease rises from the bottom edge and curves up into a smile.
+//! - **Smile**: a fold, a stroke with round ends, rises from the bottom edge and curves up into a smile.
 //! - **Laugh**: the smile, then three quick soft bounces.
 //! - **Wink**: the smile, and the upper right edge pinches in briefly, its crease closing like an eye.
 //! - **Sad**: a crease curves down, the orb sinks a little and droops.
@@ -834,13 +834,17 @@ impl Pose {
         if !self.on {
             return 0.0;
         }
-        let bump = |x: f32, w: f32| {
-            let mut x = x;
+        let wrap = |x: f32| {
             if x > PI {
-                x -= TAU;
+                x - TAU
             } else if x < -PI {
-                x += TAU;
+                x + TAU
+            } else {
+                x
             }
+        };
+        let bump = |x: f32, w: f32| {
+            let x = wrap(x);
             (-(x / w) * (x / w)).exp()
         };
         let side = -PI / 4.0;
@@ -849,7 +853,9 @@ impl Pose {
             out -= self.pinch * bump(th - side, 0.45);
         }
         if self.ripple > 0.0 {
-            out += self.ripple * bump(th - side, 0.6) * (7.0 * (th - side) - 9.0 * t).sin();
+            // Full height along the side, its ends rounded off quickly rather than fading away.
+            let x = wrap(th - side).abs();
+            out += self.ripple * smoothstep(0.95, 0.75, x) * (7.0 * (th - side) - 9.0 * t).sin();
         }
         out
     }
@@ -1040,8 +1046,8 @@ impl Frame {
 }
 
 /// The body's colour with the expression's creases pressed into it at (`u`, `v`) (in radii from
-/// the centre): a darker fold with a faint light lip under it, tapering at its ends, so it reads
-/// as the bubble's own surface folding rather than something drawn on it.
+/// the centre): each a stroke of steady width with round ends, like a pen line, darker, with a
+/// thinner light lip under it, so it reads as the bubble's own surface folding.
 #[inline]
 fn creased(bc: [f32; 3], creases: &[Crease; 2], u: f32, v: f32, r: f32, d: f32) -> [f32; 3] {
     let mut bc = bc;
@@ -1049,21 +1055,34 @@ fn creased(bc: [f32; 3], creases: &[Crease; 2], u: f32, v: f32, r: f32, d: f32) 
         if c.a <= 0.01 {
             continue;
         }
-        let du = u - c.cu;
-        if du.abs() >= c.w {
+        let half = c.half * d;
+        let lip_at = 1.9 * half / r.max(1.0);
+        if (u - c.cu).abs() > c.w + 4.0 * half / r.max(1.0) {
             continue;
         }
-        let slope = -2.0 * c.k * du;
-        // Pixels from the curve, across it.
-        let off = (v - (c.v0 - c.k * du * du)) * r / (1.0 + slope * slope).sqrt();
-        let half = c.half * d;
-        let taper = smoothstep(c.w, c.w * 0.55, du.abs()) * c.a;
-        let fold = (half - off.abs() + 0.5).clamp(0.0, 1.0) * taper;
-        let lip = (1.0 - (off - 1.9 * half).abs() / half.max(0.5)).clamp(0.0, 1.0) * taper;
-        bc = mix(bc, [bc[0] * 0.35, bc[1] * 0.35, bc[2] * 0.4], fold * 0.85);
+        // Solid early as it forms: the stroke grows out of the edge rather than fading in.
+        let on = smoothstep(0.0, 0.3, c.a);
+        let fold = (half - stroke_dist(c, u, v, 0.0, r) + 0.5).clamp(0.0, 1.0) * on;
+        let lip = (0.6 * half - stroke_dist(c, u, v, lip_at, r) + 0.5).clamp(0.0, 1.0) * on;
         bc = mix(bc, [255.0; 3], lip * 0.22);
+        bc = mix(bc, [bc[0] * 0.35, bc[1] * 0.35, bc[2] * 0.4], fold * 0.85);
     }
     bc
+}
+
+/// Pixels from (`u`, `v`) to crease `c`'s curve moved `shift` down (in radii), its ends round:
+/// across the curve along its length, and to the nearer end beyond it.
+#[inline]
+fn stroke_dist(c: &Crease, u: f32, v: f32, shift: f32, r: f32) -> f32 {
+    let du = u - c.cu;
+    let curve = |x: f32| c.v0 - c.k * x * x + shift;
+    if du.abs() <= c.w {
+        let slope = -2.0 * c.k * du;
+        ((v - curve(du)) * r / (1.0 + slope * slope).sqrt()).abs()
+    } else {
+        let end = c.w * du.signum();
+        (du - end).hypot(v - curve(end)) * r
+    }
 }
 
 /// The orb's body colour at `rel` of the way to its edge, with the rim's sweep at `u` and `hd`

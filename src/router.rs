@@ -531,7 +531,7 @@ pub fn check(rounds: usize, only: &str) -> Result<String> {
 
 /// Clear praise or thanks for Pano, the whole utterance and nothing else ("that's so cool",
 /// "you're amazing", "nice job Pano", "thanks"): the orb smiles, on this computer, with no AI
-/// call. `to_pano` says it was said to Pano (Pano just spoke or acted, or something it plays is
+/// call. `to_pano` says it was said to Pano (Pano's own reply or question is the last turn, or what it plays is
 /// playing); naming someone else, or asking for anything, is never praise. The utterance still
 /// goes on to the main model as usual, except while media plays (engine.rs).
 pub fn praise(text: &str, to_pano: bool) -> bool {
