@@ -20,8 +20,13 @@ use crate::understand::Model;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
-/// The version built into this copy: approved only if [`RELEASE`] names its SHA-256.
+/// The version built into this copy: approved only if [`RELEASE`] names its SHA-256. Built in only
+/// with the `setup-model` feature, which is on exactly when a version is approved; otherwise
+/// Panoram doesn't carry the 2 MB. Tests always read it.
+#[cfg(any(test, feature = "setup-model"))]
 static BYTES: &[u8] = include_bytes!("../assets/setup.bin");
+#[cfg(not(any(test, feature = "setup-model")))]
+static BYTES: &[u8] = &[];
 
 /// An approved version: its name and the SHA-256 of `assets/setup.bin`.
 pub struct Release {
@@ -104,6 +109,13 @@ mod tests {
             assert_eq!(r.sha256, sha256(BYTES), "RELEASE names a different file than assets/setup.bin");
         }
         println!("assets/setup.bin: {} bytes, SHA-256 {}", BYTES.len(), sha256(BYTES));
+    }
+
+    /// Panoram carries the setup model exactly when a version is approved: the `setup-model`
+    /// feature (default features, Cargo.toml) goes on with [`RELEASE`].
+    #[test]
+    fn built_in_only_when_approved() {
+        assert_eq!(cfg!(feature = "setup-model"), RELEASE.is_some(), "turn the setup-model feature on with RELEASE (Cargo.toml default features)");
     }
 
     /// Panoram's copy gives PyTorch's probabilities: PANORAM_SETUP_REF=<ref.json from
