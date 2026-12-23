@@ -564,6 +564,8 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         }
     ));
     text.push_str(&voice_transcript(&h.transcript));
+    // The date, time and time zone here: the model can't know them otherwise.
+    text.push_str(&format!("<local_time>{}</local_time>\n", crate::exact::now_for_ai()));
     if let Some((req, res)) = &h.previous_task {
         text.push_str(&previous_task_note(req, res));
     }
