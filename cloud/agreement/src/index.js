@@ -6,10 +6,11 @@
 //
 // Before signing, it checks the record: the audio's fingerprint matches, the clip is a plausible
 // length, the notice is one Panoram really shows (its fingerprint is in NOTICES), the terms version
-// is the current one, it was said after that version was published and not in the future, its
-// seal checks out with the copy's first key, and its own transcription of the clip (a different
-// model from Panoram's) also hears a clear agreement. It never compares voices: no voiceprints
-// are made.
+// is the current one (for joining the Training Program, any from TRAINING_TERMS_ACCEPTED_FROM to
+// the current one, while copies showing the older terms are in use), it was said after that
+// version was published and not in the future, its seal checks out with the copy's first key,
+// and its own transcription of the clip (a different model from Panoram's) also hears a clear
+// agreement. It never compares voices: no voiceprints are made.
 //
 // Since agreeing works offline, a record can arrive long after it was said. It comes sealed: the
 // copy's own Ed25519 key (kept in the computer's credential store) signs its fields (sealedText),
@@ -68,8 +69,9 @@
 // ADMIN_SECRET, LOCK_KEY_<ID>, LESSONS_KEY, REPORT_KEY) work too (../shared/env.js). Rotation:
 // docs/keys.md.
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
-// comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_PUBLISHED, TRAINING_NOTICES,
-// RECEIPT_KEY_ID. Bindings: AGREE_LIMIT, COPY_LIMIT, LESSON_LIMIT (Cloudflare rate limits).
+// comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_ACCEPTED_FROM, TRAINING_TERMS_PUBLISHED,
+// TRAINING_NOTICES, TRAINING_EARLY_KEYS, RECEIPT_KEY_ID. Bindings: AGREE_LIMIT, COPY_LIMIT,
+// LESSON_LIMIT (Cloudflare rate limits).
 
 import { purge, report } from "./purge.js";
 import { isSealed, openBytes } from "../../shared/lock.js";
@@ -275,6 +277,16 @@ export async function recording(rec, env) {
   }
 }
 
+/** The oldest terms version a record of this kind still gets a receipt for: for joining the
+ * Training Program TRAINING_TERMS_ACCEPTED_FROM (empty or above the current: the current one),
+ * for Panoram's terms the current one. */
+export function acceptedFrom(rec, env) {
+  const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
+  if (!isTraining(rec)) return current;
+  const from = Number(env.TRAINING_TERMS_ACCEPTED_FROM);
+  return Number.isInteger(from) && from > 0 && from <= current ? from : current;
+}
+
 /** Why `said_at_ms` can't be right for this record's terms, or null. */
 export function clockProblem(rec, env, now) {
   if (rec.said_at_ms > now + SKEW_MS) return "said in the future";
@@ -317,7 +329,39 @@ async function keepOnce(env, key, body) {
   await env.BUCKET.put(key, body);
 }
 
-/** The pages agreed to, as served now, kept once per version. Returns their fingerprints. */
+/** The version a Training Program Terms page shows in its header ("Version 5 · Effective ..."), or
+ * null when it shows none. */
+export function pageVersion(html) {
+  const m = /class="legal-date"[^>]*>\s*Version (\d+)\b/.exec(String(html));
+  return m ? Number(m[1]) : null;
+}
+
+/** Each terms version's own permanent page: the plain address plus this, with {version} replaced
+ * (projord.com/panoram/training-terms/v5). The plain address shows the latest released version.
+ * Panoram and projord.com use the same pattern. */
+export const VERSIONED_PAGE = "/v{version}";
+export const versionedUrl = (url, version) => url + VERSIONED_PAGE.replace("{version}", String(version));
+
+/** A page's text if it can be read and shows `version` in its header, else null. */
+async function pageShowing(url, version) {
+  try {
+    const res = await fetch(url, { cf: { cacheTtl: 0 } });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return pageVersion(text) === version ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The pages agreed to, kept once per version. Returns their fingerprints.
+ * Each version's own page (versionedUrl) is read first, and kept if it shows that version.
+ * Without one, the plain address is read: a Training Program Terms page is kept under a version
+ * only if it shows that version (Panoram's terms and privacy pages show none, and are kept as
+ * served). If an older version's page was never kept and the plain page has moved on, the record
+ * is kept without it, marked page_archived: false with the version the page showed. If the plain
+ * page shows an older version (or none), `version` isn't published yet: `unpublished` is set, and
+ * the caller accepts the record only from an early copy (earlyCopy()). */
 async function keepPages(env, version, training) {
   const out = {};
   const pages = training ? [["tester-terms", TESTER_TERMS_URL]] : [["terms", TERMS_URL], ["privacy", PRIVACY_URL]];
@@ -325,16 +369,39 @@ async function keepPages(env, version, training) {
     const key = `versions/${name}-${version}.html`;
     let stored = await env.BUCKET.get(key);
     if (!stored) {
-      const res = await fetch(url, { cf: { cacheTtl: 0 } });
-      if (!res.ok) throw new Error(`couldn't read ${url}`);
-      const text = await res.text();
-      await env.BUCKET.put(key, text, { customMetadata: { fetched: new Date().toISOString() } });
-      stored = { text: async () => text };
+      let text = await pageShowing(versionedUrl(url, version), version);
+      if (text == null) {
+        const res = await fetch(url, { cf: { cacheTtl: 0 } });
+        if (!res.ok) throw new Error(`couldn't read ${url}`);
+        text = await res.text();
+        if (training) {
+          const seen = pageVersion(text);
+          if (seen !== version) {
+            if (seen == null || seen < version) out.unpublished = true;
+            else console.error(`${url} shows version ${seen}, not ${version}: record kept without the page`);
+            out.page_archived = false;
+            out.page_version_seen = seen;
+            continue;
+          }
+        }
+      }
+      const page = text;
+      await env.BUCKET.put(key, page, { customMetadata: { fetched: new Date().toISOString() } });
+      stored = { text: async () => page };
     }
     out[`${name.replace("-", "_")}_sha256`] = await sha256(enc.encode(await stored.text()));
   }
   return out;
 }
+
+/** Whether the record comes from one of Projord's own copies (its seal key is in
+ * TRAINING_EARLY_KEYS), which may agree to Training Terms before their page is published. The seal
+ * key is the one identity a record proves: only the copy holding its private half can seal with it,
+ * and the copy's first key is pinned. (account_id is only what the copy says.) */
+export const earlyCopy = (rec, env) =>
+  String(env.TRAINING_EARLY_KEYS || "").split(",").map((x) => x.trim()).filter(Boolean).includes(rec.seal_key);
+
+export const NOT_PUBLISHED = "These Training Terms aren't published yet; please use the released Panoram.";
 
 // --- The receipt -------------------------------------------------------------------------------
 
@@ -430,6 +497,8 @@ async function agree(request, env) {
   const now = Date.now();
   const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
   if (rec.terms_version > current) return fail(422, "unknown terms version");
+  // Terms a receipt is still given for: the current ones, or for joining, older ones still shown.
+  const accepted = rec.terms_version >= acceptedFrom(rec, env);
   const late = clockProblem(rec, env, now);
   if (late) return fail(422, late);
   if (!(await sealHolds(rec))) return fail(422, "seal doesn't check out");
@@ -450,6 +519,15 @@ async function agree(request, env) {
   const held = await env.BUCKET.list({ prefix: `${isTraining(rec) ? "training" : "agreements"}/${rec.install_id}/`, limit: MAX_RECORDS * 3 + 5 });
   if (held.objects.filter((o) => o.key.endsWith(".json") && !/\.receipt\.json$|\/(seal-key|confirmed)\.json$/.test(o.key)).length >= MAX_RECORDS)
     return fail(429, "too many records from this copy");
+
+  // The pages agreed to, before the audio is heard: terms whose page isn't live yet are refused,
+  // except from Projord's own copies.
+  const pages = accepted ? await keepPages(env, rec.terms_version, isTraining(rec)) : {};
+  if (pages.unpublished) {
+    if (!earlyCopy(rec, env)) return fail(409, NOT_PUBLISHED);
+    delete pages.unpublished;
+    pages.accepted_early = true;
+  }
 
   const audio = await recording(rec, env);
   if (!audio) return fail(422, "bad audio");
@@ -474,7 +552,6 @@ async function agree(request, env) {
     await env.BUCKET.put(pinKey, JSON.stringify({ seal_key: rec.seal_key, first_record_id: rec.record_id, at_ms: now }), {
       httpMetadata: { contentType: "application/json" },
     });
-  const pages = rec.terms_version === current ? await keepPages(env, current, isTraining(rec)) : {};
   await keepOnce(env, `versions/notice-${rec.notice_sha256}.txt`, rec.notice_text);
   const kept = Object.fromEntries(KEPT.filter((k) => rec[k] != null).map((k) => [k, rec[k]]));
   const stored = {
@@ -489,13 +566,13 @@ async function agree(request, env) {
     user_agent: (request.headers.get("user-agent") || "").slice(0, 200),
     projord_transcript: heard.trim().slice(0, 1000),
     audio_seconds: secs,
-    status: rec.terms_version === current ? "confirmed" : "outdated",
+    status: accepted ? "confirmed" : "outdated",
   };
   await env.BUCKET.put(`${base}.wav`, audio, { httpMetadata: { contentType: "audio/wav" } });
   await env.BUCKET.put(`${base}.json`, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
 
-  // Kept as a true record of what was agreed, but not for the current terms: no receipt.
-  if (rec.terms_version < current) return fail(409, "outdated");
+  // Kept as a true record of what was agreed, but not for terms still accepted: no receipt.
+  if (!accepted) return fail(409, "outdated");
 
   const receipt = {
     ...(isTraining(rec) ? { kind: TRAINING } : {}),

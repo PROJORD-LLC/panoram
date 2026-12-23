@@ -1,7 +1,7 @@
 // Checks the daily purge (node test.mjs).
 import assert from "node:assert/strict";
 import { purge, recordedAt, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, replyKept, conversation, cleanSaid } from "./src/index.js";
+import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, replyKept, conversation, cleanSaid } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
@@ -149,7 +149,11 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   const BUCKET = {
     async head(key) { return store.has(key) ? { customMetadata: store.get(key).meta } : null; },
     async get(key) { const o = store.get(key); return o ? { json: async () => JSON.parse(o.body), text: async () => String(o.body) } : null; },
-    async put(key, body, opts = {}) { store.set(key, { body, meta: opts.customMetadata }); },
+    async put(key, body, opts = {}) {
+      // A stream is read to its end, as R2 does.
+      if (body && typeof body.getReader === "function") body = Buffer.from(await new Response(body).arrayBuffer());
+      store.set(key, { body, meta: opts.customMetadata });
+    },
     async delete(keys) { for (const key of [].concat(keys)) store.delete(key); },
     async list({ prefix }) { return { objects: [...store.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false }; },
   };
@@ -235,6 +239,85 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   assert.ok(![...store.keys()].some((k) => k.includes(firstMember)), "leaving deletes every recording, conversations too");
   assert.ok(![...store.keys()].some((k) => k === `receipts/${first.record_id}.json` || k === `receipts/${renew.record_id}.json` || k === `installs/${first.install_id}.json`), "nothing about the member stays");
   assert.equal((await join(receipt(), "5.5.5.5")).status, 200);
+
+  // Two versions at once: copies showing version 4 (released before version 5) join, agree and send
+  // screen recordings as before; conversation recordings come only from members on version 5.
+  {
+    assert.equal(TERMS_VERSION, 5);
+    assert.equal(KEEP_FROM, 4);
+    assert.equal(CONVERSATIONS_FROM, 5);
+    assert.ok(await joiningReceiptOk(receipt({ terms_version: 4 }), nowMs), "a version 4 receipt");
+    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 3 }), nowMs)), "older than accepted");
+    assert.ok(!(await joiningReceiptOk(receipt({ terms_version: 6 }), nowMs)), "newer than current");
+    const joinAs = (terms, agreement, ip) =>
+      worker.fetch(Object.assign(new Request("https://x/v1/join", { method: "POST", body: JSON.stringify({ terms, agreement }), headers: { "cf-connecting-ip": ip } }), { cf: { country: "US" } }), env);
+    const copy4 = "00000000-0000-4000-8000-0000000004a1";
+    assert.equal((await joinAs(3, receipt({ install_id: copy4, terms_version: 4 }), "6.6.6.1")).status, 409, "a version 3 copy updates first");
+    assert.equal((await joinAs(4, receipt({ install_id: copy4, terms_version: 5 }), "6.6.6.1")).status, 403, "the receipt is for the version the copy sent");
+    let r = await joinAs(4, receipt({ install_id: copy4, terms_version: 4 }), "6.6.6.2");
+    assert.equal(r.status, 200);
+    const { token: t4, tester: m4 } = await r.json();
+    assert.equal(JSON.parse(store.get(`testers/${m4}.json`).body).terms, 4);
+    assert.equal(store.get(`testers/${m4}.json`).meta.terms, "4");
+    const up = async (session, file, plain, token = t4) => {
+      const bytes = await seal(plain);
+      return worker.fetch(Object.assign(new Request(`https://x/v1/upload/${session}/${file}`, { method: "PUT", body: bytes, headers: { authorization: `Bearer ${token}`, "content-length": String(bytes.length) }, duplex: "half" }), { cf: { country: "US" } }), env);
+    };
+    const json = (o) => new TextEncoder().encode(JSON.stringify(o));
+    // Cloudflare's FixedLengthStream; a pass-through stands in.
+    globalThis.FixedLengthStream ??= class { constructor() { const t = new TransformStream(); this.readable = t.readable; this.writable = t.writable; } };
+    // A version 4 member's screen recording: stored and sent to the trainer, as before.
+    const screen = "20270102-090000-paint";
+    assert.equal((await up(screen, "video.h264", new Uint8Array(5000).fill(3))).status, 200);
+    assert.equal((await up(screen, "frames.jsonl", new TextEncoder().encode('{"t":0}\n'))).status, 200);
+    r = await up(screen, "meta.json", json({ program: "Paint", seconds_recorded: 60 }));
+    assert.deepEqual(await r.json(), { stored: true, kept: true });
+    assert.ok(store.has(`inbox/${m4}/${screen}.json`));
+    // Their conversation recording: answered as not kept (so Panoram drops it and goes on), nothing
+    // stored or counted.
+    const usage = () => [...store.keys()].filter((k) => k.startsWith(`usage/${m4}/`)).map((k) => store.get(k).body).join();
+    const before = usage();
+    const talk4 = "20270102-091000-panoram-conversation";
+    const talkMeta = { kind: "conversation", program: "Panoram", actor_version: 1, said_version: 1, said: [{ id: 1, text: "open my mail", decided_by: "pano:rule", answer: "task" }] };
+    r = await up(talk4, "meta.json", json(talkMeta));
+    assert.equal(r.status, 200);
+    const refused = await r.json();
+    assert.equal(refused.kept, false);
+    assert.equal(refused.stored, false);
+    assert.match(refused.reason, /version 5 of the Training Terms/);
+    assert.ok(![...store.keys()].some((k) => k.includes(talk4)), "nothing of it is stored");
+    assert.equal(usage(), before, "not counted against the day");
+    // Their other uploads go on.
+    const screen2 = "20270102-092000-paint";
+    assert.equal((await up(screen2, "video.h264", new Uint8Array(5000).fill(4))).status, 200);
+    assert.equal((await up(screen2, "frames.jsonl", new TextEncoder().encode('{"t":0}\n'))).status, 200);
+    assert.deepEqual(await (await up(screen2, "meta.json", json({ program: "Paint", seconds_recorded: 60 }))).json(), { stored: true, kept: true });
+    // A version 4 copy agreeing again (for example after updating from version 3) is accepted.
+    r = await req("/v1/terms", "POST", { terms: 4, agreement: receipt({ install_id: copy4, terms_version: 4 }) }, t4);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { terms: 4 });
+    assert.equal((await req("/v1/terms", "POST", { terms: 5, agreement: receipt({ install_id: copy4, terms_version: 4 }) }, t4)).status, 403, "the receipt is for the version sent");
+    assert.equal((await req("/v1/terms", "POST", { terms: 3, agreement: receipt({ install_id: copy4, terms_version: 3 }) }, t4)).status, 409);
+    // After updating to a version 5 copy and agreeing to version 5, conversations are kept.
+    r = await req("/v1/terms", "POST", { terms: 5, agreement: receipt({ install_id: copy4, terms_version: 5 }) }, t4);
+    assert.deepEqual(await r.json(), { terms: 5 });
+    assert.deepEqual(JSON.parse(store.get(`testers/${m4}.json`).body).agreed.map((a) => a.terms), [4, 5]);
+    assert.deepEqual(await (await up(talk4, "meta.json", json(talkMeta))).json(), { stored: true, kept: true });
+    assert.ok(store.has(`inbox/${m4}/${talk4}.json`));
+    // Going back to a version 4 copy and agreeing there doesn't undo the version 5 agreement.
+    r = await req("/v1/terms", "POST", { terms: 4, agreement: receipt({ install_id: copy4, terms_version: 4 }) }, t4);
+    assert.deepEqual(await r.json(), { terms: 5 });
+    assert.equal(store.get(`testers/${m4}.json`).meta.terms, "5");
+    // A version 5 copy joins directly, and its conversations are kept.
+    r = await joinAs(5, receipt({ install_id: "00000000-0000-4000-8000-0000000005a1", terms_version: 5 }), "6.6.6.3");
+    assert.equal(r.status, 200);
+    const { token: t5, tester: m5 } = await r.json();
+    assert.equal(JSON.parse(store.get(`testers/${m5}.json`).body).terms, 5);
+    assert.deepEqual(await (await up("20270102-093000-panoram-conversation", "meta.json", json(talkMeta), t5)).json(), { stored: true, kept: true });
+    // A member below version 4 sends nothing.
+    store.get(`testers/${m5}.json`).meta.terms = "3";
+    assert.equal((await up("20270102-094000-paint", "video.h264", new Uint8Array(10), t5)).status, 409);
+  }
 
   // Skills carry Projord's offline signature when there is one.
   store.set("skills/paint/model.bin", { body: "MODEL" });

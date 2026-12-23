@@ -307,6 +307,166 @@ console.log("ok");
     assert.equal(again.status, 200);
     assert.equal(heard, 0);
   }
+
+  // Joining the Training Program while two versions are accepted (TRAINING_TERMS_ACCEPTED_FROM to
+  // TRAINING_TERMS_VERSION): copies showing version 4 and copies showing version 5 both get
+  // receipts. A page is kept under a version only when the live page shows that version.
+  {
+    const { pageVersion, acceptedFrom } = await import("./src/index.js");
+    const page = (n) => `<main class="legal-page"><p class="legal-date">Version ${n} \u00b7 Effective December 22, 2026</p></main>`;
+    assert.equal(pageVersion(page(5)), 5);
+    assert.equal(pageVersion(page(12)), 12);
+    assert.equal(pageVersion("<!-- Version 5 --><p>no header</p>"), null, "only the header counts");
+    const deployed = (name) => vars.match(new RegExp(`"${name}": "([^"]*)"`))[1];
+    const tenv = {
+      ...env,
+      TRAINING_TERMS_VERSION: deployed("TRAINING_TERMS_VERSION"),
+      TRAINING_TERMS_ACCEPTED_FROM: deployed("TRAINING_TERMS_ACCEPTED_FROM"),
+      TRAINING_TERMS_PUBLISHED: deployed("TRAINING_TERMS_PUBLISHED"),
+    };
+    assert.equal(tenv.TRAINING_TERMS_VERSION, "5");
+    assert.equal(tenv.TRAINING_TERMS_ACCEPTED_FROM, "4");
+    assert.equal(acceptedFrom({ kind: "training" }, tenv), 4);
+    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "" }), 5, "unset: only the current");
+    assert.equal(acceptedFrom({ kind: "training" }, { ...tenv, TRAINING_TERMS_ACCEPTED_FROM: "9" }), 5, "above the current: only the current");
+    assert.equal(acceptedFrom({}, tenv), 4, "Panoram's own terms: only the current (TERMS_VERSION)");
+    let live = page(4);
+    globalThis.fetch = async () => new Response(live);
+    let n = 0;
+    const joining = async (terms_version, notice) => {
+      n++;
+      const k = generateKeyPairSync("ed25519");
+      const r = {
+        kind: "training", record_id: `00000000-0000-4000-8000-${String(900 + n).padStart(12, "0")}`, install_id: `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`,
+        account_id: null, app_version: "0.4.3", os: "windows", arch: "x86_64", language: "en", terms_version, notice_version: 4,
+        said_at_ms: Date.now(), notice_text: notice, notice_sha256: sha(notice), transcript: "I agree.",
+        audio_locked: L.audio_locked, audio_key_id: L.kid, audio_sha256: L.audio_sha256,
+        seal_key: Buffer.from(k.publicKey.export({ format: "jwk" }).x, "base64url").toString("base64"),
+      };
+      r.seal = sign(null, Buffer.from(await sealedText(r)), k.privateKey).toString("base64");
+      return r;
+    };
+    const send = (r) => worker.fetch(new Request("https://x/v1/agreement", { method: "POST", body: JSON.stringify(r) }), tenv);
+    const keptOf = (r) => JSON.parse(store.get(`training/${r.install_id}/${r.record_id}.json`));
+
+    // A copy showing version 4 (released before version 5) joins as before, and its page is kept.
+    const v4 = await joining(4, V3);
+    let res = await send(v4);
+    let out = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(out));
+    assert.equal(out.receipt.kind, "training");
+    assert.equal(out.receipt.terms_version, 4);
+    assert.equal(keptOf(v4).status, "confirmed");
+    assert.equal(store.get("versions/tester-terms-4.html"), page(4));
+    assert.ok(keptOf(v4).tester_terms_sha256 && !("page_archived" in keptOf(v4)));
+    // A member renewing to version 4 from an older copy's answer works too.
+    res = await send(await joining(4, RENEW));
+    assert.equal(res.status, 200);
+
+    // A copy showing version 5 before its page is live (a build from GitHub, say): refused, with
+    // nothing kept and the audio never heard.
+    let heard = 0;
+    const AI = tenv.AI;
+    tenv.AI = { run: async (...a) => (heard++, AI.run(...a)) };
+    const early = await joining(5, RENEW5);
+    const other = await joining(5, RENEW5);
+    res = await send(other);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, "These Training Terms aren't published yet; please use the released Panoram.");
+    assert.ok(![...store.keys()].some((k) => k.includes(other.install_id)), "nothing kept");
+    assert.equal(heard, 0);
+    // A page that shows no version can't confirm it's published either.
+    live = "<html>terms</html>";
+    assert.equal((await send(await joining(5, V3))).status, 409);
+    live = page(4);
+    // Projord's own copy (its seal key in TRAINING_EARLY_KEYS) may agree early: a receipt, but the
+    // live (version 4) page isn't kept as version 5's.
+    tenv.TRAINING_EARLY_KEYS = ` ${"B".repeat(44)}, ${early.seal_key} `;
+    // Another account id doesn't make a copy early: only its seal key does.
+    assert.equal((await send({ ...(await joining(5, V3)), account_id: "owner" })).status, 422, "account_id is sealed");
+    res = await send(early);
+    out = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(out));
+    assert.equal(heard, 1);
+    assert.equal(out.receipt.terms_version, 5);
+    assert.ok(!store.has("versions/tester-terms-5.html"), "the version 4 page isn't stored as version 5");
+    assert.equal(keptOf(early).status, "confirmed");
+    assert.equal(keptOf(early).page_archived, false);
+    assert.equal(keptOf(early).page_version_seen, 4);
+    assert.equal(keptOf(early).accepted_early, true);
+    assert.ok(!("tester_terms_sha256" in keptOf(early)) && !("unpublished" in keptOf(early)));
+    // Still refused for everyone else, version 4 copies still welcome.
+    assert.equal((await send(await joining(5, V3))).status, 409);
+    assert.equal((await send(await joining(4, V3))).status, 200);
+    tenv.TRAINING_EARLY_KEYS = "";
+    // Once the version 5 page is live, everyone's accepted, it's kept, and version 4's kept page
+    // stays as it was.
+    live = page(5);
+    const v5b = await joining(5, V3);
+    res = await send(v5b);
+    assert.equal(res.status, 200);
+    assert.ok(!("accepted_early" in keptOf(v5b)));
+    const later = await joining(5, RENEW5);
+    assert.equal((await send(later)).status, 200, "the page is kept now: no fetch needed");
+    assert.equal(store.get("versions/tester-terms-5.html"), page(5));
+    assert.equal(store.get("versions/tester-terms-4.html"), page(4));
+    assert.ok(keptOf(v5b).tester_terms_sha256 && !("page_archived" in keptOf(v5b)));
+    // A version 4 agreement whose page was never kept, while version 5's is live: kept without it.
+    store.delete("versions/tester-terms-4.html");
+    const v4b = await joining(4, V3);
+    res = await send(v4b);
+    assert.equal(res.status, 200);
+    assert.ok(!store.has("versions/tester-terms-4.html"), "version 5's page isn't stored as version 4's");
+    assert.equal(keptOf(v4b).page_archived, false);
+    assert.equal(keptOf(v4b).page_version_seen, 5);
+    assert.ok(!("accepted_early" in keptOf(v4b)), "an older version was published: no early copy needed");
+
+    // Older than accepted: kept as a true record, no receipt. Newer than current: refused.
+    const v3 = await joining(3, V3);
+    res = await send(v3);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, "outdated");
+    assert.equal(keptOf(v3).status, "outdated");
+    assert.equal((await send(await joining(6, V3))).status, 422);
+    // Version 5 said before it was published: refused; version 4 isn't held to version 5's date.
+    const before = Date.parse(tenv.TRAINING_TERMS_PUBLISHED) - 3 * SKEW_MS;
+    assert.equal(clockProblem({ kind: "training", terms_version: 5, said_at_ms: before }, tenv, Date.now()), "said before these terms were published");
+    assert.equal(clockProblem({ kind: "training", terms_version: 4, said_at_ms: before }, tenv, Date.now()), null);
+
+    // Each version's own page (training-terms/v6) is read first; without one, the plain address.
+    const { versionedUrl, VERSIONED_PAGE } = await import("./src/index.js");
+    assert.equal(VERSIONED_PAGE, "/v{version}");
+    assert.equal(versionedUrl("https://www.projord.com/panoram/training-terms", 6), "https://www.projord.com/panoram/training-terms/v6");
+    const site = new Map();
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      asked.push(String(url));
+      return site.has(String(url)) ? new Response(site.get(String(url))) : new Response("<html>Not found</html>", { status: 404 });
+    };
+    const T = "https://www.projord.com/panoram/training-terms";
+    const t6 = { ...tenv, TRAINING_TERMS_VERSION: "6" };
+    const send6 = (r) => worker.fetch(new Request("https://x/v1/agreement", { method: "POST", body: JSON.stringify(r) }), t6);
+    // No versioned page, plain page still on version 5: version 6 isn't published.
+    site.set(T, page(5));
+    res = await send6(await joining(6, V3));
+    assert.equal(res.status, 409);
+    assert.deepEqual(asked, [`${T}/v6`, T]);
+    // A versioned address that serves another version's page (a fallback page, say) doesn't count.
+    site.set(`${T}/v6`, page(5));
+    assert.equal((await send6(await joining(6, V3))).status, 409);
+    // The version 6 page at its own address: accepted for everyone and kept from there, even while
+    // the plain address still shows version 5.
+    site.set(`${T}/v6`, `${page(6)}<!-- versioned -->`);
+    asked.length = 0;
+    const v6 = await joining(6, V3);
+    res = await send6(v6);
+    assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+    assert.deepEqual(asked, [`${T}/v6`], "the plain address isn't needed");
+    assert.equal(store.get("versions/tester-terms-6.html"), `${page(6)}<!-- versioned -->`);
+    assert.ok(keptOf(v6).tester_terms_sha256 && !("page_archived" in keptOf(v6)) && !("accepted_early" in keptOf(v6)));
+    // A version 4 copy still joins under version 6's settings (here without its page, deleted above).
+    assert.equal((await send6(await joining(4, V3))).status, 200);
+  }
   console.log("offline agreement ok");
 
   // Lessons: only from a confirmed copy, signed with its pinned key.
