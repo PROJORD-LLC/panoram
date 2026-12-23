@@ -628,6 +628,13 @@ impl Frame {
         self.edge.iter().fold((f32::MAX, 0.0), |(lo, hi), &e| (lo.min(e), hi.max(e)))
     }
 
+    /// The main orb's radius, centre, and per direction its edge and rim sweep (app_icon.rs's
+    /// SVG draws from these).
+    #[cfg(test)]
+    pub fn parts(&self) -> (f32, (f32, f32), &[f32], &[f32]) {
+        (self.r, (self.mx, self.my), &self.edge, &self.sweep)
+    }
+
     /// The main orb's edge in the direction (`ox`, `oy`) from its centre: the one [`Frame::paint`]
     /// uses (one of `ANGLES` steps) and the same edge smoothly between the steps, for drawing it
     /// far larger than the bar does (app_icon.rs).
