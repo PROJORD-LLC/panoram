@@ -25,7 +25,6 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 
 /// Projord's widget-signing public keys, by key id (Ed25519, base64). w1 was made on Dec 23, 2026
 /// (projord-ops `widgets-signing`; its private half is only in the publish workflow's secret).
-
 pub const KEYS: &[(&str, &str)] = &[("w1", "FHAatZr41to2p+A4ZpELNzklhe0K1pOYRPV+1OzTEbA=")];
 
 /// What Panoram may hand a widget (sandbox.rs calls it with these): `pointer` (mouse or touch while
