@@ -338,6 +338,12 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&["Mom: did you eat yet?"], &[], "no not yet, I'll make something in a bit", None, "ignore"),
     (&[], &["open Spotify and"], "play my liked songs", None, "command"),
     (&["scroll down"], &[], "a little more", None, "quick"),
+    // A sound found online and refined after it plays (Sound Search, Dec 23, 2026): the main
+    // model reads what the refinement means.
+    (&[], &[], "play a fart sound", None, "command"),
+    (&["play a fart sound", "(Pano replied) Here's a fart sound."], &[], "more gassy", None, "command"),
+    (&["play a drum roll", "(Pano replied) Here's a drum roll."], &[], "shorter", None, "command"),
+    (&["play a door creak", "(Pano replied) Here's a creaking door."], &[], "less echo", None, "command"),
     (&[], &[], "open Chrome", Some("scroll YouTube Shorts in Chrome"), "ignore"),
     (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
     (&[], &[], "hey Sam, thanks for coming", None, "ignore"),

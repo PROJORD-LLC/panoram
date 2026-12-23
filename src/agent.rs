@@ -1154,6 +1154,17 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
             },
+            // A sound found online, played in Panoram's player (found_sounds.rs).
+            crate::found_sounds::PLAY_TOOL => {
+                ctx.ui.caption("Finding a sound");
+                match crate::found_sounds::play(&call.input) {
+                    Ok(out) => {
+                        stats.done.push(crate::truth::Done::Tool(crate::found_sounds::PLAY_TOOL.into()));
+                        Ok(note(&out))
+                    }
+                    Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
+                }
+            }
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {

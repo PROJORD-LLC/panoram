@@ -57,6 +57,7 @@ mod e2e;
 mod engine;
 mod exact;
 mod flights;
+mod found_sounds;
 mod gate;
 mod game_host;
 mod game_sound;

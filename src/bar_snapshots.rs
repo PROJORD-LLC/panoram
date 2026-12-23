@@ -446,6 +446,18 @@ fn every_element_in_the_bar() {
         };
         crate::clip::set_for_test(Some(clip), Some(made(320, 180, [60, 110, 160], [20, 30, 50])));
         save("23-video", &mut shows("Here's the clip.", None, &[]));
+        // A sound Sound Search found, with the credit its licence asks for (found_sounds.rs).
+        let found = crate::clip::State {
+            title: "delphis FART 03.wav".into(),
+            by: "delphidebrain, CC BY 4.0, Freesound via Openverse".into(),
+            playing: true,
+            position: 1.2,
+            duration: 3.5,
+            read_at: std::time::Instant::now(),
+            video: None,
+        };
+        crate::clip::set_for_test(Some(found), None);
+        save("23-found-sound", &mut shows("Here's a wetter one.", None, &[]));
         crate::clip::set_for_test(None, None);
         crate::widgets::checkout::open_for_test(true);
         save("24-checkout", &mut shows("Here's Pro's checkout.", None, &[]));
