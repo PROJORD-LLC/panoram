@@ -3,15 +3,18 @@
 //
 //   accounts.projord.com (and the Wallet)  pa-launch/site/src/orb/
 //   projord.com                            projord/js/components/orb/
+//   gate.projord.com (Projord AI's Gate)   projord-ai/cloud/gate/orb/
 //
 // Run after changing src/orb.rs or orb-loader.js:
-//   node web/orb/build.mjs [--accounts <pa-launch repo>] [--projord <projord repo>]
+//   node web/orb/build.mjs [--accounts <pa-launch repo>] [--projord <projord repo>] [--gate <projord-ai repo>]
+//   [--only accounts,projord,gate]
 // (by default the folders beside this repo). Needs the wasm32-unknown-unknown
 // target (rustup target add wasm32-unknown-unknown).
 //
 // The colours are Projord's one list (pa-launch shared/look.js, ORBS.pro: Pano's
 // blue): the accounts site reads it there; projord.com, another repo, gets a
-// copy written here.
+// copy written here. Gate, a status page, gets every tone (ORBS): its orb's
+// colour says how Pano's services are.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -27,6 +30,8 @@ const arg = (name, fallback) => {
 };
 const accounts = arg('--accounts', join(repos, 'pa-launch'));
 const projord = arg('--projord', join(repos, 'projord'));
+const gate = arg('--gate', join(repos, 'projord-ai'));
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',') : null;
 
 // A cdylib only here (an rlib besides makes it bigger); tests/ uses the rlib.
 execFileSync('cargo', ['test', '--release', '-q'], { cwd: here, stdio: 'inherit' });
@@ -44,16 +49,24 @@ const source = generated("pa-launch shared/look.js (ORBS.pro, Pano's blue: Projo
 
 const sites = [
   {
+    name: 'accounts',
     dir: join(accounts, 'site/src/orb'),
     colors: `${source}import { ORBS } from '../../../shared/look.js';\n\nexport const ORB_COLORS = ORBS.pro;\n`,
   },
   {
+    name: 'projord',
     dir: join(projord, 'js/components/orb'),
     colors: `${source}export const ORB_COLORS = ${JSON.stringify(ORBS.pro)};\n`,
   },
+  {
+    name: 'gate',
+    dir: join(gate, 'cloud/gate/orb'),
+    colors: `${generated("pa-launch shared/look.js (ORBS: Projord's one colour list)")}export const ORBS = ${JSON.stringify(ORBS)};\nexport const ORB_COLORS = ORBS.pro;\n`,
+  },
 ];
 
-for (const { dir, colors } of sites) {
+for (const { name, dir, colors } of sites) {
+  if (only && !only.includes(name)) continue;
   if (!statSync(dirname(dir), { throwIfNoEntry: false })) {
     console.log(`skipped ${dir}: not found`);
     continue;
