@@ -207,6 +207,8 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
                 Buy::Plan(p, per) => format!("Should I open the checkout for {} by the {per}?", title(p)),
                 Buy::Pack(d) => format!("Should I open the checkout for the ${d} credit pack?"),
             };
+            // The Wallet's default card, shown and named with the question when Stripe's form offers it (wallet.rs).
+            let q = crate::wallet::with_default_card(q);
             crate::screen_guard::ask_spoken(&q, "open a checkout")?;
             match checkout_url(&what)? {
                 Checkout::Url(url) => {
