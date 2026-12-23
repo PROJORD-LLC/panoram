@@ -49,10 +49,10 @@ pub enum Sound {
     Waiting,
     /// A D G: "built for two", home.
     TaskFinished,
-    /// A D B G: "I'm half cra-zy". Pano starts using the mouse and keyboard (control.rs).
+    /// D4 G4 B4 A4: "u-pon the seat". Pano starts using the mouse and keyboard (control.rs).
     /// Placeholder file until the owner's: assets/sounds/take_control.wav.
     TakeControl,
-    /// A B A: "love of you". Pano hands the mouse and keyboard back (control.rs).
+    /// A4 B4 G4 D4: "u-pon the seat" backwards. Pano hands the mouse and keyboard back (control.rs).
     /// Placeholder file until the owner's: assets/sounds/hand_back.wav.
     HandBack,
 }
