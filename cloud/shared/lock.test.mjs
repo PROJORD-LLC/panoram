@@ -2,7 +2,7 @@
 // open, whole and streamed; changed or cut-short ones don't.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isSealed, openBytes, openStream, openedSize } from "./lock.js";
+import { isSealed, openBytes, openStream, openedSize, sealBytes, sealStream, sealedSize, trainerKey } from "./lock.js";
 
 // A key pair for this test only: it seals nothing real. lock.sample.bin was sealed to its public
 // half by Panoram's own code (src/lock.rs, write_js_sample) under the id "t9".
@@ -106,4 +106,23 @@ await assert.rejects(openBytes({}, good));
 // Plain files (from copies before sealing) aren't taken for sealed ones.
 assert.ok(!isSealed(new TextEncoder().encode('{"program":"x"}')));
 assert.ok(!isSealed(new Uint8Array([0, 0, 0, 1, 0x67])));
+// Sealing again to the trainer: what this side seals opens with the trainer's key, whole and
+// streamed, at sizes around chunk edges; the stated size is exact.
+const to = trainerKey({ PROJORD_TRAINER_LOCK_PUBLIC_KEY: `t9:${TEST_PUBLIC}` });
+assert.equal(to.id, "t9");
+assert.equal(trainerKey({}), null);
+assert.throws(() => trainerKey({ PROJORD_TRAINER_LOCK_PUBLIC_KEY: "no-colon" }));
+for (const n of [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK, 5 * CHUNK + 3]) {
+  const plain = sample(n);
+  const whole = await sealBytes(to, plain);
+  assert.equal(whole.length, sealedSize(n, "t9"), `sealed size of ${n}`);
+  assert.deepEqual(await openBytes(env, whole), plain, `sealed bytes of ${n}`);
+  const s = await sealStream(to, streamOf(plain), n);
+  const streamedSealed = await readAll(s.body);
+  assert.equal(streamedSealed.length, s.size, `sealed stream size of ${n}`);
+  assert.deepEqual(await openBytes(env, streamedSealed), plain, `sealed stream of ${n}`);
+}
+// A stream longer or shorter than it said errors.
+await assert.rejects((async () => readAll((await sealStream(to, streamOf(sample(100)), 99)).body))());
+await assert.rejects((async () => readAll((await sealStream(to, streamOf(sample(100)), 101)).body))());
 console.log("lock.js ok");

@@ -29,6 +29,13 @@
     // 2027-01-15T00:00:00Z) when that release ships. Members who joined before and haven't agreed
     // to version 4 have their earlier recordings deleted 30 days after it. Empty: nothing is
     // deleted for that reason.
-    "TERMS_RELEASED": "2026-12-22"
+    "TERMS_RELEASED": "2026-12-22",
+    // The trainer's public key ("<id>:<base64>"): every file stored is sealed to it, so only the
+    // trainer opens it (cloud/shared/lock.js). The private half is only the trainer's: the Modal
+    // secret's PROJORD_TRAINER_LOCK_KEY_TR1, and lock-tr1.key in %LOCALAPPDATA%\Panoram\training\keys
+    // on the owner's computer (keep a copy in the password manager: without it nothing stored
+    // since sealing began can be read). Made Dec 23, 2026 with ../shared/make-lock-key.mjs tr1.
+    // Never give this service the private half.
+    "PROJORD_TRAINER_LOCK_PUBLIC_KEY": "tr1:0AyRHqcdrsz4+c/NhmTRNbLzwLTYjNU3vvQTsrR7/V4="
   }
 }

@@ -3,18 +3,24 @@
 //
 // It deletes, from the panoram-training bucket:
 //   - uploads whose meta.json never arrived (the recording was never finished) after 7 days;
-//   - recordings 3 years after they were made (the Training Terms' limit);
+//   - recordings 1 year after they were made (the owner's decision of Dec 23, 2026; the Training
+//     Terms' limit from version 5);
 //   - recordings of someone who's no longer a member (left while an upload was still arriving);
 //   - recordings made before the version 4 terms by a member who hasn't agreed to version 4, once
 //     30 days have passed since version 4 was released (TERMS_RELEASED in wrangler.jsonc). Until
 //     they agree, the trainer doesn't use them either (projord-ai/training/pano_train/loop.py).
 // Each deletes the recording's inbox entry too.
+//
+// Then sealStored() seals, to the trainer's key, files stored before the service sealed what it
+// stores (a few GB a day, so a large backlog takes several days). The original upload time goes
+// with each in its metadata ("uploaded"), so sealing never makes a recording look newer.
 
 import { envFirst } from "../../shared/env.js";
+import { sealStream } from "../../shared/lock.js";
 
 const DAY = 24 * 3600 * 1000;
 export const UNFINISHED_MS = 7 * DAY;
-export const KEEP_MS = (3 * 365 + 1) * DAY; // three years, a leap day included
+export const KEEP_MS = 366 * DAY; // one year, a leap day included
 export const AGREE_WITHIN_MS = 30 * DAY;
 
 /** When a recording was made: its name starts with the computer's local time (20261220-143000),
@@ -30,7 +36,7 @@ export function recordedAt(session, firstUpload) {
 }
 
 /** Every object under a prefix, page by page. */
-async function* listAll(bucket, prefix, include) {
+export async function* listAll(bucket, prefix, include) {
   let cursor;
   do {
     const page = await bucket.list({ prefix, cursor, limit: 1000, ...(include ? { include } : {}) });
@@ -57,11 +63,13 @@ export async function members(bucket) {
 export async function purge(bucket, { now = Date.now(), termsVersion, released = null } = {}) {
   const who = await members(bucket);
   const sessions = new Map();
-  for await (const o of listAll(bucket, "recordings/")) {
+  for await (const o of listAll(bucket, "recordings/", ["customMetadata"])) {
     const [, member, session] = o.key.split("/");
     const key = `${member}/${session}`;
     const s = sessions.get(key) || { member, session, keys: [], first: Infinity, last: 0, complete: false };
-    const up = new Date(o.uploaded).getTime();
+    // Sealed after it arrived: the time it first arrived is in its metadata.
+    const at = Date.parse(o.customMetadata?.uploaded || "");
+    const up = Number.isNaN(at) ? new Date(o.uploaded).getTime() : at;
     s.keys.push(o.key);
     s.first = Math.min(s.first, up);
     s.last = Math.max(s.last, up);
@@ -69,12 +77,12 @@ export async function purge(bucket, { now = Date.now(), termsVersion, released =
     sessions.set(key, s);
   }
   const deadline = released == null ? null : released + AGREE_WITHIN_MS;
-  const counts = { unfinished: 0, three_years: 0, not_a_member: 0, not_agreed: 0, kept: 0 };
+  const counts = { unfinished: 0, one_year: 0, not_a_member: 0, not_agreed: 0, kept: 0 };
   for (const s of sessions.values()) {
     const terms = who.get(s.member);
     let why = null;
     if (terms === undefined) why = "not_a_member";
-    else if (now - recordedAt(s.session, s.first) > KEEP_MS) why = "three_years";
+    else if (now - recordedAt(s.session, s.first) > KEEP_MS) why = "one_year";
     else if (!s.complete && now - s.last > UNFINISHED_MS) why = "unfinished";
     else if (deadline != null && now >= deadline && terms < termsVersion && s.first < released) why = "not_agreed";
     if (!why) {
@@ -86,6 +94,47 @@ export async function purge(bucket, { now = Date.now(), termsVersion, released =
     counts[why]++;
   }
   return counts;
+}
+
+// How much sealStored() seals in one daily run.
+export const SEAL_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+export const SEAL_MAX_FILES = 5000;
+
+/**
+ * Seals every stored recording file that isn't sealed yet (no "sealed" in its metadata) to `to`
+ * ({ id, pub }, lock.js trainerKey), up to the limits; the rest wait for the next run. Returns
+ * { sealed, bytes, left } (left: whether some weren't reached).
+ */
+export async function sealStored(bucket, to, { maxBytes = SEAL_MAX_BYTES, maxFiles = SEAL_MAX_FILES } = {}) {
+  const out = { sealed: 0, bytes: 0, left: false };
+  for await (const o of listAll(bucket, "recordings/", ["customMetadata"])) {
+    if (o.customMetadata?.sealed) continue;
+    if (out.sealed >= maxFiles || out.bytes + o.size > maxBytes) {
+      out.left = true;
+      break;
+    }
+    const obj = await bucket.get(o.key);
+    if (!obj) continue; // deleted meanwhile
+    const sealed = await sealStream(to, obj.body, obj.size);
+    const fixed = new FixedLengthStream(sealed.size);
+    const piped = sealed.body.pipeTo(fixed.writable);
+    piped.catch(() => {}); // a failure shows in the put
+    const uploaded = obj.customMetadata?.uploaded || new Date(obj.uploaded).toISOString();
+    // Only over the same file: one deleted meanwhile (the member deleted it or left) stays deleted.
+    const done = await bucket.put(o.key, fixed.readable, {
+      onlyIf: { etagMatches: obj.etag },
+      httpMetadata: obj.httpMetadata,
+      customMetadata: { ...(obj.customMetadata || {}), sealed: to.id, uploaded },
+    });
+    if (!done) {
+      fixed.readable.cancel().catch(() => {});
+      continue;
+    }
+    await piped;
+    out.sealed++;
+    out.bytes += o.size;
+  }
+  return out;
 }
 
 /** Reports a run to Panoram's database (panoram_job_report). Needs SUPABASE_URL,
