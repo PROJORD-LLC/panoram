@@ -16,7 +16,10 @@ path = "src/main.rs"
 
 [dependencies]
 ab_glyph = "0.2"
-eframe = "0.38"
+# The event loop and the hidden window behind the taskbar button; the bubble draws itself
+# (overlay.rs), so none of egui's fonts, clipboard, links or accessibility. wgpu is already built
+# in for neural/.
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11"] }
 xcap = "0.10"
 enigo = "0.6"
 cpal = "0.18"
@@ -56,8 +59,7 @@ webpki-roots = "1"
 # Runs downloaded widgets (widgets/addon/): an interpreter, so no JIT (no macOS JIT entitlement),
 # with fuel to cap each frame's work and no WASI: a widget reaches only what Panoram hands it.
 wasmi = { version = "2", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
-# Reads a copied API key when you say "I've copied my key" (connect.rs). Already in the build
-# through eframe.
+# Reads a copied API key when you say "I've copied my key" (connect.rs).
 arboard = { version = "3.7", default-features = false }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 # The time in other places (exact/zones.rs): the IANA time zone database, compiled in, and this
@@ -151,8 +153,13 @@ x11rb = { version = "0.13", features = ["randr", "shape", "xinput"] }
 # already brings in.
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
+# Loads the Wayland libraries when Panoram starts rather than linking them, so it also starts on
+# computers without them (winit's default, kept with eframe's default features off).
+winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
+# Reads copied text on Wayland too (connect.rs), as eframe's clipboard did.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 # The accessibility bus (AT-SPI), to read a control's name before Panoram presses it
-# (screen_guard/read.rs). The version eframe's accessibility support already brings in.
+# (screen_guard/read.rs).
 zbus = "5"
 
 [profile.release]

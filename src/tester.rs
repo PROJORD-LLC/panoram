@@ -612,7 +612,6 @@ pub struct Pending {
     pub id: String,
     pub program: String,
     pub window: String,
-    pub started: String,
     pub seconds: f64,
     pub bytes: u64,
     /// Uploaded: only its picture and description are still here.
@@ -653,7 +652,6 @@ fn scan() -> Vec<Pending> {
             id: e.file_name().to_string_lossy().to_string(),
             program: meta["program"].as_str().unwrap_or_default().to_string(),
             window: meta["window_title"].as_str().unwrap_or_default().to_string(),
-            started: meta["started"].as_str().unwrap_or_default().to_string(),
             seconds: meta["seconds_recorded"].as_f64().unwrap_or(0.0),
             bytes,
             sent: sent.is_some(),
@@ -680,24 +678,6 @@ fn forget_pending() {
     if let Ok(mut g) = PENDING.lock() {
         *g = None;
     }
-}
-
-/// A small picture from the clip (about five seconds in), made from its video the first time
-/// it's asked for and kept as `thumb.jpg` next to it (which is never uploaded).
-pub fn thumbnail(id: &str) -> Option<image::RgbImage> {
-    if id.is_empty() || id.contains(['/', '\\', '.']) {
-        return None;
-    }
-    let dir = folder().join(id);
-    let path = dir.join("thumb.jpg");
-    if let Ok(img) = image::open(&path) {
-        return Some(img.to_rgb8());
-    }
-    // Clips from before locking, still in the open; others have their picture made when sealed.
-    let video = lock::read_file(&dir.join("video.h264"), None).ok()?;
-    let img = picture(&video)?;
-    let _ = img.save(&path);
-    Some(img)
 }
 
 /// A picture from about five seconds into a video.
@@ -757,9 +737,6 @@ fn unsend(id: &str) -> Result<()> {
 pub fn unsupported() -> Option<&'static str> {
     (!cfg!(any(windows, unix))).then_some("Training works on Windows, macOS and Linux only.")
 }
-
-/// The keys that pause and resume recording here ("Control+Option+P" on a Mac).
-pub const PAUSE_KEYS: &str = os::PAUSE_KEYS;
 
 /// What a member needs to allow before the screen and keys can be recorded, said after joining:
 /// macOS asks for Screen Recording and Input Monitoring (the system's own windows open for
