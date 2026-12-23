@@ -1,0 +1,25 @@
+{
+  "tool": "wait_for_screen_change",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/hands.rs",
+      "start": "\"wait_for_screen_change\" =>"
+    },
+    {
+      "file": "src/hands.rs",
+      "start": "fn parse_strokes("
+    }
+  ],
+  "code_sha256": "f1f9b113f5ae3bd292c2ebd4f46f74f232924501a5acd61b0ec4fe175264a11d",
+  "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-23",
+  "fact": "The system parses a JSON input defining drawing actions, extracting stroke data (points and smoothness flags) and button types, while enforcing strict limits on the number of strokes and total points to prevent resource exhaustion or performance degradation.",
+  "fact_code_sha256": "f1f9b113f5ae3bd292c2ebd4f46f74f232924501a5acd61b0ec4fe175264a11d",
+  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_approved": false,
+  "fact_rejected": false
+}

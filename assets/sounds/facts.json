@@ -1,26 +1,29 @@
 {
   "Intro": {
     "sound": "Intro",
-    "fact": "The program plays a distinct introductory chime and displays a welcome overlay while simultaneously recording that the introduction has been viewed to prevent it from playing again on subsequent sessions.",
+    "fact": "The application plays a distinct introductory chime upon first launch to signal the start of the session, distinguishing it from the generic start sound used on subsequent openings.",
     "lyrics": "Dai-sy, Dai-sy",
     "notes": "D4 B3 G3 D3",
     "sources": [
       {
+        "file": "src/overlay.rs",
+        "start": "pub fn opening() -> bool {"
+      },
+      {
         "file": "src/main.rs",
-        "start": "if start_asleep {"
+        "start": "if !start_asleep && !overlay::opening() {"
       }
     ],
-    "code_sha256": "dcc262d6eff0e0d133b18b4d7a783a02a5677f9b49755a8dd76252512af08091",
-    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "code_sha256": "540a57a98fca4c13fd0944a2bb14c7f0d77837418e01812faa955fed75ef0845",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-22",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-22"
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   },
   "Start": {
     "sound": "Start",
-    "fact": "The program initiates a listening sequence by displaying a visual meter and playing an auditory cue to signal that the system is now awake and ready to process incoming audio.",
+    "fact": "The application initiates a startup sequence by playing a distinct chime to signal that the interface is waking up and ready for interaction, distinguishing between a fresh launch (playing the \"Intro\" sound) and a subsequent wake-up (playing the \"Start\" sound).",
     "lyrics": "Dai-sy",
     "notes": "D4 B3",
     "sources": [
@@ -33,17 +36,20 @@
         "start": "Step::Wake(text) => {"
       },
       {
+        "file": "src/overlay.rs",
+        "start": "pub fn opening() -> bool {"
+      },
+      {
         "file": "src/main.rs",
-        "start": "if start_asleep {"
+        "start": "if !start_asleep && !overlay::opening() {"
       }
     ],
-    "code_sha256": "708cf1dd907b13fa6b5432b2b476a241718653221bb5601655ed352316b0b735",
-    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "code_sha256": "71a0bd377faca08291b52ff76d5289187c23a0e57558b9e6cb9f6774d9e14ae8",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-22",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-22"
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   },
   "Quit": {
     "sound": "Quit",
@@ -70,7 +76,7 @@
   },
   "Sleep": {
     "sound": "Sleep",
-    "fact": "The program enters a low-power listening state where it pauses active operations and waits exclusively for a specific wake word before resuming interaction.",
+    "fact": "The application plays a gentle chime to indicate that it is entering a low-power, listening-only state (sleep mode), confirming that it has stopped processing general commands and is now waiting specifically for its name to wake up.",
     "lyrics": "-sy",
     "notes": "D3",
     "sources": [
@@ -83,17 +89,16 @@
         "start": "fn go_to_sleep("
       }
     ],
-    "code_sha256": "869a24f1827c3dae0ecffe192565ef4ddc3770ed715decabb69baf4a9030be4b",
-    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "code_sha256": "d6ef721a8cbbb6764fff21b427fa9954b8285f406ea2e962bf86ebea4bd72a88",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-22",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-22"
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   },
   "Stopped": {
     "sound": "Stopped",
-    "fact": "The sound signals that an active task or ongoing speech has been successfully canceled and halted.",
+    "fact": "The application plays a distinct \"Stopped\" chime to audibly confirm that a running task has been successfully cancelled or interrupted, whether triggered by the user pressing Escape, speaking a stop phrase, or explicitly invoking the stop intent.",
     "lyrics": "sweet",
     "notes": "A3, short",
     "sources": [
@@ -110,13 +115,12 @@
         "start": "            Intent::Stop => {"
       }
     ],
-    "code_sha256": "862c804a271914a6ec77358892ddd7481aea30a7304a87b0c6e5bfe9a16035ad",
-    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "code_sha256": "b8cfcbb306974433972c8eca9b1abf7b1f69dc7fb71f04a5f6aeee0e116d0e5f",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-22",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-22"
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   },
   "HeardNothing": {
     "sound": "HeardNothing",

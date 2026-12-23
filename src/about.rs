@@ -100,7 +100,8 @@ const VOICE: &[(&str, &str)] = &[
 
 /// What Pano can't do. Each is a limit of the code as built: the speech model, the screenshots,
 /// the chat kept in memory.
-/// What the orb in the bar shows (orb.rs, part P), so Pano can explain it when asked.
+/// What the orb in the bar shows (orb.rs, part P), so Pano can explain it when asked. Replaced by
+/// the open model's sentence about each look (looks.rs) once the owner approved every one.
 const ORB: &str = "The orb in the bar: blue normally, orange for a warning, red only while asking before something that can't be undone, green for a moment when something lasting is done. It splits into six small orbs while a model or voice downloads, has one small orb circling it while searching the web, shows a ring of what's left when under half of the usage is left (green, then orange, then red), ripples with Pano's voice while speaking, shakes once when retrying, nods once when it didn't catch something, and dims slowly with no internet. An answer from a web search starts with the sites' icons, fetched through Projord so the sites don't learn what was asked.";
 
 fn limits() -> Vec<String> {
@@ -192,6 +193,11 @@ pub fn facts() -> String {
     ));
     line(format!("Built in Rust, with {}.", env!("PANORAM_LIBS")));
     line("Sounds: the intro chime that plays the first time Panoram starts is a nod to \"Daisy Bell\" (Harry Dacre, 1892), the first song sung by a computer, at Bell Labs in 1961. Pano can sing its chorus in an old computer voice when asked for a song.".into());
+    // Pano's approved sentences about each of its sounds (looks.rs).
+    let sounds = crate::looks::sound_facts();
+    if !sounds.is_empty() {
+        line(sounds.join(" "));
+    }
     let speech = SPEECH.lock().ok().and_then(|s| s.clone());
     line(match speech {
         Some(place) => format!("Speech recognition: {}, on this computer, on {place}.", speech_model()),
@@ -258,7 +264,8 @@ pub fn facts() -> String {
         None => "Not signed in to a Projord account.".into(),
     });
     line(format!("Training Program: {}.", if crate::tester::joined() { "joined" } else { "not joined" }));
-    line(ORB.into());
+    // Pano's sentences about every look the bar shows (looks.rs), once the owner approved each.
+    line(crate::looks::look_facts().map(|f| f.join(" ")).unwrap_or_else(|| ORB.into()));
 
     out.push_str("What Pano can do with the AI:\n");
     let tools: Vec<&'static str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();
@@ -268,8 +275,8 @@ pub fn facts() -> String {
         }
     }
     out.push_str("Things Pano handles on this computer, with no AI, in whatever words people use:\n");
-    for (sentence, _) in VOICE {
-        out.push_str(&format!("- {sentence}\n"));
+    for (sentence, example) in VOICE {
+        out.push_str(&format!("- {}\n", voice_sentence(sentence, example)));
     }
     out.push_str("What Pano can't do:\n");
     for l in limits() {
@@ -282,6 +289,20 @@ pub fn facts() -> String {
         crate::tester::TERMS_URL
     ));
     out
+}
+
+/// VOICE sentences the open model writes as a subject (descriptions/subjects/<subject>.json), by
+/// the entry's example: (example, subject).
+const VOICE_SUBJECTS: &[(&str, &str)] = &[("speak spanish", "languages")];
+
+/// A VOICE sentence: the open model's for its subject once it's in use (descriptions.rs
+/// `subject_fact`), else the built-in one.
+fn voice_sentence(sentence: &str, example: &str) -> String {
+    VOICE_SUBJECTS
+        .iter()
+        .find(|(e, _)| *e == example)
+        .and_then(|(_, subject)| crate::descriptions::subject_fact(subject))
+        .unwrap_or_else(|| sentence.to_string())
 }
 
 /// The subject of Pano's sentence about Projord's AI (descriptions/subjects/projord_ai.json).
@@ -607,6 +628,13 @@ mod tests {
     }
 
     /// Every voice command described is one its matcher recognises.
+    #[test]
+    fn voice_subjects_name_a_voice_sentence() {
+        for (example, subject) in VOICE_SUBJECTS {
+            assert!(VOICE.iter().any(|(_, e)| e == example), "{subject}: no VOICE entry with the example {example:?}");
+        }
+    }
+
     #[test]
     fn voice_commands_are_real() {
         let recognised = |p: &str| handled_here(p, &[]);

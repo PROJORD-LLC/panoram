@@ -1,0 +1,318 @@
+{
+  "Calm": {
+    "look": "Calm",
+    "fact": "The interface dynamically adjusts its color scheme based on the current message's tone: it defaults to a professional blue (\"pro\") for normal updates, but shifts to orange for warnings, red/stop for confirmations, or green/plus for successes, while also incorporating the Orb's specific color preferences for normal states.",
+    "sources": [
+      {
+        "file": "src/ui_state.rs",
+        "start": "pub enum Tone {"
+      },
+      {
+        "file": "src/overlay.rs",
+        "start": "fn want_colours("
+      }
+    ],
+    "code_sha256": "228f349060fb7db73e133aecb02d3c1d3c2caed0f06fe379a8d1e0cf1964060a",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Asking": {
+    "look": "Asking",
+    "fact": "The application dynamically adjusts the visual color scheme of its interface based on the current context, shifting from a standard professional look to distinct hues like orange for warnings, red for confirmations, or green for success to provide immediate visual cues about the system's state.",
+    "sources": [
+      {
+        "file": "src/ui_state.rs",
+        "start": "pub enum Tone {"
+      },
+      {
+        "file": "src/overlay.rs",
+        "start": "fn want_colours("
+      }
+    ],
+    "code_sha256": "228f349060fb7db73e133aecb02d3c1d3c2caed0f06fe379a8d1e0cf1964060a",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Done": {
+    "look": "Done",
+    "fact": "The system visually confirms a successful operation by popping the orb to a \"Done\" state, triggering an animation that signifies the task has been completed without error.",
+    "sources": [
+      {
+        "file": "src/overlay.rs",
+        "start": "if shown.tone == Tone::Success {"
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn pop("
+      }
+    ],
+    "code_sha256": "80b98cc3a1b72bda7e37d38d6bdc177f2067827b253cb7b3cd192944348530dd",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Transfer": {
+    "look": "Transfer",
+    "fact": "The program displays a visual indicator (likely an icon or animation) to signify that data or state is currently being transferred between components, providing immediate visual feedback on the system's activity status.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn transfer()"
+      }
+    ],
+    "code_sha256": "f41ea1a975e53a64d8dba9d48ef1b4a1077335e90f0e58fc6f7820703991a2bc",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Searching": {
+    "look": "Searching",
+    "fact": "The program displays a visual indicator (likely an icon or text) to inform the user that it is currently searching for information or processing a request.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn searching()"
+      }
+    ],
+    "code_sha256": "3cdcaa35cfd7eca3543ca7f1d13b36b33620fd70123453e4b466dfb010587bdb",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Speaking": {
+    "look": "Speaking",
+    "fact": "The function updates the current voice volume level and triggers the overlay to wake up (displaying a visual indicator) only when the voice transitions from silence to speaking, ensuring the UI reflects the active state without unnecessary flickering.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn speaking("
+      }
+    ],
+    "code_sha256": "9cc0c9d7d17fe799a3b8cdad7a94b77670ef368cc517d8f7bf2b2892da881878",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "StepDone": {
+    "look": "StepDone",
+    "fact": "The application updates its internal state to record the completion of a specific procedural step, ensuring that duplicate step entries are avoided before storing the new text in the history.",
+    "sources": [
+      {
+        "file": "src/overlay.rs",
+        "start": "if self.steps.last().map(String::as_str) != Some(text) {"
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn step_done("
+      }
+    ],
+    "code_sha256": "5c5dabc081647e815b3453e95f7f57875e9de4b8dec42bd3818a3100ef557ea9",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Retrying": {
+    "look": "Retrying",
+    "fact": "The application triggers a visual overlay update to indicate that an operation is being retried, providing immediate visual feedback to the user about the system's attempt to resolve an issue.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn retrying()"
+      }
+    ],
+    "code_sha256": "662d2cddddf8a3498d82a7087cdb3803c621e0fb74d52011be4ab359956af5ba",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Unclear": {
+    "look": "Unclear",
+    "fact": "The function triggers a visual overlay to prompt the user for clarification while simultaneously playing an auditory chime to indicate that the system did not understand the previous input.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn unclear()"
+      }
+    ],
+    "code_sha256": "7f95254b94c354e23f4137e9615c7347c4051ffb3b886e0fadf5389eb978ada8",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Offline": {
+    "look": "Offline",
+    "fact": "The application checks its internet connectivity status; if the connection is lost, it updates the offline timestamp and wakes the overlay to display an \"Offline\" indicator, ensuring the user is immediately aware of the network state change.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn online("
+      }
+    ],
+    "code_sha256": "031b3665b696553ea276b319cb79139e7174a0c04cd6ae5c65d258d5be17da40",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "WalletCard": {
+    "look": "WalletCard",
+    "fact": "The application presents a visual representation of a wallet card on the screen, updating its 3D position and orientation to create a realistic, floating effect that invites user interaction.",
+    "sources": [
+      {
+        "file": "src/paycard.rs",
+        "start": "pub fn offer("
+      },
+      {
+        "file": "src/paycard.rs",
+        "start": "pub fn frame("
+      }
+    ],
+    "code_sha256": "19459241bcb1fddddba9567545d0123d4bd064875da2283d085d479c6867bf48",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Cards": {
+    "look": "Cards",
+    "fact": "The function filters and limits a list of cards to display only the most recent, non-empty entries, ensuring the interface remains performant by capping the number of cards and lines per card before storing the result in a shared state.",
+    "sources": [
+      {
+        "file": "src/cards.rs",
+        "start": "pub fn offer("
+      }
+    ],
+    "code_sha256": "7a5dbc71361e44418491efe4e298a3aa1efbbb201fe38cdfdbd43fed873bf0d4",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Player": {
+    "look": "Player",
+    "fact": "The system monitors the media player's state to automatically display the current track's information (like title and artist) in the interface whenever a new song begins playing, ensuring the user is always aware of what is currently being played.",
+    "sources": [
+      {
+        "file": "src/media.rs",
+        "start": "pub fn shown()"
+      },
+      {
+        "file": "src/media.rs",
+        "start": "pub fn show_when_anything_plays("
+      }
+    ],
+    "code_sha256": "ad75b33b32a77ca0ec033bd3ae1a3c8605a01070e125be8afc42a039c0b11336",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "CheckoutRoom": {
+    "look": "CheckoutRoom",
+    "fact": "The code calculates the precise screen coordinates and dimensions for the \"Checkout\" room overlay by combining the user's current lead position with the room's raw block data, ensuring the UI element aligns correctly with the player's perspective.",
+    "sources": [
+      {
+        "file": "src/bar_media.rs",
+        "start": "pub fn checkout_room("
+      }
+    ],
+    "code_sha256": "8ec7df72ccab11c1301e4b2373b9bddaf72fc0eff9e3b22569ea6e3fb00c3da0",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "UsageRing": {
+    "look": "UsageRing",
+    "fact": "The application updates a visual \"Usage Ring\" to display the remaining battery or resource life, dynamically blending colors from red (critical) to orange (warning) to green (healthy) based on the current usage level, ensuring the indicator accurately reflects the system's status while accounting for both projected and actual remaining time.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn key_usage("
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn usage_left()"
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub(crate) fn usage_colour("
+      }
+    ],
+    "code_sha256": "588523a293b07699c98da0e213b321c3ae31f5d18a81d6346de329cd6a2045df",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "Warning": {
+    "look": "Warning",
+    "fact": "The application dynamically adjusts its visual color scheme to reflect the current state of the interaction: it uses standard colors for normal operations, switches to orange (often indicating a warning or offline status), and highlights specific tones like \"Warning,\" \"Confirm,\" and \"Success\" with distinct colors to guide the user's attention to critical feedback.",
+    "sources": [
+      {
+        "file": "src/ui_state.rs",
+        "start": "pub enum Tone {"
+      },
+      {
+        "file": "src/overlay.rs",
+        "start": "fn want_colours("
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn wants_orange("
+      }
+    ],
+    "code_sha256": "c15b67a8bc25326587e59f9afc2e829508ece1c79d7b64d70e92bc4be9485c66",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "SourceIcons": {
+    "look": "SourceIcons",
+    "fact": "The code extracts a canonical domain name from a URL (stripping protocol, subdomains like \"www.\", and IP-like patterns) to serve as a unique key, then retrieves an associated icon image from a cache, falling back to a \"missing\" placeholder or fetching from a network source if the icon hasn't been loaded recently.",
+    "sources": [
+      {
+        "file": "src/icons.rs",
+        "start": "pub fn site_key("
+      },
+      {
+        "file": "src/icons.rs",
+        "start": "pub fn get("
+      }
+    ],
+    "code_sha256": "ba9fa963acf428224087f88c4a58ef240d483e2ea853ad8b40db834a921317bc",
+    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  }
+}

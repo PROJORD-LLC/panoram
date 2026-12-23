@@ -1227,9 +1227,16 @@ pub const REQUEST_TOOL: &str = "request_permission";
 /// request_permission`); Claude doesn't write it. Marked until then.
 pub const REQUEST_DESC: &str = "(description not written yet)";
 
-/// What the AI reads when a press is refused for want of a request. For the open model to write,
-/// as above; marked until then. The data after it (the tool and the kind) is filled in by code.
+/// What the AI reads when a press is refused for want of a request. For the open model to write
+/// (`python -m steer write message needs_request`); descriptions/messages/needs_request.json
+/// replaces it once the owner approves it. Marked until then. The data after it (the tool and the
+/// kind) is filled in by code.
 const NEEDS_REQUEST: &str = "(refusal line not written yet)";
+
+/// The refusal line in use: the owner-approved one, else [`NEEDS_REQUEST`].
+fn needs_request_line() -> String {
+    crate::descriptions::message("needs_request").unwrap_or_else(|| NEEDS_REQUEST.to_string())
+}
 
 /// The request tool's arguments.
 pub fn request_schema() -> serde_json::Value {
@@ -1371,12 +1378,17 @@ fn needs_request(what: What, for_good: bool) -> NotDone {
     if for_good {
         data["for_good"] = true.into();
     }
-    NotDone(format!("Not done: this would {}. {NEEDS_REQUEST} {data}", what.doing()))
+    NotDone(format!("Not done: this would {}. {} {data}", what.doing(), needs_request_line()))
 }
 
-/// What the AI reads when it tried to type a secret. For the open model to write, as above;
-/// marked until then.
+/// What the AI reads when it tried to type a secret. For the open model to write (`python -m steer
+/// write message secret_refusal`), replaced as above. Marked until then.
 const SECRET_REFUSAL: &str = "(secret refusal line not written yet)";
+
+/// The secret refusal in use: the owner-approved one, else [`SECRET_REFUSAL`].
+fn secret_refusal_line() -> String {
+    crate::descriptions::message("secret_refusal").unwrap_or_else(|| SECRET_REFUSAL.to_string())
+}
 
 /// Fields that take a secret, by the name the accessibility interface gives them.
 const SECRET_FIELD: &str = r"password|passcode|passphrase|\bpin\b|card ?number|credit card|debit card|\bcc-|cvc|cvv|security code|expir|one-time|verification code|\botp\b|2fa|two-factor|auth(?:entication)? code|sign-in code|login code|recovery code|seed phrase|private key|secret";
@@ -1700,7 +1712,7 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
         let focused = probe::focused();
         if secret(text, focused.as_ref().map(|e| e.name.as_str()).unwrap_or(""), probe::focus_is_password()) {
             log_line("Won't do: type a password, card number or code.".to_string());
-            return Err(NotDone(format!("Not done: {SECRET_REFUSAL} {}", serde_json::json!({ "refused": "secret" }))).into());
+            return Err(NotDone(format!("Not done: {} {}", secret_refusal_line(), serde_json::json!({ "refused": "secret" }))).into());
         }
     }
     if list.is_empty() {
@@ -2299,7 +2311,7 @@ mod tests {
         let e = r.expect_err("went ahead without a request");
         assert!(e.downcast_ref::<NotDone>().is_some(), "{e}");
         let text = e.to_string();
-        assert!(text.contains(NEEDS_REQUEST) && text.contains(&format!("\"kind\":\"{}\"", what.id())), "{text}");
+        assert!(text.contains(&needs_request_line()) && text.contains(&format!("\"kind\":\"{}\"", what.id())), "{text}");
         assert!(ASK.lock().unwrap().is_none(), "a press put up a question");
     }
 
@@ -2928,7 +2940,7 @@ mod tests {
         *probe::FAKE_PASSWORD.lock().unwrap() = true;
         begin(&ui, &speak, &cancel);
         let e = check(&Action::Type("hunter2".into()), &to, (0, 0)).unwrap_err().to_string();
-        assert!(e.contains(SECRET_REFUSAL) && e.contains("\"refused\":\"secret\""), "{e}");
+        assert!(e.contains(&secret_refusal_line()) && e.contains("\"refused\":\"secret\""), "{e}");
         assert!(ASK.lock().unwrap().is_none());
         *probe::FAKE_PASSWORD.lock().unwrap() = false;
         assert!(check(&Action::Type("me@example.com".into()), &to, (0, 0)).is_ok());
