@@ -141,7 +141,7 @@ pub fn offer_list(code: &str, now: crate::exact::Now) {
 /// The list's rows: a clock face at the time each rings, then its time, how it repeats (or a
 /// timer's length) and its label.
 pub fn list_items(code: &str, now: crate::exact::Now) -> Vec<crate::widgets::list::Item> {
-    use crate::widgets::list::{Item, Pic, MAX_ITEMS};
+    use crate::widgets::list::{Item, Pic};
     let minutes = |t: NaiveTime| (chrono::Timelike::hour(&t) * 60 + chrono::Timelike::minute(&t)) as u16;
     let local = |u: chrono::DateTime<chrono::Utc>| match now.here {
         Some(tz) => u.with_timezone(&tz).time(),
@@ -158,7 +158,6 @@ pub fn list_items(code: &str, now: crate::exact::Now) -> Vec<crate::widgets::lis
         rows.push((a.next, Item { pic: Pic::Clock(minutes(a.at)), lines: lines.into_iter().flatten().collect() }));
     }
     rows.sort_by_key(|(at, _)| *at);
-    rows.truncate(MAX_ITEMS);
     rows.into_iter().map(|(_, i)| i).collect()
 }
 

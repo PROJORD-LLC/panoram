@@ -231,7 +231,7 @@ impl List {
                 ring_px(x - cx, y - cy, RING_R * d, TRACK / 2.0 * d, *f, c, a, k);
             }
             PicView::Tokens(n) => tokens_px(x - cx, y - cy - 4.0 * d, *n, d, c, a, k),
-            PicView::Clock(min) => clock_px(x - cx, y - cy, *min, d, c, a, k),
+            PicView::Clock(min) => clock_px(x - cx, y - cy, *min, RING_R * d, TRACK / 2.0 * d, c, a, k),
         }
     }
 }
@@ -376,8 +376,7 @@ fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mu
 }
 
 /// A clock face: the usage ring's track as its rim, and two hands in the text colour.
-fn clock_px(dx: f32, dy: f32, min: u16, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
-    let (r, half) = (RING_R * d, TRACK / 2.0 * d);
+fn clock_px(dx: f32, dy: f32, min: u16, r: f32, half: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let rim = (half + 0.5 - (dx.hypot(dy) - r).abs()).clamp(0.0, 1.0);
     if rim > 0.0 {
         over(c, a, look().text, rim * look().line * k);
