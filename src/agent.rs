@@ -1154,6 +1154,13 @@ fn execute_batch(
                 }
                 Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
             },
+            crate::interruptions::ALLOW_TOOL | crate::interruptions::REVOKE_TOOL => match crate::interruptions::run_tool(&call.action, call.input["name"].as_str().unwrap_or("")) {
+                Ok(said) => {
+                    stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                    Ok(note(&format!("Panoram did it and says: {said}")))
+                }
+                Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
+            },
             // A sound found online, played in Panoram's player (found_sounds.rs).
             crate::found_sounds::PLAY_TOOL => {
                 ctx.ui.caption("Finding a sound");

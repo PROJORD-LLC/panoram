@@ -33,6 +33,9 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     (&["installed_list", "installed_remove"], "(sentence not written yet)"),
     // For the open model to write (`python -m steer write fact safe_listening`); marked until then.
     (&["safe_listening"], "(sentence not written yet)"),
+    // For the open model to write (`python -m steer write fact interrupt_allow interrupt_revoke`);
+    // marked until then.
+    (&["interrupt_allow", "interrupt_revoke"], "(sentence not written yet)"),
     (
         &["remember"],
         "Learn from corrections and quicker ways: when the user corrects how something was done in an app, a step fails and another way works, or a quicker way does the same job, save a short lesson about that app on this computer and follow it next time.",

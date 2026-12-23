@@ -76,11 +76,25 @@ pub struct Item {
     /// Being removed: a removal cut short finishes at the next start.
     #[serde(default)]
     pub removing: bool,
+    /// Permissions that need the person's yes (permissions.rs: "Can interrupt"), with their state:
+    /// kept here so removing the item takes them with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Grant>,
+}
+
+/// One permission's state for an item: `allowed` or `turned-off` (permissions.rs `STATES`; an
+/// item with no entry hasn't been asked).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Grant {
+    pub id: String,
+    pub state: String,
+    /// When it was answered, in seconds since 1970.
+    pub at: u64,
 }
 
 impl Item {
     fn new(id: &str, kind: Kind, name: &str) -> Item {
-        Item { id: id.into(), kind, name: name.into(), paths: vec![], entries: vec![], secrets: vec![], account: vec![], part_of_panoram: false, removing: false }
+        Item { id: id.into(), kind, name: name.into(), paths: vec![], entries: vec![], secrets: vec![], account: vec![], part_of_panoram: false, removing: false, permissions: vec![] }
     }
 }
 
@@ -92,14 +106,14 @@ pub const PANORAM_OWNS: &[&str] = &[
     "update", "update-installed-tag", "widgets", "claude-code", "voiceprint.json", "trusted-servers.json", "test-wake", "start-menu-shortcut", "skills",
     "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "icons", "home.json",
     "home-network-notice", "forget.json", "counted.json", "corrections.json", "connectors.json", "connector-terms", "connections-in-account.json",
-    "connection-terms.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons",
+    "connection-terms.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts",
 ];
 
 /// What Panoram itself keeps inside `widgets/` (not any one widget's).
 const WIDGETS_OWN: &[&str] = &["revoked.json", "revoked.sig", "versions.json"];
 
 /// Folders swept inside, besides the top: only items live there.
-const SWEPT_INSIDE: &[&str] = &["widgets"];
+const SWEPT_INSIDE: &[&str] = &["widgets", "interrupts"];
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -185,6 +199,40 @@ pub fn note_in(root: &Path, id: &str, kind: Kind, name: &str, f: impl FnOnce(&mu
         f(&mut items[i]);
         dedupe(&mut items[i]);
     })
+}
+
+/// The state of one of an item's permissions: `not-asked`, `allowed` or `turned-off`.
+pub fn permission_in(root: &Path, id: &str, permission: &str) -> String {
+    load(root)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == id)
+        .and_then(|i| i.permissions.into_iter().find(|g| g.id == permission))
+        .map_or_else(|| "not-asked".to_string(), |g| g.state)
+}
+
+/// Sets one of an item's permissions (`allowed` or `turned-off`), making the item if it's new.
+pub fn set_permission_in(root: &Path, id: &str, kind: Kind, name: &str, permission: &str, state: &str) -> Result<()> {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    note_in(root, id, kind, name, |i| {
+        i.permissions.retain(|g| g.id != permission);
+        i.permissions.push(Grant { id: permission.into(), state: state.into(), at });
+    })
+}
+
+/// Every item with a permission in this state.
+pub fn with_permission_in(root: &Path, permission: &str, state: &str) -> Vec<Item> {
+    load(root).unwrap_or_default().into_iter().filter(|i| !i.removing && i.permissions.iter().any(|g| g.id == permission && g.state == state)).collect()
+}
+
+/// [`set_permission_in`] in Panoram's data folder.
+pub fn set_permission(id: &str, kind: Kind, name: &str, permission: &str, state: &str) -> Result<()> {
+    set_permission_in(&root(), id, kind, name, permission, state)
+}
+
+/// [`with_permission_in`] in Panoram's data folder.
+pub fn with_permission(permission: &str, state: &str) -> Vec<Item> {
+    with_permission_in(&root(), permission, state)
 }
 
 fn dedupe(i: &mut Item) {
@@ -430,6 +478,8 @@ pub fn adopt_in(root: &Path) -> Result<Vec<String>> {
 /// What each kind's own code undoes when one is removed: connectors disconnect (in the account
 /// too) and lose their sign-in, a widget on screen closes, the free model stops if it's running.
 fn undo(item: &Item) -> Result<()> {
+    // Its permission to interrupt goes with it: the live key is revoked in the account at once.
+    crate::interruptions::on_removed(item);
     match item.kind {
         Kind::Connector => crate::connectors::remove_item(item),
         Kind::Widget => {
@@ -536,10 +586,40 @@ pub fn for_model() -> String {
         .map(|(i, size)| {
             let part = if i.part_of_panoram { ", part of Panoram" } else { "" };
             let size = if *size > 0 { format!(", {}", crate::free_model::gb(*size)) } else { String::new() };
-            format!("- {} ({}{size}{part})", i.name, i.kind.word())
+            let perms = permissions_line(i);
+            format!("- {} ({}{size}{part}){perms}", i.name, i.kind.word())
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// An item's permissions as data for the main model: each one's name, what it means and, for one
+/// that needs a yes, its state. Empty when it has none.
+fn permissions_line(i: &Item) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut seen = vec![];
+    if let Some(a) = crate::permissions::approved(&i.id) {
+        for p in a.permissions {
+            if let Some(w) = crate::permissions::get(p) {
+                let state = i.permissions.iter().find(|g| g.id == *p).map_or("not-asked", |g| g.state.as_str());
+                let state = if crate::interruptions::never_asks(&i.id) { "allowed" } else { state };
+                out.push(format!("{} ({}): {}", w.name, crate::permissions::state_words(state), w.meaning));
+                seen.push(*p);
+            }
+        }
+    }
+    if i.kind == Kind::Widget {
+        for p in crate::widgets::addon::declared_permissions(i.id.trim_start_matches("widget:")) {
+            if let (false, Some(w)) = (seen.contains(&p), crate::permissions::get(p)) {
+                out.push(format!("{}: {}", w.name, w.meaning));
+            }
+        }
+    }
+    if out.is_empty() {
+        String::new()
+    } else {
+        format!(". Permissions: {}", out.join(" "))
+    }
 }
 
 /// What Pano says instead of removing, when what was named is built in or isn't installed; the

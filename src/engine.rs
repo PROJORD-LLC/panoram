@@ -2208,6 +2208,17 @@ fn controller(
             let _ = speak.send(voice::reply(line));
         });
     }
+    // An item allowed to interrupt (interruptions.rs), while awake: its sound, and Pano shows and
+    // says its line into this conversation.
+    {
+        let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
+        crate::interruptions::on_present(move |s| {
+            crate::interruptions::play_sound(&s);
+            ui.message(s.line.clone());
+            said.pano(&s.line);
+            let _ = speak.send(voice::reply(s.line));
+        });
+    }
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));

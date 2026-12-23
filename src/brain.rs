@@ -331,6 +331,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     tools.extend(crate::connectors::tools());
     // The one list of what's installed (items.rs): what's there, and removing any of it.
     tools.extend(crate::items::tools());
+    // Allowing and turning off "Can interrupt" for an approved item (interruptions.rs).
+    tools.extend(crate::interruptions::tools());
     // The open model's description where the task set chose it (descriptions.rs).
     tools.into_iter().map(|(n, d, s)| (n, crate::descriptions::get(n).unwrap_or(d), s)).collect()
 }

@@ -48,6 +48,11 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 # Checks Projord's signature on the terms receipt (agreement.rs). Already built in for HTTPS.
 ring = "0.17"
+# The one connection to Projord for live interruptions (interruptions/live.rs): a WebSocket over
+# the TLS and certificate roots ureq already brings (rustls with aws-lc, webpki-roots).
+tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+webpki-roots = "1"
 # Runs downloaded widgets (widgets/addon/): an interpreter, so no JIT (no macOS JIT entitlement),
 # with fuel to cap each frame's work and no WASI: a widget reaches only what Panoram hands it.
 wasmi = { version = "2", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }

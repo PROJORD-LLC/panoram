@@ -33,9 +33,10 @@ pub const KEYS: &[(&str, &str)] = &[("w1", "FHAatZr41to2p+A4ZpELNzklhe0K1pOYRPV+
 pub const INPUTS: &[&str] = &["pointer", "voice", "saved", "assets"];
 /// What a widget may hand back, each checked by Panoram, which then chooses whether to act:
 /// `draw` (shapes in its own rect), `say` (a line), `sound` (one of its own clips by file name),
-/// `move` (a game event, kept as data), `save` (its own small state). Widgets never call tools,
-/// other widgets or anything else of Panoram's: Panoram decides what happens.
-pub const OUTPUTS: &[&str] = &["draw", "say", "sound", "move", "save"];
+/// `move` (a game event, kept as data), `save` (its own small state), `schedule` (one of its
+/// declared alerts at a time ahead, interruptions.rs; only with Can interrupt allowed). Widgets
+/// never call tools, other widgets or anything else of Panoram's: Panoram decides what happens.
+pub const OUTPUTS: &[&str] = &["draw", "say", "sound", "move", "save", "schedule"];
 
 /// The manifest, as signed.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -59,6 +60,23 @@ pub struct Manifest {
     pub outputs: Vec<String>,
     /// Its size in the bubble, in logical pixels at 100% (scaled down to fit, never past the room).
     pub size: [f32; 2],
+    /// "Can interrupt" (permissions.rs): the alerts it may raise while Pano is asleep, each with
+    /// one of its own sound files. Used only if Projord approved it for this permission too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt: Option<Interrupt>,
+}
+
+/// A widget's declared alerts for "Can interrupt".
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Interrupt {
+    pub alerts: Vec<AlertSound>,
+}
+
+/// One alert: its id and the file (one of its assets) it plays.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AlertSound {
+    pub id: String,
+    pub sound: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -166,6 +184,22 @@ pub fn verify(dir: &Path, t: &Trust) -> Result<Manifest> {
             bail!("it declares {c}, which widgets can't hand back");
         }
     }
+    if let Some(i) = &m.interrupt {
+        if i.alerts.is_empty() || i.alerts.len() > crate::permissions::ALERTS_MAX {
+            bail!("it declares {} alerts; 1 to {} are allowed", i.alerts.len(), crate::permissions::ALERTS_MAX);
+        }
+        for a in &i.alerts {
+            if !crate::permissions::alert_id_ok(&a.id) {
+                bail!("{:?} isn't an alert id", a.id);
+            }
+            if !m.assets.iter().any(|f| f.file == a.sound) {
+                bail!("alert {} plays {}, which isn't one of its own files", a.id, a.sound);
+            }
+        }
+    }
+    if m.outputs.iter().any(|o| o == "schedule") && m.interrupt.is_none() {
+        bail!("it declares schedule without any alerts");
+    }
     for f in std::iter::once(&m.module).chain(&m.assets) {
         if f.file.contains(['/', '\\']) || f.file.starts_with('.') {
             bail!("{} isn't a plain file name", f.file);
@@ -226,6 +260,7 @@ pub(crate) mod tests {
             inputs: declares.iter().filter(|c| INPUTS.contains(c)).map(|c| c.to_string()).collect(),
             outputs: declares.iter().filter(|c| !INPUTS.contains(c)).map(|c| c.to_string()).collect(),
             size: [280.0, 160.0],
+            interrupt: None,
         };
         let bytes = serde_json::to_vec(&m).unwrap();
         std::fs::write(dir.join("manifest.json"), &bytes).unwrap();
