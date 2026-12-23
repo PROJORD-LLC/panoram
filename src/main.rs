@@ -1496,15 +1496,18 @@ impl App {
         Some(sleep::start_notice(greeting.as_deref()))
     }
 
-    /// Asleep (part K): the bar closes and Panoram listens for its name only. Before setup is
-    /// done there's nothing to wake to, so it turns off instead. `sound`: the sleep chime, for
+    /// Asleep (part K): the bar closes and Panoram listens for its name only. Started asleep by
+    /// the computer before setup is done, it turns off instead. `sound`: the sleep chime, for
     /// going to sleep when asked (not when the computer started Panoram asleep).
     fn go_to_sleep(&mut self, ctx: &egui::Context, sound: bool) {
         if let Some(e) = self.agreeing.take() {
             e.stop();
         }
         self.stop();
-        if !(self.cfg.terms_accepted() && self.cfg.connected()) {
+        // Before the terms, only when asked (turned off by voice while they waited): sleeping
+        // listens for its name on this computer, as waiting for "I agree" does, and waking asks
+        // for the terms again. Started asleep by the computer before them, it stays off.
+        if !(self.cfg.terms_accepted() && self.cfg.connected()) && !sound {
             self.ui.status("Off");
             return;
         }
@@ -1788,6 +1791,11 @@ impl eframe::App for App {
             if self.cfg.terms_accepted() && self.cfg.connected() && self.engine.is_none() {
                 // Projord accounts don't have a name yet: "Thanks!" until they do.
                 self.start_with(Some(done.hand_over()), Some(agreement::ready_line(None)));
+            } else if done.went_to_sleep() {
+                // Turned off by voice while the terms waited: asleep, and they're asked again on
+                // waking (wake()).
+                done.stop();
+                self.go_to_sleep(ctx, true);
             }
         }
         // Escape (pressed anywhere) or "disable the program" already stopped the engine: catch

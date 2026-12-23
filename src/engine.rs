@@ -153,6 +153,7 @@ impl Engine {
     /// "I agree" (agreement.rs). Nothing else runs: no screen, no AI, no mouse or keyboard. Stops
     /// itself once Projord confirms.
     pub fn start_agreement(install_id: String, ui: UiHandle, connected: bool) -> Engine {
+        SLEEP_ASKED.store(false, Ordering::Relaxed);
         let voice_meter = VoiceMeter::new();
         let pointer = Pointer::hidden();
         let running = Arc::new(AtomicBool::new(true));
@@ -390,10 +391,11 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
             continue;
         }
         if router::is_turn_off(&heard.text) {
-            // Turning off by voice ends on the same chime as quitting.
-            crate::chime::play(crate::chime::Sound::Quit);
+            // Turned off by voice while the terms wait: Pano goes to sleep, as it does anywhere
+            // else, and asks again when woken. Stopping outright left the terms up with nothing
+            // listening, and no way to agree (Dec 22, 2026).
+            SLEEP_ASKED.store(true, Ordering::Relaxed);
             running.store(false, Ordering::Relaxed);
-            ui.status("Off");
             break;
         }
         // "I don't agree": Panoram closes, with nothing more said.
@@ -2212,7 +2214,15 @@ fn controller(
                     ui.status("Listening");
                     continue;
                 }
-                let sure = !(h.over_pano && !h.talked_over) && !h.doubtful && h.mine != Some(false);
+                // Heard over Pano's voice without stopping it: its own voice coming back, mostly.
+                // Not taken (ears.rs logs it so), as in every other step: Pano's echo of "Linked
+                // platforms" came back as "Click the plot" and was carried out (Dec 22, 2026).
+                // Talking to Pano over its voice fades it (talked_over), and that is taken.
+                if h.over_pano && !h.talked_over {
+                    ui.clear_caption();
+                    continue;
+                }
+                let sure = !h.doubtful && h.mine != Some(false);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {

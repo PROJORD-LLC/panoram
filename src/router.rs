@@ -323,6 +323,9 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "hi Pano", None, "chat"),
     (&[], &[], "testing, testing, can you hear me?", None, "chat"),
     (&[], &[], "thanks Pano, that's perfect", None, "chat"),
+    // Checking Pano is still there, often heard without its question mark (Dec 22, 2026).
+    (&[], &[], "Still here?", None, "chat"),
+    (&[], &[], "Still here.", None, "chat"),
     (&[], &[], "what can you do?", None, "chat"),
     (&[], &[], "yo yo yo", None, "chat"),
     (&[], &[], "how's it going?", None, "chat"),

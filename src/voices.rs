@@ -287,18 +287,20 @@ pub fn dir() -> PathBuf {
 }
 
 /// Where the files come from: Projord's download server (Kokoro-82M's weights with weight norm
-/// folded in, the four voices, and the pronunciation files; the weights in 256 MB parts), with
+/// folded in, stored at half precision, the four voices, and the pronunciation files), with
 /// the same files on Hugging Face when it can't be reached. The full build carries them
 /// (bundle.rs). Each file is checked against its SHA-256 wherever it came from (fetch.rs).
-pub const REPO: &str = "https://builds.projord.com/models/kokoro-82m-panoram";
-pub const BACKUP: &str = "https://huggingface.co/projord/kokoro-82m-panoram/resolve/main";
+pub const REPO: &str = "https://builds.projord.com/models/kokoro-82m-panoram-f16";
+pub const BACKUP: &str = "https://huggingface.co/projord/kokoro-82m-panoram-f16/resolve/main";
 pub const SOURCES: [&str; 2] = [REPO, BACKUP];
 
-/// Each file and its SHA-256. The weights are 32-bit until the owner picks 16-bit or 32-bit; to
-/// swap them, upload the other file under the same name (scripts/upload-parts.py) and change its
-/// SHA-256 here. Everyone already set up downloads it once, as the SHA-256 changed.
+/// Each file and its SHA-256. The weights are stored at half precision (164 MB, half the 32-bit
+/// file; the arithmetic stays 32-bit): the owner heard no difference, and the sound measured
+/// 0.3 to 0.75 dB apart in the audible range, the same length to the sample (Dec 22, 2026,
+/// `half_precision_ab`). Earlier releases keep reading the 32-bit folder (kokoro-82m-panoram);
+/// everyone already set up downloads the new file once, as its SHA-256 changed.
 pub const FILES: &[(&str, &str)] = &[
-    ("kokoro.safetensors", "2ebf36596bc48b5ac3595baccf81fc1bad53951e32a3397c44d77323bcb6f6c4"),
+    ("kokoro.safetensors", "82e2cbef05da2a5038be3d8d9c939bdfd17729c7364d9554e31e756a771b3e9e"),
     ("voices.safetensors", "59f431c8ea0e78a8d6c8807d482860d4098e5c80803f27dd1c828431d55441cf"),
     ("us_gold.json", "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f"),
     ("gb_gold.json", "29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71"),
