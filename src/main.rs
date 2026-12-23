@@ -1612,8 +1612,9 @@ impl App {
         if let Some(e) = self.engine.take() {
             e.stop();
         }
-        // A clip Pano was playing stops with it.
+        // A clip Pano was playing stops with it, and the metronome.
         crate::clip::stop();
+        crate::connectors::metronome::stop();
         self.ui.status("Idle");
     }
 }

@@ -67,6 +67,24 @@ impl Sound {
     }
 }
 
+/// The sound's level over its loudest stretch of `window_ms` (root mean square of both channels),
+/// for sounds made on the fly to match Pano's chimes (the metronome's clicks).
+pub fn loudest(sound: Sound, window_ms: f64) -> f32 {
+    let s: Vec<f32> = sound.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    let w = ((RATE as f64 * window_ms / 1000.0) as usize * CHANNELS).max(1);
+    if s.len() < w {
+        return (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
+    }
+    // A running sum over every window, one sample further each time.
+    let mut sum: f64 = s[..w].iter().map(|x| (*x as f64).powi(2)).sum();
+    let mut best = sum;
+    for i in w..s.len() {
+        sum += (s[i] as f64).powi(2) - (s[i - w] as f64).powi(2);
+        best = best.max(sum);
+    }
+    (best.max(0.0) / w as f64).sqrt() as f32
+}
+
 /// Plays a sound without waiting. Returns how long it lasts.
 pub fn play(sound: Sound) -> Duration {
     let _ = std::thread::Builder::new().name("chime".into()).spawn(move || {
@@ -222,7 +240,7 @@ fn play_now(sound: Sound) -> Option<()> {
 }
 
 /// Silence before a chime, and how long the device is kept open after its last sample.
-const LEAD_MS: usize = 200;
+pub(crate) const LEAD_MS: usize = 200;
 const TAIL_MS: u64 = 450;
 
 #[cfg(test)]
