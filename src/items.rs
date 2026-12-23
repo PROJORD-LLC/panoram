@@ -17,7 +17,10 @@
 //!   Projord's own connectors that are on, Home devices, downloaded widgets, languages and the
 //!   free model become items, so the sweep never takes them.
 //!
-//! Some items are part of Panoram (Pano's voice, hearing): listed, never removed.
+//! Some items are part of Panoram (Pano's voice, hearing, Projord's built-in connectors such as
+//! Projord and Home): listed, never removed. A connector made later (Clock, sound search, flight
+//! status) shows here by being in connectors' `ALWAYS_ON` (part of Panoram), `MADE` (turned off
+//! when removed) or the connected list.
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -462,8 +465,17 @@ pub fn start() {
 /// with the list: a new one becomes an item, and one gone takes its own files with it.
 pub fn sync_connectors(root: &Path) {
     let have = crate::connectors::item_records();
+    let built_in = crate::connectors::built_in_items();
     let gone = change(root, |items| {
-        let gone: Vec<Item> = items.iter().filter(|i| i.kind == Kind::Connector && !i.removing && !have.iter().any(|(id, ..)| *id == i.id)).cloned().collect();
+        // Built-in connectors: a clear place in the list, as part of Panoram.
+        for (id, name) in &built_in {
+            if !items.iter().any(|i| i.id == *id) {
+                let mut i = Item::new(id, Kind::Connector, name);
+                i.part_of_panoram = true;
+                items.push(i);
+            }
+        }
+        let gone: Vec<Item> = items.iter().filter(|i| i.kind == Kind::Connector && !i.removing && !i.part_of_panoram && !have.iter().any(|(id, ..)| *id == i.id)).cloned().collect();
         items.retain(|i| !gone.iter().any(|g| g.id == i.id));
         for (id, name, entries, paths) in &have {
             if !items.iter().any(|i| i.id == *id) {
