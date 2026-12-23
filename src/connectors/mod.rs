@@ -22,6 +22,7 @@
 pub mod builtin;
 pub mod in_account;
 pub mod mcp;
+pub mod metronome;
 pub mod oauth;
 pub mod registry;
 
@@ -62,6 +63,14 @@ pub const CHECKED: &[Known] = &[
         url: "",
         about: "presses a video's own Skip button on ads as soon as it shows up",
         heard: &["ad skipper", "ads skipper", "add skipper", "ad skippers", "adskipper"],
+        ask_always: &[],
+    },
+    Known {
+        id: metronome::ID,
+        name: "Reactive Metronome",
+        url: "",
+        about: "a metronome: clicks at a tempo and time signature, made on this computer",
+        heard: &["reactive metronome", "metronome", "spatial metronome", "spacial metronome", "metronome connector"],
         ask_always: &[],
     },
     Known {
@@ -113,6 +122,7 @@ fn no_call(tool: &str, _: &Value, _: &UiHandle, _: &crate::voice::Speak) -> Resu
 
 pub const MADE: &[Made] = &[
     Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE, tools: no_tools, call: no_call },
+    Made { id: metronome::ID, set: metronome::set_enabled, on_line: metronome::ON_LINE, off_line: metronome::OFF_LINE, tools: metronome::tools, call: metronome::call },
 ];
 
 fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak) -> Result<Out> {
@@ -1009,6 +1019,23 @@ fn play_clip(c: &mcp::ClipRef, service: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projords_own_with_tools_connect_by_name_and_are_used_otherwise() {
+        let m = Target::Checked(metronome::ID);
+        assert_eq!(target("the reactive metronome"), Some(m.clone()));
+        assert_eq!(target("spacial metronome"), Some(m.clone()));
+        assert_eq!(ask("disconnect the reactive metronome"), Some(Ask::Disconnect(m)));
+        // Switching it on or off is using it: the AI starts or stops the clicks.
+        assert_eq!(ask("turn on the metronome"), None);
+        assert_eq!(ask("turn off the metronome"), None);
+        assert!(!tool_less(metronome::ID));
+        assert!(tool_less(crate::skip_ads::ID));
+        // Projord and Home are always on, with their tools.
+        assert!(own("projord").is_some_and(|(t, _)| t.iter().any(|t| t.name == "plans")));
+        assert!(own(crate::home::ID).is_some_and(|(t, _)| !t.is_empty()));
+        assert!(own("stripe").is_none());
+    }
 
     #[test]
     fn hears_connect_and_disconnect() {

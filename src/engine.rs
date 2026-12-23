@@ -133,6 +133,8 @@ impl Engine {
                     }
                 }
                 ui.log("Escape pressed: stopping the task.");
+                // The metronome stops with it, as with "stop".
+                crate::connectors::metronome::stop();
             });
         }
 
@@ -2871,8 +2873,9 @@ fn controller(
         // Instant local interrupt: never wait on the network to stop the hands.
         if router::is_stop_phrase(&raw) {
             ui.user(raw.clone());
-            // Something was stopped (a task, or Pano talking): the stop chime says it was.
-            if current.is_some() || echo.speaking() {
+            // Something was stopped (a task, Pano talking, the metronome): the stop chime says it was.
+            let clicks = crate::connectors::metronome::stop();
+            if current.is_some() || echo.speaking() || clicks {
                 crate::chime::play(crate::chime::Sound::Stopped);
             }
             echo.hush();
@@ -3174,7 +3177,8 @@ fn controller(
             Intent::Stop => {
                 telemetry::utterance(&raw, "stop", None);
                 settle(&ui, &current);
-                if current.as_ref().is_some_and(|t| !t.handle.is_finished()) {
+                let clicks = crate::connectors::metronome::stop();
+                if clicks || current.as_ref().is_some_and(|t| !t.handle.is_finished()) {
                     crate::chime::play(crate::chime::Sound::Stopped);
                 }
                 if let Some(t) = &current {

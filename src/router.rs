@@ -342,6 +342,10 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
     (&[], &[], "hey Sam, thanks for coming", None, "ignore"),
     (&[], &[], "run the weekly orders job", None, "command"),
+    // Reactive Metronome, one of Projord's own connectors (Dec 23, 2026).
+    (&[], &[], "start a metronome at 90", None, "command"),
+    (&[], &[], "give me a click at 120 in three four", None, "command"),
+    (&[], &[], "slow the metronome down a bit", None, "command"),
     (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
     (&[], &[], "what's the email on my Projord account", None, "command"),
     (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
