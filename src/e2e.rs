@@ -498,31 +498,36 @@ fn tell(line: Line) {
         }
         w.push(line);
     }
+    // Said now if Panoram is already quiet; else at its next quiet moment.
+    if TELLER.load(Ordering::SeqCst) {
+        crate::moments::quiet();
+    }
 }
 
 /// Called with the engine's voice (engine.rs, at start): lines about the key are shown and said
-/// at the first idle moment, not while busy, speaking or with a question up.
+/// at the next quiet moment (moments.rs), not while busy, speaking or with a question up.
 pub fn set_voice(ui: &crate::ui_state::UiHandle, speak: &crate::voice::Speak) {
     if let Ok(mut v) = VOICE.lock() {
         *v = Some((ui.clone(), speak.clone()));
     }
-    if TELLER.swap(true, Ordering::SeqCst) {
+    if !TELLER.swap(true, Ordering::SeqCst) {
+        crate::moments::on_quiet(say_waiting);
+    }
+}
+
+/// At a quiet moment: shows and says the oldest waiting line, if nothing else is going on.
+fn say_waiting() {
+    if WAITING.lock().map(|w| w.is_empty()).unwrap_or(true) || crate::voice::speaking_now() {
         return;
     }
-    let _ = std::thread::Builder::new().name("e2e-notice".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(3));
-        if WAITING.lock().map(|w| w.is_empty()).unwrap_or(true) || crate::voice::speaking_now() {
-            continue;
-        }
-        let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { continue };
-        let shown = ui.captions().get_full();
-        if ui.captions().is_busy() || shown.pinned || shown.tone == crate::ui_state::Tone::Confirm {
-            continue;
-        }
-        let Some(line) = WAITING.lock().ok().and_then(|mut w| (!w.is_empty()).then(|| w.remove(0))) else { continue };
-        ui.message(line.shown());
-        let _ = speak.send(line.said().to_string());
-    });
+    let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { return };
+    let shown = ui.captions().get_full();
+    if ui.captions().is_busy() || shown.pinned || shown.tone == crate::ui_state::Tone::Confirm {
+        return;
+    }
+    let Some(line) = WAITING.lock().ok().and_then(|mut w| (!w.is_empty()).then(|| w.remove(0))) else { return };
+    ui.message(line.shown());
+    let _ = speak.send(line.said().to_string());
 }
 
 #[cfg(test)]
