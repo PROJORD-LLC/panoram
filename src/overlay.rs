@@ -2089,6 +2089,24 @@ impl Bar {
         (self.x.p + PAD * dpi, self.y.p + PAD * dpi + below)
     }
 
+    /// A point on screen, from the media area's top left.
+    fn in_media(&self, px: f32, py: f32) -> (f32, f32) {
+        let (ox, oy) = self.media_origin();
+        (px - ox, py - oy)
+    }
+
+    /// The mouse went down at (px, py) on a game in the bubble: it's the game's, not a drag.
+    pub fn game_press(&self, px: f32, py: f32) -> bool {
+        let (x, y) = self.in_media(px, py);
+        self.shown && !self.closing && self.media.game_hit(x, y) && self.media.game_pointer(crate::games::Ev::Down, x, y)
+    }
+
+    /// The pointer moved or let go while a game had it.
+    pub fn game_pointer(&self, ev: crate::games::Ev, px: f32, py: f32) {
+        let (x, y) = self.in_media(px, py);
+        self.media.game_pointer(ev, x, y);
+    }
+
     /// The checkout's room on screen, once the bar has settled around it (None while it moves).
     pub fn checkout_rect(&self) -> Option<(i32, i32, i32, i32)> {
         let (rx, ry, rw, rh) = self.media.checkout_room()?;
@@ -2717,6 +2735,7 @@ mod imp {
         let mut check_at: Vec<Instant> = Vec::new();
         let mut msg: MSG = std::mem::zeroed();
         let mut last = Instant::now();
+        let mut game_held = false;
         let mut on_screen = false;
         let mut drawn: Option<(i32, i32, i32, i32)> = None;
 
@@ -2738,13 +2757,23 @@ mod imp {
             let mut p = POINT { x: 0, y: 0 };
             GetCursorPos(&mut p);
             let (mx, my) = (p.x as f32, p.y as f32);
-            if PRESSED.swap(false, Ordering::Relaxed) && !bar.press(mx, my) {
-                ReleaseCapture();
+            // A game in the bubble takes the mouse on it (owner, Dec 23: games take mouse and
+            // touch); elsewhere a press drags the bubble as before.
+            if PRESSED.swap(false, Ordering::Relaxed) {
+                if bar.game_press(mx, my) {
+                    game_held = true;
+                } else if !bar.press(mx, my) {
+                    ReleaseCapture();
+                }
             }
             if bar.dragging() {
                 bar.drag_to(mx, my);
             }
-            if RELEASED.swap(false, Ordering::Relaxed) && bar.release() {
+            let released = RELEASED.swap(false, Ordering::Relaxed);
+            if game_held {
+                bar.game_pointer(if released { crate::games::Ev::Up } else { crate::games::Ev::Move }, mx, my);
+                game_held = !released;
+            } else if released && bar.release() {
                 match bar.take_link() {
                     Some(url) => open_page(url),
                     None => captions.open_chat(),
@@ -2874,6 +2903,8 @@ mod imp {
                             crate::taskbar_thumb::bar_drawn(None);
                         }
                         ShowWindow(hwnd, SW_HIDE);
+                        // A game's sounds stop with the bubble.
+                        crate::game_host::hidden();
                         if let Some(g) = &ingame {
                             g.write(&[], 0, 0, 0, 0, screen, false);
                         }
@@ -3093,6 +3124,7 @@ mod other {
         let mut on_screen = false;
         let mut drawn: Option<(i32, i32, i32, i32)> = None;
         let mut was_down = false;
+        let mut game_held = false;
         let mut hot = false;
         let mut taking: Option<(i32, i32, i32, i32)> = None;
         let mut raise_at: Vec<Instant> = Vec::new();
@@ -3105,8 +3137,16 @@ mod other {
 
             // The pointer, and the left button pressed or let go on the bar.
             let (mx, my, down) = win.pointer();
-            if down && !was_down && hot {
+            // A game in the bubble takes the mouse on it (owner, Dec 23: games take mouse and
+            // touch); elsewhere a press drags the bubble as before.
+            if down && !was_down && hot && bar.game_press(mx, my) {
+                game_held = true;
+            } else if down && !was_down && hot {
                 bar.press(mx, my);
+            }
+            if game_held {
+                bar.game_pointer(if down { crate::games::Ev::Move } else { crate::games::Ev::Up }, mx, my);
+                game_held = down;
             }
             was_down = down;
             if bar.dragging() {
@@ -3235,6 +3275,8 @@ mod other {
                 None => {
                     if on_screen {
                         win.hide();
+                        // A game's sounds stop with the bubble.
+                        crate::game_host::hidden();
                         on_screen = false;
                         drawn = None;
                     }

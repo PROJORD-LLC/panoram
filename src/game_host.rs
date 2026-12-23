@@ -285,11 +285,11 @@ pub fn paint_into(out: &mut Canvas, max_w: f32, scale: f32) -> Option<(f32, f32)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// The tests share the one game slot.
-    static SLOT: Mutex<()> = Mutex::new(());
+    /// The tests share the one game slot (bar_media's too).
+    pub(crate) static SLOT: Mutex<()> = Mutex::new(());
 
     #[test]
     fn games_start_by_name_and_take_their_moves() {
