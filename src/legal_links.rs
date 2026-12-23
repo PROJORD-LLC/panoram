@@ -13,7 +13,6 @@ const NAMES: &[(&str, Kind)] = &[
     ("Terms of Service", Kind::Terms),
     ("Privacy Policy", Kind::Privacy),
     ("Training Terms", Kind::Training),
-    ("Connection Terms", Kind::Connections),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -21,8 +20,6 @@ enum Kind {
     Terms,
     Privacy,
     Training,
-    /// The terms for the connections Projord makes: the section being asked about, if any.
-    Connections,
 }
 
 fn panoram_page(k: Kind) -> &'static str {
@@ -30,7 +27,6 @@ fn panoram_page(k: Kind) -> &'static str {
         Kind::Terms => crate::config::TERMS_URL,
         Kind::Privacy => crate::config::PRIVACY_URL,
         Kind::Training => crate::tester::TERMS_URL,
-        Kind::Connections => crate::connectors::terms::link(),
     }
 }
 
@@ -38,7 +34,7 @@ fn panoram_page(k: Kind) -> &'static str {
 fn looks_like(url: &str, k: Kind) -> bool {
     let u = url.to_lowercase();
     match k {
-        Kind::Terms | Kind::Training | Kind::Connections => ["terms", "/tos", "conditions"].iter().any(|w| u.contains(w)),
+        Kind::Terms | Kind::Training => ["terms", "/tos", "conditions"].iter().any(|w| u.contains(w)),
         Kind::Privacy => u.contains("privacy"),
     }
 }
@@ -52,7 +48,10 @@ fn named(text: &str) -> Vec<(&'static str, Kind)> {
 /// Links for a reply about Panoram itself: its own pages. A name only ever said as someone
 /// else's ("Spotify's Privacy Policy") isn't Panoram's, so it stays plain.
 pub fn panoram(text: &str) -> Links {
-    keep(named(text).into_iter().filter(|(n, _)| !only_someone_elses(text, n)).map(|(n, k)| (n.to_string(), panoram_page(k).to_string())).collect())
+    let mut links: Vec<(String, String)> = named(text).into_iter().filter(|(n, _)| !only_someone_elses(text, n)).map(|(n, k)| (n.to_string(), panoram_page(k).to_string())).collect();
+    // A Projord connector's own terms ("the Ad Skipper Terms"): its version this copy asks for.
+    links.extend(crate::connectors::terms::links_in(text).into_iter().map(|(n, u)| (n.to_string(), u.to_string())));
+    keep(links)
 }
 
 /// Every mention of `name` follows another company's name with "'s".

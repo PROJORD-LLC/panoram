@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText, placeOf } from "./src/index.js";
+import { isClearAgreement, isClearJoining, isClearJoiningAnswer, clearFor, problem, wavSeconds, signedText, placeOf, connectorSlug, connectorPages } from "./src/index.js";
 import worker, { fromB64, toB64, sealedText, sealHolds, recording, clockProblem, readCapped, SKEW_MS } from "./src/index.js";
 
 assert.deepEqual(placeOf({ cf: { country: "US", regionCode: "IL", region: "Illinois" } }), { country: "US", region: "IL" });
@@ -36,6 +36,15 @@ assert.equal(
   signedText({ kind: "training", key_id: "r1", record_id: "r", install_id: "i", terms_version: 2, notice_version: 1, audio_sha256: "a", confirmed_at_ms: 1 }),
   "panoram-training-v2|r1|r|i|2|1|a|1",
 );
+
+// A connector's terms ("connector:<slug>"): its own label, naming the connector.
+assert.equal(
+  signedText({ kind: "connector:ad-skipper", key_id: "r1", record_id: "r", install_id: "i", terms_version: 1, notice_version: 1, audio_sha256: "a", confirmed_at_ms: 1 }),
+  "panoram-connector-v1:ad-skipper|r1|r|i|1|1|a|1",
+);
+for (const [kind, slug] of [["connector:ad-skipper", "ad-skipper"], ["connector:a1", "a1"], ["connector:", null], ["connector:Ad", null], ["connector:a--b", null], ["connector:a/b", null], ["training", null], [5, null]])
+  assert.equal(connectorSlug({ kind }), slug, String(kind));
+assert.ok(clearFor({ kind: "connector:ad-skipper" }, "I agree.") && !clearFor({ kind: "connector:ad-skipper" }, "Yes."));
 
 // Joining from notice version 3: one answer, "I agree" or "Yes, I agree" (training_voice.rs AGREE).
 for (const yes of ["I agree.", "Yes, I agree.", "Pano, yes I agree", "Um, I agree!"]) assert.ok(isClearJoiningAnswer(yes), yes);
@@ -78,6 +87,15 @@ const rec = (notice_text, notice_version, transcript) => ({
   notice_text, notice_sha256: sha(notice_text), audio_locked: "AAAA", audio_key_id: "t9", audio_sha256: "0".repeat(64), transcript,
   seal_key: "A".repeat(44), seal: "A".repeat(88),
 });
+// A connector's notice is Pano's question: it quotes only the legal "I agree".
+{
+  const Q = "Ad Skipper presses the Skip button on video ads for you, by itself, until you disconnect it. The Ad Skipper Terms are linked here. Say \u201cI agree\u201d to connect it, or \u201cI don't agree\u201d to leave it off.";
+  const c = (notice_text) => ({ ...rec(notice_text, 1, "I agree."), kind: "connector:ad-skipper", terms_version: 1 });
+  assert.equal(await problem(c(Q), env), null);
+  assert.equal(await problem(c("Ad Skipper. Say yes."), env), "not a notice Panoram shows");
+  assert.equal(await problem({ ...c(Q), kind: "connector:Bad" }, env), "unknown kind");
+  assert.equal(await problem({ ...c(Q), transcript: "Sure." }, env), "the transcript isn't a clear agreement");
+}
 assert.equal(await problem(rec(V3, 4, "I agree."), env), null);
 assert.equal(await problem(rec(RENEW, 4, "I agree."), env), null);
 assert.equal(await problem(rec(V3, 4, "Yes, I agree."), env), null);
@@ -511,4 +529,29 @@ console.log("ok");
     assert.equal(lessonProblem(null, 0), "not a lesson");
     console.log("lessons ok");
   }
+}
+
+// A connector's terms pages: its own version's page is needed; the plain address says which is in force.
+{
+  const store = new Map();
+  const BUCKET = { async get(k) { return store.has(k) ? { text: async () => store.get(k) } : null; }, async put(k, v) { store.set(k, v); } };
+  const page = (n) => `<p class="legal-date">Version ${n} · Takes effect with the Panoram release that ships it</p>`;
+  let plain = null;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/connectors/ad-skipper/terms/v1")) return new Response(page(1));
+    if (u.endsWith("/connectors/ad-skipper/terms")) return plain == null ? new Response("", { status: 404 }) : new Response(page(plain));
+    return new Response("", { status: 404 });
+  };
+  const env = { BUCKET };
+  assert.deepEqual(await connectorPages(env, "ad-skipper", 2), { missing: true });
+  let p = await connectorPages(env, "ad-skipper", 1);
+  assert.ok(p.unpublished && !p.newer && /^[0-9a-f]{64}$/.test(p.connector_terms_sha256));
+  assert.ok(store.has("versions/connector-ad-skipper-1.html"));
+  plain = 1;
+  p = await connectorPages(env, "ad-skipper", 1);
+  assert.ok(!p.unpublished && !p.newer);
+  plain = 2;
+  assert.equal((await connectorPages(env, "ad-skipper", 1)).newer, 2);
+  console.log("connector terms ok");
 }
