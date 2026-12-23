@@ -238,6 +238,13 @@ I can't check the plans right now, but I can open the plans page for you.	今は
 {} is {} a month, or {} a year{usage}.	{}は月額{}、または年額{}{usage}です。
 {} is {} a month{usage}.	{}は月額{}{usage}です。
 {} is priced for your team.	{}はチームに合わせた価格です。
+Costs nothing	無料
+{} a month, or {} a year	月額{}、または年額{}
+{} a month	月額{}
+Seats from {}	シートは{}から
+Priced for your team	チームに合わせた価格
+{}× Free's monthly usage	Freeの月間利用枠の{}×
+Monthly usage for everyday questions	日々の質問のための月間利用枠
 I've opened the plans page.	プランのページを開きました。
 The game was closed.	ゲームが閉じられました。
 Mom: did you eat yet?	お母さん：もうご飯食べた？

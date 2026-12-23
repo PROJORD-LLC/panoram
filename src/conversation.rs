@@ -76,8 +76,11 @@ impl Recent {
         if text.trim().is_empty() {
             return;
         }
-        // A question Pano asks waits for its answer; anything heard answers it (answering.rs).
-        crate::answering::said(text.strip_prefix(PANO));
+        // A question Pano asks waits for its answer; anything heard has had its turn (answering.rs).
+        match text.strip_prefix(PANO) {
+            Some(line) => crate::answering::said(line),
+            None => crate::answering::close(),
+        }
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         prune(&mut s.lines, at);
         let topic = s.topic;

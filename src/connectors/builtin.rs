@@ -47,8 +47,10 @@ pub fn tools() -> Vec<Tool> {
 
 // ───────────────────────────── Cards ─────────────────────────────
 
-/// One card per plan: its orb, its name, its price, its usage.
+/// One card per plan: its orb, its name, its price, and its usage behind the clock, in the Plans
+/// page's words and symbols ("3.5× Free's monthly usage"; Pano's spoken line says "times").
 pub fn plan_cards(p: &Plans) -> Vec<Card> {
+    let tr = |s: String| crate::lang::tr(&s).into_owned();
     p.plans
         .iter()
         .map(|x| {
@@ -61,9 +63,14 @@ pub fn plan_cards(p: &Plans) -> Vec<Card> {
                     None => "Priced for your team".to_string(),
                 },
             };
-            let mut lines = vec![x.name.clone(), price];
-            if let Some(m) = x.multiple.filter(|_| x.month != Some(0)) {
-                lines.push(format!("{} times Free's usage", projord::number(m)));
+            let mut lines = vec![x.name.clone(), tr(price)];
+            let usage = match (x.month, x.multiple) {
+                (Some(0), _) => Some("Monthly usage for everyday questions".to_string()),
+                (_, Some(m)) => Some(format!("{}\u{d7} Free's monthly usage", projord::number(m))),
+                _ => None,
+            };
+            if let Some(u) = usage {
+                lines.push(format!("{}{}", crate::cards::CLOCK, tr(u)));
             }
             Card { pic: Pic::Orb(x.id.clone()), lines }
         })
@@ -341,8 +348,8 @@ mod tests {
     fn cards_for_plans_and_packs() {
         let c = plan_cards(&plans());
         assert_eq!(c.len(), 3);
-        assert_eq!(c[0].lines, vec!["Free", "Costs nothing"]);
-        assert_eq!(c[1].lines, vec!["Pro", "$20 a month, or $200 a year", "7 times Free's usage"]);
+        assert_eq!(c[0].lines, vec!["Free", "Costs nothing", "\u{E000}Monthly usage for everyday questions"]);
+        assert_eq!(c[1].lines, vec!["Pro", "$20 a month, or $200 a year", "\u{E000}7\u{d7} Free's monthly usage"]);
         assert!(matches!(&c[1].pic, Pic::Orb(id) if id == "pro"));
         assert_eq!(c[2].lines, vec!["Enterprise", "Priced for your team"]);
         let k = pack_cards(&plans());

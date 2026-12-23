@@ -530,6 +530,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                     if let Some(id) = caption {
                         crate::spoken::silent(id);
                     }
+                    // Not said aloud: a question in it is waiting for its answer now (answering.rs).
+                    crate::answering::finished_speaking(&first_text);
                     // Still read the rest of a streamed reply, so its pieces aren't taken for
                     // new messages.
                     if streamed {
@@ -719,6 +721,8 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 echo.speaking.store(false, Ordering::Relaxed);
                 SPEAKING_NOW.store(false, Ordering::Relaxed);
                 crate::moments::quiet();
+                // The voice has said it (or stopped): a question in it is waiting for its answer.
+                crate::answering::finished_speaking(&said_all);
             }
             LIVE.store(false, Ordering::Relaxed);
             if let Some(sp) = &speaker {

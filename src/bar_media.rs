@@ -38,6 +38,18 @@ const LIST_PAD: f32 = 10.0;
 const LIST_COL_GAP: f32 = 16.0;
 const LIST_ROW_GAP: f32 = 8.0;
 const LIST_CORNER: f32 = 12.0;
+/// The orb's radius in a full-size picture (PIC); the rest of the picture is its glow.
+const ORB_R: f32 = 16.0;
+/// The clock before a usage line: the text's size, and half that before the words, the Plans
+/// page's proportions (a 16 px glyph, 8 px gap).
+const CLOCK_PX: f32 = TEXT_PX;
+const CLOCK_GAP: f32 = TEXT_PX / 2.0;
+
+/// The empty edge of a list's picture around its orb, at 1x: the panel's right padding adds it,
+/// so the orbs on the left and the words on the right sit as far from the panel's sides.
+fn orb_inset() -> f32 {
+    (LIST_PIC - 2.0 * ORB_R * LIST_PIC / PIC) / 2.0
+}
 
 /// Highlight, body, rim, as on the Plans page (projord-accounts site/src/orbs.js).
 fn palette(id: &str) -> [[f32; 3]; 3] {
@@ -93,10 +105,53 @@ enum PicView {
 struct Row {
     pic: PicView,
     text: TextBlock,
+    /// A line with the clock in front (cards::CLOCK), under `text`.
+    clocked: Option<TextBlock>,
     y: f32,
     h: f32,
     /// In a list: the card's name, in its own column (`text` then holds the other lines).
     name: Option<TextBlock>,
+}
+
+impl Row {
+    /// The lines' height together: `text` and the clocked line under it.
+    fn detail_h(&self) -> f32 {
+        (self.text.h + self.clocked.as_ref().map_or(0, |b| b.h)) as f32
+    }
+
+    fn detail_w(&self, d: f32) -> f32 {
+        let clocked = self.clocked.as_ref().map_or(0.0, |b| (CLOCK_PX + CLOCK_GAP) * d + b.w as f32);
+        (self.text.w as f32).max(clocked)
+    }
+
+    /// A pixel of the lines, from their top left.
+    fn detail_px(&self, x: f32, y: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        let th = self.text.h as f32;
+        if y < th {
+            text_px(&self.text, x, y, c, a, k);
+        } else if let Some(b) = &self.clocked {
+            let (icon, y) = (CLOCK_PX * d, y - th);
+            if x < icon {
+                // On the first line, centred in it.
+                clock_px(x, y - (LINE * d - icon) / 2.0, icon, c, a, k);
+            } else {
+                text_px(b, x - icon - CLOCK_GAP * d, y, c, a, k);
+            }
+        }
+    }
+}
+
+/// A card's lines laid out: the plain ones in one block, and the one behind the clock (its marker
+/// taken off) in its own, narrower by the clock.
+fn lay_lines(lines: &[String], d: f32, w: f32) -> (TextBlock, Option<TextBlock>) {
+    let clock = crate::cards::CLOCK;
+    let plain: Vec<(&str, bool, usize)> = lines.iter().filter(|l| !l.starts_with(clock)).map(|l| (l.as_str(), false, 1)).collect();
+    let text = layout(&plain, TEXT_PX * d, LINE * d, w, &[]);
+    let clocked = lines.iter().find_map(|l| l.strip_prefix(clock)).map(|l| {
+        let w = (w - (CLOCK_PX + CLOCK_GAP) * d).max(40.0 * d);
+        layout(&[(l, false, 1)], TEXT_PX * d, LINE * d, w, &[])
+    });
+    (text, clocked)
 }
 
 /// Where a list's columns are (pixels from the cards' top left).
@@ -136,6 +191,8 @@ pub(crate) struct Media {
     cards_h: f32,
     cards_w: f32,
     list: Option<List>,
+    /// The list's panel is at least this wide: the bubble's inside, so its margins are even.
+    pub fill_w: f32,
     player: Option<Player>,
     player_version: u64,
     checkout: bool,
@@ -145,8 +202,9 @@ pub(crate) struct Media {
 }
 
 impl Media {
-    /// The cards that go with a new message (None takes them down).
-    pub fn set_cards(&mut self, cards: Option<Vec<Card>>, dpi: f32, max_w: f32) {
+    /// The cards that go with a new message (None takes them down). `max_w` is the room for
+    /// cards beside the bar's orb, `list_w` for a list, which spans the bubble.
+    pub fn set_cards(&mut self, cards: Option<Vec<Card>>, dpi: f32, max_w: f32, list_w: f32) {
         self.dpi = dpi;
         self.rows.clear();
         self.cards_h = 0.0;
@@ -155,47 +213,59 @@ impl Media {
         self.pay = crate::paycard::take().map(|f| crate::paycard::Shown::new(&f, dpi));
         let Some(cards) = cards else { return };
         if cards.len() > 1 && cards.iter().all(|c| !matches!(c.pic, Pic::Image(_))) {
-            self.set_list(cards, dpi, max_w);
+            self.set_list(cards, dpi, list_w);
             return;
         }
         let (pic, gap) = (PIC * dpi, PIC_GAP * dpi);
         let text_w = (max_w - pic - gap).max(80.0 * dpi);
         let mut y = 0.0;
         for c in cards {
-            let lines: Vec<(&str, bool, usize)> = c.lines.iter().map(|l| (l.as_str(), false, 1)).collect();
-            let text = layout(&lines, TEXT_PX * dpi, LINE * dpi, text_w, &[]);
-            let h = (text.h as f32).max(pic);
-            self.cards_w = self.cards_w.max(pic + gap + text.w as f32);
-            self.rows.push(Row { pic: pic_view(c.pic, pic), text, y, h, name: None });
-            y += h + ROW_GAP * dpi;
+            let (text, clocked) = lay_lines(&c.lines, dpi, text_w);
+            let mut row = Row { pic: pic_view(c.pic, pic), text, clocked, y, h: 0.0, name: None };
+            row.h = row.detail_h().max(pic);
+            self.cards_w = self.cards_w.max(pic + gap + row.detail_w(dpi));
+            y += row.h + ROW_GAP * dpi;
+            self.rows.push(row);
         }
         self.cards_h = (y - ROW_GAP * dpi).max(0.0);
     }
 
-    /// Cards as one list: every row the same height, names in one column, the rest in the next.
+    /// Cards as one list: every row the same height, names in one column, the rest in the next,
+    /// and everything in a row centred on its middle. The panel's padding is LIST_PAD on every
+    /// side, plus the orbs' own empty edge on the right, so the words sit as far from the right
+    /// side as the orbs from the left. Too narrow, the lines wrap (more rows' height, never less
+    /// copy).
     fn set_list(&mut self, cards: Vec<Card>, dpi: f32, max_w: f32) {
         let (pad, pic, gap, col_gap) = (LIST_PAD * dpi, LIST_PIC * dpi, PIC_GAP * dpi, LIST_COL_GAP * dpi);
+        let right = pad + orb_inset() * dpi;
         let name_x = pad + pic + gap;
         let names: Vec<TextBlock> = cards.iter().map(|c| layout(&[(c.lines[0].as_str(), false, 1)], TEXT_PX * dpi, LINE * dpi, max_w * 0.4, &[])).collect();
         let text_x = name_x + names.iter().map(|n| n.w as f32).fold(0.0, f32::max) + col_gap;
-        let text_w = (max_w - text_x - pad).max(80.0 * dpi);
-        let texts: Vec<TextBlock> = cards
-            .iter()
-            .map(|c| {
-                let lines: Vec<(&str, bool, usize)> = c.lines[1..].iter().map(|l| (l.as_str(), false, 1)).collect();
-                layout(&lines, TEXT_PX * dpi, LINE * dpi, text_w, &[])
+        let text_w = (max_w - text_x - right).max(80.0 * dpi);
+        let mut rows: Vec<Row> = cards
+            .into_iter()
+            .zip(names)
+            .map(|(c, name)| {
+                let (text, clocked) = lay_lines(&c.lines[1..], dpi, text_w);
+                Row { pic: pic_view(c.pic, pic), text, clocked, y: 0.0, h: 0.0, name: Some(name) }
             })
             .collect();
-        let h = texts.iter().chain(&names).map(|t| t.h as f32).fold(pic, f32::max);
-        let widest = texts.iter().map(|t| t.w as f32).fold(0.0, f32::max);
+        let h = rows.iter().map(|r| r.detail_h().max(r.name.as_ref().map_or(0.0, |n| n.h as f32))).fold(pic, f32::max);
+        let widest = rows.iter().map(|r| r.detail_w(dpi)).fold(0.0, f32::max);
         let mut y = pad;
-        for ((c, name), text) in cards.into_iter().zip(names).zip(texts) {
-            self.rows.push(Row { pic: pic_view(c.pic, pic), text, y, h, name: Some(name) });
+        for r in &mut rows {
+            (r.y, r.h) = (y, h);
             y += h + LIST_ROW_GAP * dpi;
         }
+        self.rows = rows;
         self.cards_h = y - LIST_ROW_GAP * dpi + pad;
-        self.cards_w = text_x + widest + pad;
+        self.cards_w = text_x + widest + right;
         self.list = Some(List { pic_x: pad, pic, name_x, text_x });
+    }
+
+    /// Whether the cards are a list, which spans the bubble instead of sitting beside its orb.
+    pub fn is_list(&self) -> bool {
+        self.list.is_some()
     }
 
     pub fn has_cards(&self) -> bool {
@@ -369,7 +439,7 @@ impl Media {
                     self.paint_pic(&r.pic, x, py, t, c, a, k);
                 }
             } else {
-                text_px(&r.text, x - pic - PIC_GAP * d, ly - ((r.h - r.text.h as f32) / 2.0).max(0.0), c, a, k);
+                r.detail_px(x - pic - PIC_GAP * d, ly - ((r.h - r.detail_h()) / 2.0).max(0.0), d, c, a, k);
             }
             return;
         }
@@ -403,7 +473,7 @@ impl Media {
     #[allow(clippy::too_many_arguments)]
     fn paint_list(&self, l: List, x: f32, y: f32, t: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
         let d = self.dpi;
-        let (w, h) = (self.cards_w, self.cards_h);
+        let (w, h) = (self.cards_w.max(self.fill_w), self.cards_h);
         let edge = (rounded(x, y, w, h, LIST_CORNER * d) + 0.5).clamp(0.0, 1.0);
         if edge <= 0.0 {
             return;
@@ -421,7 +491,6 @@ impl Media {
                 continue;
             }
             let ly = y - r.y;
-            let text_y = (r.h - r.text.h as f32) / 2.0;
             if x < l.name_x {
                 // The picture, drawn at its full size and scaled down to the list's.
                 let s = l.pic / (PIC * d);
@@ -431,12 +500,10 @@ impl Media {
                 }
             } else if x < l.text_x {
                 if let Some(n) = &r.name {
-                    // On the first line of the rest, or in the middle when there's none.
-                    let ny = if r.text.h > 0 { text_y } else { (r.h - n.h as f32) / 2.0 };
-                    text_px(n, x - l.name_x, ly - ny, c, a, k);
+                    text_px(n, x - l.name_x, ly - (r.h - n.h as f32) / 2.0, c, a, k);
                 }
             } else {
-                text_px(&r.text, x - l.text_x, ly - text_y, c, a, k);
+                r.detail_px(x - l.text_x, ly - (r.h - r.detail_h()) / 2.0, d, c, a, k);
             }
             return;
         }
@@ -451,7 +518,7 @@ impl Media {
             PicView::Orb(p, e) => {
                 let t = if e.still || self.reduce { 2.0 } else { t };
                 let pulse = if e.breathe && !self.reduce { (std::f32::consts::TAU * t / 1.6).sin() } else { 0.0 };
-                orb_px(x - cx, y - cy, 16.0 * d * (1.0 + 0.07 * pulse), *p, *e, pulse, t, d, c, a, k);
+                orb_px(x - cx, y - cy, ORB_R * d * (1.0 + 0.07 * pulse), *p, *e, pulse, t, d, c, a, k);
             }
             PicView::Usage(f) => {
                 let blue = palette("pro");
@@ -471,6 +538,27 @@ fn text_px(b: &TextBlock, x: f32, y: f32, c: &mut [f32; 3], a: &mut f32, k: f32)
     let m = b.alpha[y as usize * b.w + x as usize];
     if m > 0 {
         over(c, a, [255.0; 3], m as f32 / 255.0 * k);
+    }
+}
+
+/// Projord's clock glyph (pa-launch site/src/glyphs.js: a circle at 12,12 of radius 10 and the
+/// hands "M12 6v6l4 2", on a 24-unit square, stroke 2, round ends), `size` px square, white.
+fn clock_px(x: f32, y: f32, size: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    let u = 24.0 / size;
+    let (px, py) = (x * u, y * u);
+    if !(-1.0..25.0).contains(&px) || !(-1.0..25.0).contains(&py) {
+        return;
+    }
+    let seg = |ax: f32, ay: f32, bx: f32, by: f32| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (px - ax - t * dx).hypot(py - ay - t * dy)
+    };
+    let dist = ((px - 12.0).hypot(py - 12.0) - 10.0).abs().min(seg(12.0, 6.0, 12.0, 12.0)).min(seg(12.0, 12.0, 16.0, 14.0));
+    // Half the stroke (1 unit) less the distance, in pixels, anti-aliased.
+    let cover = ((1.0 - dist) / u + 0.5).clamp(0.0, 1.0);
+    if cover > 0.0 {
+        over(c, a, [255.0; 3], cover * k);
     }
 }
 
@@ -687,7 +775,7 @@ mod tests {
     fn cards_and_player_take_room() {
         let mut m = Media::default();
         assert_eq!(m.size(), (0.0, 0.0));
-        m.set_cards(Some(vec![Card { pic: Pic::Orb("pro".into()), lines: vec!["Pro".into(), "$20 a month".into()] }, Card { pic: Pic::Tokens(2), lines: vec!["$10 pack".into()] }]), 1.0, 560.0);
+        m.set_cards(Some(vec![Card { pic: Pic::Orb("pro".into()), lines: vec!["Pro".into(), "$20 a month".into()] }, Card { pic: Pic::Tokens(2), lines: vec!["$10 pack".into()] }]), 1.0, 560.0, 560.0);
         let (w, h) = m.size();
         assert!(w > LIST_PIC + PIC_GAP && w <= 560.0, "{w}");
         // Two cards are one list: two rows of the picture's height, the gap and the margins.
@@ -695,7 +783,7 @@ mod tests {
         assert!(m.animating(), "Pro's orb breathes");
         m.reduce = true;
         assert!(!m.animating());
-        m.set_cards(None, 1.0, 560.0);
+        m.set_cards(None, 1.0, 560.0, 560.0);
         assert!(m.is_empty());
     }
 
@@ -708,10 +796,11 @@ mod tests {
         m.set_cards(
             Some(vec![
                 card("free", &["Free", "Costs nothing"]),
-                card("pro", &["Pro", "$20 a month, or $200 a year", "7 times Free's usage"]),
+                card("pro", &["Pro", "$20 a month, or $200 a year", "\u{E000}7\u{d7} Free's monthly usage"]),
                 card("enterprise", &["Enterprise", "Priced for your team"]),
             ]),
             1.0,
+            560.0,
             560.0,
         );
         let l = m.list.expect("a list");
@@ -732,13 +821,50 @@ mod tests {
         let (mut c, mut a) = ([0.0; 3], 0.0);
         m.paint(l.pic_x + l.pic / 2.0, r.y + r.h / 2.0 - 1.0, 1.0, &mut c, &mut a, 1.0);
         assert!(a > 0.9, "{a}");
+        // The name and the lines are centred on the row's middle, like the orb.
+        let n = r.name.as_ref().unwrap();
+        let rows_px = |b: &TextBlock| (0..b.h).filter(|y| b.alpha[y * b.w..(y + 1) * b.w].iter().any(|&v| v > 0)).collect::<Vec<_>>();
+        let ink = rows_px(n);
+        let name_mid = (r.h - n.h as f32) / 2.0 + (ink[0] + ink[ink.len() - 1]) as f32 / 2.0;
+        assert!((name_mid - r.h / 2.0).abs() < 3.0, "name centred: {name_mid} of {}", r.h);
+        assert_eq!(r.detail_h(), r.h, "two lines fill the row, centred");
+        // The usage line has the clock in front, on its line's middle; the words after it.
+        assert!(r.clocked.is_some() && r.text.h as f32 == LINE);
+        let (mut c, mut a) = ([0.0; 3], 0.0);
+        // The clock's rim at its left, halfway down the second line.
+        m.paint(l.text_x + CLOCK_PX * 2.0 / 24.0 + 0.5, r.y + LINE + LINE / 2.0, 1.0, &mut c, &mut a, 1.0);
+        assert!(a > 0.5, "clock {a}");
+        // The words end as far from the panel's right side as the orbs start from its left.
+        let widest = m.rows.iter().map(|r| r.detail_w(1.0)).fold(0.0, f32::max);
+        assert!((w - (l.text_x + widest) - (LIST_PAD + orb_inset())).abs() < 1e-3);
+        assert_eq!(l.pic_x + orb_inset(), LIST_PAD + orb_inset());
+        // Stretched to fill the bubble, the panel reaches the new width.
+        m.fill_w = w + 40.0;
+        let (mut c, mut a) = ([0.0; 3], 0.0);
+        m.paint(w + 30.0, h / 2.0, 1.0, &mut c, &mut a, 1.0);
+        assert!(a > 0.03, "{a}");
         let _ = c;
+    }
+
+    /// The clock glyph: its rim and hands drawn, its face between them clear.
+    #[test]
+    fn the_clock_is_drawn() {
+        let at = |x: f32, y: f32| {
+            let (mut c, mut a) = ([0.0; 3], 0.0);
+            clock_px(x, y, 24.0, &mut c, &mut a, 1.0);
+            a
+        };
+        assert!(at(12.5, 2.5) > 0.9, "rim");
+        assert!(at(12.5, 9.5) > 0.9, "hour hand");
+        assert!(at(14.5, 13.5) > 0.5, "minute hand");
+        assert!(at(7.5, 12.5) < 0.01, "face");
+        assert!(at(30.0, 12.0) == 0.0, "outside");
     }
 
     #[test]
     fn draws_an_orb_and_a_card() {
         let mut m = Media::default();
-        m.set_cards(Some(vec![Card { pic: Pic::Orb("max".into()), lines: vec!["Max".into()] }]), 1.0, 560.0);
+        m.set_cards(Some(vec![Card { pic: Pic::Orb("max".into()), lines: vec!["Max".into()] }]), 1.0, 560.0, 560.0);
         let (mut c, mut a) = ([0.0; 3], 0.0);
         m.paint(28.0, 27.0, 1.0, &mut c, &mut a, 1.0);
         assert!(a > 0.9, "the orb's middle is solid");
