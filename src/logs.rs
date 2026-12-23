@@ -102,6 +102,60 @@ pub fn scrub(text: &str) -> String {
     for w in found {
         out = out.replace(&w, "[api key]");
     }
+    scrub_sign_ins(&out)
+}
+
+/// The names of web-address and form fields that carry a sign-in.
+const SIGN_IN_FIELDS: [&str; 6] = ["access_token", "refresh_token", "id_token", "client_secret", "code_verifier", "token"];
+
+/// Whether a word looks like a service's sign-in token: a JSON Web Token (`eyJ...` in three
+/// dotted parts), Google's (`ya29.`, `1//`), GitHub's (`ghp_`, `gho_`, `github_pat_`...),
+/// Slack's (`xoxb-`...), Stripe's (`sk_live_`, `rk_test_`, `whsec_`...) or Notion's (`ntn_`),
+/// long enough not to be a word.
+fn looks_like_token(w: &str) -> bool {
+    let long = |n: usize| w.len() >= n;
+    (w.starts_with("eyJ") && w.matches('.').count() == 2 && long(30))
+        || ((w.starts_with("ya29.") || w.starts_with("1//")) && long(20))
+        || (["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"].iter().any(|p| w.starts_with(p)) && long(30))
+        || (w.len() > 5 && w.starts_with("xox") && w.as_bytes()[4] == b'-' && long(20))
+        || (["sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_", "ntn_"].iter().any(|p| w.starts_with(p)) && long(20))
+}
+
+/// `text` with services' sign-ins taken out: tokens by their shape, whatever follows "Bearer ",
+/// and the values of fields such as `access_token=` or `"refresh_token":"..."`.
+fn scrub_sign_ins(text: &str) -> String {
+    let in_word = |c: char| c.is_ascii_alphanumeric() || "-_.~+/=".contains(c);
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |w: &str| {
+        let w = w.trim_end_matches(['.', '=']);
+        if w.len() >= 8 && !found.iter().any(|f| f == w) {
+            found.push(w.to_string());
+        }
+    };
+    let words: Vec<&str> = text.split(|c: char| !in_word(c)).filter(|w| !w.is_empty()).collect();
+    for (i, w) in words.iter().enumerate() {
+        let bare = w.trim_end_matches('.');
+        if looks_like_token(bare) {
+            add(bare);
+        }
+        if let Some((name, value)) = w.split_once('=') {
+            if SIGN_IN_FIELDS.iter().any(|f| name.eq_ignore_ascii_case(f)) && !value.is_empty() {
+                add(value);
+            }
+        }
+        // `"access_token": "..."` (JSON) or `Bearer ...`: the value is the next word. Only one
+        // with a digit in it, so "bearer of news" or "token refreshed" stay.
+        let field = SIGN_IN_FIELDS.iter().any(|f| f.contains('_') && w.eq_ignore_ascii_case(f));
+        if field || w.eq_ignore_ascii_case("bearer") {
+            if let Some(next) = words.get(i + 1).filter(|n| n.chars().any(|c| c.is_ascii_digit())) {
+                add(next);
+            }
+        }
+    }
+    let mut out = text.to_string();
+    for w in found {
+        out = out.replace(&w, "[sign-in]");
+    }
     out
 }
 
@@ -213,6 +267,24 @@ mod tests {
         assert_eq!(t.matches("[api key]").count(), 3);
         // Ordinary words and short dashed names stay.
         assert_eq!(super::scrub("Ask Pano to open sk-learn docs"), "Ask Pano to open sk-learn docs");
+    }
+
+    #[test]
+    fn keeps_sign_ins_out_of_the_log() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        let text = format!(
+            "GET https://x.example/cb?code=abc&access_token=ya29.a0AfH6SMBx1234567890abcdef&state=1 \
+             Authorization: Bearer opaque-token-value-123 {{\"refresh_token\": \"1//0gLongRefreshToken1234\"}} \
+             {jwt} ghp_abcdefghijklmnopqrstuvwxyz0123456789 xoxb-1234567890-abcdefghij sk_live_51Habcdefghijklmnop"
+        );
+        let t = super::scrub(&text);
+        for secret in ["ya29.", "opaque-token-value", "1//0gLong", "eyJhbGci", "ghp_", "xoxb-", "sk_live_"] {
+            assert!(!t.contains(secret), "{secret} left in: {t}");
+        }
+        assert!(t.contains("code=abc") && t.contains("state=1"), "{t}");
+        // Ordinary words stay.
+        let plain = "the token refreshed fine. Open eyJ docs and the ghp_ page; bearer of news.";
+        assert_eq!(super::scrub(plain), plain);
     }
 
     #[test]

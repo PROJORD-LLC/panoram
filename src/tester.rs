@@ -103,7 +103,13 @@ pub const PER_PROGRAM_DAY_S: f64 = 2.0 * 3600.0;
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     tester: String,
+    /// The member's sign-in for the tester service. In memory only: tester.json leaves it empty
+    /// when the credential store holds it (`token_stored`), see [`for_file`].
     token: String,
+    /// The token is in this computer's credential store (vault.rs, [`TOKEN_ENTRY`]), not in
+    /// tester.json. False where there's no store (some Linux setups): then the file keeps it.
+    #[serde(default)]
+    token_stored: bool,
     joined: String,
     #[serde(default)]
     terms: u32,
@@ -327,6 +333,39 @@ fn state_path() -> PathBuf {
     crate::config::app_dir().join("tester.json")
 }
 
+/// The credential store entry for the member's tester-service token.
+const TOKEN_ENTRY: &str = "tester-token";
+
+/// The copy of the state written to tester.json: the token goes to the credential store and is
+/// left out of the file, or stays in the file where the store can't take it. Copies written by
+/// earlier versions, with the token in the file, move it the first time they're saved.
+fn for_file(s: &mut State) -> State {
+    let mut file = s.clone();
+    if !s.token.is_empty() {
+        s.token_stored = crate::vault::set(TOKEN_ENTRY, &s.token).is_ok();
+        file.token_stored = s.token_stored;
+        if s.token_stored {
+            file.token.clear();
+        }
+    }
+    file
+}
+
+/// Right after tester.json is read: the token from the credential store. When the store can't be
+/// reached this session the token stays empty and `token_stored` stays set, so the member is
+/// still joined, nothing uploads and leaving says it can't go ahead yet. When the entry is gone
+/// (deleted outside Panoram), the membership is gone too, as when tester.json is deleted.
+fn fill_token(s: &mut State) {
+    if !s.token.is_empty() || !s.token_stored {
+        return;
+    }
+    match crate::vault::get(TOKEN_ENTRY) {
+        Ok(Some(t)) => s.token = t,
+        Ok(None) => s.token_stored = false,
+        Err(_) => {}
+    }
+}
+
 /// Where clips wait to upload.
 pub fn folder() -> PathBuf {
     crate::recorder::root().join("tester")
@@ -339,8 +378,14 @@ fn today() -> String {
 /// Reads or changes the tester state; `save` writes it to disk afterwards.
 fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut save = save;
     if g.is_none() {
         *g = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+        if let Some(s) = g.as_mut() {
+            fill_token(s);
+            // Written by an earlier version, with the token in the file: move it to the store.
+            save |= !s.token.is_empty() && !s.token_stored;
+        }
     }
     if let Some(s) = g.as_mut() {
         if s.day != today() {
@@ -351,15 +396,16 @@ fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
     }
     let r = f(&mut g);
     if save {
-        match g.as_ref() {
+        match g.as_mut() {
             Some(s) => {
-                if let Ok(text) = serde_json::to_string_pretty(s) {
+                if let Ok(text) = serde_json::to_string_pretty(&for_file(s)) {
                     let _ = std::fs::create_dir_all(crate::config::app_dir());
                     let _ = std::fs::write(state_path(), text);
                 }
             }
             None => {
                 let _ = std::fs::remove_file(state_path());
+                let _ = crate::vault::delete(TOKEN_ENTRY);
             }
         }
     }
@@ -367,7 +413,7 @@ fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
 }
 
 pub fn joined() -> bool {
-    with(false, |s| s.as_ref().is_some_and(|s| !s.token.is_empty()))
+    with(false, |s| s.as_ref().is_some_and(|s| !s.token.is_empty() || s.token_stored))
 }
 
 pub fn paused() -> bool {
@@ -504,7 +550,11 @@ pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
 
 /// Leaves: everything already sent is deleted on Projord's side, and everything waiting here too.
 pub fn leave() -> Result<()> {
-    let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    let (token, stored) = with(false, |s| s.as_ref().map(|s| (s.token.clone(), s.token_stored)).unwrap_or_default());
+    // Without the token Projord's copies can't be deleted: don't forget the membership here.
+    if token.is_empty() && stored {
+        bail!("this computer's credential store can't be read right now, so nothing was deleted yet. Restart Panoram and try again");
+    }
     if !token.is_empty() {
         let url = format!("{SERVICE}/v1/me");
         crate::gate::check(&url)?;
@@ -692,6 +742,9 @@ pub fn delete(id: &str) -> Result<()> {
 /// Deletes a sent clip from Projord's storage.
 fn unsend(id: &str) -> Result<()> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
+    if token.is_empty() {
+        bail!("this computer's credential store can't be read right now");
+    }
     let url = format!("{SERVICE}/v1/recording/{id}");
     crate::gate::check(&url)?;
     let res = agent(60)
@@ -849,7 +902,8 @@ fn upload_loop() {
             continue;
         };
         // Nothing goes up under terms the member hasn't agreed to; it waits here until they do.
-        if refused.is_some() || !terms_current() {
+        // Nor without the token (the credential store can't be read this session).
+        if refused.is_some() || !terms_current() || token.is_empty() {
             continue;
         }
         let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
@@ -1859,6 +1913,53 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_kept_in_the_credential_store() {
+        crate::vault::store::set_available(true);
+        let mut s = State { tester: "t".into(), token: "secret-token".into(), ..Default::default() };
+        let file = for_file(&mut s);
+        assert!(file.token.is_empty() && file.token_stored, "the file keeps no token");
+        assert_eq!(s.token, "secret-token", "memory keeps it");
+        assert_eq!(crate::vault::store::peek(TOKEN_ENTRY).as_deref(), Some("secret-token"));
+        let text = serde_json::to_string(&file).unwrap();
+        assert!(!text.contains("secret-token"));
+
+        // The next session reads it back from the store.
+        crate::vault::reset_session();
+        let mut read: State = serde_json::from_str(&text).unwrap();
+        fill_token(&mut read);
+        assert_eq!(read.token, "secret-token");
+    }
+
+    #[test]
+    fn token_stays_in_the_file_without_a_store() {
+        crate::vault::store::set_available(false);
+        let mut s = State { token: "secret-token".into(), ..Default::default() };
+        let file = for_file(&mut s);
+        assert_eq!(file.token, "secret-token");
+        assert!(!file.token_stored);
+        crate::vault::store::set_available(true);
+    }
+
+    #[test]
+    fn store_away_keeps_the_membership() {
+        crate::vault::store::set_available(true);
+        let mut s = State { token: "secret-token".into(), ..Default::default() };
+        let text = serde_json::to_string(&for_file(&mut s)).unwrap();
+        // Unreachable next session: still joined, no token.
+        crate::vault::store::set_available(false);
+        let mut read: State = serde_json::from_str(&text).unwrap();
+        fill_token(&mut read);
+        assert!(read.token.is_empty() && read.token_stored);
+        // Entry deleted outside Panoram: the membership is gone.
+        crate::vault::store::set_available(true);
+        crate::vault::delete(TOKEN_ENTRY).unwrap();
+        crate::vault::reset_session();
+        let mut read: State = serde_json::from_str(&text).unwrap();
+        fill_token(&mut read);
+        assert!(read.token.is_empty() && !read.token_stored);
+    }
 
     /// Records the primary monitor for a few seconds the way the Training Program does (a new
     /// picture when the screen shows one, at most its refresh rate, at least every FLOOR) and
