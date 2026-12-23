@@ -192,7 +192,7 @@ fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f3
 
 /// The track: a rounded line; the played part in the text colour, the rest as faint as a hairline.
 #[allow(clippy::too_many_arguments)]
-fn track_px(x: f32, y: f32, w: f32, h: f32, frac: Option<f32>, c: &mut [f32; 3], a: &mut f32, k: f32) {
+pub(super) fn track_px(x: f32, y: f32, w: f32, h: f32, frac: Option<f32>, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let r = h / 2.0;
     let (cy, cx) = (y - r, x.clamp(r, (w - r).max(r)));
     let dist = (x - cx).hypot(cy);

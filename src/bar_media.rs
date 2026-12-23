@@ -16,6 +16,7 @@ use crate::widgets::addon::AddOn;
 use crate::widgets::checkout::Room;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
+use crate::widgets::timer::Timer;
 use crate::widgets::wallet_card::Shown as WalletCard;
 use crate::widgets::{At, Input, Kind, Leaves, Widget};
 use crate::bar_style::GAP;
@@ -29,6 +30,8 @@ pub(crate) struct Media {
     list: Option<List>,
     player: Option<Player>,
     player_version: u64,
+    /// The next timer to end (exact/timer.rs).
+    timer: Option<Timer>,
     /// A downloaded widget (widgets/addon/), and when it came (its clock).
     addon: Option<(AddOn, std::time::Instant)>,
     checkout: Option<Room>,
@@ -90,6 +93,9 @@ impl Media {
         if let Some(p) = self.player.as_mut() {
             p.take_frame();
         }
+        let (timer, resized) = Timer::sync(self.timer.take(), dpi, max_w);
+        self.timer = timer;
+        changed |= resized;
         // A downloaded widget: taken in, closed, or run for this frame; Pano says its lines.
         let (new, close) = crate::widgets::addon::take();
         if close && self.addon.take().is_some() {
@@ -115,10 +121,11 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 5] = [
+        let all: [Option<&dyn Widget>; 6] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
+            self.timer.as_ref().map(|w| w as &dyn Widget),
             self.addon.as_ref().map(|(w, _)| w as &dyn Widget),
             self.checkout.as_ref().map(|w| w as &dyn Widget),
         ];
@@ -325,7 +332,10 @@ mod tests {
             let revoked = crate::widgets::addon::manifest::Revoked::default();
             let t = crate::widgets::addon::manifest::Trust { keys: &keys, revoked: &revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" };
             let addon = AddOn::load(&dir, &t, dpi, room).unwrap();
-            let all: [&dyn Widget; 5] = [&card, &list, &player, &addon, &room_w];
+            let sign = crate::exact::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
+            let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
+            let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
+            let all: [&dyn Widget; 6] = [&card, &list, &player, &timer, &addon, &room_w];
             for k in crate::widgets::ALL {
                 let wdg = all.iter().find(|w| w.kind() == *k).expect("every widget is checked here");
                 let (ww, wh) = wdg.size();

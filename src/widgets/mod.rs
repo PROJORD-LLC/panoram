@@ -27,6 +27,7 @@ pub mod list;
 pub mod parts;
 pub mod picture;
 pub mod player;
+pub mod timer;
 pub mod wallet_card;
 
 pub use picture::{Fitted, Picture};
@@ -40,13 +41,15 @@ pub enum Kind {
     WalletCard,
     List,
     Player,
+    /// The next timer to end (exact/timer.rs): its clock, label and track.
+    Timer,
     /// A downloaded widget (addon/): its code and parts install on first use, signed and sandboxed.
     AddOn,
     Checkout,
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::Timer, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +95,7 @@ impl Kind {
             Kind::WalletCard => "WalletCardWidget",
             Kind::List => "ListWidget",
             Kind::Player => "PlayerWidget",
+            Kind::Timer => "TimerWidget",
             Kind::AddOn => "AddOnWidget",
             Kind::Checkout => "CheckoutWidget",
         }
@@ -103,6 +107,7 @@ impl Kind {
             Kind::WalletCard => "wallet-card",
             Kind::List => "list",
             Kind::Player => "player",
+            Kind::Timer => "timer",
             Kind::AddOn => "add-on",
             Kind::Checkout => "checkout",
         }
@@ -111,7 +116,7 @@ impl Kind {
     pub const fn leaves(self) -> Leaves {
         match self {
             Kind::WalletCard | Kind::List => Leaves::WithMessage,
-            Kind::Player | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
+            Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
 
@@ -121,6 +126,8 @@ impl Kind {
         match self {
             Kind::WalletCard | Kind::List => Says::ItsMessage,
             Kind::Player => Says::WhenAsked,
+            // Pano says the timer is set, and says its label when it rings.
+            Kind::Timer => Says::ItsMessageAndTheEnd,
             Kind::Checkout => Says::ItsMessageAndTheEnd,
             Kind::AddOn => Says::ItsOwnLines,
         }
@@ -136,7 +143,7 @@ impl Kind {
 
     /// Whether it's drawn in a panel stretched across the bubble (else at its own width).
     pub const fn panel(self) -> bool {
-        matches!(self, Kind::List | Kind::Player)
+        matches!(self, Kind::List | Kind::Player | Kind::Timer)
     }
 
     /// The heavy parts (textures, pictures, sounds, large data) a built-in widget downloads the
@@ -145,7 +152,7 @@ impl Kind {
     /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Player | Kind::AddOn | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 
