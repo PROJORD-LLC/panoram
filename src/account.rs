@@ -10,7 +10,7 @@
 //!
 //! Used for "Sign in" on the first screen, to make a signed-in copy's note results count more
 //! (notes.rs), and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
-//! account's daily usage, used when there's no AI key or model of the person's own.
+//! account's usage (a daily and a monthly limit), used when there's no AI key or model of the person's own.
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};

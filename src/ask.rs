@@ -162,7 +162,7 @@ fn sites(sources: &[Source]) -> Vec<String> {
 ///
 /// On Projord's AI an everyday request (a hard one when it searches the web), from the first of its models to start answering; a slow
 /// one has the next started beside it, and one that breaks partway is carried on by the next
-/// without a break (stream.rs). With today's usage gone and a model on this computer loaded,
+/// without a break (stream.rs). With Projord usage gone and a model on this computer loaded,
 /// that model answers instead (it isn't counted). With the person's own key, the same streaming
 /// from their service; OpenRouter and a model on this computer answer in one piece.
 #[allow(dead_code)]
@@ -182,7 +182,7 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
     };
     if s.projord {
         if let (Some(_), Some(local)) = (crate::projord::out_now(), s.simple_local.as_deref()) {
-            crate::logs::append("projord", "today's usage is out; the model on this computer answers");
+            crate::logs::append("projord", "Projord usage is out; the model on this computer answers");
             let (a, sources) = answer_on(local, q)?;
             on_text(&a);
             return Ok((a, sources));

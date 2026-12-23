@@ -93,7 +93,7 @@ pub struct Fitted {
 pub enum Pic {
     /// A Projord plan's orb, by plan id ("free", "plus", "pro", "max", "enterprise").
     Orb(String),
-    /// What's left of today's usage: Pano's orb with the usage ring.
+    /// What's left of the usage (the day's or the month's): Pano's orb with the usage ring.
     Usage(f32),
     /// A credit pack: a stack of 1 to 3 tokens.
     Tokens(u8),

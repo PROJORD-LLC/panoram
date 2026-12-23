@@ -2057,7 +2057,7 @@ fn controller(
     // A model on this computer costs nothing per request, and Projord's AI costs the person
     // nothing (it's counted as Projord usage instead).
     crate::usage::set_free(crate::llm::is_local(&settings.base_url) || settings.projord);
-    // Projord's AI: the ring shows what's left of today's usage, asked for once now so it's right
+    // Projord's AI: the ring shows what's left of the usage, asked for once now so it's right
     // from the start; each answer updates it after.
     crate::projord::set_active(settings.projord, Some(ui.clone()));
     // Their own AI first again at each start (projord.rs `own_first`).
@@ -2656,7 +2656,7 @@ fn controller(
                     crate::care::DELETE_QUESTION.to_string()
                 }
                 Ask::Lessons => crate::care::open_lessons(),
-                // On Projord's AI nothing is spent: what's left of today's usage instead.
+                // On Projord's AI nothing is spent: what's left of Projord usage instead.
                 Ask::Spending if settings.projord => crate::projord::usage_answer(true),
                 Ask::Spending => crate::care::spending_line(),
             };
@@ -2925,7 +2925,7 @@ fn controller(
                 }
             }
         }
-        // Projord's AI with today's usage used up: one line instead of a request that would be
+        // Projord's AI with its usage used up (the day's or the month's): one line instead of a request that would be
         // refused. Anything already running carries on. With a model on this computer loaded,
         // it quietly takes over what it can (understanding, questions); a task that needs the
         // screen still gets the line (agent.rs).

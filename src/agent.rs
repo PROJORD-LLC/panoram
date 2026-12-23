@@ -376,12 +376,12 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
             if ctx.cancel.load(Ordering::Relaxed) {
                 ("Stopped.".into(), "stopped")
             } else if crate::projord::is_out(&e) {
-                // Projord's AI ran out of today's usage partway (or Free usage was paused for the month): say
+                // Projord's AI ran out of usage partway (the day's or the month's, or Free usage was paused): say
                 // so once, with the ways on.
                 let line = crate::projord::out_now().unwrap_or_else(|| crate::projord::out_line(None));
                 ctx.ui.warning(line.clone());
                 let _ = ctx.speak.send(line);
-                let summary = if crate::projord::is_paused() { "Stopped: Free usage is paused." } else { "Stopped: out of today's Projord usage." };
+                let summary = if crate::projord::is_paused() { "Stopped: Free usage is paused." } else { "Stopped: out of Projord usage." };
                 (summary.into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
@@ -536,7 +536,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // On Projord's AI: the person's own, or their own key's service out of credit or not
     // answering while they're signed in (projord.rs `own_first`).
     let mut projord = ctx.settings.projord || crate::projord::falling_back(&ctx.settings);
-    // Projord's AI with today's usage gone: a new task doesn't start (one that started before
+    // Projord's AI with its usage gone: a new task doesn't start (one that started before
     // finishes). The model on this computer may be answering questions meanwhile, but a task
     // needs the screen read and acted on, so it gets the out-of-usage line (run_task).
     if projord && crate::projord::out_now().is_some() {

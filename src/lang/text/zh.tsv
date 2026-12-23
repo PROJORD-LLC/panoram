@@ -13,7 +13,7 @@ Changes are made at accounts.projord.com (name, username, picture, emails, passw
 No change seen before the timeout.	超时前没有看到变化。
 Nothing on screen changed since the last image you saw.	自你上次看到的图片以来，屏幕没有任何变化。
 The terms haven't been agreed to yet.	还没有同意条款。
-Stopped: out of today's Projord usage.	已停止：今天的 Projord 额度用完了。
+Stopped: out of Projord usage.	已停止：Projord 额度用完了。
 Something went wrong talking to the AI service.	和 AI 服务通信时出了问题。
 Sorry, something went wrong talking to the AI service.	抱歉，和 AI 服务通信时出了问题。
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\n这个任务是另一个模型开始的。附上的截图是屏幕现在的样子：先看看哪些已经做完了，再把请求完成。
@@ -228,6 +228,8 @@ Your {name} key is out of credit, so I'm using your Projord usage now.	你的 {n
 {name} isn't answering right now, so I'm using your Projord usage for now.	{name} 现在没有响应，所以我暂时用你的 Projord 额度。
 {} of today's usage left.	今天的额度还剩 {}。
 That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	今天的额度用完了{until}。我可以给你看看套餐，你也可以添加你自己的 AI 密钥，或者用这台电脑上的模型。
+{} of this month's usage left. It's back on {}.	本月的额度还剩 {}。{} 恢复。
+That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	你的额度用完了{until}。我可以给你看看套餐，你也可以添加你自己的 AI 密钥，或者用这台电脑上的模型。
 You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	你在用你自己的 AI，所以不会占用 Projord 额度。你想的话，我可以告诉你这次花了多少钱。
 I can't check your usage right now. Try again in a moment.	我现在查不了你的额度。请稍后再试。
 I can open the plans page if you'd like to see them.	如果你想看看套餐，我可以打开套餐页面。

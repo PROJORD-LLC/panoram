@@ -13,7 +13,7 @@ Changes are made at accounts.projord.com (name, username, picture, emails, passw
 No change seen before the timeout.	No se vio ningún cambio antes de que se acabara el tiempo.
 Nothing on screen changed since the last image you saw.	Nada ha cambiado en la pantalla desde la última imagen que viste.
 The terms haven't been agreed to yet.	Todavía no se han aceptado las condiciones.
-Stopped: out of today's Projord usage.	Detenido: se acabó el uso de Projord de hoy.
+Stopped: out of Projord usage.	Detenido: se acabó el uso de Projord.
 Something went wrong talking to the AI service.	Algo ha fallado al hablar con el servicio de IA.
 Sorry, something went wrong talking to the AI service.	Lo siento, algo ha fallado al hablar con el servicio de IA.
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nOtro modelo empezó esta tarea. La captura adjunta muestra la pantalla tal como está ahora: comprueba lo que ya está hecho y termina la petición.
@@ -228,6 +228,8 @@ Your {name} key is out of credit, so I'm using your Projord usage now.	Tu clave 
 {name} isn't answering right now, so I'm using your Projord usage for now.	{name} no responde ahora mismo, así que, de momento, uso Projord, que cuenta para tu uso.
 {} of today's usage left.	Te queda {} del uso de hoy.
 That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	Se acabó el uso de hoy{until}. Puedo enseñarte los planes, o puedes añadir tu propia clave de IA o usar un modelo en este ordenador.
+{} of this month's usage left. It's back on {}.	Te queda {} del uso de este mes. Vuelve el {}.
+That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	Se acabó tu uso{until}. Puedo enseñarte los planes, o puedes añadir tu propia clave de IA o usar un modelo en este ordenador.
 You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	Estás usando tu propia IA, así que nada cuenta para el uso de Projord. Si quieres, te digo cuánto ha costado esta sesión.
 I can't check your usage right now. Try again in a moment.	Ahora mismo no puedo consultar tu uso. Inténtalo de nuevo en un momento.
 I can open the plans page if you'd like to see them.	Si quieres ver los planes, puedo abrir la página de planes.
