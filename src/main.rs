@@ -133,6 +133,8 @@ mod heard_fixes;
 mod corrections;
 mod taskbar_thumb;
 mod interrupt;
+mod interruptions;
+mod permissions;
 mod wallet;
 mod whisper;
 mod pronounce;
@@ -785,6 +787,9 @@ impl App {
         // The one list of what's installed (items.rs): adopted the first time, removals cut short
         // finished, and what nobody owns swept, in the background.
         items::start();
+        // "Can interrupt" (interruptions.rs): scheduled alerts fire, and the one connection to
+        // Projord for live ones opens only while an allowed connector needs it.
+        interruptions::start();
         // Testers record while Panoram is open.
         tester::start();
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());

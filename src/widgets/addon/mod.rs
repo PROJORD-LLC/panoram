@@ -295,6 +295,13 @@ impl AddOn {
             Output::Save(b) => {
                 let _ = std::fs::write(&self.saved, b);
             }
+            Output::Schedule { alert, at } => {
+                // Kept only if Can interrupt is allowed for it and the alert is one it declared.
+                let id = format!("widget:{}", self.manifest.name);
+                if let Err(e) = crate::interruptions::schedule(&id, &alert, at) {
+                    crate::logs::append("interruptions", &format!("{id}: schedule refused: {e:#}"));
+                }
+            }
         }
     }
 
@@ -459,6 +466,40 @@ pub fn showing(name: &str) -> bool {
 pub(crate) fn take() -> (Option<AddOn>, bool) {
     let new = SHOWN.lock().ok().and_then(|mut s| s.take());
     (new, CLOSE.swap(false, Ordering::SeqCst))
+}
+
+/// The installed manifest of the widget `name` (its newest accepted version), as signed. None when
+/// it isn't installed.
+pub fn installed(name: &str) -> Option<(PathBuf, Manifest)> {
+    let root = root();
+    let dir = root.join(name).join(highest(&root, name)?);
+    let m: Manifest = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    (m.name == name).then_some((dir, m))
+}
+
+/// The permissions an installed widget's manifest declares (permissions.rs ids), Can interrupt
+/// included when it declares alerts.
+pub fn declared_permissions(name: &str) -> Vec<&'static str> {
+    let Some((_, m)) = installed(name) else { return vec![] };
+    let mut out = crate::permissions::of_widget(&m.inputs, &m.outputs);
+    if m.interrupt.is_some() {
+        out.insert(0, crate::permissions::CAN_INTERRUPT);
+    }
+    out
+}
+
+/// The alerts an installed widget declares, by id.
+pub fn declared_alerts(name: &str) -> Vec<String> {
+    installed(name).and_then(|(_, m)| m.interrupt).map(|i| i.alerts.into_iter().map(|a| a.id).collect()).unwrap_or_default()
+}
+
+/// The sound an installed widget's alert plays: its own file, checked against its signed SHA-256.
+pub fn alert_sound(name: &str, alert: &str) -> Option<Vec<u8>> {
+    let (dir, m) = installed(name)?;
+    let file = m.interrupt?.alerts.into_iter().find(|a| a.id == alert)?.sound;
+    let r = m.assets.iter().find(|f| f.file == file)?;
+    let b = std::fs::read(dir.join(&r.file)).ok()?;
+    (manifest::sha256_hex(&b) == r.sha256.to_lowercase()).then_some(b)
 }
 
 /// Installs (the first time) and starts the downloaded widget `name`, with the current
@@ -662,6 +703,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![],
             size: [1.0, 1.0],
+            interrupt: None,
         };
         remember(&root, &m("1.2.0"));
         remember(&root, &m("1.1.0"));

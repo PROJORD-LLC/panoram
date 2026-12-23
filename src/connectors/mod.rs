@@ -243,6 +243,28 @@ pub fn connected() -> Vec<Saved> {
     std::fs::read_to_string(saved_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// Whether the connector with this id is one Projord checked (a reviewed item): one of Projord's
+/// own, or a service in [`CHECKED`] connected at the address Projord checked. One added by its web
+/// address, or found in the public catalog, isn't, even under the same id.
+pub fn is_checked(id: &str) -> bool {
+    let Some(k) = known(id) else { return false };
+    k.url.is_empty() || connected().iter().any(|s| s.id == id && s.checked && s.url == k.url)
+}
+
+/// Hands a live-events key to a checked connector's service by calling its own
+/// `panoram_set_event_key` tool (interruptions/live.rs). Panoram keeps no copy.
+pub fn hand_event_key(id: &str, args: Value) -> Result<()> {
+    if !is_checked(id) {
+        bail!("{id} isn't a connector Projord checked");
+    }
+    let s = connected().into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("{id} isn't connected"))?;
+    let out = with_client(&s, |c| c.call_tool(crate::interruptions::live::KEY_TOOL, args.clone()))?;
+    if out.is_error {
+        bail!("{} refused the key", s.name);
+    }
+    Ok(())
+}
+
 fn save_list(list: &[Saved]) -> Result<()> {
     std::fs::write(saved_path(), serde_json::to_string_pretty(list)?)?;
     Ok(())
@@ -1111,6 +1133,9 @@ fn call_remote(s: &Saved, tool: &str, args: Value, ui: &UiHandle) -> Result<Out>
     ui.status(format!("Asking {}", s.name));
     ui.log(format!("{}: {tool}", s.name));
     let out = with_client(s, |c| c.call_tool(tool, args.clone()))?;
+    // A result may hand Panoram one of the connector's declared alerts at a time ahead; kept only
+    // while it's allowed to interrupt (interruptions.rs). Nothing else in a result does anything.
+    crate::interruptions::schedule_from_result(&format!("connector:{}", s.id), &out.structured);
     // Pictures go on a card beside the reply, with the service's name.
     let pictures: Vec<crate::widgets::list::Item> = out
         .images

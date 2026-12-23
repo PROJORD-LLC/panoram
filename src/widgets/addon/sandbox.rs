@@ -65,6 +65,9 @@ pub enum Output {
     Move(String),
     /// Its state, to be handed back as `saved` next time.
     Save(Vec<u8>),
+    /// One of its declared alerts at a time ahead (seconds since 1970): interruptions.rs keeps it
+    /// only if Can interrupt is allowed.
+    Schedule { alert: String, at: u64 },
 }
 
 /// What the signed manifest declared, as the sandbox checks it.
@@ -74,11 +77,18 @@ pub struct Declared {
     pub outputs: Vec<String>,
     /// Its own asset files' names, by index.
     pub assets: Vec<String>,
+    /// Its declared alerts' ids (Can interrupt), for `schedule`.
+    pub alerts: Vec<String>,
 }
 
 impl Declared {
     pub fn of(m: &Manifest) -> Declared {
-        Declared { inputs: m.inputs.clone(), outputs: m.outputs.clone(), assets: m.assets.iter().map(|a| a.file.clone()).collect() }
+        Declared {
+            inputs: m.inputs.clone(),
+            outputs: m.outputs.clone(),
+            assets: m.assets.iter().map(|a| a.file.clone()).collect(),
+            alerts: m.interrupt.iter().flat_map(|i| i.alerts.iter().map(|a| a.id.clone())).collect(),
+        }
     }
 
     fn takes(&self, input: &str) -> bool {
@@ -175,6 +185,20 @@ pub fn check(d: &Declared, kind: &str, data: Vec<u8>) -> std::result::Result<Out
         "move" if data.len() <= STRING_MAX => Ok(Output::Move(text(data)?)),
         "save" if data.len() <= SAVE_MAX => Ok(Output::Save(data)),
         "move" | "save" => Err(format!("{kind} (too big)")),
+        "schedule" if data.len() <= 128 => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct S {
+                alert: String,
+                at: u64,
+            }
+            let s: S = serde_json::from_slice(&data).map_err(|_| "schedule (not {alert, at})".to_string())?;
+            if !d.alerts.contains(&s.alert) {
+                return Err(format!("schedule {:?} (not one of its declared alerts)", s.alert));
+            }
+            Ok(Output::Schedule { alert: s.alert, at: s.at })
+        }
+        "schedule" => Err("schedule (too big)".into()),
         _ => Err(format!("{kind} (unknown)")),
     }
 }
@@ -362,7 +386,18 @@ pub(crate) mod tests {
             inputs: d.iter().filter(|c| inputs.contains(c)).map(|c| c.to_string()).collect(),
             outputs: d.iter().filter(|c| !inputs.contains(c)).map(|c| c.to_string()).collect(),
             assets: vec!["felt.bin".into(), "clack.wav".into()],
+            alerts: vec!["your-turn".into()],
         }
+    }
+
+    /// `schedule` holds only one of its own declared alerts and a time: no other field, no text.
+    #[test]
+    fn a_schedule_names_only_a_declared_alert() {
+        let d = declared(&["schedule"]);
+        assert_eq!(check(&d, "schedule", br#"{"alert":"your-turn","at":1900000000}"#.to_vec()), Ok(Output::Schedule { alert: "your-turn".into(), at: 1_900_000_000 }));
+        assert!(check(&d, "schedule", br#"{"alert":"arrival","at":1900000000}"#.to_vec()).is_err(), "not declared");
+        assert!(check(&d, "schedule", br#"{"alert":"your-turn","at":1900000000,"say":"hi"}"#.to_vec()).is_err(), "no free text");
+        assert!(check(&declared(&["say"]), "schedule", br#"{"alert":"your-turn","at":1}"#.to_vec()).is_err(), "schedule not declared");
     }
 
     /// Draws one rect each frame and, the first frame, says "hi".

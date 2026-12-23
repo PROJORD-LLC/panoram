@@ -275,17 +275,58 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
     let meter = VoiceMeter::new();
     let mut waking = Waking::default();
     let pitched = std::cell::Cell::new(0usize);
+    // An item allowed to interrupt (interruptions.rs): shown in the bar while Pano stays asleep,
+    // listening only for stop, snooze and dismiss until it's answered or LISTENS passes.
+    let showing: std::cell::RefCell<Option<(crate::interruptions::Shown, Arc<Overlay>, Instant)>> = Default::default();
+    crate::interruptions::set_asleep(true);
+    struct Awake;
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            crate::interruptions::set_asleep(false);
+        }
+    }
+    let _awake_after = Awake;
     ears::vad_loop(
         &rx,
         rate,
         running,
         &meter,
         |_| {},
-        |_, _, has_pitch| pitched.set(pitched.get() + has_pitch as usize),
+        |_, _, has_pitch| {
+            pitched.set(pitched.get() + has_pitch as usize);
+            let mut sh = showing.borrow_mut();
+            if sh.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= crate::interruptions::LISTENS) {
+                *sh = None;
+            }
+            if sh.is_none() {
+                if let Some(s) = crate::interruptions::take_for_sleep() {
+                    let bar = Arc::new(Overlay::show(meter.clone(), ui.captions()));
+                    ui.message(s.line.clone());
+                    crate::interruptions::play_sound(&s);
+                    crate::interruptions::say_alone(&s.line);
+                    *sh = Some((s, bar, Instant::now()));
+                }
+            }
+        },
         |_: &[f32]| {},
         |utterance, last_chance| {
             let voiced = pitched.replace(0);
             let pcm16 = ears::resample_to_16k(utterance, rate);
+            // While an interruption shows, only its answers are heard; nothing else, the name
+            // included, does anything, and nothing heard is kept.
+            if showing.borrow().is_some() {
+                let text = if voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
+                let mut sh = showing.borrow_mut();
+                let asked = sh.as_ref().is_some_and(|(s, _, _)| s.ask_keep);
+                if let Some(a) = crate::interruptions::answer::classify(&text, asked) {
+                    if let Some((s, _, _)) = sh.take() {
+                        if let Some(reply) = crate::interruptions::act(&s, a) {
+                            crate::interruptions::say_alone(&reply);
+                        }
+                    }
+                }
+                return true;
+            }
             match waking.next(&mut detector, &pcm16, voiced, last_chance) {
                 Step::Ignore => true,
                 Step::OpenBar => {
