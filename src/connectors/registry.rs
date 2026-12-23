@@ -50,6 +50,74 @@ pub fn lookup(service: &str) -> Result<Lookup> {
     Ok(pick(service, &body))
 }
 
+// --- The services' own words ---------------------------------------------------------------------
+
+/// Each checked service's own description in the catalog (what its company wrote), by its
+/// server's address, kept on this computer and fetched again after a week.
+const OWN_WORDS_FILE: &str = "catalog-descriptions.json";
+const OWN_WORDS_AGE_MS: u64 = 7 * 24 * 3600 * 1000;
+
+/// The description the company itself published for the server at `url`, if it's known here.
+/// Never waits: a missing or old copy is fetched in the background, once a session.
+pub fn own_words(url: &str) -> Option<String> {
+    #[cfg(test)]
+    return {
+        let _ = url;
+        None
+    };
+    #[allow(unreachable_code)]
+    {
+        let kept: Value = std::fs::read(crate::config::app_dir().join(OWN_WORDS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let age = now_ms().saturating_sub(kept["fetched_ms"].as_u64().unwrap_or(0));
+        if age > OWN_WORDS_AGE_MS {
+            refresh_own_words();
+        }
+        kept["about"][url].as_str().map(str::to_string)
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Fetches the checked services' own descriptions (only their names go to the catalog).
+fn refresh_own_words() {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("catalog-words".into()).spawn(|| {
+        let mut about = serde_json::Map::new();
+        for k in super::CHECKED.iter().filter(|k| !k.url.is_empty()) {
+            let url = format!("{CATALOG}?search={}&version=latest&limit=100", encode(k.name));
+            if crate::gate::check(&url).is_err() {
+                return;
+            }
+            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
+            let Ok(mut res) = agent.get(&url).call() else { return };
+            let Ok(body) = res.body_mut().with_config().limit(4 << 20).read_json::<Value>() else { return };
+            if let Some(words) = own_words_in(&body, k.url) {
+                about.insert(k.url.to_string(), Value::String(words));
+            }
+        }
+        let kept = serde_json::json!({ "fetched_ms": now_ms(), "about": about });
+        let _ = std::fs::write(crate::config::app_dir().join(OWN_WORDS_FILE), kept.to_string());
+    });
+}
+
+/// The description of the server at `url` in a catalog answer, as its publisher wrote it.
+pub fn own_words_in(body: &Value, url: &str) -> Option<String> {
+    body["servers"].as_array().into_iter().flatten().filter(|e| usable(e)).find_map(|e| {
+        let s = &e["server"];
+        let at = s["remotes"].as_array().into_iter().flatten().any(|r| r["url"].as_str() == Some(url));
+        let words = s["description"].as_str().map(str::trim).filter(|d| !d.is_empty())?;
+        at.then(|| words.chars().take(200).collect())
+    })
+}
+
 /// A catalog entry, for a search by topic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listing {
@@ -190,6 +258,18 @@ mod tests {
             "server": { "name": name, "title": title, "remotes": [{ "type": "streamable-http", "url": url }] },
             "_meta": { "io.modelcontextprotocol.registry/official": { "status": "active", "isLatest": true } }
         })
+    }
+
+    #[test]
+    fn own_words_are_the_exact_servers() {
+        // As the catalog answered "todoist" on Dec 22, 2026: three servers from the company.
+        let mut a = entry("net.todoist/automations", None, "https://ai.todoist.net/automations");
+        a["server"]["description"] = json!("Official Automations MCP server.");
+        let mut m = entry("net.todoist/mcp", None, "https://ai.todoist.net/mcp");
+        m["server"]["description"] = json!("Official Todoist MCP server. Manage tasks and projects.");
+        let body = json!({ "servers": [a, m] });
+        assert_eq!(own_words_in(&body, "https://ai.todoist.net/mcp").as_deref(), Some("Official Todoist MCP server. Manage tasks and projects."));
+        assert_eq!(own_words_in(&body, "https://example.com/mcp"), None);
     }
 
     #[test]

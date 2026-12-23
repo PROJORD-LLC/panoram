@@ -571,7 +571,16 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
         let about = known(&c.id).map(|k| k.about).unwrap_or("not checked by Projord");
         s.push_str(&format!("; {} ({about})", c.name));
     }
-    let more: Vec<&str> = CHECKED.iter().filter(|k| !k.url.is_empty() && !on.iter().any(|c| c.id == k.id)).map(|k| k.name).collect();
+    // Each with its company's own description from the catalog, when it's known here, so the AI
+    // can tell which one a request needs (registry.rs `own_words`).
+    let more: Vec<String> = CHECKED
+        .iter()
+        .filter(|k| !k.url.is_empty() && !on.iter().any(|c| c.id == k.id))
+        .map(|k| match registry::own_words(k.url) {
+            Some(w) => format!("{} ({w})", k.name),
+            None => k.name.to_string(),
+        })
+        .collect();
     if !more.is_empty() {
         s.push_str(&format!(".\nNot connected, can be: {}", more.join(", ")));
     }
