@@ -113,6 +113,7 @@ mod speaker;
 mod spoken;
 mod daisy;
 mod uncover;
+mod usage_notice;
 mod heard_fixes;
 mod corrections;
 mod taskbar_thumb;
@@ -1755,6 +1756,11 @@ impl eframe::App for App {
         });
         // Settings changed by voice (settings.rs): save them, and restart the engine in the same
         // bar for a different AI service.
+        // Pano told someone who shared usage data that it's part of the Training Program now.
+        if usage_notice::take_told() {
+            self.cfg.usage_merge_told = true;
+            self.cfg.save();
+        }
         for change in settings::take_changes() {
             if let settings::Change::ShareUsage(on) = change {
                 self.set_share_usage(on);
