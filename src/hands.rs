@@ -635,6 +635,9 @@ impl Hands {
         crate::screen_guard::check(action, &to_input, here)?;
         // Using the keyboard or mouse: from here your own key or click takes over (takeover.rs).
         if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
+            if !crate::takeover::may_use_hands() {
+                bail!("stopped: you took over");
+            }
             crate::takeover::hands_used();
         }
         // Escape stops Pano when you press it, but not when Panoram presses it itself.
