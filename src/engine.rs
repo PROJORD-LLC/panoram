@@ -2093,6 +2093,7 @@ fn controller(
         crate::media::show_when_anything_plays(running.clone());
     }
     crate::checkout::set_voice(&ui, &speak);
+    crate::game_host::connect(ui.clone(), speak.clone());
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);
@@ -2912,6 +2913,19 @@ fn controller(
             };
             ui.captions().command(cmd);
             ui.log(format!("Bar: {cmd:?}"));
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
+
+        // A move or control of the game showing ("put the red seven on the black eight",
+        // "shoot the 3 in the corner"): Pano's own controls, handled here at once.
+        if let Some(line) = crate::game_host::voice(&raw) {
+            ui.user(raw.clone());
+            telemetry::utterance(&raw, "game", None);
+            if let Some(line) = line {
+                ui.message(line.clone());
+                let _ = speak.send(line);
+            }
             push_transcript(&mut transcript, raw);
             continue;
         }
