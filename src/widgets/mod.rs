@@ -8,6 +8,8 @@
 //!   the usage orb, credit packs' tokens, a service's products or covers).
 //! - **The audio player** ([`player`]): the cover, the title, who it's by and the track; a video
 //!   clip's picture above them.
+//! - **Downloaded widgets** ([`addon`]): installed the first time they're used, signed by Projord
+//!   and run in a sandbox (games, first).
 //! - **The checkout** ([`checkout`]): a room left clear for the service's own checkout page.
 //!
 //! Every widget follows one standard (docs/WIDGETS.md):
@@ -19,6 +21,7 @@
 //!
 //! The bar places them (bar_media.rs), GAP apart, and asks each for its pixels.
 
+pub mod addon;
 pub mod checkout;
 pub mod list;
 pub mod parts;
@@ -37,11 +40,13 @@ pub enum Kind {
     WalletCard,
     List,
     Player,
+    /// A downloaded widget (addon/): its code and parts install on first use, signed and sandboxed.
+    AddOn,
     Checkout,
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +68,9 @@ pub enum Says {
     WhenAsked,
     /// The message that opened it, and a line when it ends (paid, or closed with nothing bought).
     ItsMessageAndTheEnd,
+    /// The message that opened it, and the lines it hands Pano (`say`, sandbox.rs); Pano says
+    /// when it stops by itself.
+    ItsOwnLines,
 }
 
 /// What a widget takes besides voice.
@@ -73,6 +81,8 @@ pub enum Input {
     /// A service's own page that takes clicks and typing, because a card number can't safely be
     /// said aloud (owner, Dec 21, 2026). The bubble leaves its room clear.
     Page,
+    /// Voice, and the mouse or touch while it's focused: games only (owner, Dec 23, 2026).
+    VoiceAndPointer,
 }
 
 impl Kind {
@@ -82,6 +92,7 @@ impl Kind {
             Kind::WalletCard => "WalletCardWidget",
             Kind::List => "ListWidget",
             Kind::Player => "PlayerWidget",
+            Kind::AddOn => "AddOnWidget",
             Kind::Checkout => "CheckoutWidget",
         }
     }
@@ -92,6 +103,7 @@ impl Kind {
             Kind::WalletCard => "wallet-card",
             Kind::List => "list",
             Kind::Player => "player",
+            Kind::AddOn => "add-on",
             Kind::Checkout => "checkout",
         }
     }
@@ -99,7 +111,7 @@ impl Kind {
     pub const fn leaves(self) -> Leaves {
         match self {
             Kind::WalletCard | Kind::List => Leaves::WithMessage,
-            Kind::Player | Kind::Checkout => Leaves::WhenOver,
+            Kind::Player | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
 
@@ -110,12 +122,14 @@ impl Kind {
             Kind::WalletCard | Kind::List => Says::ItsMessage,
             Kind::Player => Says::WhenAsked,
             Kind::Checkout => Says::ItsMessageAndTheEnd,
+            Kind::AddOn => Says::ItsOwnLines,
         }
     }
 
     pub const fn input(self) -> Input {
         match self {
             Kind::Checkout => Input::Page,
+            Kind::AddOn => Input::VoiceAndPointer,
             _ => Input::Voice,
         }
     }
@@ -125,13 +139,20 @@ impl Kind {
         matches!(self, Kind::List | Kind::Player)
     }
 
-    /// The heavy parts (textures, pictures, sounds, large data) it downloads the first time it's
-    /// used ([`parts`]). None for the widgets built in: they're small, drawn by code, and needed
-    /// offline or for core flows (buying a plan, paying with the Wallet).
+    /// The heavy parts (textures, pictures, sounds, large data) a built-in widget downloads the
+    /// first time it's used ([`parts`]). None for today's: they're small, drawn by code, and
+    /// needed offline or for core flows (buying a plan, paying with the Wallet). A downloaded
+    /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Player | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Player | Kind::AddOn | Kind::Checkout => &[],
         }
+    }
+
+    /// Whether its code ships in the app (else it's downloaded, signed and sandboxed: addon/).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const fn built_in(self) -> bool {
+        !matches!(self, Kind::AddOn)
     }
 }
 
@@ -255,8 +276,16 @@ mod tests {
                 Leaves::WithMessage => assert_eq!(k.says(), Says::ItsMessage, "{k:?}"),
                 Leaves::WhenOver => assert_ne!(k.says(), Says::ItsMessage, "{k:?}: it outlasts its message, so Pano speaks about it another way"),
             }
-            // The widgets built in download nothing (they're needed offline and for core flows).
-            assert!(k.parts().is_empty(), "{k:?} is built in");
+            // Today's widgets download no separate parts (the built-in ones are needed offline
+            // and for core flows; a downloaded one's parts are in its signed pack).
+            assert!(k.parts().is_empty(), "{k:?}");
+            // Only games take the pointer, and only downloaded widgets are games.
+            if k.input() == Input::VoiceAndPointer {
+                assert!(!k.built_in(), "{k:?}");
+            }
+            if !k.built_in() {
+                assert_eq!(k.says(), Says::ItsOwnLines, "{k:?}");
+            }
         }
     }
 }

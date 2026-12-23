@@ -587,6 +587,8 @@ mod tests {
             ("src/widgets/picture.rs", &[], &[]),
             ("src/widgets/parts.rs", &[], &[]),
             ("src/widgets/checkout.rs", &[], &[]),
+            ("src/widgets/addon/mod.rs", &[], &["SAY_EVERY"]),
+            ("src/widgets/addon/sandbox.rs", &[], &[]),
             ("src/icons.rs", &["tile", "letter_mask"], &[]),
             ("src/widgets/wallet_card.rs", &["new", "paint_box", "lit", "pose", "soft", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
             ("src/stop_signs.rs", &[], &[]),
