@@ -1,5 +1,8 @@
-//! An on-screen pointer that shows where Panoram clicks: before each click it glides from the
-//! mouse's position to the target, presses with a ring pulsing out from its tip, then fades away.
+//! An on-screen pointer that shows where Panoram clicks: before each click it glides to the
+//! target, presses with a ring pulsing out from its tip, then fades away. While the bar is up it
+//! comes out of the orb: it starts as a small orb with the orb's colours and light, and on the way
+//! takes the arrow's shape, raised along a crease from its tip to its back. It's liquid like the
+//! orb: a click's ring passes through it as a bulge, and it wobbles once after.
 //!
 //! Like the island bar, it's a click-through, always-on-top window left out of screen pictures,
 //! so the AI never sees it: Windows' layered window, and on macOS the bar's kind of panel
@@ -24,6 +27,9 @@ struct Motion {
     start: Instant,
     click_at: Option<Instant>,
     clicks: u8,
+    /// Came out of the orb: it changes from the orb's round shape into the arrow on the way.
+    born: bool,
+    colors: [[f32; 3]; 3],
 }
 
 #[derive(Default)]
@@ -66,12 +72,20 @@ impl Pointer {
     pub fn glide(&self, from: (i32, i32), to: (i32, i32)) {
         let now = Instant::now();
         if let Ok(mut m) = self.shared.motion.lock() {
-            // If the pointer is still showing, continue from where it is drawn.
+            // If the pointer is still showing, continue from where it is drawn; else from the
+            // orb while the bar shows, else from the mouse.
+            let mut born = false;
             let from = match *m {
                 Some(prev) if now.duration_since(prev.start).as_secs_f32() < GLIDE + LINGER => {
                     position(&prev, now)
                 }
-                _ => (from.0 as f32, from.1 as f32),
+                _ => match orb_start() {
+                    Some(orb) => {
+                        born = true;
+                        orb
+                    }
+                    None => (from.0 as f32, from.1 as f32),
+                },
             };
             *m = Some(Motion {
                 from,
@@ -79,6 +93,8 @@ impl Pointer {
                 start: now,
                 click_at: None,
                 clicks: 0,
+                born,
+                colors: crate::overlay::orb_colors(),
             });
         }
         std::thread::sleep(Duration::from_secs_f32(GLIDE));
@@ -98,6 +114,8 @@ impl Pointer {
                     start: now - Duration::from_secs_f32(GLIDE),
                     click_at: None,
                     clicks: 0,
+                    born: false,
+                    colors: crate::overlay::orb_colors(),
                 },
             };
             motion.click_at = Some(now);
@@ -116,6 +134,19 @@ impl Pointer {
 impl Drop for Pointer {
     fn drop(&mut self) {
         self.hide();
+    }
+}
+
+/// Where the pointer starts when it comes out of the orb: the orb's centre while the bar is
+/// showing. Windows only, where the bar and the pointer share screen pixels.
+fn orb_start() -> Option<(f32, f32)> {
+    #[cfg(windows)]
+    {
+        crate::overlay::orb_spot().map(|(at, _, _)| at)
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 
@@ -171,8 +202,28 @@ fn arrow_sdf(p: (f32, f32), shape: &[(f32, f32); 4]) -> f32 {
     }
 }
 
-/// Draws one frame: the arrow with its tip at the center of a `size` x `size` premultiplied BGRA
-/// buffer, plus any click rings.
+/// Signed distance from `p` to a circle at `c` of radius `r`.
+fn circle_sdf(p: (f32, f32), c: (f32, f32), r: f32) -> f32 {
+    (p.0 - c.0).hypot(p.1 - c.1) - r
+}
+
+/// How round it still is: 1 as it leaves the orb, 0 once it's the arrow (on the way there).
+fn roundness(m: &Motion, now: Instant) -> f32 {
+    if !m.born {
+        return 0.0;
+    }
+    1.0 - ease(now.duration_since(m.start).as_secs_f32() / (GLIDE * 0.85))
+}
+
+/// The orb's radius at 100% scaling (orb.rs), which the pointer starts at.
+const ORB_R: f32 = 16.0;
+/// Seconds of the wobble after a click.
+const WOBBLE: f32 = 0.5;
+
+/// Draws one frame: the pointer with its tip at the center of a `size` x `size` premultiplied
+/// BGRA buffer, plus any click rings. Lit like the orb (deep core, light rim, a shine top left):
+/// a height field, domed over its shape and raised along the crease from the tip to the back,
+/// shaded from its slope.
 fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
     buf.fill(0);
     let alpha = opacity(m, now);
@@ -180,19 +231,80 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
         return;
     }
     let c = size as f32 / 2.0;
-    let press = m.click_at.map_or(1.0, |at| {
-        let a = now.saturating_duration_since(at).as_secs_f32();
-        1.0 - 0.16 * (a / 0.16 * std::f32::consts::PI).sin().max(0.0) * (a < 0.16) as u8 as f32
-    });
-    let k = dpi * press * 1.25;
-    let shape = ARROW.map(|(x, y)| (c + x * k, c + y * k));
-    let stroke = 1.8 * dpi;
+    let round = roundness(m, now);
     let rings: Vec<f32> = match m.click_at {
         Some(at) => (0..m.clicks)
-            .map(|i| now.saturating_duration_since(at).as_secs_f32() - i as f32 * 0.1)
+            .filter_map(|i| Some(now.checked_duration_since(at)?.as_secs_f32() - i as f32 * 0.1))
             .filter(|a| (0.0..RING_LIFE).contains(a))
             .collect(),
         None => Vec::new(),
+    };
+    // After a click: a quick squash on the press, then a wobble that dies away.
+    let wobble = m.click_at.map_or(1.0, |at| {
+        let a = now.checked_duration_since(at).map_or(-1.0, |d| d.as_secs_f32());
+        if (0.0..WOBBLE).contains(&a) {
+            1.0 - 0.12 * (a * std::f32::consts::TAU / 0.2).sin() * (-a / 0.14).exp()
+        } else {
+            1.0
+        }
+    });
+    let k = dpi * 1.25 * wobble;
+    // Soft corners: the arrow drawn smaller and inflated by `soft`, its outline set back along the
+    // tip's bisector so the rounded tip still lands on the point it clicks.
+    let soft = 2.3 * dpi;
+    let back = soft * std::f32::consts::FRAC_1_SQRT_2;
+    let shape = ARROW.map(|(x, y)| (c + back + x * k * 0.9, c + back + y * k * 0.9));
+    // The circle it starts as: the orb's size, centred where the arrow's middle will be.
+    let mid = (c + 9.5 * k * (1.0 - round), c + 9.5 * k * (1.0 - round));
+    let orb_r = ORB_R * dpi * (0.6 + 0.4 * round);
+    // How far in its highest part is: the orb's centre while round, the arrow's middle after.
+    let dome = orb_r * round + 4.6 * k * (1.0 - round);
+    // The crease, from the tip to the back notch.
+    let notch = (c + 10.5 * k, c + 10.5 * k);
+    let ridge_len = (notch.0 - c).hypot(notch.1 - c);
+    let ridge_dir = ((notch.0 - c) / ridge_len, (notch.1 - c) / ridge_len);
+    let crease = 1.0 - round;
+    // The orb's colours (overlay.rs): its light rim colour, its deep core, and the third.
+    let [light, deep, third] = m.colors;
+
+    // Signed distance (negative inside), with each ring's bulge as it passes.
+    let dist = |p: (f32, f32)| -> f32 {
+        let arrow = arrow_sdf(p, &shape) - soft;
+        let d = if round > 0.0 { circle_sdf(p, mid, orb_r) * round + arrow * (1.0 - round) } else { arrow };
+        let from_tip = (p.0 - c).hypot(p.1 - c);
+        // The ring's wave travels out from the tip through the body: only the body swells, so
+        // nothing grows outside its shape.
+        let near = (1.0 - d.max(0.0) / (1.5 * dpi)).clamp(0.0, 1.0);
+        if near <= 0.0 {
+            return d;
+        }
+        let mut bulge = 0.0;
+        for age in &rings {
+            let t = age / RING_LIFE;
+            let r = 30.0 * dpi * ease(t);
+            bulge += 1.4 * dpi * (1.0 - t) * (-((from_tip - r) / (3.5 * dpi)).powi(2)).exp();
+        }
+        d - bulge * near
+    };
+    // Height at a point: a dome over the shape, plus the crease's ridge.
+    let height = |p: (f32, f32)| -> f32 {
+        // Inside depth, carried on smoothly just outside so the slope at the edge is even.
+        let e = -dist(p);
+        // A rounded profile whose slope stays finite at the edge (a sphere's goes upright there
+        // and the shine sparkles along it).
+        let dome_h = dome * 0.8 * (std::f32::consts::FRAC_PI_2 * (e / dome).clamp(-1.0, 1.0)).sin();
+        let (vx, vy) = (p.0 - c, p.1 - c);
+        let along = (vx * ridge_dir.0 + vy * ridge_dir.1).clamp(0.0, ridge_len);
+        let off = (vx - ridge_dir.0 * along).hypot(vy - ridge_dir.1 * along);
+        // A soft rounded ridge, not a fold.
+        let ridge = 2.2 * k * (-(off / (2.4 * k)).powi(2)).exp() * crease * (e / (2.0 * dpi)).clamp(0.0, 1.0);
+        dome_h + ridge
+    };
+    // Light from the top left, towards the viewer.
+    let light_dir = {
+        let (x, y, z) = (-0.45f32, -0.55f32, 0.7f32);
+        let n = (x * x + y * y + z * z).sqrt();
+        (x / n, y / n, z / n)
     };
     const BLUE: [f32; 3] = [18.0, 104.0, 255.0];
 
@@ -219,20 +331,47 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
                     over(&mut a, &mut col, ring * (1.0 - t) * 0.9, BLUE);
                 }
             }
-            // Soft shadow, then the white outline, then the blue arrow.
-            let ds = arrow_sdf((p.0 - 1.0 * dpi, p.1 - 2.0 * dpi), &shape);
-            let shadow = 0.28 * (-(ds - stroke).max(0.0) / (2.5 * dpi)).exp();
-            if shadow > 0.003 {
-                over(&mut a, &mut col, shadow, [0.0; 3]);
-            }
-            let d = arrow_sdf(p, &shape);
-            let outline = (0.5 - (d - stroke)).clamp(0.0, 1.0);
-            if outline > 0.0 {
-                over(&mut a, &mut col, outline, [255.0; 3]);
+            let d = dist(p);
+            // A soft shadow below, and the orb's glow round the edge, so it shows on any page.
+            if d > 0.0 {
+                let ds = dist((p.0 - 1.0 * dpi, p.1 - 2.0 * dpi));
+                let shadow = 0.25 * (-ds.max(0.0) / (2.5 * dpi)).exp();
+                if shadow > 0.003 {
+                    over(&mut a, &mut col, shadow, [0.0; 3]);
+                }
+                let glow = 0.4 * (-d / (2.5 * dpi)).exp();
+                if glow > 0.003 {
+                    over(&mut a, &mut col, glow, light);
+                }
             }
             let fill = (0.5 - d).clamp(0.0, 1.0);
             if fill > 0.0 {
-                over(&mut a, &mut col, fill, BLUE);
+                // The slope from the height field, as the light sees it.
+                let hh = 0.75;
+                let h0 = height(p);
+                let gx = (height((p.0 + hh, p.1)) - h0) / hh;
+                let gy = (height((p.0, p.1 + hh)) - h0) / hh;
+                let n = {
+                    let (x, y, z) = (-gx, -gy, 1.0f32);
+                    let l = (x * x + y * y + z * z).sqrt();
+                    (x / l, y / l, z / l)
+                };
+                let lit = (n.0 * light_dir.0 + n.1 * light_dir.1 + n.2 * light_dir.2).max(0.0);
+                // The orb's colouring: the light colour where it faces up, deep where it turns
+                // away, the third on the shadowed rim, and a white shine.
+                let rim = 1.0 - n.2;
+                let mut bc = crate::overlay::mix(deep, light, lit.powf(1.4));
+                bc = crate::overlay::mix(bc, third, (rim * (1.0 - lit)).clamp(0.0, 1.0) * 0.6);
+                let half = {
+                    let (x, y, z) = (light_dir.0, light_dir.1, light_dir.2 + 1.0);
+                    let l = (x * x + y * y + z * z).sqrt();
+                    (x / l, y / l, z / l)
+                };
+                let spec = (n.0 * half.0 + n.1 * half.1 + n.2 * half.2).max(0.0).powi(40);
+                // No shine on the outermost pixel, where the slope is only half seen.
+                let inner = (-d / (1.2 * dpi)).clamp(0.0, 1.0);
+                bc = crate::overlay::mix(bc, [255.0; 3], (spec * 0.85 * inner).min(1.0));
+                over(&mut a, &mut col, fill * 0.97, bc);
             }
             let a = (a * alpha).min(1.0);
             if a > 0.002 {
@@ -458,11 +597,13 @@ mod tests {
             start,
             click_at: Some(start + Duration::from_secs_f32(GLIDE)),
             clicks: 2,
+            born: true,
+            colors: crate::overlay::orb_colors(),
         };
         let size = (BOX * 1.5) as usize;
         let mut buf = vec![0u8; size * size * 4];
         let dir = std::env::var("PANORAM_BUBBLE_DIR").ok();
-        for (n, ms) in [100u64, 330, 450, 600, 1200].iter().enumerate() {
+        for (n, ms) in [0u64, 60, 120, 200, 330, 380, 450, 600, 1200].iter().enumerate() {
             let now = start + Duration::from_millis(*ms);
             render(&mut buf, size, 1.5, &m, now);
             if let Some(dir) = &dir {

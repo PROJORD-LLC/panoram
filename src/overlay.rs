@@ -2088,6 +2088,7 @@ impl Bar {
         // Waiting for your yes: red and still, so no breath.
         let breath = if self.busy && !self.reduce && !confirm { 1.0 + 0.07 * (t * std::f32::consts::TAU / 1.6).sin() } else { 1.0 };
         let listen = if self.voice_on && !self.closing && !self.reduce { self.level.min(1.0) } else { 0.0 };
+        publish_orb(x + ORB_C * dpi, y + ORB_C * dpi, self.colors, dpi);
         let orb = self.orb.frame(&crate::orb::Look {
             x: x + ORB_C * dpi,
             y: y + ORB_C * dpi,
@@ -2220,6 +2221,29 @@ pub(crate) fn over(c: &mut [f32; 3], a: &mut f32, src: [f32; 3], sa: f32) {
         }
     }
     *a = na;
+}
+
+/// Where the orb is on screen and its colours, from the bar's last frame, for Panoram's on-screen
+/// pointer to come out of (pointer.rs).
+static ORB_SPOT: std::sync::Mutex<Option<(f32, f32, [[f32; 3]; 3], f32, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+fn publish_orb(x: f32, y: f32, colors: [[f32; 3]; 3], dpi: f32) {
+    if let Ok(mut s) = ORB_SPOT.lock() {
+        *s = Some((x, y, colors, dpi, std::time::Instant::now()));
+    }
+}
+
+/// The orb's centre (screen pixels), its colours and scale, while the bar is showing (drawn in
+/// the last half second).
+pub fn orb_spot() -> Option<((f32, f32), [[f32; 3]; 3], f32)> {
+    let s = ORB_SPOT.lock().ok()?;
+    let (x, y, c, dpi, at) = (*s)?;
+    (at.elapsed().as_secs_f32() < 0.5).then_some(((x, y), c, dpi))
+}
+
+/// The orb's colours: the bar's last ones, else its blue.
+pub fn orb_colors() -> [[f32; 3]; 3] {
+    ORB_SPOT.lock().ok().and_then(|s| s.map(|v| v.2)).unwrap_or(BLUE)
 }
 
 #[inline]
