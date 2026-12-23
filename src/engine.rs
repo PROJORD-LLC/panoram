@@ -2196,6 +2196,16 @@ fn controller(
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
+    // When this loop ends (Pano going to sleep), a timer that ends still rings, without words:
+    // Pano stays asleep, and a stop word or Esc stops it (sleep.rs). Quitting ends the ring with
+    // Panoram.
+    struct RingAsleep;
+    impl Drop for RingAsleep {
+        fn drop(&mut self) {
+            crate::exact::timer::on_ring(|_| crate::chime::ring());
+        }
+    }
+    let _ring_asleep = RingAsleep;
     // A timer's end (set by voice or by the AI's timer tool): it rings, and Pano shows and says
     // it, with what it was for, into this conversation.
     {
@@ -2988,6 +2998,17 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
+        // A timer ringing: a stop word stops the ring. With nothing else to stop, that's all it
+        // does; otherwise it goes on to stop the rest below.
+        if router::is_stop_phrase(&raw) && crate::chime::stop_ring() {
+            ui.log("Stopped the timer's ring.");
+            if current.is_none() && !echo.speaking() {
+                ui.user(raw.clone());
+                telemetry::utterance(&raw, "stop", Some("timer_ring"));
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+        }
         // Instant local interrupt: never wait on the network to stop the hands.
         if router::is_stop_phrase(&raw) {
             ui.user(raw.clone());
@@ -3198,6 +3219,11 @@ fn controller(
             ASKED.store(asked_before + 1, Ordering::Relaxed);
         }
         let asked_now = ASKED.load(Ordering::Relaxed);
+
+        // The router heard a stop in other words: a timer's ring stops too.
+        if matches!(intent, Intent::Stop) && crate::chime::stop_ring() {
+            ui.log("Stopped the timer's ring.");
+        }
 
         // A request with one exact answer the computer knows (the time, a date, a sum, a unit,
         // a timer, the battery): answered here with no AI call, but only when the whole request

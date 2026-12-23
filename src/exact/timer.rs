@@ -62,8 +62,10 @@ pub struct Sign {
 pub fn start(total: Duration, lang: &'static str, label: Option<String>) -> Option<u64> {
     start_then(total, lang, label, |rung| {
         let ringer = RINGER.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(r) = ringer {
-            r(rung);
+        match ringer {
+            Some(r) => r(rung),
+            // Before Pano has been awake: it rings all the same.
+            None => crate::chime::ring(),
         }
     })
 }

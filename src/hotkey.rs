@@ -80,6 +80,23 @@ pub fn task_started() {
     }
 }
 
+/// Watches Escape while `active()` holds, and calls `on_escape` when the user presses it: a
+/// timer's ring stops on Escape whatever is in front (chime.rs). Ends once `active()` is false.
+pub fn watch_escape_while(active: fn() -> bool, on_escape: impl Fn() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("escape-ring".into()).spawn(move || {
+        let Some(mut key) = imp::EscapeKey::open() else { return };
+        let mut was_down = key.down();
+        while active() {
+            let down = key.down();
+            if down && !was_down && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
+                on_escape();
+            }
+            was_down = down;
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    });
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};

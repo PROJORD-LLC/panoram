@@ -174,7 +174,11 @@ pub fn answer(ask: &Ask, code: &str, now: Now) -> Option<Answer> {
         Ask::TimerSet(d) if d.is_zero() || *d > timer::LONGEST || timer::count() >= timer::MOST => return None,
         Ask::TimerSet(d) => return Some(Answer { text: cap_first(say::timer_set(code, *d)), then: Then::StartTimer(*d) }),
         Ask::TimerLeft => say::timer_left(code, &timer::left()),
-        Ask::TimerCancel => say::timer_cancelled(code, timer::cancel_all()),
+        // A ringing timer counts as one: cancelling stops the ring too.
+        Ask::TimerCancel => {
+            let rang = crate::chime::stop_ring();
+            say::timer_cancelled(code, timer::cancel_all().max(usize::from(rang)))
+        }
         Ask::Battery => say::battery(code, battery::read()),
         Ask::Charging => say::charging(code, battery::read()),
     };
@@ -261,4 +265,4 @@ pub fn now_for_ai() -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

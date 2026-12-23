@@ -316,13 +316,21 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
         |utterance, last_chance| {
             let voiced = pitched.replace(0);
             let pcm16 = ears::resample_to_16k(utterance, rate);
+            // Heard once, for a ring or an interruption, whichever is up.
+            let up = crate::chime::ringing() || showing.borrow().is_some();
+            let heard = if up && voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
+            // A timer ringing while asleep: a stop word stops it, and Pano stays asleep. Nothing
+            // else said is taken until the name.
+            if crate::chime::ringing() && crate::router::is_stop_phrase(&heard) && crate::chime::stop_ring() {
+                ui.log("Stopped the timer's ring; still asleep.");
+                return true;
+            }
             // While an interruption shows, only its answers are heard; nothing else, the name
             // included, does anything, and nothing heard is kept.
             if showing.borrow().is_some() {
-                let text = if voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
                 let mut sh = showing.borrow_mut();
                 let asked = sh.as_ref().is_some_and(|(s, _, _)| s.ask_keep);
-                if let Some(a) = crate::interruptions::answer::classify(&text, asked) {
+                if let Some(a) = crate::interruptions::answer::classify(&heard, asked) {
                     if let Some((s, _, _)) = sh.take() {
                         crate::interruptions::close_shown(&s);
                         if let Some(reply) = crate::interruptions::act(&s, a) {

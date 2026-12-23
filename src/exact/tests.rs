@@ -6,7 +6,7 @@ use chrono::TimeZone;
 use parse::{parse, Ctx};
 
 /// Held by each test that sets, reads or cancels the process's timers, so they don't meet.
-pub(super) static TIMERS_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static TIMERS_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn timers_mine() -> std::sync::MutexGuard<'static, ()> {
     TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner())

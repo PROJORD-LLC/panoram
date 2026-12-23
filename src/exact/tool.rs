@@ -1,7 +1,7 @@
 //! The main model's timer tool: the timers of [`super::timer`] (the same ones set by voice, with
 //! the same limits), set with an optional label ("remind me in 10 minutes to call mom"), the time
-//! left, the list, and cancelling one or all. When one ends it rings, and Pano says it with its
-//! label (engine.rs `on_ring`).
+//! left, the list, cancelling one or all, and stopping a ring. When one ends it rings until it's
+//! stopped, and Pano says it with its label (engine.rs `on_ring`).
 
 use super::{say, timer};
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ pub fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["set", "left", "list", "cancel"] },
+            "action": { "type": "string", "enum": ["set", "left", "list", "cancel", "stop"] },
             "seconds": { "type": "integer", "minimum": 1, "maximum": timer::LONGEST.as_secs() },
             "label": { "type": "string" },
             "id": { "type": "integer" }
@@ -35,7 +35,8 @@ pub fn run(input: &Value) -> Result<String, String> {
         "set" => set(input),
         "left" | "list" => Ok(listed()),
         "cancel" => Ok(cancel(input.get("id").and_then(Value::as_u64))),
-        other => Err(format!("Unknown action \"{other}\": set, left, list or cancel.")),
+        "stop" => Ok(if crate::chime::stop_ring() { "The ring stopped.".into() } else { "Nothing is ringing.".into() }),
+        other => Err(format!("Unknown action \"{other}\": set, left, list, cancel or stop.")),
     }
 }
 
@@ -62,16 +63,22 @@ fn labelled(label: &Option<String>) -> String {
 
 fn listed() -> String {
     let all = timer::list();
+    let ring = crate::chime::ringing().then(|| "A timer that ended is ringing.".to_string());
     if all.is_empty() {
-        return "No timers running.".into();
+        return ring.unwrap_or_else(|| "No timers running.".into());
     }
-    all.iter()
-        .map(|t| format!("Timer {}: {} left of {}{}.", t.id, say::span("en", round_up(t.left)), say::span("en", t.total), labelled(&t.label)))
+    ring.into_iter()
+        .chain(all.iter()
+        .map(|t| format!("Timer {}: {} left of {}{}.", t.id, say::span("en", round_up(t.left)), say::span("en", t.total), labelled(&t.label))))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 fn cancel(id: Option<u64>) -> String {
+    // A ringing timer is cancelled by stopping its ring.
+    if crate::chime::stop_ring() && id.is_none() && timer::count() == 0 {
+        return "The ring stopped.".into();
+    }
     match id {
         Some(id) if timer::cancel(id) => format!("Timer {id} cancelled."),
         Some(id) => format!("No timer {id} running."),
@@ -114,5 +121,13 @@ mod tests {
         }
         assert_eq!(run(&json!({ "action": "set", "seconds": 60 })).unwrap(), "Not set: 10 timers already run, the most at once.");
         assert_eq!(run(&json!({ "action": "cancel" })).unwrap(), "10 timers cancelled.");
+        // A ring: shown in the list, stopped by stop or cancel.
+        crate::chime::ring();
+        assert_eq!(run(&json!({ "action": "list" })).unwrap(), "A timer that ended is ringing.");
+        assert_eq!(run(&json!({ "action": "stop" })).unwrap(), "The ring stopped.");
+        assert_eq!(run(&json!({ "action": "stop" })).unwrap(), "Nothing is ringing.");
+        crate::chime::ring();
+        assert_eq!(run(&json!({ "action": "cancel" })).unwrap(), "The ring stopped.");
+        assert!(!crate::chime::ringing());
     }
 }
