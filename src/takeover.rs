@@ -20,6 +20,8 @@ static TASK: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 static TOOK_OVER: AtomicBool = AtomicBool::new(false);
 /// The running task has pressed a key, clicked, typed or moved the mouse.
 static HANDS: AtomicBool = AtomicBool::new(false);
+/// You pressed a key or clicked during the running task, before it used its hands.
+static OWN: AtomicBool = AtomicBool::new(false);
 /// The setting ("Stop when I use the keyboard or mouse"); on by default.
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -34,6 +36,7 @@ pub fn set_enabled(on: bool) {
 pub fn task_started(cancel: &Arc<AtomicBool>) {
     TOOK_OVER.store(false, Ordering::Relaxed);
     HANDS.store(false, Ordering::Relaxed);
+    OWN.store(false, Ordering::Relaxed);
     if let Ok(mut t) = TASK.lock() {
         *t = Some(cancel.clone());
     }
@@ -63,8 +66,27 @@ pub fn hands_used() {
     HANDS.store(true, Ordering::Relaxed);
 }
 
+/// Whether the running task may start using the keyboard or mouse. Not when you pressed a key or
+/// clicked while it was only looking: you've moved on (Alt+Tab to another window, say), and its
+/// first move would take that back from you. The task stops as taken over instead (Dec 23, 2026:
+/// a task watching for an ad switched back to the video after the owner had Alt+Tabbed away).
+pub fn may_use_hands() -> bool {
+    if !ENABLED.load(Ordering::Relaxed) || HANDS.load(Ordering::Relaxed) || !OWN.load(Ordering::Relaxed) {
+        return true;
+    }
+    if let Ok(t) = TASK.lock() {
+        if let Some(cancel) = t.as_ref() {
+            if !cancel.swap(true, Ordering::Relaxed) {
+                TOOK_OVER.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+    false
+}
+
 /// You pressed a key or clicked: stop the running task, if any, once it has used its hands.
 fn touched() {
+    OWN.store(true, Ordering::Relaxed);
     if !ENABLED.load(Ordering::Relaxed) || !HANDS.load(Ordering::Relaxed) {
         return;
     }
@@ -234,5 +256,20 @@ mod tests {
         touched();
         assert!(!task_ended(&old));
         assert!(task_ended(&new));
+        // In the same test, since these share the statics. A task that's only looking keeps going
+        // when you press a key (Alt+Tab away), but can't then use the keyboard or mouse: it stops.
+        let c = Arc::new(AtomicBool::new(false));
+        task_started(&c);
+        assert!(may_use_hands());
+        touched();
+        assert!(!c.load(Ordering::Relaxed));
+        assert!(!may_use_hands());
+        assert!(c.load(Ordering::Relaxed));
+        assert!(task_ended(&c));
+        // Without a key press of yours, a looking task may start using its hands.
+        let d = Arc::new(AtomicBool::new(false));
+        task_started(&d);
+        assert!(may_use_hands());
+        assert!(!task_ended(&d));
     }
 }

@@ -1436,6 +1436,9 @@ fn run_action(ctx: &AgentCtx, hands: &mut Hands, shot: &mut screen::Shot, view: 
             // Switching windows takes the keyboard from what you were typing in: from here your
             // own key or click takes over (takeover.rs). It was missed, and typing on didn't stop
             // the task's next click (Dec 22, 2026).
+            if !crate::takeover::may_use_hands() {
+                anyhow::bail!("stopped: you took over");
+            }
             crate::takeover::hands_used();
             crate::desktop::focus(*id)?;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
