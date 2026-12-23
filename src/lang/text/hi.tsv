@@ -13,7 +13,7 @@ Changes are made at accounts.projord.com (name, username, picture, emails, passw
 No change seen before the timeout.	टाइमआउट से पहले कोई बदलाव नहीं दिखा।
 Nothing on screen changed since the last image you saw.	पिछली तस्वीर के बाद से स्क्रीन पर कुछ नहीं बदला।
 The terms haven't been agreed to yet.	शर्तों पर अभी सहमति नहीं दी गई है।
-Stopped: out of today's Projord usage.	रुक गई: आज का Projord यूसेज खत्म हो गया।
+Stopped: out of Projord usage.	रुक गई: Projord यूसेज खत्म हो गया।
 Something went wrong talking to the AI service.	AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
 Sorry, something went wrong talking to the AI service.	माफ़ कीजिए, AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nयह काम किसी दूसरे मॉडल ने शुरू किया था। साथ लगा स्क्रीनशॉट स्क्रीन की अभी की हालत है: देखें कि क्या हो चुका है, फिर अनुरोध पूरा करें।
@@ -228,6 +228,8 @@ Your {name} key is out of credit, so I'm using your Projord usage now.	आपक
 {name} isn't answering right now, so I'm using your Projord usage for now.	{name} अभी जवाब नहीं दे रहा, इसलिए फ़िलहाल मैं आपका Projord यूसेज इस्तेमाल कर रही हूँ।
 {} of today's usage left.	आज का {} यूसेज बचा है।
 That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	आज का पूरा यूसेज खत्म हो गया{until}। मैं आपको प्लान दिखा सकती हूँ, या आप अपनी AI key जोड़ सकते हैं या इस कंप्यूटर पर मॉडल इस्तेमाल कर सकते हैं।
+{} of this month's usage left. It's back on {}.	इस महीने का {} यूसेज बचा है। यह {} को वापस आएगा।
+That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	आपका पूरा यूसेज खत्म हो गया{until}। मैं आपको प्लान दिखा सकती हूँ, या आप अपनी AI key जोड़ सकते हैं या इस कंप्यूटर पर मॉडल इस्तेमाल कर सकते हैं।
 You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	आप अपना खुद का AI इस्तेमाल कर रहे हैं, इसलिए कुछ भी Projord यूसेज में नहीं गिना जाता। चाहें तो मैं बता सकती हूँ कि इस सेशन में कितना खर्च हुआ।
 I can't check your usage right now. Try again in a moment.	मैं अभी आपका यूसेज नहीं देख पा रही। थोड़ी देर में फिर कोशिश करें।
 I can open the plans page if you'd like to see them.	अगर आप प्लान देखना चाहें, तो मैं प्लान वाला पेज खोल सकती हूँ।

@@ -7,10 +7,11 @@
 //!   company, with the Projord sign-in in place of a key. The body and the answer are the
 //!   service's own; only the address and the sign-in header change ([`relay`]). Gemini, Anthropic
 //!   and OpenAI are carried, and Projord's own model ([`OWN_MODEL`], off until it's hosted and
-//!   measured). Each answer carries what's left of today's usage, which the bar's ring shows
-//!   (overlay.rs).
+//!   measured). Each answer carries what's left of the person's usage (the day's or the month's,
+//!   whichever runs out first), which the bar's ring shows (overlay.rs).
 //! - **Usage.** "How much usage do I have left?" asks accounts.projord.com/api/usage. Shown as a
-//!   share of today's, never in dollars (projord-accounts docs/USAGE.md); credit packs in credits.
+//!   share of the day's or the month's limit, never in dollars (projord-accounts docs/USAGE.md);
+//!   credit packs in credits.
 //! - **Running out.** A task already started finishes its steps (each of its calls carries an
 //!   `x-projord-task` id, [`task_scope`]). The next request gets one line saying when usage
 //!   resets, offering the plans, the person's own key or a local model.
@@ -570,11 +571,14 @@ pub fn is_relay(url: &str) -> bool {
 
 // --- What's left ---------------------------------------------------------------------------------
 
-/// Today's usage left, 0 to 1, as f32 bits; UNKNOWN until Projord says.
+/// Usage left, 0 to 1, as f32 bits, of whichever limit (day or month) runs out first; UNKNOWN
+/// until Projord says.
 static LEFT: AtomicU32 = AtomicU32::new(UNKNOWN);
 const UNKNOWN: u32 = u32::MAX;
-/// When today's usage resets.
+/// When that limit resets.
 static RESETS: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
+/// That limit is the month's (`limited_by: "month"`), not the day's.
+static MONTH: AtomicBool = AtomicBool::new(false);
 /// Set when the relay said usage is out (HTTP 429, `out_of_usage`): until this time, new
 /// requests get the line instead of being sent. Cleared by any answer that went through.
 static OUT_UNTIL: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
@@ -598,7 +602,7 @@ pub fn set_active(on: bool, ui: Option<crate::ui_state::UiHandle>) {
     crate::overlay::wake();
 }
 
-/// What the bar's ring shows: today's usage left, while Projord's AI is in use and Projord has
+/// What the bar's ring shows: the usage left, while Projord's AI is in use and Projord has
 /// said. None otherwise (no ring).
 pub fn ring_fraction() -> Option<f32> {
     if !ACTIVE.load(Ordering::Relaxed) {
@@ -618,12 +622,16 @@ fn ring_fraction_bits() -> Option<f32> {
     }
 }
 
-/// Keeps what Projord said is left.
-fn set_left(left: f32, resets: Option<DateTime<Utc>>) {
+/// Keeps what Projord said is left, and whether the month's limit is the one running out (None:
+/// not said, the last one kept).
+fn set_left(left: f32, resets: Option<DateTime<Utc>>, month: Option<bool>) {
     let left = if left.is_finite() { left.clamp(0.0, 1.0) } else { return };
     LEFT.store(left.to_bits(), Ordering::Relaxed);
     if let (Some(r), Ok(mut slot)) = (resets, RESETS.lock()) {
         *slot = Some(r);
+    }
+    if let Some(m) = month {
+        MONTH.store(m, Ordering::Relaxed);
     }
     crate::overlay::wake();
     if let Some(text) = low_notice(left) {
@@ -633,17 +641,19 @@ fn set_left(left: f32, resets: Option<DateTime<Utc>>) {
     }
 }
 
-/// "15% of today's usage left", from a quarter down, once for each 5% step (approved mock-up:
-/// colour is never the only sign). None above a quarter, or when this step was already said.
+/// "15% of today's usage left" (or of this month's), from a quarter down, once for each 5% step
+/// (approved mock-up: colour is never the only sign). None above a quarter, or when this step
+/// was already said.
 fn low_notice(left: f32) -> Option<String> {
     let before = LOW_SAID.load(Ordering::Relaxed);
-    let (now, said) = low_step(left, before);
+    let (now, said) = low_step(left, before, month_back());
     LOW_SAID.store(now, Ordering::Relaxed);
     said
 }
 
-/// [`low_notice`] without the stored step: the step to keep, and what to say.
-fn low_step(left: f32, before: u32) -> (u32, Option<String>) {
+/// [`low_notice`] without the stored step: the step to keep, and what to say. `month`: the
+/// month's limit is the one running out, with when it's back.
+fn low_step(left: f32, before: u32, month: Option<Option<DateTime<Utc>>>) -> (u32, Option<String>) {
     if left > 0.25 {
         return (UNKNOWN, None);
     }
@@ -652,16 +662,24 @@ fn low_step(left: f32, before: u32) -> (u32, Option<String>) {
     }
     let step = ((left * 20.0).ceil() as u32).max(1);
     if before == UNKNOWN || step < before {
-        (step, Some(format!("{} of today's usage left.", percent(left))))
+        let line = match month {
+            Some(back) => month_left_line(left, back),
+            None => format!("{} of today's usage left.", percent(left)),
+        };
+        (step, Some(line))
     } else {
         (before, None)
     }
 }
 
 /// Reads the usage the relay's answer carries (`x-projord-usage-left`, `x-projord-usage-resets`).
+/// The headers don't say which limit it is, but the day's always resets within 24 hours (midnight
+/// UTC), so a reset further off is the month's.
 pub fn read_headers(left: Option<&str>, resets: Option<&str>) {
     let Some(left) = left.and_then(|l| l.trim().parse::<f32>().ok()) else { return };
-    set_left(left, resets.and_then(parse_time));
+    let resets = resets.and_then(parse_time);
+    let month = resets.map(|r| r - Utc::now() > chrono::Duration::hours(25));
+    set_left(left, resets, month);
     if let Ok(mut o) = OUT_UNTIL.lock() {
         *o = None;
     }
@@ -683,8 +701,18 @@ fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s.trim()).ok().map(|t| t.with_timezone(&Utc))
 }
 
-/// The relay refused a request because today's usage and any credit packs are used up, or
-/// because Free usage is paused for the month.
+/// Whether Projord's `limited_by` names the month's limit. Missing (older servers): the day's.
+fn is_month(limited_by: &Value) -> bool {
+    limited_by.as_str() == Some("month")
+}
+
+/// While the month's limit is the one running out: Some, with when it's back.
+fn month_back() -> Option<Option<DateTime<Utc>>> {
+    MONTH.load(Ordering::Relaxed).then(|| RESETS.lock().ok().and_then(|r| *r))
+}
+
+/// The relay refused a request because the day's or the month's usage and any credit packs are
+/// used up, or because Free usage is paused for the month.
 #[derive(Debug)]
 pub struct OutOfUsage {
     pub resets_at: Option<DateTime<Utc>>,
@@ -732,7 +760,7 @@ pub fn out_of_usage(body: &str) -> Option<OutOfUsage> {
     } else {
         set_paused(None);
     }
-    set_left(0.0, resets_at);
+    set_left(0.0, resets_at, Some(is_month(&err["limited_by"])));
     if let Ok(mut o) = OUT_UNTIL.lock() {
         // Unknown reset: held for a minute, then the relay is asked again.
         *o = Some(resets_at.unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(1)));
@@ -763,18 +791,40 @@ pub fn out_line(resets_at: Option<DateTime<Utc>>) -> String {
     if let Some(line) = PAUSED.lock().ok().and_then(|p| p.clone()) {
         return line;
     }
-    today_line(resets_at)
+    today_line(resets_at, MONTH.load(Ordering::Relaxed))
 }
 
-/// "That's all of today's usage until 4 pm. …"
-pub fn today_line(resets_at: Option<DateTime<Utc>>) -> String {
-    let until = match resets_at {
-        Some(at) => format!(" until {}", spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())),
-        None => String::new(),
-    };
+/// "That's all of today's usage until 4 pm. …", or with the month's limit used up, "That's all of
+/// your usage until January 5. …"
+pub fn today_line(resets_at: Option<DateTime<Utc>>, month: bool) -> String {
+    let local = resets_at.map(|at| at.with_timezone(&chrono::Local));
+    if month {
+        let until = local.map(|at| format!(" until {}", spoken_date(at))).unwrap_or_default();
+        return format!(
+            "That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer."
+        );
+    }
+    let until = local.map(|at| format!(" until {}", spoken_time(at, chrono::Local::now()))).unwrap_or_default();
     format!(
         "That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer."
     )
+}
+
+/// "15% of this month's usage left. It's back on January 5."
+fn month_left_line(left: f32, back: Option<DateTime<Utc>>) -> String {
+    let mut s = format!("{} of this month's usage left.", percent(left));
+    if let Some(at) = back {
+        s.push_str(&format!(" It's back on {}.", spoken_date(at.with_timezone(&chrono::Local))));
+    }
+    s
+}
+
+/// A day said the way people say it: "January 5".
+pub fn spoken_date<Tz: TimeZone>(at: DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    at.format("%B %-d").to_string()
 }
 
 /// A time later today said the way people say it ("4 pm", "4:30 pm", "noon"), or "tomorrow at
@@ -856,6 +906,8 @@ pub struct Usage {
     pub pack_credits: u64,
     /// Free usage is paused for the month (Projord's monthly budget is spent) until `resets_at`.
     pub free_paused: bool,
+    /// `left` and `resets_at` are the month's limit (`limited_by: "month"`), not the day's.
+    pub month: bool,
 }
 
 fn parse_usage(v: &Value) -> Option<Usage> {
@@ -864,6 +916,7 @@ fn parse_usage(v: &Value) -> Option<Usage> {
         resets_at: v["resets_at"].as_str().and_then(parse_time),
         pack_credits: v["packs_credits"].as_u64().unwrap_or(0),
         free_paused: v["free_paused"] == true,
+        month: is_month(&v["limited_by"]),
     })
 }
 
@@ -872,7 +925,7 @@ pub fn fetch_usage() -> Result<Usage> {
     let v = get("/api/usage", true)?;
     crate::voiceprint::note_place(&v);
     let u = parse_usage(&v).ok_or_else(|| anyhow!("Projord sent a usage answer Panoram doesn't understand"))?;
-    set_left(u.left, u.resets_at);
+    set_left(u.left, u.resets_at, Some(u.month));
     set_paused(u.free_paused.then(|| pause_line(None, u.resets_at)));
     if u.left > 0.0 || u.pack_credits > 0 {
         if let Ok(mut o) = OUT_UNTIL.lock() {
@@ -882,12 +935,20 @@ pub fn fetch_usage() -> Result<Usage> {
     Ok(u)
 }
 
-/// "20% of today's usage left. It resets at 4 pm."
+/// "20% of today's usage left. It resets at 4 pm.", or "20% of this month's usage left. It's
+/// back on January 5."
 pub fn usage_line(u: &Usage) -> String {
     if u.free_paused {
         let mut s = format!("Free usage is paused until {}.", pause_until(u.resets_at));
         if u.pack_credits > 0 {
             s.push_str(&format!(" You have {} from packs, and they still work.", credits(u.pack_credits)));
+        }
+        return s;
+    }
+    if u.month {
+        let mut s = month_left_line(u.left, u.resets_at);
+        if u.pack_credits > 0 {
+            s.push_str(&format!(" You also have {} from packs.", credits(u.pack_credits)));
         }
         return s;
     }
@@ -1297,7 +1358,7 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         assert!((u.left - 0.2).abs() < 1e-6);
         let line = usage_line(&u);
         assert!(line.starts_with("20% of today's usage left. It resets at "), "{line}");
-        let packs = Usage { left: 0.004, resets_at: None, pack_credits: 5000, free_paused: false };
+        let packs = Usage { left: 0.004, resets_at: None, pack_credits: 5000, free_paused: false, month: false };
         assert_eq!(usage_line(&packs), "Less than 1% of today's usage left. You also have 5,000 credits from packs.");
         assert_eq!(credits(1), "1 credit");
         assert_eq!(credits(1234567), "1,234,567 credits");
@@ -1329,7 +1390,40 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
         out_of_usage(paused).unwrap();
         out_of_usage(r#"{"error":{"code":"out_of_usage","message":"You're out of usage for today.","resets_at":"2099-01-01T00:00:00Z"}}"#).unwrap();
         assert!(!is_paused());
+        // The month's limit used up: never called today's, and said with the day it's back.
+        let month = r#"{"error":{"code":"out_of_usage","message":"You're out of usage until January 5.","resets_at":"2099-01-05T12:00:00Z","limited_by":"month"}}"#;
+        let out = out_of_usage(month).unwrap();
+        assert_eq!(
+            out.to_string(),
+            "That's all of your usage until January 5. I can show you the plans, or you can add your own AI key or use a model on this computer."
+        );
+        assert!(out_now().unwrap().starts_with("That's all of your usage until January 5."));
+        // A later day's refusal (no limited_by: an older server) is worded as the day's again.
+        out_of_usage(r#"{"error":{"code":"out_of_usage","resets_at":"2099-01-01T12:00:00Z"}}"#).unwrap();
+        assert!(out_line(None).starts_with("That's all of today's usage"));
         read_headers(Some("0.6"), None);
+    }
+
+    #[test]
+    fn words_the_months_usage() {
+        let jan5 = Utc.with_ymd_and_hms(2027, 1, 5, 12, 0, 0).unwrap();
+        let u = parse_usage(&json!({ "left_fraction": 0.2, "resets_at": "2027-01-05T12:00:00Z", "limited_by": "month", "month_left_fraction": 0.2, "month_resets_at": "2027-01-05T12:00:00Z" })).unwrap();
+        assert!(u.month);
+        assert_eq!(usage_line(&u), "20% of this month's usage left. It's back on January 5.");
+        let packs = Usage { pack_credits: 300, ..u.clone() };
+        assert_eq!(usage_line(&packs), "20% of this month's usage left. It's back on January 5. You also have 300 credits from packs.");
+        assert!(!parse_usage(&json!({ "left_fraction": 0.2, "limited_by": "day" })).unwrap().month);
+        assert!(!parse_usage(&json!({ "left_fraction": 0.2 })).unwrap().month, "older servers: the day's");
+        assert_eq!(
+            today_line(Some(jan5), true),
+            "That's all of your usage until January 5. I can show you the plans, or you can add your own AI key or use a model on this computer."
+        );
+        assert!(today_line(None, true).starts_with("That's all of your usage. I can show you"));
+        assert!(today_line(Some(jan5), false).starts_with("That's all of today's usage until "));
+        let (_, said) = low_step(0.15, UNKNOWN, Some(Some(jan5)));
+        assert_eq!(said.as_deref(), Some("15% of this month's usage left. It's back on January 5."));
+        assert_eq!(low_step(0.15, UNKNOWN, Some(None)).1.as_deref(), Some("15% of this month's usage left."));
+        assert_eq!(spoken_date(FixedOffset::west_opt(5 * 3600).unwrap().with_ymd_and_hms(2027, 1, 5, 0, 0, 0).unwrap()), "January 5");
     }
 
     #[test]
@@ -1350,12 +1444,12 @@ Paying for a year costs 10 months' price. Enterprise is priced by contract. I ca
 
     #[test]
     fn says_low_usage_once_per_step() {
-        assert_eq!(low_step(0.6, 3), (UNKNOWN, None));
-        let (step, said) = low_step(0.24, UNKNOWN);
+        assert_eq!(low_step(0.6, 3, None), (UNKNOWN, None));
+        let (step, said) = low_step(0.24, UNKNOWN, None);
         assert_eq!(said.as_deref(), Some("24% of today's usage left."));
-        assert_eq!(low_step(0.23, step).1, None, "same 5% step");
-        assert_eq!(low_step(0.18, step).1.as_deref(), Some("18% of today's usage left."));
-        assert_eq!(low_step(0.0, step), (step, None));
+        assert_eq!(low_step(0.23, step, None).1, None, "same 5% step");
+        assert_eq!(low_step(0.18, step, None).1.as_deref(), Some("18% of today's usage left."));
+        assert_eq!(low_step(0.0, step, None), (step, None));
     }
 
     #[test]

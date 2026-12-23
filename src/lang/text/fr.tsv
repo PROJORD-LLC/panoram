@@ -13,7 +13,7 @@ Changes are made at accounts.projord.com (name, username, picture, emails, passw
 No change seen before the timeout.	Aucun changement avant la fin du délai.
 Nothing on screen changed since the last image you saw.	Rien n'a changé à l'écran depuis la dernière image que tu as vue.
 The terms haven't been agreed to yet.	Les conditions n'ont pas encore été acceptées.
-Stopped: out of today's Projord usage.	Arrêté : ton quota Projord du jour est épuisé.
+Stopped: out of Projord usage.	Arrêté : ton quota Projord est épuisé.
 Something went wrong talking to the AI service.	Un problème est survenu avec le service d'IA.
 Sorry, something went wrong talking to the AI service.	Désolé, un problème est survenu avec le service d'IA.
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nUn autre modèle a commencé cette tâche. La capture d'écran jointe montre l'écran tel qu'il est maintenant : vérifie ce qui a déjà été fait, puis termine la demande.
@@ -228,6 +228,8 @@ Your {name} key is out of credit, so I'm using your Projord usage now.	Ta clé {
 {name} isn't answering right now, so I'm using your Projord usage for now.	{name} ne répond pas pour l'instant, donc j'utilise ton quota Projord en attendant.
 {} of today's usage left.	Il te reste {} de ton quota du jour.
 That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	Ton quota du jour est épuisé{until}. Je peux te montrer les forfaits, ou tu peux ajouter ta propre clé d'IA ou utiliser un modèle sur cet ordinateur.
+{} of this month's usage left. It's back on {}.	Il te reste {} de ton quota du mois. Il revient le {}.
+That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	Ton quota est épuisé{until}. Je peux te montrer les forfaits, ou tu peux ajouter ta propre clé d'IA ou utiliser un modèle sur cet ordinateur.
 You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	Tu utilises ta propre IA, donc rien n'est décompté de ton quota Projord. Je peux te dire combien cette session a coûté, si tu veux.
 I can't check your usage right now. Try again in a moment.	Je ne peux pas vérifier ton quota pour l'instant. Réessaie dans un instant.
 I can open the plans page if you'd like to see them.	Je peux ouvrir la page des forfaits si tu veux les voir.

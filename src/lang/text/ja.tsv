@@ -13,7 +13,7 @@ Changes are made at accounts.projord.com (name, username, picture, emails, passw
 No change seen before the timeout.	時間内に変化はありませんでした。
 Nothing on screen changed since the last image you saw.	前回の画像から、画面は何も変わっていません。
 The terms haven't been agreed to yet.	利用規約にまだ同意していません。
-Stopped: out of today's Projord usage.	停止しました：今日のProjordの利用枠を使い切りました。
+Stopped: out of Projord usage.	停止しました：Projordの利用枠を使い切りました。
 Something went wrong talking to the AI service.	AIサービスとのやり取りで問題が起きました。
 Sorry, something went wrong talking to the AI service.	すみません、AIサービスとのやり取りで問題が起きました。
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nこのタスクは別のモデルが始めたものです。添付のスクリーンショットは今の画面です。すでに済んだことを確認してから、依頼を最後まで終わらせてください。
@@ -228,6 +228,8 @@ Your {name} key is out of credit, so I'm using your Projord usage now.	{name}の
 {name} isn't answering right now, so I'm using your Projord usage for now.	{name}が今応答しないので、しばらくProjordの利用枠を使います。
 {} of today's usage left.	今日の利用枠は残り{}です。
 That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	今日の利用枠を使い切りました{until}。プランをお見せすることも、ご自分のAIキーを追加したり、このパソコンのモデルを使ったりすることもできます。
+{} of this month's usage left. It's back on {}.	今月の利用枠は残り{}です。{}に戻ります。
+That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer.	利用枠を使い切りました{until}。プランをお見せすることも、ご自分のAIキーを追加したり、このパソコンのモデルを使ったりすることもできます。
 You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.	ご自分のAIを使っているので、Projordの利用枠には数えられません。よければ、このセッションでかかった費用をお伝えします。
 I can't check your usage right now. Try again in a moment.	今は利用枠を確認できません。少ししてから、もう一度試してください。
 I can open the plans page if you'd like to see them.	よければ、プランのページを開きます。

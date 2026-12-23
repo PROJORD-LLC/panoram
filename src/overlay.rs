@@ -3192,7 +3192,7 @@ mod tests {
         assert_eq!(words(&bar), 3);
     }
 
-    /// Under half of today's usage left: the ring springs in and the orb shrinks; above half,
+    /// Under half of the usage left: the ring springs in and the orb shrinks; above half,
     /// nothing extra. Its colour goes green, orange, red, bright all the way.
     #[test]
     fn usage_ring_shows_under_half() {
