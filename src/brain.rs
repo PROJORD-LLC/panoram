@@ -746,9 +746,9 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
         // The screenshot's size: the screen scaled to fit these (screen.rs scale_for).
         "max_edge": shape.max_edge,
         "max_pixels": shape.max_pixels,
-        // Topic notes, added when the request or the app in front names their topic
-        // (knowledge.rs notes_for), and the connectors line with nothing connected.
-        "knowledge": crate::knowledge::dump(),
+        // Topic notes are retired (Dec 23, 2026): kept empty so projord-ai's prompt.py, which
+        // still reads this field, builds the same request. The connectors line with nothing connected.
+        "knowledge": { "notes": [], "checks": [] },
         "connectors": crate::connectors::request_note_with("", &[]),
     })
 }

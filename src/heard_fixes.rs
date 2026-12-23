@@ -8,7 +8,8 @@
 //!
 //! Only the person's own outcomes, Panoram's rules and Projord's or the computer's own models
 //! teach it: steps chosen by Anthropic's, OpenAI's or Google's models are left out
-//! (`actor::restricted`). The list stays on this computer.
+//! (`actor::restricted`). The pairs stay on this computer, in the store of corrections
+//! (corrections.rs, kind `heard`).
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -30,31 +31,40 @@ pub struct Fix {
     pub times: u32,
 }
 
-static FIXES: Mutex<Option<Vec<Fix>>> = Mutex::new(None);
 /// Pairs noticed during the last request, until it's clear whether they stood.
 static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// Pairs rewritten in the last thing said, taken back if the person says no.
 static REWROTE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-fn path() -> std::path::PathBuf {
-    crate::config::app_dir().join("heard-fixes.json")
+/// The learned pairs, read from the store of corrections.
+fn fixes() -> Vec<Fix> {
+    crate::corrections::read(|e| {
+        e.iter()
+            .filter_map(|x| match x {
+                crate::corrections::Entry::Heard(f) => Some(f.clone()),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
-fn with_fixes<R>(f: impl FnOnce(&mut Vec<Fix>) -> R) -> R {
-    let mut g = FIXES.lock().unwrap_or_else(|e| e.into_inner());
-    let list = g.get_or_insert_with(|| {
-        std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// Changes the learned pairs; the store keeps them after the lessons, most used first.
+fn change_fixes(f: impl FnOnce(&mut Vec<Fix>)) {
+    crate::corrections::update(|e| {
+        let mut list: Vec<Fix> = e
+            .iter()
+            .filter_map(|x| match x {
+                crate::corrections::Entry::Heard(f) => Some(f.clone()),
+                _ => None,
+            })
+            .collect();
+        let before = list.clone();
+        f(&mut list);
+        if list != before {
+            e.retain(|x| !matches!(x, crate::corrections::Entry::Heard(_)));
+            e.extend(list.into_iter().map(crate::corrections::Entry::Heard));
+        }
     });
-    f(list)
-}
-
-fn save(list: &[Fix]) {
-    if cfg!(test) {
-        return;
-    }
-    if let Ok(json) = serde_json::to_vec_pretty(list) {
-        let _ = std::fs::write(path(), json);
-    }
 }
 
 /// Lower-case letters and digits only.
@@ -179,7 +189,7 @@ pub fn settle(stood: bool) {
     if pending.is_empty() && (stood || rewrote.is_empty()) {
         return;
     }
-    with_fixes(|list| {
+    change_fixes(|list| {
         if stood {
             for (heard, meant) in pending {
                 match list.iter_mut().find(|f| f.heard == heard && f.meant == meant) {
@@ -192,7 +202,6 @@ pub fn settle(stood: bool) {
         } else {
             list.retain(|f| !rewrote.iter().any(|(h, m)| *h == f.heard && *m == f.meant));
         }
-        save(list);
     });
 }
 
@@ -206,7 +215,7 @@ pub fn next_said(text: &str) -> String {
 
 /// `text` with every learned mishearing (counted at least [`REWRITE_AFTER`] times) replaced.
 pub fn rewrite(text: &str) -> String {
-    let fixes: Vec<Fix> = with_fixes(|l| l.iter().filter(|f| f.times >= REWRITE_AFTER).cloned().collect());
+    let fixes: Vec<Fix> = fixes().into_iter().filter(|f| f.times >= REWRITE_AFTER).collect();
     let (out, used) = rewrite_with(text, &fixes);
     if !used.is_empty() {
         *REWROTE.lock().unwrap_or_else(|e| e.into_inner()) = used;
@@ -234,15 +243,14 @@ fn rewrite_with(text: &str, fixes: &[Fix]) -> (String, Vec<(String, String)>) {
 
 /// The learned names, for the speech model's hint (" Anthropic. OpenRouter."), or "".
 pub fn hint_words() -> String {
-    with_fixes(|l| {
-        let mut names: Vec<&str> = Vec::new();
-        for f in l.iter() {
-            if !names.contains(&f.meant.as_str()) && names.len() < MAX_HINTS {
-                names.push(&f.meant);
-            }
+    let l = fixes();
+    let mut names: Vec<&str> = Vec::new();
+    for f in l.iter() {
+        if !names.contains(&f.meant.as_str()) && names.len() < MAX_HINTS {
+            names.push(&f.meant);
         }
-        names.iter().map(|n| format!(" {n}.")).collect()
-    })
+    }
+    names.iter().map(|n| format!(" {n}.")).collect()
 }
 
 #[cfg(test)]

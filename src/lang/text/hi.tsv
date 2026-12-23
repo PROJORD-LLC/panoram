@@ -28,7 +28,7 @@ Nothing yet this session.	इस सेशन में अभी तक कु�
 This session: {asks}, free (a model on this computer).	इस सेशन में: {asks}, मुफ़्त (इसी कंप्यूटर पर चलने वाला मॉडल)।
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	इस सेशन में: {asks}, लगभग {}। यह अनुमान है: असली रकम सेवा का बिल ही बताएगा।
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	इस सेशन में: {asks}। मुझे इस मॉडल की कीमतें नहीं पता, इसलिए मैं खर्च नहीं जोड़ सकती।
-I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	मैंने सबक वाला फ़ोल्डर खोल दिया है: हर ऐप की एक फ़ाइल, जिसमें वह है जो मैंने आपके सुधारों से सीखा। किसी ऐप के सबक भुलवाने हों, तो उसकी फ़ाइल डिलीट कर दें।
+I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	मैंने वह फ़ाइल दिखा दी है जिसमें आपके सुधारों से सीखी बातें हैं: जो नाम मैंने गलत सुने और आपके ऐप्स के सबक। कोई एंट्री या पूरी फ़ाइल डिलीट करें, तो मैं उसे भूल जाऊँगा।
 This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	इससे वह सब डिलीट हो जाएगा जो इस कंप्यूटर ने Projord को भेजा है: मैंने क्या सुना, आपके कमांड काम किए या नहीं, आपके भेजे लॉग और मेरे सीखे सबक। शर्तों पर आपकी सहमति बनी रहेगी, और ट्रेनिंग प्रोग्राम की रिकॉर्डिंग अलग हैं। क्या मैं इसे डिलीट कर दूँ?
 Okay, nothing was deleted.	ठीक है, कुछ भी डिलीट नहीं हुआ।
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	इस सेशन का लॉग Projord को भेज रही हूँ: मैंने क्या सुना, क्या किया और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी key कभी नहीं।
@@ -170,7 +170,7 @@ Press a key or click while Panoram is doing something and it stops, so you can t
 What Panoram heard and whether each command worked. Never screenshots, audio or your API key.	Panoram ने क्या सुना और हर कमांड काम किया या नहीं। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
 Helps us find where commands fail.	इससे हमें पता चलता है कि कमांड कहाँ फ़ेल होते हैं।
 If something went wrong, send us what happened: this session's log, with what Panoram heard, what it did, and the names of the windows it worked in. Never screenshots, audio or your API key.	अगर कुछ गड़बड़ हुई, तो हमें बताएँ कि क्या हुआ: इस सेशन का लॉग भेजें, जिसमें है कि Panoram ने क्या सुना, क्या किया, और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी API key कभी नहीं।
-What Panoram learned from your corrections, one file per app. Delete a file to make it forget that app's lessons.	Panoram ने आपके सुधारों से जो सीखा, हर ऐप की एक फ़ाइल। किसी ऐप के सबक भुलवाने हों, तो उसकी फ़ाइल डिलीट कर दें।
+What Panoram learned from your corrections, in one file: names it misheard and lessons about your apps. Delete an entry, or the whole file, to make it forget.	Panoram ने आपके सुधारों से जो सीखा, एक फ़ाइल में: जो नाम उसने गलत सुने और आपके ऐप्स के सबक। कोई एंट्री या पूरी फ़ाइल डिलीट करें, तो वह उसे भूल जाएगा।
 Disable Panoram to change models.	मॉडल बदलने के लिए Panoram बंद करें।
 Start a model server on this computer to see its models.	मॉडल देखने के लिए इस कंप्यूटर पर एक मॉडल सर्वर चालू करें।
 Paste your API key to see every model it can use.	अपनी API key पेस्ट करें, ताकि उससे चलने वाले सारे मॉडल दिखें।

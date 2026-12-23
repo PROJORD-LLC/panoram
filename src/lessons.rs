@@ -1,7 +1,7 @@
 //! Lessons Panoram learns about operating apps: from the user's spoken corrections, from steps
 //! that failed and then worked another way, and from quicker ways that did the same job (a
-//! program's own command or a shortcut instead of clicks). One file per app in
-//! `<app dir>/lessons/`.
+//! program's own command or a shortcut instead of clicks). Kept in the one store of corrections on
+//! this computer (corrections.rs), with the app each is about.
 //!
 //! Nothing is ever summarized or rewritten, so no detail is lost as lessons pile up. Instead each
 //! command gets only the lessons that suit it: those that share words with the request, then those
@@ -19,14 +19,13 @@
 //! weakens Panoram's safeguards.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// The most lessons sent with one command, per app.
 const SEND_MAX: usize = 8;
 const MIN_LEN: usize = 12;
 pub const MAX_LEN: usize = 300;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Lesson {
     pub text: String,
     /// `correction` (the user said how it should be), `retry` (it worked after a failed try) or
@@ -79,18 +78,7 @@ fn one() -> u32 {
     1
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct AppLessons {
-    /// The app's name as the AI gave it the first time ("Illustrator").
-    app: String,
-    lessons: Vec<Lesson>,
-}
-
-pub fn dir() -> PathBuf {
-    crate::config::app_dir().join("lessons")
-}
-
-/// The file key for an app name: "Adobe Illustrator 2027" and "Illustrator" are both
+/// The key for an app name: "Adobe Illustrator 2027" and "Illustrator" are both
 /// `illustrator`. Vendor names and version numbers are dropped.
 pub fn key(app: &str) -> String {
     const VENDORS: &[&str] = &["adobe", "microsoft", "google", "mozilla", "apple", "the", "app", "cc", "exe"];
@@ -101,24 +89,6 @@ pub fn key(app: &str) -> String {
         .map(str::to_string)
         .collect();
     words.join("-")
-}
-
-fn path(key: &str) -> PathBuf {
-    dir().join(format!("{key}.json"))
-}
-
-fn load(key: &str) -> AppLessons {
-    std::fs::read_to_string(path(key))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-fn save(key: &str, l: &AppLessons) {
-    let _ = std::fs::create_dir_all(dir());
-    if let Ok(text) = serde_json::to_string_pretty(l) {
-        let _ = std::fs::write(path(key), text);
-    }
 }
 
 /// The words that matter in a text, for matching lessons to a request.
@@ -176,36 +146,33 @@ pub fn remember(app: &str, text: &str, source: &str) -> Result<Learned, &'static
     if k.is_empty() {
         return Err("name the app the lesson is about");
     }
-    let mut all = load(&k);
-    if all.app.is_empty() {
-        all.app = app.trim().to_string();
-    }
     let new = words(text);
-    for l in &mut all.lessons {
-        let old = words(&l.text);
-        let shared = new.intersection(&old).count() as f32;
-        let union = new.union(&old).count().max(1) as f32;
-        if shared / union >= 0.7 {
-            l.times_learned += 1;
-            save(&k, &all);
-            return Ok(Learned::Again);
+    crate::corrections::update(|entries| {
+        for l in entries.iter_mut().filter_map(|e| e.as_lesson_mut()).filter(|l| key(&l.app) == k) {
+            let old = words(&l.lesson.text);
+            let shared = new.intersection(&old).count() as f32;
+            let union = new.union(&old).count().max(1) as f32;
+            if shared / union >= 0.7 {
+                l.lesson.times_learned += 1;
+                return Ok(Learned::Again);
+            }
         }
-    }
-    all.lessons.push(Lesson {
-        text: text.to_string(),
-        source: match source {
-            "correction" | "faster" => source,
-            _ => "retry",
-        }
-        .into(),
-        learned: chrono::Local::now().format("%Y-%m-%d").to_string(),
-        times_learned: 1,
-        used: 0,
-        bad: 0,
-        quick: 0.0,
-    });
-    save(&k, &all);
-    Ok(Learned::New)
+        let lesson = Lesson {
+            text: text.to_string(),
+            source: match source {
+                "correction" | "faster" => source,
+                _ => "retry",
+            }
+            .into(),
+            learned: chrono::Local::now().format("%Y-%m-%d").to_string(),
+            times_learned: 1,
+            used: 0,
+            bad: 0,
+            quick: 0.0,
+        };
+        entries.push(crate::corrections::Entry::lesson(lesson, app));
+        Ok(Learned::New)
+    })
 }
 
 /// How a lesson's track record counts when choosing which to send: tasks that went well raise it
@@ -223,22 +190,18 @@ fn demoted(l: &Lesson) -> bool {
     l.used >= 4 && l.bad * 10 > l.used * 6
 }
 
-/// The apps to bring lessons for: the one in front, and any app with lessons that the request names.
-fn apps_for(request: &str, front_app: &str) -> Vec<String> {
+/// The apps to bring lessons for: the one in front, and any app with lessons that the request
+/// names. `known`: the keys of the apps with lessons.
+fn apps_for(request: &str, front_app: &str, known: &[String]) -> Vec<String> {
     let mut keys = vec![];
     let fk = key(front_app);
-    if !fk.is_empty() && path(&fk).exists() {
+    if !fk.is_empty() && known.contains(&fk) {
         keys.push(fk);
     }
     let said = format!("-{}-", key(request));
-    if let Ok(entries) = std::fs::read_dir(dir()) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if let Some(k) = name.strip_suffix(".json") {
-                if !keys.iter().any(|x| x == k) && said.contains(&format!("-{k}-")) {
-                    keys.push(k.to_string());
-                }
-            }
+    for k in known {
+        if !keys.contains(k) && said.contains(&format!("-{k}-")) {
+            keys.push(k.clone());
         }
     }
     keys
@@ -263,51 +226,53 @@ pub fn for_request(request: &str, front_app: &str) -> (String, Sent) {
     let asked = words(request);
     let mut out = String::new();
     let mut sent = Sent::default();
-    for k in apps_for(request, front_app) {
-        let all = load(&k);
-        let mut pick: Vec<(f32, &Lesson)> = all
-            .lessons
-            .iter()
-            .filter(|l| !demoted(l))
-            .map(|l| {
-                let overlap = words(&l.text).intersection(&asked).count() as f32;
-                (overlap * 3.0 + l.times_learned as f32 + record(l), l)
-            })
-            .collect();
-        if pick.is_empty() {
-            continue;
+    crate::corrections::read(|entries| {
+        let lessons: Vec<(String, &crate::corrections::AppLesson)> =
+            entries.iter().filter_map(|e| e.as_lesson()).map(|l| (key(&l.app), l)).filter(|(k, _)| !k.is_empty()).collect();
+        let mut known: Vec<String> = lessons.iter().map(|(k, _)| k.clone()).collect();
+        known.sort();
+        known.dedup();
+        for k in apps_for(request, front_app, &known) {
+            let mut pick: Vec<(f32, &crate::corrections::AppLesson)> = lessons
+                .iter()
+                .filter(|(lk, l)| *lk == k && !demoted(&l.lesson))
+                .map(|(_, l)| {
+                    let overlap = words(&l.lesson.text).intersection(&asked).count() as f32;
+                    (overlap * 3.0 + l.lesson.times_learned as f32 + record(&l.lesson), *l)
+                })
+                .collect();
+            if pick.is_empty() {
+                continue;
+            }
+            pick.sort_by(|a, b| b.0.total_cmp(&a.0));
+            pick.truncate(SEND_MAX);
+            let name = if pick[0].1.app.is_empty() { k.clone() } else { pick[0].1.app.clone() };
+            out.push_str(&format!("<lessons app=\"{name}\">\n"));
+            for (_, l) in pick {
+                out.push_str(&format!("- {}\n", l.lesson.text));
+                sent.0.push((k.clone(), l.lesson.text.clone()));
+            }
+            out.push_str("</lessons>\n");
         }
-        pick.sort_by(|a, b| b.0.total_cmp(&a.0));
-        pick.truncate(SEND_MAX);
-        let name = if all.app.is_empty() { k.clone() } else { all.app.clone() };
-        out.push_str(&format!("<lessons app=\"{name}\">\n"));
-        for (_, l) in pick {
-            out.push_str(&format!("- {}\n", l.text));
-            sent.0.push((k.clone(), l.text.clone()));
-        }
-        out.push_str("</lessons>\n");
-    }
+    });
     (out, sent)
 }
 
 /// Updates the track record of the lessons sent with a task that has ended.
 pub fn record_task(sent: &Sent, how: Outcome) {
-    let mut keys: Vec<&String> = sent.0.iter().map(|(k, _)| k).collect();
-    keys.dedup();
-    for k in keys {
-        let mut all = load(k);
-        for l in &mut all.lessons {
-            if sent.0.iter().any(|(sk, t)| sk == k && *t == l.text) {
-                l.used += 1;
+    crate::corrections::update(|entries| {
+        for l in entries.iter_mut().filter_map(|e| e.as_lesson_mut()) {
+            let k = key(&l.app);
+            if sent.0.iter().any(|(sk, t)| *sk == k && *t == l.lesson.text) {
+                l.lesson.used += 1;
                 if how.right {
-                    l.quick += how.quick;
+                    l.lesson.quick += how.quick;
                 } else {
-                    l.bad += 1;
+                    l.lesson.bad += 1;
                 }
             }
         }
-        save(k, &all);
-    }
+    });
 }
 
 #[cfg(test)]

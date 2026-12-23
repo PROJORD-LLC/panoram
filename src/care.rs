@@ -1,5 +1,5 @@
 //! The rest of what the window did, by voice (plan part M): sending this session's log when
-//! something went wrong, deleting your data (after a spoken yes), opening the lessons folder,
+//! something went wrong, deleting your data (after a spoken yes), showing what it learned from corrections,
 //! and what this session has cost. The window carries out sending and deleting (main.rs), since
 //! it holds the settings.
 
@@ -67,7 +67,7 @@ pub fn ask(text: &str) -> Option<Ask> {
     if matches!(
         p,
         "show my lessons" | "show lessons" | "open lessons" | "open my lessons" | "lessons" | "my lessons"
-            | "what have you learned" | "what did you learn" | "show what you learned" | "open lessons folder"
+            | "what have you learned" | "what did you learn" | "show what you learned" | "open lessons folder" | "show my corrections" | "open my corrections"
     ) {
         return Some(Ask::Lessons);
     }
@@ -115,12 +115,10 @@ pub fn spending_line() -> String {
     }
 }
 
-/// Opens the lessons folder: one plain file per app.
+/// Shows the store of corrections (corrections.rs): names misheard and lessons, in one file.
 pub fn open_lessons() -> String {
-    let dir = crate::lessons::dir();
-    let _ = std::fs::create_dir_all(&dir);
-    crate::connect::open_page(&dir.to_string_lossy());
-    "I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.".to_string()
+    crate::corrections::show();
+    "I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.".to_string()
 }
 
 #[cfg(test)]

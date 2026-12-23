@@ -563,22 +563,14 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     if !pages.is_empty() {
         text.push_str(&pages_note(&crate::ask::pages_list(&pages)));
     }
-    // Topic notes (and live context such as open windows) only for what this request mentions.
     let said = h.transcript.last().map(String::as_str).unwrap_or("");
     let asked = format!("{} {said}", h.request);
     let front = crate::desktop::front_window();
     let front_app = front.split(" — ").next().unwrap_or("");
-    let notes = crate::knowledge::notes_for(&asked, front_app);
-    if !notes.is_empty() {
-        ui.log(format!("Notes: {}", crate::knowledge::topics_for(&asked, front_app).join(", ")));
-        text.push_str(&notes);
-    }
     // The open windows, always: the real ids for focus_window, and which apps are running.
     let list = crate::desktop::open_windows();
     stats.windows = window_ids(&list);
-    if !notes.contains("<open_windows>") {
-        text.push_str(&open_windows_note(&list));
-    }
+    text.push_str(&open_windows_note(&list));
     // What Panoram learned earlier about the app in front, or the app the request names.
     let (lessons, sent) = crate::lessons::for_request(&asked, front_app);
     if !sent.is_empty() {

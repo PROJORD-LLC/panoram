@@ -186,11 +186,7 @@ fn request_text(set: &Set, task: &Value) -> String {
     let front = wins.lines().find(|l| l.ends_with("[focused]")).and_then(|l| l.split(" | ").nth(1)).unwrap_or("").to_string();
     let request = task["request"].as_str().unwrap_or(say);
     let asked = format!("{request} {say}");
-    text.push_str(&crate::knowledge::notes_with(&asked, &front, &|a| (a == "open_windows").then(|| wins.clone())));
-    // agent.rs adds the open windows after the notes when no note attached them.
-    if !text.contains("<open_windows>") {
-        text.push_str(&crate::agent::open_windows_note(&wins));
-    }
+    text.push_str(&crate::agent::open_windows_note(&wins));
     text.push_str(&crate::connectors::request_note(&asked));
     text.push_str(&crate::agent::request_line(request));
     text
