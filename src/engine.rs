@@ -2172,6 +2172,8 @@ fn controller(
     let mut chat_page: Option<(usize, Instant)> = None;
     // When Pano asked "Delete it?": the next thing said answers it.
     let mut pending_delete: Option<Instant> = None;
+    // "Forget what you've learned" asked, waiting for a yes (care.rs).
+    let mut pending_forget: Option<Instant> = None;
     // When the voices were last listed: a bare name right after picks one.
     let mut voices_offered: Option<Instant> = None;
     // When Pano asked "Leave?" about the Training Program.
@@ -2487,6 +2489,19 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
+        // The answer to "Forget them?": only a clear yes forgets; anything else keeps them.
+        if pending_forget.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            ui.user(raw.clone());
+            let said = if crate::care::confirms_forget(&raw) {
+                crate::care::forget_learned()
+            } else {
+                crate::care::FORGET_CANCELLED.to_string()
+            };
+            ui.message(said.clone());
+            let _ = speak.send(said);
+            push_transcript(&mut transcript, raw);
+            continue;
+        }
         // The answer to "Should I stop?" about training: only a yes stops it.
         if pending_leave.take().is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
             ui.user(raw.clone());
@@ -2665,6 +2680,17 @@ fn controller(
                     crate::care::DELETE_QUESTION.to_string()
                 }
                 Ask::Lessons => crate::care::open_lessons(),
+                // A question before something destructive: red, and up until it's answered.
+                Ask::Forget => match crate::care::forget_question() {
+                    Some(q) => {
+                        pending_forget = Some(Instant::now());
+                        ui.confirm(q.clone());
+                        let _ = speak.send(q);
+                        push_transcript(&mut transcript, raw);
+                        continue;
+                    }
+                    None => crate::care::NOTHING_LEARNED.to_string(),
+                },
                 // On Projord's AI nothing is spent: what's left of Projord usage instead.
                 Ask::Spending if settings.projord => crate::projord::usage_answer(true),
                 Ask::Spending => crate::care::spending_line(),

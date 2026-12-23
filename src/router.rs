@@ -109,7 +109,7 @@ pub const CONTROLS: &[&str] = &[
     "don't start with my computer", "connect another ai service", "connect SERVICE", "use SERVICE", "what models are there",
     "use MODEL", "use MODEL for understanding", "use the usual models", "sign in to projord", "show the chat",
     "how much usage do i have left", "what plans are there", "how much is PLAN", "credit packs", "show me the plans",
-    "how much have i spent", "send my log", "delete my data", "show my lessons", "what's my name", "forget my name",
+    "how much have i spent", "send my log", "delete my data", "show my lessons", "forget what you've learned", "what's my name", "forget my name",
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",

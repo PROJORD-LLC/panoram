@@ -634,6 +634,7 @@ mod tests {
         assert_eq!(crate::media::ask("skip this song"), Some(crate::media::Ask::Next));
         assert_eq!(crate::media::ask("go back ten seconds"), Some(crate::media::Ask::Seek(-10.0)));
         assert_eq!(crate::voiceprint::ask("forget my voice"), Some(crate::voiceprint::Ask::Off));
+        assert_eq!(crate::care::ask("forget what you've learned"), Some(crate::care::Ask::Forget));
     }
 
     /// Pano's lines say what's possible and never give the words to say ("Say \u{201c}stop\u{201d}"):
