@@ -289,6 +289,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["question"]
         })),
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
+        // Asking the user before one action that needs their yes (screen_guard.rs): a press like
+        // that is refused without it.
+        (crate::screen_guard::REQUEST_TOOL, crate::screen_guard::REQUEST_DESC.into(), crate::screen_guard::request_schema()),
         ("open_page", OPEN_PAGE_DESC.into(), json!({
             "type": "object",
             "properties": { "url": { "type": "string" } },

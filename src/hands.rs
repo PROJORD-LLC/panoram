@@ -627,8 +627,8 @@ impl Hands {
         // Safeguard: no mouse or keyboard before the terms are agreed (agreement.rs).
         crate::agreement::require()?;
         // Safeguard: a click or key press that would place an order, pay, send, post, delete or
-        // give access waits here for the user's spoken yes (screen_guard.rs). Below the AI, so
-        // no prompt or model changes it.
+        // give access is refused here unless the AI asked first and the user said yes out loud
+        // (screen_guard.rs). Below the AI, so no prompt or model changes it.
         let k = self.ipp / scale;
         let to_input = |(x, y): (i64, i64)| (((x as f64) * k).round() as i32, ((y as f64) * k).round() as i32);
         let here = self.last_at.or_else(|| self.enigo.location().ok()).unwrap_or((0, 0));

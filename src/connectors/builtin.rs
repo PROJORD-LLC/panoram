@@ -219,6 +219,9 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
             crate::screen_guard::ask_spoken(&q, "open a checkout")?;
             match checkout_url(&what)? {
                 Checkout::Url(url) => {
+                    // The user's yes above covers the checkout's own Place order or Pay press,
+                    // once, on that page (screen_guard.rs): one yes for one purchase.
+                    crate::screen_guard::allow_checkout(&q);
                     ui.log("Opened Stripe's checkout.");
                     crate::checkout::open(&url);
                     ok("The checkout is open in the bubble for the user to pay there. Tell them in one short sentence; it closes by itself when they're done.".into())
