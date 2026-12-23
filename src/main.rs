@@ -16,6 +16,8 @@ mod ask;
 mod local_servers;
 mod autostart;
 mod agent;
+#[cfg(test)]
+mod app_icon;
 mod backdrop;
 #[cfg(test)]
 mod bar_snapshots;
