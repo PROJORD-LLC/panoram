@@ -75,6 +75,11 @@ flate2 = "1"
 mdns-sd = "0.23"
 # Echo cancellation (aec.rs): WebRTC AEC3 ported to Rust, BSD-3-Clause.
 sonora = "0.3"
+# Stop signs (stop_signs/domain.rs): a page's registrable domain from the public suffix list
+# (compiled in, updated with each release), and internationalised addresses (already in the build
+# through url).
+psl = "2"
+idna = "1"
 
 [features]
 # A developer build that carries ONNX Runtime (36 MB of DLLs) to check Panoram's engine against:

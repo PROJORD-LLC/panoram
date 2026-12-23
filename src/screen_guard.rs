@@ -951,6 +951,8 @@ struct Task {
     /// with the words that name it: a close Panoram is confident is that one goes ahead without
     /// asking ([`tab_confident`]). Used up by the first.
     tab_ask: Option<Vec<String>>,
+    /// The user's own words for this task (stop_signs.rs: which site they asked to sign in to).
+    words: String,
 }
 
 static TASK: Mutex<Option<Task>> = Mutex::new(None);
@@ -959,8 +961,9 @@ static TASK: Mutex<Option<Task>> = Mutex::new(None);
 /// forgotten, since the user has just asked for something new.
 pub fn begin(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>) {
     if let Ok(mut t) = TASK.lock() {
-        *t = Some(Task { ui: ui.clone(), speak: speak.clone(), cancel: cancel.clone(), described: String::new(), declined: vec![], allowed_down: None, sized_ok: false, tab_ask: None });
+        *t = Some(Task { ui: ui.clone(), speak: speak.clone(), cancel: cancel.clone(), described: String::new(), declined: vec![], allowed_down: None, sized_ok: false, tab_ask: None, words: String::new() });
     }
+    crate::stop_signs::begin();
 }
 
 /// The task with this `cancel` ended. Until the next one starts, a held action is refused,
@@ -970,6 +973,7 @@ pub fn end(cancel: &Arc<AtomicBool>) {
     if let Ok(mut t) = TASK.lock() {
         if t.as_ref().is_some_and(|t| Arc::ptr_eq(&t.cancel, cancel)) {
             *t = None;
+            crate::stop_signs::end();
         }
     }
     // A Skip button left alone during the task can be pressed now.
@@ -996,6 +1000,7 @@ pub fn set_user_words(text: &str) {
         if let Some(t) = t.as_mut() {
             t.sized_ok = asks_to_size(text);
             t.tab_ask = asks_to_close_tab(text);
+            t.words = text.chars().take(2000).collect();
         }
     }
 }
@@ -1072,7 +1077,17 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
         focus = Some(focused);
         if let Some(kind) = kind {
             let lines = lines_run(&window, action);
-            if let Some(q) = command_question(kind, lines.as_deref()) {
+            // What Pano never runs, even after a yes (stop_signs/never.rs).
+            for line in lines.iter().flatten() {
+                let threat = crate::stop_signs::threat_active().then(|| crate::stop_signs::never::command_under_threat(line)).flatten();
+                if let Some(why) = crate::stop_signs::never::command(line).map(str::to_string).or(threat.map(|w| format!("{w} while a security warning is up"))) {
+                    log_line(format!("Won't do: {why}."));
+                    return Err(NotDone(crate::stop_signs::never::not_done(&why)).into());
+                }
+            }
+            // Deleting for good: say what goes, and that it can't be brought back.
+            let for_good = lines.iter().flatten().find_map(|l| crate::stop_signs::never::for_good_question(false, false, Some(l)));
+            if let Some(q) = command_question(kind, lines.as_deref()).map(|q| if q.starts_with("This command would delete") { for_good.clone().unwrap_or(q) } else { q }) {
                 let shown = lines.map(|l| l.join(" / ")).unwrap_or_else(|| "a line it couldn't follow".into());
                 hold(&window, What::RunCommand, q, &format!("Enter would run \u{201c}{}\u{201d}", shown.chars().take(120).collect::<String>()))?;
             }
@@ -1117,7 +1132,15 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
             let unread = !named && nearby.as_deref().is_none_or(|t| t.trim().is_empty());
             let nearby = nearby.unwrap_or_default();
             let signals = Signals { element: element.as_ref(), nearby: &nearby, title: &window, described: &described, unread, caption, sized_ok };
-            let Some(what) = judge(trigger, &signals) else { break };
+            let judged = judge(trigger, &signals);
+            // What Pano never presses, even after a yes (stop_signs/never.rs).
+            let delete_key = matches!(action, Action::Key { combo, .. } | Action::HoldKey { combo, .. } if combo.contains(&Key::Delete));
+            let pressed = element.as_ref().map(|e| e.name.as_str()).unwrap_or("");
+            if let Some(why) = crate::stop_signs::never::press(&window, pressed, delete_key, judged == Some(What::Delete), crate::stop_signs::threat_active()) {
+                log_line(format!("Won't do: {why}."));
+                return Err(NotDone(crate::stop_signs::never::not_done(&why)).into());
+            }
+            let Some(what) = judged else { break };
             // A tab the user asked to close, surely that one: closed without asking (once).
             // Windows and apps always ask.
             if what == What::CloseTab {
@@ -1164,7 +1187,13 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
                 }
                 Some(false) => {}
             }
-            match ask_user(what, &why) {
+            // Deleting for good (emptying the bin, Shift+Delete): what goes, and that it can't be
+            // brought back, before the yes counts.
+            let question = (what == What::Delete)
+                .then(|| crate::stop_signs::never::for_good_question(crate::stop_signs::never::empties_bin(pressed) || crate::stop_signs::never::empties_bin(&nearby), trigger == Trigger::ShiftDelete, None))
+                .flatten()
+                .unwrap_or_else(|| what.question().to_string());
+            match ask_with(question, what.doing(), &why) {
                 Ok(()) => {
                     asked.push(what);
                     if matches!(action, Action::MouseDown) {
@@ -1256,9 +1285,41 @@ fn log_line(text: String) {
     }
 }
 
-/// Asks out loud and waits for the user's own answer. Ok for a yes.
-fn ask_user(what: What, why: &str) -> anyhow::Result<()> {
-    ask_with(what.question().to_string(), what.doing(), why)
+// ───────────────────────────── For stop signs (stop_signs.rs) ─────────────────────────────
+
+/// Asks a stop sign's question and waits for the user's own spoken answer, like any held action.
+pub(crate) fn ask_sign(question: &str, doing: &str, why: &str) -> anyhow::Result<()> {
+    ask_with(question.to_string(), doing, why)
+}
+
+/// Says something out loud in the task's voice and window (said even with spoken replies off).
+pub(crate) fn say(text: &str) {
+    if let Some((ui, speak)) = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| (t.ui.clone(), t.speak.clone()))) {
+        ui.assistant(text.to_string());
+        let _ = speak.send(format!("{}{}", crate::voice::ALWAYS, text));
+    }
+}
+
+/// A line in the task's log.
+pub(crate) fn note(text: String) {
+    log_line(text);
+}
+
+/// Ends the running task, as "stop" does.
+pub(crate) fn stop_task() {
+    if let Some(c) = task_cancel() {
+        c.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The running task's stop flag.
+pub(crate) fn task_cancel() -> Option<Arc<AtomicBool>> {
+    TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.cancel.clone()))
+}
+
+/// The user's own words for the running task.
+pub(crate) fn user_words() -> String {
+    TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.words.clone())).unwrap_or_default()
 }
 
 /// The same question and wait for a connector's tool (connectors/mod.rs): `question` is what Pano
@@ -2010,9 +2071,12 @@ mod tests {
         assert!(check(&Action::Type("git status\n".into()), &to, (0, 0)).is_ok());
         assert!(check(&Action::Type("ls".into()), &to, (0, 0)).is_ok());
         assert!(check(&enter, &to, (0, 0)).is_ok());
-        // Typed in one go with its Enter: asked, and a no stops it.
-        let held = std::thread::spawn(move || check(&Action::Type("rm -rf ~\n".into()), &to, (0, 0)));
-        wait_for("This command would delete files. Should I run it?");
+        // Deleting the home folder: never done, and not even asked (stop_signs/never.rs).
+        let never = check(&Action::Type("rm -rf ~\n".into()), &to, (0, 0)).unwrap_err().to_string();
+        assert!(never.starts_with("Not done: Panoram never does this itself"), "{never}");
+        // Typed in one go with its Enter: asked, saying what goes for good, and a no stops it.
+        let held = std::thread::spawn(move || check(&Action::Type("rm -rf build\n".into()), &to, (0, 0)));
+        wait_for("This command deletes build for good. It can't be brought back. Should I run it?");
         assert_eq!(hear("no", true), Heard::Answered);
         assert!(held.join().unwrap().is_err());
         end_any();

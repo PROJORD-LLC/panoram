@@ -1,4 +1,5 @@
-//! Signs, straight from the system, that a step Pano just took went wrong: the program showed an
+//! Failure signs (once failsigns.rs; one list with the stop signs since Dec 23, 2026, in
+//! stop_signs.rs): signs, straight from the system, that a step Pano just took went wrong: the program showed an
 //! error message box, stopped responding, crashed or closed. No picture is read and nothing is
 //! judged here: each sign is noted on the request the step was part of (actor.rs) with its time,
 //! and the trainer lowers the reward of Pano's step when nothing else happened between the step
@@ -17,7 +18,8 @@
 //!
 //! Windows only, like Training Program recording (tester.rs); elsewhere nothing is noted.
 
-/// The kinds of signs, as they're written in recordings.
+/// The kinds of failure signs, as they're written in recordings (all kinds: [`super::KINDS`]).
+#[cfg_attr(not(test), allow(dead_code))]
 pub const KINDS: [&str; 6] = ["error_box", "warning_box", "message_box", "not_responding", "crashed", "closed"];
 
 /// Pano just pressed or clicked something: watch the program in front until its next step.
@@ -87,7 +89,7 @@ mod imp {
     fn watch(hwnd: isize, pid: u32, task: Option<u64>) {
         START.call_once(|| {
             let (tx, rx) = std::sync::mpsc::channel();
-            if std::thread::Builder::new().name("failsigns".into()).spawn(move || run(tx)).is_ok() {
+            if std::thread::Builder::new().name("failure-signs".into()).spawn(move || run(tx)).is_ok() {
                 let _ = rx.recv();
             }
         });
@@ -232,7 +234,7 @@ mod imp {
         use super::*;
 
         /// Shows real message boxes in another program, watched as if Pano had just stepped
-        /// there, then ends it: cargo test --profile quick failsigns -- --ignored
+        /// there, then ends it: cargo test --profile quick stop_signs::failure -- --ignored
         #[test]
         #[ignore]
         fn notes_message_boxes_and_closing() {
@@ -254,10 +256,10 @@ mod imp {
             };
             for (icon, want) in [("Error", "error_box"), ("Warning", "warning_box"), ("Information", "message_box")] {
                 let mut child = std::process::Command::new("powershell")
-                    .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('x','failsigns test','OK','{icon}')")])
+                    .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('x','failure signs test','OK','{icon}')")])
                     .spawn()
                     .unwrap();
-                let task = crate::actor::task_begin("failsigns test", Some("pano:rule"));
+                let task = crate::actor::task_begin("failure signs test", Some("pano:rule"));
                 watch(0, child.id(), Some(task));
                 assert_eq!(wait_for(task, 1), vec![want], "{icon}");
                 let _ = child.kill();
