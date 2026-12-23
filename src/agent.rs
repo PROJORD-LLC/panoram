@@ -989,6 +989,8 @@ fn run_repeat(ctx: &AgentCtx, hands: &mut Hands, scale: f64, actions: &[Action],
     ctx.ui.log(format!("Repeating every {every}s: {}", what.join(", ")));
     ctx.ui.clear_caption();
     ctx.ui.status(format!("Repeating every {every}s · stop me anytime"));
+    // A repeated risky press never uses an earlier yes (door.rs).
+    crate::door::set_repeating();
     while !cancelled(ctx) {
         sleep_cancellable(ctx, every);
         for a in actions {

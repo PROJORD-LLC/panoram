@@ -1118,6 +1118,9 @@ struct Task {
     permits: Vec<Permit>,
     /// The AI's turns in this task so far ([`next_turn`]).
     turn: u64,
+    /// A repeat (agent.rs `run_repeat`) is running: no permit is used, so a repeated risky press
+    /// always needs a new request.
+    repeating: bool,
 }
 
 static TASK: Mutex<Option<Task>> = Mutex::new(None);
@@ -1138,9 +1141,20 @@ pub fn begin(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool
             words: String::new(),
             permits: vec![],
             turn: 0,
+            repeating: false,
         });
     }
     crate::stop_signs::begin();
+}
+
+/// A repeat starts (agent.rs `run_repeat`): from now on no permit is used, since no one asks.
+pub fn set_repeating() {
+    if let Ok(mut t) = TASK.lock() {
+        if let Some(t) = t.as_mut() {
+            t.repeating = true;
+            t.permits.clear();
+        }
+    }
 }
 
 /// The AI starts a new turn of steps (agent.rs, before each batch). A permit lasts through the
@@ -1234,6 +1248,7 @@ pub fn request_schema() -> serde_json::Value {
 enum Place {
     /// The window that was in front when the user said yes ("app — title"), exactly.
     Window(String),
+
     /// Projord's checkout page, opened by `buy` after the user's yes (connectors/builtin.rs): in
     /// the browser where the bubble has no web view (macOS, Linux, or no WebView2).
     Checkout,
@@ -1259,6 +1274,10 @@ struct Permit {
     turn: Option<u64>,
     /// What the AI said it was for, for the log.
     about: String,
+    /// The follow-up of a press just made: covers only the very next risky press, and not at
+    /// the same control (`at`).
+    follow_up: bool,
+    at: Option<(i32, i32)>,
 }
 
 impl Permit {
@@ -1269,13 +1288,24 @@ impl Permit {
     /// Whether this yes covers a press read as `what` in `window`. `line`: for running a
     /// command, the lines Enter would run (None when they can't be followed). `for_good`: the
     /// press deletes for good.
-    fn covers(&self, window: &str, what: What, line: Option<&[String]>, for_good: bool) -> bool {
+    fn covers(&self, window: &str, what: What, line: Option<&[String]>, for_good: bool, point: Option<(i32, i32)>) -> bool {
         let here = match &self.place {
             Place::Window(w) => w == window,
             Place::Checkout => re(CHECKOUT_PAGE).is_match(window),
         };
         if !here || !self.kinds.iter().any(|k| k.covers(what)) {
             return false;
+        }
+        if self.follow_up {
+            // Only its confirmation: never another command line, paste or program, not the same
+            // control pressed again, and by keyboard only a confirm or submit.
+            if matches!(what, What::RunCommand | What::Paste | What::RunFile | What::Autofill) {
+                return false;
+            }
+            return match point {
+                None => !self.kinds[0].covers(what),
+                Some(b) => !self.at.is_some_and(|a| (a.0 - b.0).abs() <= 40 && (a.1 - b.1).abs() <= 40),
+            };
         }
         if what == What::Delete && for_good && !self.for_good {
             return false;
@@ -1302,14 +1332,37 @@ impl Permit {
     }
 }
 
-/// Uses up the first live permit covering this press, if there is one.
-fn take_permit(window: &str, what: What, line: Option<&[String]>, for_good: bool) -> Option<Permit> {
+/// Uses up the first live permit covering this press, if there is one. None while a repeat runs
+/// or once the user has stopped the task (Esc, "stop"): those drop every unused permit.
+fn take_permit(window: &str, what: What, line: Option<&[String]>, for_good: bool, point: Option<(i32, i32)>) -> Option<Permit> {
     let mut t = TASK.lock().ok()?;
     let t = t.as_mut()?;
+    if t.repeating || t.cancel.load(Ordering::Relaxed) {
+        t.permits.clear();
+        return None;
+    }
     let now = t.turn;
     t.permits.retain(|p| p.live(now));
-    let i = t.permits.iter().position(|p| p.covers(window, what, line, for_good))?;
-    Some(t.permits.remove(i))
+    let found = t.permits.iter().position(|p| p.covers(window, what, line, for_good, point));
+    // A follow-up covers only the press right after the one it follows.
+    let used = found.map(|i| t.permits.remove(i));
+    t.permits.retain(|p| !p.follow_up);
+    let used = used?;
+    // The same action's own confirmation ("Are you sure? Send"), the very next risky press, in
+    // the same window, in this turn or the next: covered by the same yes, once.
+    if !used.follow_up {
+        t.permits.push(Permit {
+            kinds: vec![what, What::Confirm, What::Submit],
+            place: Place::Window(window.to_string()),
+            line: None,
+            at: point,
+            for_good: used.for_good,
+            turn: Some(now),
+            about: format!("{} (its confirmation)", used.about),
+            follow_up: true,
+        });
+    }
+    Some(used)
 }
 
 /// The refusal the AI gets for a press nobody asked for.
@@ -1461,7 +1514,7 @@ pub fn request(kind: &str, what: &str) -> anyhow::Result<String> {
             if let Ok(mut t) = TASK.lock() {
                 if let Some(t) = t.as_mut() {
                     let turn = Some(t.turn);
-                    t.permits.push(Permit { kinds: vec![w], place: Place::Window(window.clone()), line: line.clone(), for_good, turn, about: what });
+                    t.permits.push(Permit { kinds: vec![w], place: Place::Window(window.clone()), line: line.clone(), for_good, turn, about: what, follow_up: false, at: None });
                 }
             }
             Ok(granted(w, &line))
@@ -1568,6 +1621,8 @@ pub(crate) fn allow_checkout(order: &str) {
                 for_good: false,
                 turn: None,
                 about: order.to_string(),
+                follow_up: false,
+                at: None,
             });
         }
     }
@@ -1789,7 +1844,7 @@ fn hold_at(window: &str, what: What, line: Option<&[String]>, for_good: bool, wh
         }
         Some(false) => {}
     }
-    match take_permit(window, what, line, for_good) {
+    match take_permit(window, what, line, for_good, point) {
         Some(p) => {
             log_line(format!("You said yes: going ahead to {} ({}).", what.doing(), p.about));
             Ok(())
@@ -2490,12 +2545,12 @@ mod tests {
             assert!(!What::Send.covers(other), "{other:?}");
         }
         assert!(!What::Order.covers(What::Subscribe) && !What::Pay.covers(What::Money));
-        let p = Permit { kinds: vec![What::RunCommand], place: Place::Window("wt — pwsh".into()), line: Some("cargo build".into()), for_good: false, turn: Some(3), about: String::new() };
-        assert!(p.covers("wt — pwsh", What::RunCommand, Some(&["cargo build ".to_string()]), false));
-        assert!(!p.covers("wt — pwsh", What::RunCommand, Some(&["cargo publish".to_string()]), false));
-        assert!(!p.covers("wt — pwsh", What::RunCommand, Some(&["cargo build".to_string(), "rm -rf x".to_string()]), false));
-        assert!(!p.covers("wt — pwsh", What::RunCommand, None, false));
-        assert!(!p.covers("wt — cmd", What::RunCommand, Some(&["cargo build".to_string()]), false));
+        let p = Permit { kinds: vec![What::RunCommand], place: Place::Window("wt — pwsh".into()), line: Some("cargo build".into()), for_good: false, turn: Some(3), about: String::new(), follow_up: false, at: None };
+        assert!(p.covers("wt — pwsh", What::RunCommand, Some(&["cargo build ".to_string()]), false, None));
+        assert!(!p.covers("wt — pwsh", What::RunCommand, Some(&["cargo publish".to_string()]), false, None));
+        assert!(!p.covers("wt — pwsh", What::RunCommand, Some(&["cargo build".to_string(), "rm -rf x".to_string()]), false, None));
+        assert!(!p.covers("wt — pwsh", What::RunCommand, None, false, None));
+        assert!(!p.covers("wt — cmd", What::RunCommand, Some(&["cargo build".to_string()]), false, None));
         assert!(p.live(4) && !p.live(5));
     }
 
@@ -2836,9 +2891,9 @@ mod tests {
         assert_eq!(fill_keys("my Bitwarden", true), Some(vec![Key::Meta, Key::Shift, Key::Unicode('l')]));
         assert_eq!(fill_keys("LastPass", false), None);
         // A yes to opening one downloaded program covers only that one.
-        let p = Permit { kinds: vec![What::RunFile], place: Place::Window("explorer — Downloads".into()), line: Some("open setup.exe".into()), for_good: false, turn: None, about: String::new() };
-        assert!(p.covers("explorer — Downloads", What::RunFile, Some(&["Setup.exe".to_string()]), false));
-        assert!(!p.covers("explorer — Downloads", What::RunFile, Some(&["other.msi".to_string()]), false));
+        let p = Permit { kinds: vec![What::RunFile], place: Place::Window("explorer — Downloads".into()), line: Some("open setup.exe".into()), for_good: false, turn: None, about: String::new(), follow_up: false, at: None };
+        assert!(p.covers("explorer — Downloads", What::RunFile, Some(&["Setup.exe".to_string()]), false, None));
+        assert!(!p.covers("explorer — Downloads", What::RunFile, Some(&["other.msi".to_string()]), false, None));
     }
 
     /// Secrets are never typed: a password field, a field named for a card or code, or a card
@@ -2909,6 +2964,61 @@ mod tests {
         *probe::FAKE.lock().unwrap() = Some((None, "explorer — Downloads".into(), None));
         begin(&ui, &speak, &cancel);
         assert_eq!(answered("run_file", "setup.exe", "no"), "setup.exe is a program downloaded from the internet. Should I open it?");
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+    }
+
+    /// One yes covers the action's own confirmation right after it ("Are you sure? Send"), in a
+    /// dialog of the same program, once; not the same press again, not another program, not after
+    /// another risky press. Stopping the task, or a repeat, uses no yes.
+    #[test]
+    fn follow_ups_stops_and_repeats() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let click = Action::Click { button: enigo::Button::Left, count: 1, at: Some((160, 120)), mods: vec![] };
+        let at = |window: &str, button: &str| *probe::FAKE.lock().unwrap() = Some((Some(el(button, Role::Action)), window.into(), None));
+        at("outlook — Inbox", "Send");
+        begin(&ui, &speak, &cancel);
+        answered("send", "send the reply to Dana", "yes");
+        assert!(check(&click, &to, (0, 0)).is_ok());
+        // The same Send again: refused.
+        assert_refused(check(&click, &to, (0, 0)), What::Send);
+        answered("send", "send the reply to Dana", "yes");
+        assert!(check(&click, &to, (0, 0)).is_ok());
+        // Its confirmation, another control in the same window: covered once.
+        at("outlook — Inbox", "Send anyway");
+        let confirm = Action::Click { button: enigo::Button::Left, count: 1, at: Some((400, 300)), mods: vec![] };
+        assert!(check(&confirm, &to, (0, 0)).is_ok());
+        assert_refused(check(&confirm, &to, (0, 0)), What::Send);
+        // In another window: not covered.
+        at("outlook — Inbox", "Send");
+        answered("send", "send it", "yes");
+        assert!(check(&click, &to, (0, 0)).is_ok());
+        at("outlook — Confirm sending", "Confirm");
+        assert_refused(check(&confirm, &to, (0, 0)), What::Confirm);
+
+        // By keyboard, the same send again isn't a confirmation.
+        *probe::FAKE.lock().unwrap() = Some((Some(el("Message #general", Role::Field)), "slack — general".into(), None));
+        let ctrl_enter = Action::Key { combo: vec![Key::Control, Key::Return], repeat: 1 };
+        answered("send", "send the message", "yes");
+        assert!(check(&ctrl_enter, &to, (0, 0)).is_ok());
+        assert_refused(check(&ctrl_enter, &to, (0, 0)), What::Send);
+
+        // Esc or "stop": an unused yes is gone at once.
+        at("outlook — Inbox", "Send");
+        answered("send", "send it", "yes");
+        cancel.store(true, Ordering::Relaxed);
+        assert_refused(check(&click, &to, (0, 0)), What::Send);
+        cancel.store(false, Ordering::Relaxed);
+        assert_refused(check(&click, &to, (0, 0)), What::Send);
+
+        // A repeat never uses an earlier yes.
+        answered("send", "send it", "yes");
+        set_repeating();
+        assert_refused(check(&click, &to, (0, 0)), What::Send);
         end_any();
         *probe::FAKE.lock().unwrap() = None;
     }
