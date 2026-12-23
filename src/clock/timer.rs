@@ -1,7 +1,8 @@
 //! Timers set by voice ("set a timer for 5 minutes") or by the AI's timer tool ("remind me in 10
-//! minutes to call mom", with a label): each runs on its own, rings when it ends (chime.rs `ring`)
-//! and says so with its label, and the bar shows the next one to end with the time left and a
-//! track that empties (bar_media.rs). Each keeps its end time in clock.json (store.rs), so a
+//! minutes to call mom", with a label). Each is handed to Panoram's one scheduler for the moments
+//! that need attention (interruptions.rs), which rings it when it ends, asleep or awake, and Pano
+//! says it with its label ([`super::fired`]). The bar shows the next one to end with the time left
+//! and a track that empties (bar_media.rs). Each keeps its end time in clock.json (store.rs), so a
 //! restart picks them up where they were; one that ended while Panoram was closed is gone.
 
 use super::{Rung, What};
@@ -26,6 +27,15 @@ struct Running {
     wall: DateTime<Utc>,
     /// A snooze rings as what was snoozed.
     rings_as: Option<What>,
+    /// When the scheduler rings it, in seconds since 1970.
+    at_s: u64,
+}
+
+impl Running {
+    /// The scheduler's alert it rings as.
+    fn alert(&self) -> &'static str {
+        super::alert_of(self.rings_as.unwrap_or(What::Timer(self.total)))
+    }
 }
 
 /// A running timer as clock.json keeps it.
@@ -56,7 +66,7 @@ pub struct Sign {
     pub label: Option<String>,
 }
 
-/// Starts a timer, which rings (clock `rang`) when it ends. Returns its number; None when it's
+/// Starts a timer, which rings when it ends ([`super::fired`]). Returns its number; None when it's
 /// too long or too many run.
 pub fn start(total: Duration, lang: &'static str, label: Option<String>) -> Option<u64> {
     start_as(total, lang, label, None)
@@ -64,12 +74,11 @@ pub fn start(total: Duration, lang: &'static str, label: Option<String>) -> Opti
 
 /// [`start`], ringing as `rings_as` when it's a snooze.
 pub(super) fn start_as(total: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>) -> Option<u64> {
-    start_then(total, total, lang, label, rings_as, super::rang)
+    start_left(total, total, lang, label, rings_as)
 }
 
-/// [`start`] for a timer of `total` with `left` to go, with `done` run on the timer's own thread
-/// when it ends (not when it's cancelled).
-fn start_then(total: Duration, left: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>, done: impl FnOnce(Rung) + Send + 'static) -> Option<u64> {
+/// [`start`] for a timer of `total` with `left` to go.
+fn start_left(total: Duration, left: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>) -> Option<u64> {
     let label = label.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
     if total.is_zero() || total > LONGEST || left.is_zero() || left > total {
         return None;
@@ -77,42 +86,36 @@ fn start_then(total: Duration, left: Duration, lang: &'static str, label: Option
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let ends = Instant::now() + left;
     let wall = Utc::now() + chrono::Duration::from_std(left).ok()?;
+    let r = Running { id, ends, total, lang, label, wall, rings_as, at_s: super::secs(wall) };
+    let alert = r.alert();
     {
         let mut t = timers();
         if t.len() >= MOST {
             return None;
         }
-        t.push(Running { id, ends, total, lang, label: label.clone(), wall, rings_as });
+        t.push(r);
     }
+    super::schedule(alert, super::secs(wall));
     changed();
-    let spawned = std::thread::Builder::new().name("timer".into()).spawn(move || {
-        loop {
-            let now = Instant::now();
-            if !timers().iter().any(|r| r.id == id) {
-                return;
-            }
-            if now >= ends {
-                break;
-            }
-            std::thread::sleep((ends - now).min(Duration::from_millis(250)));
-        }
-        // Ended: taken off before it's said, so "how long is left" no longer counts it.
-        let was_running = {
-            let mut t = timers();
-            let before = t.len();
-            t.retain(|r| r.id != id);
-            t.len() != before
-        };
-        changed();
-        if was_running {
-            done(Rung { what: rings_as.unwrap_or(What::Timer(total)), lang, label });
-        }
-    });
-    if spawned.is_err() {
-        timers().retain(|r| r.id != id);
-        return None;
-    }
     Some(id)
+}
+
+/// The timers ringing as `alert` whose end has come by `now`: taken off (so "how long is left"
+/// no longer counts them) and returned to be said.
+pub(super) fn take_due(alert: &str, now: DateTime<Utc>) -> Vec<Rung> {
+    let now_s = super::secs(now);
+    let mut rung = vec![];
+    timers().retain(|r| {
+        if r.alert() != alert || r.at_s > now_s {
+            return true;
+        }
+        rung.push(Rung { what: r.rings_as.unwrap_or(What::Timer(r.total)), lang: r.lang, label: r.label.clone() });
+        false
+    });
+    if !rung.is_empty() {
+        changed();
+    }
+    rung
 }
 
 /// The time left on each timer, the soonest first, with each one's length.
@@ -143,16 +146,19 @@ pub fn list() -> Vec<Listed> {
 
 /// Cancels one timer. False when no timer has that number.
 pub fn cancel(id: u64) -> bool {
-    let gone = {
+    let gone: Vec<Running> = {
         let mut t = timers();
-        let before = t.len();
-        t.retain(|r| r.id != id);
-        t.len() != before
+        let (gone, kept) = std::mem::take(&mut *t).into_iter().partition(|r| r.id == id);
+        *t = kept;
+        gone
     };
-    if gone {
+    for r in &gone {
+        super::unschedule(r.alert(), r.at_s);
+    }
+    if !gone.is_empty() {
         changed();
     }
-    gone
+    !gone.is_empty()
 }
 
 /// How many timers run.
@@ -166,16 +172,14 @@ pub fn running() -> bool {
 
 /// Cancels every timer. Returns how many were running.
 pub fn cancel_all() -> usize {
-    let n = {
-        let mut t = timers();
-        let n = t.len();
-        t.clear();
-        n
-    };
-    if n > 0 {
+    let gone = std::mem::take(&mut *timers());
+    for r in &gone {
+        super::unschedule(r.alert(), r.at_s);
+    }
+    if !gone.is_empty() {
         changed();
     }
-    n
+    gone.len()
 }
 
 /// Something changed: the bubble shows it and clock.json keeps it.
@@ -189,10 +193,16 @@ pub(super) fn kept() -> Vec<Kept> {
     timers().iter().map(|r| Kept { ends: r.wall, total: r.total, lang: r.lang, label: r.label.clone(), rings_as: r.rings_as }).collect()
 }
 
-/// A timer kept from before a restart runs on to its end; one that ended meanwhile is dropped.
+/// A timer kept from before a restart runs on to its end; one that ended meanwhile is dropped,
+/// with what the scheduler held for it.
 pub(super) fn resume(k: Kept) -> bool {
-    let Ok(left) = (k.ends - Utc::now()).to_std() else { return false };
-    start_then(k.total, left.min(k.total), k.lang, k.label, k.rings_as, super::rang).is_some()
+    let rings = super::alert_of(k.rings_as.unwrap_or(What::Timer(k.total)));
+    // Held from before the restart: dropped, and held again below if it still runs.
+    super::unschedule(rings, super::secs(k.ends));
+    match (k.ends - Utc::now()).to_std() {
+        Ok(left) if !left.is_zero() => start_left(k.total, left.min(k.total), k.lang, k.label, k.rings_as).is_some(),
+        _ => false,
+    }
 }
 
 /// The next timer to end, for the bar.
@@ -217,8 +227,6 @@ pub fn clock(left: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::Arc;
 
     /// One test for the whole lifecycle: timers are shared by the process.
     #[test]
@@ -227,24 +235,24 @@ mod tests {
         cancel_all();
         assert!(start(Duration::ZERO, "en", None).is_none());
         assert!(start(LONGEST + Duration::from_secs(1), "en", None).is_none());
-        // A short one rings, once, and is gone after.
-        let rang = Arc::new(AtomicBool::new(false));
-        let r = rang.clone();
-        start_then(Duration::from_millis(150), Duration::from_millis(150), "en", Some(" call mom ".into()), None, move |rung| r.store(rung.label.as_deref() == Some("call mom"), Ordering::SeqCst)).unwrap();
+        // A short one rings once it's due, once, and is gone after.
+        start(Duration::from_secs(2), "en", Some(" call mom ".into())).unwrap();
         assert!(running());
         let s = sign().unwrap();
-        assert!(s.left <= Duration::from_millis(150) && s.more == 0 && s.lang == "en");
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(rang.load(Ordering::SeqCst));
+        assert!(s.left <= Duration::from_secs(2) && s.more == 0 && s.lang == "en");
+        assert!(take_due("timer", Utc::now()).is_empty(), "not yet");
+        assert!(take_due("alarm", Utc::now() + chrono::Duration::seconds(3)).is_empty(), "rings as a timer");
+        let rung = take_due("timer", Utc::now() + chrono::Duration::seconds(3));
+        assert_eq!(rung.len(), 1);
+        assert_eq!((rung[0].label.as_deref(), rung[0].what), (Some("call mom"), What::Timer(Duration::from_secs(2))));
         assert!(!running() && sign().is_none());
-        // Two at once: the soonest first; cancelling stops both, and neither rings.
-        let rang = Arc::new(AtomicBool::new(false));
-        let (a, b) = (rang.clone(), rang.clone());
-        start_then(Duration::from_secs(300), Duration::from_secs(300), "es", None, None, move |_| a.store(true, Ordering::SeqCst)).unwrap();
-        start_then(Duration::from_millis(300), Duration::from_millis(300), "es", Some("pasta".into()), None, move |_| b.store(true, Ordering::SeqCst)).unwrap();
+        assert!(take_due("timer", Utc::now() + chrono::Duration::seconds(3)).is_empty(), "rang once");
+        // Two at once: the soonest first; cancelling takes both off.
+        start(Duration::from_secs(300), "es", None).unwrap();
+        start(Duration::from_secs(30), "es", Some("pasta".into())).unwrap();
         let l = left();
         assert_eq!(l.len(), 2);
-        assert!(l[0].0 < l[1].0 && l[0].1 == Duration::from_millis(300));
+        assert!(l[0].0 < l[1].0 && l[0].1 == Duration::from_secs(30));
         assert_eq!(sign().unwrap().more, 1);
         assert_eq!(sign().unwrap().label.as_deref(), Some("pasta"));
         // Listed soonest first; one cancelled by its number.
@@ -254,8 +262,7 @@ mod tests {
         assert!(cancel(all[0].id) && !cancel(all[0].id));
         assert_eq!(list().len(), 1);
         assert_eq!(cancel_all(), 1);
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(!rang.load(Ordering::SeqCst));
+        assert!(take_due("timer", Utc::now() + chrono::Duration::hours(1)).is_empty());
         assert_eq!(cancel_all(), 0);
         // At most MOST at once.
         for _ in 0..MOST {

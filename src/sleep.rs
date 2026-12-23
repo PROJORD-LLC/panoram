@@ -321,14 +321,25 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
             let heard = if up && voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
             // A timer or alarm ringing while asleep: a stop word stops it and a snooze word rings
             // it again later, and Pano stays asleep. Nothing else said is taken until the name.
+            // Clock's interruption, if it's the one showing, ends with it.
+            let end_clock = || {
+                let mut sh = showing.borrow_mut();
+                if sh.as_ref().is_some_and(|(s, _, _)| s.item == crate::clock::ITEM) {
+                    if let Some((s, _, _)) = sh.take() {
+                        crate::interruptions::close_shown(&s);
+                    }
+                }
+            };
             if crate::chime::ringing() {
                 match crate::clock::ring_word(&heard) {
                     Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
+                        end_clock();
                         ui.log("Stopped the ring; still asleep.");
                         return true;
                     }
                     Some(crate::clock::RingWord::Snooze(after)) => {
                         if let Some(d) = crate::clock::snooze(after) {
+                            end_clock();
                             ui.log(format!("Snoozed the ring for {} s; still asleep.", d.as_secs()));
                             return true;
                         }

@@ -623,6 +623,10 @@ pub fn wav_48k_stereo(samples: &[f32], rate: u32) -> Vec<u8> {
 /// after [`SNOOZE`], and for a "keeps waking me" question a no turns the item off. Returns Pano's
 /// short reply, if it says one.
 pub fn act(s: &Shown, a: answer::Answer) -> Option<String> {
+    // Panoram's own ring plays until it's stopped (chime.rs): any answer but a no ends it.
+    if s.sound.is_none() && a != answer::Answer::No {
+        crate::chime::stop_ring();
+    }
     match a {
         answer::Answer::Stop | answer::Answer::Dismiss | answer::Answer::Yes => None,
         answer::Answer::Snooze => {

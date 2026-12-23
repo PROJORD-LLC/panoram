@@ -2196,33 +2196,9 @@ fn controller(
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
-    // When this loop ends (Pano going to sleep), a timer or alarm still rings, without words:
-    // Pano stays asleep, and a stop or snooze word or Esc stops it (sleep.rs). Quitting ends the
-    // ring with Panoram.
-    struct RingAsleep;
-    impl Drop for RingAsleep {
-        fn drop(&mut self) {
-            crate::clock::on_ring(|_| crate::chime::ring());
-        }
-    }
-    let _ring_asleep = RingAsleep;
-    // A timer's end or an alarm (set by voice or by Clock's tools): it rings, and Pano shows and
-    // says it, with what it was for, into this conversation.
-    {
-        let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
-        crate::clock::on_ring(move |rung| {
-            crate::chime::ring();
-            let line = match rung.what {
-                crate::clock::What::Timer(total) => crate::exact::say::timer_done(rung.lang, total, rung.label.as_deref()),
-                crate::clock::What::Alarm(at) => crate::clock::say::rang(rung.lang, at, rung.label.as_deref()),
-            };
-            ui.message(line.clone());
-            said.pano(&line);
-            let _ = speak.send(voice::reply(line));
-        });
-    }
     // An item allowed to interrupt (interruptions.rs), while awake: its sound, and Pano shows and
-    // says its line into this conversation.
+    // says its line into this conversation. Clock's timers and alarms ring this way: Panoram's
+    // ring, and which one it was, with what it was for.
     {
         let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
         crate::interruptions::on_present(move |s| {
