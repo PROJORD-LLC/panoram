@@ -789,6 +789,26 @@ impl Seen {
     }
 }
 
+/// The guard's reads can run back to back while a game's middle keeps moving. At the lowest
+/// priority they use only processor time the game and Panoram's voice leave free, so the guard
+/// never slows the game; a busy processor delays a check instead of the game.
+fn lowest_priority() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        // On Linux a nice value set by thread id applies to that thread only.
+        libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, 19);
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+}
+
 fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &AtomicBool, scale: f64) -> Result<()> {
     let monitor = screen::primary_monitor()?;
     let (mw, mh) = (monitor.width().map_err(|e| anyhow!("{e}"))?, monitor.height().map_err(|e| anyhow!("{e}"))?);
@@ -827,6 +847,7 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
     {
         let (blocked, guard, held_back) = (blocked.clone(), guard.clone(), input.held_back.clone());
         let _ = std::thread::Builder::new().name("player-guard".into()).spawn(move || {
+            lowest_priority();
             guard.serve(|| {
                 blocked.store(crate::screen_guard::player_blocked(&crate::desktop::front_window()).is_some(), Ordering::Relaxed);
                 held_back.store(!crate::door::fast_keys_ok(), Ordering::Relaxed);
