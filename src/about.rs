@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn facts_cover_the_basics() {
         let f = facts();
-        for want in [env!("CARGO_PKG_VERSION"), crate::config::TERMS_URL, crate::config::PRIVACY_URL, crate::tester::TERMS_URL, "Esc", "base.en"] {
+        for want in [env!("CARGO_PKG_VERSION"), crate::config::TERMS_URL, crate::config::PRIVACY_URL, crate::tester::TERMS_URL, "Esc", "Whisper base"] {
             assert!(f.contains(want), "facts() is missing {want}:\n{f}");
         }
     }

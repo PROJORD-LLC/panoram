@@ -132,8 +132,9 @@ fn speech_only(pcm: &[f32], noise: f32) -> Option<&[f32]> {
 }
 
 pub fn run(folder: &str) -> Result<String> {
-    let dir = crate::config::models_dir().join("whisper-base.en");
+    let dir = crate::whisper::hearing_dir();
     let mut stt = crate::whisper::Stt::load(&dir)?;
+    let _ = stt.set_language(crate::lang::default());
     let mut clips: Vec<std::path::PathBuf> = std::fs::read_dir(folder)?
         .filter_map(|d| d.ok().map(|d| d.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "wav"))
@@ -195,8 +196,9 @@ pub fn run(folder: &str) -> Result<String> {
 /// "no speech" rating, with and without its prompt, and the totals of speech thrown away and
 /// noise let through.
 pub fn filter_check(folders: &[String]) -> Result<String> {
-    let dir = crate::config::models_dir().join("whisper-base.en");
+    let dir = crate::whisper::hearing_dir();
     let mut stt = crate::whisper::Stt::load(&dir)?;
+    let _ = stt.set_language(crate::lang::default());
     let mut out = String::new();
     // [now, before]: before is the "no speech" rating alone.
     let (mut speech_n, mut speech_lost) = (0, [0, 0]);

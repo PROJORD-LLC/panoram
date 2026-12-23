@@ -3,7 +3,7 @@
 //! (with a WAV file) local Whisper transcription.
 
 use crate::ui_state::UiHandle;
-use crate::{config, hands, screen, whisper};
+use crate::{hands, screen, whisper};
 use anyhow::{bail, Context, Result};
 use std::time::Instant;
 
@@ -67,10 +67,10 @@ pub fn run(wav: Option<String>) -> Result<()> {
         .count();
     println!("  pitched 30 ms frames: {pitched} (the bubble shows from 4)");
     let ui = UiHandle::new(eframe::egui::Context::default());
-    let dir = config::models_dir().join("whisper-base.en");
-    whisper::ensure_model(&dir, &ui)?;
+    let dir = whisper::ready(&ui)?;
     let t = Instant::now();
     let mut stt = whisper::Stt::load(&dir)?;
+    let _ = stt.set_language(crate::lang::default());
     println!("  whisper loaded in {:?}", t.elapsed());
     let t = Instant::now();
     let text = stt.transcribe(&pcm16)?;
@@ -224,7 +224,8 @@ pub fn loopback_test(secs: u64) -> Result<()> {
     std::thread::sleep(std::time::Duration::from_secs(secs));
     let played = pb.between(from, Instant::now());
     println!("  {} samples, audible: {}", played.len(), crate::playback::audible(&played));
-    let mut stt = whisper::Stt::load(&config::models_dir().join("whisper-base.en"))?;
+    let mut stt = whisper::Stt::load(&whisper::hearing_dir())?;
+    let _ = stt.set_language(crate::lang::default());
     let t = Instant::now();
     let text = stt.transcribe(&crate::ears::resample_to_16k(&played, pb.rate))?;
     println!("  heard: {text:?} ({:?})", t.elapsed());

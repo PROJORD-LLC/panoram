@@ -71,7 +71,8 @@ fn reply_speed() {
     if std::env::var("PANORAM_LANGS").is_ok_and(|l| l.contains("es")) {
         return reply_speed_es(model, t);
     }
-    let mut stt = crate::whisper::Stt::load(&crate::config::models_dir().join(crate::whisper::DIR)).unwrap();
+    let mut stt = crate::whisper::Stt::load(&crate::whisper::hearing_dir()).unwrap();
+    let _ = stt.set_language(crate::lang::LANGUAGES[0]);
     println!("loaded in {} ms; {}", t.elapsed().as_millis(), peak_mb());
     run(EN, "af_heart", &mut stt, &model);
 }
@@ -80,7 +81,7 @@ fn reply_speed_es(model: crate::voices::Model, t: Instant) {
     let es = crate::lang::by_code("es").unwrap();
     crate::lang::set("es");
     model.add_language("es").unwrap();
-    let mut stt = crate::whisper::Stt::load(&crate::whisper::dir_for(es)).unwrap();
+    let mut stt = crate::whisper::Stt::load(&crate::whisper::hearing_dir()).unwrap();
     stt.set_language(es).unwrap();
     println!("loaded in {} ms; {}", t.elapsed().as_millis(), peak_mb());
     run(ES, "ef_dora", &mut stt, &model);

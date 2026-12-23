@@ -385,7 +385,8 @@ pub fn from_half(h: u16) -> f32 {
 }
 
 /// The tensors of a safetensors file, as halves (32-bit tensors are narrowed, and refused if any
-/// value would change).
+/// value would change; matrices stored as whole numbers, quant.rs, are turned back into halves).
+#[derive(Default)]
 pub struct Tensors {
     map: HashMap<String, (Vec<usize>, Vec<u16>)>,
 }
@@ -403,7 +404,9 @@ impl Tensors {
         let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
         let header: serde_json::Value = serde_json::from_slice(bytes.get(8..8 + n).ok_or_else(|| anyhow!("short file"))?)?;
         let data = &bytes[8 + n..];
+        let quant = super::quant::kind_of(&header)?;
         let mut map = HashMap::new();
+        let mut packed: Vec<(String, Vec<usize>, Vec<u8>)> = vec![];
         for (name, t) in header.as_object().ok_or_else(|| anyhow!("bad header"))? {
             if name == "__metadata__" {
                 continue;
@@ -421,11 +424,48 @@ impl Tensors {
                         to_half(x).ok_or_else(|| anyhow!("{name}: {x} isn't exactly a half"))
                     })
                     .collect::<Result<_>>()?,
+                Some("U8") if quant.is_some() => {
+                    packed.push((name.clone(), shape, raw.to_vec()));
+                    continue;
+                }
                 other => bail!("{name}: unsupported type {other:?}"),
             };
             map.insert(name.clone(), (shape, halves));
         }
+        // Stored matrices: their numbers with their scales (and lowest values) back to halves.
+        if let Some(s) = quant {
+            let mut jobs = vec![];
+            for (name, shape, raw) in packed {
+                let (rows, row_bytes) = (shape[0], shape.get(1).copied().unwrap_or(0));
+                let cols = row_bytes * 8 / s.bits as usize;
+                let scales = map.remove(&format!("{name}.scale")).ok_or_else(|| anyhow!("{name}: no scales"))?.1;
+                let lows = match s.offset {
+                    true => Some(map.remove(&format!("{name}.low")).ok_or_else(|| anyhow!("{name}: no lowest values"))?.1),
+                    false => None,
+                };
+                jobs.push((name, rows, cols, raw, scales, lows));
+            }
+            // Each matrix on its own thread: loading takes about as long as the half-precision file.
+            use rayon::prelude::*;
+            let done: Vec<(String, (Vec<usize>, Vec<u16>))> = jobs
+                .into_par_iter()
+                .map(|(name, rows, cols, raw, scales, lows)| {
+                    let halves = super::quant::expand(&s, &raw, &scales, lows.as_deref(), rows * cols)?;
+                    Ok((name, (vec![rows, cols], halves)))
+                })
+                .collect::<Result<_>>()?;
+            map.extend(done);
+        }
         Ok(Tensors { map })
+    }
+
+    /// Every tensor: its name, shape and halves.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &(Vec<usize>, Vec<u16>))> {
+        self.map.iter()
+    }
+
+    pub fn insert(&mut self, name: String, shape: Vec<usize>, halves: Vec<u16>) {
+        self.map.insert(name, (shape, halves));
     }
 
     pub fn get(&self, name: &str) -> Result<&(Vec<usize>, Vec<u16>)> {

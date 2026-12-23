@@ -10,18 +10,25 @@ use candle_transformers::models::whisper::{self as m, audio, Config};
 use std::path::Path;
 use tokenizers::Tokenizer;
 
-/// The speech model's home; about.rs names the model from it.
-pub const REPO: &str = "https://huggingface.co/openai/whisper-base.en/resolve/main";
-/// OpenAI's original model.safetensors in [`REPO`] (the last resort when the half copy can't be
-/// had), pinned like every other download: Hugging Face's own SHA-256 for that file.
-const ORIGINAL_SHA256: &str = "d4dd5542fd6a1d35639e21384238f3bfe6c557c849d392b5905d33ee29e71db5";
-/// The same model at half precision on Projord's own server, tried first (Apache 2.0, like the
-/// original; every value checked equal).
-const OWN_REPO: &str = "https://builds.projord.com/models/whisper-base.en-f16";
-/// The same half-precision copy on Hugging Face, when Projord's server can't be reached.
-const HALF_REPO: &str = "https://huggingface.co/projord/whisper-base.en-f16/resolve/main";
-/// The half-precision file's SHA-256, so only that exact file is used.
-const HALF_SHA256: &str = "1f0175376850871f660778ad6bf9d029ae3f8b5e0e092c9f971dbc615942ddc4";
+/// The speech model's home: OpenAI's multilingual Whisper base, which hears all of Pano's
+/// languages and names each sentence's (owner, Dec 23, 2026: it replaced the English-only
+/// base.en in the first download). about.rs names the model from it.
+pub const REPO: &str = "https://huggingface.co/openai/whisper-base/resolve/main";
+/// OpenAI's original model.safetensors in [`REPO`] (the last resort when neither of Projord's
+/// copies can be had), pinned like every other download: Hugging Face's own SHA-256 for that file.
+const ORIGINAL_SHA256: &str = "07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b";
+/// Projord's copy (MIT, like the original) with the matrices and the token table stored as
+/// q8_0 (neural/quant.rs; chosen by measurement, docs/optimization-plan.md 1l), tried first. The
+/// full build carries it (bundle.rs).
+const OWN_REPO: &str = "https://builds.projord.com/models/whisper-base-q8_0";
+/// Its SHA-256, so only that exact file is used.
+const QUANT_SHA256: &str = "e3210ff1f63b2cd9e5a368fd23ea72535e4a9b400dd45b1c29c373d1e04ae733";
+/// The same model at half precision on Projord's server (every value checked equal to OpenAI's):
+/// next when the first can't be had.
+const HALF_REPO: &str = "https://builds.projord.com/models/whisper-base-f16";
+const HALF_SHA256: &str = "dd98897b7d211ba50bbe53a476f5bf8ff5f8cdc32b91641d341accb40d52f334";
+const CONFIG_SHA256: &str = "a153c53883a6799b6f056b4a8d1a515c9926d03994682ba88a7616618d7da0c1";
+const TOKENIZER_SHA256: &str = "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566";
 const MAX_TOKENS: usize = 128;
 /// Silence kept after the speech (400 frames = 4 s) so the model hears the sentence end.
 /// With 1 s (and a 3 s minimum) short commands often stuttered ("Scroll scroll ...") and were
@@ -257,114 +264,133 @@ pub struct Stt {
     pub last_language: &'static crate::lang::Language,
 }
 
-/// The multilingual speech model of the same size, downloaded only when another language is
-/// picked (plan part I): Projord's half-precision copy, then OpenAI's original on Hugging Face.
-pub const DIR_MULTI: &str = "whisper-base";
-pub const OWN_REPO_MULTI: &str = "https://builds.projord.com/models/whisper-base-f16";
-const REPO_MULTI: &str = "https://huggingface.co/openai/whisper-base/resolve/main";
-const MULTI_CONFIG_SHA256: &str = "a153c53883a6799b6f056b4a8d1a515c9926d03994682ba88a7616618d7da0c1";
-const MULTI_TOKENIZER_SHA256: &str = "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566";
-const MULTI_HALF_SHA256: &str = "dd98897b7d211ba50bbe53a476f5bf8ff5f8cdc32b91641d341accb40d52f334";
-
-/// The speech model's folder for a language: base.en for English, the multilingual one for the rest.
-pub fn dir_for(lang: &crate::lang::Language) -> std::path::PathBuf {
-    crate::config::models_dir().join(if lang.code == "en" { DIR } else { DIR_MULTI })
-}
-
-/// The speech model Pano listens with: the multilingual one, which also names each sentence's
-/// language, when the default isn't English or it's already on this computer; base.en
-/// otherwise.
-pub fn hearing_dir(default: &crate::lang::Language) -> std::path::PathBuf {
-    let multi = crate::config::models_dir().join(DIR_MULTI);
-    if default.code != "en" || multi_files(&multi).iter().all(crate::fetch::is_checked) {
-        return multi;
-    }
-    dir_for(default)
-}
-
-/// The multilingual model's files in `dir`; the half-precision weights are "model.safetensors"
-/// on the server.
-pub fn multi_files(dir: &Path) -> Vec<crate::fetch::File> {
-    vec![
-        crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
-        crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
-        crate::fetch::File::new("model.safetensors", dir.join(HALF_FILE), MULTI_HALF_SHA256),
-    ]
-}
-
-/// Downloads the speech model for a language, when it's missing or changed.
-pub fn ensure_for(lang: &crate::lang::Language, ui: &UiHandle) -> Result<()> {
-    let dir = dir_for(lang);
-    if lang.code == "en" {
-        return ensure_model(&dir, ui);
-    }
-    std::fs::create_dir_all(&dir)?;
-    let all = multi_files(&dir);
-    // OpenAI's original, from the fallback below, is narrowed to half precision when it loads.
-    if all.iter().all(crate::fetch::is_checked) || dir.join("model.safetensors").exists() {
-        return Ok(());
-    }
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    let report = |p: &crate::fetch::Progress| {
-        if let Some(n) = p.percent().filter(|n| n % 10 == 0) {
-            ui.status(format!("Downloading speech model\u{2026} {n}%"));
-        }
-    };
-    ui.log("Getting the speech model for another language ready (one time only)\u{2026}".to_string());
-    match crate::fetch::get("the speech model", &[OWN_REPO_MULTI], &all, &stop, &report) { // gate: fetch::get checks each source
-        Ok(()) => Ok(()),
-        Err(e) => {
-            crate::logs::append("speech", &format!("half-precision multilingual model unavailable ({e:#}), downloading the original"));
-            let original = [
-                crate::fetch::File::new("config.json", dir.join("config.json"), MULTI_CONFIG_SHA256),
-                crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), MULTI_TOKENIZER_SHA256),
-                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ""),
-            ];
-            crate::fetch::get("the speech model", &[REPO_MULTI], &original, &stop, &report)
-        }
-    }
-}
-
 /// The weights at half precision, which is Whisper's own precision: made from Hugging Face's
 /// 32-bit file once, checked value by value to be exactly the same numbers.
 const HALF_FILE: &str = "model-f16.safetensors";
+/// The weights stored as whole numbers in blocks (neural/quant.rs), turned back into halves as
+/// they're read: the smaller file the speech model downloads as.
+pub const QUANT_FILE: &str = "model-q.safetensors";
 
-fn half_weights(dir: &Path) -> Result<std::path::PathBuf> {
+/// The weights file to read: the stored-as-whole-numbers one when it's here, else the halves
+/// (made from Hugging Face's 32-bit file once). candle reads only halves, so for it the halves
+/// are written out from the smaller file the first time.
+fn weights(dir: &Path, runner: Runner) -> Result<std::path::PathBuf> {
+    let quant = dir.join(QUANT_FILE);
     let half = dir.join(HALF_FILE);
+    if quant.exists() && runner != Runner::Candle {
+        return Ok(quant);
+    }
     if !half.exists() {
-        let t = crate::neural::speech::Tensors::read(&dir.join("model.safetensors"))?;
-        t.write(&half)?;
+        let from = if quant.exists() { quant } else { dir.join("model.safetensors") };
+        crate::neural::speech::Tensors::read(&from)?.write(&half)?;
     }
     Ok(half)
 }
 
 /// The speech model's folder under Panoram's models folder.
-pub const DIR: &str = "whisper-base.en";
-/// Projord's half-precision copy, then the same on Hugging Face. The full build carries it
-/// (bundle.rs).
-pub const SOURCES: [&str; 2] = [OWN_REPO, HALF_REPO];
-const CONFIG_SHA256: &str = "160c1df40a60d4ef5a6014d536fd845c33aabfd1f318458ac7f87cfe91ebbe76";
-const TOKENIZER_SHA256: &str = "5eb60cec1e77aeeb6869a2bb5a8e01a84c3fe5d072d75369343021fe6f5310d0";
+pub const DIR: &str = "whisper-base";
+/// Where copies before Dec 23, 2026 kept the English-only base.en. It's heard with only until
+/// [`DIR`] is on the computer and checked, then removed ([`ready`]).
+pub const OLD_DIR: &str = "whisper-base.en";
+/// Projord's copy. The full build carries it (bundle.rs).
+pub const SOURCES: [&str; 1] = [OWN_REPO];
 
-/// The files, in `dir`: the half-precision weights are "model.safetensors" on the server.
+/// The files, in `dir`: the stored-as-whole-numbers weights are "model.safetensors" on the server.
 pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
+    weights_files(dir, QUANT_FILE, QUANT_SHA256)
+}
+
+fn weights_files(dir: &Path, weights: &str, sha256: &str) -> Vec<crate::fetch::File> {
     use crate::fetch::File;
     vec![
         File::new("config.json", dir.join("config.json"), CONFIG_SHA256),
         File::new("tokenizer.json", dir.join("tokenizer.json"), TOKENIZER_SHA256),
-        File::new("model.safetensors", dir.join(HALF_FILE), HALF_SHA256),
+        File::new("model.safetensors", dir.join(weights), sha256),
     ]
 }
 
-/// Copies or downloads any missing model files into `dir` (fetch.rs): from Projord's
-/// half-precision copy (half the size, the same numbers) on builds.projord.com, then on Hugging
-/// Face, or from OpenAI's original there when neither can be reached. A cut-off or wrong file from
-/// one source moves on to the next. A copy from the original is narrowed to half precision when it
-/// first loads.
+/// Whether the model is on this computer and checked: Projord's copy, or (from a download that
+/// couldn't reach it, or an older Panoram) its half-precision copy or OpenAI's original.
+fn on_disk(dir: &Path) -> bool {
+    [files(dir), weights_files(dir, HALF_FILE, HALF_SHA256), weights_files(dir, "model.safetensors", ORIGINAL_SHA256)]
+        .iter()
+        .any(|set| set.iter().all(crate::fetch::is_checked))
+}
+
+/// The folder Pano hears with, as things stand: the speech model when it's on the computer;
+/// before that, an older copy's base.en while there is one. PANORAM_SPEECH_DIR picks another
+/// folder (for measurements such as `--wake-check`).
+pub fn hearing_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("PANORAM_SPEECH_DIR") {
+        return dir.into();
+    }
+    let models = crate::config::models_dir();
+    let (dir, old) = (models.join(DIR), models.join(OLD_DIR));
+    if !on_disk(&dir) && old.join("tokenizer.json").exists() {
+        return old;
+    }
+    dir
+}
+
+/// Gets the speech model ready and returns the folder to hear with now. With nothing usable on the
+/// computer it downloads first (copied from the full build when it carries it). An older copy
+/// still on base.en (English as its default), or on the half-precision copy, hears with that now
+/// while the download runs in the background, and changes over at the next start. base.en and the
+/// half copy are removed only once what replaces them is on disk and checked ([`tidy`]).
+pub fn ready(ui: &UiHandle) -> Result<std::path::PathBuf> {
+    let dir = crate::config::models_dir().join(DIR);
+    std::fs::create_dir_all(&dir)?;
+    tidy(&dir);
+    if files(&dir).iter().all(crate::fetch::is_checked) {
+        return Ok(dir);
+    }
+    let now = hearing_dir();
+    if on_disk(&dir) || (now != dir && crate::lang::default().code == "en") {
+        let (ui, to) = (ui.clone(), dir.clone());
+        std::thread::Builder::new().name("speech-update".into()).spawn(move || {
+            if let Err(e) = ensure_model(&to, &ui) {
+                crate::logs::append("speech", &format!("speech model update: {e:#}"));
+            }
+        })?;
+        return Ok(now);
+    }
+    ensure_model(&dir, ui)?;
+    tidy(&dir);
+    Ok(dir)
+}
+
+/// Removes what the speech model on disk replaced: base.en, and the half-precision or original
+/// weights once Projord's copy is checked. Nothing while the model isn't checked on disk.
+fn tidy(dir: &Path) {
+    if !on_disk(dir) {
+        return;
+    }
+    let old = crate::config::models_dir().join(OLD_DIR);
+    if old.exists() {
+        match std::fs::remove_dir_all(&old) {
+            Ok(()) => crate::logs::append("speech", "removed base.en: the multilingual speech model replaced it"),
+            Err(e) => crate::logs::append("speech", &format!("base.en not removed yet: {e}")),
+        }
+    }
+    if files(dir).iter().all(crate::fetch::is_checked) {
+        for f in [HALF_FILE, "model.safetensors"] {
+            if dir.join(f).exists() {
+                if let Err(e) = std::fs::remove_file(dir.join(f)) {
+                    crate::logs::append("speech", &format!("{f} not removed yet: {e}"));
+                }
+            }
+        }
+    }
+}
+
+/// Copies or downloads any missing model files into `dir` (fetch.rs): Projord's copy on
+/// builds.projord.com; when it can't be had and no other copy is here, its half-precision copy
+/// there, then OpenAI's original on Hugging Face. A cut-off or wrong file from one source moves on
+/// to the next. A copy from the original is narrowed to half precision when it first loads.
 pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    // An older Panoram's copy of the original: kept.
-    if dir.join("model.safetensors").exists() && !dir.join(HALF_FILE).exists() {
+    let all = files(dir);
+    if all.iter().all(crate::fetch::is_checked) {
         return Ok(());
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
@@ -373,20 +399,25 @@ pub fn ensure_model(dir: &Path, ui: &UiHandle) -> Result<()> {
             ui.status(format!("Downloading speech model\u{2026} {n}%"));
         }
     };
-    let all = files(dir);
-    if all.iter().all(crate::fetch::is_checked) {
+    let had = on_disk(dir);
+    if !had {
+        ui.log("Getting the speech model ready (one time only)\u{2026}".to_string());
+    }
+    let e = match crate::fetch::get("the speech model", &SOURCES, &all, &stop, &report) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if had {
+        crate::logs::append("speech", &format!("Projord's copy of the speech model unavailable ({e:#}); keeping the one here"));
         return Ok(());
     }
-    ui.log("Getting the speech model ready (one time only)\u{2026}".to_string());
-    match crate::fetch::get("the speech model", &SOURCES, &all, &stop, &report) {
+    crate::logs::append("speech", &format!("Projord's copy of the speech model unavailable ({e:#}), trying the half-precision copy"));
+    let half = weights_files(dir, HALF_FILE, HALF_SHA256);
+    match crate::fetch::get("the speech model", &[HALF_REPO], &half, &stop, &report) { // gate: fetch::get checks each source
         Ok(()) => Ok(()),
         Err(e) => {
-            crate::logs::append("speech", &format!("half-precision model unavailable ({e:#}), downloading the original"));
-            let original = [
-                crate::fetch::File::new("config.json", dir.join("config.json"), CONFIG_SHA256),
-                crate::fetch::File::new("tokenizer.json", dir.join("tokenizer.json"), TOKENIZER_SHA256),
-                crate::fetch::File::new("model.safetensors", dir.join("model.safetensors"), ORIGINAL_SHA256),
-            ];
+            crate::logs::append("speech", &format!("half-precision speech model unavailable ({e:#}), downloading the original"));
+            let original = weights_files(dir, "model.safetensors", ORIGINAL_SHA256);
             crate::fetch::get("the speech model", &[REPO], &original, &stop, &report)
         }
     }
@@ -431,7 +462,7 @@ impl Stt {
         let config: Config = serde_json::from_str(&config_text)?;
         let tokenizer =
             Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!("tokenizer: {e}"))?;
-        let weights = half_weights(dir)?;
+        let weights = weights(dir, runner)?;
         let model: Box<dyn Backend> = match runner {
             Runner::Candle => {
                 // candle widens the halves back to 32-bit as it loads them: the same numbers.
@@ -945,9 +976,11 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
 pub fn compare(clips: &str) -> Result<String> {
     use std::fmt::Write as _;
     use std::time::Instant;
-    let dir = crate::config::models_dir().join("whisper-base.en");
+    let dir = hearing_dir();
     let mut c = Stt::load_with(&dir, Runner::Candle)?;
     let mut e = Stt::load_with(&dir, if std::env::var("PANORAM_SPEECH").as_deref() == Ok("engine-cpu") { Runner::EngineCpu } else { Runner::Engine })?;
+    let _ = c.set_language(crate::lang::default());
+    let _ = e.set_language(crate::lang::default());
     let mut names: Vec<std::path::PathBuf> = std::fs::read_dir(clips)?
         .filter_map(|d| d.ok().map(|d| d.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "wav"))
@@ -1167,16 +1200,18 @@ mod tests {
     /// `cargo test -- --ignored speech_first_start`; set PANORAM_TEST_CLIP to a 16 kHz WAV.
     #[test]
     #[ignore]
-    fn speech_first_start_from_half_copy() {
+    fn speech_first_start_from_projords_copy() {
         let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
         let dir = std::env::temp_dir().join(format!("panoram-first-start-{}", std::process::id()));
         super::ensure_model(&dir, &ui).unwrap();
-        assert!(dir.join(super::HALF_FILE).exists(), "half copy not downloaded");
+        assert!(super::files(&dir).iter().all(crate::fetch::is_checked), "Projord's copy not downloaded");
         assert!(!dir.join("model.safetensors").exists(), "the 32-bit file was downloaded too");
-        let size = std::fs::metadata(dir.join(super::HALF_FILE)).unwrap().len();
-        assert!(size < 150_000_000, "{size} bytes");
+        assert!(!dir.join(super::HALF_FILE).exists(), "the half-precision file was downloaded too");
+        let size = std::fs::metadata(dir.join(super::QUANT_FILE)).unwrap().len();
+        assert!(size < 100_000_000, "{size} bytes");
         if let Ok(clip) = std::env::var("PANORAM_TEST_CLIP") {
             let mut stt = super::Stt::load(&dir).unwrap();
+            stt.set_language(crate::lang::LANGUAGES[0]).unwrap();
             let text = stt.transcribe(&super::read_wav(std::path::Path::new(&clip)).unwrap()).unwrap();
             println!("{} heard: {text:?}", stt.describe());
             assert!(text.to_lowercase().contains("chrome"), "{text:?}");

@@ -161,8 +161,7 @@ fn run(
     // The multilingual model, which also names each sentence's language (lang/mod.rs), heard
     // first in the default language; see whisper.rs `hearing_dir`.
     let lang = crate::lang::default();
-    let dir = whisper::hearing_dir(lang);
-    whisper::ensure_for(lang, ui)?;
+    let dir = whisper::ready(ui)?;
     if !running.load(Ordering::Relaxed) {
         return Ok(());
     }

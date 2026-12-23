@@ -1136,8 +1136,9 @@ mod tests {
         }
         // What the check adds after the words: it runs beside the transcription, so only the part
         // that outlasts it. Measured the way ears.rs does it.
-        let wd = crate::config::models_dir().join("whisper-base.en");
+        let wd = crate::whisper::hearing_dir();
         let Ok(mut stt) = crate::whisper::Stt::load(&wd) else { return println!("no speech model to compare with") };
+        let _ = stt.set_language(crate::lang::default());
         // Only for the timing: a stand-in print in memory (the file isn't touched).
         on_flag().store(true, Ordering::Relaxed);
         *PRINT.lock().unwrap() = Some(unit(vec![1.0; DIM]));
