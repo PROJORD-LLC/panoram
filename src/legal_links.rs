@@ -13,6 +13,7 @@ const NAMES: &[(&str, Kind)] = &[
     ("Terms of Service", Kind::Terms),
     ("Privacy Policy", Kind::Privacy),
     ("Training Terms", Kind::Training),
+    ("Connection Terms", Kind::Connections),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -20,6 +21,8 @@ enum Kind {
     Terms,
     Privacy,
     Training,
+    /// The terms for the connections Projord makes: the section being asked about, if any.
+    Connections,
 }
 
 fn panoram_page(k: Kind) -> &'static str {
@@ -27,6 +30,7 @@ fn panoram_page(k: Kind) -> &'static str {
         Kind::Terms => crate::config::TERMS_URL,
         Kind::Privacy => crate::config::PRIVACY_URL,
         Kind::Training => crate::tester::TERMS_URL,
+        Kind::Connections => crate::connectors::terms::link(),
     }
 }
 
@@ -34,7 +38,7 @@ fn panoram_page(k: Kind) -> &'static str {
 fn looks_like(url: &str, k: Kind) -> bool {
     let u = url.to_lowercase();
     match k {
-        Kind::Terms | Kind::Training => ["terms", "/tos", "conditions"].iter().any(|w| u.contains(w)),
+        Kind::Terms | Kind::Training | Kind::Connections => ["terms", "/tos", "conditions"].iter().any(|w| u.contains(w)),
         Kind::Privacy => u.contains("privacy"),
     }
 }

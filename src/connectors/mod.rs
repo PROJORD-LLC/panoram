@@ -25,6 +25,7 @@ pub mod mcp;
 pub mod metronome;
 pub mod oauth;
 pub mod registry;
+pub mod terms;
 
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
@@ -442,7 +443,13 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         Target::NotYet(line) => return line.to_string(),
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
-        Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), true),
+        // One with its own part of the Connection Terms is turned on only after "I agree" (terms.rs).
+        Target::Checked(id) if made(id).is_some() => {
+            return match terms::needs(id) {
+                Some(s) => terms::ask(s),
+                None => set_made(made(id).expect("made"), true),
+            };
+        }
         Target::Device(name) => return crate::home::connect_in_background(name, ui, speak),
         Target::Checked(id) => {
             let k = known(id).expect("checked");
@@ -588,9 +595,13 @@ pub fn take_used() -> Vec<String> {
     USED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
 }
 
-/// A yes or no said while a connect question is up (the unchecked-server warning, or the AI's
-/// offer to connect). Returns what Pano says, or None when no such question is up.
+/// A yes or no said while a connect question is up (the unchecked-server warning, the AI's offer
+/// to connect, or a connection's terms). Returns what Pano says, or None when no such question is up.
 pub fn hear_answer(text: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Option<String> {
+    // "I agree" to a connection's part of the Connection Terms (terms.rs).
+    if let Some(said) = terms::hear(text) {
+        return Some(said);
+    }
     let fresh = |at: Instant| at.elapsed() < Duration::from_secs(60);
     let yes = crate::screen_guard::answer(text)?;
     if let Some((_, t)) = UNCHECKED.lock().ok()?.take().filter(|(at, _)| fresh(*at)) {
