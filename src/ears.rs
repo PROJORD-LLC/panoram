@@ -88,6 +88,16 @@ pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32
     !heard_again_same(stt, pcm16, heard)
 }
 
+/// How long a short polite word ("thanks") must have a voice's pitch to be taken as said.
+const POLITE_VOICED_MS: usize = 250;
+
+/// A short polite word Whisper also invents from noise ("Thanks."), taken as said when Whisper
+/// rated the sound as speech and it had a voice's pitch long enough: a "thanks" to Pano was
+/// dropped as noise every time (Dec 22, 2026).
+fn said_plainly(heard: &str, pcm16: &[f32], no_speech: f32) -> bool {
+    whisper::is_polite_word(heard) && no_speech < NO_SPEECH_MAX && voiced_ms(pcm16) >= POLITE_VOICED_MS
+}
+
 /// Whether the sound, heard again without Whisper's prompt, starts with the same word.
 fn heard_again_same(stt: &mut Stt, pcm16: &[f32], heard: &str) -> bool {
     let first = |t: &str| {
@@ -351,7 +361,7 @@ fn run(
         let _busy = ui.busy();
         ui.thinking();
         let done = match heard {
-            Ok(raw) if !whisper::is_hallucination(&raw) => {
+            Ok(raw) if !whisper::is_hallucination(&raw) || said_plainly(&raw, &pcm16, no_speech) => {
                 // Take out anything Panoram itself said that the mic picked up. Not from words
                 // that stopped Pano: the talk-over check already told them from its voice, and
                 // repeating its own words back ("Switch to the American voice.") was dropped as

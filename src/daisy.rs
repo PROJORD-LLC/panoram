@@ -370,6 +370,18 @@ pub fn asks_old_voice(text: &str) -> Option<bool> {
 mod tests {
     use super::*;
 
+    /// Writes the song with its note times, to measure its pitch: `cargo test --profile quick daisy::tests::dump -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump() {
+        let (song, _) = sing();
+        let dir = std::env::temp_dir();
+        let bytes: Vec<u8> = song.iter().flat_map(|x| x.to_le_bytes()).collect();
+        std::fs::write(dir.join("daisy.f32"), bytes).unwrap();
+        let notes: Vec<String> = SONG.iter().map(|(_, n, b)| format!("{n} {b}")).collect();
+        std::fs::write(dir.join("daisy-notes.txt"), notes.join("\n")).unwrap();
+    }
+
     #[test]
     fn sings_the_whole_chorus_in_time() {
         let (audio, lines) = sing();
