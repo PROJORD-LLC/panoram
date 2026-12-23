@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	I dati di utilizzo ora fanno parte del Programma di addestramento, e tu ne fai parte. Per smettere di condividerli, metti in pausa la registrazione o lascia il Programma di addestramento.
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	I dati di utilizzo ora fanno parte del Programma di addestramento. Se vuoi condividerli, chiedimi di unirti al Programma di addestramento.
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	I dati di utilizzo ora fanno parte del Programma di addestramento, e tu non ne fai parte, quindi non ne invio nessuno.
+That forgets 1 lesson. Forget it?	Così dimentico 1 lezione. La dimentico?
+That forgets {} lessons. Forget them?	Così dimentico {} lezioni. Le dimentico?
+That forgets 1 name I'd learned to hear. Forget it?	Così dimentico 1 nome che avevo imparato a capire. Lo dimentico?
+That forgets {} names I'd learned to hear. Forget them?	Così dimentico {} nomi che avevo imparato a capire. Li dimentico?
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	Così dimentico 1 lezione e 1 nome che avevo imparato a capire. Li dimentico?
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	Così dimentico 1 lezione e {} nomi che avevo imparato a capire. Li dimentico?
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	Così dimentico {} lezioni e 1 nome che avevo imparato a capire. Li dimentico?
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	Così dimentico {} lezioni e {} nomi che avevo imparato a capire. Li dimentico?
+There's no trash on this drive, so this is for good.	Su questo disco non c'è un cestino, quindi è per sempre.
+I haven't learned anything from your corrections yet.	Non ho ancora imparato niente dalle tue correzioni.
+Okay, I'll keep what I learned.	Va bene, tengo quello che ho imparato.
+Forgotten. The file is in the Recycle Bin.	Dimenticato. Il file è nel Cestino.
+Forgotten. The file is in the Trash.	Dimenticato. Il file è nel Cestino.
+Forgotten. The file is in the trash.	Dimenticato. Il file è nel cestino.
+Forgotten.	Dimenticato.
+I couldn't forget them: {}. Nothing was deleted.	Non sono riuscito a dimenticarli: {}. Non è stato eliminato niente.

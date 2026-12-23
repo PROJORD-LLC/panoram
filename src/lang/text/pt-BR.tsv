@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	Os dados de uso agora fazem parte do Programa de Treinamento, e você já participa dele. Para parar de compartilhá-los, pause a gravação ou saia do Programa de Treinamento.
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	Os dados de uso agora fazem parte do Programa de Treinamento. Se quiser compartilhá-los, me peça para entrar no Programa de Treinamento.
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	Os dados de uso agora fazem parte do Programa de Treinamento, e você não participa dele, então não envio nenhum.
+That forgets 1 lesson. Forget it?	Isso esquece 1 lição. Esqueço?
+That forgets {} lessons. Forget them?	Isso esquece {} lições. Esqueço?
+That forgets 1 name I'd learned to hear. Forget it?	Isso esquece 1 nome que eu tinha aprendido a ouvir. Esqueço?
+That forgets {} names I'd learned to hear. Forget them?	Isso esquece {} nomes que eu tinha aprendido a ouvir. Esqueço?
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	Isso esquece 1 lição e 1 nome que eu tinha aprendido a ouvir. Esqueço?
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	Isso esquece 1 lição e {} nomes que eu tinha aprendido a ouvir. Esqueço?
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	Isso esquece {} lições e 1 nome que eu tinha aprendido a ouvir. Esqueço?
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	Isso esquece {} lições e {} nomes que eu tinha aprendido a ouvir. Esqueço?
+There's no trash on this drive, so this is for good.	Não há lixeira neste disco, então é para sempre.
+I haven't learned anything from your corrections yet.	Ainda não aprendi nada com as suas correções.
+Okay, I'll keep what I learned.	Tudo bem, vou manter o que aprendi.
+Forgotten. The file is in the Recycle Bin.	Esquecido. O arquivo está na Lixeira.
+Forgotten. The file is in the Trash.	Esquecido. O arquivo está na Lixeira.
+Forgotten. The file is in the trash.	Esquecido. O arquivo está na lixeira.
+Forgotten.	Esquecido.
+I couldn't forget them: {}. Nothing was deleted.	Não consegui esquecer: {}. Nada foi apagado.

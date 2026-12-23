@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	Los datos de uso ahora forman parte del Programa de Entrenamiento, y ya estás en él. Para dejar de compartirlos, pausa la grabación o sal del Programa de Entrenamiento.
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	Los datos de uso ahora forman parte del Programa de Entrenamiento. Si quieres compartirlos, pídeme unirte al Programa de Entrenamiento.
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	Los datos de uso ahora forman parte del Programa de Entrenamiento, y no estás en él, así que no envío ninguno.
+That forgets 1 lesson. Forget it?	Eso olvida 1 lección. ¿La olvido?
+That forgets {} lessons. Forget them?	Eso olvida {} lecciones. ¿Las olvido?
+That forgets 1 name I'd learned to hear. Forget it?	Eso olvida 1 nombre que había aprendido a entender. ¿Lo olvido?
+That forgets {} names I'd learned to hear. Forget them?	Eso olvida {} nombres que había aprendido a entender. ¿Los olvido?
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	Eso olvida 1 lección y 1 nombre que había aprendido a entender. ¿Los olvido?
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	Eso olvida 1 lección y {} nombres que había aprendido a entender. ¿Los olvido?
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	Eso olvida {} lecciones y 1 nombre que había aprendido a entender. ¿Los olvido?
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	Eso olvida {} lecciones y {} nombres que había aprendido a entender. ¿Los olvido?
+There's no trash on this drive, so this is for good.	No hay papelera en esta unidad, así que es para siempre.
+I haven't learned anything from your corrections yet.	Todavía no he aprendido nada de tus correcciones.
+Okay, I'll keep what I learned.	Vale, me quedo con lo que aprendí.
+Forgotten. The file is in the Recycle Bin.	Olvidado. El archivo está en la papelera de reciclaje.
+Forgotten. The file is in the Trash.	Olvidado. El archivo está en la Papelera.
+Forgotten. The file is in the trash.	Olvidado. El archivo está en la papelera.
+Forgotten.	Olvidado.
+I couldn't forget them: {}. Nothing was deleted.	No pude olvidarlos: {}. No se borró nada.

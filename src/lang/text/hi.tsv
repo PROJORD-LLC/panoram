@@ -385,3 +385,19 @@ Usage data isn't sent on its own anymore. How you use Panoram now reaches Projor
 Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.	यूसेज डेटा अब ट्रेनिंग प्रोग्राम का हिस्सा है, और आप उसमें हैं। इसे शेयर करना बंद करने के लिए रिकॉर्डिंग रोकें या ट्रेनिंग प्रोग्राम छोड़ दें।
 Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.	यूसेज डेटा अब ट्रेनिंग प्रोग्राम का हिस्सा है। अगर आप इसे शेयर करना चाहते हैं, तो मुझसे ट्रेनिंग प्रोग्राम में शामिल होने के लिए कहें।
 Usage data is part of the Training Program now, and you're not in it, so I don't send any.	यूसेज डेटा अब ट्रेनिंग प्रोग्राम का हिस्सा है, और आप उसमें नहीं हैं, इसलिए मैं कुछ नहीं भेजता।
+That forgets 1 lesson. Forget it?	इससे 1 सबक भूल जाऊँगा। भूल जाऊँ?
+That forgets {} lessons. Forget them?	इससे {} सबक भूल जाऊँगा। भूल जाऊँ?
+That forgets 1 name I'd learned to hear. Forget it?	इससे 1 नाम भूल जाऊँगा जिसे मैंने सही सुनना सीखा था। भूल जाऊँ?
+That forgets {} names I'd learned to hear. Forget them?	इससे {} नाम भूल जाऊँगा जिन्हें मैंने सही सुनना सीखा था। भूल जाऊँ?
+That forgets 1 lesson and 1 name I'd learned to hear. Forget them?	इससे 1 सबक और 1 नाम भूल जाऊँगा जिसे मैंने सही सुनना सीखा था। भूल जाऊँ?
+That forgets 1 lesson and {} names I'd learned to hear. Forget them?	इससे 1 सबक और {} नाम भूल जाऊँगा जिन्हें मैंने सही सुनना सीखा था। भूल जाऊँ?
+That forgets {} lessons and 1 name I'd learned to hear. Forget them?	इससे {} सबक और 1 नाम भूल जाऊँगा जिसे मैंने सही सुनना सीखा था। भूल जाऊँ?
+That forgets {} lessons and {} names I'd learned to hear. Forget them?	इससे {} सबक और {} नाम भूल जाऊँगा जिन्हें मैंने सही सुनना सीखा था। भूल जाऊँ?
+There's no trash on this drive, so this is for good.	इस ड्राइव पर कोई ट्रैश नहीं है, इसलिए यह हमेशा के लिए होगा।
+I haven't learned anything from your corrections yet.	मैंने अभी तक आपके सुधारों से कुछ नहीं सीखा है।
+Okay, I'll keep what I learned.	ठीक है, जो सीखा है वह रखूँगा।
+Forgotten. The file is in the Recycle Bin.	भूल गया। फ़ाइल रीसायकल बिन में है।
+Forgotten. The file is in the Trash.	भूल गया। फ़ाइल ट्रैश में है।
+Forgotten. The file is in the trash.	भूल गया। फ़ाइल ट्रैश में है।
+Forgotten.	भूल गया।
+I couldn't forget them: {}. Nothing was deleted.	मैं उन्हें भूल नहीं पाया: {}। कुछ भी डिलीट नहीं हुआ।
