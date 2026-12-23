@@ -19,3 +19,7 @@ supabase/.temp
 
 # The games built alone for WebAssembly (scripts/games-wasm-check.sh)
 /games-wasm/target
+
+# Private: Panoram's docs and agents' guide live in PROJORD-LLC/panoram-docs, cloned at docs/.
+/docs/
+/CLAUDE.md

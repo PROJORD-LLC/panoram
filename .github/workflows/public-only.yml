@@ -1,0 +1,13 @@
+# The repo is public: only what's meant for the public goes in it (plans, status and internal
+# notes live in the private PROJORD-LLC/panoram-docs). Fails when a known private path is added.
+name: public only
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No private paths
+        run: |
+          bad=$(git ls-files | grep -E '^(docs/|CLAUDE\.md$|CLAUDE\.local\.md$|training/|modal_app\.py$|\.claude/)' || true)
+          if [ -n "$bad" ]; then echo "Private files in the public repo:"; echo "$bad"; exit 1; fi
