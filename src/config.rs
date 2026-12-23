@@ -233,11 +233,33 @@ pub enum LocalStart {
     LmStudio { lms: PathBuf },
 }
 
+/// The address of one of Panoram's legal pages on projord.com: `legal_page!("terms")` is the plain
+/// address, which shows the latest released version; `legal_page!("terms", 4)` is version 4's own
+/// page, kept there for good (projord repo, js/data/legal-versions.js). Every copy links to the
+/// version it asks people to agree to. The one place these addresses are made;
+/// scripts/check-legal-pages.mjs reads the versions below to check the pages are live.
+macro_rules! legal_page {
+    ($page:literal) => {
+        concat!("https://www.projord.com/panoram/", $page)
+    };
+    ($page:literal, $($version:tt)+) => {
+        concat!("https://www.projord.com/panoram/", $page, "/v", $($version)+)
+    };
+}
+pub(crate) use legal_page;
+
+/// [`TERMS_VERSION`] as a literal, so the page addresses can carry it.
+macro_rules! terms_version {
+    () => {
+        4
+    };
+}
+
 /// Bump when the Terms of Use or Privacy Policy on projord.com change materially: every copy then
-/// asks to accept again before it can be enabled.
-pub const TERMS_VERSION: u32 = 4;
-pub const TERMS_URL: &str = "https://www.projord.com/panoram/terms";
-pub const PRIVACY_URL: &str = "https://www.projord.com/panoram/privacy";
+/// asks to accept again before it can be enabled. Raise it in `terms_version!` above.
+pub const TERMS_VERSION: u32 = terms_version!();
+pub const TERMS_URL: &str = legal_page!("terms", terms_version!());
+pub const PRIVACY_URL: &str = legal_page!("privacy", terms_version!());
 
 /// The last terms version accepted by clicking a button. Later versions are agreed to by voice,
 /// with Projord's receipt (agreement.rs).

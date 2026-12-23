@@ -1,5 +1,6 @@
 # Builds Panoram for Windows, macOS and Linux on GitHub's runners. A manual run (workflow_dispatch)
-# or a push to main just builds and keeps the files as workflow artifacts.
+# or a push to main just builds and keeps the files as workflow artifacts, once the legal pages
+# this code asks people to agree to are live on projord.com (scripts/check-legal-pages.mjs).
 #
 # To ship, push a version tag (git tag v1.2.3 && git push origin v1.2.3), optionally after making a
 # draft release for it with the notes. The tag builds everything (the Mac app notarized), then
@@ -95,6 +96,12 @@ jobs:
           ./Panoram-update.exe --pack-models models Panoram.exe
           mkdir check && cp Panoram.exe check/ && (cd check && ./Panoram.exe --bundle-check out)
           ls -l Panoram.exe Panoram-update.exe
+      # Build files are kept only if projord.com shows the legal pages this code asks people to
+      # agree to: each version's own page, and on a version tag the plain addresses too
+      # (scripts/check-legal-pages.mjs). The tests above have run either way.
+      - name: Legal pages are live
+        shell: bash
+        run: node scripts/check-legal-pages.mjs ${{ github.ref_type == 'tag' && '--release' || '' }}
       - uses: actions/upload-artifact@v5
         with: { name: windows, path: "Panoram.exe\nPanoram-update.exe" }
 
@@ -257,6 +264,12 @@ jobs:
           mkdir check && ditto -x -k Panoram-macOS.zip check
           check/Panoram.app/Contents/MacOS/Panoram --bundle-check "$PWD/check/out"
           ls -l Panoram-macOS.zip Panoram-macOS-update.zip
+      # Build files are kept only if projord.com shows the legal pages this code asks people to
+      # agree to: each version's own page, and on a version tag the plain addresses too
+      # (scripts/check-legal-pages.mjs). The tests above have run either way.
+      - name: Legal pages are live
+        shell: bash
+        run: node scripts/check-legal-pages.mjs ${{ github.ref_type == 'tag' && '--release' || '' }}
       - uses: actions/upload-artifact@v5
         with: { name: macos, path: "Panoram-macOS.zip\nPanoram-macOS-update.zip" }
 
@@ -311,6 +324,12 @@ jobs:
           mkdir check && tar -xzf Panoram-Linux-x86_64.tar.gz -C check
           check/Panoram/Panoram --bundle-check "$PWD/check/out"
           ls -l Panoram-Linux-x86_64.tar.gz Panoram-Linux-x86_64-update.tar.gz
+      # Build files are kept only if projord.com shows the legal pages this code asks people to
+      # agree to: each version's own page, and on a version tag the plain addresses too
+      # (scripts/check-legal-pages.mjs). The tests above have run either way.
+      - name: Legal pages are live
+        shell: bash
+        run: node scripts/check-legal-pages.mjs ${{ github.ref_type == 'tag' && '--release' || '' }}
       - uses: actions/upload-artifact@v5
         with: { name: linux, path: "Panoram-Linux-x86_64.tar.gz\nPanoram-Linux-x86_64-update.tar.gz" }
 
