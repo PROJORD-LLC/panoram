@@ -1173,10 +1173,10 @@ fn execute_batch(
                 Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
             },
             crate::clock::tool::TOOL | crate::clock::tool::ALARM => {
-                let r = if call.name == crate::clock::tool::TOOL { crate::clock::tool::run(&call.input) } else { crate::clock::tool::run_alarm(&call.input, crate::exact::Now::now()) };
+                let r = if call.action == crate::clock::tool::TOOL { crate::clock::tool::run(&call.input) } else { crate::clock::tool::run_alarm(&call.input, crate::exact::Now::now()) };
                 match r {
                     Ok(out) => {
-                        stats.done.push(crate::truth::Done::Tool(call.name.clone()));
+                        stats.done.push(crate::truth::Done::Tool(call.action.clone()));
                         Ok(note(&out))
                     }
                     Err(e) => Ok(ToolOut { text: e, images: vec![], is_error: true }),
