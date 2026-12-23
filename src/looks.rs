@@ -38,6 +38,7 @@ pub const LOOKS: &[Look] = &[
     Look { name: "WalletCardWidget", sources: &[("src/widgets/wallet_card.rs", "pub fn offer("), ("src/widgets/wallet_card.rs", "pub fn frame(")] },
     Look { name: "ListWidget", sources: &[("src/widgets/list.rs", "pub fn offer("), ("src/widgets/list.rs", "fn moving(")] },
     Look { name: "PlayerWidget", sources: &[("src/media.rs", "pub fn shown()"), ("src/media.rs", "pub fn show_when_anything_plays(")] },
+    Look { name: "TimerWidget", sources: &[("src/widgets/timer.rs", "pub fn sync("), ("src/exact/timer.rs", "pub fn sign(")] },
     Look { name: "AddOnWidget", sources: &[("src/widgets/addon/mod.rs", "pub fn step("), ("src/widgets/addon/mod.rs", "fn paint(")] },
     Look { name: "CheckoutWidget", sources: &[("src/widgets/checkout.rs", "pub struct Room {"), ("src/bar_media.rs", "pub fn checkout_room(")] },
     Look { name: "InControl", sources: &[("src/orb.rs", "pub fn in_control("), ("src/orb.rs", "pub fn hand("), ("src/orb.rs", "pub(crate) fn feed("), ("src/ripple.rs", "pub fn at(")] },
