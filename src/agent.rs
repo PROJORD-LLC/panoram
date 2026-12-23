@@ -798,6 +798,8 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         }
         // What the AI says it's doing is one more reason to ask before a click (screen_guard.rs).
         crate::screen_guard::set_described(&say);
+        // A permit the user granted lasts through this turn and the next (screen_guard.rs).
+        crate::screen_guard::next_turn();
 
         acting.set(actor_of(&settings, &turn));
         let failed_before = stats.failed_actions;
@@ -1109,6 +1111,15 @@ fn execute_batch(
                 }
             }
             "about_pano" => Ok(note(&crate::about::facts())),
+            // The AI asks for one action that needs the user's yes; a no or silence comes back
+            // as NotDone and is handled below like a refused click.
+            crate::screen_guard::REQUEST_TOOL => {
+                let r = crate::screen_guard::request(call.input["kind"].as_str().unwrap_or(""), call.input["what"].as_str().unwrap_or(""));
+                if r.is_ok() {
+                    stats.actions += 1;
+                }
+                r.map(|granted| note(&granted))
+            }
             "projord_account" => match crate::account::summary() {
                 Ok(Some(text)) => {
                     ctx.ui.log("Read your Projord account details to answer.");

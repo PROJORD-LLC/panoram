@@ -17,6 +17,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         &["computer", "focus_window", "wait_for_screen_change"],
         "Use the apps on the main screen the way a person would: look at the screen, click, type, scroll, drag, press shortcuts, switch windows, and wait for pages and downloads to finish. Before a click or key press that would place an order, buy, pay, subscribe, send, post, move money, delete, give access, close a window or quit an app, or close a tab it isn't sure the user asked to close (one with unsaved work, or one the user didn't name), Panoram itself stops and asks out loud, and goes ahead only when the user says yes; it asks before minimizing or maximizing a window too, unless the user asked for that. It switches only to windows it was shown, of the app it was asked about. Its reply says what it really did: a claim no step backs up is replaced by the steps it took. In a browser, mail, chat or shop window where it can't read what a button says, it asks before pressing it too. In a terminal, the Run box or a launcher, it asks before Enter runs anything that isn't clearly harmless, such as a command that deletes, installs, downloads or runs a program.",
     ),
+    // For the open model to write (`python -m steer write fact request_permission`); marked until then.
+    (&["request_permission"], "(sentence not written yet)"),
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     (
         &["remember"],
