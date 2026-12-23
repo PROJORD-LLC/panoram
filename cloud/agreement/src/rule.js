@@ -26,7 +26,7 @@ export const STATE = "state/";
 
 /** The one sentence every product's privacy page uses for this rule, word for word. */
 export const POLICY_SENTENCE =
-  "We keep a record of each time you agree to our terms or give your consent (what you agreed to, which version, and when) while you use our products and for six years afterwards (for an account, six years after it's deleted), so we can show you agreed if that's ever disputed; it's stored encrypted, and locked so it can't be changed or deleted early.";
+  "We keep a record of each time you agree to our terms or give your consent (what you agreed to, which version, and when) while you use our products and for six years afterwards (for an account, six years after it's deleted), so we can show you agreed if that's ever disputed; it's stored encrypted so that only we can open it, and locked so it can't be changed or deleted early.";
 
 /** When an object was first kept, in milliseconds. */
 export const keptAt = (o) => Number(o.customMetadata?.kept_at) || new Date(o.uploaded).getTime();
