@@ -583,7 +583,7 @@ mod tests {
             ("src/bar_media.rs", &["orb_px", "dot", "tokens_px", "default_cover", "paint_pic"], &["NAME_SHARE"]),
             ("src/cards.rs", &[], &[]),
             ("src/icons.rs", &["tile", "letter_mask"], &[]),
-            ("src/paycard.rs", &["new", "paint", "pose", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW"]),
+            ("src/paycard.rs", &["new", "paint", "lit", "pose", "soft", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
             ("src/stop_signs.rs", &[], &[]),
         ];
         let mut found = Vec::new();

@@ -4,7 +4,7 @@
 //!
 //! Everything here is built from the bubble's one style set (bar_style.rs): under the words, a
 //! GAP apart, in this order:
-//! - **Projord Wallet's card** (paycard.rs), its face lined up with the words.
+//! - **Projord Wallet's card** (paycard.rs), centred in the bubble.
 //! - **Cards**, in a panel (the faintly lighter rounded box, PAD inside, spanning the bubble PAD
 //!   from both its sides): a row per card, every
 //!   row the same height, GAP apart with a hairline in the middle. Each row is the one row layout:
@@ -180,6 +180,15 @@ impl Media {
         self.cols = Columns { name_x, text_x, h };
     }
 
+    /// For pictures: the payment card as if it came `s` seconds ago, at that moment's tilt.
+    #[cfg(test)]
+    pub fn card_age(&mut self, s: f32) {
+        if let Some(p) = self.pay.as_mut() {
+            p.set_age(s);
+            p.frame(self.reduce);
+        }
+    }
+
     pub fn has_cards(&self) -> bool {
         !self.rows.is_empty() || self.pay.is_some()
     }
@@ -261,7 +270,7 @@ impl Media {
         self.rows.is_empty() && self.player.is_none() && !self.checkout && self.pay.is_none()
     }
 
-    /// Where the payment card and the checkout start: under the words (the media area starts PAD
+    /// Where the checkout starts: under the words (the media area starts PAD
     /// in from the bubble's edge, under the orb, so panels can span the bubble).
     fn lead(&self) -> f32 {
         (crate::bar_style::CONTENT_X - PAD) * self.dpi
@@ -269,18 +278,22 @@ impl Media {
 
     /// Each block showing, top to bottom: which, its top (y) and its size, GAP apart. A panel's
     /// size is its own; it's drawn stretched to `fill_w`.
-    fn blocks(&self) -> Vec<(Block, f32, f32, f32)> {
+    /// Without allocating: it's asked for every pixel.
+    fn blocks(&self) -> impl Iterator<Item = (Block, f32, f32, f32)> {
         let d = self.dpi;
         let lead = self.lead();
-        let mut out = Vec::new();
+        let mut out = [(Block::Pay, 0.0, 0.0, 0.0); 4];
+        let mut n = 0;
         let mut y = 0.0;
         let mut add = |b: Block, w: f32, h: f32| {
-            out.push((b, y, w, h));
+            out[n] = (b, y, w, h);
+            n += 1;
             y += h + GAP * d;
         };
         if let Some(p) = &self.pay {
-            let m = p.inset();
-            add(Block::Pay, lead + p.box_w - 2.0 * m, p.box_h - 2.0 * m);
+            // Its box across (room for the tilt and the shadow), the face down, and half a gap
+            // under it for the shadow.
+            add(Block::Pay, p.box_w, p.face().1 + HALF * d);
         }
         if !self.rows.is_empty() {
             add(Block::Cards, self.cards_w, self.cards_h);
@@ -292,40 +305,80 @@ impl Media {
         if self.checkout {
             add(Block::Checkout, lead + CHECKOUT_W * d, CHECKOUT_H * d);
         }
-        out
+        out.into_iter().take(n)
     }
 
     /// Its size in pixels (0, 0 when empty).
     pub fn size(&self) -> (f32, f32) {
-        self.blocks().iter().fold((0.0, 0.0), |(w, _), &(_, y, bw, bh)| (w.max(bw), y + bh))
+        self.blocks().fold((0.0, 0.0), |(w, _), (_, y, bw, bh)| (w.max(bw), y + bh))
     }
 
     /// The checkout's room, from the media area's top left (x, y, w, h).
     pub fn checkout_room(&self) -> Option<(f32, f32, f32, f32)> {
         let lead = self.lead();
-        self.blocks().into_iter().find(|b| b.0 == Block::Checkout).map(|(_, y, w, h)| (lead, y, w - lead, h))
+        self.blocks().find(|b| b.0 == Block::Checkout).map(|(_, y, w, h)| (lead, y, w - lead, h))
     }
 
     /// Whether the next frame looks different: a moving orb, or a playing track.
+    #[cfg(test)]
     pub fn animating(&self) -> bool {
+        self.animating_besides_card() || self.card_moving()
+    }
+
+    /// Whether anything but the payment card moves.
+    pub fn animating_besides_card(&self) -> bool {
         let orbs = !self.reduce && self.rows.iter().any(|r| matches!(r.pic, PicView::Orb(_, e) if !e.still));
-        orbs || self.player.as_ref().is_some_and(|p| p.now.playing) || self.pay.as_ref().is_some_and(|p| p.animating(self.reduce))
+        orbs || self.player.as_ref().is_some_and(|p| p.now.playing)
+    }
+
+    /// Whether the payment card tilts.
+    pub fn card_moving(&self) -> bool {
+        self.pay.as_ref().is_some_and(|p| p.animating(self.reduce))
+    }
+
+    /// What the payment card draws on this frame (left, top, right, bottom) from the media
+    /// area's top left.
+    pub fn card_drawn(&self) -> Option<[f32; 4]> {
+        self.pay.as_ref().map(|p| {
+            let (l, t) = self.pay_at(p);
+            let b = p.drawn();
+            [l + b[0], t + b[1], l + b[2], t + b[3]]
+        })
     }
 
     /// Whether a point (from the media area's top left) is in the checkout's room: drawn clear,
     /// so the checkout's window shows and takes clicks there.
     pub fn in_checkout(&self, x: f32, y: f32) -> bool {
-        self.checkout_room().is_some_and(|(rx, ry, rw, rh)| x >= rx && y >= ry && x < rx + rw && y < ry + rh)
+        self.checkout && self.checkout_room().is_some_and(|(rx, ry, rw, rh)| x >= rx && y >= ry && x < rx + rw && y < ry + rh)
+    }
+
+    /// The payment card's box's top left, from the media area's top left: centred across the
+    /// bubble, reaching past its face above for the tilt.
+    fn pay_at(&self, p: &crate::paycard::Shown) -> (f32, f32) {
+        ((self.fill_w.max(p.box_w) - p.box_w) / 2.0, -(p.box_h - p.face().1) / 2.0)
+    }
+
+    /// The payment card's colour at the point (from the media area's top left) where it hides
+    /// it completely: the bubble draws nothing else there.
+    pub fn solid(&self, x: f32, y: f32) -> Option<[f32; 3]> {
+        let p = self.pay.as_ref()?;
+        let (l, t) = self.pay_at(p);
+        p.solid(x - l, y - t)
     }
 
     /// Draws the pixel at (x, y) from the media area's top left over `c`/`a`, at opacity `k`.
     pub fn paint(&self, x: f32, y: f32, t: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
-        // The payment card's box reaches past its face by its inset, for the lean and shadow.
+        // The payment card, centred across the bubble; its box reaches past its face, above and
+        // below too, for the tilt and the shadow.
         if let Some(p) = &self.pay {
-            let m = p.inset();
-            let (bx, by) = (x - self.lead() + m, y + m);
+            let (l, t) = self.pay_at(p);
+            let (bx, by) = (x - l, y - t);
             if bx >= 0.0 && by >= 0.0 && bx < p.box_w && by < p.box_h {
                 p.paint(bx, by, c, a, k);
+            }
+            // It's the first block: nothing else is drawn across its rows.
+            if y < p.face().1 + HALF * self.dpi {
+                return;
             }
         }
         if x < 0.0 || y < 0.0 {

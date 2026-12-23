@@ -372,3 +372,88 @@ fn every_element_in_the_bar() {
         save("25-payment-card", &mut bar);
     }
 }
+
+/// Projord Wallet's card tilting, as frames a second apart at 1x and 2x, and how long a frame of
+/// the bar takes with it and without (not part of the gate):
+/// `PANORAM_STYLES_OUT=<dir> cargo test --profile quick card_tilts -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn card_tilts() {
+    let Some(out) = std::env::var_os("PANORAM_STYLES_OUT").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&out).unwrap();
+    let q = Signals::default();
+    let line = "I'll use your Travel card, Visa ending in 4242.";
+    // A first frame (all of it), then a frame each 60th of a second as the card turns.
+    let time = |bar: &mut Bar| {
+        let (x0, y0, w, h) = bar.frame_rect().unwrap();
+        let (w, h) = (w as usize, h as usize);
+        let mut buf = vec![0u8; w * h * 4];
+        let at = std::time::Instant::now();
+        bar.render(&mut buf, w, h, x0 as f32, y0 as f32);
+        let first = at.elapsed().as_secs_f64() * 1000.0;
+        let n = 60;
+        let at = std::time::Instant::now();
+        for i in 0..n {
+            bar.card_age(3.0 + i as f32 / 60.0);
+            buf.fill(0);
+            bar.render(&mut buf, w, h, x0 as f32, y0 as f32);
+        }
+        (first, at.elapsed().as_secs_f64() * 1000.0 / n as f64, w, h)
+    };
+    for dpi in [1.0, 2.0] {
+        let mut plain = Bar::new(dpi, AREA);
+        run(&mut plain, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut plain, 3.0, QUIET, false, &message(1, line, Tone::Normal), q);
+        let (ms, _, w, h) = time(&mut plain);
+        println!("{dpi}x without the card: {ms:.2} ms a frame ({w} x {h})");
+        let w = crate::wallet::tests::sample();
+        crate::paycard::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
+        let mut bar = Bar::new(dpi, AREA);
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, QUIET, false, &message(1, line, Tone::Normal), q);
+        let (first, ms, w, h) = time(&mut bar);
+        println!("{dpi}x with the card: {first:.2} ms the first frame, then {ms:.2} ms a frame as it turns ({w} x {h})");
+        for (i, s) in [0.1f32, 0.3, 0.6, 1.0, 2.5, 4.0, 5.5, 7.0, 8.5, 10.0].iter().enumerate() {
+            bar.card_age(*s);
+            picture(&mut bar).save(out.join(format!("card-{i:02}@{dpi}x.png"))).unwrap();
+        }
+        // A turn and a half, 20 frames a second, for an animation.
+        if dpi == 1.0 {
+            for i in 0..300 {
+                bar.card_age(i as f32 / 20.0);
+                picture(&mut bar).save(out.join(format!("seq-{i:03}.png"))).unwrap();
+            }
+        }
+    }
+}
+
+/// While only the payment card turns, the bubble redraws just the card's pixels over the last
+/// frame: that has to look exactly like drawing it all, and come 20 times a second.
+#[test]
+fn card_turning_redraws_only_the_card() {
+    let q = Signals::default();
+    let w = crate::wallet::tests::sample();
+    crate::paycard::offer(w.face(&w.cards[0], &serde_json::Value::Null).unwrap());
+    let mut bar = Bar::new(1.0, AREA);
+    run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+    run(&mut bar, 3.0, QUIET, false, &message(1, "I'll use your Visa ending in 4242.", Tone::Normal), q);
+    assert!(bar.animating());
+    assert_eq!(bar.frame_gap(std::time::Duration::from_millis(16)), std::time::Duration::from_millis(50));
+    let (x0, y0, w, h) = bar.frame_rect().unwrap();
+    let (w, h) = (w as usize, h as usize);
+    let draw = |bar: &Bar| {
+        let mut buf = vec![0u8; w * h * 4];
+        bar.render(&mut buf, w, h, x0 as f32, y0 as f32);
+        buf
+    };
+    bar.card_age(3.0);
+    draw(&bar);
+    for at in [3.4, 5.0, 8.0] {
+        bar.card_age(at);
+        let part = draw(&bar);
+        bar.forget_last();
+        let whole = draw(&bar);
+        let off = part.iter().zip(&whole).filter(|(a, b)| a != b).count();
+        assert_eq!(off, 0, "{at}s: {off} bytes differ");
+    }
+}

@@ -216,6 +216,9 @@ const BLUR_RADIUS: usize = 6;
 const BLUR_TINT: f32 = 0.72;
 const BLUR_PAD: f32 = 48.0;
 pub(crate) const BLUR_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// How often the bubble redraws while only the payment card turns: it turns slowly, so 20 times
+/// a second looks as smooth as 60 for a third of the work.
+const CARD_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// What's behind the bar, small and blurred, placed in screen pixels.
 struct Backdrop {
@@ -916,6 +919,17 @@ pub(crate) struct Bar {
     sources: crate::icons::Row,
     /// Cards, the audio player and the checkout's room, under the words (bar_media.rs).
     media: crate::bar_media::Media,
+    /// The last frame drawn while only the payment card moved, so the next one redraws just the
+    /// card's box.
+    last: std::sync::Mutex<Option<LastFrame>>,
+}
+
+/// A frame drawn while nothing but the payment card moved, and what it was drawn from.
+struct LastFrame {
+    key: u64,
+    buf: Vec<u8>,
+    /// Where the card was drawn in it (left, top, right, bottom, in the frame's pixels).
+    card: [usize; 4],
 }
 
 fn ease_out(x: f32) -> f32 {
@@ -957,6 +971,7 @@ impl Bar {
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
             media: crate::bar_media::Media::default(),
+            last: std::sync::Mutex::new(None),
             content: None,
             next: None,
             voice_live: None,
@@ -1980,8 +1995,8 @@ impl Bar {
         }
     }
 
-    /// Whether the next frame would look different from this one.
-    pub fn animating(&self) -> bool {
+    /// Whether the next frame would look different from this one, the payment card aside.
+    fn animating_besides_card(&self) -> bool {
         if !self.shown {
             return false;
         }
@@ -1996,7 +2011,50 @@ impl Bar {
         let waves = self.voice_on || self.level > 0.01;
         let orb = self.orb.animating(self.t, self.reduce) || self.sources.animating();
         let opening = self.t < self.open_at + 0.05 || self.intro_until.is_some();
-        moving || popping || revealing || recolouring || waves || orb || self.busy || opening || self.drag.is_some() || self.media.animating()
+        moving || popping || revealing || recolouring || waves || orb || self.busy || opening || self.drag.is_some() || self.media.animating_besides_card()
+    }
+
+    /// Whether the next frame would look different from this one.
+    pub fn animating(&self) -> bool {
+        self.shown && (self.animating_besides_card() || self.media.card_moving())
+    }
+
+    /// How long to wait for the next frame while animating: `frame`, or longer while only the
+    /// payment card turns.
+    pub fn frame_gap(&self, frame: std::time::Duration) -> std::time::Duration {
+        if self.animating_besides_card() {
+            frame
+        } else {
+            CARD_FRAME.max(frame)
+        }
+    }
+
+    /// What everything but the payment card is drawn from, while nothing else moves: when it's
+    /// the same as the last frame's, only the card's box needs drawing again.
+    fn still_key(&self, ox: f32, oy: f32, bw: usize, bh: usize) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let nums = [ox, oy, self.x.p, self.y.p, self.w.p, self.h.p, self.scale(), self.fade, self.hole, self.dpi, self.media.fill_w];
+        for n in nums.iter().chain(self.colors.iter().flatten()) {
+            n.to_bits().hash(&mut h);
+        }
+        (bw, bh, self.hovered, self.backdrop.as_ref().map(|b| b.key), self.sources.len()).hash(&mut h);
+        if let Some(c) = &self.content {
+            (&c.text, &c.under, c.block.w, c.block.h, c.word_at.len()).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// For pictures: the payment card as if it came `s` seconds ago (bar_media.rs).
+    #[cfg(test)]
+    pub(crate) fn card_age(&mut self, s: f32) {
+        self.media.card_age(s);
+    }
+
+    /// For tests: forget the last frame, so the next is drawn whole.
+    #[cfg(test)]
+    pub(crate) fn forget_last(&self) {
+        *self.last.lock().unwrap() = None;
     }
 
     /// Where the media area starts on screen (under the words).
@@ -2150,10 +2208,49 @@ impl Bar {
         let has_media = !self.media.is_empty() && widen > 0.0;
         let (media_x, media_y) = self.media_origin();
 
-        for j in 0..bh {
+        // Only the payment card tilting, at full size and still otherwise: the last frame, with
+        // just the card's box drawn again (a full frame of a big bubble costs many times more).
+        // At full size and resting, a pixel under a solid payment card is only the card's.
+        let solid_ok = has_media && widen >= 1.0 && (sc - 1.0).abs() < 1e-3 && st < 1e-4 && hole.is_none();
+        let still = self.media.card_moving() && !self.animating_besides_card() && (sc - 1.0).abs() < 1e-3 && st < 1e-4;
+        let key = still.then(|| self.still_key(ox, oy, bw, bh));
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        // The card's pixels in this frame, a little over (left, top, right, bottom).
+        let card = self.media.card_drawn().map_or([0; 4], |b| {
+            let px = |v: f32, o: f32, n: usize| ((v - o).max(0.0) as usize).min(n);
+            [px(media_x + b[0] - 2.0, ox, bw), px(media_y + b[1] - 2.0, oy, bh), px(media_x + b[2] + 3.0, ox, bw), px(media_y + b[3] + 3.0, oy, bh)]
+        });
+        let (mut rows, mut cols) = (0..bh, 0..bw);
+        if let (Some(k), Some(l)) = (key, last.as_ref()) {
+            if l.key == k && l.buf.len() == bw * bh * 4 && buf.len() >= l.buf.len() {
+                buf[..l.buf.len()].copy_from_slice(&l.buf);
+                // Where it was and where it is now.
+                let (i0, j0, i1, j1) = (card[0].min(l.card[0]), card[1].min(l.card[1]), card[2].max(l.card[2]), card[3].max(l.card[3]));
+                (rows, cols) = (j0..j1.max(j0), i0..i1.max(i0));
+                for j in rows.clone() {
+                    buf[(j * bw + cols.start) * 4..(j * bw + cols.end) * 4].fill(0);
+                }
+            }
+        }
+
+        for j in rows {
             let py = oy + j as f32 + 0.5;
-            for i in 0..bw {
+            for i in cols.clone() {
                 let px = ox + i as f32 + 0.5;
+                // Under a solid payment card (bar_media.rs), well inside the bubble, nothing else
+                // shows: only the card is drawn.
+                if solid_ok
+                    && ((px > x + 1.0 && px < x + w - 1.0 && py > y + rad && py < y + h - rad) || (px > x + rad && px < x + w - rad && py > y + 1.0 && py < y + h - 1.0))
+                    && px < ex - fade_x
+                    && py < ey - fade_y
+                {
+                    if let Some(c) = self.media.solid(px - media_x, py - media_y) {
+                        let o = (j * bw + i) * 4;
+                        let a = fade;
+                        buf[o..o + 4].copy_from_slice(&[(c[2] * a) as u8, (c[1] * a) as u8, (c[0] * a) as u8, (a * 255.0) as u8]);
+                        continue;
+                    }
+                }
                 // Back from the screen to the unscaled, unstretched bar.
                 let (vx, vy) = ((px - cx) / sc, (py - cy) / sc);
                 let (u, v) = (vx * ca + vy * sa, -vx * sa + vy * ca);
@@ -2171,6 +2268,7 @@ impl Bar {
                 }
                 let mut a = 0.0;
                 let mut c = col;
+                let (bx, by) = (cx + lx, cy + ly);
                 if cover > 0.0 {
                     // Frosted: what's behind, blurred and darkened; plain dark without a picture.
                     let fill = match hole {
@@ -2186,7 +2284,6 @@ impl Bar {
                         Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), style.fill, BLUR_TINT), fill),
                         None => over(&mut c, &mut a, style.fill, fill * NO_FROST),
                     }
-                    let (bx, by) = (cx + lx, cy + ly);
                     orb.paint(bx, by, cover, &mut c, &mut a);
                     if icons_on && widen > 0.0 {
                         self.sources.paint(bx, by, icons_x, y + ORB_C * dpi, dpi, (widen * 1.5).min(1.0) * cover, &mut c, &mut a);
@@ -2227,6 +2324,16 @@ impl Bar {
                     buf[o + 3] = (a * 255.0) as u8;
                 }
             }
+        }
+        match (key, last.as_mut()) {
+            (Some(key), Some(l)) => {
+                l.key = key;
+                l.card = card;
+                l.buf.clear();
+                l.buf.extend_from_slice(&buf[..bw * bh * 4]);
+            }
+            (Some(key), None) => *last = Some(LastFrame { key, buf: buf[..bw * bh * 4].to_vec(), card }),
+            (None, _) => *last = None,
         }
     }
 }
@@ -2736,7 +2843,7 @@ mod imp {
 
             // Sleep until the next frame, the next check, or a change.
             let wait = if animating {
-                FRAME.saturating_sub(now.elapsed())
+                bar.frame_gap(FRAME).saturating_sub(now.elapsed())
             } else if on_screen {
                 let due = bar
                     .next_deadline()
@@ -3094,7 +3201,7 @@ mod other {
 
             // Sleep until the next frame, the next check, or a change.
             let wait = if animating || hot {
-                FRAME.saturating_sub(now.elapsed())
+                (if hot { FRAME } else { bar.frame_gap(FRAME) }).saturating_sub(now.elapsed())
             } else if on_screen {
                 let due = bar
                     .next_deadline()
