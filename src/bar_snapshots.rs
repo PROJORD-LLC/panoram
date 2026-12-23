@@ -215,3 +215,34 @@ fn bar_looks_the_same_everywhere() {
     }
     assert!(failed.is_empty(), "the bar looks different here:\n{}", failed.join("\n"));
 }
+
+/// Projord's plans as cards under Pano's line, for looking at (not part of the gate above):
+/// `PANORAM_PLANS_OUT=<dir> cargo test --profile quick plans_in_the_bar -- --ignored`.
+#[test]
+#[ignore]
+fn plans_in_the_bar() {
+    let Some(out) = std::env::var_os("PANORAM_PLANS_OUT").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&out).unwrap();
+    let plans = crate::projord::parse_plans(&serde_json::json!({
+        "plans": [
+            { "id": "free", "name": "Free", "price_cents": { "month": 0, "year": 0 }, "free_multiple": 1 },
+            { "id": "plus", "name": "Plus", "price_cents": { "month": 1000, "year": 10000 }, "free_multiple": 3.5 },
+            { "id": "pro", "name": "Pro", "price_cents": { "month": 2000, "year": 20000 }, "free_multiple": 7 },
+            { "id": "max", "name": "Max", "price_cents": { "month": 6000, "year": 60000 }, "free_multiple": 20 },
+            { "id": "enterprise", "name": "Enterprise" }
+        ],
+        "packs": [{ "id": "credits-5", "price_cents": 500, "credits": 5000 }, { "id": "credits-10", "price_cents": 1000, "credits": 10000 }]
+    }))
+    .unwrap();
+    let q = Signals::default();
+    for dpi in [1.0, 2.0] {
+        for (name, cards) in [("plans", crate::connectors::builtin::plan_cards(&plans)), ("packs", crate::connectors::builtin::pack_cards(&plans))] {
+            let mut bar = Bar::new(dpi, AREA);
+            run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+            crate::cards::offer(cards);
+            let line = if name == "plans" { "Projord's plans" } else { "Credit packs" };
+            run(&mut bar, 3.0, QUIET, false, &message(1, line, Tone::Normal), q);
+            picture(&mut bar).save(out.join(format!("{name}@{dpi}x.png"))).unwrap();
+        }
+    }
+}

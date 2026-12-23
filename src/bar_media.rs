@@ -5,7 +5,10 @@
 //! Under the bar's words, in this order:
 //! - **Cards**: a 56 px picture (a plan's orb, the usage orb and ring, a pack's tokens, or the
 //!   service's own picture, never cropped, with 6 px corners) and up to three lines beside it, in
-//!   the bar's one size and weight.
+//!   the bar's one size and weight. Two or more cards with Projord's own pictures (plans, packs)
+//!   are one list instead: a faintly lighter panel with a row per card, each the same height,
+//!   split by hairlines; a 48 px picture, the card's name in a column of its own, and its other
+//!   lines in the next column, so names and prices line up.
 //! - **The audio player**: the cover (or a default one when there's none) to the left; the title
 //!   and who it's by; and the track, a single line with rounded ends whose played part fills
 //!   smoothly as it plays. A video clip Pano plays (clip/) shows its picture above them, as wide
@@ -28,6 +31,13 @@ const TEXT_PX: f32 = 20.0;
 const LINE: f32 = 28.0;
 /// A video's picture is no taller than this (logical px).
 const VIDEO_MAX_H: f32 = 220.0;
+/// The list of cards (logical px): its picture, the panel's inner margin, the gap between the
+/// picture and the names and between the names and the rest, between rows, and its corners.
+const LIST_PIC: f32 = 48.0;
+const LIST_PAD: f32 = 10.0;
+const LIST_COL_GAP: f32 = 16.0;
+const LIST_ROW_GAP: f32 = 8.0;
+const LIST_CORNER: f32 = 12.0;
 
 /// Highlight, body, rim, as on the Plans page (projord-accounts site/src/orbs.js).
 fn palette(id: &str) -> [[f32; 3]; 3] {
@@ -64,6 +74,15 @@ fn effects(id: &str) -> Effects {
     }
 }
 
+fn pic_view(p: Pic, size: f32) -> PicView {
+    match p {
+        Pic::Orb(id) => PicView::Orb(palette(&id), effects(&id)),
+        Pic::Usage(f) => PicView::Usage(f.clamp(0.0, 1.0)),
+        Pic::Tokens(n) => PicView::Tokens(n.clamp(1, 3)),
+        Pic::Image(p) => PicView::Image(p.fit(size as usize)),
+    }
+}
+
 enum PicView {
     Orb([[f32; 3]; 3], Effects),
     Usage(f32),
@@ -76,6 +95,17 @@ struct Row {
     text: TextBlock,
     y: f32,
     h: f32,
+    /// In a list: the card's name, in its own column (`text` then holds the other lines).
+    name: Option<TextBlock>,
+}
+
+/// Where a list's columns are (pixels from the cards' top left).
+#[derive(Clone, Copy)]
+struct List {
+    pic_x: f32,
+    pic: f32,
+    name_x: f32,
+    text_x: f32,
 }
 
 struct Player {
@@ -105,6 +135,7 @@ pub(crate) struct Media {
     rows: Vec<Row>,
     cards_h: f32,
     cards_w: f32,
+    list: Option<List>,
     player: Option<Player>,
     player_version: u64,
     checkout: bool,
@@ -118,7 +149,12 @@ impl Media {
         self.rows.clear();
         self.cards_h = 0.0;
         self.cards_w = 0.0;
+        self.list = None;
         let Some(cards) = cards else { return };
+        if cards.len() > 1 && cards.iter().all(|c| !matches!(c.pic, Pic::Image(_))) {
+            self.set_list(cards, dpi, max_w);
+            return;
+        }
         let (pic, gap) = (PIC * dpi, PIC_GAP * dpi);
         let text_w = (max_w - pic - gap).max(80.0 * dpi);
         let mut y = 0.0;
@@ -127,16 +163,36 @@ impl Media {
             let text = layout(&lines, TEXT_PX * dpi, LINE * dpi, text_w, &[]);
             let h = (text.h as f32).max(pic);
             self.cards_w = self.cards_w.max(pic + gap + text.w as f32);
-            let pic = match c.pic {
-                Pic::Orb(id) => PicView::Orb(palette(&id), effects(&id)),
-                Pic::Usage(f) => PicView::Usage(f.clamp(0.0, 1.0)),
-                Pic::Tokens(n) => PicView::Tokens(n.clamp(1, 3)),
-                Pic::Image(p) => PicView::Image(p.fit(pic as usize)),
-            };
-            self.rows.push(Row { pic, text, y, h });
+            self.rows.push(Row { pic: pic_view(c.pic, pic), text, y, h, name: None });
             y += h + ROW_GAP * dpi;
         }
         self.cards_h = (y - ROW_GAP * dpi).max(0.0);
+    }
+
+    /// Cards as one list: every row the same height, names in one column, the rest in the next.
+    fn set_list(&mut self, cards: Vec<Card>, dpi: f32, max_w: f32) {
+        let (pad, pic, gap, col_gap) = (LIST_PAD * dpi, LIST_PIC * dpi, PIC_GAP * dpi, LIST_COL_GAP * dpi);
+        let name_x = pad + pic + gap;
+        let names: Vec<TextBlock> = cards.iter().map(|c| layout(&[(c.lines[0].as_str(), false, 1)], TEXT_PX * dpi, LINE * dpi, max_w * 0.4, &[])).collect();
+        let text_x = name_x + names.iter().map(|n| n.w as f32).fold(0.0, f32::max) + col_gap;
+        let text_w = (max_w - text_x - pad).max(80.0 * dpi);
+        let texts: Vec<TextBlock> = cards
+            .iter()
+            .map(|c| {
+                let lines: Vec<(&str, bool, usize)> = c.lines[1..].iter().map(|l| (l.as_str(), false, 1)).collect();
+                layout(&lines, TEXT_PX * dpi, LINE * dpi, text_w, &[])
+            })
+            .collect();
+        let h = texts.iter().chain(&names).map(|t| t.h as f32).fold(pic, f32::max);
+        let widest = texts.iter().map(|t| t.w as f32).fold(0.0, f32::max);
+        let mut y = pad;
+        for ((c, name), text) in cards.into_iter().zip(names).zip(texts) {
+            self.rows.push(Row { pic: pic_view(c.pic, pic), text, y, h, name: Some(name) });
+            y += h + LIST_ROW_GAP * dpi;
+        }
+        self.cards_h = y - LIST_ROW_GAP * dpi + pad;
+        self.cards_w = text_x + widest + pad;
+        self.list = Some(List { pic_x: pad, pic, name_x, text_x });
     }
 
     pub fn has_cards(&self) -> bool {
@@ -269,6 +325,12 @@ impl Media {
             return;
         }
         let d = self.dpi;
+        if let Some(l) = self.list {
+            if y < self.cards_h {
+                self.paint_list(l, x, y, t, c, a, k);
+                return;
+            }
+        }
         let pic = PIC * d;
         for r in &self.rows {
             if y < r.y || y >= r.y + r.h {
@@ -307,6 +369,50 @@ impl Media {
                     track_px(x - tx, py - ty, tw, TRACK_H * d, frac, c, a, k);
                 }
             }
+        }
+    }
+
+    /// A pixel of the list: the panel, the hairlines between rows, and each row's picture, name
+    /// and lines.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_list(&self, l: List, x: f32, y: f32, t: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        let d = self.dpi;
+        let (w, h) = (self.cards_w, self.cards_h);
+        let edge = (rounded(x, y, w, h, LIST_CORNER * d) + 0.5).clamp(0.0, 1.0);
+        if edge <= 0.0 {
+            return;
+        }
+        over(c, a, [255.0; 3], 0.06 * edge * k);
+        let pad = LIST_PAD * d;
+        for (i, r) in self.rows.iter().enumerate() {
+            // The hairline in the gap above every row but the first.
+            let line_y = r.y - LIST_ROW_GAP * d / 2.0;
+            if i > 0 && y >= line_y - 0.5 * d && y < line_y + 0.5 * d && x >= pad && x < w - pad {
+                over(c, a, [255.0; 3], 0.12 * k);
+                return;
+            }
+            if y < r.y || y >= r.y + r.h {
+                continue;
+            }
+            let ly = y - r.y;
+            let text_y = (r.h - r.text.h as f32) / 2.0;
+            if x < l.name_x {
+                // The picture, drawn at its full size and scaled down to the list's.
+                let s = l.pic / (PIC * d);
+                let py = ly - (r.h - l.pic) / 2.0;
+                if x >= l.pic_x && (0.0..l.pic).contains(&py) {
+                    self.paint_pic(&r.pic, (x - l.pic_x) / s, py / s, t, c, a, k);
+                }
+            } else if x < l.text_x {
+                if let Some(n) = &r.name {
+                    // On the first line of the rest, or in the middle when there's none.
+                    let ny = if r.text.h > 0 { text_y } else { (r.h - n.h as f32) / 2.0 };
+                    text_px(n, x - l.name_x, ly - ny, c, a, k);
+                }
+            } else {
+                text_px(&r.text, x - l.text_x, ly - text_y, c, a, k);
+            }
+            return;
         }
     }
 
@@ -557,13 +663,50 @@ mod tests {
         assert_eq!(m.size(), (0.0, 0.0));
         m.set_cards(Some(vec![Card { pic: Pic::Orb("pro".into()), lines: vec!["Pro".into(), "$20 a month".into()] }, Card { pic: Pic::Tokens(2), lines: vec!["$10 pack".into()] }]), 1.0, 560.0);
         let (w, h) = m.size();
-        assert!(w > PIC + PIC_GAP && w <= 560.0, "{w}");
-        assert_eq!(h, 56.0 * 2.0 + ROW_GAP);
+        assert!(w > LIST_PIC + PIC_GAP && w <= 560.0, "{w}");
+        // Two cards are one list: two rows of the picture's height, the gap and the margins.
+        assert_eq!(h, LIST_PAD * 2.0 + LIST_PIC * 2.0 + LIST_ROW_GAP);
         assert!(m.animating(), "Pro's orb breathes");
         m.reduce = true;
         assert!(!m.animating());
         m.set_cards(None, 1.0, 560.0);
         assert!(m.is_empty());
+    }
+
+    /// Plans in a list: every row the same height, whatever its lines, and the names and the
+    /// rest each in one column.
+    #[test]
+    fn a_list_of_plans_is_even() {
+        let mut m = Media::default();
+        let card = |id: &str, lines: &[&str]| Card { pic: Pic::Orb(id.into()), lines: lines.iter().map(|l| l.to_string()).collect() };
+        m.set_cards(
+            Some(vec![
+                card("free", &["Free", "Costs nothing"]),
+                card("pro", &["Pro", "$20 a month, or $200 a year", "7 times Free's usage"]),
+                card("enterprise", &["Enterprise", "Priced for your team"]),
+            ]),
+            1.0,
+            560.0,
+        );
+        let l = m.list.expect("a list");
+        assert!(m.rows.iter().all(|r| r.h == m.rows[0].h), "even rows");
+        assert_eq!(m.rows[0].h, 2.0 * LINE, "two lines tall");
+        assert!(l.text_x > l.name_x + m.rows[2].name.as_ref().unwrap().w as f32, "the names' column fits the longest");
+        let (w, h) = m.size();
+        assert!(w <= 560.0 && h < 3.0 * 3.0 * LINE, "{w} x {h}");
+        // The panel is faintly lit; its corner is clear; the hairline sits between rows.
+        let (mut c, mut a) = ([0.0; 3], 0.0);
+        m.paint(w - 2.0, h / 2.0, 1.0, &mut c, &mut a, 1.0);
+        assert!(a > 0.03 && a < 0.1, "{a}");
+        let (mut c, mut a) = ([0.0; 3], 0.0);
+        m.paint(0.5, 0.5, 1.0, &mut c, &mut a, 1.0);
+        assert!(a < 0.01, "{a}");
+        // The orb is drawn in its smaller square.
+        let r = &m.rows[1];
+        let (mut c, mut a) = ([0.0; 3], 0.0);
+        m.paint(l.pic_x + l.pic / 2.0, r.y + r.h / 2.0 - 1.0, 1.0, &mut c, &mut a, 1.0);
+        assert!(a > 0.9, "{a}");
+        let _ = c;
     }
 
     #[test]

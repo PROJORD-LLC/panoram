@@ -5,7 +5,10 @@
 //!
 //! Buying opens the checkout for that plan or pack in the bubble (checkout.rs): Projord's page with
 //! Stripe's payment form in it, the one place in the bar that can be clicked and typed in. Like every purchase, it waits for the person's
-//! spoken yes first.
+//! spoken yes first. Until a plan and how often to pay are chosen, `buy` opens nothing: it shows
+//! the plans (or the chosen plan) as cards with both prices, a month and a year, and gives the AI
+//! the same, so the choice is asked with the prices in view. Enterprise opens Projord's page that
+//! works out a team's price, in the same place, once Projord's plan list gives that page.
 
 use super::mcp::Tool;
 use super::Out;
@@ -33,7 +36,7 @@ pub fn tools() -> Vec<Tool> {
             "buy",
             "Open Stripe's checkout for a Projord plan or credit pack in the bubble, for the user to pay there. Needs a Projord sign-in. Panoram asks the user out loud first.",
             json!({ "type": "object", "properties": {
-                "plan": { "type": "string", "description": "plus, pro or max" },
+                "plan": { "type": "string", "enum": ["plus", "pro", "max", "enterprise"] },
                 "period": { "type": "string", "enum": ["month", "year"] },
                 "pack_dollars": { "type": "integer", "description": "For a credit pack instead: its price in dollars" }
             }}),
@@ -53,7 +56,10 @@ pub fn plan_cards(p: &Plans) -> Vec<Card> {
                 (Some(0), _) => "Costs nothing".to_string(),
                 (Some(m), Some(y)) if y > 0 => format!("{} a month, or {} a year", projord::dollars(m), projord::dollars(y)),
                 (Some(m), _) => format!("{} a month", projord::dollars(m)),
-                (None, _) => "Priced by contract".to_string(),
+                (None, _) => match x.seat {
+                    Some((m, y)) => format!("Seats from {}", projord::price(m, y)),
+                    None => "Priced for your team".to_string(),
+                },
             };
             let mut lines = vec![x.name.clone(), price];
             if let Some(m) = x.multiple.filter(|_| x.month != Some(0)) {
@@ -183,11 +189,19 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
             let what = if let Some(d) = args["pack_dollars"].as_u64() {
                 Buy::Pack(d)
             } else {
-                let plan = args["plan"].as_str().unwrap_or("").to_lowercase();
-                if !["plus", "pro", "max"].contains(&plan.as_str()) {
-                    bail!("Choose a plan (plus, pro or max) or a credit pack.");
+                let p = projord::fetch_plans()?;
+                match choice(&p, args) {
+                    Choice::Plans => {
+                        stash(plan_cards(&p));
+                        return ok(format!("No checkout opened: no plan chosen yet. {}", projord::plans_line(&p)));
+                    }
+                    Choice::Period(id) => {
+                        stash(plan_cards(&p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if *x == id)).collect());
+                        return ok(format!("No checkout opened: paying monthly or yearly isn't chosen yet. {}", projord::plan_price_line(&p, &id)));
+                    }
+                    Choice::Team(page) => return ok(open_team_page(&p, page.as_deref(), ui)),
+                    Choice::Buy(plan, period) => Buy::Plan(plan, period),
                 }
-                Buy::Plan(plan, if args["period"].as_str() == Some("year") { "year".into() } else { "month".into() })
             };
             let q = match &what {
                 Buy::Plan(p, per) => format!("Should I open the checkout for {} by the {per}?", title(p)),
@@ -207,6 +221,53 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
             }
         }
         _ => bail!("Projord has no tool called {tool}"),
+    }
+}
+
+/// What `buy` was asked for, before any checkout opens.
+#[derive(Debug, PartialEq)]
+enum Choice {
+    /// No plan named: the plans, with their prices.
+    Plans,
+    /// A plan without monthly or yearly: its prices.
+    Period(String),
+    /// Enterprise: its page, when Projord's list has one.
+    Team(Option<String>),
+    Buy(String, String),
+}
+
+fn choice(p: &Plans, args: &Value) -> Choice {
+    let plan = args["plan"].as_str().unwrap_or("").trim().to_lowercase();
+    let Some(x) = p.plans.iter().find(|x| !plan.is_empty() && (x.id == plan || x.name.eq_ignore_ascii_case(&plan))) else { return Choice::Plans };
+    if x.month.is_none() {
+        return Choice::Team(x.page.clone());
+    }
+    if x.month == Some(0) {
+        return Choice::Plans;
+    }
+    match args["period"].as_str().map(str::trim) {
+        Some("month") => Choice::Buy(x.id.clone(), "month".into()),
+        Some("year") => Choice::Buy(x.id.clone(), "year".into()),
+        _ => Choice::Period(x.id.clone()),
+    }
+}
+
+/// Enterprise: Projord's page that works out a team's price and sells it, in the bubble's
+/// checkout place (the browser where there's none). Nothing is bought by opening it, so there's
+/// no spoken yes first. Until Projord's list has the page, the plans page opens in the browser.
+fn open_team_page(p: &Plans, page: Option<&str>, ui: &UiHandle) -> String {
+    let card: Vec<Card> = plan_cards(p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if x == "enterprise")).collect();
+    stash(card);
+    match page {
+        Some(url) => {
+            ui.log("Opened Enterprise's price page.");
+            crate::checkout::open(url);
+            "Enterprise's price page is open in the bubble, for the user to work out their team's price and buy there.".into()
+        }
+        None => {
+            crate::connect::open_page(projord::PLANS_PAGE); // gate: a page opened in the browser
+            "Enterprise can't be bought in Panoram yet. Panoram opened the plans page in the browser instead.".into()
+        }
     }
 }
 
@@ -281,7 +342,7 @@ mod tests {
         assert_eq!(c[0].lines, vec!["Free", "Costs nothing"]);
         assert_eq!(c[1].lines, vec!["Pro", "$20 a month, or $200 a year", "7 times Free's usage"]);
         assert!(matches!(&c[1].pic, Pic::Orb(id) if id == "pro"));
-        assert_eq!(c[2].lines, vec!["Enterprise", "Priced by contract"]);
+        assert_eq!(c[2].lines, vec!["Enterprise", "Priced for your team"]);
         let k = pack_cards(&plans());
         assert_eq!(k[0].lines, vec!["$5 pack", "5,000 credits"]);
         assert!(matches!(k[1].pic, Pic::Tokens(2)));
@@ -293,6 +354,25 @@ mod tests {
         let jan5 = chrono::DateTime::parse_from_rfc3339("2027-01-05T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let m = usage_card(&projord::Usage { left: 0.2, resets_at: Some(jan5), pack_credits: 300, free_paused: false, month: true });
         assert_eq!(m.lines, vec!["This month's usage", "20% left", "Back on January 5"]);
+    }
+
+    /// Asked to buy before choosing: nothing opens, and the choice comes with both prices.
+    #[test]
+    fn buying_waits_for_a_plan_and_how_often() {
+        let p = plans();
+        let c = |a: Value| choice(&p, &a);
+        assert_eq!(c(json!({})), Choice::Plans);
+        assert_eq!(c(json!({ "plan": "free" })), Choice::Plans);
+        assert_eq!(c(json!({ "plan": "ultra" })), Choice::Plans);
+        assert_eq!(c(json!({ "plan": "Pro" })), Choice::Period("pro".into()));
+        assert_eq!(c(json!({ "plan": "pro", "period": "week" })), Choice::Period("pro".into()));
+        assert_eq!(c(json!({ "plan": "pro", "period": "year" })), Choice::Buy("pro".into(), "year".into()));
+        assert_eq!(c(json!({ "plan": "enterprise", "period": "month" })), Choice::Team(None));
+        let mut t = p.clone();
+        t.plans[2].page = Some("https://accounts.projord.com/enterprise".into());
+        assert_eq!(choice(&t, &json!({ "plan": "enterprise" })), Choice::Team(Some("https://accounts.projord.com/enterprise".into())));
+        // The cards a choice shows carry both prices.
+        assert!(plan_cards(&p)[1].lines[1].contains("a month") && plan_cards(&p)[1].lines[1].contains("a year"));
     }
 
     #[test]

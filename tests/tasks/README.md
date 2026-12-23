@@ -50,7 +50,7 @@ that fits none of them.
 | `focus` | calls `focus_window` with that window id |
 | `open` | calls `open_page` with an address that contains one of the given words (case ignored) |
 | `scroll` | scrolls in that direction |
-| `tool` | calls that tool of the AI's by name, such as `connector_find` |
+| `tool` | calls that tool of the AI's by name, such as `connector_find`; with `input_has`, its inputs contain one of the words (`["plans"]` for Projord's plans tool through `connector_call`) |
 | `any` | does any one of the listed steps |
 
 - **Looking is free.** Screenshots, zoom, waiting, moving the pointer and `remember` are never
