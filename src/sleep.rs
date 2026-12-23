@@ -296,11 +296,15 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
             pitched.set(pitched.get() + has_pitch as usize);
             let mut sh = showing.borrow_mut();
             if sh.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= crate::interruptions::LISTENS) {
-                *sh = None;
+                if let Some((s, _, _)) = sh.take() {
+                    crate::interruptions::close_shown(&s);
+                }
             }
             if sh.is_none() {
                 if let Some(s) = crate::interruptions::take_for_sleep() {
                     let bar = Arc::new(Overlay::show(meter.clone(), ui.captions()));
+                    // The item's own widget, in the bubble's widget slot, above Pano's line.
+                    crate::interruptions::show_widget(&s);
                     ui.message(s.line.clone());
                     crate::interruptions::play_sound(&s);
                     crate::interruptions::say_alone(&s.line);
@@ -320,6 +324,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                 let asked = sh.as_ref().is_some_and(|(s, _, _)| s.ask_keep);
                 if let Some(a) = crate::interruptions::answer::classify(&text, asked) {
                     if let Some((s, _, _)) = sh.take() {
+                        crate::interruptions::close_shown(&s);
                         if let Some(reply) = crate::interruptions::act(&s, a) {
                             crate::interruptions::say_alone(&reply);
                         }

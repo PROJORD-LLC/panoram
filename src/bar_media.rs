@@ -120,6 +120,16 @@ impl Media {
             self.addon = Some((w, std::time::Instant::now()));
             changed = true;
         }
+        // An installed widget asked for by name (an interruption while Pano is asleep).
+        if let Some(name) = crate::widgets::addon::take_to_open() {
+            match crate::widgets::addon::open_installed(&name, dpi, max_w) {
+                Ok(w) => {
+                    self.addon = Some((w, std::time::Instant::now()));
+                    changed = true;
+                }
+                Err(e) => crate::logs::append("widgets", &format!("{name} didn't open: {e:#}")),
+            }
+        }
         if let Some((w, since)) = self.addon.as_mut() {
             w.step(since.elapsed().as_secs_f32());
             let said = w.take_said();
