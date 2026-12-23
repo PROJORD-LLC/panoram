@@ -2,6 +2,7 @@
 //! intro the first time it ever starts, the start chime every other time and on waking, the quit
 //! chime when it closes normally, and five short ones for moments Pano doesn't put into words
 //! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task).
+//! A timer's end rings "I'm half cra-", mixed from two of those ([`ring`]).
 //! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
 //!
 //! A sound that can't play (no speakers, a device that refuses, Panoram being ended) is skipped
@@ -153,6 +154,59 @@ pub fn play_and_wait(sound: Sound) {
 
 /// Plays on this thread until the sound ends. None when there's no way to play it.
 fn play_now(sound: Sound) -> Option<()> {
+    play_bytes(sound.samples())
+}
+
+/// The timer's ring: "I'm half cra-" (A, then D B), the chorus line after "give me your answer,
+/// do", made from the Stopped chime's A and the start chime's "Dai-sy" a beat later, rung twice.
+/// Plays without waiting.
+pub fn ring() {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("chime".into()).spawn(|| {
+        let _ = play_bytes(ring_samples());
+    });
+}
+
+/// The ring's samples, mixed once.
+fn ring_samples() -> &'static [u8] {
+    static RING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    RING.get_or_init(|| {
+        let pcm = |s: Sound| -> Vec<i16> { s.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect() };
+        let (a, daisy) = (pcm(Sound::Stopped), pcm(Sound::Start));
+        // Offsets in frames (stereo pairs).
+        let beat = RATE * RING_BEAT_MS / 1000;
+        let again = RATE * RING_AGAIN_MS / 1000;
+        let phrase = (a.len() / CHANNELS).max(beat + daisy.len() / CHANNELS);
+        let total = again + phrase;
+        let mut mix = vec![0f32; total * CHANNELS];
+        let mut add = |src: &[i16], at: usize| {
+            for (i, v) in src.iter().enumerate() {
+                if let Some(m) = mix.get_mut(at * CHANNELS + i) {
+                    *m += *v as f32;
+                }
+            }
+        };
+        for start in [0, again] {
+            add(&a, start);
+            add(&daisy, start + beat);
+        }
+        // Back to 16 bits, no louder than the chimes themselves.
+        let peak = mix.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let own = a.iter().chain(&daisy).fold(0f32, |m, v| m.max((*v as f32).abs()));
+        let k = if peak > own && peak > 0.0 { own / peak } else { 1.0 };
+        mix.iter().flat_map(|v| ((v * k).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes()).collect()
+    })
+}
+
+/// The ring's beat between the A and "Dai-sy", and when it rings the second time.
+const RING_BEAT_MS: usize = 220;
+const RING_AGAIN_MS: usize = 1500;
+
+/// Plays 16-bit stereo samples at [`RATE`] on this thread until they end.
+fn play_bytes(samples: &[u8]) -> Option<()> {
+    let length = Duration::from_secs_f64(samples.len() as f64 / (2 * CHANNELS * RATE) as f64);
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
@@ -160,8 +214,7 @@ fn play_now(sound: Sound) -> Option<()> {
     let out_ch = config.channels as usize;
     let out_rate = config.sample_rate as usize;
     // Resampled to the device's rate by straight lines between samples: fine for short chimes.
-    let src: Vec<[f32; 2]> = sound
-        .samples()
+    let src: Vec<[f32; 2]> = samples
         .chunks_exact(4)
         .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
         .collect();
@@ -232,7 +285,7 @@ fn play_now(sound: Sound) -> Option<()> {
     .ok()?;
     stream.play().ok()?;
     // Until every frame has been handed over, then a moment for the device to play the last.
-    let until = std::time::Instant::now() + sound.length() + Duration::from_millis(LEAD_MS as u64 + 400);
+    let until = std::time::Instant::now() + length + Duration::from_millis(LEAD_MS as u64 + 400);
     while at.load(Ordering::Relaxed) < frames && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -266,5 +319,17 @@ mod tests {
             assert!(s.length() < Duration::from_millis(1300), "{s:?} is {:?}", s.length());
         }
         assert!(Sound::Stopped.length() < Duration::from_millis(600));
+    }
+
+    /// The timer's ring is the A and "Dai-sy" twice, as loud as the chimes and no longer than
+    /// three seconds.
+    #[test]
+    fn ring_is_two_short_phrases() {
+        let r = ring_samples();
+        assert_eq!(r.len() % (2 * CHANNELS), 0);
+        let secs = r.len() as f64 / (2 * CHANNELS * RATE) as f64;
+        assert!((2.5..3.5).contains(&secs), "{secs}");
+        let peak = r.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+        assert!(peak > 3000, "{peak}");
     }
 }

@@ -3157,6 +3157,38 @@ fn controller(
         }
         let asked_now = ASKED.load(Ordering::Relaxed);
 
+        // A request with one exact answer the computer knows (the time, a date, a sum, a unit,
+        // a timer, the battery): answered here with no AI call, but only when the whole request
+        // is understood (exact/). Anything more goes on to the AI as before.
+        let exact = match &intent {
+            Intent::Command(request, _) if replayed.is_none() => Some(request.as_str()),
+            Intent::Question(q) if replayed.is_none() => Some(q.text.as_str()),
+            _ => None,
+        };
+        let pano_last = recent.last().and_then(|l| l.strip_prefix(crate::conversation::PANO));
+        if let Some((ask, answer)) = exact.and_then(|rewritten| crate::exact::try_answer(&text, Some(rewritten), pano_last)) {
+            telemetry::utterance(&raw, "exact", Some(ask.kind()));
+            let said_id = crate::tester::said::last();
+            fragments.clear();
+            settle(&ui, &current);
+            if let crate::exact::Then::StartTimer(total) = answer.then {
+                let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
+                let lang = crate::lang::current();
+                crate::exact::timer::start(total, lang.code, move || {
+                    crate::chime::ring();
+                    let line = crate::exact::say::timer_done(lang.code, total);
+                    ui.message(line.clone());
+                    said.pano(&line);
+                    let _ = speak.send(voice::reply(line));
+                });
+            }
+            crate::tester::said::reply(said_id, &answer.text, Some(crate::actor::RULE));
+            ui.message(answer.text.clone());
+            transcript.pano(&answer.text);
+            let _ = speak.send(voice::reply(answer.text));
+            continue;
+        }
+
         match intent {
             Intent::Ignore => {
                 ui.log(format!("Not for me (yet): \"{text}\""));

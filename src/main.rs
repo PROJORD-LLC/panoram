@@ -54,6 +54,7 @@ mod device;
 mod ears;
 mod e2e;
 mod engine;
+mod exact;
 mod flights;
 mod gate;
 mod greet;
