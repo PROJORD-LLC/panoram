@@ -47,11 +47,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::lock;
 
-// Used by the recorder, which runs on Windows only for now.
-#[cfg_attr(not(windows), allow(dead_code))]
 mod censor;
-#[cfg_attr(not(windows), allow(dead_code))]
 mod keyframes;
+mod os;
 pub mod said;
 mod session;
 mod thin;
@@ -171,7 +169,6 @@ static PREPARING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 type Job = (PathBuf, serde_json::Value, [u8; 32]);
 
 /// Hands a finished clip to the one thread that thins and seals clips, one at a time.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
     static TX: Mutex<Option<crossbeam_channel::Sender<Job>>> = Mutex::new(None);
     let mut g = TX.lock().unwrap_or_else(|e| e.into_inner());
@@ -514,8 +511,8 @@ fn answer(mut res: ureq::http::Response<ureq::Body>) -> std::result::Result<serd
 /// Joins as a tester, with Projord's receipt for joining by voice (training_voice.rs): the
 /// service requires it, uses each receipt once, and checks where the connection comes from.
 pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
-    if !cfg!(windows) {
-        bail!("Tester recording works on Windows only for now.");
+    if let Some(why) = unsupported() {
+        bail!("{why}");
     }
     let url = format!("{SERVICE}/v1/join");
     crate::gate::check(&url)?;
@@ -755,24 +752,34 @@ fn unsend(id: &str) -> Result<()> {
     answer(res).map(|_| ()).map_err(|(_, m)| anyhow!(m))
 }
 
+/// Why this computer can't join the Training Program at all, if it can't: it records on
+/// Windows, macOS and Linux (os.rs says what each records).
+pub fn unsupported() -> Option<&'static str> {
+    (!cfg!(any(windows, unix))).then_some("Training works on Windows, macOS and Linux only.")
+}
+
+/// The keys that pause and resume recording here ("Control+Option+P" on a Mac).
+pub const PAUSE_KEYS: &str = os::PAUSE_KEYS;
+
+/// What a member needs to allow before the screen and keys can be recorded, said after joining:
+/// macOS asks for Screen Recording and Input Monitoring (the system's own windows open for
+/// them). None when nothing is missing.
+pub fn permissions() -> Option<String> {
+    os::ask_permissions()
+}
+
 /// Starts recording and uploading, if this copy is a tester. Safe to call more than once.
 pub fn start() {
-    if !cfg!(windows) || !joined() || STARTED.swap(true, Ordering::Relaxed) {
+    if unsupported().is_some() || !joined() || STARTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let _ = std::thread::Builder::new().name("tester-record".into()).spawn(|| {
-        #[cfg(windows)]
-        imp::record_loop();
-    });
+    let _ = std::thread::Builder::new().name("tester-record".into()).spawn(imp::record_loop);
     let _ = std::thread::Builder::new().name("tester-upload".into()).spawn(upload_loop);
 }
 
 /// Lists the visible windows and whether each would be recorded: Panoram --tester-windows.
 pub fn windows_report() -> Vec<String> {
-    #[cfg(windows)]
-    return imp::windows_report();
-    #[cfg(not(windows))]
-    vec![]
+    imp::windows_report()
 }
 
 /// Times each part of the per-picture window check, for every visible window and for the
@@ -790,10 +797,7 @@ pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
     if let Ok(mut t) = TEST_ONLY.lock() {
         *t = Some(title.to_lowercase());
     }
-    #[cfg(windows)]
-    {
-        let _ = std::thread::Builder::new().name("tester-record".into()).spawn(imp::record_loop);
-    }
+    let _ = std::thread::Builder::new().name("tester-record".into()).spawn(imp::record_loop);
     std::thread::sleep(Duration::from_secs(secs));
     if let Ok(mut t) = TEST_ONLY.lock() {
         *t = None;
@@ -809,8 +813,8 @@ pub fn dry_run(title: &str, secs: u64) -> Vec<Pending> {
 
 /// Checks the whole upload path with a made-up clip (plain colored frames, nothing from the
 /// screen), using this copy's membership (joining needs a spoken agreement): uploads it, then
-/// deletes that one recording again. `Panoram --tester-upload-check`.
-#[cfg(windows)]
+/// deletes that one recording again. `Panoram --tester-upload-check` (Windows' command line).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn upload_check() -> Result<String> {
     let token = with(false, |s| s.as_ref().map(|s| s.token.clone()).unwrap_or_default());
     if token.is_empty() {
@@ -1004,12 +1008,13 @@ fn prune_sent() {
 }
 
 /// Password managers: never recorded (lowercase program file names, without .exe).
+/// The Mac's Keychain Access and Passwords, GNOME's Passwords and Keys (seahorse) and Secrets, and
+/// KDE's wallet manager are password managers too.
 const PASSWORD_MANAGERS: &[&str] = &[
-    "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "keeper", "keeperpasswordmanager",
-    "enpass", "nordpass", "roboform", "protonpass", "proton pass", "passwordsafe", "pwsafe", "sticky password",
+    "1password", "1password 7", "bitwarden", "keepass", "keepass2", "keepassxc", "lastpass", "dashlane", "keeper",
+    "keeperpasswordmanager", "enpass", "nordpass", "roboform", "protonpass", "proton pass", "passwordsafe", "pwsafe",
+    "sticky password", "keychain access", "passwords", "seahorse", "secrets", "kwalletmanager5", "kwalletmanager6",
 ];
-/// Windows sign-in, lock and security prompts.
-const SECURITY: &[&str] = &["consent", "credentialuibroker", "logonui", "lockapp", "securityhealthhost", "userprofilemanager"];
 
 /// A private browsing window, told by its title (Edge, Firefox).
 fn private_title(title: &str) -> bool {
@@ -1017,16 +1022,12 @@ fn private_title(title: &str) -> bool {
     t.contains("inprivate") || t.contains("private browsing") || t.contains("incognito")
 }
 
-#[cfg(windows)]
+/// The recorder, the same on every platform: what differs (the window in front, the keyboard and
+/// mouse, password fields) is in os.rs.
 mod imp {
+    use super::os::{self, Wid};
     use super::*;
-    use crate::recorder::{
-        app_name, change, client_rect, cursor_in, exe_path, refresh_hz, shrink, take_inputs, title, touched, Clip, Grabber, RawInput,
-        INPUTS_NOTE, INPUT_OWNER, MANUAL_WANTS,
-    };
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use crate::recorder::{change, refresh_hz, shrink, take_inputs, touched, Clip, Grabber, INPUTS_NOTE, INPUT_OWNER, MANUAL_WANTS};
 
     /// No input for this long and nothing moving: frames are left out.
     const IDLE_AFTER: Duration = Duration::from_secs(5);
@@ -1040,6 +1041,7 @@ mod imp {
         program: String,
         /// A private/incognito browser window.
         private: bool,
+        pid: u32,
     }
 
     /// The clip being recorded.
@@ -1154,117 +1156,6 @@ mod imp {
         }
     }
 
-    fn down(vk: u16) -> bool {
-        (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
-    }
-
-    /// Chromium browsers don't say "incognito" in the title; their toolbar does.
-    fn chromium_private(uia: &uiautomation::UIAutomation, hwnd: isize, stem: &str) -> bool {
-        let word = match stem {
-            "chrome" | "vivaldi" | "chromium" => "Incognito",
-            "brave" | "opera" | "opera_gx" => "Private",
-            _ => return false,
-        };
-        let Ok(window) = uia.element_from_handle(uiautomation::types::Handle::from(hwnd)) else { return true };
-        uia.create_matcher().from(window).depth(12).timeout(0).contains_name(word).find_first().is_ok()
-    }
-
-    /// The field with the keyboard is a password field, as UI Automation says (browsers, modern apps).
-    fn password_focused(uia: &uiautomation::UIAutomation) -> bool {
-        uia.get_focused_element().and_then(|e| e.is_password()).unwrap_or(false)
-    }
-
-    // Asking UI Automation waits for the program in front to answer, which a game does about
-    // once per frame it draws: up to 200 ms a picture while it loads. So the recorder asks again
-    // only when Windows says the keyboard moved (FOCUS_MOVES counts that). A slower check on its
-    // own thread (POLLED_PASSWORD) backs it up: it can only add a password field, never remove one.
-    static FOCUS_MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static FOCUS_WATCHED: AtomicBool = AtomicBool::new(false);
-    static POLLED_PASSWORD: AtomicBool = AtomicBool::new(false);
-    /// How often the backup check looks at the field with the keyboard.
-    const POLL_EVERY: Duration = Duration::from_millis(250);
-
-    unsafe extern "system" fn on_focus(
-        _: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
-        _: u32,
-        _: HWND,
-        _: i32,
-        _: i32,
-        _: u32,
-        _: u32,
-    ) {
-        FOCUS_MOVES.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Starts counting focus moves and the backup check, once.
-    fn watch_focus() {
-        if FOCUS_WATCHED.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let hooked = std::thread::Builder::new().name("tester-focus".into()).spawn(|| unsafe {
-            use windows_sys::Win32::UI::Accessibility::SetWinEventHook;
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                DispatchMessageW, GetMessageW, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT,
-                WINEVENT_SKIPOWNPROCESS,
-            };
-            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-            let a = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, std::ptr::null_mut(), Some(on_focus), 0, 0, flags);
-            let b = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_focus), 0, 0, flags);
-            if a.is_null() || b.is_null() {
-                // Without the hooks the recorder asks UI Automation for every picture, as before.
-                FOCUS_WATCHED.store(false, Ordering::SeqCst);
-                return;
-            }
-            // The hooks are delivered while this thread handles its messages.
-            let mut msg: MSG = std::mem::zeroed();
-            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                DispatchMessageW(&msg);
-            }
-        });
-        if hooked.is_err() {
-            FOCUS_WATCHED.store(false, Ordering::SeqCst);
-            return;
-        }
-        let _ = std::thread::Builder::new().name("tester-password-poll".into()).spawn(|| {
-            let Ok(uia) = uiautomation::UIAutomation::new() else { return };
-            loop {
-                if SHUTDOWN.load(Ordering::Relaxed) {
-                    return;
-                }
-                POLLED_PASSWORD.store(active() && password_focused(&uia), Ordering::SeqCst);
-                std::thread::sleep(POLL_EVERY);
-            }
-        });
-    }
-
-    /// The same for classic Windows text boxes, which UI Automation doesn't always flag: the
-    /// focused box hides what's typed in it.
-    fn classic_password_focused(hwnd: HWND) -> bool {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetClassNameW, GetGUIThreadInfo, GetWindowLongW, SendMessageTimeoutW, GUITHREADINFO, GWL_STYLE, SMTO_ABORTIFHUNG,
-        };
-        const ES_PASSWORD: u32 = 0x20;
-        const EM_GETPASSWORDCHAR: u32 = 0xD2;
-        let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
-        let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-        if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 || info.hwndFocus.is_null() {
-            return false;
-        }
-        let focus = info.hwndFocus;
-        let mut class = [0u16; 128];
-        let n = unsafe { GetClassNameW(focus, class.as_mut_ptr(), class.len() as i32) };
-        if !String::from_utf16_lossy(&class[..n.max(0) as usize]).to_lowercase().contains("edit") {
-            return false;
-        }
-        if unsafe { GetWindowLongW(focus, GWL_STYLE) } as u32 & ES_PASSWORD != 0 {
-            return true;
-        }
-        let mut hidden: usize = 0;
-        let ok = unsafe { SendMessageTimeoutW(focus, EM_GETPASSWORDCHAR, 0, 0, SMTO_ABORTIFHUNG, 50, &mut hidden) };
-        ok != 0 && hidden != 0
-    }
-
     fn close(open: Option<Open>) {
         let Some(o) = open else { return };
         let frames = o.clip.frames;
@@ -1347,12 +1238,10 @@ mod imp {
 
     /// Tells what a window is and whether it may be recorded.
     pub struct Watch {
-        uia: Option<uiautomation::UIAutomation>,
+        /// Password fields and private windows (os.rs).
+        guard: os::Guard,
         own_pid: u32,
         seen: HashMap<isize, Seen>,
-        /// What UI Automation last said about the field with the keyboard: (focus moves counted
-        /// before asking, the window then in front, password field).
-        asked: Option<(u64, isize, bool)>,
         /// The last check's window: (program, file name, title), when there was one, and whether
         /// nothing said may be kept while it's in front (said.rs): a password field or manager, a
         /// sign-in prompt, a private window, a blocked program or a test run.
@@ -1362,61 +1251,40 @@ mod imp {
 
     impl Watch {
         pub fn new() -> Watch {
-            Watch { uia: uiautomation::UIAutomation::new().ok(), own_pid: std::process::id(), seen: HashMap::new(), asked: None, last: None, never: false }
-        }
-
-        /// Whether the field with the keyboard is a password field, asking UI Automation only
-        /// when the keyboard moved since it last did (or for every picture without the hooks).
-        fn password_selected(&mut self, key: isize) -> bool {
-            let Some(uia) = self.uia.as_ref() else { return false };
-            if !FOCUS_WATCHED.load(Ordering::SeqCst) {
-                return password_focused(uia);
-            }
-            // Counted before asking, so a move while it asks is asked about next time.
-            let moves = FOCUS_MOVES.load(Ordering::SeqCst);
-            let pw = match self.asked {
-                Some((m, k, pw)) if m == moves && k == key => pw,
-                _ => {
-                    let pw = password_focused(uia);
-                    self.asked = Some((moves, key, pw));
-                    pw
-                }
-            };
-            pw || POLLED_PASSWORD.load(Ordering::SeqCst)
+            Watch { guard: os::Guard::new(), own_pid: std::process::id(), seen: HashMap::new(), last: None, never: false }
         }
 
         /// The window, if it may be recorded; else why not. `in_front`: also check the field
         /// that has the keyboard (only the window in front has one).
-        pub fn check(&mut self, hwnd: HWND, in_front: bool) -> std::result::Result<Seen, String> {
+        pub fn check(&mut self, w: Wid, in_front: bool) -> std::result::Result<Seen, String> {
             self.last = None;
             self.never = false;
-            let r = self.check_window(hwnd, in_front);
+            let r = self.check_window(w, in_front);
             // Refusals for these windows: everything but Panoram in front and today's limit.
             self.never = r.is_err() && self.last.is_some() && !matches!(&r, Err(why) if why.starts_with("today's "));
             r
         }
 
-        fn check_window(&mut self, hwnd: HWND, in_front: bool) -> std::result::Result<Seen, String> {
-            if hwnd.is_null() {
+        fn check_window(&mut self, w: Wid, in_front: bool) -> std::result::Result<Seen, String> {
+            if w == 0 {
                 return Err("nothing is in front".into());
             }
-            let key = hwnd as isize;
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            let key = w;
+            let pid = os::pid(w);
             if pid == self.own_pid {
                 return Err("Panoram is in front".into());
             }
-            let t = title(hwnd);
+            let t = os::title(w);
             if self.seen.get(&key).is_none_or(|s| s.title != t) {
-                let exe = exe_path(hwnd);
-                let stem = exe.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let exe = os::exe_path(w);
+                let stem = os::stem(exe.as_deref());
                 // Whether a browser window is private doesn't change, so it's looked up once.
                 let private = match self.seen.get(&key) {
                     Some(s) => s.private,
-                    None => self.uia.as_ref().is_some_and(|u| chromium_private(u, key, &stem)),
+                    None => self.guard.private(w, pid, &stem),
                 };
-                let program = app_name(exe.as_deref(), &t);
-                self.seen.insert(key, Seen { stem, exe, title: t, program, private });
+                let program = os::app_name(exe.as_deref(), &t);
+                self.seen.insert(key, Seen { stem, exe, title: t, program, private, pid });
             }
             let s = self.seen[&key].clone();
             self.last = Some((s.program.clone(), s.stem.clone(), s.title.clone()));
@@ -1428,8 +1296,8 @@ mod imp {
             if PASSWORD_MANAGERS.contains(&s.stem.as_str()) || PASSWORD_MANAGERS.contains(&s.program.to_lowercase().as_str()) {
                 return Err("a password manager is in front".into());
             }
-            if SECURITY.contains(&s.stem.as_str()) {
-                return Err("a Windows sign-in or security prompt is in front".into());
+            if os::SECURITY.contains(&s.stem.as_str()) {
+                return Err(os::SECURITY_PROMPT.into());
             }
             if s.private || private_title(&s.title) {
                 return Err("a private browsing window is in front".into());
@@ -1437,8 +1305,13 @@ mod imp {
             if blocked().iter().any(|b| b.eq_ignore_ascii_case(&s.program) || b.eq_ignore_ascii_case(&s.stem)) {
                 return Err(format!("you blocked {}", s.program));
             }
-            if in_front && (classic_password_focused(hwnd) || self.password_selected(key)) {
-                return Err("a password field is selected".into());
+            if in_front {
+                match self.guard.password(w, pid) {
+                    Some(false) => {}
+                    Some(true) => return Err("a password field is selected".into()),
+                    // Not known yet for this window: nothing until it is.
+                    None => return Err("checking whether a password field is selected".into()),
+                }
             }
             let done = with(false, |st| st.as_ref().and_then(|st| st.seconds.get(&s.program).copied()).unwrap_or(0.0));
             if done >= PER_PROGRAM_DAY_S {
@@ -1450,43 +1323,27 @@ mod imp {
 
     /// Every visible window, and whether it would be recorded (for checking the rules).
     pub fn windows_report() -> Vec<String> {
-        use windows_sys::Win32::Foundation::LPARAM;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
-        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
-            let out = &mut *(l as *mut Vec<isize>);
-            if IsWindowVisible(h) != 0 && !title(h).is_empty() {
-                out.push(h as isize);
-            }
-            1
-        }
-        let mut hwnds: Vec<isize> = vec![];
-        unsafe { EnumWindows(Some(each), &mut hwnds as *mut _ as LPARAM) };
-        let fg = unsafe { GetForegroundWindow() };
+        let fg = os::front();
         let mut watch = Watch::new();
-        hwnds
+        watch.guard.start();
+        os::visible()
             .into_iter()
-            .map(|h| {
-                let hwnd = h as HWND;
-                let verdict = match watch.check(hwnd, hwnd == fg) {
+            .map(|w| {
+                let verdict = match watch.check(w, w == fg) {
                     Ok(s) => format!("RECORD  {} [{}]", s.program, s.stem),
                     Err(why) => format!("skip    ({why})"),
                 };
-                let t: String = title(hwnd).chars().take(60).collect();
+                let t: String = os::title(w).chars().take(60).collect();
                 format!("{verdict}  \u{2014} {t}")
             })
             .collect()
     }
 
+    #[cfg(windows)]
     pub fn check_bench() -> Vec<String> {
-        use windows_sys::Win32::Foundation::LPARAM;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
-        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
-            let out = &mut *(l as *mut Vec<isize>);
-            if IsWindowVisible(h) != 0 && !title(h).is_empty() {
-                out.push(h as isize);
-            }
-            1
-        }
+        use crate::recorder::{app_name, client_rect, exe_path, title};
+        use os::{chromium_private, classic_password_focused, password_focused, watch_focus};
+        use windows_sys::Win32::Foundation::HWND;
         fn ms<R>(n: u32, mut f: impl FnMut() -> R) -> f64 {
             let t = Instant::now();
             for _ in 0..n {
@@ -1494,8 +1351,7 @@ mod imp {
             }
             t.elapsed().as_secs_f64() * 1000.0 / n as f64
         }
-        let mut hwnds: Vec<isize> = vec![];
-        unsafe { EnumWindows(Some(each), &mut hwnds as *mut _ as LPARAM) };
+        let hwnds = os::visible();
         let uia = uiautomation::UIAutomation::new().ok();
         let mut out = vec![];
         if let Some(u) = uia.as_ref() {
@@ -1515,7 +1371,7 @@ mod imp {
                 ms(20, || exe_path(hwnd)),
                 ms(50, || classic_password_focused(hwnd)),
                 private,
-                ms(50, || watch.check(hwnd, true).is_ok()),
+                ms(50, || watch.check(h, true).is_ok()),
             ));
             // What censoring would read in it, and how long that takes (censor.rs).
             if let Some(rect) = client_rect(hwnd) {
@@ -1528,15 +1384,13 @@ mod imp {
     }
 
     pub fn record_loop() {
-        unsafe {
-            windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        }
+        os::dpi_aware();
         remove_unfinished();
-        watch_focus();
         let mut watch = Watch::new();
+        watch.guard.start();
         // While nothing is being recorded, the window in front is checked this often.
         let looking = Duration::from_millis(25);
-        let mut input: Option<(RawInput, std::sync::MutexGuard<'static, ()>)> = None;
+        let mut input: Option<(os::Input, std::sync::MutexGuard<'static, ()>)> = None;
         let mut open: Option<Open> = None;
         let mut hz = 60;
         let mut grab = Grabber::at(hz);
@@ -1599,7 +1453,7 @@ mod imp {
                     std::thread::sleep(Duration::from_millis(300));
                     continue;
                 };
-                match RawInput::start() {
+                match os::Input::start() {
                     Ok(raw) => input = Some((raw, guard)),
                     Err(e) => {
                         set_live(None, Some(format!("can't watch the keyboard and mouse: {e}")));
@@ -1622,16 +1476,16 @@ mod imp {
             let step = last.elapsed().min(FLOOR * 10);
             last = Instant::now();
 
-            // Ctrl+Alt+P pauses and resumes.
-            let hotkey = down(VK_CONTROL) && down(VK_MENU) && down(b'P' as u16);
+            let mut inputs = take_inputs();
+            // Ctrl+Alt+P (Control+Option+P on a Mac) pauses and resumes.
+            let hotkey = os::pause_keys(&inputs);
             if hotkey && !hotkey_was {
                 set_paused(!paused());
             }
             hotkey_was = hotkey;
-            let mut inputs = take_inputs();
 
-            let fg = unsafe { GetForegroundWindow() };
-            let key = fg as isize;
+            let fg = os::front();
+            let key = fg;
             let sleeping = asleep() && test_only().is_none();
             let paused_now = (paused() || sleeping) && test_only().is_none();
             if paused_now && open.is_some() {
@@ -1644,7 +1498,7 @@ mod imp {
             }
             said::tick(paused_now);
             let t_check = Instant::now();
-            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { "paused (Ctrl+Alt+P, or ask Pano to go on)".to_string() }) } else { watch.check(fg, true) } {
+            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { format!("paused ({}, or ask Pano to go on)", os::PAUSE_KEYS) }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
                     shown = None;
@@ -1680,14 +1534,29 @@ mod imp {
                 shown = None;
             }
             let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
-            let Some(rect) = client_rect(fg) else { continue };
+            // Where the screen can't be recorded (Wayland, or a Mac that hasn't allowed it yet),
+            // what's said is still kept under the program's name, with the same rules.
+            let Some(rect) = os::screen_why_not().map_or_else(|| os::client_rect(fg), |why| {
+                said::set_front(said::Front::Program {
+                    program: s.program.clone(),
+                    clip: None,
+                    place: censor::place_of_program(&s.stem, &s.program).or_else(|| censor::place_of_title(&s.title)).map(censor::Place::name),
+                });
+                if let Some(o) = open.as_mut() {
+                    o.clip.gap();
+                }
+                set_live(None, Some(why));
+                None
+            }) else {
+                continue;
+            };
             if open.is_none() {
                 // As often as this window's monitor shows a new picture.
                 hz = refresh_hz(rect).min(MAX_CAPTURE_FPS);
                 grab.set_fps(hz);
             }
             let t_grab = Instant::now();
-            let pointer = cursor_in(rect);
+            let pointer = os::cursor_in(rect);
             let Some((rgb, (square, square_at), size)) = grab.grab_detail(rect, WIDTH, HEIGHT, pointer.unwrap_or([0.5, 0.5]), DETAIL_SHARE, DETAIL_SIZE)
             else {
                 continue;
@@ -1704,6 +1573,7 @@ mod imp {
             }
             let front = censor::Front {
                 hwnd: key,
+                pid: s.pid,
                 title: &s.title,
                 rect,
                 hint: censor::place_of_program(&s.stem, &s.program).or_else(|| censor::place_of_title(&s.title)),
@@ -2111,7 +1981,6 @@ mod tests {
 
     /// A real clip, recorded locked, then thinned and sealed: meta.json (opened with the test's
     /// private key, as Projord's service would) says it was thinned.
-    #[cfg(windows)]
     #[test]
     fn real_clip_thinned_and_sealed() {
         let (private, public) = lock::tests::recipient();
@@ -2142,7 +2011,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(windows)]
     fn nothing_readable_before_real(dir: &std::path::Path) {
         for f in ["video.h264", "detail.h264", "frames.jsonl"] {
             let bytes = std::fs::read(dir.join(f)).unwrap();

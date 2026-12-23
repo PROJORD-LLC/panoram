@@ -2,7 +2,8 @@
 //!
 //! Mail, chat and banking stay in the recordings, so Pano learns to use them, but what's in them
 //! doesn't. Each picture is checked against what the window's accessibility interface says is
-//! on screen (UI Automation on Windows): every element's text and where it is.
+//! on screen (UI Automation on Windows, the accessibility interface on macOS, AT-SPI on Linux):
+//! every element's text and where it is.
 //!
 //! - **Mail, chat and bank windows** ([`place_of_program`], [`place_of_host`], [`place_of_title`]):
 //!   mail, messaging and money programs, and browsers showing a webmail, messaging or banking site (read from the
@@ -768,6 +769,8 @@ pub enum Decision {
 /// What's known about the window in front when a picture is taken.
 pub struct Front<'a> {
     pub hwnd: isize,
+    /// The window's program (macOS and Linux find its accessibility tree by it).
+    pub pid: u32,
     pub title: &'a str,
     pub rect: (i32, i32, u32, u32),
     /// Mail, chat or bank, known from the program or title.
@@ -818,20 +821,22 @@ pub fn decide(f: &Front, latest: Option<&Reading>) -> Decision {
 }
 
 /// Reads windows in front on its own thread, so asking a slow program never holds up recording.
-#[cfg(windows)]
 pub mod live {
     use super::*;
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
+    #[cfg(windows)]
     use uiautomation::types::{ControlType, ElementMode, Handle, TreeScope, UIProperty};
 
     #[derive(Clone)]
-    struct Want {
-        hwnd: isize,
-        title: String,
-        rect: (i32, i32, u32, u32),
+    pub(in crate::tester) struct Want {
+        pub hwnd: isize,
+        #[cfg_attr(windows, allow(dead_code))] // the Mac and Linux readers find the window by its program
+        pub pid: u32,
+        pub title: String,
+        pub rect: (i32, i32, u32, u32),
         hint: Option<Place>,
-        browser: bool,
+        pub browser: bool,
         after: Instant,
     }
 
@@ -867,7 +872,7 @@ pub mod live {
         /// latest one doesn't fit it.
         pub fn decide(&self, f: &Front) -> Decision {
             let Ok(mut s) = self.shared.0.lock() else { return Decision::Wait("the window reader stopped") };
-            let want = Want { hwnd: f.hwnd, title: f.title.to_string(), rect: f.rect, hint: f.hint, browser: f.browser, after: f.changed_at };
+            let want = Want { hwnd: f.hwnd, pid: f.pid, title: f.title.to_string(), rect: f.rect, hint: f.hint, browser: f.browser, after: f.changed_at };
             let changed = s.want.as_ref().is_none_or(|w| w.hwnd != want.hwnd || w.title != want.title || w.rect != want.rect || w.after != want.after);
             s.want = Some(want);
             let latest = s.latest.clone();
@@ -903,10 +908,10 @@ pub mod live {
     }
 
     fn run(shared: Arc<(Mutex<Shared>, Condvar)>) {
-        unsafe {
-            windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        }
+        super::super::os::dpi_aware();
+        #[cfg(windows)]
         let uia = uiautomation::UIAutomation::new().ok();
+        #[cfg(windows)]
         let request = uia.as_ref().and_then(|u| cache_request(u).ok());
         loop {
             let want = {
@@ -925,10 +930,14 @@ pub mod live {
                 }
             };
             let started = Instant::now();
+            #[cfg(windows)]
             let result = match (uia.as_ref(), request.as_ref()) {
                 (Some(u), Some(req)) => read(u, req, &want),
                 _ => Err("UI Automation isn't available".to_string()),
             };
+            // macOS and Linux read through os.rs; the plan is made the same way.
+            #[cfg(not(windows))]
+            let result = super::super::os::read(&want).map(|elements| plan(&elements, want.hint, want.browser));
             let reading = Reading { hwnd: want.hwnd, title: want.title, rect: want.rect, started, result };
             if let Ok(mut s) = shared.0.lock() {
                 s.latest = Some(Arc::new(reading));
@@ -936,6 +945,7 @@ pub mod live {
         }
     }
 
+    #[cfg(windows)]
     fn cache_request(uia: &uiautomation::UIAutomation) -> uiautomation::Result<uiautomation::core::UICacheRequest> {
         let req = uia.create_cache_request()?;
         for p in [
@@ -955,6 +965,7 @@ pub mod live {
         Ok(req)
     }
 
+    #[cfg(windows)]
     fn kind_of(t: Option<ControlType>) -> Kind {
         match t {
             Some(ControlType::Button | ControlType::SplitButton | ControlType::HeaderItem) => Kind::Button,
@@ -979,6 +990,7 @@ pub mod live {
         }
     }
 
+    #[cfg(windows)]
     /// Every element of the window, with its text and box, in one request.
     fn read(uia: &uiautomation::UIAutomation, req: &uiautomation::core::UICacheRequest, w: &Want) -> Result<Plan, String> {
         let window = uia.element_from_handle(Handle::from(w.hwnd)).map_err(|e| e.to_string())?;
@@ -1012,13 +1024,14 @@ pub mod live {
         Ok(plan(&elements, w.hint, w.browser))
     }
 
+    #[cfg(windows)]
     /// Reads a window once, the way the recorder does, and says what it found and how long it
     /// took (Panoram --check-bench).
     pub fn bench(hwnd: isize, title: &str, rect: (i32, i32, u32, u32), stem: &str, program: &str) -> String {
         let Ok(uia) = uiautomation::UIAutomation::new() else { return "no UI Automation".into() };
         let Ok(req) = cache_request(&uia) else { return "no cache request".into() };
         let hint = place_of_program(stem, program).or_else(|| place_of_title(title));
-        let w = Want { hwnd, title: title.into(), rect, hint, browser: is_browser(stem), after: Instant::now() };
+        let w = Want { hwnd, pid: 0, title: title.into(), rect, hint, browser: is_browser(stem), after: Instant::now() };
         let t = Instant::now();
         let got = read(&uia, &req, &w);
         let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -1283,7 +1296,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let t0 = Instant::now();
         let later = t0 + Duration::from_millis(100);
-        let front = |hint, browser, changed_at| Front { hwnd: 7, title: "Inbox - Gmail", rect: (0, 0, 1000, 800), hint, browser, changed_at };
+        let front = |hint, browser, changed_at| Front { hwnd: 7, pid: 0, title: "Inbox - Gmail", rect: (0, 0, 1000, 800), hint, browser, changed_at };
         let gmail = vec![
             el(Kind::Document, "Gmail", "https://mail.google.com/mail/u/0/", [0.0, 0.1, 1.0, 1.0]),
             el(Kind::Text, "Jordan Miller", "", [0.2, 0.3, 0.3, 0.33]),

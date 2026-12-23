@@ -132,8 +132,9 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Also the island bar's window (bar_window/x11.rs): its input shape lets clicks through, and RandR
-# finds the main monitor. Both are only more of x11rb's own protocol code.
-x11rb = { version = "0.13", features = ["randr", "shape"] }
+# finds the main monitor; XInput gives the Training Program the keyboard and mouse on X11
+# (tester/os/linux.rs). All only more of x11rb's own protocol code.
+x11rb = { version = "0.13", features = ["randr", "shape", "xinput"] }
 # The island bar on Wayland desktops with layer-shell (bar_window/wayland.rs): the versions winit
 # already brings in.
 smithay-client-toolkit = { version = "0.19", default-features = false }
