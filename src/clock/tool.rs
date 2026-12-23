@@ -56,7 +56,7 @@ fn stop() -> String {
     if crate::chime::stop_ring() { "The ring stopped.".into() } else { "Nothing is ringing.".into() }
 }
 
-/// Snoozes a ring: `seconds`, or `minutes`, or ten minutes.
+/// Snoozes a ring: `seconds`, or `minutes`, or 9 minutes (the scheduler's snooze).
 fn snooze(input: &Value) -> String {
     let after = input.get("seconds").and_then(Value::as_u64).or_else(|| input.get("minutes").and_then(Value::as_u64).map(|m| m * 60)).filter(|s| *s > 0).map(Duration::from_secs);
     match super::snooze(after) {

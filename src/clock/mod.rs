@@ -5,8 +5,10 @@
 //!
 //! - [`timer`]: timers that count down, kept across a restart by their end time.
 //! - [`alarm`]: alarms at a time of day, once or repeating, kept in clock.json.
-//! - One ringing state for both: [`rang`] rings (chime.rs `ring`, until stopped) and hands the
-//!   ring to the engine to say; [`snooze`] rings it again later as the same timer or alarm.
+//! - Ringing goes through Panoram's one scheduler for what needs attention (interruptions.rs,
+//!   WIDGETS.md "Clock: the hookup"): each timer and alarm is held there by its time
+//!   ([`schedule`]), rung asleep or awake with Panoram's ring (chime.rs `ring`, until stopped),
+//!   and Pano says which one it was ([`fired`]). [`snooze`] rings it again later as itself.
 //! - Their list is the list widget (widgets/list.rs), with a clock face for each.
 
 pub mod alarm;
@@ -18,7 +20,7 @@ pub mod tool;
 pub mod wake;
 
 use chrono::NaiveTime;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 /// Held by each test that sets, lists or cancels timers, since they share one list.
 #[cfg(test)]
@@ -36,7 +38,7 @@ pub enum What {
     Alarm(NaiveTime),
 }
 
-/// A timer or alarm that rang, for what rings and says so ([`on_ring`]).
+/// A timer or alarm that rang, for what Pano says ([`fired`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rung {
     pub what: What,
@@ -46,25 +48,68 @@ pub struct Rung {
     pub label: Option<String>,
 }
 
-type Ringer = Arc<dyn Fn(Rung) + Send + Sync>;
+/// Clock among installed items, and to the scheduler.
+pub const ITEM: &str = "connector:clock";
 
-/// What happens when one rings: set by the engine (ring, show and say it).
-static RINGER: Mutex<Option<Ringer>> = Mutex::new(None);
-/// The last that rang, for a snooze.
+/// The last that rang, for a snooze and for a snoozed one ringing again.
 static LAST: Mutex<Option<Rung>> = Mutex::new(None);
 
-/// Sets what happens when a timer or alarm rings, replacing what was set before.
-pub fn on_ring(f: impl Fn(Rung) + Send + Sync + 'static) {
-    *RINGER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+/// The scheduler's alert a timer or alarm rings as.
+pub(crate) fn alert_of(what: What) -> &'static str {
+    match what {
+        What::Timer(_) => "timer",
+        What::Alarm(_) => "alarm",
+    }
 }
 
-/// A timer or alarm rings: through [`on_ring`], or the ring alone before Pano has been awake.
-pub(crate) fn rang(rung: Rung) {
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(rung.clone());
-    let ringer = RINGER.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match ringer {
-        Some(r) => r(rung),
-        None => crate::chime::ring(),
+/// A moment in whole seconds since 1970, rounded up, as the scheduler keeps it.
+pub(crate) fn secs(t: chrono::DateTime<chrono::Utc>) -> u64 {
+    (t.timestamp() + i64::from(t.timestamp_subsec_nanos() > 0)).max(0) as u64
+}
+
+/// Holds one ring with the scheduler (not in tests: it writes Panoram's own data folder).
+pub(crate) fn schedule(alert: &str, at: u64) {
+    if cfg!(test) {
+        return;
+    }
+    if let Err(e) = crate::interruptions::schedule(ITEM, alert, at) {
+        crate::logs::append("clock", &format!("couldn't hold the {alert} at {at}: {e:#}"));
+    }
+}
+
+/// Drops one ring the scheduler holds: a timer or alarm cancelled, changed or moved on.
+pub(crate) fn unschedule(alert: &str, at: u64) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = crate::interruptions::cancel(ITEM, alert, at);
+}
+
+/// The scheduler rang `alert` (interruptions.rs, through `on_own_line`): the timers or alarms due
+/// now are taken off or moved on, and Pano's line says which, with what each was for. A snooze
+/// the scheduler set itself (asleep, "later") says the last again.
+pub(crate) fn fired(alert: &str) -> Option<String> {
+    let now = crate::exact::Now::now();
+    let mut rung = timer::take_due(alert, now.utc);
+    if alert == "alarm" {
+        rung.extend(alarm::due(now).into_iter().map(|a| Rung { what: What::Alarm(a.at), lang: a.lang, label: a.label }));
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = rung.last() {
+        *last = Some(r.clone());
+    } else if let Some(r) = last.clone().filter(|r| alert_of(r.what) == alert) {
+        rung.push(r);
+    }
+    drop(last);
+    let lines: Vec<String> = rung.iter().map(say_rung).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
+}
+
+/// What Pano says when one rings: a timer's end, or which alarm it is.
+fn say_rung(r: &Rung) -> String {
+    match r.what {
+        What::Timer(total) => crate::exact::say::timer_done(r.lang, total, r.label.as_deref()),
+        What::Alarm(at) => say::rang(r.lang, at, r.label.as_deref()),
     }
 }
 
@@ -161,15 +206,19 @@ pub fn list_items(code: &str, now: crate::exact::Now) -> Vec<crate::widgets::lis
     rows.into_iter().map(|(_, i)| i).collect()
 }
 
-/// At start: timers and alarms kept from before come back, alarms are watched for, and the next
-/// one wakes the computer where it can ([`wake`]).
+/// At start, before the scheduler starts: timers and alarms kept from before come back and are
+/// held by it, Pano's line for each ring is set, and the next alarm wakes the computer where it
+/// can ([`wake`]).
 pub fn start() {
+    crate::interruptions::on_own_line(ITEM, fired);
     store::load();
-    alarm::watch();
+    let now = crate::exact::Now::now();
+    alarm::skip_missed(now);
+    alarm::hold_all(now);
 }
 
-/// How long a snooze lasts when no time is said.
-pub const SNOOZE: Duration = Duration::from_secs(10 * 60);
+/// How long a snooze lasts when no time is said: the scheduler's own.
+pub const SNOOZE: Duration = crate::interruptions::SNOOZE;
 
 /// What someone said to a ringing timer or alarm, in any of Pano's languages.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -266,21 +315,29 @@ mod tests {
         alarm::cancel_all();
     }
 
-    /// A snooze rings again as what rang, after the time said or ten minutes.
+    /// A snooze rings again as what rang, after the time said or the scheduler's 9 minutes.
     #[test]
     fn snooze_rings_again_as_itself() {
         let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
         timer::cancel_all();
+        alarm::cancel_all();
         assert_eq!(snooze(None), None, "nothing rang");
         let seven = NaiveTime::from_hms_opt(7, 0, 0).unwrap();
-        rang(Rung { what: What::Alarm(seven), lang: "es", label: Some("gym".into()) });
+        *LAST.lock().unwrap() = Some(Rung { what: What::Alarm(seven), lang: "es", label: Some("gym".into()) });
+        crate::chime::ring();
         assert!(crate::chime::ringing());
         assert_eq!(snooze(Some(Duration::from_secs(300))), Some(Duration::from_secs(300)));
         assert!(!crate::chime::ringing());
         let t = timer::kept();
         assert_eq!(t.len(), 1);
         assert_eq!((t[0].total, t[0].lang, t[0].label.as_deref(), t[0].rings_as), (Duration::from_secs(300), "es", Some("gym"), Some(What::Alarm(seven))));
-        rang(Rung { what: What::Timer(Duration::from_secs(60)), lang: "en", label: None });
+        // It rings as the alarm, with its label.
+        let rung = timer::take_due("alarm", chrono::Utc::now() + chrono::Duration::seconds(301));
+        assert_eq!((rung.len(), rung[0].label.as_deref()), (1, Some("gym")));
+        // A snooze the scheduler set itself (asleep, "later") says the last again, as its own kind.
+        assert_eq!(fired("alarm"), Some(say::rang("es", seven, Some("gym"))));
+        assert_eq!(fired("timer"), None);
+        crate::chime::ring();
         assert_eq!(snooze(None), Some(SNOOZE));
         timer::cancel_all();
     }

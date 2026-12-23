@@ -126,31 +126,38 @@ pub fn set(spec: Spec, lang: &'static str, now: Now) -> Result<Alarm, NotSet> {
         list.push(a.clone());
         a
     };
+    super::schedule("alarm", super::secs(a.next));
     changed();
     Ok(a)
 }
 
 /// Deletes one alarm. False when there's none with that number.
 pub fn cancel(id: u64) -> bool {
-    let gone = {
+    let gone: Vec<Alarm> = {
         let mut list = alarms();
-        let before = list.len();
-        list.retain(|a| a.id != id);
-        list.len() != before
+        let (gone, kept) = std::mem::take(&mut *list).into_iter().partition(|a| a.id == id);
+        *list = kept;
+        gone
     };
-    if gone {
+    for a in &gone {
+        super::unschedule("alarm", super::secs(a.next));
+    }
+    if !gone.is_empty() {
         changed();
     }
-    gone
+    !gone.is_empty()
 }
 
 /// Deletes every alarm. Returns how many there were.
 pub fn cancel_all() -> usize {
-    let n = std::mem::take(&mut *alarms()).len();
-    if n > 0 {
+    let gone = std::mem::take(&mut *alarms());
+    for a in &gone {
+        super::unschedule("alarm", super::secs(a.next));
+    }
+    if !gone.is_empty() {
         changed();
     }
-    n
+    gone.len()
 }
 
 fn changed() {
@@ -159,19 +166,31 @@ fn changed() {
     super::wake::at(all().first().map(|a| a.next));
 }
 
-/// The alarms due at `now`: each rings (or, found too late, is passed over), then moves to its
-/// next time; one set once is gone after. Returns those that ring.
-fn due(now: Now) -> Vec<Alarm> {
+/// The alarms due at `now` (the scheduler rang "alarm", [`super::fired`]): each moves to its
+/// next time, held again by the scheduler; one set once is gone after. Returns those to say,
+/// leaving out any found more than [`MISSED`] late.
+pub(super) fn due(now: Now) -> Vec<Alarm> {
+    move_on(now, Duration::ZERO)
+}
+
+/// At start: alarms whose time passed more than [`MISSED`] ago, while Panoram was closed, move
+/// on without ringing. Those within it stay held, so the scheduler rings them now.
+pub(super) fn skip_missed(now: Now) {
+    move_on(now, MISSED);
+}
+
+/// Moves on every alarm due `after` or longer before `now`. Returns those within [`MISSED`].
+fn move_on(now: Now, after: Duration) -> Vec<Alarm> {
     let mut rings = vec![];
-    let mut moved = false;
+    let mut moved = vec![];
     {
         let mut list = alarms();
         list.retain_mut(|a| {
-            if a.next > now.utc {
+            let late = (now.utc - a.next).to_std().unwrap_or_default();
+            if a.next > now.utc || late < after {
                 return true;
             }
-            moved = true;
-            let late = (now.utc - a.next).to_std().unwrap_or_default();
+            moved.push(a.next);
             if late <= MISSED {
                 rings.push(a.clone());
             } else {
@@ -180,28 +199,30 @@ fn due(now: Now) -> Vec<Alarm> {
             match next_ring(a.at, &a.repeat, now) {
                 Some(n) if !matches!(a.repeat, Repeat::Once(_)) => {
                     a.next = n;
+                    super::schedule("alarm", super::secs(n));
                     true
                 }
                 _ => false,
             }
         });
     }
-    if moved {
+    for at in &moved {
+        // Usually already taken by the scheduler when it rang; at start, still held.
+        super::unschedule("alarm", super::secs(*at));
+    }
+    if !moved.is_empty() {
         changed();
     }
     rings
 }
 
-/// Watches for alarms, in the background, for as long as Panoram runs.
-pub(super) fn watch() {
+/// At start: each alarm still ahead is held by the scheduler exactly once, whatever it kept.
+pub(super) fn hold_all(now: Now) {
+    for a in all().into_iter().filter(|a| a.next > now.utc) {
+        super::unschedule("alarm", super::secs(a.next));
+        super::schedule("alarm", super::secs(a.next));
+    }
     super::wake::at(all().first().map(|a| a.next));
-    let _ = std::thread::Builder::new().name("alarms".into()).spawn(|| loop {
-        for a in due(Now::now()) {
-            super::rang(super::Rung { what: super::What::Alarm(a.at), lang: a.lang, label: a.label });
-        }
-        // Read against the wall clock each second, so a computer waking from sleep rings on time.
-        std::thread::sleep(Duration::from_secs(1));
-    });
 }
 
 #[cfg(test)]
@@ -282,6 +303,21 @@ mod tests {
 
     /// Several alarms, rung when due, then moved to their next time; one set once is gone, and
     /// one found long after its time doesn't ring.
+    /// At start: an alarm found less than MISSED late stays, for the scheduler to ring now; one
+    /// found later moves on without ringing.
+    #[test]
+    fn missed_while_closed() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        cancel_all();
+        let now = ny(2026, 12, 23, 6, 0);
+        let daily = set(Spec { at: hm(7, 0), repeat: Repeat::Daily, label: None }, "en", now).unwrap();
+        skip_missed(ny(2026, 12, 23, 7, 20));
+        assert_eq!(all()[0].next, daily.next, "within MISSED: kept to ring");
+        skip_missed(ny(2026, 12, 23, 8, 0));
+        assert_eq!(local(now, all()[0].next), "Thu 2026-12-24 07:00");
+        cancel_all();
+    }
+
     #[test]
     fn several_ring_when_due() {
         let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
