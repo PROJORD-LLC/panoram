@@ -288,6 +288,8 @@ pub fn esc_test() -> Result<()> {
     let fired = Arc::new(AtomicBool::new(false));
     let f = fired.clone();
     crate::hotkey::watch_escape(running.clone(), move || f.store(true, Ordering::SeqCst));
+    // Escape counts only while Pano acts: a task stands in for one.
+    let task = crate::actor::task_begin("Escape test", None);
     std::thread::sleep(Duration::from_millis(200));
     let mut e = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow::anyhow!("{e}"))?;
     crate::hotkey::note_self_escape();
@@ -305,6 +307,15 @@ pub fn esc_test() -> Result<()> {
         std::thread::sleep(Duration::from_millis(5));
     }
     println!("  your Escape turned it off: {} (after {:?})", fired.load(Ordering::SeqCst), t.elapsed());
+    crate::actor::task_end(task, "test");
+    // With no task, Escape is left to the program in front.
+    fired.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(300));
+    e.key(Key::Escape, Direction::Press).map_err(|e| anyhow::anyhow!("{e}"))?;
+    std::thread::sleep(Duration::from_millis(60));
+    e.key(Key::Escape, Direction::Release).map_err(|e| anyhow::anyhow!("{e}"))?;
+    std::thread::sleep(Duration::from_millis(300));
+    println!("  Escape with no task left alone: {}", !fired.load(Ordering::SeqCst));
     running.store(false, Ordering::SeqCst);
     Ok(())
 }

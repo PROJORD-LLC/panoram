@@ -36,6 +36,10 @@ struct Motion {
 struct Shared {
     motion: Mutex<Option<Motion>>,
     closed: std::sync::atomic::AtomicBool,
+    /// Bumped by every glide, click and hide, so a window with nothing to draw sleeps until then
+    /// instead of looking every 25 ms.
+    changes: std::sync::atomic::AtomicU64,
+    changed: std::sync::Condvar,
     #[cfg(windows)]
     hwnd: std::sync::atomic::AtomicIsize,
 }
@@ -97,6 +101,7 @@ impl Pointer {
                 colors: crate::overlay::orb_colors(),
             });
         }
+        self.poke();
         std::thread::sleep(Duration::from_secs_f32(GLIDE));
     }
 
@@ -122,12 +127,27 @@ impl Pointer {
             motion.clicks = count.clamp(1, 3);
             *m = Some(motion);
         }
+        self.poke();
     }
 
     pub fn hide(&self) {
         self.shared.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.poke();
         #[cfg(windows)]
         imp::close(&self.shared);
+    }
+
+    /// Wakes the window's thread: there's something new to draw (or it should close).
+    fn poke(&self) {
+        {
+            // Under the lock the macOS window waits with, so the wake can't fall between its
+            // check and its wait.
+            let _held = self.shared.motion.lock();
+            self.shared.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.shared.changed.notify_all();
+        #[cfg(windows)]
+        imp::wake(&self.shared);
     }
 }
 
@@ -158,6 +178,12 @@ fn position(m: &Motion, now: Instant) -> (f32, f32) {
 }
 
 /// Overall opacity at `now`: on during the glide and clicks, then fading out. 0 means hidden.
+/// Nothing left to draw until the next glide or click: no motion, or one that has appeared and
+/// faded out (one in its first instant also has no opacity yet, but isn't finished).
+fn finished(m: Option<&Motion>, now: Instant) -> bool {
+    m.is_none_or(|m| now.saturating_duration_since(m.start) > Duration::from_millis(80) && opacity(m, now) <= 0.0)
+}
+
 fn opacity(m: &Motion, now: Instant) -> f32 {
     let last = m.click_at.unwrap_or(m.start + Duration::from_secs_f32(GLIDE));
     let since = now.saturating_duration_since(last).as_secs_f32();
@@ -389,12 +415,22 @@ mod imp {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW,
-        PostMessageW, PostQuitMessage, RegisterClassExW, SetWindowDisplayAffinity, ShowWindow,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IsWindow, MsgWaitForMultipleObjectsEx,
+        PeekMessageW, PostMessageW, PostQuitMessage, MWMO_INPUTAVAILABLE, QS_ALLINPUT, WM_NULL, RegisterClassExW, SetWindowDisplayAffinity, ShowWindow,
         UpdateLayeredWindow, HTTRANSPARENT, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, ULW_ALPHA,
         WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_DESTROY, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_EX_LAYERED,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
+
+    /// Wakes the window's thread from its wait for messages.
+    pub fn wake(shared: &Shared) {
+        let h = shared.hwnd.load(Ordering::SeqCst);
+        if h != 0 {
+            unsafe {
+                PostMessageW(h as HWND, WM_NULL, 0, 0);
+            }
+        }
+    }
 
     pub fn close(shared: &Shared) {
         let h = shared.hwnd.swap(0, Ordering::SeqCst);
@@ -419,6 +455,9 @@ mod imp {
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
+
+    /// How long a window with nothing to draw waits at most before looking again.
+    const IDLE_CHECK_MS: u32 = 1000;
 
     pub unsafe fn run(shared: &Shared) {
         let screen_dc = GetDC(std::ptr::null_mut());
@@ -503,6 +542,7 @@ mod imp {
             if shared.closed.load(Ordering::SeqCst) {
                 break;
             }
+            let seen = shared.changes.load(Ordering::SeqCst);
             let now = Instant::now();
             let motion = shared.motion.lock().ok().and_then(|m| *m);
             match motion {
@@ -520,7 +560,13 @@ mod imp {
                         UpdateLayeredWindow(hwnd, screen_dc, std::ptr::null(), &sz, mem_dc, &src, 0, &blend, ULW_ALPHA);
                         drawn_empty = true;
                     }
-                    std::thread::sleep(Duration::from_millis(25));
+                    // Nothing to draw: wait for a message (a glide or click posts one) rather
+                    // than look every 25 ms.
+                    if super::finished(motion.as_ref(), now) && shared.changes.load(Ordering::SeqCst) == seen {
+                        MsgWaitForMultipleObjectsEx(0, std::ptr::null(), IDLE_CHECK_MS, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    } else {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                 }
             }
         }
@@ -551,6 +597,7 @@ mod mac {
         let mut buf = vec![0u8; size * size * 4];
         let mut shown = false;
         while !shared.closed.load(Ordering::SeqCst) {
+            let seen = shared.changes.load(Ordering::SeqCst);
             let now = Instant::now();
             let motion = shared.motion.lock().ok().and_then(|m| *m);
             match motion {
@@ -566,7 +613,12 @@ mod mac {
                         win.hide();
                         shown = false;
                     }
-                    std::thread::sleep(Duration::from_millis(25));
+                    // Nothing to draw: asleep until a glide, click or hide (or a second passes).
+                    if !super::finished(motion.as_ref(), now) {
+                        std::thread::sleep(Duration::from_millis(25));
+                    } else if let Ok(m) = shared.motion.lock() {
+                        let _ = shared.changed.wait_timeout_while(m, Duration::from_secs(1), |_| shared.changes.load(Ordering::SeqCst) == seen);
+                    }
                 }
             }
         }
@@ -613,5 +665,11 @@ mod tests {
         }
         assert_eq!(opacity(&m, start + Duration::from_secs(3)), 0.0);
         assert!(opacity(&m, start + Duration::from_millis(200)) > 0.9);
+        // The window sleeps only when nothing is left to draw: not in a glide's first instant
+        // (no opacity yet), not while it shows, and again once it has faded.
+        assert!(finished(None, start));
+        assert!(!finished(Some(&m), start));
+        assert!(!finished(Some(&m), start + Duration::from_millis(200)));
+        assert!(finished(Some(&m), start + Duration::from_secs(3)));
     }
 }

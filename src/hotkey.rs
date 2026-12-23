@@ -26,25 +26,58 @@ pub fn note_self_escape() {
 }
 
 /// Watches Escape while `running` is set and calls `on_escape` each time the user presses it
-/// while Pano is acting (a request is being worked on).
+/// while Pano is acting (a request is being worked on). The key is read every 15 ms only while
+/// Pano acts; the rest of the time the watcher sleeps until a task starts ([`task_started`]), so
+/// an idle Panoram doesn't wake 66 times a second. An Escape already down when a task starts
+/// doesn't count, as one already down when Panoram was turned on doesn't.
 pub fn watch_escape(running: Arc<AtomicBool>, on_escape: impl Fn() + Send + 'static) {
     std::thread::Builder::new()
         .name("escape".into())
         .spawn(move || {
             let Some(mut key) = imp::EscapeKey::open() else { return };
-            // Escape already held when Panoram was turned on doesn't count.
-            let mut was_down = key.down();
-            while running.load(Ordering::Relaxed) {
-                let down = key.down();
-                let acting = crate::actor::running_task().is_some();
-                if down && !was_down && acting && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
-                    on_escape();
-                }
-                was_down = down;
-                std::thread::sleep(Duration::from_millis(15));
-            }
+            watch(&running, on_escape, move || key.down(), || crate::actor::running_task().is_some());
         })
         .expect("spawn escape watcher");
+}
+
+/// The watcher's loop, on its own thread: `down` reads the key, `acting` says whether Pano acts.
+fn watch(running: &AtomicBool, on_escape: impl Fn(), mut down: impl FnMut() -> bool, acting: impl Fn() -> bool) {
+    let me = std::thread::current();
+    if let Ok(mut w) = WATCHERS.lock() {
+        w.push(me.clone());
+    }
+    // Escape already held when Panoram was turned on, or when a task starts, doesn't count.
+    let mut was_down = true;
+    while running.load(Ordering::Relaxed) {
+        if !acting() {
+            // Asleep until a task starts (or a second passes, to notice `running`).
+            was_down = true;
+            std::thread::park_timeout(IDLE_CHECK);
+            continue;
+        }
+        let d = down();
+        if d && !was_down && now_ms().saturating_sub(SELF_ESCAPE_MS.load(Ordering::Relaxed)) > SELF_GRACE_MS {
+            on_escape();
+        }
+        was_down = d;
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if let Ok(mut w) = WATCHERS.lock() {
+        w.retain(|t| t.id() != me.id());
+    }
+}
+
+/// How often a sleeping watcher checks whether Panoram was turned off.
+const IDLE_CHECK: Duration = Duration::from_secs(1);
+
+/// The watchers waiting for a task.
+static WATCHERS: std::sync::Mutex<Vec<std::thread::Thread>> = std::sync::Mutex::new(Vec::new());
+
+/// A task started (actor.rs): the Escape watchers start reading the key.
+pub fn task_started() {
+    if let Ok(w) = WATCHERS.lock() {
+        w.iter().for_each(std::thread::Thread::unpark);
+    }
 }
 
 #[cfg(windows)]
@@ -108,5 +141,70 @@ mod imp {
             let _ = self.0.flush();
             reply.keys[ESCAPE / 8] & (1 << (ESCAPE % 8)) != 0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+
+    /// Asleep while Pano doesn't act (the key isn't read and presses don't count), awake within
+    /// milliseconds of a task starting, and a press while acting counts once.
+    #[test]
+    fn reads_the_key_only_while_acting() {
+        static DOWN: AtomicBool = AtomicBool::new(false);
+        static ACTING: AtomicBool = AtomicBool::new(false);
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        static FIRED: AtomicUsize = AtomicUsize::new(0);
+        let running = Arc::new(AtomicBool::new(true));
+        let r = running.clone();
+        let t = std::thread::spawn(move || {
+            watch(
+                &r,
+                || {
+                    FIRED.fetch_add(1, Ordering::SeqCst);
+                },
+                || {
+                    READS.fetch_add(1, Ordering::SeqCst);
+                    DOWN.load(Ordering::SeqCst)
+                },
+                || ACTING.load(Ordering::SeqCst),
+            )
+        });
+        let press = || {
+            DOWN.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(60));
+            DOWN.store(false, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(60));
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        press();
+        assert_eq!(READS.load(Ordering::SeqCst), 0, "no reads while idle");
+        assert_eq!(FIRED.load(Ordering::SeqCst), 0, "Escape with no task is left alone");
+
+        ACTING.store(true, Ordering::SeqCst);
+        let woke = Instant::now();
+        task_started();
+        while READS.load(Ordering::SeqCst) == 0 {
+            assert!(woke.elapsed() < Duration::from_millis(100), "wakes when a task starts");
+            std::thread::yield_now();
+        }
+        println!("awake {:?} after the task started", woke.elapsed());
+        std::thread::sleep(Duration::from_millis(30));
+        press();
+        assert_eq!(FIRED.load(Ordering::SeqCst), 1, "a press while acting counts once");
+
+        ACTING.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        let reads = READS.load(Ordering::SeqCst);
+        press();
+        assert_eq!(READS.load(Ordering::SeqCst), reads, "asleep again after the task");
+        assert_eq!(FIRED.load(Ordering::SeqCst), 1);
+
+        running.store(false, Ordering::SeqCst);
+        task_started();
+        t.join().unwrap();
     }
 }

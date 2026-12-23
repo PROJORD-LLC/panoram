@@ -279,6 +279,7 @@ pub fn task_begin(request: &str, actor: Option<&str>) -> u64 {
         });
     }
     RUNNING.store(id, Ordering::SeqCst);
+    crate::hotkey::task_started();
     id
 }
 
