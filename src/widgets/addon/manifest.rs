@@ -25,7 +25,7 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 
 /// Projord's widget-signing public keys, by key id (Ed25519, base64). Empty until the owner makes
 /// the first key (projord-ops `widgets-signing`); until then no downloaded widget is accepted.
-pub const KEYS: &[(&str, &str)] = &[];
+pub const KEYS: &[(&str, &str)] = &[("w1", "FHAatZr41to2p+A4ZpELNzklhe0K1pOYRPV+1OzTEbA=")];
 
 /// What Panoram may hand a widget (sandbox.rs calls it with these): `pointer` (mouse or touch while
 /// it's focused), `voice` (a line Panoram routed to it), `saved` (what it saved last time),
