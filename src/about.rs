@@ -259,7 +259,6 @@ pub fn facts() -> String {
         Some(_) => "Signed in to a Projord account.".into(),
         None => "Not signed in to a Projord account.".into(),
     });
-    line(format!("Usage sharing: {}.", if cfg.share_usage { "on" } else { "off" }));
     line(format!("Training Program: {}.", if crate::tester::joined() { "joined" } else { "not joined" }));
     line(ORB.into());
 
@@ -485,11 +484,7 @@ fn recording_answer() -> String {
         }
         return "Not this moment. You're helping train me, though, so I record the program you're using when I can. You can pause me anytime.".to_string();
     }
-    let mut s = "No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.".to_string();
-    if Config::load().share_usage {
-        s.push_str(" Since you're sharing usage data, that text also goes to Projord.");
-    }
-    s
+    "No, I'm not recording anything right now. I do turn what you say into text here on this computer, and keep a written log of it.".to_string()
 }
 
 #[cfg(test)]

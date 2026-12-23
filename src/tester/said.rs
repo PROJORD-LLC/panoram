@@ -34,8 +34,9 @@ use std::time::{Duration, Instant};
 
 use crate::lock;
 
-/// Version of the `said` fields.
-pub const VERSION: u32 = 1;
+/// Version of the `said` fields. 2: a task also has how long it took and how many steps it
+/// took and failed (what usage data recorded, merged into the Training Program, Dec 23, 2026).
+pub const VERSION: u32 = 2;
 /// Sentences kept a day.
 pub const MAX_DAY: u32 = 1000;
 /// Most sentences in one conversation recording.
@@ -142,6 +143,9 @@ pub struct Said {
     task_id: Option<u64>,
     #[serde(skip)]
     task_reply: Option<String>,
+    /// The task's steps, and how many of them failed.
+    #[serde(skip)]
+    task_steps: Option<(u32, u32)>,
     #[serde(skip)]
     words: String,
 }
@@ -288,6 +292,13 @@ pub fn task_reply(id: Option<u64>, summary: &str) {
     }
 }
 
+/// How many steps the task sentence `id` started took, and how many failed (agent.rs's report).
+pub fn task_steps(id: Option<u64>, actions: u32, failed: u32) {
+    if let Some(id) = id {
+        with_said(id, |s| s.task_steps = Some((actions.min(10_000), failed.min(10_000))));
+    }
+}
+
 /// Pano answered sentence `id` in words. `by`: whose model wrote it, when Panoram knows.
 pub fn reply(id: Option<u64>, text: &str, by: Option<&str>) {
     let Some(id) = id else { return };
@@ -367,6 +378,7 @@ fn make(text: &str, heard: Option<(String, String)>, route: &str, routed: Option
         at: None,
         task_id: None,
         task_reply: None,
+        task_steps: None,
         words,
     }
 }
@@ -447,14 +459,7 @@ fn finish_tasks(list: &mut [Said]) {
     let tasks = crate::actor::tasks_between(from - 1000, to + HOLD.as_millis() as i64);
     for s in list.iter_mut() {
         let Some(t) = s.task_id.and_then(|id| tasks.iter().find(|t| t.id == id)) else { continue };
-        s.task = Some(json!({
-            "id": t.id,
-            "outcome": t.outcome,
-            "actors": t.actors,
-            "said_no": t.said_no,
-            "person_undid": t.person_undid,
-            "person_redid": t.person_redid,
-        }));
+        s.task = Some(task_json(t, s.task_steps));
         if let Some(e) = ended(t) {
             s.outcome = Some(e.to_string());
         }
@@ -470,6 +475,32 @@ fn finish_tasks(list: &mut [Said]) {
             }
             s.reply_by = Some(by);
         }
+    }
+}
+
+/// A sentence's task: how it ended, who acted, how long it took and how many steps it took and
+/// failed.
+fn task_json(t: &crate::actor::Task, steps: Option<(u32, u32)>) -> Value {
+    let mut v = json!({
+        "id": t.id,
+        "outcome": t.outcome,
+        "actors": t.actors,
+        "said_no": t.said_no,
+        "person_undid": t.person_undid,
+        "person_redid": t.person_redid,
+    });
+    add_steps(&mut v, t.started_unix_ms, t.ended_unix_ms, steps);
+    v
+}
+
+/// How long a task took (once it ended), and its steps (when the task reported them).
+fn add_steps(v: &mut Value, started_ms: i64, ended_ms: Option<i64>, steps: Option<(u32, u32)>) {
+    if let Some(end) = ended_ms {
+        v["duration_ms"] = json!((end - started_ms).clamp(0, 86_400_000));
+    }
+    if let Some((actions, failed)) = steps {
+        v["actions"] = json!(actions);
+        v["failed_actions"] = json!(failed);
     }
 }
 
@@ -691,6 +722,18 @@ mod tests {
         assert!(corrects(&task, "no, I meant the window", false));
         assert!(!corrects(&task, "now open mail", false));
         assert!(corrects(&task, "close the other tab", true));
+    }
+
+    /// What usage data recorded about a task: how long it took, and its steps and failed steps.
+    #[test]
+    fn task_steps_and_time() {
+        let mut v = json!({ "id": 1 });
+        add_steps(&mut v, 1_000, Some(4_500), Some((7, 2)));
+        assert_eq!((v["duration_ms"].as_i64(), v["actions"].as_u64(), v["failed_actions"].as_u64()), (Some(3_500), Some(7), Some(2)));
+        // Still running, and no report: nothing made up.
+        let mut w = json!({ "id": 2 });
+        add_steps(&mut w, 1_000, None, None);
+        assert!(w.get("duration_ms").is_none() && w.get("actions").is_none(), "{w}");
     }
 
     #[test]

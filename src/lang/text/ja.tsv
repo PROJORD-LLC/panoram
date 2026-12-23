@@ -29,7 +29,7 @@ This session: {asks}, free (a model on this computer).	このセッション：{
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	このセッション：{asks}、約{}。これは見積もりで、実際の金額はサービスからの請求額です。
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	このセッション：{asks}。このモデルの料金がわからないので、費用は計算できません。
 I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	レッスンのフォルダーを開きました。アプリごとに1つのファイルで、あなたの訂正から学んだことが入っています。ファイルを削除すると、そのアプリで学んだことを忘れます。
-This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	このパソコンからProjordに送ったものを削除します。聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用データの共有もオフになります。利用規約への同意は残り、トレーニングプログラムの録画は別扱いです。削除しますか？
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	このパソコンからProjordに送ったものを削除します。聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用規約への同意は残り、トレーニングプログラムの録画は別扱いです。削除しますか？
 Okay, nothing was deleted.	わかりました。何も削除していません。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	このセッションのログをProjordに送っています。聞き取った内容、私がしたこと、作業したウィンドウの名前です。スクリーンショット、音声、キーは送りません。
 Payment done. Thank you! It can take a minute to show on your account.	お支払いが完了しました。ありがとうございます！アカウントに反映されるまで1分ほどかかることがあります。
@@ -175,7 +175,7 @@ Disable Panoram to change models.	モデルを変えるには、Panoramを無効
 Start a model server on this computer to see its models.	モデルを表示するには、このパソコンでモデルサーバーを起動してください。
 Paste your API key to see every model it can use.	APIキーを貼り付けると、使えるモデルがすべて表示されます。
 Couldn't load the model list. Check your key and connection.	モデルの一覧を読み込めませんでした。キーと接続を確認してください。
-Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	このパソコンからProjordに送ったものは、すべて削除しました。Panoramが聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用データの共有はオフにしました。
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned.	このパソコンからProjordに送ったものは、すべて削除しました。Panoramが聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。
 Training Program recordings are separate: leaving the Training Program deletes those.	トレーニングプログラムの録画は別扱いです。トレーニングプログラムをやめると、そちらも削除されます。
 Nothing was ever sent from this computer.	このパソコンからは何も送っていません。
 Your data was deleted.	データを削除しました。

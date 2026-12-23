@@ -12,7 +12,6 @@ use std::sync::Mutex;
 struct View {
     speak_replies: bool,
     takeover: bool,
-    share_usage: bool,
     start_with_computer: bool,
     provider: Option<Provider>,
     /// Projord's AI, with the Projord account (projord.rs).
@@ -40,7 +39,6 @@ pub fn publish(cfg: &Config) {
     let view = View {
         speak_replies: cfg.speak_replies,
         takeover: !cfg.no_takeover,
-        share_usage: cfg.share_usage,
         start_with_computer: !cfg.autostart_off,
         provider: cfg.own_connected().then_some(cfg.provider).or_else(|| s.projord.then_some(s.provider)),
         projord: s.projord,
@@ -180,14 +178,12 @@ pub fn list() -> String {
         "Your settings:\n\
          \u{2022} Spoken replies: {}\n\
          \u{2022} Stop when you use the keyboard or mouse: {}\n\
-         \u{2022} Share usage data with Projord: {}\n\
          \u{2022} Start with your computer: {}\n\
          \u{2022} AI service: {}\n\
          \u{2022} Training Program: {training}\n\
          You can change any of these just by asking. Which models I use is in the advanced settings.",
         on_off(v.speak_replies),
         on_off(v.takeover),
-        on_off(v.share_usage),
         on_off(v.start_with_computer),
         service(&v),
     )
@@ -352,10 +348,8 @@ pub fn ask(c: Change) -> (String, bool) {
         Change::SpeakReplies(on) => format!("Spoken replies are {}.", on_off(*on)),
         Change::Takeover(true) => "On: pressing a key or clicking stops what I'm doing, so you can take over.".to_string(),
         Change::Takeover(false) => "Off: I'll keep going when you use the keyboard or mouse. You can still tell me to stop anytime.".to_string(),
-        Change::ShareUsage(true) => {
-            "Sharing usage data is on: what I heard and whether each command worked. Never screenshots, audio or your key.".to_string()
-        }
-        Change::ShareUsage(false) => "Sharing usage data is off.".to_string(),
+        // Usage data is part of the Training Program since Dec 23, 2026: joining is its switch.
+        Change::ShareUsage(on) => return (usage_line(*on, crate::tester::joined()), false),
         Change::StartWithComputer(true) => "On: I'll start when you sign in to your computer.".to_string(),
         Change::StartWithComputer(false) => {
             "Off: I won't start with your computer anymore. Open me yourself whenever you want me.".to_string()
@@ -380,6 +374,16 @@ pub fn ask(c: Change) -> (String, bool) {
     (said, true)
 }
 
+/// Said when asked to turn usage data on or off: it's part of the Training Program now.
+fn usage_line(on: bool, member: bool) -> String {
+    match (on, member) {
+        (_, true) => "Usage data is part of the Training Program now, and you're in it. To stop sharing it, pause recording or leave the Training Program.",
+        (true, false) => "Usage data is part of the Training Program now. If you'd like to share it, ask me to join the Training Program.",
+        (false, false) => "Usage data is part of the Training Program now, and you're not in it, so I don't send any.",
+    }
+    .to_string()
+}
+
 /// Said when asked to change a model on Projord's AI.
 const PROJORD_MODELS: &str = "Projord picks the model for its AI. If you'd like to choose, you can connect your own AI.";
 
@@ -399,7 +403,7 @@ pub fn apply(cfg: &mut Config, c: &Change) -> bool {
             crate::takeover::set_enabled(on);
             cfg.no_takeover = !on;
         }
-        // Done by the window (install id, usage question).
+        // Never queued: usage data is part of the Training Program (see `ask`).
         Change::ShareUsage(_) => {}
         Change::StartWithComputer(on) => {
             cfg.autostart_off = !on;
@@ -551,6 +555,10 @@ mod tests {
         assert_eq!(change("Turn off spoken replies."), Some(Change::SpeakReplies(false)));
         assert_eq!(change("Spoken replies on, please."), Some(Change::SpeakReplies(true)));
         assert_eq!(change("Turn on share usage data"), Some(Change::ShareUsage(true)));
+        // Heard, but nothing changes: joining the Training Program is the switch.
+        for (on, member) in [(true, false), (false, false), (true, true), (false, true)] {
+            assert!(usage_line(on, member).contains("Training Program"));
+        }
         assert_eq!(change("Don't start with my computer."), Some(Change::StartWithComputer(false)));
         assert_eq!(change("Turn off start with my computer"), Some(Change::StartWithComputer(false)));
         assert_eq!(change("Start with my computer."), Some(Change::StartWithComputer(true)));

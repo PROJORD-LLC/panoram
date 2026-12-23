@@ -29,7 +29,7 @@ This session: {asks}, free (a model on this computer).	这次：{asks}，免费�
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	这次：{asks}，大约 {}。这是估算：以服务商的账单为准。
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	这次：{asks}。我不知道这个模型的价格，所以算不出费用。
 I've opened the lessons folder: one file per app, with what I learned from your corrections. Delete a file to make me forget that app's lessons.	我打开了课程文件夹：每个应用一个文件，里面是我从你的纠正中学到的东西。删掉一个文件，我就会忘掉那个应用的课程。
-This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned, and turns off sharing usage data. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	这会删除这台电脑发给 Projord 的内容：我听到的话、你的指令是否成功、你发送的日志和我学到的课程，并关闭使用数据共享。你对条款的同意会保留，训练计划的录制内容另外处理。要删除吗？
+This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	这会删除这台电脑发给 Projord 的内容：我听到的话、你的指令是否成功、你发送的日志和我学到的课程。你对条款的同意会保留，训练计划的录制内容另外处理。要删除吗？
 Okay, nothing was deleted.	好的，什么都没删。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
 Payment done. Thank you! It can take a minute to show on your account.	付款完成。谢谢！可能要一分钟左右才会显示在你的账户里。
@@ -175,7 +175,7 @@ Disable Panoram to change models.	要更换模型，请先停用 Panoram。
 Start a model server on this computer to see its models.	在这台电脑上启动模型服务器，就能看到它的模型。
 Paste your API key to see every model it can use.	粘贴你的 API 密钥，就能看到它能用的所有模型。
 Couldn't load the model list. Check your key and connection.	没能加载模型列表。请检查你的密钥和网络连接。
-Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.	这台电脑发给 Projord 的所有内容都已删除：Panoram 听到的话、你的指令是否成功、你发送的日志和它学到的课程。使用数据共享已关闭。
+Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned.	这台电脑发给 Projord 的所有内容都已删除：Panoram 听到的话、你的指令是否成功、你发送的日志和它学到的课程。
 Training Program recordings are separate: leaving the Training Program deletes those.	训练计划的录制内容另外处理：退出训练计划会删除它们。
 Nothing was ever sent from this computer.	这台电脑从来没有发送过任何内容。
 Your data was deleted.	你的数据已删除。

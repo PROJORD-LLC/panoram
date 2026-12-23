@@ -1251,7 +1251,7 @@ impl App {
         self.cfg.save();
         self.ui.clear();
         usage::reset();
-        // Sends nothing unless usage sharing is on; ready in case it's turned on mid-session.
+        // Sends nothing: usage data is part of the Training Program now (telemetry SENDS_EVENTS).
         telemetry::start_session(&s, &self.cfg.install_id);
         self.ui.status("Starting…");
         let greeting = self.start_notice(greeting);
@@ -1261,7 +1261,8 @@ impl App {
         });
     }
 
-    /// Turns usage sharing on or off (from the one-time question or settings) and saves.
+    /// Turns usage sharing on or off and saves. Only "Delete my data" turns it off now: usage data
+    /// is part of the Training Program, and the switch goes with the old path (telemetry.rs).
     fn set_share_usage(&mut self, on: bool) {
         self.cfg.share_usage = on;
         self.cfg.usage_asked = true;
@@ -1313,16 +1314,8 @@ impl App {
             self.cfg.no_takeover = !takeover;
             self.cfg.save();
         }
-        ui.add_space(4.0);
-        let mut share = self.cfg.share_usage;
-        if ui
-            .checkbox(&mut share, "Share usage data")
-            .tip("What Panoram heard and whether each command worked. Never screenshots, audio or your API key.")
-            .changed()
-        {
-            self.set_share_usage(share);
-        }
-        ui.label(egui::RichText::new("Helps us find where commands fail.").small().color(pal.muted));
+        // Usage data is part of the Training Program (the row above) since Dec 23, 2026: no switch
+        // of its own.
         ui.add_space(4.0);
         ui.separator();
         // Opens on top of settings. A plain row: only the Training Program gets a card.
@@ -1416,11 +1409,11 @@ impl App {
         }
     }
 
-    /// "Delete your data?" Deletes everything this computer sent to Projord's usage database and
-    /// turns sharing off. Returns true when it should close.
+    /// "Delete your data?" Deletes everything this computer sent to Projord's usage database.
+    /// Returns true when it should close.
     fn delete_data_confirm(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) -> bool {
         ui.label(
-            egui::RichText::new("Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned. Sharing usage data is turned off.")
+            egui::RichText::new("Everything this computer sent to Projord is deleted: what Panoram heard, whether your commands worked, logs you sent and lessons it learned.")
                 .color(pal.text),
         );
         ui.label(
@@ -2003,27 +1996,6 @@ impl eframe::App for App {
                         if !running && !self.cfg.terms_accepted() {
                             // Asked once, and again whenever TERMS_VERSION is bumped.
                             start::terms(ui, &mut self.cfg, &pal);
-                        } else if !running && !self.cfg.usage_asked {
-                            // Asked once, right after accepting. Off unless they say yes; changeable
-                            // later in settings.
-                            ui.label(egui::RichText::new("Share usage data to help improve Panoram?").color(pal.text));
-                            ui.label(
-                                egui::RichText::new(
-                                    "What Panoram heard and whether each command worked. Never screenshots, audio or your API key.",
-                                )
-                                .small()
-                                .color(pal.muted),
-                            );
-                            ui.add_space(6.0);
-                            ui.columns(2, |cols| {
-                                if pill_button(&mut cols[0], "No", false, pal.secondary, pal.on_secondary).clicked() {
-                                    self.set_share_usage(false);
-                                }
-                                // Same style as No: refusing must be as easy as agreeing.
-                                if pill_button(&mut cols[1], "Yes", false, pal.secondary, pal.on_secondary).clicked() {
-                                    self.set_share_usage(true);
-                                }
-                            });
                         } else if running {
                             if pill_button(ui, "Disable", false, pal.secondary, pal.on_secondary).clicked() {
                                 self.stop();

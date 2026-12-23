@@ -2,6 +2,12 @@
 //! PROJORD's Supabase so we can see where commands fail or frustrate people. Off unless the user
 //! ticks "Share usage data" in the window. Never sends screenshots, audio or API keys.
 //!
+//! Merged into the Training Program (owner, Dec 22 and 23, 2026): its one switch is joining. What
+//! usage data recorded goes in members' conversation recordings (tester/said.rs) under the
+//! Training Terms, and nothing goes to `panoram_events` any more ([`SENDS_EVENTS`]). The old
+//! switch, its rows and their sending stay until the release is confirmed working, then go
+//! (docs/STATUS.md). "Delete my data" still deletes what was sent before.
+//!
 //! Rows go to `public.panoram_events` through Supabase's REST API with the project's publishable
 //! key. The table is insert-only for that key: nothing sent can be read back through it.
 
@@ -45,6 +51,11 @@ const OLD_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
 const UPDATES: &str = rest!("panoram_updates");
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Usage data rows are sent to `panoram_events`. Off since usage data merged into the Training
+/// Program: turning sharing on no longer sends anything, so people who shared usage data and
+/// didn't join stopped sending. Remove with ENABLED, set_enabled, send and the uploader.
+const SENDS_EVENTS: bool = false;
 
 /// Counts one finished self-update, so new downloads can be told apart from updates in GitHub's
 /// download counts. Sent whether or not usage sharing is on, once Projord has confirmed the
@@ -297,7 +308,7 @@ pub fn set_enabled(on: bool) {
 }
 
 fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
+    SENDS_EVENTS && ENABLED.load(Ordering::Relaxed)
 }
 
 /// Called when the user presses Enable: a new session id, and which models are in use.
@@ -320,7 +331,7 @@ pub fn start_session(s: &RunSettings, install_id: &str) {
 /// `fast` (a plain command, no router call), `follow_up`, `command`, `ignore`, `router_error`.
 pub fn utterance(text: &str, route: &str, detail: Option<&str>) {
     // The Training Program keeps what members say, as text, with what Panoram did with it
-    // (tester/said.rs): separate from usage data, which may be off.
+    // (tester/said.rs): what usage data recorded, now part of the Training Program.
     crate::tester::said::decided(text, route, detail);
     send("utterance", json!({ "text": text, "route": route, "detail": detail }));
 }

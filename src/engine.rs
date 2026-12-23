@@ -3348,6 +3348,7 @@ fn controller(
                             report.actions,
                             report.failed_actions,
                         );
+                        crate::tester::said::task_steps(said_id, report.actions, report.failed_actions);
                         if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
                             said.pano(&report.summary);
                             crate::tester::said::task_reply(said_id, &report.summary);
