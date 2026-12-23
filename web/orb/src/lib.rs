@@ -4,13 +4,17 @@
 //! status page's orb while nothing is working). build.mjs compiles this to
 //! WebAssembly; orb-loader.js draws it on a canvas.
 //!
-//! Only the orb's own file is included. What it asks of the rest of Panoram is stubbed below:
+//! Only the orb's own file and the ripple's timing (ripple.rs) are included. What it asks of the rest of Panoram is stubbed below:
 //! nothing on a page plays sounds, counts usage or checks the internet.
 
 #![allow(dead_code, unused_imports)]
 
 #[path = "../../../src/orb.rs"]
 mod orb;
+
+/// The ring a click or key leaves (ripple.rs), which the orb's own ripples share.
+#[path = "../../../src/ripple.rs"]
+mod ripple;
 
 /// The bar's blending helpers (overlay.rs), and its tone colours, which only the usage ring
 /// (never shown here) reads.
