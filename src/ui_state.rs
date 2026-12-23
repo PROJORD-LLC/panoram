@@ -306,7 +306,10 @@ pub struct Busy(Arc<Captions>);
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        self.0.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        // The last piece of work ended: a quiet moment (moments.rs).
+        if self.0.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            crate::moments::quiet();
+        }
         crate::overlay::wake();
     }
 }
@@ -320,6 +323,7 @@ impl Captions {
     /// Clears everything on screen: status line and messages ("Pano, clear").
     pub fn clear_all(&self) {
         self.put(String::new(), true, Tone::Normal);
+        crate::moments::quiet();
     }
 
     /// Whether Pano put something on screen in the last 20 seconds.
@@ -359,6 +363,7 @@ impl Captions {
         if let Ok(mut l) = self.latest.lock() {
             l.pinned = false;
         }
+        crate::moments::quiet();
     }
 
     /// A message to read (a reply, a question, a preview): stacks under the bubble and stays

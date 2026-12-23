@@ -1,13 +1,13 @@
 //! Tells people who shared usage data that it stopped (owner, Dec 23, 2026). Usage data merged
 //! into the Training Program (telemetry.rs `SENDS_EVENTS`), so a copy with `share_usage` on sends
-//! nothing now. Once, after the update that ships the merge, Pano says so at the first idle moment
-//! after the terms are agreed, the way connectors/terms.rs asks: not while busy, speaking or with
-//! another question up. The window then keeps `usage_merge_told` in config.json ([`take_told`]),
-//! so it's never said again.
+//! nothing now. Once, after the update that ships the merge, Pano says so at the first quiet
+//! moment after the terms are agreed (moments.rs: Pano stops speaking, work ends, a question is
+//! answered or the bar is cleared): not while busy, speaking or with another question up. The
+//! window then keeps `usage_merge_told` in config.json ([`take_told`]), so it's never said again.
 
 use crate::ui_state::{Tone, UiHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Mutex;
 
 /// Said to someone who's in the Training Program.
 pub const MEMBER: &str =
@@ -20,6 +20,10 @@ pub const NOT_MEMBER: &str =
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Said: the window marks it in config.json.
 static TOLD: AtomicBool = AtomicBool::new(false);
+/// Said, and not yet taken by the window.
+static TO_MARK: AtomicBool = AtomicBool::new(false);
+/// Where to show and say it: the latest engine's.
+static VOICE: Mutex<Option<(UiHandle, crate::voice::Speak)>> = Mutex::new(None);
 
 /// What to say, for a member or not.
 pub fn line(member: bool) -> &'static str {
@@ -35,34 +39,47 @@ fn due(cfg: &crate::config::Config) -> bool {
     cfg.share_usage && !cfg.usage_merge_told
 }
 
-/// Called with the engine's voice (engine.rs, at start). Waits for an idle moment, then says it
-/// once.
+/// Called with the engine's voice (engine.rs, at start): from then on, each quiet moment checks
+/// whether to say it.
 pub fn set_voice(ui: &UiHandle, speak: &crate::voice::Speak) {
-    if !due(&crate::config::Config::load()) || TOLD.load(Ordering::SeqCst) || STARTED.swap(true, Ordering::SeqCst) {
+    if TOLD.load(Ordering::SeqCst) {
         return;
     }
-    let (ui, speak) = (ui.clone(), speak.clone());
-    let _ = std::thread::Builder::new().name("usage-notice".into()).spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(7));
-        if !crate::agreement::accepted() || crate::voice::speaking_now() {
-            continue;
+    if let Ok(mut v) = VOICE.lock() {
+        *v = Some((ui.clone(), speak.clone()));
+    }
+    if !STARTED.swap(true, Ordering::SeqCst) {
+        if !due(&crate::config::Config::load()) {
+            TOLD.store(true, Ordering::SeqCst);
+            return;
         }
-        let shown = ui.captions().get_full();
-        if ui.captions().is_busy() || shown.pinned || shown.tone == Tone::Confirm {
-            continue;
-        }
-        let said = line(crate::tester::joined());
-        crate::logs::append("usage", "told that usage data is now part of the Training Program");
-        ui.message(said);
-        let _ = speak.send(said.to_string());
-        TOLD.store(true, Ordering::SeqCst);
+        crate::moments::on_quiet(ask);
+    }
+}
+
+/// At a quiet moment: says it if it's still due and nothing else is going on.
+fn ask() {
+    if TOLD.load(Ordering::SeqCst) || !crate::agreement::accepted() || crate::voice::speaking_now() {
         return;
-    });
+    }
+    let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { return };
+    let shown = ui.captions().get_full();
+    if ui.captions().is_busy() || shown.pinned || shown.tone == Tone::Confirm {
+        return;
+    }
+    if TOLD.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let said = line(crate::tester::joined());
+    crate::logs::append("usage", "told that usage data is now part of the Training Program");
+    ui.message(said);
+    let _ = speak.send(said.to_string());
+    TO_MARK.store(true, Ordering::SeqCst);
 }
 
 /// Whether it was just said: the window sets `usage_merge_told` and saves (once).
 pub fn take_told() -> bool {
-    TOLD.swap(false, Ordering::SeqCst)
+    TO_MARK.swap(false, Ordering::SeqCst)
 }
 
 #[cfg(test)]

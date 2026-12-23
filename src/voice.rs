@@ -104,6 +104,7 @@ impl Echo {
         }
         self.speaking.store(false, Ordering::Relaxed);
         SPEAKING_NOW.store(false, Ordering::Relaxed);
+        crate::moments::quiet();
     }
 
     /// Whether Panoram is speaking right now.
@@ -717,6 +718,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 }
                 echo.speaking.store(false, Ordering::Relaxed);
                 SPEAKING_NOW.store(false, Ordering::Relaxed);
+                crate::moments::quiet();
             }
             LIVE.store(false, Ordering::Relaxed);
             if let Some(sp) = &speaker {
