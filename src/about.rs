@@ -22,6 +22,8 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
     (&["draw"], "Draw freehand with the mouse, in a drawing app or on any canvas."),
     // For the open model to write (`python -m steer write fact flight_status`); marked until then.
     (&["flight_status"], "(sentence not written yet)"),
+    // For the open model to write (`python -m steer write fact timer`); marked until then.
+    (&["timer"], "(sentence not written yet)"),
     (
         &["remember"],
         "Learn from corrections and quicker ways: when the user corrects how something was done in an app, a step fails and another way works, or a quicker way does the same job, save a short lesson about that app on this computer and follow it next time.",

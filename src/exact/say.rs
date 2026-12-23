@@ -563,7 +563,21 @@ pub fn timer_cancelled(code: &str, n: usize) -> String {
     }
 }
 
-pub fn timer_done(code: &str, d: Duration) -> String {
+/// A timer's end, then what it was for when it has a label ("Call mom.").
+pub fn timer_done(code: &str, d: Duration, label: Option<&str>) -> String {
+    let done = timer_ended(code, d);
+    match label.map(str::trim).filter(|l| !l.is_empty()) {
+        Some(l) => {
+            let l = super::cap_first(l.to_string());
+            let end = if l.ends_with(['.', '!', '?', '。', '！', '？', '।']) { "" } else if matches!(code, "ja" | "zh") { "。" } else if code == "hi" { "।" } else { "." };
+            let gap = if matches!(code, "ja" | "zh") { "" } else { " " };
+            format!("{done}{gap}{l}{end}")
+        }
+        None => done,
+    }
+}
+
+fn timer_ended(code: &str, d: Duration) -> String {
     let s = span(code, d);
     match code {
         "es" => format!("Se acabó el temporizador de {s}."),

@@ -2190,6 +2190,18 @@ fn controller(
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
+    // A timer's end (set by voice or by the AI's timer tool): it rings, and Pano shows and says
+    // it, with what it was for, into this conversation.
+    {
+        let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
+        crate::exact::timer::on_ring(move |rung| {
+            crate::chime::ring();
+            let line = crate::exact::say::timer_done(rung.lang, rung.total, rung.label.as_deref());
+            ui.message(line.clone());
+            said.pano(&line);
+            let _ = speak.send(voice::reply(line));
+        });
+    }
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
     let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
@@ -3172,15 +3184,7 @@ fn controller(
             fragments.clear();
             settle(&ui, &current);
             if let crate::exact::Then::StartTimer(total) = answer.then {
-                let (ui, speak, said) = (ui.clone(), speak.clone(), transcript.clone());
-                let lang = crate::lang::current();
-                crate::exact::timer::start(total, lang.code, move || {
-                    crate::chime::ring();
-                    let line = crate::exact::say::timer_done(lang.code, total);
-                    ui.message(line.clone());
-                    said.pano(&line);
-                    let _ = speak.send(voice::reply(line));
-                });
+                crate::exact::timer::start(total, crate::lang::current().code, None);
             }
             crate::tester::said::reply(said_id, &answer.text, Some(crate::actor::RULE));
             ui.message(answer.text.clone());
