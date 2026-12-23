@@ -119,6 +119,10 @@ pub struct Look {
     pub tile: [f32; 3],
     /// A hairline, a track's or ring's empty part (`--border`), as an opacity of `text` over `fill`.
     pub line: f32,
+    /// Status colours (`--green`, `--amber`, `--red`): on time or done, late, cancelled.
+    pub green: [f32; 3],
+    pub amber: [f32; 3],
+    pub red: [f32; 3],
     /// Each orb's colours (highlight, body, rim): the plans', the credit token's and Pano's tones.
     orbs: HashMap<String, [[f32; 3]; 3]>,
     glyphs: HashMap<String, Vec<Shape>>,
@@ -176,6 +180,9 @@ fn parse(json: &str) -> Option<Look> {
         panel: opacity(c("surface")?, text, fill),
         line: opacity(c("border")?, text, fill),
         tile: c("app-icon")?,
+        green: c("green")?,
+        amber: c("amber")?,
+        red: c("red")?,
         orbs,
         glyphs,
     })

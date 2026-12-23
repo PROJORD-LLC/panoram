@@ -1521,6 +1521,8 @@ impl Bar {
         // Widgets offered for this message come up with it (widgets/list.rs, wallet_card.rs). The
         // list's panel spans the bubble: the words' room plus the orb's column, less the padding
         // on its left.
+        // The list takes at most 40% of the screen's height, below the words' 60%.
+        self.media.room_h = (self.area.b - self.area.t) * 0.4;
         self.media.set_widgets(crate::widgets::list::take(), dpi, max_w + (CONTENT_X - PAD) * dpi);
         let block = self.lay_message(&text, None, shown.links);
         let mut c = Content {

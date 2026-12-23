@@ -14,7 +14,7 @@
 //! and prices line up.
 
 use super::{image_px, panel, text_px, At, Fitted, Kind, Picture, Widget};
-use crate::bar_style::{look, GAP, HAIRLINE, HALF, LIGHT, LINE, MIN_TEXT_W, ORB_R, PAD, PIC, RING_R, TEXT_PX, TRACK};
+use crate::bar_style::{look, GAP, HAIRLINE, HALF, ICON, LIGHT, LINE, MIN_TEXT_W, ORB_R, PAD, PIC, RING_R, TEXT_PX, TRACK};
 use crate::orb::usage_colour;
 use crate::overlay::{layout, mix, over, smoothstep, TextBlock};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,8 @@ pub enum Pic {
     Tokens(u8),
     /// A picture the service sent (a product, an album cover).
     Image(Arc<Picture>),
+    /// No picture (one past the pictures fetched for a long list).
+    Blank,
 }
 
 /// One row of the list.
@@ -41,18 +43,19 @@ pub struct Item {
     pub lines: Vec<String>,
 }
 
-/// The most items shown at once, and lines on each.
-pub const MAX_ITEMS: usize = 5;
-pub const MAX_LINES: usize = 3;
+/// The most items shown at full size; more are shown in compact rows, never dropped unseen
+/// ("scale, don't drop"): a smaller picture and the item's lines on one line. When even those
+/// don't fit the bubble, the last row says how many more there are (the AI has them all).
+pub const FULL_ROWS: usize = 5;
+/// The most pictures fetched for one list (the rest show without one).
+pub const MAX_PICTURES: usize = 24;
 
 static OFFERED: Mutex<Option<(Instant, Vec<Item>)>> = Mutex::new(None);
 
 /// Items to show with the next message Pano puts up.
 pub fn offer(mut items: Vec<Item>) {
-    items.truncate(MAX_ITEMS);
     for c in &mut items {
         c.lines.retain(|l| !l.trim().is_empty());
-        c.lines.truncate(MAX_LINES);
     }
     items.retain(|c| !c.lines.is_empty());
     if let Ok(mut o) = OFFERED.lock() {
@@ -98,6 +101,7 @@ fn pic_view(p: Pic, size: f32) -> PicView {
         Pic::Usage(f) => PicView::Usage(f.clamp(0.0, 1.0)),
         Pic::Tokens(n) => PicView::Tokens(n.clamp(1, 3)),
         Pic::Image(p) => PicView::Image(p.fit(size as usize)),
+        Pic::Blank => PicView::Blank,
     }
 }
 
@@ -106,6 +110,7 @@ enum PicView {
     Usage(f32),
     Tokens(u8),
     Image(Fitted),
+    Blank,
 }
 
 /// An item's row, in the panel (pixels from the panel's top left).
@@ -129,6 +134,10 @@ pub(crate) struct Columns {
 pub struct List {
     pub(crate) rows: Vec<Row>,
     pub(crate) cols: Columns,
+    /// The pictures' size: PIC, or ICON in compact rows.
+    pic: f32,
+    /// "+N more", when the rows that fit don't hold every item.
+    more: Option<(TextBlock, f32)>,
     /// The panel's own size (it's drawn stretched across the bubble).
     w: f32,
     h: f32,
@@ -136,14 +145,39 @@ pub struct List {
 }
 
 impl List {
-    /// Lays out `items` within `max_w` (None when there's nothing to show).
-    pub fn new(items: Vec<Item>, dpi: f32, max_w: f32) -> Option<List> {
+    /// Lays out `items` within `max_w` and `max_h` (None when there's nothing to show): full rows
+    /// for up to FULL_ROWS items that fit, else compact rows, and "+N more" only past what fits.
+    pub fn new(items: Vec<Item>, dpi: f32, max_w: f32, max_h: f32) -> Option<List> {
         if items.is_empty() {
             return None;
         }
+        if items.len() <= FULL_ROWS {
+            let full = Self::lay(items.clone(), dpi, max_w, false, 0);
+            if full.h <= max_h {
+                return Some(full);
+            }
+        }
+        let compact = Self::lay(items.clone(), dpi, max_w, true, 0);
+        if compact.h <= max_h || items.len() == 1 {
+            return Some(compact);
+        }
+        // Rows that fit with the "+N more" row, at least one.
+        let row = compact.cols.h + GAP * dpi;
+        let fit = (((max_h - 2.0 * PAD * dpi + GAP * dpi) / row).floor() as usize).saturating_sub(1).max(1);
+        let more = items.len() - fit.min(items.len());
+        Some(Self::lay(items.into_iter().take(fit).collect(), dpi, max_w, true, more))
+    }
+
+    fn lay(items: Vec<Item>, dpi: f32, max_w: f32, compact: bool, more: usize) -> List {
         let d = dpi;
-        let (pad, pic, gap) = (PAD * d, PIC * d, GAP * d);
+        let (pad, gap) = (PAD * d, GAP * d);
+        let pic = if compact { ICON * d } else { PIC * d };
         let lay = |lines: &[String], w: f32| {
+            if compact {
+                // One line: the item's other lines, joined, wrapping to a second when long.
+                let joined = lines.join(", ");
+                return layout(&[(joined.as_str(), false, 2)], TEXT_PX * d, LINE * d, w, &[]);
+            }
             let lines: Vec<(&str, bool, usize)> = lines.iter().map(|l| (l.as_str(), false, 1)).collect();
             layout(&lines, TEXT_PX * d, LINE * d, w, &[])
         };
@@ -161,17 +195,26 @@ impl List {
             rows.push(Row { pic: pic_view(c.pic, pic), name, text, y });
             y += h + gap;
         }
+        let more = (more > 0).then(|| {
+            let b = layout(&[(format!("+{more} more").as_str(), true, 1)], TEXT_PX * d, LINE * d, max_w, &[]);
+            let at = y;
+            y += LINE * d + gap;
+            (b, at)
+        });
         // Without other lines there's no second column.
         let w = if widest > 0.0 { text_x + widest + pad } else { name_x + names_w + pad };
-        Some(List { rows, cols: Columns { name_x, text_x, h }, w, h: y - gap + pad, dpi })
+        List { rows, cols: Columns { name_x, text_x, h }, pic, more, w, h: y - gap + pad, dpi }
     }
 
     fn paint_pic(&self, pic: &PicView, x: f32, y: f32, t: f32, reduce: bool, c: &mut [f32; 3], a: &mut f32, k: f32) {
         let d = self.dpi;
         let size = PIC * d;
+        // Compact rows draw the same picture smaller.
+        let (x, y) = if matches!(pic, PicView::Image(_)) { (x, y) } else { (x * size / self.pic, y * size / self.pic) };
         let (cx, cy) = (size / 2.0, size / 2.0 - d);
         match pic {
-            PicView::Image(f) => image_px(f, x, y, size, d, c, a, k),
+            PicView::Blank => {}
+            PicView::Image(f) => image_px(f, x, y, self.pic, d, c, a, k),
             PicView::Orb(p, e) => {
                 let t = if e.still || reduce { 2.0 } else { t };
                 let pulse = if e.breathe && !reduce { (std::f32::consts::TAU * t / 1.6).sin() } else { 0.0 };
@@ -205,8 +248,14 @@ impl Widget for List {
         if panel(x, y, w, h, d, c, a, k) <= 0.0 {
             return;
         }
-        let (pad, pic) = (PAD * d, PIC * d);
+        let (pad, pic) = (PAD * d, self.pic);
         let l = self.cols;
+        if let Some((b, at)) = &self.more {
+            if y >= *at && y < at + LINE * d {
+                text_px(b, x - l.name_x, y - at, c, a, k);
+                return;
+            }
+        }
         for (i, r) in self.rows.iter().enumerate() {
             // The hairline, a half-gap above every row but the first.
             let line_y = r.y - HALF * d;
@@ -367,7 +416,28 @@ mod tests {
         ]);
         let got = take().expect("offered");
         assert_eq!(got.len(), 1, "an item with nothing to say is dropped");
-        assert_eq!(got[0].lines, vec!["Pro", "$20 a month", "x"]);
+        assert_eq!(got[0].lines, vec!["Pro", "$20 a month", "x", "y"], "every line kept");
         assert!(take().is_none(), "taken once");
+    }
+
+    fn pack(n: usize) -> Vec<Item> {
+        (0..n).map(|i| Item { pic: Pic::Tokens(1), lines: vec![format!("Pack {i}"), "$5".into()] }).collect()
+    }
+
+    /// Scale, don't drop: up to FULL_ROWS at full size, more in compact rows, and only past what
+    /// fits the bubble a "+N more" row, so no item goes unseen silently.
+    #[test]
+    fn long_lists_scale_instead_of_dropping() {
+        let full = List::new(pack(FULL_ROWS), 1.0, 560.0, f32::INFINITY).unwrap();
+        assert_eq!((full.rows.len(), full.pic, full.more.is_none()), (FULL_ROWS, PIC, true));
+        let many = List::new(pack(12), 1.0, 560.0, f32::INFINITY).unwrap();
+        assert_eq!((many.rows.len(), many.pic, many.more.is_none()), (12, ICON, true), "compact, all shown");
+        let tight = List::new(pack(40), 1.0, 560.0, 400.0).unwrap();
+        let (_, h) = tight.size();
+        assert!(h <= 400.0, "fits: {h}");
+        let shown = tight.rows.len();
+        assert!(shown >= 3 && tight.more.is_some(), "{shown} rows and the rest counted");
+        let full_tight = List::new(pack(4), 1.0, 560.0, 200.0).unwrap();
+        assert_eq!((full_tight.rows.len(), full_tight.pic), (4, ICON), "too tall at full size: compact, not cut");
     }
 }

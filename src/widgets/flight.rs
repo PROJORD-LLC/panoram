@@ -1,10 +1,11 @@
-//! A flight (flights.rs), in a panel under Pano's answer: the flight's number and status on top,
-//! then where it leaves from and where it lands, each with its local time and gate or belt, and the
-//! track between them, filled as far as the flight has come with a dot where it is now. When a
-//! lookup finds several flights, the first shows with "+N" for the others (Pano's answer covers
-//! them all). It leaves with its message, like the list.
+//! A flight (flights.rs), in a panel under Pano's answer. Pano's line says what's happening; the
+//! card carries what the line doesn't: a status chip in the site's status colours, where it leaves
+//! from and lands, the track across the card's width filled as far as the flight has come (a dot
+//! where it is now), and each end's local time, its scheduled time when that differs, and its gate
+//! or belt. When a lookup finds several flights, the first shows; the chip says "+N" for the others
+//! (Pano's answer covers them). It leaves with its message, like the list.
 
-use super::{panel, text_px, At, Kind, Widget};
+use super::{panel, text_in, text_px, At, Kind, Widget};
 use crate::bar_style::{look, BLOCK_W, GAP, HALF, LINE, MIN_TEXT_W, PAD, TEXT_PX, TRACK};
 use crate::flights::{End, Flight, Found, Status};
 use crate::overlay::{layout, over, TextBlock};
@@ -50,34 +51,61 @@ fn clock(t: DateTime<FixedOffset>) -> String {
     t.format("%-I:%M %p").to_string()
 }
 
-/// The top line: "UA1234, in the air, 12 minutes late", with "+2" for more flights.
-fn title(f: &Flight, more: usize) -> String {
-    let mut out = f.number.clone();
-    out.push_str(&format!(", {}", f.status.words()));
-    // The delay that matters now: the landing's once it's left, else the departure's.
-    let end = if f.status.in_the_air() || f.status == Status::Arrived { f.arrival.as_ref() } else { f.departure.as_ref() };
-    if f.status != Status::Cancelled {
-        if let Some(m) = end.and_then(|e| e.delay_minutes).filter(|m| *m != 0) {
-            out.push_str(&match m {
-                1 => ", 1 minute late".to_string(),
-                -1 => ", 1 minute early".to_string(),
-                m if m > 0 => format!(", {m} minutes late"),
-                m => format!(", {} minutes early", -m),
-            });
-        }
-    }
-    if more > 0 {
-        out.push_str(&format!(" +{more}"));
-    }
-    out
+/// The chip's colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tone {
+    Good,
+    Late,
+    Off,
+    Plain,
 }
 
-/// One end's lines: the airport's code and city, its local time, and its gate (or belt).
-fn end_lines(e: &End, leaves: bool) -> Vec<(String, bool)> {
-    let place = if e.city.is_empty() { e.airport.clone() } else { format!("{} {}", e.airport, e.city) };
-    let mut lines = vec![(place, false)];
+impl Tone {
+    fn colour(self) -> [f32; 3] {
+        match self {
+            Tone::Good => look().green,
+            Tone::Late => look().amber,
+            Tone::Off => look().red,
+            Tone::Plain => look().text,
+        }
+    }
+}
+
+/// The chip: a few words for where the flight stands, and its colour; "+N" for more flights.
+fn chip(f: &Flight, more: usize) -> (String, Tone) {
+    // The delay that matters now: the landing's once it has left, else the departure's.
+    let end = if f.status.in_the_air() || f.status == Status::Arrived { f.arrival.as_ref() } else { f.departure.as_ref() };
+    let delay = end.and_then(|e| e.delay_minutes).unwrap_or(0);
+    let (words, tone) = match f.status {
+        Status::Cancelled => ("Cancelled".to_string(), Tone::Off),
+        Status::Diverted => ("Diverted".to_string(), Tone::Off),
+        Status::Unknown => ("Status unknown".to_string(), Tone::Plain),
+        _ if delay > 0 => (format!("{delay} min late"), Tone::Late),
+        _ if delay < 0 => (format!("{} min early", -delay), Tone::Good),
+        Status::Arrived => ("Landed".to_string(), Tone::Good),
+        _ if !f.live => ("Scheduled".to_string(), Tone::Plain),
+        _ => ("On time".to_string(), Tone::Good),
+    };
+    (if more > 0 { format!("{words} +{more}") } else { words }, tone)
+}
+
+/// One end's place: the airport's code and city.
+fn place(e: &End) -> String {
+    if e.city.is_empty() {
+        e.airport.clone()
+    } else {
+        format!("{} {}", e.airport, e.city)
+    }
+}
+
+/// One end's details: its local time, its scheduled time when that differs, its gate (or belt).
+fn details(e: &End, leaves: bool) -> Vec<(String, bool)> {
+    let mut lines = Vec::new();
     if let Some(t) = e.best() {
         lines.push((clock(t), false));
+        if let Some(s) = e.scheduled.filter(|s| clock(*s) != clock(t)) {
+            lines.push((format!("Scheduled {}", clock(s)), true));
+        }
     }
     let mut at = Vec::new();
     if !e.terminal.is_empty() {
@@ -95,16 +123,32 @@ fn end_lines(e: &End, leaves: bool) -> Vec<(String, bool)> {
     lines
 }
 
-fn block(lines: &[(String, bool)], w: f32, d: f32) -> TextBlock {
-    let refs: Vec<(&str, bool, usize)> = lines.iter().map(|(t, dim)| (t.as_str(), *dim, 1)).collect();
-    layout(&refs, TEXT_PX * d, LINE * d, w, &[])
+fn line(text: &str, dim: bool, w: f32, d: f32) -> TextBlock {
+    layout(&[(text, dim, 1)], TEXT_PX * d, LINE * d, w, &[])
+}
+
+/// One end: its place, then its details, a line each (so the landing end's lines can sit right).
+struct EndLines {
+    place: TextBlock,
+    details: Vec<TextBlock>,
+}
+
+impl EndLines {
+    fn new(e: &End, leaves: bool, w: f32, d: f32) -> EndLines {
+        EndLines { place: line(&place(e), false, w, d), details: details(e, leaves).iter().map(|(t, dim)| line(t, *dim, w, d)).collect() }
+    }
+
+    fn w(&self) -> f32 {
+        self.details.iter().map(|b| b.w as f32).fold(self.place.w as f32, f32::max)
+    }
 }
 
 pub struct FlightCard {
     dpi: f32,
-    title: TextBlock,
-    from: Option<TextBlock>,
-    to: Option<TextBlock>,
+    chip: TextBlock,
+    tone: Tone,
+    from: Option<EndLines>,
+    to: Option<EndLines>,
     /// How far it has come (0 to 1), None when it hasn't left (or it's cancelled).
     progress: Option<f32>,
     /// Whether it's in the air now: the dot shows where.
@@ -120,18 +164,28 @@ impl FlightCard {
         let d = dpi;
         let pad = PAD * d;
         let inner = (max_w - 2.0 * pad).max(MIN_TEXT_W * d);
-        let title = block(&[(title(f, found.flights.len() - 1), false)], inner, d);
-        // Each end gets up to half of what the track leaves, the track at least a GAP each side
-        // of a picture's width.
-        let col = ((inner - (crate::bar_style::PIC + 2.0 * GAP) * d) / 2.0).max(MIN_TEXT_W * d / 2.0);
-        let from = f.departure.as_ref().map(|e| block(&end_lines(e, true), col, d));
-        let to = f.arrival.as_ref().map(|e| block(&end_lines(e, false), col, d));
-        let cols_w = from.as_ref().map_or(0.0, |b| b.w as f32) + to.as_ref().map_or(0.0, |b| b.w as f32) + (crate::bar_style::PIC + 2.0 * GAP) * d;
-        let w = (title.w as f32).max(cols_w).max(BLOCK_W * d - 2.0 * pad).min(inner);
-        let cols_h = from.as_ref().map_or(0.0, |b| b.h as f32).max(to.as_ref().map_or(0.0, |b| b.h as f32));
-        let h = title.h as f32 + if cols_h > 0.0 { HALF * d + cols_h } else { 0.0 } + 2.0 * pad;
+        let (words, tone) = chip(f, found.flights.len() - 1);
+        let chip = line(&words, false, inner - 2.0 * pad, d);
+        let col = ((inner - GAP * d) / 2.0).max(MIN_TEXT_W * d / 2.0);
+        let from = f.departure.as_ref().map(|e| EndLines::new(e, true, col, d));
+        let to = f.arrival.as_ref().map(|e| EndLines::new(e, false, col, d));
+        let cols_w = from.as_ref().map_or(0.0, EndLines::w) + to.as_ref().map_or(0.0, EndLines::w) + GAP * d;
+        let w = cols_w.max(chip.w as f32 + 2.0 * pad).max(BLOCK_W * d - 2.0 * pad).min(inner);
+        let rows = from.as_ref().map_or(0, |e| e.details.len()).max(to.as_ref().map_or(0, |e| e.details.len()));
+        let h = Self::details_y(d) + rows as f32 * LINE * d + 2.0 * pad;
         let progress = if f.status == Status::Cancelled { None } else { f.progress(now).map(|p| p as f32) };
-        Some(FlightCard { dpi, title, from, to, progress, flying: f.status.in_the_air(), w, h })
+        Some(FlightCard { dpi, chip, tone, from, to, progress, flying: f.status.in_the_air(), w, h })
+    }
+
+    /// The rows, from the panel's inside top: the chip, the places, the track, the details.
+    fn places_y(d: f32) -> f32 {
+        LINE * d + HALF * d
+    }
+    fn track_mid(d: f32) -> f32 {
+        Self::places_y(d) + LINE * d + GAP * d / 2.0
+    }
+    fn details_y(d: f32) -> f32 {
+        Self::places_y(d) + LINE * d + GAP * d
     }
 }
 
@@ -144,7 +198,7 @@ impl Widget for FlightCard {
         (self.w + 2.0 * PAD * self.dpi, self.h)
     }
 
-    /// A pixel of the panel: the title, the two ends at either side, the track between them.
+    /// A pixel of the panel: the chip, the two ends at either side, the track across between.
     fn paint(&self, x: f32, y: f32, at: &At, c: &mut [f32; 3], a: &mut f32, k: f32) {
         let d = self.dpi;
         let (w, h) = self.size();
@@ -158,32 +212,38 @@ impl Widget for FlightCard {
             return;
         }
         let inner = w - 2.0 * pad;
-        text_px(&self.title, x, y, c, a, k);
-        let top = self.title.h as f32 + HALF * d;
-        let y = y - top;
-        if y < 0.0 {
+        // The chip: a pill of its colour, faint, with its words in the colour.
+        let (cw, lh) = (self.chip.w as f32 + 2.0 * pad, LINE * d);
+        if y < lh {
+            if x < cw {
+                let cover = (super::rounded(x, y, cw, lh, lh / 2.0) + 0.5).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    over(c, a, self.tone.colour(), look().panel * 2.0 * cover * k);
+                    text_in(&self.chip, x - pad, y, self.tone.colour(), c, a, k);
+                }
+            }
             return;
         }
-        let from_w = self.from.as_ref().map_or(0.0, |b| b.w as f32);
-        let to_w = self.to.as_ref().map_or(0.0, |b| b.w as f32);
-        if let Some(b) = &self.from {
-            text_px(b, x, y, c, a, k);
+        // Each end: the leaving one at the left, the landing one's lines each at the right.
+        let mut draw = |e: &EndLines, right: bool| {
+            let at_x = |b: &TextBlock| if right { inner - b.w as f32 } else { 0.0 };
+            text_px(&e.place, x - at_x(&e.place), y - Self::places_y(d), c, a, k);
+            for (i, b) in e.details.iter().enumerate() {
+                text_px(b, x - at_x(b), y - Self::details_y(d) - i as f32 * LINE * d, c, a, k);
+            }
+        };
+        if let Some(e) = &self.from {
+            draw(e, false);
         }
-        // The landing end sits at the right edge, so the track spans the room between.
-        if let Some(b) = &self.to {
-            text_px(b, x - (inner - to_w), y, c, a, k);
+        if let Some(e) = &self.to {
+            draw(e, true);
         }
-        // The track, on the first line's middle, GAP clear of each end.
-        let (x0, x1) = (from_w + GAP * d, inner - to_w - GAP * d);
-        if x1 - x0 < GAP * d {
-            return;
-        }
-        let th = TRACK * d;
-        let mid = LINE * d / 2.0;
-        super::player::track_px(x - x0, y - (mid - th / 2.0), x1 - x0, th, self.progress, c, a, k);
-        // Where it is now: a dot on the track, TRACK out from the line each side.
+        // The track across the card, and where it is now: a dot, TRACK out each side of the line.
+        let (th, mid) = (TRACK * d, Self::track_mid(d));
+        super::player::track_px(x, y - (mid - th / 2.0), inner, th, self.progress, c, a, k);
         if let (true, Some(p)) = (self.flying, self.progress) {
-            let (cx, r) = (x0 + p * (x1 - x0), th * 1.5);
+            let r = th * 1.5;
+            let cx = r + p * (inner - 2.0 * r);
             let cover = (r + 0.5 - (x - cx).hypot(y - mid)).clamp(0.0, 1.0);
             if cover > 0.0 {
                 over(c, a, look().text, cover * k);
@@ -251,14 +311,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn says_what_the_flight_is_doing() {
+    fn the_card_carries_what_the_line_doesnt() {
         let f = &sample().flights[0];
-        assert_eq!(title(f, 0), "UA1234, in the air, 37 minutes late");
-        assert_eq!(title(f, 2), "UA1234, in the air, 37 minutes late +2");
-        let from: Vec<String> = end_lines(f.departure.as_ref().unwrap(), true).into_iter().map(|l| l.0).collect();
-        assert_eq!(from, ["ORD Chicago", "2:42 PM", "Terminal 1, Gate B12"]);
-        let to: Vec<String> = end_lines(f.arrival.as_ref().unwrap(), false).into_iter().map(|l| l.0).collect();
-        assert_eq!(to, ["LAX Los Angeles", "5:07 PM", "Belt 5"], "local time at the airport it lands at");
+        assert_eq!(chip(f, 0), ("37 min late".to_string(), Tone::Late));
+        assert_eq!(chip(f, 2).0, "37 min late +2");
+        let from = f.departure.as_ref().unwrap();
+        assert_eq!(place(from), "ORD Chicago");
+        let d: Vec<String> = details(from, true).into_iter().map(|l| l.0).collect();
+        assert_eq!(d, ["2:42 PM", "Scheduled 2:05 PM", "Terminal 1, Gate B12"]);
+        let d: Vec<String> = details(f.arrival.as_ref().unwrap(), false).into_iter().map(|l| l.0).collect();
+        assert_eq!(d, ["5:07 PM", "Scheduled 4:30 PM", "Belt 5"], "local time at the airport it lands at");
+        let mut cancelled = f.clone();
+        cancelled.status = Status::Cancelled;
+        assert_eq!(chip(&cancelled, 0).1, Tone::Off);
     }
 
     #[test]

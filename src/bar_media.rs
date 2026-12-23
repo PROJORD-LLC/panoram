@@ -46,6 +46,8 @@ pub(crate) struct Media {
     /// The room across the bubble inside its padding: panels stretch to it, so they span the
     /// bubble with the same padding on both sides.
     pub fill_w: f32,
+    /// The most height the list may take (overlay.rs sets it from the screen); 0: no limit.
+    pub room_h: f32,
 }
 
 impl Media {
@@ -54,7 +56,8 @@ impl Media {
     pub fn set_widgets(&mut self, items: Option<Vec<Item>>, dpi: f32, max_w: f32) {
         self.dpi = dpi;
         self.pay = crate::widgets::wallet_card::take().map(|f| WalletCard::new(&f, dpi));
-        self.list = items.and_then(|i| List::new(i, dpi, max_w));
+        let max_h = if self.room_h > 0.0 { self.room_h } else { f32::INFINITY };
+        self.list = items.and_then(|i| List::new(i, dpi, max_w, max_h));
         let now = chrono::Utc::now().fixed_offset();
         self.flight = crate::widgets::flight::take().and_then(|f| FlightCard::new(&f, dpi, max_w, now));
     }
@@ -341,7 +344,7 @@ mod tests {
         for dpi in [1.0, 2.0] {
             let room = (crate::bar_style::MAX_TEXT_W + crate::bar_style::CONTENT_X - PAD) * dpi;
             let long = "A very long line of words that has to wrap inside the widget's room to fit it".to_string();
-            let list = List::new(vec![Item { pic: Pic::Tokens(3), lines: vec![long.clone(), long.clone(), long.clone()] }], dpi, room).unwrap();
+            let list = List::new(vec![Item { pic: Pic::Tokens(3), lines: vec![long.clone(), long.clone(), long.clone()] }], dpi, room, f32::INFINITY).unwrap();
             let w = crate::wallet::tests::sample();
             let card = WalletCard::new(&w.face(&w.cards[0], &serde_json::Value::Null).unwrap(), dpi);
             let now = crate::media::Now {

@@ -164,12 +164,17 @@ pub fn take_stash() -> Option<Vec<Item>> {
 /// `structuredContent._meta["com.projord/cards"]`, a list of `{ "lines": [...], "image": "https://…" }`.
 pub fn cards_from_meta(structured: &Option<Value>) -> Vec<Item> {
     let Some(list) = structured.as_ref().and_then(|s| s["_meta"]["com.projord/cards"].as_array()) else { return vec![] };
+    // Every item shows (the list scales); pictures are fetched for the first MAX_PICTURES.
     list.iter()
-        .take(crate::widgets::list::MAX_ITEMS)
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(i, c)| {
             let lines: Vec<String> = c["lines"].as_array()?.iter().filter_map(|l| l.as_str()).map(|l| l.chars().take(80).collect()).collect();
-            let pic = c["image"].as_str().and_then(crate::widgets::Picture::fetch)?;
-            Some(Item { pic: Pic::Image(pic), lines })
+            let pic = if i < crate::widgets::list::MAX_PICTURES {
+                Pic::Image(c["image"].as_str().and_then(crate::widgets::Picture::fetch)?)
+            } else {
+                Pic::Blank
+            };
+            Some(Item { pic, lines })
         })
         .collect()
 }
