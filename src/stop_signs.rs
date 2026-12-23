@@ -7,7 +7,7 @@
 //! |---|---|---|
 //! | A browser's dangerous-site warning page | `dangerous_site` | the page's own words and buttons, read through accessibility |
 //! | A scam page pretending to be tech support | `scam_page` | the page's words (a phone number to call, "infected", "locked", a company's name), full screen |
-//! | Windows SmartScreen, the "Open File - Security Warning", the Mac's Gatekeeper; Pano opening a downloaded program | `unknown_program` | the warning's program (smartscreen.exe, CoreServicesUIAgent) or window; the file under Pano's double-click |
+//! | Windows SmartScreen, the "Open File - Security Warning", the Mac's Gatekeeper (Pano opening a downloaded program itself needs a request: screen_guard.rs) | `unknown_program` | the warning's program (smartscreen.exe, CoreServicesUIAgent) or window |
 //! | Windows' administrator prompt (UAC), the Mac's SecurityAgent, Linux's polkit agents | `admin_prompt` | the prompt's program (consent.exe running, SecurityAgent's window, the agent's window) |
 //! | Windows Security's threat alerts; a few other antivirus programs' alerts | `antivirus_alert` | the alert's program and its words |
 //! | A sign-in page whose address isn't the site it looks like, or not the one asked for | `lookalike_sign_in` | a password box on the page and the address bar's domain (stop_signs/domain.rs) |
@@ -602,7 +602,7 @@ fn downloaded(file: &str) -> bool {
 /// Pano is about to open or run a downloaded program: by double-clicking it or pressing Enter on
 /// it in a file manager or the Downloads folder, or clicking it in a browser's downloads. The
 /// program's name, if so.
-fn opens_download(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32), app: &str) -> Option<String> {
+pub(crate) fn opens_download(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32), app: &str) -> Option<String> {
     let (name, browser_ok) = match action {
         Action::Click { button: enigo::Button::Left, count, at, .. } => {
             let p = at.map(to_input).unwrap_or(here);
@@ -620,7 +620,7 @@ fn opens_download(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), 
 
 /// The check before each of Pano's steps (hands.rs, before screen_guard's). Blocks while Pano
 /// asks; Err when the step mustn't happen.
-pub fn before_step(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
+pub fn before_step(action: &Action, _to_input: &dyn Fn((i64, i64)) -> (i32, i32), _here: (i32, i32)) -> anyhow::Result<()> {
     let looking = matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_));
     if looking || !crate::screen_guard::acting() {
         return Ok(());
@@ -632,13 +632,8 @@ pub fn before_step(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32),
     if look::system_windows().iter().any(|w| system_window(w, OS) == Some(Kind::AdminPrompt)) {
         return Err(crate::screen_guard::NotDone("Not done: the system is asking for an administrator's permission, which only the user answers. Wait for them.".into()).into());
     }
-    let app = scene.as_ref().map(|s| s.app.clone()).unwrap_or_default();
-    // Opening a downloaded program.
-    if let Some(file) = opens_download(action, to_input, here, &app) {
-        let found = Found { kind: Kind::UnknownProgram, line: line(Kind::UnknownProgram, OS, &file), what: file.clone(), key: format!("open:{}", file.to_lowercase()) };
-        handle(found, scene.as_ref());
-        settle()?;
-    }
+    // Opening a downloaded program needs the AI's request and the user's yes, like any risky
+    // press (screen_guard.rs, What::RunFile, which uses `opens_download`).
     // Typing into a password box on a sign-in page that isn't the site it looks like.
     if matches!(action, Action::Type(_)) && crate::screen_guard::read::focused().is_some_and(|e| e.role == crate::screen_guard::Role::Field && look::focus_is_password()) {
         if let Some(s) = scene.as_ref() {
@@ -651,6 +646,11 @@ pub fn before_step(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32),
         }
     }
     Ok(())
+}
+
+/// Whether the field with the keyboard is a password field (screen_guard.rs's secret check).
+pub(crate) fn focus_is_password() -> bool {
+    look::focus_is_password()
 }
 
 /// Something on screen changed (Windows' events, look.rs): look now, without waiting for a step.

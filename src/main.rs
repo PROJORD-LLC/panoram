@@ -49,6 +49,7 @@ mod understand;
 mod data;
 mod descriptions;
 mod desktop;
+mod door;
 mod device;
 mod ears;
 mod e2e;

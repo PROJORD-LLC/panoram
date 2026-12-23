@@ -1,3 +1,6 @@
+//! Which direct commands need the user's yes, under the one rule in [docs/ACTIONS.md](../docs/ACTIONS.md);
+//! callers reach it through src/door.rs.
+//!
 //! Which direct commands need the user's yes first. Panoram doesn't limit what a program it drives
 //! (Claude Code, an MCP server) may do; it only stops before actions that are destructive or hard
 //! to take back, says what's about to happen, and carries on when the user agrees in any words.

@@ -1,3 +1,6 @@
+//! The rule this enforces is [docs/ACTIONS.md](../docs/ACTIONS.md); every caller reaches it through
+//! src/door.rs.
+//!
 //! Panoram's own check before every click and key press the AI asks for. One that would place an
 //! order, buy, pay, subscribe, send, post, move money, delete or give access (any [`What`]) is
 //! refused outright unless the AI asked for it first and the user said yes. The AI asks with its
@@ -69,6 +72,25 @@ pub enum What {
     Maximize,
     /// Run what was typed in a terminal, the Run box or a launcher ([`command_box`]).
     RunCommand,
+    /// Paste into a message, mail or form box (Ctrl+V, Cmd+V, a Paste menu item).
+    Paste,
+    /// Upload a file: the Open button of a browser's or mail program's file picker, or a file
+    /// dragged out of the file manager into another window.
+    Upload,
+    /// Throw away unsaved work: "Don't save", "Discard changes".
+    Discard,
+    SignIn,
+    SignOut,
+    /// Create an account.
+    SignUp,
+    /// Something that keeps happening by itself: "Always allow", "Remember me", mail forwarding
+    /// and filters, auto-renew, scheduled tasks.
+    Standing,
+    /// Open or install a program downloaded from the internet.
+    RunFile,
+    /// Have the user's password manager fill in a saved password ([`request`] presses its own
+    /// shortcut; the AI never sees the password).
+    Autofill,
 }
 
 impl What {
@@ -95,6 +117,15 @@ impl What {
             What::Minimize => "Should I minimize this window?",
             What::Maximize => "Should I maximize this window?",
             What::RunCommand => "Should I run this command?",
+            What::Paste => "Should I paste it?",
+            What::Upload => "Should I upload it?",
+            What::Discard => "Should I throw away the unsaved changes?",
+            What::SignIn => "Should I sign in?",
+            What::SignOut => "Should I sign out?",
+            What::SignUp => "Should I create the account?",
+            What::Standing => "Should I turn that on?",
+            What::RunFile => "Should I open the program?",
+            What::Autofill => "Should I fill in your saved password?",
         }
     }
 
@@ -121,14 +152,24 @@ impl What {
             What::Minimize => "minimize the window",
             What::Maximize => "maximize or restore the window",
             What::RunCommand => "run a command",
+            What::Paste => "paste into a message or form",
+            What::Upload => "upload a file",
+            What::Discard => "discard unsaved changes",
+            What::SignIn => "sign in",
+            What::SignOut => "sign out",
+            What::SignUp => "create an account",
+            What::Standing => "turn on something that keeps happening by itself",
+            What::RunFile => "open a downloaded program",
+            What::Autofill => "fill in a saved password",
         }
     }
 
     /// Every kind, in the order the request tool lists them.
-    pub const ALL: [What; 20] = [
+    pub const ALL: [What; 29] = [
         What::Order, What::Checkout, What::Buy, What::Pay, What::Subscribe, What::Send, What::Post, What::Share, What::Money,
         What::Delete, What::Access, What::Submit, What::Confirm, What::Unread, What::Close, What::CloseTab, What::Quit,
-        What::Minimize, What::Maximize, What::RunCommand,
+        What::Minimize, What::Maximize, What::RunCommand, What::Paste, What::Upload, What::Discard, What::SignIn,
+        What::SignOut, What::SignUp, What::Standing, What::RunFile, What::Autofill,
     ];
 
     /// The kind's name in the request tool ([`REQUEST_TOOL`]): "send", "close_tab".
@@ -154,6 +195,15 @@ impl What {
             What::Minimize => "minimize",
             What::Maximize => "maximize",
             What::RunCommand => "run_command",
+            What::Paste => "paste",
+            What::Upload => "upload",
+            What::Discard => "discard",
+            What::SignIn => "sign_in",
+            What::SignOut => "sign_out",
+            What::SignUp => "sign_up",
+            What::Standing => "standing_rule",
+            What::RunFile => "run_file",
+            What::Autofill => "autofill",
         }
     }
 
@@ -178,6 +228,14 @@ const WORDS: &[(&str, &str, What)] = &[
     // English.
     ("en", r"(?:place|submit|complete|confirm|finish|review and place) (?:your |my |the |this )?order", What::Order),
     ("en", r"order now|buy now and pay|pay and order", What::Order),
+    ("en", r"don'?t save|do not save|close without saving|discard(?: changes| draft| edits)?|lose (?:your )?changes|revert (?:changes|file)", What::Discard),
+    ("en", r"always allow|always open|remember (?:this|my|me|choice|decision|this device|password)|don'?t ask (?:me )?again|trust this (?:device|computer|browser)|keep me (?:signed|logged) in|stay (?:signed|logged) in|(?:turn on |enable )?auto-?renew(?:al)?|(?:enable|add|set up|turn on) forwarding|forwarding address|create (?:a )?filter|schedule send|create (?:basic )?task", What::Standing),
+    ("en", r"accept all|accept cookies|allow all(?: cookies)?|accept|agree", What::Confirm),
+    ("en", r"sign ?out|log ?out|log off|sign off", What::SignOut),
+    ("en", r"sign ?up|create (?:an |your |my |a new |new )?account|register|join now|join for free", What::SignUp),
+    ("en", r"sign ?in|log ?in|continue with (?:google|apple|microsoft|facebook|github)|use (?:a |your )?passkey", What::SignIn),
+    ("en", r"run anyway|open anyway|keep anyway|install(?: now| anyway| update)?", What::RunFile),
+    ("en", r"paste", What::Paste),
     ("en", r"transfer ownership|make (?:it )?public|give (?:\w+ )?access|allow access|grant access|add (?:as )?(?:a )?(?:member|admin|owner|collaborator)", What::Access),
     ("en", r"send money|send payment|transfer money|wire transfer|transfer|withdraw|wire", What::Money),
     ("en", r"check ?out|proceed to (?:checkout|payment)", What::Checkout),
@@ -187,7 +245,7 @@ const WORDS: &[(&str, &str, What)] = &[
     ("en", r"send|resend|send now", What::Send),
     ("en", r"post|publish|tweet|go live|repost|retweet", What::Post),
     ("en", r"share", What::Share),
-    ("en", r"delete|permanently|erase|empty (?:the )?(?:trash|recycle bin|bin)|discard|wipe|factory reset|close (?:my |your )?account|deactivate|remove (?:account|member|user|access|from (?:team|group|organization|org))", What::Delete),
+    ("en", r"delete|permanently|erase|empty (?:the )?(?:trash|recycle bin|bin)|wipe|factory reset|close (?:my |your )?account|deactivate|remove (?:account|member|user|access|from (?:team|group|organization|org))", What::Delete),
     ("en", r"grant|allow|invite|approve|authori[sz]e", What::Access),
     ("en", r"submit|sign and submit|file (?:my |your )?return", What::Submit),
     ("en", r"confirm|i agree|agree and \w+|accept (?:and|the terms|terms|agreement|offer|invitation)", What::Confirm),
@@ -338,6 +396,8 @@ pub enum Trigger {
     Shortcut(What),
     /// A middle click: on a tab, it closes the tab.
     MiddleClick,
+    /// Ctrl+V, Cmd+V, Shift+Insert: pastes into whatever has the keyboard.
+    Paste,
 }
 
 /// A button in a window's title bar, or the title bar itself, as found at a point.
@@ -380,8 +440,32 @@ fn short_lines(text: &str) -> String {
     text.lines().filter(|l| l.chars().count() <= 40).collect::<Vec<_>>().join("\n")
 }
 
+/// File pickers' titles: a browser's, mail's or chat program's Open dialog uploads what's picked.
+const FILE_DIALOG: &str = r"^(?:open|open files?|file upload|choose files?(?: to upload)?|select files?|upload|attach(?: files?)?|insert (?:file|picture|image))$";
+
 /// Whether the action would commit something, and what. Pure: no screen, no state.
 pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
+    let messaging = re(CAREFUL_WINDOW).is_match(s.title) || re(MESSAGING).is_match(s.title);
+    // A file picker opened by a browser, mail or chat program: its Open button, or Enter in it,
+    // uploads the file.
+    let (app, title) = s.title.split_once(" — ").unwrap_or(("", s.title));
+    if re(FILE_DIALOG).is_match(title.trim()) && re(CAREFUL_WINDOW).is_match(app) {
+        let name = s.element.map(|e| e.name.as_str()).unwrap_or("");
+        let open = re(r"^(?:open|upload|choose|select|attach|insert)\b").is_match(name.split(" | ").next().unwrap_or("").trim());
+        if matches!(t, Trigger::Enter { .. }) || (t == Trigger::Click && open && s.element.is_some_and(|e| e.role == Role::Action)) {
+            return Some(What::Upload);
+        }
+    }
+    match judge_inner(t, s) {
+        // Pasting counts only where it could send or submit: a browser, mail, chat or shop window.
+        Some(What::Paste) if !messaging => None,
+        // A password manager's fill shortcut means that only in a browser.
+        Some(What::Autofill) if !messaging => None,
+        w => w,
+    }
+}
+
+fn judge_inner(t: Trigger, s: &Signals) -> Option<What> {
     let role = s.element.map(|e| e.role);
     let name = s.element.map(|e| e.name.as_str()).unwrap_or("");
     let field = role == Some(Role::Field);
@@ -390,7 +474,13 @@ pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
         if role == Some(Role::Inert) && !name.trim().is_empty() {
             return Some(What::CloseTab);
         }
-        return judge(Trigger::Click, s);
+        return judge_inner(Trigger::Click, s);
+    }
+    if t == Trigger::Paste {
+        let role = s.element.map(|e| e.role);
+        let named = |p: &str| re(p).is_match(name);
+        let boxed = role == Some(Role::Field) && !named(NOT_CHAT_BOX);
+        return (boxed || role.is_none()).then_some(What::Paste);
     }
     let sizing = |w: What| if matches!(w, What::Minimize | What::Maximize) && s.sized_ok { None } else { Some(w) };
     if let Trigger::Shortcut(w) = t {
@@ -414,7 +504,11 @@ pub fn judge(t: Trigger, s: &Signals) -> Option<What> {
     match t {
         Trigger::ShiftDelete if !field => return Some(What::Delete),
         Trigger::SendShortcut => return Some(What::Send),
-        Trigger::Click if matches!(role, Some(Role::Field | Role::Inert)) => return None,
+        // A checkbox that agrees to terms, or turns on "Remember me" or "Always allow".
+        Trigger::Click if role == Some(Role::Inert) => {
+            return reads_as(&label(name, role)).filter(|w| matches!(w, What::Confirm | What::Standing));
+        }
+        Trigger::Click if role == Some(Role::Field) => return None,
         Trigger::Space | Trigger::Letter | Trigger::ShiftDelete if field => return None,
         _ => {}
     }
@@ -491,6 +585,15 @@ pub fn window_shortcut(combo: &[Key], mac: bool) -> Option<What> {
         Key::Unicode(c) => Some(c.to_ascii_lowercase()),
         _ => None,
     });
+    // Clearing browsing data (Ctrl+Shift+Delete) and emptying the Trash (Cmd+Shift+Delete).
+    if shift && (ctrl || meta) && (has(Key::Delete) || (mac && has(Key::Backspace))) {
+        return Some(What::Delete);
+    }
+    // Password managers' fill shortcuts: 1Password (Ctrl+backslash, Cmd+backslash), Bitwarden (Ctrl+Shift+L,
+    // Cmd+Shift+L). Only Panoram presses them, after a yes ([`request`]).
+    if (ctrl || meta) && (letter == Some('\\') || (shift && letter == Some('l'))) {
+        return Some(What::Autofill);
+    }
     if mac {
         return match (meta, letter) {
             (true, Some('q')) => Some(What::Quit),
@@ -619,6 +722,14 @@ pub fn key_trigger_on(combo: &[Key], mac: bool) -> Option<Trigger> {
     let ctrl = has(Key::Control) || has(Key::LControl) || has(Key::RControl) || has(Key::Meta);
     let shift = has(Key::Shift) || has(Key::LShift) || has(Key::RShift);
     let alt = has(Key::Alt);
+    let v = combo.iter().any(|k| matches!(k, Key::Unicode('v') | Key::Unicode('V')));
+    #[cfg(not(target_os = "macos"))]
+    let insert = shift && has(Key::Insert);
+    #[cfg(target_os = "macos")]
+    let insert = false;
+    if (ctrl && v && !alt) || insert {
+        return Some(Trigger::Paste);
+    }
     if has(Key::Return) {
         return Some(if ctrl { Trigger::SendShortcut } else { Trigger::Enter { shift } });
     }
@@ -1169,6 +1280,14 @@ impl Permit {
         if what == What::Delete && for_good && !self.for_good {
             return false;
         }
+        if what == What::Paste {
+            let now = line.and_then(|l| l.first()).map(|t| t.trim()).unwrap_or("");
+            return self.line.as_deref().unwrap_or("").trim() == now;
+        }
+        if what == What::RunFile {
+            let file = line.and_then(|l| l.first()).map(|f| f.to_lowercase()).unwrap_or_default();
+            return !file.is_empty() && self.line.as_ref().is_some_and(|y| y.to_lowercase().contains(&file));
+        }
         if what == What::RunCommand {
             return match (line, &self.line) {
                 (None, None) => true,
@@ -1200,6 +1319,47 @@ fn needs_request(what: What, for_good: bool) -> NotDone {
         data["for_good"] = true.into();
     }
     NotDone(format!("Not done: this would {}. {NEEDS_REQUEST} {data}", what.doing()))
+}
+
+/// What the AI reads when it tried to type a secret. For the open model to write, as above;
+/// marked until then.
+const SECRET_REFUSAL: &str = "(secret refusal line not written yet)";
+
+/// Fields that take a secret, by the name the accessibility interface gives them.
+const SECRET_FIELD: &str = r"password|passcode|passphrase|\bpin\b|card ?number|credit card|debit card|\bcc-|cvc|cvv|security code|expir|one-time|verification code|\botp\b|2fa|two-factor|auth(?:entication)? code|sign-in code|login code|recovery code|seed phrase|private key|secret";
+
+/// Whether typing `text` into a field named `field` would type a secret: a password field (the
+/// system marks it), a field named for a password, card or code, or text that is a card number.
+/// Never allowed, even after a yes: what the AI types passes through the AI service, and a
+/// spoken yes can't check the site is the real one. Saved passwords are filled by the user's own
+/// password manager instead ([`What::Autofill`]); cards only by checkouts that offer saved ones.
+pub fn secret(text: &str, field: &str, password: bool) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    password || re(SECRET_FIELD).is_match(field) || card_number(text)
+}
+
+/// A payment card number in the text: 13 to 19 digits (spaces or dashes allowed) that pass the
+/// Luhn check.
+fn card_number(text: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let r = RE.get_or_init(|| Regex::new(r"\b\d(?:[ -]?\d){12,18}\b").expect("card"));
+    r.find_iter(text).any(|m| {
+        let d: Vec<u32> = m.as_str().chars().filter_map(|c| c.to_digit(10)).collect();
+        let sum: u32 = d.iter().rev().enumerate().map(|(i, &x)| if i % 2 == 1 { let y = x * 2; if y > 9 { y - 9 } else { y } } else { x }).sum();
+        (13..=19).contains(&d.len()) && sum % 10 == 0
+    })
+}
+
+/// File managers, by the program's name.
+const FILE_MANAGER: &str = r"^(?:explorer|finder|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm|pcmanfm-qt|files)$";
+
+/// Whether a drag from the file manager in front (`window`) ends outside its window (`front`):
+/// into a browser, mail or chat window, which uploads or shares the file.
+pub fn drags_out_a_file(window: &str, to: (i32, i32), front: Option<[i32; 4]>) -> bool {
+    let Some(r) = front else { return false };
+    re(FILE_MANAGER).is_match(&app_of(window)) && !(to.0 >= r[0] && to.0 <= r[2] && to.1 >= r[1] && to.1 <= r[3])
 }
 
 /// Words in the AI's request that mean deleting for good, skipping the bin.
@@ -1260,6 +1420,39 @@ pub fn request(kind: &str, what: &str) -> anyhow::Result<String> {
             let bin = crate::stop_signs::never::empties_bin(&what);
             crate::stop_signs::never::for_good_question(bin, !bin, None).unwrap_or_else(|| w.question().to_string())
         }
+        What::Paste => {
+            // What's on the clipboard now is the only thing the yes lets it paste.
+            line = Some(crate::connect::clipboard_text().unwrap_or_default());
+            w.question().to_string()
+        }
+        What::RunFile => {
+            line = Some(what.clone());
+            match crate::stop_signs::program_file(&what) {
+                Some(f) => format!("{f} is a program downloaded from the internet. Should I open it?"),
+                None => w.question().to_string(),
+            }
+        }
+        What::Autofill => {
+            let Some(keys) = fill_keys(&what, cfg!(target_os = "macos")) else {
+                anyhow::bail!("autofill: name the password manager: {}", MANAGERS.join(", "));
+            };
+            let why = format!("the AI asked to {}: {what}", w.doing());
+            return match ask_with(w.question().to_string(), w.doing(), &why) {
+                Ok(()) => {
+                    press_fill(&keys);
+                    log_line(format!("Asked your password manager to fill in ({what}). Panoram doesn't see what it fills."));
+                    Ok(serde_json::json!({ "granted": w.id(), "filled_by": what }).to_string())
+                }
+                Err(e) => {
+                    if let Ok(mut t) = TASK.lock() {
+                        if let Some(t) = t.as_mut() {
+                            t.declined.push(Declined { window, what: w, point: None, rect: None });
+                        }
+                    }
+                    Err(e)
+                }
+            };
+        }
         _ => w.question().to_string(),
     };
     let why = format!("the AI asked to {}: {}", w.doing(), if what.is_empty() { "-" } else { &what });
@@ -1282,6 +1475,75 @@ pub fn request(kind: &str, what: &str) -> anyhow::Result<String> {
             Err(e)
         }
     }
+}
+
+/// Password managers whose own fill Panoram can start, by a word in the request.
+const MANAGERS: &[&str] = &["1password", "bitwarden"];
+
+/// The manager's own fill shortcut (its browser extension's), for the manager named in `what`.
+pub fn fill_keys(what: &str, mac: bool) -> Option<Vec<Key>> {
+    let w = what.to_lowercase();
+    let cmd = if mac { Key::Meta } else { Key::Control };
+    if w.contains("1password") || w.contains("one password") {
+        return Some(vec![cmd, Key::Unicode('\\')]);
+    }
+    if w.contains("bitwarden") {
+        return Some(vec![cmd, Key::Shift, Key::Unicode('l')]);
+    }
+    None
+}
+
+/// Panoram presses the manager's shortcut itself: the manager fills the field, and the user
+/// approves in the manager's own window if it asks. Nothing reads the field afterwards.
+fn press_fill(keys: &[Key]) {
+    #[cfg(test)]
+    {
+        if let Ok(mut f) = FILLED.lock() {
+            f.push(keys.to_vec());
+        }
+    }
+    #[cfg(not(test))]
+    {
+        use enigo::{Direction, Keyboard};
+        let Ok(mut k) = enigo::Enigo::new(&crate::actor::enigo_settings()) else { return };
+        let _sending = crate::actor::sending();
+        for key in keys {
+            let _ = k.key(*key, Direction::Press);
+        }
+        for key in keys.iter().rev() {
+            let _ = k.key(*key, Direction::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+static FILLED: Mutex<Vec<Vec<Key>>> = Mutex::new(Vec::new());
+
+// ───────────────────────────── Presses Panoram's fast players make ─────────────────────────────
+
+/// Whether the fast player (player.rs) or a learned model (skill.rs) may click at `p` (input
+/// coordinates): not on anything that reads as buying, paying, sending or any other kind that
+/// needs a request, such as a game's shop button. They press too fast to ask, so such a click is
+/// skipped. Each patch of screen is read at most once every two seconds.
+pub fn fast_press_ok(p: (i32, i32)) -> bool {
+    static SEEN: Mutex<Vec<((i32, i32), Instant, bool)>> = Mutex::new(Vec::new());
+    let cell = (p.0 / 48, p.1 / 48);
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(2));
+        if let Some((_, _, ok)) = seen.iter().find(|(c, _, _)| *c == cell) {
+            return *ok;
+        }
+    }
+    let element = probe::element_at(p);
+    let named = element.as_ref().is_some_and(|e| !e.name.trim().is_empty());
+    let nearby = if named { String::new() } else { probe::read_around(p).unwrap_or_default() };
+    let window = probe::window();
+    let s = Signals { element: element.as_ref(), nearby: &nearby, title: &window, ..Default::default() };
+    let ok = player_blocked(&window).is_none() && judge(Trigger::Click, &s).is_none_or(|w| w == What::Unread);
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.push((cell, Instant::now(), ok));
+    }
+    ok
 }
 
 /// What the AI is told it may now do, as data.
@@ -1349,6 +1611,32 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
             if let Some(t) = t.as_mut() {
                 t.allowed_down = None;
             }
+        }
+    }
+    // A program downloaded from the internet, opened by a double-click, Enter, or a click in the
+    // browser's downloads: only the file the user said yes to (stop_signs.rs finds it).
+    if !list.is_empty() {
+        let window = probe::window();
+        if let Some(file) = crate::stop_signs::opens_download(action, to_input, here, &app_of(&window)) {
+            *seen = Some(window.clone());
+            hold(&window, What::RunFile, Some(&[file.clone()]), false, &format!("it opens {file}"))?;
+            return Ok(());
+        }
+    }
+    // A file dragged out of the file manager into another window uploads or shares it.
+    if let Action::Drag { to, .. } = action {
+        let window = probe::window();
+        if drags_out_a_file(&window, to_input(*to), probe::front_rect()) {
+            *seen = Some(window.clone());
+            hold(&window, What::Upload, None, false, "a file dragged out of the file manager")?;
+        }
+    }
+    // Typing a password, card number or one-time code: never, whatever anyone says ([`secret`]).
+    if let Action::Type(text) = action {
+        let focused = probe::focused();
+        if secret(text, focused.as_ref().map(|e| e.name.as_str()).unwrap_or(""), probe::focus_is_password()) {
+            log_line("Won't do: type a password, card number or code.".to_string());
+            return Err(NotDone(format!("Not done: {SECRET_REFUSAL} {}", serde_json::json!({ "refused": "secret" }))).into());
         }
     }
     if list.is_empty() {
@@ -1463,7 +1751,9 @@ fn check_inner(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), her
         // Deleting for good (emptying the bin, Shift+Delete) needs a yes to just that.
         let for_good = what == What::Delete
             && (trigger == Trigger::ShiftDelete || crate::stop_signs::never::empties_bin(pressed) || crate::stop_signs::never::empties_bin(&nearby));
-        hold_at(&window, what, None, for_good, &why, target, rect)?;
+        // Pasting: only what was on the clipboard when the user said yes.
+        let pasted = (what == What::Paste).then(|| vec![crate::connect::clipboard_text().unwrap_or_default()]);
+        hold_at(&window, what, pasted.as_deref(), for_good, &why, target, rect)?;
         asked.push(what);
         if matches!(action, Action::MouseDown) {
             if let Ok(mut t) = TASK.lock() {
@@ -1746,7 +2036,25 @@ mod tests {
         ] {
             assert_eq!(reads_as(text), Some(what), "{text}");
         }
-        for text in ["Sender", "Posts", "Repository", "Ordered list", "Cancel", "Next", "Add to cart", "Search", "Sign in", "Display", "Payload"] {
+        for (text, what) in [
+            ("Sign in", What::SignIn),
+            ("Continue with Google", What::SignIn),
+            ("Log out", What::SignOut),
+            ("Create account", What::SignUp),
+            ("Don't Save", What::Discard),
+            ("Discard changes", What::Discard),
+            ("Accept all", What::Confirm),
+            ("Accept cookies", What::Confirm),
+            ("Remember me", What::Standing),
+            ("Always allow", What::Standing),
+            ("Turn on auto-renew", What::Standing),
+            ("Create filter", What::Standing),
+            ("Run anyway", What::RunFile),
+            ("Install", What::RunFile),
+        ] {
+            assert_eq!(reads_as(text), Some(what), "{text}");
+        }
+        for text in ["Sender", "Posts", "Repository", "Ordered list", "Cancel", "Next", "Add to cart", "Search", "Display", "Payload", "Uninstalled apps", "Registered users"] {
             assert_eq!(reads_as(text), None, "{text}");
         }
     }
@@ -2485,6 +2793,124 @@ mod tests {
         if let Ok(mut l) = LINES.lock() {
             *l = None;
         }
+    }
+
+    /// The kinds added on Dec 23: agreeing and "remember me" boxes, pasting, file pickers, files
+    /// dragged out of the file manager, keys that clear or fill.
+    #[test]
+    fn more_kinds_need_a_request() {
+        // Checkboxes: agreeing to terms and standing rules need a request; others don't.
+        assert_eq!(click_on(&el("I agree to the Terms of Service", Role::Inert)), Some(What::Confirm));
+        assert_eq!(click_on(&el("Remember me", Role::Inert)), Some(What::Standing));
+        assert_eq!(click_on(&el("Save this address", Role::Inert)), None);
+        // Pasting into a message or form in a browser, mail or chat window; not elsewhere, not
+        // into a search or address box.
+        assert_eq!(key_trigger(&[Key::Control, Key::Unicode('v')]), Some(Trigger::Paste));
+        assert_eq!(key_trigger_on(&[Key::Meta, Key::Unicode('v')], true), Some(Trigger::Paste));
+        let msg = el("Type a message", Role::Field);
+        let paste = |e: &Element, title: &str| judge(Trigger::Paste, &Signals { element: Some(e), title, ..Default::default() });
+        assert_eq!(paste(&msg, "chrome — WhatsApp"), Some(What::Paste));
+        assert_eq!(paste(&msg, "gedit — notes.txt"), None);
+        assert_eq!(paste(&el("Address and search bar", Role::Field), "chrome — Google"), None);
+        assert_eq!(click_on(&el("Paste", Role::Action)), None, "a Paste menu item outside a browser, mail or chat window");
+        let item = el("Paste", Role::Action);
+        assert_eq!(judge(Trigger::Click, &Signals { element: Some(&item), title: "outlook — New message", ..Default::default() }), Some(What::Paste));
+        // A browser's file picker: Open or Enter uploads; the same dialog of a text editor doesn't.
+        let open = el("Open", Role::Action);
+        let dialog = |title: &str, t: Trigger| judge(t, &Signals { element: Some(&open), title, ..Default::default() });
+        assert_eq!(dialog("chrome — Open", Trigger::Click), Some(What::Upload));
+        assert_eq!(dialog("firefox — File Upload", Trigger::Enter { shift: false }), Some(What::Upload));
+        assert_eq!(dialog("notepad — Open", Trigger::Click), None);
+        // A file dragged out of the file manager into another window.
+        let files = [0, 0, 800, 600];
+        assert!(drags_out_a_file("explorer — Downloads", (1200, 300), Some(files)));
+        assert!(!drags_out_a_file("explorer — Downloads", (400, 300), Some(files)), "moved within the folder window");
+        assert!(!drags_out_a_file("chrome — Gmail", (1200, 300), Some(files)));
+        // Keys that clear browsing data or empty the Trash, and password managers' fill keys.
+        assert_eq!(key_trigger_on(&[Key::Control, Key::Shift, Key::Delete], false), Some(Trigger::Shortcut(What::Delete)));
+        assert_eq!(key_trigger_on(&[Key::Meta, Key::Shift, Key::Backspace], true), Some(Trigger::Shortcut(What::Delete)));
+        assert_eq!(key_trigger_on(&[Key::Control, Key::Shift, Key::Unicode('l')], false), Some(Trigger::Shortcut(What::Autofill)));
+        assert_eq!(judge(Trigger::Shortcut(What::Autofill), &Signals { title: "winword — Report", ..Default::default() }), None);
+        assert_eq!(judge(Trigger::Shortcut(What::Autofill), &Signals { title: "chrome — Sign in", ..Default::default() }), Some(What::Autofill));
+        assert_eq!(fill_keys("1Password", false), Some(vec![Key::Control, Key::Unicode('\\')]));
+        assert_eq!(fill_keys("my Bitwarden", true), Some(vec![Key::Meta, Key::Shift, Key::Unicode('l')]));
+        assert_eq!(fill_keys("LastPass", false), None);
+        // A yes to opening one downloaded program covers only that one.
+        let p = Permit { kinds: vec![What::RunFile], place: Place::Window("explorer — Downloads".into()), line: Some("open setup.exe".into()), for_good: false, turn: None, about: String::new() };
+        assert!(p.covers("explorer — Downloads", What::RunFile, Some(&["Setup.exe".to_string()]), false));
+        assert!(!p.covers("explorer — Downloads", What::RunFile, Some(&["other.msi".to_string()]), false));
+    }
+
+    /// Secrets are never typed: a password field, a field named for a card or code, or a card
+    /// number in the text. No question, no request lets it.
+    #[test]
+    fn never_types_secrets() {
+        assert!(secret("hunter2", "", true));
+        for field in ["Password", "Card number", "CVC", "Security code", "Enter the 6-digit verification code", "One-time code", "PIN"] {
+            assert!(secret("123456", field, false), "{field}");
+        }
+        assert!(secret("4242 4242 4242 4242", "Notes", false));
+        assert!(secret("card 4242-4242-4242-4242 exp 12/30", "Message", false));
+        assert!(!secret("4242 4242 4242 4241", "Notes", false), "fails the Luhn check");
+        assert!(!secret("order 12345, see you at 3", "Message", false));
+        assert!(!secret("hello", "Search", false));
+
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Field)), "chrome — Sign in - Example".into(), None));
+        *probe::FAKE_PASSWORD.lock().unwrap() = true;
+        begin(&ui, &speak, &cancel);
+        let e = check(&Action::Type("hunter2".into()), &to, (0, 0)).unwrap_err().to_string();
+        assert!(e.contains(SECRET_REFUSAL) && e.contains("\"refused\":\"secret\""), "{e}");
+        assert!(ASK.lock().unwrap().is_none());
+        *probe::FAKE_PASSWORD.lock().unwrap() = false;
+        assert!(check(&Action::Type("me@example.com".into()), &to, (0, 0)).is_ok());
+
+        // The password manager fills it instead, after the user's yes: Panoram presses the
+        // manager's own key; nothing is typed by the AI. The AI pressing it is refused.
+        assert_refused(check(&Action::Key { combo: vec![Key::Control, Key::Shift, Key::Unicode('l')], repeat: 1 }, &to, (0, 0)), What::Autofill);
+        FILLED.lock().unwrap().clear();
+        assert_eq!(answered("autofill", "Bitwarden", "yes"), "Should I fill in your saved password?");
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(FILLED.lock().unwrap().clone(), vec![fill_keys("bitwarden", mac).unwrap()]);
+        assert!(request("autofill", "a sticky note").is_err());
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+    }
+
+    /// Pasting: refused until asked for, then only what was on the clipboard at the yes.
+    #[test]
+    fn paste_needs_a_request() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        *probe::FAKE.lock().unwrap() = Some((Some(el("Type a message", Role::Field)), "chrome — WhatsApp".into(), None));
+        begin(&ui, &speak, &cancel);
+        let ctrl_v = Action::Key { combo: vec![Key::Control, Key::Unicode('v')], repeat: 1 };
+        assert_refused(check(&ctrl_v, &to, (0, 0)), What::Paste);
+        assert_eq!(answered("paste", "the address I copied", "yes"), "Should I paste it?");
+        assert!(check(&ctrl_v, &to, (0, 0)).is_ok());
+        assert_refused(check(&ctrl_v, &to, (0, 0)), What::Paste);
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn asks_by_the_downloaded_programs_name() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        *probe::FAKE.lock().unwrap() = Some((None, "explorer — Downloads".into(), None));
+        begin(&ui, &speak, &cancel);
+        assert_eq!(answered("run_file", "setup.exe", "no"), "setup.exe is a program downloaded from the internet. Should I open it?");
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
     }
 
     /// This system's keys for closing a tab (Ctrl+W, Cmd+W on a Mac) and a window (Alt+F4,

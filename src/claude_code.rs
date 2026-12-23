@@ -291,7 +291,7 @@ fn decide(tool: &str, input: &Value, cwd: Option<&str>) -> (bool, String) {
         }
     }
     let cx = context(cwd);
-    let verdict = guard::needs_yes_in(tool, input, &cx);
+    let verdict = crate::door::command_needs_yes(tool, input, &cx);
     let allow = match &verdict {
         None => Ok(()),
         Some(why) => ask_out_loud(why, &detail(tool, input)),
@@ -345,7 +345,7 @@ fn ask_out_loud(why: &str, detail: &str) -> Result<()> {
     log(format!("Claude Code wants to {why}: {detail}"));
     status("Claude Code is waiting for your answer".into());
     let left = ASK_TIMEOUT.saturating_sub(started.elapsed());
-    let r = crate::screen_guard::ask_spoken_from(&ui, &speak, stopping(), &question(why, detail), &format!("let Claude Code {why}"), left);
+    let r = crate::door::ask_for_background(&ui, &speak, stopping(), &question(why, detail), &format!("let Claude Code {why}"), left);
     if let Ok(mut w) = WAITING.lock() {
         *w = None;
     }

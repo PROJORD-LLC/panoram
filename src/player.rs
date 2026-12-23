@@ -925,7 +925,9 @@ fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &Atomic
                             { let _sending = crate::actor::sending(); let _ = input.enigo.move_mouse((target[0] * k).round() as i32, (target[1] * k).round() as i32, Coordinate::Abs); }
                         }
                     }
-                    if *click && due(*every) {
+                    // Not on a shop's Buy button or anything else that needs a request
+                    // (screen_guard.rs): the player can't ask, so it skips that click.
+                    if *click && due(*every) && input.enigo.location().ok().is_none_or(crate::door::fast_press_ok) {
                         { let _sending = crate::actor::sending(); let _ = input.enigo.button(Button::Left, Direction::Click); }
                         last_fire.insert(i, now);
                         fired.push(r.label.clone());

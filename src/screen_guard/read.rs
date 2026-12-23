@@ -31,6 +31,31 @@ fn fake() -> Option<(Option<Element>, String, Option<String>)> {
     None
 }
 
+/// For tests: whether the made-up screen's focused field is a password field, and where the
+/// window in front is.
+#[cfg(test)]
+pub static FAKE_PASSWORD: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+#[cfg(test)]
+pub static FAKE_FRONT: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+/// Whether the field with the keyboard is a password field, as the system marks it.
+pub fn focus_is_password() -> bool {
+    #[cfg(test)]
+    if fake().is_some() {
+        return FAKE_PASSWORD.lock().map(|p| *p).unwrap_or(false);
+    }
+    crate::stop_signs::focus_is_password()
+}
+
+/// Where the window in front is (input coordinates).
+pub fn front_rect() -> Option<[i32; 4]> {
+    #[cfg(test)]
+    if fake().is_some() {
+        return FAKE_FRONT.lock().ok().and_then(|f| *f);
+    }
+    crate::desktop::front_rect()
+}
+
 /// The window in front, "app — title".
 pub fn window() -> String {
     fake().map(|f| f.1).unwrap_or_else(crate::desktop::front_window)

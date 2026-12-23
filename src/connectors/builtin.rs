@@ -216,12 +216,12 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
             };
             // The Wallet's default card, shown and named with the question when Stripe's form offers it (wallet.rs).
             let q = crate::wallet::with_default_card(q);
-            crate::screen_guard::ask_spoken(&q, "open a checkout")?;
+            crate::door::ask_for_call(&q, "open a checkout")?;
             match checkout_url(&what)? {
                 Checkout::Url(url) => {
                     // The user's yes above covers the checkout's own Place order or Pay press,
                     // once, on that page (screen_guard.rs): one yes for one purchase.
-                    crate::screen_guard::allow_checkout(&q);
+                    crate::door::allow_checkout(&q);
                     ui.log("Opened Stripe's checkout.");
                     crate::checkout::open(&url);
                     ok("The checkout is open in the bubble for the user to pay there. Tell them in one short sentence; it closes by itself when they're done.".into())
@@ -394,7 +394,7 @@ mod tests {
         assert!(t.iter().all(|t| !t.description.is_empty()));
         assert_eq!(t.iter().find(|t| t.name == "buy").and_then(|t| t.read_only), Some(false));
         // Buying is spending: the general check asks too.
-        assert!(crate::guard::needs_yes("mcp__projord__buy", &json!({})).is_some());
+        assert!(crate::door::command_needs_yes("mcp__projord__buy", &json!({}), &Default::default()).is_some());
     }
 
     #[test]

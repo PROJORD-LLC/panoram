@@ -636,7 +636,7 @@ impl Hands {
         // program, an administrator prompt, an antivirus alert, a lookalike sign-in page) stops
         // the keyboard and mouse until the user's spoken yes (stop_signs.rs).
         crate::stop_signs::before_step(action, &to_input, here)?;
-        crate::screen_guard::check(action, &to_input, here)?;
+        crate::door::press(action, &to_input, here)?;
         // Using the keyboard or mouse: from here your own key or click takes over (takeover.rs).
         if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
             if !crate::takeover::may_use_hands() {
