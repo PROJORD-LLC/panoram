@@ -53,6 +53,7 @@ mod censor;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keyframes;
 pub mod said;
+mod session;
 mod thin;
 
 #[cfg(not(feature = "local-servers"))]
@@ -1259,6 +1260,11 @@ mod imp {
             "panoram_version": env!("CARGO_PKG_VERSION"),
         });
         let mut meta = meta;
+        // Which session of work across programs it's part of, and the programs used since the
+        // session's last kept clip (session.rs).
+        if let Some(v) = session::for_clip() {
+            meta["session"] = v;
+        }
         if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
             m.extend(a.clone());
         }
@@ -1515,6 +1521,7 @@ mod imp {
                     o => close(o),
                 }
                 input = None;
+                session::end();
                 said::set_front(said::Front::Never);
                 if LEFT.load(Ordering::Relaxed) {
                     said::clear();
@@ -1578,6 +1585,7 @@ mod imp {
                 close(open.take());
             }
             if paused_now {
+                session::end();
                 said::set_front(said::Front::Paused);
             }
             said::tick(paused_now);
@@ -1586,6 +1594,9 @@ mod imp {
                 Ok(s) => s,
                 Err(why) => {
                     shown = None;
+                    if !paused_now {
+                        session::see(None);
+                    }
                     if let Some(o) = open.as_mut() {
                         o.clip.gap();
                         o.policy.gap();
@@ -1607,7 +1618,9 @@ mod imp {
                     set_live(None, Some(why));
                     continue;
                 }
-            };            // A different window or program (a browser tab), or a long clip: start a new one.
+            };
+            session::see(Some(&s.program));
+            // A different window or program (a browser tab), or a long clip: start a new one.
             if open.as_ref().is_some_and(|o| o.hwnd != key || o.program != s.program || o.opened.elapsed() > CLIP_MAX) {
                 close(open.take());
                 shown = None;
