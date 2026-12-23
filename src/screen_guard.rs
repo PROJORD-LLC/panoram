@@ -972,6 +972,13 @@ pub fn end(cancel: &Arc<AtomicBool>) {
             *t = None;
         }
     }
+    // A Skip button left alone during the task can be pressed now.
+    crate::skip_ads::recheck();
+}
+
+/// Whether Pano is doing a task on the computer now.
+pub fn acting() -> bool {
+    TASK.lock().is_ok_and(|t| t.is_some())
 }
 
 /// Clears the task whichever it is (tests).
@@ -1358,7 +1365,7 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
 
 // ───────────────────────────── Reading the screen ─────────────────────────────
 
-mod read;
+pub(crate) mod read;
 use read as probe;
 pub use read::{focused, read_box};
 

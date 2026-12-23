@@ -53,6 +53,15 @@ pub const CHECKED: &[Known] = &[
     Known { id: "projord", name: "Projord", url: "", about: "Projord's plans, your usage and credit packs", heard: &["projord", "pro jord", "progord"], ask_always: &[] },
     // Built in too: devices on this network (home/).
     Known { id: crate::home::ID, name: "Home", url: "", about: "devices on this network, such as lights, plugs, speakers and TVs", heard: &["home", "smart home", "home devices"], ask_always: &[] },
+    // Made by Projord, working on this computer ([`MADE`]).
+    Known {
+        id: crate::skip_ads::ID,
+        name: "Ad Skipper",
+        url: "",
+        about: "presses a video's own Skip button on ads as soon as it shows up",
+        heard: &["ad skipper", "ads skipper", "add skipper", "ad skippers", "adskipper"],
+        ask_always: &[],
+    },
     Known {
         id: "panomus",
         name: "Panomus",
@@ -72,6 +81,102 @@ pub const CHECKED: &[Known] = &[
     Known { id: "notion", name: "Notion", url: "https://mcp.notion.com/mcp", about: "your Notion pages and databases", heard: &["notion"], ask_always: &[] },
     Known { id: "todoist", name: "Todoist", url: "https://ai.todoist.net/mcp", about: "your Todoist tasks and projects", heard: &["todoist", "to doist", "todo ist", "to do ist"], ask_always: &[] },
 ];
+
+/// Connectors Projord makes that work on this computer by themselves: nothing to sign in to.
+/// Connecting one turns it on and disconnecting turns it off, and it stays as it was left
+/// (made.json). While it's on, its tools (if it has any) are the AI's, like a connected service's.
+/// Each is in [`CHECKED`] too, under the same id, with an empty address.
+pub struct Made {
+    pub id: &'static str,
+    /// Turns it on or off.
+    pub set: fn(bool),
+    /// What Pano says when it's connected, and disconnected.
+    pub on_line: &'static str,
+    pub off_line: &'static str,
+    /// Its tools for the AI while it's on, and what runs them.
+    pub tools: fn() -> Vec<mcp::Tool>,
+    pub call: CallFn,
+}
+
+/// What runs one of Projord's own connectors' tools.
+pub type CallFn = fn(&str, &Value, &UiHandle, &crate::voice::Speak) -> Result<Out>;
+
+fn no_tools() -> Vec<mcp::Tool> {
+    vec![]
+}
+
+fn no_call(tool: &str, _: &Value, _: &UiHandle, _: &crate::voice::Speak) -> Result<Out> {
+    bail!("it has no tool called {tool}")
+}
+
+pub const MADE: &[Made] = &[
+    Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE, tools: no_tools, call: no_call },
+];
+
+fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak) -> Result<Out> {
+    builtin::call(tool, args, ui)
+}
+
+/// Projord's connectors that are always on (nothing to connect): their tools and what runs them.
+const ALWAYS_ON: &[(&str, fn() -> Vec<mcp::Tool>, CallFn)] = &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call)];
+
+/// The tools of one of Projord's own connectors while it's on, and what runs them; None when
+/// it's off or isn't Projord's.
+fn own(id: &str) -> Option<(Vec<mcp::Tool>, CallFn)> {
+    if let Some((_, tools, call)) = ALWAYS_ON.iter().find(|(i, ..)| *i == id) {
+        return Some((tools(), *call));
+    }
+    made(id).filter(|m| made_is_on(m.id)).map(|m| ((m.tools)(), m.call))
+}
+
+/// One of Projord's own connectors that only turns on and off.
+fn tool_less(id: &str) -> bool {
+    made(id).is_some_and(|m| (m.tools)().is_empty())
+}
+
+fn made(id: &str) -> Option<&'static Made> {
+    MADE.iter().find(|m| m.id == id)
+}
+
+fn made_path() -> std::path::PathBuf {
+    crate::config::app_dir().join("made.json")
+}
+
+/// The ids of Projord's own connectors that are on.
+fn made_on() -> Vec<String> {
+    std::fs::read_to_string(made_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Whether one of Projord's own connectors is on.
+pub fn made_is_on(id: &str) -> bool {
+    made_on().iter().any(|i| i == id)
+}
+
+/// Turns one on or off, keeps that, and returns what Pano says.
+fn set_made(m: &Made, on: bool) -> String {
+    let name = known(m.id).map_or(m.id, |k| k.name);
+    let mut list = made_on();
+    let was = list.iter().any(|i| i == m.id);
+    if was == on {
+        return format!("{name} is already {}.", if on { "connected" } else { "off" });
+    }
+    list.retain(|i| i != m.id);
+    if on {
+        list.push(m.id.to_string());
+    }
+    let _ = serde_json::to_string(&list).map(|t| std::fs::write(made_path(), t));
+    (m.set)(on);
+    crate::logs::append("connectors", &format!("{} {name}", if on { "connected" } else { "disconnected" }));
+    (if on { m.on_line } else { m.off_line }).to_string()
+}
+
+/// At start: Projord's own connectors that were on are turned on again.
+pub fn start_made() {
+    let on = made_on();
+    for m in MADE.iter().filter(|m| on.iter().any(|i| i == m.id)) {
+        (m.set)(true);
+    }
+}
 
 /// Services people may ask for that can't be connected yet, and why, said as Pano says it.
 const NOT_YET: &[(&[&str], &str)] = &[
@@ -183,6 +288,11 @@ pub enum Ask {
 /// The usual ways of asking to connect, disconnect or list. Anything worded otherwise goes to the
 /// AI, which has the same abilities as tools.
 pub fn ask(text: &str) -> Option<Ask> {
+    // "Skip ads for me" connects Ad Skipper; "stop skipping ads" disconnects it.
+    if let Some(on) = crate::skip_ads::asks(text) {
+        let t = Target::Checked(crate::skip_ads::ID);
+        return Some(if on { Ask::Connect(t) } else { Ask::Disconnect(t) });
+    }
     let w = norm(text);
     let w = w.trim_start_matches("hey ").trim_start_matches("pano ").trim_start_matches("please ");
     static RE: std::sync::OnceLock<(regex::Regex, regex::Regex, regex::Regex)> = std::sync::OnceLock::new();
@@ -199,13 +309,19 @@ pub fn ask(text: &str) -> Option<Ask> {
     }
     // "Turn on the Sonos" is about the device itself, not connecting it: that goes to the AI.
     let switching = w.starts_with("turn on") || w.starts_with("turn off") || w.contains(" turn on ") || w.contains(" turn off ");
+    // Turning one of Projord's own on or off that has tools is about using it, as is connecting
+    // it again once it's on.
+    let uses = |t: &Target| matches!(t, Target::Checked(id) if made(id).is_some() && !tool_less(id));
     if let Some(c) = connect.captures(w) {
         // Only a service Pano knows by name, or an address: "connect to the wifi" stays a task.
-        return target(&c[1]).filter(|t| !(switching && matches!(t, Target::Device(_)))).map(Ask::Connect);
+        return target(&c[1])
+            .filter(|t| !(switching && matches!(t, Target::Device(_))))
+            .filter(|t| !(uses(t) && (switching || matches!(t, Target::Checked(id) if made_is_on(id)))))
+            .map(Ask::Connect);
     }
     if let Some(c) = disconnect.captures(w) {
         let t = target(&c[1])?;
-        if switching && matches!(t, Target::Device(_)) {
+        if switching && (matches!(t, Target::Device(_)) || uses(&t)) {
             return None;
         }
         // Only what's connected (or a checked name, to say it isn't).
@@ -216,11 +332,19 @@ pub fn ask(text: &str) -> Option<Ask> {
 
 /// The answer to "what's connected?".
 pub fn list_line() -> String {
-    let on: Vec<String> = connected().into_iter().map(|s| s.name).collect();
-    let can: Vec<&str> = CHECKED.iter().filter(|k| !k.url.is_empty() && !on.iter().any(|n| n == k.name)).map(|k| k.name).collect();
+    let mut on: Vec<String> = connected().into_iter().map(|s| s.name).collect();
+    let mut can: Vec<String> = CHECKED.iter().filter(|k| !k.url.is_empty() && !on.iter().any(|n| n == k.name)).map(|k| k.name.to_string()).collect();
+    for m in MADE {
+        let name = known(m.id).map_or(m.id, |k| k.name);
+        if made_is_on(m.id) {
+            on.push(format!("Projord's {name}"));
+        } else {
+            can.push(format!("Projord's {name}"));
+        }
+    }
     let mut s = if on.is_empty() { "Nothing's connected yet, apart from Projord, which is built in.".to_string() } else { format!("You've connected {}, and Projord is built in.", and_list(&on)) };
     if !can.is_empty() {
-        s.push_str(&format!(" I can also connect {}, or find other services in the public catalog of connections by name.", and_list(&can.iter().map(|c| c.to_string()).collect::<Vec<_>>()).replace(", and", " or").replace(" and ", " or ")));
+        s.push_str(&format!(" I can also connect {}, or find other services in the public catalog of connections by name.", and_list(&can).replace(", and", " or").replace(" and ", " or ")));
     }
     let devices: Vec<String> = crate::home::connected().into_iter().map(|d| d.name).collect();
     if devices.is_empty() {
@@ -255,6 +379,7 @@ fn disconnect(t: &Target) -> String {
         Target::Connected(id) => id.clone(),
         Target::Checked("projord") => return "Projord is built in, so it can't be disconnected. Signing out of your Projord account stops what needs it.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to disconnect.".into(),
+        Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), false),
         Target::Device(name) => return crate::home::forget_named(name),
         Target::Checked(id) => id.to_string(),
         Target::NotYet(_) | Target::Address(_) | Target::Listed(_) => return "That isn't connected.".into(),
@@ -304,6 +429,7 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         Target::NotYet(line) => return line.to_string(),
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
+        Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), true),
         Target::Device(name) => return crate::home::connect_in_background(name, ui, speak),
         Target::Checked(id) => {
             let k = known(id).expect("checked");
@@ -571,6 +697,13 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
         let about = known(&c.id).map(|k| k.about).unwrap_or("not checked by Projord");
         s.push_str(&format!("; {} ({about})", c.name));
     }
+    // Projord's own that are on, with their tools' names as Projord's.
+    for m in MADE.iter().filter(|m| made_is_on(m.id)) {
+        let Some(k) = known(m.id) else { continue };
+        let tools: Vec<String> = (m.tools)().into_iter().map(|t| t.name).collect();
+        let tools = if tools.is_empty() { String::new() } else { format!("; tools: {}", tools.join(", ")) };
+        s.push_str(&format!("; {} (made by Projord: {}{tools})", k.name, k.about));
+    }
     // Each with its company's own description from the catalog, when it's known here, so the AI
     // can tell which one a request needs (registry.rs `own_words`).
     let more: Vec<String> = CHECKED
@@ -580,6 +713,7 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
             Some(w) => format!("{} ({w})", k.name),
             None => k.name.to_string(),
         })
+        .chain(MADE.iter().filter(|m| !made_is_on(m.id)).filter_map(|m| known(m.id)).map(|k| format!("{} (made by Projord: {})", k.name, k.about)))
         .collect();
     if !more.is_empty() {
         s.push_str(&format!(".\nNot connected, can be: {}", more.join(", ")));
@@ -603,7 +737,9 @@ pub fn names_service(request: &str) -> bool {
     let says = |name: &str, id: &str| {
         lower.contains(&format!(" {} ", name.to_lowercase())) || known(id).is_some_and(|k| k.heard.iter().any(|h| lower.contains(&format!(" {h} "))))
     };
-    says("projord", "projord") || connected().iter().any(|c| says(&c.name, &c.id))
+    says("projord", "projord")
+        || connected().iter().any(|c| says(&c.name, &c.id))
+        || MADE.iter().filter(|m| made_is_on(m.id)).filter_map(|m| known(m.id)).any(|k| says(k.name, k.id))
 }
 
 /// Whether a connector_call only reads (free_split.rs): Projord's own read tools, or a connected
@@ -614,8 +750,7 @@ pub fn call_only_reads(input: &Value) -> bool {
     let tool = input["tool"].as_str().unwrap_or("").trim();
     let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
     match find(service) {
-        Some(Err(k)) if k.id == "projord" => builtin::tools().iter().any(|t| t.name == tool && t.read_only == Some(true)),
-        Some(Err(k)) if k.id == crate::home::ID => crate::home::tools().iter().any(|t| t.name == tool && t.read_only == Some(true)),
+        Some(Err(k)) => own(k.id).is_some_and(|(tools, _)| tools.iter().any(|t| t.name == tool && t.read_only == Some(true))),
         Some(Ok(s)) => {
             let Ok(tools) = tools_of(&s) else { return false };
             let t = tools.iter().find(|t| t.name == tool);
@@ -675,6 +810,11 @@ fn find(service: &str) -> Option<Result<Saved, &'static Known>> {
     None
 }
 
+/// One of Projord's own connectors, for the AI: whether it's on. It has no tools.
+fn made_state(k: &Known) -> String {
+    format!("{} is {}. It has no tools.", k.name, if made_is_on(k.id) { "connected" } else { "not connected" })
+}
+
 /// What a connector tool gave the AI: its text, and whether it failed.
 pub struct Out {
     pub text: String,
@@ -720,7 +860,10 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
         }
         "connector_find" => {
             let query = input["query"].as_str().unwrap_or("").trim();
-            let checked: Vec<String> = CHECKED.iter().map(|k| format!("- {} (Projord checked): {}", k.name, k.about)).collect();
+            let checked: Vec<String> = CHECKED
+                .iter()
+                .map(|k| format!("- {} ({}): {}", k.name, if made(k.id).is_some() { "made by Projord" } else { "Projord checked" }, k.about))
+                .collect();
             let found = registry::search(query).unwrap_or_default();
             let listed: Vec<String> = found.iter().map(|l| format!("- {} (made by {}): {}", l.title, l.maker, l.about)).collect();
             ok(format!(
@@ -737,8 +880,8 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             ok(format!("Panoram did it and says: {said}"))
         }
         "connector_tools" => match find(service) {
-            Some(Err(k)) if k.id == "projord" => ok(describe(&builtin::tools())),
-            Some(Err(k)) if k.id == crate::home::ID => ok(describe(&crate::home::tools())),
+            Some(Err(k)) if tool_less(k.id) => ok(made_state(k)),
+            Some(Err(k)) if own(k.id).is_some() => ok(describe(&own(k.id).map(|(t, _)| t).unwrap_or_default())),
             Some(Err(k)) => {
                 if let Ok(mut o) = OFFERED.lock() {
                     *o = Some((Instant::now(), Target::Checked(k.id)));
@@ -755,13 +898,11 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             let tool = input["tool"].as_str().unwrap_or("").trim();
             let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
             match find(service) {
-                Some(Err(k)) if k.id == "projord" => {
-                    note_used("projord");
-                    builtin::call(tool, &args, ui)
-                }
-                Some(Err(k)) if k.id == crate::home::ID => {
-                    note_used(crate::home::ID);
-                    crate::home::call(tool, &args, ui, speak)
+                Some(Err(k)) if tool_less(k.id) => ok(made_state(k)),
+                Some(Err(k)) if own(k.id).is_some() => {
+                    note_used(k.id);
+                    let (_, call) = own(k.id).expect("on");
+                    call(tool, &args, ui, speak)
                 }
                 Some(Err(k)) => bail!("{} isn't connected. Ask the user whether they want it connected.", k.name),
                 Some(Ok(s)) => {

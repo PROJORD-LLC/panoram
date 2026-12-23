@@ -85,7 +85,7 @@ reference-runtime = ["dep:ort"]
 local-servers = []
 
 [target.'cfg(windows)'.dependencies]
-uiautomation = "0.26.0"
+uiautomation = { version = "0.26.0", features = ["event"] }
 # Windows' own text recognition, to read the words on a button before Panoram presses it
 # (screen_guard.rs). The same version other libraries already bring in.
 # Also: what's playing and its controls (Media_Control), and turning the playing app down while

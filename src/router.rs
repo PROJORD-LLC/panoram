@@ -114,7 +114,7 @@ pub const CONTROLS: &[&str] = &[
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
     "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on", "speak LANGUAGE",
-    "can i rename you", "change your name to NAME", "go back to pano",
+    "can i rename you", "change your name to NAME", "go back to pano", "skip ads for me", "stop skipping ads",
 ];
 
 /// Whether the router only gates ([`GATE`]): every AI but the small model on this computer, which
@@ -360,6 +360,10 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "make yourself sound like a robot", None, "pano"),
     (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
     (&[], &[], "what kind of plans do you guys have", None, "pano"),
+    // Ad Skipper, Projord's own connector (Dec 23, 2026): on until told otherwise. One ad is a task.
+    (&[], &[], "from now on just hit skip on the youtube ads for me", None, "pano"),
+    (&[], &[], "I don't want you skipping ads anymore", None, "pano"),
+    (&[], &[], "skip this ad", None, "quick"),
     (&[], &[], "can I purchase more usage?", None, "command"),
     (&["can I purchase more usage?", "(Pano replied) Yes, you can buy a credit pack."], &[], "please explain", None, "command"),
     (&[], &[], "turn off voice chat in Discord", None, "command"),
