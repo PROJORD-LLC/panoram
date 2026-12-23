@@ -15,6 +15,16 @@
 //! - **No internet**: orange, slowly dimming and brightening.
 //! - **Something lasting is done**: green, one soft pop.
 //!
+//! And Pano's expressions (approved Dec 23, 2026), each grown out of the orb's own shape and
+//! eased back to round, one at a time ([`express`]):
+//!
+//! - **Smile**: a crease rises from the bottom edge and curves up into a smile.
+//! - **Laugh**: the smile, then three quick soft bounces.
+//! - **Wink**: the smile, and the upper right edge pinches in briefly, its crease closing like an eye.
+//! - **Sad**: a crease curves down, the orb sinks a little and droops.
+//! - **Surprised**: the orb swells a little and its edge calms to round.
+//! - **Thinking**: a slow tilt, and a ripple runs along one side.
+//!
 //! The rest of Panoram reports what's happening through the small functions at the top
 //! ([`transfer`], [`searching`], [`speaking`], [`retrying`], [`unclear`], [`online`],
 //! [`key_usage`]); the bar reads them once a frame ([`read`]). [`Orb`] keeps the motion and draws
@@ -39,6 +49,8 @@ static UNCLEAR: AtomicU64 = AtomicU64::new(0);
 static OFFLINE_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
 static KEY_USAGE: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
+/// The last expression asked for: a count above the low byte, the [`Expression`] in it.
+static EXPRESS: AtomicU64 = AtomicU64::new(0);
 
 /// "No internet" shows for at most this long after the last failed request (a later request
 /// that works ends it sooner).
@@ -90,6 +102,73 @@ pub fn level_of(rms: f32) -> f32 {
     } else {
         (20.0 * (rms / 0.002).log10() / 40.0).clamp(0.0, 1.0)
     }
+}
+
+/// One of Pano's expressions on the orb.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expression {
+    Smile,
+    Laugh,
+    Wink,
+    Sad,
+    Surprised,
+    Thinking,
+}
+
+impl Expression {
+    pub const ALL: [Expression; 6] =
+        [Expression::Smile, Expression::Laugh, Expression::Wink, Expression::Sad, Expression::Surprised, Expression::Thinking];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Expression::Smile => "smile",
+            Expression::Laugh => "laugh",
+            Expression::Wink => "wink",
+            Expression::Sad => "sad",
+            Expression::Surprised => "surprised",
+            Expression::Thinking => "thinking",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Expression> {
+        let n = name.trim().to_ascii_lowercase();
+        Expression::ALL.into_iter().find(|e| e.name() == n)
+    }
+
+    /// How long it shows, easing in and out included. About a second: long enough for the shape
+    /// to be seen at rest after its 0.22 s ease in (half a second or more at full), short enough
+    /// to be gone before a spoken reply gets going, so it never competes with the speaking
+    /// ripple. Surprise is quicker, sadness and thinking slower.
+    fn secs(self) -> f32 {
+        match self {
+            Expression::Smile | Expression::Wink => 1.0,
+            Expression::Laugh => 1.1,
+            Expression::Sad => 1.2,
+            Expression::Surprised => 0.8,
+            Expression::Thinking => 1.4,
+        }
+    }
+
+    fn from_index(i: u64) -> Option<Expression> {
+        Expression::ALL.get(i as usize).copied()
+    }
+
+    fn index(self) -> u64 {
+        Expression::ALL.iter().position(|e| *e == self).unwrap_or(0) as u64
+    }
+}
+
+/// Shows an expression on the orb for about a second; a new one replaces the one showing.
+pub fn express(e: Expression) {
+    let mut cur = EXPRESS.load(Ordering::Relaxed);
+    loop {
+        let next = ((cur >> 8) + 1) << 8 | e.index();
+        match EXPRESS.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(now) => cur = now,
+        }
+    }
+    crate::overlay::wake();
 }
 
 /// A request failed and is being tried again: one shake, orange for a moment.
@@ -187,6 +266,8 @@ pub struct Signals {
     pub retries: u64,
     pub unclear: u64,
     pub offline: bool,
+    /// The last expression asked for ([`express`]): changes with each one.
+    pub express: u64,
 }
 
 pub fn read() -> Signals {
@@ -198,6 +279,7 @@ pub fn read() -> Signals {
         retries: RETRIES.load(Ordering::Relaxed),
         unclear: UNCLEAR.load(Ordering::Relaxed),
         offline: OFFLINE_SINCE.lock().ok().and_then(|s| *s).is_some_and(|s| s.elapsed() < OFFLINE_FOR),
+        express: EXPRESS.load(Ordering::Relaxed),
     }
 }
 
@@ -275,6 +357,10 @@ pub(crate) struct Orb {
     /// A retry, or "no internet", began since the bar last looked (for its words).
     retried: bool,
     went_offline: bool,
+    /// The expression showing and when it started, and the one it replaced, fading out from when
+    /// it was replaced.
+    face: Option<(Expression, f32)>,
+    face_was: Option<(Expression, f32, f32)>,
 }
 
 impl Default for Orb {
@@ -300,6 +386,8 @@ impl Default for Orb {
             ring_f: Spring::at(1.0),
             retried: false,
             went_offline: false,
+            face: None,
+            face_was: None,
         }
     }
 }
@@ -320,6 +408,15 @@ impl Orb {
             if s.offline && !self.sig.offline {
                 self.went_offline = true;
             }
+            if s.express != self.sig.express {
+                if let Some(e) = Expression::from_index(s.express & 0xff) {
+                    self.express(e, t);
+                }
+            }
+            // A web search starting: a moment of thinking as the small orb sets off.
+            if s.search && !self.sig.search {
+                self.express(Expression::Thinking, t);
+            }
         }
         self.synced = true;
         self.sig = s;
@@ -332,6 +429,27 @@ impl Orb {
     /// A step finished (the next one started): a bright spot runs round once.
     pub fn step_done(&mut self, t: f32) {
         self.dot_at = t;
+    }
+
+    /// Starts an expression. The same one again keeps it up, at full; another replaces it,
+    /// the old one fading out as the new one eases in.
+    pub fn express(&mut self, e: Expression, t: f32) {
+        if let Some((cur, at)) = self.face {
+            let u = t - at;
+            if u < cur.secs() {
+                if cur == e {
+                    self.face = Some((e, t - FACE_IN.min(u)));
+                    return;
+                }
+                self.face_was = Some((cur, at, t));
+            }
+        }
+        self.face = Some((e, t));
+    }
+
+    /// Whether an expression is still showing or fading.
+    fn face_showing(&self, t: f32) -> bool {
+        self.face.is_some_and(|(e, at)| t - at < e.secs()) || self.face_was.is_some_and(|(_, _, since)| t - since < FACE_IN)
     }
 
     /// Something lasting is done (green): one soft pop.
@@ -419,6 +537,7 @@ impl Orb {
             || self.ring.moving(ring, 0.002)
             || self.ring_f.moving(ring_f, 0.001)
             || (s.offline && !reduce)
+            || self.face_showing(t)
     }
 
     /// Works out this frame's orb once, for [`Frame::paint`] to use per pixel.
@@ -429,6 +548,7 @@ impl Orb {
         let listen = l.listen;
         let speak = if reduce { 0.0 } else { self.speak.min(1.0) };
         let (cx, cy) = (l.x, l.y);
+        let pose = self.pose(t, reduce);
         let k = self.transfer.p.max(0.0);
         let q = k.clamp(0.0, 1.15);
         let sk = self.search.p.max(0.0);
@@ -445,8 +565,10 @@ impl Orb {
             * self.scale.p.max(0.0)
             * big;
         let rr = 15.0 * k * d;
-        let (mx, my) = (cx + self.dx.p * d + self.rot.cos() * rr, cy + self.rot.sin() * rr);
+        let r = r * (1.0 + pose.swell);
+        let (mx, my) = (cx + self.dx.p * d + self.rot.cos() * rr, cy + self.rot.sin() * rr + pose.dy * d);
         let amp = if reduce || q > 0.5 { 0.0 } else { 0.018 + 0.06 * listen + 0.11 * speak };
+        let amp = amp * (1.0 - pose.calm.clamp(0.0, 1.0));
         let p = l.pitch + (0.75 - l.pitch) * (speak * 4.0).min(1.0);
         let mut edge = [0f32; ANGLES];
         let mut sweep = [0f32; ANGLES];
@@ -457,7 +579,7 @@ impl Orb {
                 + (1.0 - p) * (3.0 * th + t * 2.1).sin()
                 + p * (6.0 * th - t * 3.4).sin()
                 + 0.25 * p * (8.0 * th + t * 4.7).sin();
-            edge[i] = r * (1.0 + amp * w);
+            edge[i] = r * (1.0 + amp * w + pose.edge(th, t));
             sweep[i] = 0.5 + 0.5 * (th + self.sweep).sin();
             wobble[i] = 1.0 + 0.04 * (4.0 * th + t * 2.3).sin();
         }
@@ -521,7 +643,7 @@ impl Orb {
         let ring_half = RING_W / 2.0 * d;
         let sweep_end = ring_f * TAU;
         // Where anything is drawn: a box round it all.
-        let mut reach = (mx - cx).hypot(my - cy) + r * (1.0 + 2.0 * amp) + 14.0 * d;
+        let mut reach = (mx - cx).hypot(my - cy) + r * (1.0 + 2.0 * amp + 0.15 * pose.on as u8 as f32) + 14.0 * d;
         if ring > 0.01 {
             reach = reach.max(ring_r + ring_half + d);
         }
@@ -557,8 +679,190 @@ impl Orb {
             colors: l.colors,
             phase_cs: (self.sweep.cos(), self.sweep.sin()),
             dpi: d,
+            shape: pose.on.then(|| Shape {
+                rot: (pose.tilt.cos(), pose.tilt.sin()),
+                inv: (1.0 / (1.0 + pose.sx).max(0.5), 1.0 / (1.0 + pose.sy).max(0.5)),
+                creases: pose.creases,
+            }),
         }
     }
+
+    /// The expression's pose this frame: the one showing, and any it replaced, fading out.
+    fn pose(&self, t: f32, reduce: bool) -> Pose {
+        let mut p = Pose::default();
+        if let Some((e, at)) = self.face {
+            p.add(e, t - at, 1.0, reduce);
+        }
+        if let Some((e, at, since)) = self.face_was {
+            let fade = 1.0 - crate::overlay::smoothstep(0.0, FACE_IN, t - since);
+            if fade > 0.0 {
+                p.add(e, t - at, fade, reduce);
+            }
+        }
+        p
+    }
+}
+
+/// How long an expression takes to ease in, and to ease out at its end.
+const FACE_IN: f32 = 0.22;
+const FACE_OUT: f32 = 0.3;
+
+/// How far into its look an expression is, `u` seconds after it started: eased in, held, eased
+/// out. With reduce motion it's there or not, with no easing.
+fn envelope(e: Expression, u: f32, reduce: bool) -> f32 {
+    let d = e.secs();
+    if !(0.0..d).contains(&u) {
+        return 0.0;
+    }
+    if reduce {
+        return 1.0;
+    }
+    smoothstep(0.0, FACE_IN, u) * smoothstep(d, d - FACE_OUT, u)
+}
+
+/// A crease on the orb's surface, in the orb's own size (1 is its radius, y down): the curve
+/// `v = v0 - k (u - cu)²` for `|u - cu| < w`, `a` strong, `half` thick (in pixels at 1x).
+#[derive(Clone, Copy, Default, Debug)]
+struct Crease {
+    cu: f32,
+    v0: f32,
+    k: f32,
+    w: f32,
+    a: f32,
+    half: f32,
+}
+
+/// What an expression does to the orb this frame. All zero at rest.
+#[derive(Clone, Copy, Default, Debug)]
+struct Pose {
+    on: bool,
+    /// Wider or narrower, taller or shorter, and bigger all over (fractions).
+    sx: f32,
+    sy: f32,
+    swell: f32,
+    /// Down (pixels at 1x).
+    dy: f32,
+    /// How much the edge's ripple calms (0 to 1).
+    calm: f32,
+    /// Leaning, in radians, clockwise.
+    tilt: f32,
+    /// The bottom heavier (sad), the upper right pinched (wink), a ripple on the upper right
+    /// (thinking): fractions of the radius.
+    pear: f32,
+    pinch: f32,
+    ripple: f32,
+    /// The mouth and, winking, the closed eye.
+    creases: [Crease; 2],
+}
+
+impl Pose {
+    /// Adds expression `e`, `u` seconds in, at `weight` (fading out when replaced).
+    fn add(&mut self, e: Expression, u: f32, weight: f32, reduce: bool) {
+        let k = envelope(e, u, reduce) * weight;
+        if k <= 0.0 {
+            return;
+        }
+        self.on = true;
+        let d = e.secs();
+        // The mouth rises out of the bottom edge as it forms.
+        let mouth = |v0: f32, curve: f32, w: f32, half: f32| Crease { cu: 0.0, v0: 0.97 + (v0 - 0.97) * k, k: curve * k, w, a: k, half };
+        match e {
+            Expression::Smile => {
+                self.sx += 0.03 * k;
+                self.sy -= 0.03 * k;
+                self.mouth(mouth(0.40, 0.95, 0.50, 0.9));
+            }
+            Expression::Laugh => {
+                // Three soft bounces, each lower than the last, between the smile forming and
+                // easing back.
+                let p = ((u - 0.12 * d) / (0.78 * d)).clamp(0.0, 1.0);
+                let b = if reduce { 0.0 } else { (3.0 * PI * p).sin().abs() * (1.0 - 0.45 * p) };
+                self.dy -= 2.4 * b * k;
+                self.sx += (0.03 + 0.03 * (1.0 - b)) * k;
+                self.sy += (-0.03 + 0.04 * b) * k;
+                self.mouth(mouth(0.40, 1.15, 0.52, 1.25));
+            }
+            Expression::Wink => {
+                self.sx += 0.025 * k;
+                self.sy -= 0.025 * k;
+                self.mouth(mouth(0.42, 0.85, 0.46, 0.9));
+                // The squint: briefly, in the middle, the upper right pinches and its crease
+                // moves in from the edge, arched like a closed eye.
+                let q = smoothstep(0.25 * d, 0.4 * d, u) * smoothstep(0.8 * d, 0.62 * d, u) * k;
+                if q > 0.0 {
+                    self.pinch += 0.09 * q;
+                    self.creases[1] = Crease { cu: 0.62 + (0.34 - 0.62) * q, v0: -0.58 + (-0.30 + 0.58) * q, k: -2.6 * q, w: 0.17, a: q, half: 0.8 };
+                }
+            }
+            Expression::Sad => {
+                self.dy += 2.6 * k;
+                self.sx += 0.025 * k;
+                self.sy -= 0.035 * k;
+                self.pear += 0.04 * k;
+                self.mouth(mouth(0.36, -0.9, 0.46, 0.9));
+            }
+            Expression::Surprised => {
+                self.swell += 0.09 * k;
+                self.calm += k;
+                self.dy -= 1.2 * k;
+            }
+            Expression::Thinking => {
+                self.tilt += 0.2 * k;
+                self.sx += 0.035 * k;
+                self.sy -= 0.025 * k;
+                if !reduce {
+                    self.ripple += 0.035 * k;
+                }
+            }
+        }
+    }
+
+    /// The mouth: the stronger of what's there and `c` sets where it is.
+    fn mouth(&mut self, c: Crease) {
+        let m = &mut self.creases[0];
+        let a = m.a + c.a;
+        if a <= 0.0 {
+            return;
+        }
+        let f = c.a / a;
+        let lerp = |x: f32, y: f32| x + (y - x) * f;
+        *m = Crease { cu: 0.0, v0: lerp(m.v0, c.v0), k: lerp(m.k, c.k), w: lerp(m.w, c.w), a: a.min(1.0), half: lerp(m.half, c.half) };
+    }
+
+    /// How much the edge moves out (or in, below 0) at angle `th` (0 is right, y down).
+    fn edge(&self, th: f32, t: f32) -> f32 {
+        if !self.on {
+            return 0.0;
+        }
+        let bump = |x: f32, w: f32| {
+            let mut x = x;
+            if x > PI {
+                x -= TAU;
+            } else if x < -PI {
+                x += TAU;
+            }
+            (-(x / w) * (x / w)).exp()
+        };
+        let side = -PI / 4.0;
+        let mut out = self.pear * th.sin();
+        if self.pinch > 0.0 {
+            out -= self.pinch * bump(th - side, 0.45);
+        }
+        if self.ripple > 0.0 {
+            out += self.ripple * bump(th - side, 0.6) * (7.0 * (th - side) - 9.0 * t).sin();
+        }
+        out
+    }
+}
+
+/// An expression's shape, for painting: the lean, the stretch and the creases.
+#[derive(Clone, Copy, Debug)]
+struct Shape {
+    /// cos and sin of the lean.
+    rot: (f32, f32),
+    /// 1 over the stretch across and down.
+    inv: (f32, f32),
+    creases: [Crease; 2],
 }
 
 /// Directions the orb's edge is worked out for, once a frame.
@@ -618,6 +922,8 @@ pub(crate) struct Frame {
     /// cos and sin of the rim sweep's phase.
     phase_cs: (f32, f32),
     dpi: f32,
+    /// An expression's shape, while one shows.
+    shape: Option<Shape>,
 }
 
 impl Frame {
@@ -668,9 +974,14 @@ impl Frame {
         // while you speak, with Pano's while it speaks), the light colour sweeps round its rim
         // with the third catching the other side, a shine sits top left, and while you speak
         // waves roll out from it.
-        let (ox, oy) = (bx - self.mx, by - self.my);
+        let (mut ox, mut oy) = (bx - self.mx, by - self.my);
+        // An expression leans and stretches the orb: the pixel, in the orb's own frame.
+        if let Some(sh) = &self.shape {
+            let (c, s) = sh.rot;
+            (ox, oy) = ((ox * c + oy * s) * sh.inv.0, (oy * c - ox * s) * sh.inv.1);
+        }
         // Usually the orb sits at its place: its distance is the one worked out above.
-        let od = if self.mx == self.cx && self.my == self.cy { od_c } else { ox.hypot(oy) };
+        let od = if self.shape.is_none() && self.mx == self.cx && self.my == self.cy { od_c } else { ox.hypot(oy) };
         if od < self.r * 1.25 + 14.0 * d {
             let k = (((oy.atan2(ox) + PI) / TAU * ANGLES as f32) as usize).min(ANGLES - 1);
             let (re, u) = (self.edge[k], self.sweep[k]);
@@ -689,6 +1000,9 @@ impl Frame {
             if oc > 0.0 {
                 let hd = (ox + 0.35 * self.r).hypot(oy + 0.4 * self.r) / (0.55 * self.r).max(0.1);
                 let mut bc = body(self.colors, od / re.max(1.0), u, hd);
+                if let Some(sh) = &self.shape {
+                    bc = creased(bc, &sh.creases, ox / self.r.max(1.0), oy / self.r.max(1.0), self.r, d);
+                }
                 if let Some((sx, sy, sa)) = self.dot {
                     let f = (1.0 - (bx - sx).hypot(by - sy) / (5.0 * d)).max(0.0);
                     bc = mix(bc, [255.0; 3], f * 0.95 * sa);
@@ -723,6 +1037,33 @@ impl Frame {
             over(c, a, bc, oc * 0.96 * cover);
         }
     }
+}
+
+/// The body's colour with the expression's creases pressed into it at (`u`, `v`) (in radii from
+/// the centre): a darker fold with a faint light lip under it, tapering at its ends, so it reads
+/// as the bubble's own surface folding rather than something drawn on it.
+#[inline]
+fn creased(bc: [f32; 3], creases: &[Crease; 2], u: f32, v: f32, r: f32, d: f32) -> [f32; 3] {
+    let mut bc = bc;
+    for c in creases {
+        if c.a <= 0.01 {
+            continue;
+        }
+        let du = u - c.cu;
+        if du.abs() >= c.w {
+            continue;
+        }
+        let slope = -2.0 * c.k * du;
+        // Pixels from the curve, across it.
+        let off = (v - (c.v0 - c.k * du * du)) * r / (1.0 + slope * slope).sqrt();
+        let half = c.half * d;
+        let taper = smoothstep(c.w, c.w * 0.55, du.abs()) * c.a;
+        let fold = (half - off.abs() + 0.5).clamp(0.0, 1.0) * taper;
+        let lip = (1.0 - (off - 1.9 * half).abs() / half.max(0.5)).clamp(0.0, 1.0) * taper;
+        bc = mix(bc, [bc[0] * 0.35, bc[1] * 0.35, bc[2] * 0.4], fold * 0.85);
+        bc = mix(bc, [255.0; 3], lip * 0.22);
+    }
+    bc
 }
 
 /// The orb's body colour at `rel` of the way to its edge, with the rim's sweep at `u` and `hd`
@@ -1059,6 +1400,44 @@ mod shots {
         let mut bar = opened(d);
         run(&mut bar, 1.5, QUIET, false, &msg(1, "I moved the bar to the left side.", Tone::Normal, &[]), q);
         save(&mut bar, "25-ordinary-reply");
+    }
+
+    /// Each expression in the real bar, frame by frame (15 a second, saved when PANORAM_ORB_DIR
+    /// is set): it grows out of the orb, eases back to round, and the bar rests after it.
+    #[test]
+    fn expressions() {
+        use super::Expression;
+        let q = Signals::default();
+        let said = msg(1, "Thanks! Glad that worked.", Tone::Normal, &[]);
+        for e in Expression::ALL {
+            let mut bar = opened(2.0);
+            run(&mut bar, 1.5, QUIET, false, &said, q);
+            let t = bar.time();
+            bar.orb.express(e, t);
+            let frames = ((e.secs() + 0.2) * 15.0).ceil() as usize;
+            for i in 0..frames {
+                save(&mut bar, &format!("expr-{}-{i:02}", e.name()));
+                run(&mut bar, 1.0 / 15.0, QUIET, false, &said, q);
+            }
+            run(&mut bar, 0.5, QUIET, false, &said, q);
+            assert!(!bar.orb.animating(bar.time(), false), "{} rests after it ends", e.name());
+        }
+        // A new one replaces the one showing, smoothly, and only one shows at the end.
+        let mut bar = opened(1.0);
+        run(&mut bar, 1.5, QUIET, false, &said, q);
+        bar.orb.express(Expression::Smile, bar.time());
+        run(&mut bar, 0.4, QUIET, false, &said, q);
+        bar.orb.express(Expression::Sad, bar.time());
+        run(&mut bar, 0.1, QUIET, false, &said, q);
+        assert!(bar.orb.animating(bar.time(), false));
+        run(&mut bar, 2.0, QUIET, false, &said, q);
+        assert!(!bar.orb.animating(bar.time(), false));
+        // Reduce motion: the pose shows and goes, without easing, and the bar rests after.
+        let mut bar = opened(1.0);
+        bar.reduce = true;
+        bar.orb.express(Expression::Laugh, bar.time());
+        run(&mut bar, 2.0, QUIET, false, &said, q);
+        assert!(!bar.orb.animating(bar.time(), true));
     }
 
     /// The icons make room for themselves: the bar is wider by exactly their width.

@@ -93,6 +93,11 @@ pub fn shown() -> Option<(Now, u64)> {
     SHOWN.lock().ok()?.as_ref().map(|s| (s.now.clone(), s.version))
 }
 
+/// Something is playing in the bar's player right now (a song, a video, a clip Pano plays).
+pub fn playing() -> bool {
+    shown().is_some_and(|(n, _)| n.playing && !n.ended())
+}
+
 /// The clip's version in [`shown`]: the same counter as the system player's, so a switch between
 /// them always reads as a change.
 static CLIP_VERSION: AtomicU64 = AtomicU64::new(0);
