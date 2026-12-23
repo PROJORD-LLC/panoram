@@ -10,13 +10,18 @@
 //! owner approved it, and only for the code it was written from (owner's decisions, Dec 22,
 //! 2026). The test below fails when a described tool's code changes, so the
 //! description is written again from the new code.
+//!
+//! Fact sentences about things that aren't one tool (such as which models Projord's AI uses) are
+//! kept the same way in `descriptions/subjects/<subject>.json` (projord-ai `describe.subjects`)
+//! and used by the same rule ([`subject_fact`]).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-// FILES: each descriptions/<tool>.json, by tool name (build.rs).
+// FILES: each descriptions/<tool>.json, by tool name; SUBJECT_FILES: each
+// descriptions/subjects/<subject>.json, by subject (build.rs).
 include!(concat!(env!("OUT_DIR"), "/descriptions.rs"));
 
 struct Entry {
@@ -41,17 +46,50 @@ fn entries() -> &'static [Entry] {
                     description: v["description"].as_str()?.trim().to_string(),
                     // Chosen by the task set, or approved by the owner in the Gate panel.
                     used: (v["use"] == true || v["approved"] == true) && v["rejected"] != true,
-                    sources: v["sources"]
-                        .as_array()?
-                        .iter()
-                        .filter_map(|s| Some((s["file"].as_str()?.to_string(), s["start"].as_str()?.to_string())))
-                        .collect(),
+                    sources: sources_of(&v)?,
                     code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
                     fact: used_fact(&v),
                 })
             })
             .collect()
     })
+}
+
+/// A subject's fact sentence (`descriptions/subjects/<subject>.json`).
+struct SubjectEntry {
+    subject: String,
+    sources: Vec<(String, String)>,
+    code_sha256: String,
+    /// In use for this code (passed its questions, or approved), as for a tool's.
+    fact: Option<String>,
+}
+
+fn subject_entries() -> &'static [SubjectEntry] {
+    static ALL: OnceLock<Vec<SubjectEntry>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        SUBJECT_FILES
+            .iter()
+            .filter_map(|(subject, text)| {
+                let v: Value = serde_json::from_str(text).ok()?;
+                Some(SubjectEntry {
+                    subject: subject.to_string(),
+                    sources: sources_of(&v)?,
+                    code_sha256: v["code_sha256"].as_str().unwrap_or_default().to_string(),
+                    fact: used_fact(&v),
+                })
+            })
+            .collect()
+    })
+}
+
+fn sources_of(v: &Value) -> Option<Vec<(String, String)>> {
+    Some(
+        v["sources"]
+            .as_array()?
+            .iter()
+            .filter_map(|s| Some((s["file"].as_str()?.to_string(), s["start"].as_str()?.to_string())))
+            .collect(),
+    )
 }
 
 /// Descriptions and fact sentences on trial, for `--task-check` only (the describe script scoring
@@ -97,6 +135,16 @@ pub fn fact(tool: &str) -> Option<String> {
         return Some(f);
     }
     entries().iter().find(|e| e.tool == tool).and_then(|e| e.fact.clone())
+}
+
+/// Pano's fact sentence about `subject` (such as "projord_ai") in place of the built-in one
+/// (about.rs): one on trial (`PANORAM_FACTS`, by subject), else the open model's once it's in use,
+/// by the same rule as a tool's ([`used_fact`]).
+pub fn subject_fact(subject: &str) -> Option<String> {
+    if let Some(f) = FACT_TRIAL.lock().ok().and_then(|t| t.as_ref().and_then(|m| m.get(subject).cloned())) {
+        return Some(f);
+    }
+    subject_entries().iter().find(|e| e.subject == subject).and_then(|e| e.fact.clone())
 }
 
 /// The code from the first line containing `start` to the end of the block it opens, without
@@ -184,6 +232,33 @@ mod tests {
         let mut rejected = v(true, "abc");
         rejected["fact_rejected"] = true.into();
         assert_eq!(used_fact(&rejected), None);
+    }
+
+    /// A subject's fact sentence in use, whose code changed: it may be wrong now. One not in use
+    /// is left alone (the built-in sentence is used), and is written again by `--changed`.
+    #[test]
+    fn subject_facts_match_their_code() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let stale: Vec<&str> = subject_entries()
+            .iter()
+            .filter(|e| e.fact.is_some())
+            .filter(|e| code_sha256(&e.sources, |f| std::fs::read_to_string(root.join(f)).ok()).as_deref() != Some(e.code_sha256.as_str()))
+            .map(|e| e.subject.as_str())
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "\nThe code behind Pano's sentences about {stale:?} changed.\n\
+             Write them again from the new code (projord-ai): cd training && .venv\\Scripts\\python.exe -m describe.subjects --changed\n"
+        );
+    }
+
+    #[test]
+    fn a_subject_file_reads_like_a_tool_file() {
+        let v = serde_json::json!({ "subject": "projord_ai", "sources": [{ "file": "src/projord.rs", "start": "fn a(" }],
+            "code_sha256": "abc", "fact": "A sentence.", "fact_code_sha256": "abc", "fact_use": true });
+        assert_eq!(sources_of(&v), Some(vec![("src/projord.rs".to_string(), "fn a(".to_string())]));
+        assert_eq!(used_fact(&v).as_deref(), Some("A sentence."));
+        assert_eq!(subject_fact("no_such_subject"), None);
     }
 
     /// A described tool's code changed: its description may be wrong now.

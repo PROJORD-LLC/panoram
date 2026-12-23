@@ -207,7 +207,7 @@ pub fn facts() -> String {
         let s = cfg.run_settings();
         let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
         let mut ai = if s.projord {
-            "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left. The user's own AI key or a chosen model on this computer would be used instead.".to_string()
+            projord_ai_fact(crate::descriptions::subject_fact(PROJORD_AI))
         } else {
             format!("AI service: {}. ", cfg.provider.label())
         };
@@ -280,6 +280,18 @@ pub fn facts() -> String {
         crate::tester::TERMS_URL
     ));
     out
+}
+
+/// The subject of Pano's sentence about Projord's AI (descriptions/subjects/projord_ai.json).
+const PROJORD_AI: &str = "projord_ai";
+
+/// Pano's sentence about Projord's AI: the open model's once it's in use (`fact`,
+/// descriptions.rs `subject_fact`), else the built-in one.
+fn projord_ai_fact(fact: Option<String>) -> String {
+    match fact {
+        Some(f) => format!("{f} "),
+        None => "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left. The user's own AI key or a chosen model on this computer would be used instead.".to_string(),
+    }
 }
 
 /// Which model does what with the free model chosen (free_split.rs): `key` is the service of the
@@ -493,6 +505,13 @@ mod tests {
         }
         // Pano's line for it says what's possible, never words to say.
         assert!(!crate::free_split::NOT_ON_FREE.contains(['"', '\u{201c}']));
+    }
+
+    /// The open model's sentence about Projord's AI replaces the built-in one only when it's given.
+    #[test]
+    fn projord_ai_fact_in_use_replaces_the_built_in_one() {
+        assert!(projord_ai_fact(None).starts_with("AI service: Projord's AI"));
+        assert_eq!(projord_ai_fact(Some("A.".into())), "A. ");
     }
 
     #[test]

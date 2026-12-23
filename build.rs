@@ -24,20 +24,24 @@ fn main() {
     }
 }
 
-/// The open model's tool descriptions (descriptions/<tool>.json), included for src/descriptions.rs.
+/// The open model's tool descriptions (descriptions/<tool>.json) and fact sentences about other
+/// subjects (descriptions/subjects/<subject>.json), included for src/descriptions.rs.
 fn list_descriptions() {
     println!("cargo:rerun-if-changed=descriptions");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("descriptions");
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect())
-        .unwrap_or_default();
-    files.sort();
-    let mut s = String::from("pub static FILES: &[(&str, &str)] = &[\n");
-    for p in &files {
-        let tool = p.file_stem().unwrap_or_default().to_string_lossy();
-        s.push_str(&format!("    ({tool:?}, include_str!({:?})),\n", p.to_string_lossy()));
+    let mut s = String::new();
+    for (name, dir) in [("FILES", dir.clone()), ("SUBJECT_FILES", dir.join("subjects"))] {
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect())
+            .unwrap_or_default();
+        files.sort();
+        s.push_str(&format!("pub static {name}: &[(&str, &str)] = &[\n"));
+        for p in &files {
+            let tool = p.file_stem().unwrap_or_default().to_string_lossy();
+            s.push_str(&format!("    ({tool:?}, include_str!({:?})),\n", p.to_string_lossy()));
+        }
+        s.push_str("];\n");
     }
-    s.push_str("];\n");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out.join("descriptions.rs"), s).expect("writing the descriptions list");
 }
