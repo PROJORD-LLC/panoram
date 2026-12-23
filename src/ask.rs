@@ -401,8 +401,10 @@ fn answer_model(s: &RunSettings) -> String {
     }
 }
 
+/// The date, the time and this computer's time zone (exact/mod.rs), so "what time is it in
+/// Tokyo" said in other words still has the time to work from.
 fn today() -> String {
-    chrono::Local::now().format("%A, %B %-d, %Y").to_string()
+    crate::exact::now_for_ai()
 }
 
 fn system_prompt(today: &str, q: &Question, search: bool, facts: &str) -> String {
