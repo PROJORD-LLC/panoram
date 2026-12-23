@@ -1,5 +1,5 @@
 //! Pano's bubble has one style set (owner, Dec 23, 2026): everything drawn inside it (the words,
-//! cards and the card list, the player and video, the checkout's room, the payment card's frame,
+//! the widgets: the list, the player and video, the checkout's room, the Wallet card's frame;
 //! source icons, stop-sign warnings) takes its sizes, gaps, corners, colours and icons from here,
 //! and nothing sets its own. A new need is added here first, so everything can use it;
 //! [`tests::nothing_sets_its_own`] fails when a drawing file defines its own.
@@ -90,7 +90,7 @@ pub const MIN_TEXT_W: f32 = 4.0 * LINE;
 /// A block's width when it has one of its own (the payment card, the player at its narrowest):
 /// half the longest line of words, five pictures wide.
 pub const BLOCK_W: f32 = MAX_TEXT_W / 2.0;
-/// A video's picture is no taller than four pictures (no more room than a list of four cards).
+/// A video's picture is no taller than four pictures (no more room than a list of four items).
 pub const VIDEO_MAX_H: f32 = 4.0 * PIC;
 /// The checkout's room: the narrowest Stripe's checkout page lays out without crowding (440), and
 /// its card form's height with the plan's summary above it (600).
@@ -580,10 +580,15 @@ mod tests {
                     "TALK_FOR", "CLOSED_WITHIN", "HOLE_SOFT", "NO_FROST",
                 ],
             ),
-            ("src/bar_media.rs", &["orb_px", "dot", "tokens_px", "default_cover", "paint_pic"], &["NAME_SHARE"]),
-            ("src/cards.rs", &[], &[]),
+            ("src/bar_media.rs", &[], &[]),
+            ("src/widgets/mod.rs", &[], &[]),
+            ("src/widgets/list.rs", &["orb_px", "dot", "tokens_px", "paint_pic"], &["NAME_SHARE"]),
+            ("src/widgets/player.rs", &["default_cover"], &[]),
+            ("src/widgets/picture.rs", &[], &[]),
+            ("src/widgets/parts.rs", &[], &[]),
+            ("src/widgets/checkout.rs", &[], &[]),
             ("src/icons.rs", &["tile", "letter_mask"], &[]),
-            ("src/paycard.rs", &["new", "paint", "lit", "pose", "soft", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
+            ("src/widgets/wallet_card.rs", &["new", "paint_box", "lit", "pose", "soft", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
             ("src/stop_signs.rs", &[], &[]),
         ];
         let mut found = Vec::new();

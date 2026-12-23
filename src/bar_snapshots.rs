@@ -303,7 +303,7 @@ fn bar_looks_the_same_everywhere() {
     assert!(failed.is_empty(), "the bar looks different here:\n{}", failed.join("\n"));
 }
 
-/// Projord's plans as cards under Pano's line, for looking at (not part of the gate above):
+/// Projord's plans in the list widget under Pano's line, for looking at (not part of the gate above):
 /// `PANORAM_PLANS_OUT=<dir> cargo test --profile quick plans_in_the_bar -- --ignored`.
 #[test]
 #[ignore]
@@ -323,10 +323,10 @@ fn plans_in_the_bar() {
     .unwrap();
     let q = Signals::default();
     for dpi in [1.0, 2.0] {
-        for (name, cards) in [("plans", crate::connectors::builtin::plan_cards(&plans)), ("packs", crate::connectors::builtin::pack_cards(&plans))] {
+        for (name, items) in [("plans", crate::connectors::builtin::plan_items(&plans)), ("packs", crate::connectors::builtin::pack_items(&plans))] {
             let mut bar = Bar::new(dpi, AREA);
             run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
-            crate::cards::offer(cards);
+            crate::widgets::list::offer(items);
             let line = if name == "plans" { "Projord's plans" } else { "Credit packs" };
             run(&mut bar, 3.0, QUIET, false, &message(1, line, Tone::Normal), q);
             picture(&mut bar).save(out.join(format!("{name}@{dpi}x.png"))).unwrap();
@@ -339,7 +339,8 @@ fn plans_in_the_bar() {
 #[test]
 #[ignore]
 fn every_element_in_the_bar() {
-    use crate::cards::{Card, Pic, Picture};
+    use crate::widgets::list::{Item, Pic};
+    use crate::widgets::Picture;
     let Some(out) = std::env::var_os("PANORAM_STYLES_OUT").map(std::path::PathBuf::from) else { return };
     std::fs::create_dir_all(&out).unwrap();
     let q = Signals::default();
@@ -400,11 +401,11 @@ fn every_element_in_the_bar() {
         for (name, img) in states(dpi) {
             img.save(out.join(format!("{name}.png"))).unwrap();
         }
-        let shows = |line: &str, cards: Option<Vec<Card>>, sources: &[&str]| {
+        let shows = |line: &str, items: Option<Vec<Item>>, sources: &[&str]| {
             let mut bar = Bar::new(dpi, AREA);
             run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
-            if let Some(c) = cards {
-                crate::cards::offer(c);
+            if let Some(c) = items {
+                crate::widgets::list::offer(c);
             }
             let m = Shown { sources: sources.iter().map(|s| s.to_string()).collect(), ..message(1, line, Tone::Normal) };
             run(&mut bar, 3.0, QUIET, false, &m, q);
@@ -412,7 +413,7 @@ fn every_element_in_the_bar() {
         };
         save("13-sources-one", &mut shows("Harbor Daily says the vote passed 52 to 48.", None, &["harbordaily.test"]));
         save("14-sources-three", &mut shows("Three sites say the launch moved to March 4.", None, &["northtimes.test", "harbordaily.test", "westwire.test"]));
-        let card = |pic: Pic, lines: &[&str]| Card { pic, lines: lines.iter().map(|l| l.to_string()).collect() };
+        let card = |pic: Pic, lines: &[&str]| Item { pic, lines: lines.iter().map(|l| l.to_string()).collect() };
         save(
             "15-card-picture",
             &mut shows("Here's the one I found.", Some(vec![card(Pic::Image(made(160, 120, [40, 90, 170], [200, 80, 120])), &["Trail runner 4", "$129", "Ships in 2 days"])]), &[]),
@@ -427,8 +428,8 @@ fn every_element_in_the_bar() {
             ]),
             &[],
         ));
-        save("19-plans", &mut shows("Projord's plans", Some(crate::connectors::builtin::plan_cards(&plans)), &[]));
-        save("20-packs", &mut shows("Credit packs", Some(crate::connectors::builtin::pack_cards(&plans)), &[]));
+        save("19-plans", &mut shows("Projord's plans", Some(crate::connectors::builtin::plan_items(&plans)), &[]));
+        save("20-packs", &mut shows("Credit packs", Some(crate::connectors::builtin::pack_items(&plans)), &[]));
         crate::media::show_for_test(Some(now("Northern Lights", "Kai Rivers", None)));
         save("21-player", &mut shows("Playing Northern Lights.", None, &[]));
         crate::media::show_for_test(Some(now("Harbor Song", "The Wires", Some(made(120, 120, [220, 140, 40], [140, 40, 60])))));
@@ -446,12 +447,12 @@ fn every_element_in_the_bar() {
         crate::clip::set_for_test(Some(clip), Some(made(320, 180, [60, 110, 160], [20, 30, 50])));
         save("23-video", &mut shows("Here's the clip.", None, &[]));
         crate::clip::set_for_test(None, None);
-        crate::checkout::open_for_test(true);
+        crate::widgets::checkout::open_for_test(true);
         save("24-checkout", &mut shows("Here's Pro's checkout.", None, &[]));
-        crate::checkout::open_for_test(false);
+        crate::widgets::checkout::open_for_test(false);
         // Projord Wallet's card, settled (reduce motion holds it still, the sheen mid-card).
         let w = crate::wallet::tests::sample();
-        crate::paycard::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
+        crate::widgets::wallet_card::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
         let mut bar = Bar::new(dpi, AREA);
         bar.reduce = true;
         run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
@@ -494,7 +495,7 @@ fn card_tilts() {
         let (ms, _, w, h) = time(&mut plain);
         println!("{dpi}x without the card: {ms:.2} ms a frame ({w} x {h})");
         let w = crate::wallet::tests::sample();
-        crate::paycard::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
+        crate::widgets::wallet_card::offer(w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap());
         let mut bar = Bar::new(dpi, AREA);
         run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
         run(&mut bar, 3.0, QUIET, false, &message(1, line, Tone::Normal), q);
@@ -520,7 +521,7 @@ fn card_tilts() {
 fn card_turning_redraws_only_the_card() {
     let q = Signals::default();
     let w = crate::wallet::tests::sample();
-    crate::paycard::offer(w.face(&w.cards[0], &serde_json::Value::Null).unwrap());
+    crate::widgets::wallet_card::offer(w.face(&w.cards[0], &serde_json::Value::Null).unwrap());
     let mut bar = Bar::new(1.0, AREA);
     run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
     run(&mut bar, 3.0, QUIET, false, &message(1, "I'll use your Visa ending in 4242.", Tone::Normal), q);

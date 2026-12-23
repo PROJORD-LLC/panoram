@@ -1,12 +1,8 @@
-//! Cards in the bar (plan part O): a picture beside a few lines, under Pano's message, for an
-//! answer from a connector ("what plans are there?" shows each plan with its orb). The bar's rules
-//! hold: the lines are in the one size and weight, and nothing on a card is clicked.
-//!
-//! Whoever has cards to show offers them here just before putting up the message they go with;
-//! the bar takes them with that message (bar_media.rs) and they leave with it.
+//! A picture a widget shows: decoded once (PNG or JPEG, from a service, an app's cover or a clip),
+//! then fitted to the size it's drawn at, never cropped.
 
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// A decoded picture, RGBA, straight (not premultiplied) alpha.
 #[derive(Debug, PartialEq)]
@@ -88,67 +84,9 @@ pub struct Fitted {
     pub px: Vec<[f32; 4]>,
 }
 
-/// What sits at a card's left.
-#[derive(Debug, Clone)]
-pub enum Pic {
-    /// A Projord plan's orb, by plan id ("free", "plus", "pro", "max", "enterprise").
-    Orb(String),
-    /// What's left of the usage (the day's or the month's): Pano's orb with the usage ring.
-    Usage(f32),
-    /// A credit pack: a stack of 1 to 3 tokens.
-    Tokens(u8),
-    /// A picture the service sent (a product, an album cover).
-    Image(Arc<Picture>),
-}
-
-#[derive(Debug, Clone)]
-pub struct Card {
-    pub pic: Pic,
-    /// The first is the card's name; each is one line of text in the bar's one style.
-    pub lines: Vec<String>,
-}
-
-/// The most cards shown at once, and lines on each.
-pub const MAX_CARDS: usize = 5;
-pub const MAX_LINES: usize = 3;
-
-static OFFERED: Mutex<Option<(Instant, Vec<Card>)>> = Mutex::new(None);
-
-/// Cards to show with the next message Pano puts up.
-pub fn offer(mut cards: Vec<Card>) {
-    cards.truncate(MAX_CARDS);
-    for c in &mut cards {
-        c.lines.retain(|l| !l.trim().is_empty());
-        c.lines.truncate(MAX_LINES);
-    }
-    cards.retain(|c| !c.lines.is_empty());
-    if let Ok(mut o) = OFFERED.lock() {
-        *o = (!cards.is_empty()).then(|| (Instant::now(), cards));
-    }
-}
-
-/// The cards offered for the message being put up now, once. Cards offered long ago (a message
-/// that never came) are dropped.
-pub fn take() -> Option<Vec<Card>> {
-    let (at, cards) = OFFERED.lock().ok()?.take()?;
-    (at.elapsed() < Duration::from_secs(5)).then_some(cards)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn offered_cards_go_with_one_message() {
-        offer(vec![
-            Card { pic: Pic::Orb("pro".into()), lines: vec!["Pro".into(), "$20 a month".into(), "".into(), "x".into(), "y".into()] },
-            Card { pic: Pic::Tokens(1), lines: vec![" ".into()] },
-        ]);
-        let got = take().expect("offered");
-        assert_eq!(got.len(), 1, "a card with nothing to say is dropped");
-        assert_eq!(got[0].lines, vec!["Pro", "$20 a month", "x"]);
-        assert!(take().is_none(), "taken once");
-    }
 
     #[test]
     fn pictures_fit_without_cropping() {

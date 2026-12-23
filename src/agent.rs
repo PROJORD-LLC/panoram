@@ -614,7 +614,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     }
     // Connected services, and the tools of one the request names (connectors/mod.rs).
     text.push_str(&crate::connectors::request_note(&asked));
-    // Cards from an earlier task don't come up with this one's reply.
+    // The list widget's items from an earlier task don't come up with this one's reply.
     let _ = crate::connectors::builtin::take_stash();
     let _ = crate::connectors::take_used();
     let _ = crate::ask::take_looked_up();
@@ -778,9 +778,10 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // Its last input is done: the mouse and keyboard are handed back before the reply.
             crate::control::end(crate::control::End::Reply);
             ui.assistant(summary.clone());
-            // Cards a connector gave during the task come up with the reply (cards.rs).
-            if let Some(cards) = crate::connectors::builtin::take_stash() {
-                crate::cards::offer(cards);
+            // Items a connector gave during the task come up with the reply, in the list widget
+            // (widgets/list.rs).
+            if let Some(items) = crate::connectors::builtin::take_stash() {
+                crate::widgets::list::offer(items);
             }
             // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
             // connected service starts with its icon (part P's source icons).

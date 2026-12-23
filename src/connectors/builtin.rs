@@ -1,18 +1,18 @@
 //! Projord's own connector, the first one: Projord's plans, the person's usage and credit packs,
-//! with the same tools-and-cards shape as any other connector. Answers come from
-//! accounts.projord.com live (projord.rs), and each shows as cards in the bar: a plan with its
+//! with the same tools-and-widgets shape as any other connector. Answers come from
+//! accounts.projord.com live (projord.rs), and each shows in the list widget in the bar: a plan with its
 //! orb, the usage with Pano's orb and its ring, a pack with its stack of tokens.
 //!
-//! Buying opens the checkout for that plan or pack in the bubble (checkout.rs): Projord's page with
+//! Buying opens the checkout for that plan or pack in the bubble (the checkout widget, widgets/checkout.rs): Projord's page with
 //! Stripe's payment form in it, the one place in the bar that can be clicked and typed in. Like every purchase, it waits for the person's
 //! spoken yes first. Until a plan and how often to pay are chosen, `buy` opens nothing: it shows
-//! the plans (or the chosen plan) as cards with both prices, a month and a year, and gives the AI
+//! the plans (or the chosen plan) in the list widget with both prices, a month and a year, and gives the AI
 //! the same, so the choice is asked with the prices in view. Enterprise opens Projord's page that
 //! works out a team's price, in the same place, once Projord's plan list gives that page.
 
 use super::mcp::Tool;
 use super::Out;
-use crate::cards::{Card, Pic};
+use crate::widgets::list::{Item, Pic};
 use crate::projord::{self, Plans};
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
@@ -45,11 +45,11 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-// ───────────────────────────── Cards ─────────────────────────────
+// ───────────────────────────── The list widget's items ─────────────────────────────
 
 /// One card per plan: its orb, its name, its price, and its usage behind the clock, in the Plans
 /// page's words and symbols ("3.5× Free's monthly usage"; Pano's spoken line says "times").
-pub fn plan_cards(p: &Plans) -> Vec<Card> {
+pub fn plan_items(p: &Plans) -> Vec<Item> {
     let tr = |s: String| crate::lang::tr(&s).into_owned();
     p.plans
         .iter()
@@ -72,12 +72,12 @@ pub fn plan_cards(p: &Plans) -> Vec<Card> {
             if let Some(u) = usage {
                 lines.push(format!("{} {}", crate::bar_style::glyph_word("clock"), tr(u)));
             }
-            Card { pic: Pic::Orb(x.id.clone()), lines }
+            Item { pic: Pic::Orb(x.id.clone()), lines }
         })
         .collect()
 }
 
-pub fn pack_cards(p: &Plans) -> Vec<Card> {
+pub fn pack_items(p: &Plans) -> Vec<Item> {
     p.packs
         .iter()
         .enumerate()
@@ -86,18 +86,18 @@ pub fn pack_cards(p: &Plans) -> Vec<Card> {
             if let Some(c) = k.credits {
                 lines.push(projord::credits(c));
             }
-            Card { pic: Pic::Tokens((i + 1).min(3) as u8), lines }
+            Item { pic: Pic::Tokens((i + 1).min(3) as u8), lines }
         })
         .collect()
 }
 
-pub fn usage_card(u: &projord::Usage) -> Card {
+pub fn usage_item(u: &projord::Usage) -> Item {
     if u.free_paused {
         let mut lines = vec!["Free usage".to_string(), format!("Paused until {}", projord::pause_until(u.resets_at))];
         if u.pack_credits > 0 {
             lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
         }
-        return Card { pic: Pic::Usage(0.0), lines };
+        return Item { pic: Pic::Usage(0.0), lines };
     }
     if u.month {
         let mut lines = vec!["This month's usage".to_string(), format!("{} left", projord::percent(u.left))];
@@ -107,7 +107,7 @@ pub fn usage_card(u: &projord::Usage) -> Card {
         if u.pack_credits > 0 && lines.len() < 3 {
             lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
         }
-        return Card { pic: Pic::Usage(u.left), lines };
+        return Item { pic: Pic::Usage(u.left), lines };
     }
     let mut lines = vec!["Today's usage".to_string(), format!("{} left", projord::percent(u.left))];
     if let Some(at) = u.resets_at {
@@ -116,26 +116,26 @@ pub fn usage_card(u: &projord::Usage) -> Card {
     if u.pack_credits > 0 && lines.len() < 3 {
         lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
     }
-    Card { pic: Pic::Usage(u.left), lines }
+    Item { pic: Pic::Usage(u.left), lines }
 }
 
 /// "What plans are there?" by voice: what Pano says, the shorter line the bar shows above the
-/// cards, and the cards.
-pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Card>) {
+/// list widget, and its items.
+pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Item>) {
     use projord::Ask;
     match asked {
         Ask::UsageLeft => match projord::fetch_usage() {
-            Ok(u) => (projord::usage_line(&u), Some("Your usage".into()), vec![usage_card(&u)]),
+            Ok(u) => (projord::usage_line(&u), Some("Your usage".into()), vec![usage_item(&u)]),
             Err(_) => (projord::usage_answer(true), None, vec![]),
         },
         Ask::Plans | Ask::Packs | Ask::Price(_) => match projord::fetch_plans() {
             Ok(p) => match asked {
-                Ask::Packs => (projord::packs_line(&p), Some("Credit packs".into()), pack_cards(&p)),
+                Ask::Packs => (projord::packs_line(&p), Some("Credit packs".into()), pack_items(&p)),
                 Ask::Price(name) => {
-                    let cards: Vec<Card> = plan_cards(&p).into_iter().filter(|c| c.lines[0].eq_ignore_ascii_case(name) || matches!(&c.pic, Pic::Orb(id) if id.eq_ignore_ascii_case(name))).collect();
+                    let cards: Vec<Item> = plan_items(&p).into_iter().filter(|c| c.lines[0].eq_ignore_ascii_case(name) || matches!(&c.pic, Pic::Orb(id) if id.eq_ignore_ascii_case(name))).collect();
                     (projord::plan_price_line(&p, name), None, cards)
                 }
-                _ => (projord::plans_line(&p), Some("Projord's plans".into()), plan_cards(&p)),
+                _ => (projord::plans_line(&p), Some("Projord's plans".into()), plan_items(&p)),
             },
             Err(_) => (projord::answer(asked), None, vec![]),
         },
@@ -145,31 +145,31 @@ pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Card
 
 // ───────────────────────────── As a connector ─────────────────────────────
 
-static STASH: Mutex<Option<(Instant, Vec<Card>)>> = Mutex::new(None);
+static STASH: Mutex<Option<(Instant, Vec<Item>)>> = Mutex::new(None);
 
-/// Cards from a tool call during a task, shown with the task's reply (agent.rs).
-pub fn stash(cards: Vec<Card>) {
+/// The list widget's items from a tool call during a task, shown with the task's reply (agent.rs).
+pub fn stash(items: Vec<Item>) {
     if let Ok(mut s) = STASH.lock() {
-        *s = Some((Instant::now(), cards));
+        *s = Some((Instant::now(), items));
     }
 }
 
-/// The cards a task's tools gave, once, if they're from this task (the last ten minutes).
-pub fn take_stash() -> Option<Vec<Card>> {
+/// The items a task's tools gave, once, if they're from this task (the last ten minutes).
+pub fn take_stash() -> Option<Vec<Item>> {
     let (at, c) = STASH.lock().ok()?.take()?;
     (at.elapsed().as_secs() < 600).then_some(c)
 }
 
-/// Cards a service describes itself in its answer (docs/connectors.md, "Cards"):
+/// Items a service describes itself in its answer (docs/connectors.md, "The list widget"):
 /// `structuredContent._meta["com.projord/cards"]`, a list of `{ "lines": [...], "image": "https://…" }`.
-pub fn cards_from_meta(structured: &Option<Value>) -> Vec<Card> {
+pub fn cards_from_meta(structured: &Option<Value>) -> Vec<Item> {
     let Some(list) = structured.as_ref().and_then(|s| s["_meta"]["com.projord/cards"].as_array()) else { return vec![] };
     list.iter()
-        .take(crate::cards::MAX_CARDS)
+        .take(crate::widgets::list::MAX_ITEMS)
         .filter_map(|c| {
             let lines: Vec<String> = c["lines"].as_array()?.iter().filter_map(|l| l.as_str()).map(|l| l.chars().take(80).collect()).collect();
-            let pic = c["image"].as_str().and_then(crate::cards::Picture::fetch)?;
-            Some(Card { pic: Pic::Image(pic), lines })
+            let pic = c["image"].as_str().and_then(crate::widgets::Picture::fetch)?;
+            Some(Item { pic: Pic::Image(pic), lines })
         })
         .collect()
 }
@@ -179,17 +179,17 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
     match tool {
         "plans" => {
             let p = projord::fetch_plans()?;
-            stash(plan_cards(&p));
+            stash(plan_items(&p));
             ok(projord::plans_line(&p))
         }
         "credit_packs" => {
             let p = projord::fetch_plans()?;
-            stash(pack_cards(&p));
+            stash(pack_items(&p));
             ok(projord::packs_line(&p))
         }
         "usage" => {
             let u = projord::fetch_usage()?;
-            stash(vec![usage_card(&u)]);
+            stash(vec![usage_item(&u)]);
             ok(projord::usage_line(&u))
         }
         "buy" => {
@@ -199,11 +199,11 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
                 let p = projord::fetch_plans()?;
                 match choice(&p, args) {
                     Choice::Plans => {
-                        stash(plan_cards(&p));
+                        stash(plan_items(&p));
                         return ok(format!("No checkout opened: no plan chosen yet. {}", projord::plans_line(&p)));
                     }
                     Choice::Period(id) => {
-                        stash(plan_cards(&p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if *x == id)).collect());
+                        stash(plan_items(&p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if *x == id)).collect());
                         return ok(format!("No checkout opened: paying monthly or yearly isn't chosen yet. {}", projord::plan_price_line(&p, &id)));
                     }
                     Choice::Team(page) => return ok(open_team_page(&p, page.as_deref(), ui)),
@@ -223,7 +223,7 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
                     // once, on that page (screen_guard.rs): one yes for one purchase.
                     crate::door::allow_checkout(&q);
                     ui.log("Opened Stripe's checkout.");
-                    crate::checkout::open(&url);
+                    crate::widgets::checkout::open(&url);
                     ok("The checkout is open in the bubble for the user to pay there. Tell them in one short sentence; it closes by itself when they're done.".into())
                 }
                 Checkout::Page(why) => {
@@ -268,12 +268,12 @@ fn choice(p: &Plans, args: &Value) -> Choice {
 /// checkout place (the browser where there's none). Nothing is bought by opening it, so there's
 /// no spoken yes first. Until Projord's list has the page, the plans page opens in the browser.
 fn open_team_page(p: &Plans, page: Option<&str>, ui: &UiHandle) -> String {
-    let card: Vec<Card> = plan_cards(p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if x == "enterprise")).collect();
+    let card: Vec<Item> = plan_items(p).into_iter().filter(|c| matches!(&c.pic, Pic::Orb(x) if x == "enterprise")).collect();
     stash(card);
     match page {
         Some(url) => {
             ui.log("Opened Enterprise's price page.");
-            crate::checkout::open(url);
+            crate::widgets::checkout::open(url);
             "Enterprise's price page is open in the bubble, for the user to work out their team's price and buy there.".into()
         }
         None => {
@@ -349,23 +349,23 @@ mod tests {
 
     #[test]
     fn cards_for_plans_and_packs() {
-        let c = plan_cards(&plans());
+        let c = plan_items(&plans());
         assert_eq!(c.len(), 3);
         let clock = crate::bar_style::glyph_word("clock");
         assert_eq!(c[0].lines, vec!["Free".to_string(), "Costs nothing".into(), format!("{clock} Monthly usage for everyday questions")]);
         assert_eq!(c[1].lines, vec!["Pro".to_string(), "$20 a month, or $200 a year".into(), format!("{clock} 7\u{d7} Free's monthly usage")]);
         assert!(matches!(&c[1].pic, Pic::Orb(id) if id == "pro"));
         assert_eq!(c[2].lines, vec!["Enterprise", "Priced for your team"]);
-        let k = pack_cards(&plans());
+        let k = pack_items(&plans());
         assert_eq!(k[0].lines, vec!["$5 pack", "5,000 credits"]);
         assert!(matches!(k[1].pic, Pic::Tokens(2)));
-        let u = usage_card(&projord::Usage { left: 0.2, resets_at: None, pack_credits: 300, free_paused: false, month: false });
+        let u = usage_item(&projord::Usage { left: 0.2, resets_at: None, pack_credits: 300, free_paused: false, month: false });
         assert_eq!(u.lines, vec!["Today's usage", "20% left", "300 credits from packs"]);
         let jan1 = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
-        let p = usage_card(&projord::Usage { left: 0.0, resets_at: Some(jan1), pack_credits: 300, free_paused: true, month: false });
+        let p = usage_item(&projord::Usage { left: 0.0, resets_at: Some(jan1), pack_credits: 300, free_paused: true, month: false });
         assert_eq!(p.lines, vec!["Free usage", "Paused until January 1", "300 credits from packs"]);
         let jan5 = chrono::DateTime::parse_from_rfc3339("2027-01-05T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
-        let m = usage_card(&projord::Usage { left: 0.2, resets_at: Some(jan5), pack_credits: 300, free_paused: false, month: true });
+        let m = usage_item(&projord::Usage { left: 0.2, resets_at: Some(jan5), pack_credits: 300, free_paused: false, month: true });
         assert_eq!(m.lines, vec!["This month's usage", "20% left", "Back on January 5"]);
     }
 
@@ -384,8 +384,8 @@ mod tests {
         let mut t = p.clone();
         t.plans[2].page = Some("https://accounts.projord.com/enterprise".into());
         assert_eq!(choice(&t, &json!({ "plan": "enterprise" })), Choice::Team(Some("https://accounts.projord.com/enterprise".into())));
-        // The cards a choice shows carry both prices.
-        assert!(plan_cards(&p)[1].lines[1].contains("a month") && plan_cards(&p)[1].lines[1].contains("a year"));
+        // The items a choice shows carry both prices.
+        assert!(plan_items(&p)[1].lines[1].contains("a month") && plan_items(&p)[1].lines[1].contains("a year"));
     }
 
     #[test]

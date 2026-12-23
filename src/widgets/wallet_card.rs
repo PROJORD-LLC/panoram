@@ -1,4 +1,4 @@
-//! A payment card in the bubble, as Projord Wallet draws it (wallet.rs; the look comes from
+//! The Wallet card widget: a payment card in the bubble, as Projord Wallet draws it (wallet.rs; the look comes from
 //! Projord, projord-accounts shared/wallet-look.js): the card's front only, as a card held in 3D,
 //! lit like a real one. It comes in and then tilts slowly while it's shown, a few degrees each
 //! way, eased like a hand turning it; the sheen and its shadow follow the tilt (subtle motion; with
@@ -9,6 +9,8 @@
 //! arrives; each frame only maps the screen back onto that picture through the tilt (a plane seen
 //! in perspective, sampled smoothly, its edges soft), adds the light, and blends.
 
+use super::{At, Kind, Widget};
+use crate::bar_style::HALF;
 use crate::overlay::{layout, mix, over, smoothstep};
 use crate::wallet::Face;
 use std::sync::Mutex;
@@ -45,7 +47,7 @@ fn offered<R>(f: impl FnOnce(&mut Option<(Instant, Face)>) -> R) -> Option<R> {
     OFFERED.with(|o| o.lock().ok().map(|mut o| f(&mut o)))
 }
 
-/// A card to show with the next message Pano puts up (as cards.rs's cards).
+/// A card to show with the next message Pano puts up (as the list's items, list.rs).
 pub fn offer(face: Face) {
     offered(|o| *o = Some((Instant::now(), face)));
 }
@@ -258,11 +260,6 @@ impl Shown {
         self.now.bounds
     }
 
-    /// The card's face: its width and height in pixels (the box adds room round it).
-    pub fn face(&self) -> (f32, f32) {
-        (self.w, self.h)
-    }
-
     /// For pictures: as if it came `s` seconds ago.
     #[cfg(test)]
     pub fn set_age(&mut self, s: f32) {
@@ -271,11 +268,6 @@ impl Shown {
 
     fn since(&self) -> f32 {
         self.start.elapsed().as_secs_f32()
-    }
-
-    /// Whether the next frame looks different: always while it's shown, unless motion is reduced.
-    pub fn animating(&self, reduce: bool) -> bool {
-        !reduce
     }
 
     /// The tilt `s` seconds after it came (None: reduce motion, a still lean).
@@ -384,9 +376,15 @@ impl Shown {
         col
     }
 
+    /// Its box's top left, from its block's top left: centred across `room`, reaching past its
+    /// face above for the tilt.
+    pub fn at(&self, room: f32) -> (f32, f32) {
+        ((room.max(self.box_w) - self.box_w) / 2.0, -(self.box_h - self.h) / 2.0)
+    }
+
     /// Draws the pixel at (x, y) from the box's top left over `c`/`a`, at opacity `k`.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&self, x: f32, y: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    pub fn paint_box(&self, x: f32, y: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
         let p = &self.now;
         if p.alpha <= 0.0 {
             return;
@@ -420,6 +418,37 @@ impl Shown {
     }
 }
 
+impl Widget for Shown {
+    fn kind(&self) -> Kind {
+        Kind::WalletCard
+    }
+
+    /// Its box across (room for the tilt and the shadow), the face down, and half a gap under it
+    /// for the shadow.
+    fn size(&self) -> (f32, f32) {
+        (self.box_w, self.h + HALF * self.dpi)
+    }
+
+    /// Its box reaches past the face above and below, for the tilt and the shadow.
+    fn reach(&self) -> (f32, f32) {
+        let t = self.at(0.0).1;
+        (-t, (t + self.box_h - self.size().1).max(0.0))
+    }
+
+    fn paint(&self, x: f32, y: f32, at: &At, c: &mut [f32; 3], a: &mut f32, k: f32) {
+        let (l, t) = self.at(at.room);
+        let (bx, by) = (x - l, y - t);
+        if bx >= 0.0 && by >= 0.0 && bx < self.box_w && by < self.box_h {
+            self.paint_box(bx, by, c, a, k);
+        }
+    }
+
+    /// Always while it's shown, unless motion is reduced.
+    fn moving(&self, reduce: bool) -> bool {
+        !reduce
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,7 +469,7 @@ mod tests {
     fn settles_and_then_holds_still() {
         let s = Shown::new(&face(), 1.0);
         assert_eq!(s.box_w, CARD_W + 2.0 * (CARD_W * MARGIN).round());
-        assert!(!s.animating(true), "reduce motion: still from the start");
+        assert!(!s.moving(true), "reduce motion: still from the start");
         let rest = s.pose(true);
         assert!(rest.rx > 0.0 && rest.ry < 0.0 && rest.alpha == 1.0);
         // Its centre is the front's centre, whatever the lean.
@@ -450,17 +479,17 @@ mod tests {
         let mut s = s;
         s.frame(true);
         let (mut c, mut a) = ([0.0; 3], 0.0);
-        s.paint(0.0, 0.0, &mut c, &mut a, 1.0);
+        s.paint_box(0.0, 0.0, &mut c, &mut a, 1.0);
         assert!(a < 0.05);
         let (mut c, mut a) = ([0.0; 3], 0.0);
-        s.paint(s.box_w / 2.0, s.box_h / 2.0, &mut c, &mut a, 1.0);
+        s.paint_box(s.box_w / 2.0, s.box_h / 2.0, &mut c, &mut a, 1.0);
         assert!(a > 0.99 && c[2] > c[0], "blue in the middle: {c:?}");
     }
 
     #[test]
     fn tilts_slowly_a_few_degrees() {
         let mut s = Shown::new(&face(), 1.0);
-        assert!(s.animating(false));
+        assert!(s.moving(false));
         let (mut lo, mut hi, mut bands) = (f32::MAX, f32::MIN, (f32::MAX, f32::MIN));
         let mut last = s.tilt_at(Some(0.0));
         for i in 0..2000 {
@@ -485,7 +514,7 @@ mod tests {
     }
 
     /// How long one frame of the card alone takes at 1x and 2x (not a check):
-    /// `cargo test --profile quick paycard::tests::frame_time -- --ignored --nocapture`.
+    /// `cargo test --profile quick widgets::wallet_card::tests::frame_time -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn frame_time() {
@@ -500,7 +529,7 @@ mod tests {
                 for y in 0..s.box_h as usize {
                     for x in 0..s.box_w as usize {
                         let (mut c, mut a) = ([28.0, 30.0, 36.0], 1.0);
-                        s.paint(x as f32 + 0.5, y as f32 + 0.5, &mut c, &mut a, 1.0);
+                        s.paint_box(x as f32 + 0.5, y as f32 + 0.5, &mut c, &mut a, 1.0);
                         sum += c[0];
                     }
                 }
@@ -510,7 +539,7 @@ mod tests {
     }
 
     /// Frames of the card coming in, as PNGs, for a look (not a check): `cargo test --profile quick
-    /// paycard::tests::frames -- --ignored`; PANORAM_CARD_FRAMES sets the folder.
+    /// widgets::wallet_card::tests::frames -- --ignored`; PANORAM_CARD_FRAMES sets the folder.
     #[test]
     #[ignore]
     fn frames() {
@@ -533,7 +562,7 @@ mod tests {
                     for x in 0..bw {
                         // On the bubble's dark glass.
                         let (mut c, mut a) = ([28.0, 30.0, 36.0], 1.0);
-                        s.paint(x as f32 + 0.5, y as f32 + 0.5, &mut c, &mut a, 1.0);
+                        s.paint_box(x as f32 + 0.5, y as f32 + 0.5, &mut c, &mut a, 1.0);
                         img.put_pixel(x, y, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
                     }
                 }

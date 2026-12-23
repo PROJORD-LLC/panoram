@@ -270,6 +270,10 @@ pub fn facts() -> String {
     line(format!("Training Program: {}.", if crate::tester::joined() { "joined" } else { "not joined" }));
     // Pano's sentences about every look the bar shows (looks.rs), once the owner approved each.
     line(crate::looks::look_facts().map(|f| f.join(" ")).unwrap_or_else(|| ORB.into()));
+    // The open model's sentence about widgets (widgets.rs `SUBJECT`), once it's in use.
+    if let Some(f) = crate::descriptions::subject_fact(crate::widgets::SUBJECT) {
+        line(f);
+    }
 
     out.push_str("What Pano can do with the AI:\n");
     let tools: Vec<&'static str> = crate::brain::tool_list().into_iter().map(|(n, _)| n).collect();

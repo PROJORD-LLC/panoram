@@ -190,7 +190,7 @@ pub fn with_default_card(question: String) -> String {
     }
     let Some(card) = w.default_card() else { return question };
     if let Some(face) = w.face(card, &w.mine(&user.id)) {
-        crate::paycard::offer(face);
+        crate::widgets::wallet_card::offer(face);
     }
     ask_with(&question, &card.spoken)
 }
