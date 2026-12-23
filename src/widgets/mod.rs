@@ -23,6 +23,7 @@
 
 pub mod addon;
 pub mod checkout;
+pub mod game;
 pub mod list;
 pub mod parts;
 pub mod picture;
@@ -43,13 +44,15 @@ pub enum Kind {
     Player,
     /// The next timer to end (exact/timer.rs): its clock, label and track.
     Timer,
+    /// A game (solitaire, pool: src/games, game_host.rs): its own picture, mouse and touch too.
+    Game,
     /// A downloaded widget (addon/): its code and parts install on first use, signed and sandboxed.
     AddOn,
     Checkout,
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::Timer, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Player, Kind::Timer, Kind::Game, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +99,7 @@ impl Kind {
             Kind::List => "ListWidget",
             Kind::Player => "PlayerWidget",
             Kind::Timer => "TimerWidget",
+            Kind::Game => "GameWidget",
             Kind::AddOn => "AddOnWidget",
             Kind::Checkout => "CheckoutWidget",
         }
@@ -108,6 +112,7 @@ impl Kind {
             Kind::List => "list",
             Kind::Player => "player",
             Kind::Timer => "timer",
+            Kind::Game => "game",
             Kind::AddOn => "add-on",
             Kind::Checkout => "checkout",
         }
@@ -116,7 +121,7 @@ impl Kind {
     pub const fn leaves(self) -> Leaves {
         match self {
             Kind::WalletCard | Kind::List => Leaves::WithMessage,
-            Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
+            Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
 
@@ -129,14 +134,14 @@ impl Kind {
             // Pano says the timer is set, and says its label when it rings.
             Kind::Timer => Says::ItsMessageAndTheEnd,
             Kind::Checkout => Says::ItsMessageAndTheEnd,
-            Kind::AddOn => Says::ItsOwnLines,
+            Kind::Game | Kind::AddOn => Says::ItsOwnLines,
         }
     }
 
     pub const fn input(self) -> Input {
         match self {
             Kind::Checkout => Input::Page,
-            Kind::AddOn => Input::VoiceAndPointer,
+            Kind::Game | Kind::AddOn => Input::VoiceAndPointer,
             _ => Input::Voice,
         }
     }
@@ -152,7 +157,8 @@ impl Kind {
     /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            Kind::WalletCard | Kind::List | Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => &[],
+            // The games' sound packs are one per game: game::PACKS.
+            Kind::WalletCard | Kind::List | Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 
@@ -286,9 +292,10 @@ mod tests {
             // Today's widgets download no separate parts (the built-in ones are needed offline
             // and for core flows; a downloaded one's parts are in its signed pack).
             assert!(k.parts().is_empty(), "{k:?}");
-            // Only games take the pointer, and only downloaded widgets are games.
+            // Only games take the pointer (owner, Dec 23): the built-in games and downloaded ones.
             if k.input() == Input::VoiceAndPointer {
-                assert!(!k.built_in(), "{k:?}");
+                assert!(matches!(k, Kind::Game | Kind::AddOn), "{k:?}");
+                assert_eq!(k.says(), Says::ItsOwnLines, "{k:?}");
             }
             if !k.built_in() {
                 assert_eq!(k.says(), Says::ItsOwnLines, "{k:?}");
