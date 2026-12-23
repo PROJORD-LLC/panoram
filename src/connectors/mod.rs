@@ -25,6 +25,7 @@ pub mod mcp;
 pub mod metronome;
 pub mod oauth;
 pub mod registry;
+pub mod sounds;
 pub mod terms;
 
 use crate::ui_state::UiHandle;
@@ -75,6 +76,14 @@ pub const CHECKED: &[Known] = &[
         ask_always: &[],
     },
     Known {
+        id: sounds::ID,
+        name: sounds::NAME,
+        url: "",
+        about: "finds sound effects online that are free to use (through Openverse) for Panoram to play",
+        heard: &["sound search", "sounds search", "sound finder", "sound effects", "sound effect search"],
+        ask_always: &[],
+    },
+    Known {
         id: "panomus",
         name: "Panomus",
         url: "https://mcp.panomus.com/mcp",
@@ -108,6 +117,8 @@ pub struct Made {
     /// Its tools for the AI while it's on, and what runs them.
     pub tools: fn() -> Vec<mcp::Tool>,
     pub call: CallFn,
+    /// Its own folders in Panoram's data folder (the installed-items list deletes them with it).
+    pub files: &'static [&'static str],
 }
 
 /// What runs one of Projord's own connectors' tools.
@@ -122,8 +133,9 @@ fn no_call(tool: &str, _: &Value, _: &UiHandle, _: &crate::voice::Speak) -> Resu
 }
 
 pub const MADE: &[Made] = &[
-    Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE, tools: no_tools, call: no_call },
-    Made { id: metronome::ID, set: metronome::set_enabled, on_line: metronome::ON_LINE, off_line: metronome::OFF_LINE, tools: metronome::tools, call: metronome::call },
+    Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE, tools: no_tools, call: no_call, files: &[] },
+    Made { id: metronome::ID, set: metronome::set_enabled, on_line: metronome::ON_LINE, off_line: metronome::OFF_LINE, tools: metronome::tools, call: metronome::call , files: &[] },
+    Made { id: sounds::ID, set: crate::found_sounds::set_enabled, on_line: crate::found_sounds::ON_LINE, off_line: crate::found_sounds::OFF_LINE, tools: crate::found_sounds::tools, call: crate::found_sounds::call, files: &[sounds::DIR] },
 ];
 
 fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak) -> Result<Out> {
@@ -422,7 +434,8 @@ pub fn item_records() -> Vec<(String, String, Vec<String>, Vec<String>)> {
         connected().into_iter().map(|s| (format!("connector:{}", s.id), s.name, vec![format!("connectors.json#{}", s.id)], icon(&s.id))).collect();
     for id in made_on() {
         let name = known(&id).map_or(id.clone(), |k| k.name.to_string());
-        out.push((format!("connector:{id}"), name, vec![format!("made.json#{id}")], vec![]));
+        let files = made(&id).map_or(vec![], |m| m.files.iter().map(|f| f.to_string()).collect());
+        out.push((format!("connector:{id}"), name, vec![format!("made.json#{id}")], files));
     }
     for d in crate::home::connected() {
         out.push((format!("connector:home/{}", d.id), d.name, vec![format!("home.json#{}", d.id)], vec![]));
@@ -468,6 +481,18 @@ pub fn remove_item(item: &crate::items::Item) -> Result<()> {
     // The sign-in and the account's copy, even when the list had lost it.
     oauth::forget(id);
     Ok(())
+}
+
+/// A checked service that isn't connected: remembered as offered, so the person's yes connects
+/// it, and what the AI is told.
+pub fn offer(id: &'static str) -> String {
+    let name = known(id).map_or(id, |k| k.name);
+    if let Ok(mut o) = OFFERED.lock() {
+        *o = Some((Instant::now(), Target::Checked(id)));
+    }
+    format!(
+        "{name} isn't connected. Ask the user in one short sentence whether they want it connected (for example \u{201c}{name} isn't connected yet. Want me to connect it?\u{201d}) and finish. If they say yes, Panoram opens its sign-in."
+    )
 }
 
 /// A service the AI offered to connect ("Notion isn't connected yet. Want me to connect it?").
@@ -821,6 +846,9 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
         }
     }
     s.push_str("</connectors>\n");
+    if made_is_on(sounds::ID) {
+        s.push_str(&crate::found_sounds::note());
+    }
     s
 }
 
@@ -995,15 +1023,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
         "connector_tools" => match find(service) {
             Some(Err(k)) if tool_less(k.id) => ok(made_state(k)),
             Some(Err(k)) if own(k.id).is_some() => ok(describe(&own(k.id).map(|(t, _)| t).unwrap_or_default())),
-            Some(Err(k)) => {
-                if let Ok(mut o) = OFFERED.lock() {
-                    *o = Some((Instant::now(), Target::Checked(k.id)));
-                }
-                ok(format!(
-                    "{} isn't connected. Ask the user in one short sentence whether they want it connected (for example \u{201c}{} isn't connected yet. Want me to connect it?\u{201d}) and finish. If they say yes, Panoram opens its sign-in.",
-                    k.name, k.name
-                ))
-            }
+            Some(Err(k)) => ok(offer(k.id)),
             Some(Ok(s)) => ok(describe(&tools_of(&s)?)),
             None => bail!("{service} isn't connected, and Projord doesn't know a service by that name."),
         },

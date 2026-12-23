@@ -38,6 +38,9 @@ pub struct Clip {
 pub enum Data {
     Bytes(Vec<u8>),
     Url(String),
+    /// A file its caller keeps and checked (found_sounds.rs): played where it is, never deleted
+    /// by the player.
+    File(PathBuf),
 }
 
 /// What's playing, for the bar and for "what's playing?".
@@ -171,6 +174,7 @@ fn fetch(data: Data) -> Result<PathBuf, String> {
     let bytes = match data {
         Data::Bytes(b) => b,
         Data::Url(url) => download(&url)?,
+        Data::File(p) => return Ok(p),
     };
     if bytes.len() > MAX_BYTES {
         return Err("That clip is too big to play here.".into());
@@ -372,20 +376,23 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
     let fail = |e: String| {
         let _ = started.send(Err(e));
     };
+    // A caller's own file stays; a copy the player made goes when it's done with it.
+    let keep = matches!(clip.data, Data::File(_));
     let path = match fetch(clip.data) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
+    let remove_file = |p: &std::path::Path| if keep { Ok(()) } else { std::fs::remove_file(p) };
     let mut dec: Box<dyn Decoder> = match decode::open(&path) {
         Ok(d) => d,
         Err(e) => {
-            let _ = std::fs::remove_file(&path);
+            let _ = remove_file(&path);
             crate::logs::append("clip", &format!("can't decode: {e:#}"));
             return fail("Panoram can't play that kind of clip on this computer.".into());
         }
     };
     if !current(gen) {
-        let _ = std::fs::remove_file(&path);
+        let _ = remove_file(&path);
         return fail(String::new());
     }
     let info = dec.info().clone();
@@ -393,14 +400,14 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
         Some(_) => match open_speakers() {
             Some(o) => Some(o),
             None => {
-                let _ = std::fs::remove_file(&path);
+                let _ = remove_file(&path);
                 return fail("There are no speakers to play it on.".into());
             }
         },
         None => None,
     };
     if info.audio.is_none() && info.video.is_none() {
-        let _ = std::fs::remove_file(&path);
+        let _ = remove_file(&path);
         return fail("That clip has nothing to play.".into());
     }
     if let Ok(mut s) = SHARED.lock() {
@@ -529,7 +536,7 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
         }
     }
     drop(out);
-    let _ = std::fs::remove_file(&path);
+    let _ = remove_file(&path);
     if current(gen) {
         clear();
     }

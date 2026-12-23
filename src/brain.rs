@@ -308,6 +308,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["game"]
         })),
         ("quit_game", QUIT_GAME_DESC.into(), json!({ "type": "object", "properties": {} })),
+        // A sound found by Sound Search, played in Panoram's player (found_sounds.rs): its
+        // description is the open model's.
+        (crate::found_sounds::PLAY_TOOL, crate::found_sounds::UNWRITTEN.into(), crate::found_sounds::play_schema()),
         // Asking the user before one action that needs their yes (screen_guard.rs): a press like
         // that is refused without it.
         (crate::door::REQUEST_TOOL, crate::door::REQUEST_DESC.into(), crate::door::request_schema()),

@@ -48,7 +48,10 @@ impl Player {
         let title = if now.title.trim().is_empty() { crate::media::app_name(&now.app) } else { now.title.clone() };
         let mut lines: Vec<(&str, bool, usize)> = vec![(title.as_str(), false, 1)];
         if !now.artist.trim().is_empty() {
-            lines.push((now.artist.as_str(), false, 1));
+            // A clip's credit (a found sound's creator, licence and source) wraps rather than
+            // being cut: the licence asks for all of it (scale, don't drop).
+            let most = if crate::clip::active() { 3 } else { 1 };
+            lines.push((now.artist.as_str(), false, most));
         }
         let text = layout(&lines, TEXT_PX * d, LINE * d, text_w, &[]);
         // At least a block wide, panel included.
