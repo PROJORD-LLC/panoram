@@ -978,6 +978,11 @@ fn offer_training(
                     ));
                     ui.success(tv::AGREED);
                     say(tv::AGREED);
+                    // A Mac asks for its Screen Recording and Input Monitoring permissions now;
+                    // on Wayland only conversations can be recorded (tester/os).
+                    if let Some(more) = crate::tester::permissions() {
+                        say(&more);
+                    }
                     return None;
                 }
                 Err(e) => {
@@ -2255,7 +2260,7 @@ fn controller(
                     } else {
                         !crate::profile::training_asked() && training_moment() && crate::training_voice::open_here()
                     };
-                    if cfg!(windows) && ask_now {
+                    if crate::tester::unsupported().is_none() && ask_now {
                         if let Some(app) = crate::skill::front_program() {
                             let say = |text: &str| {
                                 let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
@@ -2575,7 +2580,7 @@ fn controller(
             let said = match asked {
                 Ask::Status => tv::status(),
                 Ask::Join if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
-                Ask::Join if !cfg!(windows) => "Training works on Windows only for now.".to_string(),
+                Ask::Join if crate::tester::unsupported().is_some() => crate::tester::unsupported().unwrap_or_default().to_string(),
                 Ask::Join if !tv::open_here() => tv::NOT_HERE.to_string(),
                 Ask::Join => {
                     telemetry::utterance(&raw, "training", None);
@@ -3212,7 +3217,7 @@ fn controller(
                 let member = crate::tester::joined();
                 let said = match what.as_str() {
                     "start" if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
-                    "start" if !cfg!(windows) => "Training works on Windows only for now.".to_string(),
+                    "start" if crate::tester::unsupported().is_some() => crate::tester::unsupported().unwrap_or_default().to_string(),
                     "start" if !tv::open_here() => tv::NOT_HERE.to_string(),
                     "start" => {
                         let say = |text: &str| {

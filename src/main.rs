@@ -928,7 +928,7 @@ impl App {
                 (None, Some(w)) => note(ui, &format!("Not recording: {w}"), pal.muted),
                 (None, None) => note(ui, "Starting\u{2026}", pal.muted),
             }
-            if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text("Ctrl+Alt+P, or ask Pano").clicked() {
+            if button(ui, if paused { "Resume recording" } else { "Pause recording" }, Kind::Secondary, pal).on_hover_text(format!("{}, or ask Pano", tester::PAUSE_KEYS)).clicked() {
                 tester::set_paused(!paused);
             }
         }
@@ -1899,7 +1899,7 @@ impl eframe::App for App {
             // Testers always see when they're being recorded.
             let recording = tester::live()
                 .recording
-                .map(|p| format!("Recording {p} for the Training Program. Ctrl+Alt+P pauses."))
+                .map(|p| format!("Recording {p} for the Training Program. {} pauses.", tester::PAUSE_KEYS))
                 .or_else(|| recorder::status().filter(|r| r.active && r.live).map(|r| format!("Recording {} (you asked to be recorded).", r.game)));
             if let Some(what) = recording {
                 ui.label(egui::RichText::new("\u{25cf}").color(pal.danger).size(11.0)).on_hover_text(what);

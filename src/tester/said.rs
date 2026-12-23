@@ -53,10 +53,8 @@ pub const CORRECTION: Duration = Duration::from_secs(20);
 const MAX_TEXT: usize = 1000;
 const MAX_REPLY: usize = 4000;
 
-/// What's in front, as the Training Program's recorder last saw it (tester.rs record_loop, which
-/// runs on Windows only for now).
+/// What's in front, as the Training Program's recorder last saw it (tester.rs record_loop).
 #[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Front {
     /// Nothing may be kept: no recorder running, a password field or manager, a sign-in prompt, a
     /// private window, a blocked program, a test run.

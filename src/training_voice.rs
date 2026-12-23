@@ -354,9 +354,20 @@ fn read_region() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
-        let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()?;
-        let code = lang.split('.').next()?.split('_').nth(1)?.to_uppercase();
-        (code.len() == 2).then_some(code)
+        let country = |locale: &str| locale.split('.').next()?.split(['_', '-']).nth(1).map(str::to_uppercase).filter(|c| c.len() == 2);
+        let from_env = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok().and_then(|l| country(&l));
+        // Programs opened from the Finder have no LANG: System Settings' region is AppleLocale.
+        #[cfg(target_os = "macos")]
+        if from_env.is_none() {
+            let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLocale"]).output().ok()?;
+            let locale = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            // "en_US@rg=gbzzzz": the region was set apart from the language.
+            if let Some(rg) = locale.split("@rg=").nth(1).and_then(|r| r.get(..2)) {
+                return Some(rg.to_uppercase());
+            }
+            return country(&locale);
+        }
+        from_env
     }
 }
 

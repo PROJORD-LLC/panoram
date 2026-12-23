@@ -135,7 +135,7 @@ pub fn start(game: &str) -> Result<()> {
     std::thread::Builder::new()
         .name("recorder".into())
         .spawn(move || {
-            if let Err(e) = imp::run(&game) {
+            if let Err(e) = win::run(&game) {
                 set(|s| s.error = Some(format!("{e:#}")));
             }
             GAME_IN_FRONT.store(false, Ordering::Relaxed);
@@ -227,20 +227,21 @@ pub fn voice(text: &str, titles: &[String]) -> Option<Voice> {
     Some(Voice::Start { game: w[0].clone() })
 }
 /// Programs that run something else, so their own name says nothing about what you're doing.
-fn is_host(name: &str) -> bool {
+pub(crate) fn is_host(name: &str) -> bool {
     const HOSTS: &[&str] = &[
         "java", "javaw", "java(tm) platform se binary", "openjdk platform binary", "python", "pythonw", "node",
         "electron", "chrome", "google chrome", "msedge", "microsoft edge", "firefox", "opera", "opera internet browser",
-        "brave", "brave browser", "vivaldi", "applicationframehost", "application frame host",
+        "brave", "brave browser", "vivaldi", "applicationframehost", "application frame host", "safari", "chromium", "arc",
+        "python3", "wine", "wine64-preloader", "wine-preloader",
     ];
     HOSTS.contains(&name)
 }
 
 /// A window title down to the program's or game's name: "Minecraft* 1.21.4 - Singleplayer" is
 /// Minecraft, "2048 • Play the Free Online Game - Google Chrome" is 2048.
-fn clean_title(title: &str) -> String {
+pub(crate) fn clean_title(title: &str) -> String {
     let mut t = title.trim().to_string();
-    for browser in [" - Google Chrome", " - Microsoft\u{200b} Edge", " - Microsoft Edge", " \u{2014} Mozilla Firefox", " - Mozilla Firefox", " - Opera", " - Brave", " - Vivaldi"] {
+    for browser in [" - Google Chrome", " - Microsoft\u{200b} Edge", " - Microsoft Edge", " \u{2014} Mozilla Firefox", " - Mozilla Firefox", " - Opera", " - Brave", " - Vivaldi", " - Chromium"] {
         if let Some(i) = t.find(browser) {
             t.truncate(i);
         }
@@ -306,19 +307,16 @@ impl Inputs {
     }
 
     /// Mouse buttons that went down since the last frame, by name.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn clicked(&self) -> Vec<&'static str> {
         (0..5).filter(|i| self.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i]).collect()
     }
 
     /// Key presses since the last frame (repeats included).
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn key_presses(&self) -> usize {
         self.tapped.len()
     }
 
     /// The scroll wheel since the last frame (120 per notch).
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn wheel(&self) -> i64 {
         self.wheel
     }
@@ -326,10 +324,12 @@ impl Inputs {
     /// Records typing without what was typed: every key that types a character becomes "typed"
     /// (HIDDEN_KEY). Enter, Tab, Backspace, arrows, function keys and shortcuts (with Ctrl, Alt
     /// or the Windows key held, but not Ctrl+Alt, which types characters on some keyboards) stay.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// On a Mac, Option types characters (Option+E, Option+2) and Command (recorded as the Windows
+    /// key) makes the shortcuts, so Option alone doesn't count as a shortcut there.
     pub(crate) fn hide_typing(&mut self) {
         let held = |vks: &[u16]| self.keys.iter().any(|k| vks.contains(k));
         let (ctrl, alt, win) = (held(&[0x11, 0xa2, 0xa3]), held(&[0x12, 0xa4, 0xa5]), held(&[0x5b, 0x5c]));
+        let alt = alt && !cfg!(target_os = "macos");
         if (ctrl || alt || win) && !(ctrl && alt) {
             return;
         }
@@ -346,6 +346,69 @@ impl Inputs {
             hide(&mut k);
             self.held_by.insert(k, who);
         }
+    }
+
+    /// A key (`vk`, Windows' key code, which every platform's recording uses) went down or up.
+    /// Every press counts, as on Windows: "hello" typed within one frame keeps both l's. A key
+    /// held down repeating counts once, also as on Windows.
+    #[cfg_attr(windows, allow(dead_code))] // Windows' raw input fills these in itself (win::on_input)
+    pub(crate) fn key(&mut self, vk: u16, down: bool, who: String) {
+        if vk == 0 {
+            return;
+        }
+        self.by(&who);
+        if !down {
+            self.keys.retain(|x| *x != vk);
+            self.held_by.remove(&vk);
+            return;
+        }
+        if !self.keys.contains(&vk) {
+            self.keys.push(vk);
+            self.held_by.insert(vk, who);
+            self.tapped.push(vk);
+            self.pressed = true;
+        }
+    }
+
+    /// Mouse button `i` (left, right, middle, back, forward) went down or up.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn button(&mut self, i: usize, down: bool, who: String) {
+        if i >= BUTTON_NAMES.len() {
+            return;
+        }
+        self.by(&who);
+        if down {
+            self.buttons |= 1 << i;
+            self.tapped_buttons |= 1 << i;
+            self.pressed = true;
+            self.held_by.insert(BUTTON_KEY + i as u16, who);
+        } else {
+            self.buttons &= !(1 << i);
+            self.held_by.remove(&(BUTTON_KEY + i as u16));
+        }
+    }
+
+    /// The mouse moved by (`dx`, `dy`), as the device reported it (so turning a game's camera
+    /// with the cursor locked counts too).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn moved(&mut self, dx: i64, dy: i64, who: String) {
+        self.by(&who);
+        self.dx += dx;
+        self.dy += dy;
+    }
+
+    /// The wheel turned: 120 per notch, positive away from you, as on Windows.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn scrolled(&mut self, delta: i64, who: String) {
+        self.by(&who);
+        self.wheel += delta;
+    }
+
+    /// Ctrl+Alt+P (Control+Option+P on a Mac), which pauses and resumes recording, is held.
+    #[cfg_attr(windows, allow(dead_code))] // Windows asks the keyboard itself (GetAsyncKeyState)
+    pub(crate) fn pause_keys(&self) -> bool {
+        let held = |vks: &[u16]| self.keys.iter().any(|k| vks.contains(k));
+        held(&[0x11, 0xa2, 0xa3]) && held(&[0x12, 0xa4, 0xa5]) && (held(&[0x50]) || self.tapped.contains(&0x50))
     }
 
     /// Who acted in this frame: whoever made its events, else whoever holds what's held, else
@@ -460,7 +523,9 @@ pub(crate) fn shrink(img: &image::RgbaImage, w: u32, h: u32) -> Vec<u8> {
 
 const BUTTON_NAMES: [&str; 5] = ["left", "right", "middle", "back", "forward"];
 
-#[cfg(windows)]
+/// What every platform shares: the clip being written, the screen stream and the inputs taken
+/// since the last frame. Windows' own window and input calls are in `win`; the Training Program's
+/// layer for every platform is tester/os.
 mod imp {
     use super::*;
     use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
@@ -468,241 +533,8 @@ mod imp {
     use openh264::OpenH264API;
     use std::io::Write;
     use crate::lock::FileOut;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::{
-        GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK,
-        RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect, GetCursorInfo,
-        GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
-        CURSORINFO, CURSOR_SHOWING, MSG, WM_INPUT, WM_QUIT,
-    };
 
-    static INPUTS: Mutex<Option<Inputs>> = Mutex::new(None);
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    pub fn title(h: HWND) -> String {
-        let mut buf = [0u16; 512];
-        let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
-    }
-
-    /// Titles of the visible top-level windows.
-    pub fn titles() -> Vec<String> {
-        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
-            let out = &mut *(l as *mut Vec<String>);
-            if IsWindowVisible(h) != 0 {
-                let t = title(h);
-                if !t.is_empty() {
-                    out.push(t);
-                }
-            }
-            1
-        }
-        let mut out: Vec<String> = vec![];
-        unsafe { EnumWindows(Some(each), &mut out as *mut _ as LPARAM) };
-        out
-    }
-
-    /// The program file behind a window.
-    pub fn exe_path(h: HWND) -> Option<PathBuf> {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(h, &mut pid) };
-        let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if proc.is_null() {
-            return None;
-        }
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = unsafe { QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) };
-        unsafe { CloseHandle(proc) };
-        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
-    }
-
-    /// The name a program file gives itself (its "file description", e.g. "Microsoft Excel").
-    fn file_description(path: &std::path::Path) -> Option<String> {
-        use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-        let w = wide(&path.to_string_lossy());
-        let size = unsafe { GetFileVersionInfoSizeW(w.as_ptr(), std::ptr::null_mut()) };
-        if size == 0 {
-            return None;
-        }
-        let mut data = vec![0u8; size as usize];
-        if unsafe { GetFileVersionInfoW(w.as_ptr(), 0, size, data.as_mut_ptr() as *mut _) } == 0 {
-            return None;
-        }
-        // The first language the file has strings for.
-        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
-        let mut len = 0u32;
-        let q = wide("\\VarFileInfo\\Translation");
-        let lang = if unsafe { VerQueryValueW(data.as_ptr() as *const _, q.as_ptr(), &mut ptr, &mut len) } != 0 && len >= 4 {
-            let t = unsafe { std::slice::from_raw_parts(ptr as *const u16, 2) };
-            format!("{:04x}{:04x}", t[0], t[1])
-        } else {
-            "040904b0".to_string()
-        };
-        let q = wide(&format!("\\StringFileInfo\\{lang}\\FileDescription"));
-        if unsafe { VerQueryValueW(data.as_ptr() as *const _, q.as_ptr(), &mut ptr, &mut len) } == 0 || len == 0 {
-            return None;
-        }
-        let s = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
-        let d = String::from_utf16_lossy(s).trim_end_matches('\0').trim().to_string();
-        (!d.is_empty()).then_some(d)
-    }
-
-    /// What to call the program in a window: its own name, or for programs that only host
-    /// something else (Java runs Minecraft, a browser runs web games) the window's title.
-    pub fn app_name(exe: Option<&std::path::Path>, title: &str) -> String {
-        let stem = exe.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if !super::is_host(&stem) {
-            if let Some(d) = exe.and_then(file_description) {
-                if !super::is_host(&d.to_lowercase()) {
-                    return super::clean_title(&d);
-                }
-            }
-            if !stem.is_empty() {
-                return exe.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            }
-        }
-        super::clean_title(title)
-    }
-
-    /// The window's inside (no title bar or border), in screen pixels.
-    pub fn client_rect(h: HWND) -> Option<(i32, i32, u32, u32)> {
-        let mut r: RECT = unsafe { std::mem::zeroed() };
-        if unsafe { GetClientRect(h, &mut r) } == 0 {
-            return None;
-        }
-        let mut p = POINT { x: 0, y: 0 };
-        unsafe { ClientToScreen(h, &mut p) };
-        let (w, hgt) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-        (w >= 64 && hgt >= 64).then_some((p.x, p.y, w, hgt))
-    }
-
-    /// Raw keyboard and mouse input, received whichever window is in front, on its own thread.
-    pub struct RawInput {
-        thread: u32,
-        handle: Option<std::thread::JoinHandle<()>>,
-    }
-
-    impl RawInput {
-        pub fn start() -> Result<RawInput> {
-            if let Ok(mut i) = INPUTS.lock() {
-                *i = Some(Inputs::default());
-            }
-            let (tx, rx) = std::sync::mpsc::channel();
-            let handle = std::thread::Builder::new().name("raw-input".into()).spawn(move || unsafe {
-                let class = wide("STATIC");
-                let name = wide("Panoram recorder");
-                let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
-                let devices = [
-                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd },
-                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd },
-                ];
-                let ok = !hwnd.is_null()
-                    && RegisterRawInputDevices(devices.as_ptr(), devices.len() as u32, std::mem::size_of::<RAWINPUTDEVICE>() as u32) != 0;
-                let _ = tx.send((GetCurrentThreadId(), ok));
-                if !ok {
-                    return;
-                }
-                let mut msg: MSG = std::mem::zeroed();
-                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                    if msg.message == WM_INPUT {
-                        on_input(msg.lParam as HRAWINPUT);
-                    }
-                    DispatchMessageW(&msg);
-                }
-                let off = [
-                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() },
-                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() },
-                ];
-                RegisterRawInputDevices(off.as_ptr(), off.len() as u32, std::mem::size_of::<RAWINPUTDEVICE>() as u32);
-                DestroyWindow(hwnd);
-            })?;
-            let (thread, ok) = rx.recv_timeout(Duration::from_secs(3)).map_err(|_| anyhow!("input capture didn't start"))?;
-            if !ok {
-                bail!("couldn't watch the keyboard and mouse");
-            }
-            Ok(RawInput { thread, handle: Some(handle) })
-        }
-    }
-
-    impl Drop for RawInput {
-        fn drop(&mut self) {
-            unsafe { PostThreadMessageW(self.thread, WM_QUIT, 0, 0) };
-            if let Some(h) = self.handle.take() {
-                let _ = h.join();
-            }
-        }
-    }
-
-    unsafe fn on_input(h: HRAWINPUT) {
-        let mut raw: RAWINPUT = std::mem::zeroed();
-        let mut size = std::mem::size_of::<RAWINPUT>() as u32;
-        let got = GetRawInputData(h, RID_INPUT, &mut raw as *mut _ as *mut _, &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32);
-        if got == u32::MAX || got == 0 {
-            return;
-        }
-        // Input a program sent has no device. Panoram's own carries its stamp (crate::actor).
-        let injected = raw.header.hDevice.is_null();
-        let Ok(mut guard) = INPUTS.lock() else { return };
-        let Some(inp) = guard.as_mut() else { return };
-        if raw.header.dwType == RIM_TYPEMOUSE {
-            let m = raw.data.mouse;
-            let who = crate::actor::classify(m.ulExtraInformation, injected);
-            inp.by(&who);
-            // Relative movement (the usual case; absolute comes from tablets and remote desktops).
-            if m.usFlags & 1 == 0 {
-                inp.dx += m.lLastX as i64;
-                inp.dy += m.lLastY as i64;
-            }
-            let flags = m.Anonymous.Anonymous.usButtonFlags;
-            let data = m.Anonymous.Anonymous.usButtonData as i16;
-            // Down/up flag pairs for left, right, middle, back, forward.
-            for (i, (down, up)) in [(0x1, 0x2), (0x4, 0x8), (0x10, 0x20), (0x40, 0x80), (0x100, 0x200)].iter().enumerate() {
-                if flags & down != 0 {
-                    inp.buttons |= 1 << i;
-                    inp.tapped_buttons |= 1 << i;
-                    inp.pressed = true;
-                    inp.held_by.insert(BUTTON_KEY + i as u16, who.clone());
-                }
-                if flags & up != 0 {
-                    inp.buttons &= !(1 << i);
-                    inp.held_by.remove(&(BUTTON_KEY + i as u16));
-                }
-            }
-            if flags & 0x400 != 0 {
-                inp.wheel += data as i64;
-            }
-        } else if raw.header.dwType == RIM_TYPEKEYBOARD {
-            let k = raw.data.keyboard;
-            let vk = k.VKey;
-            if vk == 0 || vk == 0xff {
-                return;
-            }
-            let who = crate::actor::classify(k.ExtraInformation, injected);
-            inp.by(&who);
-            let up = k.Flags & 1 != 0;
-            if up {
-                inp.keys.retain(|x| *x != vk);
-                inp.held_by.remove(&vk);
-            } else if !inp.keys.contains(&vk) {
-                inp.keys.push(vk);
-                inp.held_by.insert(vk, who);
-                // Every press, repeats included: "hello" typed within one frame keeps both l's.
-                inp.tapped.push(vk);
-                inp.pressed = true;
-            }
-        }
-    }
+    pub(crate) static INPUTS: Mutex<Option<Inputs>> = Mutex::new(None);
 
     /// The inputs since the last call: movement and wheel are reset, held keys and buttons stay.
     pub fn take_inputs() -> Inputs {
@@ -717,16 +549,6 @@ mod imp {
         inp.tapped_buttons = 0;
         inp.actors.clear();
         out
-    }
-
-    pub fn cursor_in(rect: (i32, i32, u32, u32)) -> Option<[f64; 2]> {
-        let mut ci: CURSORINFO = unsafe { std::mem::zeroed() };
-        ci.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
-        if unsafe { GetCursorInfo(&mut ci) } == 0 || ci.flags & CURSOR_SHOWING == 0 {
-            return None;
-        }
-        let (x, y) = ((ci.ptScreenPos.x - rect.0) as f64 / rect.2 as f64, (ci.ptScreenPos.y - rect.1) as f64 / rect.3 as f64);
-        ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then(|| [(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0])
     }
 
     /// How many times a second the monitor showing the middle of `rect` refreshes (60 if unknown).
@@ -755,11 +577,13 @@ mod imp {
 
     /// Captures a window's inside, shrunk to a set size, as RGB bytes.
     ///
-    /// Frames come from a GPU stream of the window's area (DXGI desktop duplication): a few
-    /// milliseconds a frame even while a game draws, where copying the screen the ordinary way
-    /// can take 150 ms then. The stream only sends a frame when the picture changes, so the last
-    /// one is reused until it does. If the stream can't start (some exclusive-fullscreen games),
-    /// each frame is copied the ordinary way instead.
+    /// Frames come from a GPU stream of the window's area (DXGI desktop duplication on Windows,
+    /// ScreenCaptureKit on macOS, through xcap): a few milliseconds a frame even while a game
+    /// draws, where copying the screen the ordinary way can take 150 ms then. The stream only
+    /// sends a frame when the picture changes, so the last one is reused until it does. If the
+    /// stream can't start (some exclusive-fullscreen games), each frame is copied the ordinary way
+    /// instead. Linux always copies (X11's GetImage through xcap): xcap streams only whole
+    /// monitors there, and on X11 that's a copy a frame too.
     pub struct Grabber {
         monitor: Option<(xcap::Monitor, i32, i32)>,
         stream: Option<Stream>,
@@ -775,6 +599,7 @@ mod imp {
         fresh: bool,
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
     struct Stream {
         recorder: xcap::VideoRecorder,
         frames: xcap::FrameReceiver,
@@ -786,10 +611,17 @@ mod imp {
         started: Instant,
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
     impl Drop for Stream {
         fn drop(&mut self) {
             let _ = self.recorder.stop();
         }
+    }
+
+    /// No stream on Linux (see [`Grabber`]): never made, so every frame is copied.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    struct Stream {
+        area: (u32, u32, u32, u32),
     }
 
     impl Grabber {
@@ -813,11 +645,19 @@ mod imp {
         /// Waits up to `timeout` for the screen to show something new (the stream only delivers
         /// a picture when one was drawn). False if nothing came, or there's no stream to wait on.
         pub fn wait(&mut self, timeout: Duration) -> bool {
-            let Some(s) = self.stream.as_mut() else { return false };
-            if s.pending.is_none() {
-                s.pending = s.frames.recv_timeout(timeout).ok();
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                let Some(s) = self.stream.as_mut() else { return false };
+                if s.pending.is_none() {
+                    s.pending = s.frames.recv_timeout(timeout).ok();
+                }
+                s.pending.is_some()
             }
-            s.pending.is_some()
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = timeout;
+                false
+            }
         }
 
         /// The last grab's picture was new: not the same one as before.
@@ -877,10 +717,14 @@ mod imp {
             if self.stream.as_ref().is_some_and(|s| s.area != area) {
                 self.stream = None;
             }
+            #[cfg(any(windows, target_os = "macos"))]
             if self.stream.is_none() && self.no_stream != Some(area) {
+                // The cursor and Panoram's own windows stay out, as DXGI leaves them out on Windows.
                 let options = xcap::VideoRecorderOptions::default()
                     .fps(self.fps)
-                    .region(xcap::CaptureRegion { x, y, width: cw, height: ch });
+                    .region(xcap::CaptureRegion { x, y, width: cw, height: ch })
+                    .captures_cursor(false)
+                    .excludes_own_windows(true);
                 match m.video_recorder_with_options(options) {
                     Ok((recorder, frames)) if recorder.start().is_ok() => {
                         self.stream = Some(Stream { recorder, frames, area, last: None, pending: None, started: Instant::now() });
@@ -888,6 +732,7 @@ mod imp {
                     _ => self.no_stream = Some(area),
                 }
             }
+            #[cfg(any(windows, target_os = "macos"))]
             if let Some(s) = self.stream.as_mut() {
                 let mut newest = s.pending.take();
                 while let Ok(f) = s.frames.try_recv() {
@@ -917,7 +762,11 @@ mod imp {
                     }
                 }
             }
-            let img = m.capture_region(x, y, cw, ch).ok()?;
+            #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_mut))]
+            let mut img = m.capture_region(x, y, cw, ch).ok()?;
+            // X11 can't leave the bar out of a copy: what was behind it is put back (screen.rs).
+            #[cfg(all(unix, not(target_os = "macos")))]
+            crate::screen::leave_out_bar(&mut img, mx + x as i32, my + y as i32);
             self.fresh = true;
             let out = super::shrink(&img, w, h);
             if self.keep_full {
@@ -1209,6 +1058,256 @@ mod imp {
         i.pressed || !i.keys.is_empty() || i.buttons != 0 || i.dx != 0 || i.dy != 0 || i.wheel != 0
     }
 
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use super::imp::{change, touched, Clip, Grabber, INPUTS};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::{
+        GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK,
+        RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect, GetCursorInfo,
+        GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
+        CURSORINFO, CURSOR_SHOWING, MSG, WM_INPUT, WM_QUIT,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn title(h: HWND) -> String {
+        let mut buf = [0u16; 512];
+        let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+
+    /// Titles of the visible top-level windows.
+    pub fn titles() -> Vec<String> {
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
+            let out = &mut *(l as *mut Vec<String>);
+            if IsWindowVisible(h) != 0 {
+                let t = title(h);
+                if !t.is_empty() {
+                    out.push(t);
+                }
+            }
+            1
+        }
+        let mut out: Vec<String> = vec![];
+        unsafe { EnumWindows(Some(each), &mut out as *mut _ as LPARAM) };
+        out
+    }
+
+    /// The program file behind a window.
+    pub fn exe_path(h: HWND) -> Option<PathBuf> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if proc.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) };
+        unsafe { CloseHandle(proc) };
+        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+
+    /// The name a program file gives itself (its "file description", e.g. "Microsoft Excel").
+    fn file_description(path: &std::path::Path) -> Option<String> {
+        use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+        let w = wide(&path.to_string_lossy());
+        let size = unsafe { GetFileVersionInfoSizeW(w.as_ptr(), std::ptr::null_mut()) };
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if unsafe { GetFileVersionInfoW(w.as_ptr(), 0, size, data.as_mut_ptr() as *mut _) } == 0 {
+            return None;
+        }
+        // The first language the file has strings for.
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        let q = wide("\\VarFileInfo\\Translation");
+        let lang = if unsafe { VerQueryValueW(data.as_ptr() as *const _, q.as_ptr(), &mut ptr, &mut len) } != 0 && len >= 4 {
+            let t = unsafe { std::slice::from_raw_parts(ptr as *const u16, 2) };
+            format!("{:04x}{:04x}", t[0], t[1])
+        } else {
+            "040904b0".to_string()
+        };
+        let q = wide(&format!("\\StringFileInfo\\{lang}\\FileDescription"));
+        if unsafe { VerQueryValueW(data.as_ptr() as *const _, q.as_ptr(), &mut ptr, &mut len) } == 0 || len == 0 {
+            return None;
+        }
+        let s = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
+        let d = String::from_utf16_lossy(s).trim_end_matches('\0').trim().to_string();
+        (!d.is_empty()).then_some(d)
+    }
+
+    /// What to call the program in a window: its own name, or for programs that only host
+    /// something else (Java runs Minecraft, a browser runs web games) the window's title.
+    pub fn app_name(exe: Option<&std::path::Path>, title: &str) -> String {
+        let stem = exe.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !super::is_host(&stem) {
+            if let Some(d) = exe.and_then(file_description) {
+                if !super::is_host(&d.to_lowercase()) {
+                    return super::clean_title(&d);
+                }
+            }
+            if !stem.is_empty() {
+                return exe.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            }
+        }
+        super::clean_title(title)
+    }
+
+    /// The window's inside (no title bar or border), in screen pixels.
+    pub fn client_rect(h: HWND) -> Option<(i32, i32, u32, u32)> {
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { GetClientRect(h, &mut r) } == 0 {
+            return None;
+        }
+        let mut p = POINT { x: 0, y: 0 };
+        unsafe { ClientToScreen(h, &mut p) };
+        let (w, hgt) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+        (w >= 64 && hgt >= 64).then_some((p.x, p.y, w, hgt))
+    }
+
+    /// Raw keyboard and mouse input, received whichever window is in front, on its own thread.
+    pub struct RawInput {
+        thread: u32,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl RawInput {
+        pub fn start() -> Result<RawInput> {
+            if let Ok(mut i) = INPUTS.lock() {
+                *i = Some(Inputs::default());
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let handle = std::thread::Builder::new().name("raw-input".into()).spawn(move || unsafe {
+                let class = wide("STATIC");
+                let name = wide("Panoram recorder");
+                let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+                let devices = [
+                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd },
+                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd },
+                ];
+                let ok = !hwnd.is_null()
+                    && RegisterRawInputDevices(devices.as_ptr(), devices.len() as u32, std::mem::size_of::<RAWINPUTDEVICE>() as u32) != 0;
+                let _ = tx.send((GetCurrentThreadId(), ok));
+                if !ok {
+                    return;
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    if msg.message == WM_INPUT {
+                        on_input(msg.lParam as HRAWINPUT);
+                    }
+                    DispatchMessageW(&msg);
+                }
+                let off = [
+                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() },
+                    RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_REMOVE, hwndTarget: std::ptr::null_mut() },
+                ];
+                RegisterRawInputDevices(off.as_ptr(), off.len() as u32, std::mem::size_of::<RAWINPUTDEVICE>() as u32);
+                DestroyWindow(hwnd);
+            })?;
+            let (thread, ok) = rx.recv_timeout(Duration::from_secs(3)).map_err(|_| anyhow!("input capture didn't start"))?;
+            if !ok {
+                bail!("couldn't watch the keyboard and mouse");
+            }
+            Ok(RawInput { thread, handle: Some(handle) })
+        }
+    }
+
+    impl Drop for RawInput {
+        fn drop(&mut self) {
+            unsafe { PostThreadMessageW(self.thread, WM_QUIT, 0, 0) };
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    unsafe fn on_input(h: HRAWINPUT) {
+        let mut raw: RAWINPUT = std::mem::zeroed();
+        let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+        let got = GetRawInputData(h, RID_INPUT, &mut raw as *mut _ as *mut _, &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32);
+        if got == u32::MAX || got == 0 {
+            return;
+        }
+        // Input a program sent has no device. Panoram's own carries its stamp (crate::actor).
+        let injected = raw.header.hDevice.is_null();
+        let Ok(mut guard) = INPUTS.lock() else { return };
+        let Some(inp) = guard.as_mut() else { return };
+        if raw.header.dwType == RIM_TYPEMOUSE {
+            let m = raw.data.mouse;
+            let who = crate::actor::classify(m.ulExtraInformation, injected);
+            inp.by(&who);
+            // Relative movement (the usual case; absolute comes from tablets and remote desktops).
+            if m.usFlags & 1 == 0 {
+                inp.dx += m.lLastX as i64;
+                inp.dy += m.lLastY as i64;
+            }
+            let flags = m.Anonymous.Anonymous.usButtonFlags;
+            let data = m.Anonymous.Anonymous.usButtonData as i16;
+            // Down/up flag pairs for left, right, middle, back, forward.
+            for (i, (down, up)) in [(0x1, 0x2), (0x4, 0x8), (0x10, 0x20), (0x40, 0x80), (0x100, 0x200)].iter().enumerate() {
+                if flags & down != 0 {
+                    inp.buttons |= 1 << i;
+                    inp.tapped_buttons |= 1 << i;
+                    inp.pressed = true;
+                    inp.held_by.insert(BUTTON_KEY + i as u16, who.clone());
+                }
+                if flags & up != 0 {
+                    inp.buttons &= !(1 << i);
+                    inp.held_by.remove(&(BUTTON_KEY + i as u16));
+                }
+            }
+            if flags & 0x400 != 0 {
+                inp.wheel += data as i64;
+            }
+        } else if raw.header.dwType == RIM_TYPEKEYBOARD {
+            let k = raw.data.keyboard;
+            let vk = k.VKey;
+            if vk == 0 || vk == 0xff {
+                return;
+            }
+            let who = crate::actor::classify(k.ExtraInformation, injected);
+            inp.by(&who);
+            let up = k.Flags & 1 != 0;
+            if up {
+                inp.keys.retain(|x| *x != vk);
+                inp.held_by.remove(&vk);
+            } else if !inp.keys.contains(&vk) {
+                inp.keys.push(vk);
+                inp.held_by.insert(vk, who);
+                // Every press, repeats included: "hello" typed within one frame keeps both l's.
+                inp.tapped.push(vk);
+                inp.pressed = true;
+            }
+        }
+    }
+
+    pub fn cursor_in(rect: (i32, i32, u32, u32)) -> Option<[f64; 2]> {
+        let mut ci: CURSORINFO = unsafe { std::mem::zeroed() };
+        ci.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+        if unsafe { GetCursorInfo(&mut ci) } == 0 || ci.flags & CURSOR_SHOWING == 0 {
+            return None;
+        }
+        let (x, y) = ((ci.ptScreenPos.x - rect.0) as f64 / rect.2 as f64, (ci.ptScreenPos.y - rect.1) as f64 / rect.3 as f64);
+        ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then(|| [(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0])
+    }
+
     pub fn run(game: &str) -> Result<()> {
         unsafe {
             windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1340,8 +1439,10 @@ mod imp {
     }
 }
 
+/// Recording gameplay by voice is Windows only; the Training Program records on every platform
+/// (tester/os).
 #[cfg(not(windows))]
-mod imp {
+mod win {
     use super::*;
     pub fn titles() -> Vec<String> {
         vec![]
@@ -1351,9 +1452,13 @@ mod imp {
     }
 }
 
-pub use imp::titles;
+pub use win::titles;
+pub(crate) use imp::{change, refresh_hz, take_inputs, touched, Clip, Grabber};
+/// The tester's own input readers fill it on macOS and Linux (tester/os).
+#[cfg_attr(windows, allow(unused_imports))]
+pub(crate) use imp::INPUTS;
 #[cfg(windows)]
-pub(crate) use imp::{app_name, change, client_rect, cursor_in, exe_path, refresh_hz, take_inputs, title, touched, Clip, Grabber, RawInput};
+pub(crate) use win::{app_name, client_rect, cursor_in, exe_path, title, RawInput};
 
 #[cfg(test)]
 mod tests {
