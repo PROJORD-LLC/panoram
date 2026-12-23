@@ -128,6 +128,9 @@ pub struct Heard {
     /// With the voice print on (voiceprint.rs): whether this was the person's voice. None when
     /// it's off or couldn't be told.
     pub mine: Option<bool>,
+    /// The language it was heard in, once Pano follows the language each sentence is said in
+    /// (lang/mod.rs `hear_in`). None: the conversation's, as before.
+    pub lang: Option<&'static crate::lang::Language>,
 }
 
 pub fn spawn(
@@ -155,9 +158,10 @@ fn run(
     ui: &UiHandle,
     voice: &VoiceMeter,
 ) -> Result<()> {
-    // base.en for English; the multilingual model, fetched the first time, for the others.
-    let lang = crate::lang::current();
-    let dir = whisper::dir_for(lang);
+    // The multilingual model, which also names each sentence's language (lang/mod.rs), heard
+    // first in the default language; see whisper.rs `hearing_dir`.
+    let lang = crate::lang::default();
+    let dir = whisper::hearing_dir(lang);
     whisper::ensure_for(lang, ui)?;
     if !running.load(Ordering::Relaxed) {
         return Ok(());
@@ -348,6 +352,12 @@ fn run(
         let began = std::time::Instant::now();
         let heard = stt.transcribe(&pcm16);
         let no_speech = stt.no_speech_prob();
+        // The language it was heard in, before anything else heard again changes it.
+        let said_in = (!stt.last_languages.is_empty()).then_some(stt.last_language);
+        if let Some(l) = said_in {
+            let p = crate::lang::LANGUAGES.iter().position(|x| x.code == l.code).and_then(|i| stt.last_languages.get(i)).copied().unwrap_or(0.0);
+            ui.trace(format!("heard in {} ({:.0}% likely)", l.english_name, p * 100.0));
+        }
         ui.trace(format!(
             "transcribed {:.1}s of sound in {:.2}s (no speech {:.2})",
             pcm16.len() as f32 / 16_000.0,
@@ -438,7 +448,7 @@ fn run(
                         // Only how long it held things up: never the score or anything of the voice.
                         ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
                     }
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine });
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in });
                     true
                 }
             }

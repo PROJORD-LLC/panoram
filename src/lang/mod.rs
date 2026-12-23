@@ -8,11 +8,23 @@
 //! (router.rs and the rest), and its lines are the strings in the code. Another language's phrases
 //! say which English phrase they mean ([`canonical`]), and its lines are looked up by the English
 //! line when they're shown or spoken ([`tr`]). With English chosen, neither does anything.
+//!
+//! Pano answers each sentence in the language it was said in (owner, Dec 23, 2026). Whisper
+//! names the language of each sentence and how sure it is (whisper.rs `detect`); [`hear_in`]
+//! picks the language to hear it and answer in: the one said when Whisper is at least
+//! [`SWITCH_AT`] sure and the sentence has at least [`SWITCH_VOICED_MS`] of voice (short words
+//! like "okay" or "Chrome" are the same in every language), else the conversation's, else the
+//! default (the language picked in the
+//! settings or by "speak Spanish": the computer's own at first, or English). That language is
+//! [`current`], so the reply, the bar's text, the spoken lines and Pano's voice all follow it.
+//! Setup, before an AI is connected, stays in the default ([`follow`] is off until then): its
+//! small model knows set phrases only.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 mod en;
 mod es;
@@ -25,6 +37,8 @@ mod zh;
 
 #[cfg(test)]
 mod check;
+#[cfg(test)]
+mod calibration;
 
 /// A move of Pano's bar, word by word: the English word each of these words stands for, so the
 /// English matcher (router.rs `bar_command`) reads the sentence.
@@ -76,21 +90,102 @@ pub struct Language {
 /// Every language, English first. The order is the order they're listed in.
 pub static LANGUAGES: [&Language; 8] = [&en::LANG, &es::LANG, &fr::LANG, &it::LANG, &pt::LANG, &hi::LANG, &ja::LANG, &zh::LANG];
 
+/// The language Pano speaks now: the conversation's.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
+/// The default: the language when nothing has been said yet, or Whisper can't tell.
+static DEFAULT: AtomicUsize = AtomicUsize::new(0);
+/// Whether Pano follows the language each sentence is said in (after setup).
+static FOLLOW: AtomicBool = AtomicBool::new(false);
+/// When the conversation last heard something in [`CURRENT`].
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+/// This conversation has been in another language than the default.
+static MOVED: AtomicBool = AtomicBool::new(false);
+
+/// How sure Whisper must be of a sentence's language (its probability among Pano's languages)
+/// for Pano to change to it, and how long the sentence's voiced sound must be (ms, ears.rs
+/// `voiced_ms`). Measured, not picked: the values at which none of the labelled clips in
+/// tests/language/calibration.tsv (English in thirteen accented voices, each language's
+/// sentences, and words like "okay" and "Chrome" in every voice) would change to a language it
+/// wasn't said in. `calibration::cut_off_is_measured` checks them against the file, and
+/// `calibration::measure` remakes it (lang/calibration.rs says how).
+pub const SWITCH_AT: f32 = 0.969;
+pub const SWITCH_VOICED_MS: usize = 690;
 
 /// The language Pano speaks now.
 pub fn current() -> &'static Language {
     LANGUAGES[CURRENT.load(Ordering::Relaxed).min(LANGUAGES.len() - 1)]
 }
 
+/// The default language (the settings' language).
+pub fn default() -> &'static Language {
+    LANGUAGES[DEFAULT.load(Ordering::Relaxed).min(LANGUAGES.len() - 1)]
+}
+
 pub fn is_english() -> bool {
     CURRENT.load(Ordering::Relaxed) == 0
 }
 
-/// Sets the language (from the settings at start, and by voice). An unknown code is English.
+fn index(lang: &Language) -> usize {
+    LANGUAGES.iter().position(|l| std::ptr::eq(*l, lang) || l.code == lang.code).unwrap_or(0)
+}
+
+/// Sets the default language and speaks it now (from the settings at start, and by voice). An
+/// unknown code is English.
 pub fn set(code: &str) {
     let i = LANGUAGES.iter().position(|l| l.code.eq_ignore_ascii_case(code)).unwrap_or(0);
+    DEFAULT.store(i, Ordering::Relaxed);
     CURRENT.store(i, Ordering::Relaxed);
+}
+
+/// Pano follows the language of each sentence from now on (`true`, once setup is done), or
+/// stays in the default (`false`).
+pub fn follow(on: bool) {
+    FOLLOW.store(on, Ordering::Relaxed);
+}
+
+pub fn following() -> bool {
+    FOLLOW.load(Ordering::Relaxed)
+}
+
+/// The conversation's language, while there is one (something heard within
+/// conversation.rs `QUIET_GAP`).
+pub fn conversation() -> Option<&'static Language> {
+    let last = *LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.filter(|t| t.elapsed() < crate::conversation::QUIET_GAP).map(|_| current())
+}
+
+/// The language to hear this sentence in and answer in, from how likely Whisper found each of
+/// Pano's languages (`LANGUAGES` order) and its voiced length (worked out only when needed).
+pub fn hear_in(likely: &[f32], voiced_ms: &dyn Fn() -> usize) -> &'static Language {
+    choose(likely, voiced_ms, conversation(), default())
+}
+
+/// The rule: the language said, when Whisper is at least [`SWITCH_AT`] sure of it and the
+/// sentence has at least [`SWITCH_VOICED_MS`] of voice; otherwise the conversation's language;
+/// with no conversation, the default.
+pub fn choose(likely: &[f32], voiced_ms: &dyn Fn() -> usize, conversation: Option<&'static Language>, default: &'static Language) -> &'static Language {
+    let fallback = conversation.unwrap_or(default);
+    let top = likely.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1));
+    match top {
+        Some((i, p)) if i < LANGUAGES.len() && p >= SWITCH_AT && (std::ptr::eq(LANGUAGES[i], fallback) || voiced_ms() >= SWITCH_VOICED_MS) => LANGUAGES[i],
+        _ => fallback,
+    }
+}
+
+/// A sentence was taken in `lang`: Pano answers in it, and it's the conversation's language now.
+pub fn heard(lang: &'static Language) {
+    if lang.code != default().code {
+        MOVED.store(true, Ordering::Relaxed);
+    }
+    CURRENT.store(index(lang), Ordering::Relaxed);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// The conversation ended (sleep, turned off): the next one starts in the default.
+pub fn end_conversation() {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    MOVED.store(false, Ordering::Relaxed);
+    CURRENT.store(DEFAULT.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
 pub fn by_code(code: &str) -> Option<&'static Language> {
@@ -162,13 +257,54 @@ fn strip(lang: &Language, text: &str) -> String {
     s.to_string()
 }
 
-/// A short phrase in the current language, as the English phrase it means ("para" is "stop"),
-/// so the English matchers handle it. Anything else comes back as it was said.
+/// A short phrase in any of Pano's languages, as the English phrase it means ("para" is
+/// "stop"), so the English matchers handle it; English phrases are theirs already. The current
+/// language comes first, with its rule that a short answer with a no in it is a no. Then every
+/// other language's phrases, said exactly: so "para" stops Pano whichever language it speaks. A
+/// phrase that means different things in two of the others ([`elsewhere`]) is taken from none of
+/// them. Anything else comes back as it was said.
 pub fn canonical(text: &str) -> Cow<'_, str> {
-    if is_english() {
-        return Cow::Borrowed(text);
+    canonical_from(current(), text)
+}
+
+/// [`canonical`] while speaking `here`.
+fn canonical_from<'a>(here: &Language, text: &'a str) -> Cow<'a, str> {
+    if here.code != "en" {
+        if let Some(en) = canonical_in(here, text) {
+            return Cow::Borrowed(en);
+        }
     }
-    canonical_in(current(), text).map(Cow::Borrowed).unwrap_or(Cow::Borrowed(text))
+    elsewhere(here, text).map(Cow::Borrowed).unwrap_or(Cow::Borrowed(text))
+}
+
+/// Each language's phrases without their filler words, made once.
+fn stripped() -> &'static Vec<Vec<String>> {
+    static S: OnceLock<Vec<Vec<String>>> = OnceLock::new();
+    S.get_or_init(|| LANGUAGES.iter().map(|l| l.phrases.iter().map(|(p, _)| strip(l, p)).collect()).collect())
+}
+
+/// `text` as an exact phrase of a language other than `here` and English, when every such
+/// language that has it means the same English phrase by it.
+fn elsewhere(here: &Language, text: &str) -> Option<&'static str> {
+    let all = stripped();
+    let mut found: Option<&'static str> = None;
+    for (i, lang) in LANGUAGES.iter().enumerate().skip(1) {
+        if lang.code == here.code {
+            continue;
+        }
+        let said = strip(lang, text);
+        if said.is_empty() {
+            continue;
+        }
+        if let Some(j) = all[i].iter().position(|p| *p == said) {
+            let en = lang.phrases[j].1;
+            if found.is_some_and(|f| f != en) {
+                return None;
+            }
+            found = Some(en);
+        }
+    }
+    found
 }
 
 fn canonical_in(lang: &Language, text: &str) -> Option<&'static str> {
@@ -192,10 +328,27 @@ fn canonical_in(lang: &Language, text: &str) -> Option<&'static str> {
 /// A move of the bar in the current language, as English words ("muévete a la izquierda" is
 /// "move left"), or None when a word isn't one of the move words.
 pub fn moves_in_english(text: &str) -> Option<String> {
-    if is_english() {
-        return None;
+    moves_from(current(), text)
+}
+
+/// [`moves_in_english`] while speaking `here`.
+fn moves_from(here: &Language, text: &str) -> Option<String> {
+    // The current language first; then the others, only with one of their move verbs said, so
+    // a word alone ("alto" is "stop" in Spanish and "top" in Italian) isn't taken as a move from
+    // another language. English's own words are the matcher's.
+    if here.code != "en" {
+        if let Some(m) = moves_in(here, text) {
+            return Some(m);
+        }
     }
-    let lang = current();
+    LANGUAGES
+        .iter()
+        .filter(|l| l.code != "en" && l.code != here.code)
+        .filter_map(|l| moves_in(l, text))
+        .find(|m| m.split(' ').any(|w| w == "move" || w == "back"))
+}
+
+fn moves_in(lang: &Language, text: &str) -> Option<String> {
     let said = strip(lang, text);
     if said.is_empty() || lang.moves.is_empty() {
         return None;
@@ -452,10 +605,16 @@ fn is_named(mark: &str) -> bool {
     mark[1..].chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
 }
 
-/// What the AI is told about the language, after its other instructions. Nothing for English, so
-/// English prompts are exactly as before.
+/// Whether the AI is told the language: always, except in English when the default is English and
+/// the conversation hasn't been in another language, so English prompts are exactly as before.
+/// Back in English after another language, it's told, or it would carry on in the other.
+fn tell_language() -> bool {
+    !is_english() || default().code != "en" || MOVED.load(Ordering::Relaxed)
+}
+
+/// What the AI is told about the language, after its other instructions (see [`tell_language`]).
 pub fn ai_line() -> String {
-    if is_english() {
+    if !tell_language() {
         return String::new();
     }
     let l = current();
@@ -468,7 +627,7 @@ pub fn ai_line() -> String {
 /// The router's line: requests stay in the user's language, Pano's controls stay the English
 /// phrases from its list.
 pub fn router_line() -> String {
-    if is_english() {
+    if !tell_language() {
         return String::new();
     }
     let l = current();
@@ -613,5 +772,95 @@ mod tests {
         assert_eq!(canonical_in(ja, "止めて"), Some("stop"));
         let hi = by_code("hi").unwrap();
         assert_eq!(canonical_in(hi, "रुको"), Some("stop"));
+    }
+
+    fn likely(code: &str, p: f32) -> Vec<f32> {
+        let i = LANGUAGES.iter().position(|l| l.code == code).unwrap();
+        let rest = (1.0 - p) / (LANGUAGES.len() - 1) as f32;
+        (0..LANGUAGES.len()).map(|j| if j == i { p } else { rest }).collect()
+    }
+
+    /// Each sentence in the language it was said in, when Whisper is sure; a sentence it isn't
+    /// sure of ("okay", "Chrome") stays in the conversation's; with no conversation, the default.
+    #[test]
+    fn answers_each_sentence_in_its_language() {
+        let (en, es, fr) = (by_code("en").unwrap(), by_code("es").unwrap(), by_code("fr").unwrap());
+        let sure = SWITCH_AT + (1.0 - SWITCH_AT) / 2.0;
+        let unsure = SWITCH_AT * 0.9;
+        let long = || SWITCH_VOICED_MS + 600;
+        let short = || SWITCH_VOICED_MS.saturating_sub(30);
+        // A conversation in English, then Spanish, then French, then English again.
+        assert_eq!(choose(&likely("es", sure), &long, Some(en), en).code, "es");
+        assert_eq!(choose(&likely("fr", sure), &long, Some(es), en).code, "fr");
+        assert_eq!(choose(&likely("en", sure), &long, Some(fr), en).code, "en");
+        // Replies Whisper isn't sure of keep the conversation's language, whatever it guessed.
+        assert_eq!(choose(&likely("it", unsure), &long, Some(fr), en).code, "fr");
+        // So do short ones ("okay", "Chrome"), however sure it is.
+        assert_eq!(choose(&likely("en", sure), &short, Some(es), en).code, "es");
+        assert_eq!(choose(&likely("es", sure), &short, Some(es), en).code, "es");
+        // With no conversation yet: the default.
+        assert_eq!(choose(&likely("it", unsure), &long, None, es).code, "es");
+        assert_eq!(choose(&likely("en", sure), &short, None, fr).code, "fr");
+        assert_eq!(choose(&[], &long, None, fr).code, "fr");
+        assert_eq!(choose(&likely("ja", sure), &long, None, es).code, "ja");
+    }
+
+    /// Stop, sleep, quiet, yes and no work in every language at once, whichever Pano speaks.
+    #[test]
+    fn commands_work_in_every_language() {
+        let all = |t: &str, want: &str| {
+            for l in LANGUAGES.iter() {
+                assert_eq!(canonical_from(l, t), want, "{t} while speaking {}", l.code);
+            }
+        };
+        all("para", "stop");
+        all("停！", "stop");
+        all("止めて", "stop");
+        all("रुको", "stop");
+        all("Pano, cállate", "turn off voice");
+        // English is the English matchers' own, in every language.
+        all("stop", "stop");
+        all("open Chrome", "open Chrome");
+        // The bar moves too, with another language's move verb.
+        for l in LANGUAGES.iter() {
+            assert_eq!(moves_from(l, "muévete a la izquierda").as_deref(), Some("move left"), "while speaking {}", l.code);
+        }
+    }
+
+    /// A phrase in one language is an ordinary word in another. The current language's meaning
+    /// wins; among the others, a phrase meaning different things is taken from none.
+    #[test]
+    fn collisions_between_languages() {
+        // Every phrase said the same in two languages with different meanings.
+        let mut seen: HashMap<String, (&str, &str)> = HashMap::new();
+        let mut clashes = vec![];
+        for l in LANGUAGES.iter().skip(1) {
+            for (p, en) in l.phrases {
+                let k = norm(p, l.spaced);
+                if let Some((code, other)) = seen.get(&k) {
+                    if other != en && *code != l.code {
+                        clashes.push(format!("{k}: {code} {other} / {} {en}", l.code));
+                    }
+                }
+                seen.entry(k).or_insert((l.code, en));
+            }
+        }
+        println!("{} phrases said alike with different meanings: {clashes:?}", clashes.len());
+        // Each of them: the current language's meaning, or nothing from the others.
+        for c in &clashes {
+            let word = c.split(':').next().unwrap();
+            let en = by_code("en").unwrap();
+            let elsewhere_meaning = canonical_from(en, word).into_owned();
+            let meanings: Vec<&str> = LANGUAGES.iter().skip(1).filter_map(|l| canonical_in(l, word)).collect();
+            assert!(elsewhere_meaning == word || meanings.iter().all(|m| *m == elsewhere_meaning), "{c}");
+        }
+        // "alto": stop in Spanish, "top" (a move word) in Italian. Speaking Spanish it stops; in
+        // English it's no move (Italian's moves need their verb).
+        let (en, es) = (by_code("en").unwrap(), by_code("es").unwrap());
+        assert_eq!(canonical_from(es, "alto"), "stop");
+        assert_eq!(moves_from(en, "alto"), None);
+        // Another language's "an answer with a no in it is a no" doesn't reach English sentences.
+        assert_eq!(canonical_from(en, "is there no way to do that"), "is there no way to do that");
+        assert_eq!(canonical_from(en, "non-stop flights to Rome"), "non-stop flights to Rome");
     }
 }

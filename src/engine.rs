@@ -269,6 +269,8 @@ const TERMS_IN_ENGLISH: &str = "The terms come next, in English: that's the vers
 /// it's sent in the background. A clear "I don't agree" closes Panoram, with nothing more said. Asking to hear it again repeats the terms (without the hello).
 fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, voice_meter: Arc<VoiceMeter>, connected: bool) {
     use crate::agreement::{self, Outcome};
+    // Setup stays in the default language: its small model knows set phrases only.
+    crate::lang::follow(false);
     // Not over the start's intro sound.
     crate::overlay::wait_for_intro();
     let echo = Arc::new(voice::Echo::default());
@@ -2077,8 +2079,10 @@ fn controller(
         });
     }
     let echo = Arc::new(voice::Echo::default());
-    // A new conversation starts in Pano's normal voice.
+    // A new conversation starts in Pano's normal voice, in the default language.
     voice::set_old_computer(false);
+    crate::lang::follow(false);
+    crate::lang::end_conversation();
     let eyes = Eyes::spawn(running.clone(), ui.clone());
     let speak = voice::spawn(running.clone(), echo.clone());
     let (utt_tx, utt_rx) = crossbeam_channel::unbounded::<ears::Heard>();
@@ -2206,6 +2210,8 @@ fn controller(
         }));
     }
 
+    // From here each sentence is answered in the language it was said in (lang/mod.rs).
+    crate::lang::follow(true);
     while running.load(Ordering::Relaxed) {
         let (next, replayed) = match handed_back.take() {
             Some(h) => (Ok(h), replay.take()),
@@ -2238,6 +2244,10 @@ fn controller(
                     continue;
                 }
                 let sure = !h.doubtful && h.mine != Some(false);
+                // Pano answers in the language this was said in (lang/mod.rs).
+                if let Some(l) = h.lang {
+                    follow_language(l, &ui);
+                }
                 // The sound, for the record of an "I agree" to a connector's terms (connectors/terms.rs).
                 crate::connectors::terms::heard(&h.audio);
                 (h.text, sure)
@@ -2386,7 +2396,8 @@ fn controller(
             ui.user(raw.clone());
             telemetry::utterance(&raw, "language", None);
             push_transcript(&mut transcript, raw);
-            if l.code == crate::lang::current().code {
+            // It sets the default too, so "speak Spanish" in a Spanish conversation still counts.
+            if l.code == crate::lang::current().code && l.code == crate::lang::default().code {
                 ui.message(format!("I'm already speaking {}.", l.own_name));
                 continue;
             }
@@ -3204,7 +3215,7 @@ fn controller(
                 ui.log(format!("Understood as \"{phrase}\"."));
                 settle(&ui, &current);
                 replay = Some(text.clone());
-                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None });
+                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None });
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
@@ -3449,6 +3460,29 @@ fn waiting_for_yes(ui: &UiHandle) -> Option<Asked> {
 /// it. No clock: it stays open until the next thing said, or until Pano says something else.
 fn still_open(q: Option<Asked>, ui: &UiHandle) -> bool {
     q.is_some_and(|q| q.0 == ui.said_count())
+}
+
+/// The conversation goes on in `lang`, the language the latest sentence was said in: Pano's
+/// voice in it is fetched the first time (a moment's download) and loaded. When it can't be had,
+/// the conversation stays in its language.
+fn follow_language(lang: &'static crate::lang::Language, ui: &UiHandle) {
+    if lang.code == crate::lang::current().code {
+        crate::lang::heard(lang);
+        return;
+    }
+    if lang.code != "en" {
+        let status = |s: String| ui.caption(s);
+        let ready = crate::voices::ensure_pack(lang.code, &status)
+            .map_err(|e| format!("{e:#}"))
+            .and_then(|_| voice::model(&status).and_then(|m| m.add_language(lang.code).map(|_| ()).map_err(|e| format!("{e:#}"))));
+        if let Err(e) = ready {
+            ui.log(format!("Heard {}, but its voice couldn't be had, so I'm staying in {}: {e}", lang.english_name, crate::lang::current().english_name));
+            crate::lang::heard(crate::lang::current());
+            return;
+        }
+    }
+    ui.log(format!("Heard {}: answering in it.", lang.english_name));
+    crate::lang::heard(lang);
 }
 
 fn push_transcript(t: &mut crate::conversation::Recent, text: String) {
