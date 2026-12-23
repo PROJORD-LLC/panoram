@@ -314,4 +314,16 @@ pub(crate) mod tests {
             assert!(verify(&dir, &trust(&keys, &Revoked::default(), None)).is_err(), "{bad}");
         }
     }
+
+    /// A folder signed by scripts/sign-widget.mjs (testdata/signed, with a test-only key: 32 bytes
+    /// of 7) passes, so the script and this check agree on the format. To remake it, run the
+    /// script's `sign --key-id test` on that folder with that key.
+    #[test]
+    fn the_signing_scripts_output_is_accepted() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets/addon/testdata/signed");
+        let keys = [("test", "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=")];
+        let m = verify(&dir, &trust(&keys, &Revoked::default(), None)).unwrap();
+        assert_eq!((m.name.as_str(), m.outputs.len()), ("fixture", 2));
+        assert!(verify(&dir, &trust(&[("test", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")], &Revoked::default(), None)).is_err());
+    }
 }

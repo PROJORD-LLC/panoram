@@ -1,2 +1,3 @@
 *.sh text eol=lf
 scripts/linux-test/Dockerfile text eol=lf
+src/widgets/addon/testdata/** -text

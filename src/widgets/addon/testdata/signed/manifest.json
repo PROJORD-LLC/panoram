@@ -1,0 +1,1 @@
+{"name":"fixture","version":"1.0.0","min_panoram":"0.1.0","expires":4102444800,"module":{"file":"module.wasm","sha256":"93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476"},"assets":[{"file":"sound.wav","sha256":"d59386e0ae435e292fbe0ebcdb954b75ed5fb3922091277cb19f798fc5d50718"}],"inputs":["pointer"],"outputs":["draw","sound"],"size":[200,120]}
