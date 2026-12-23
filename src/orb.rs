@@ -621,6 +621,24 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
+    /// The main orb's narrowest and widest radius this frame (app_icon.rs picks its moment by
+    /// these).
+    #[cfg(test)]
+    pub fn edge_range(&self) -> (f32, f32) {
+        self.edge.iter().fold((f32::MAX, 0.0), |(lo, hi), &e| (lo.min(e), hi.max(e)))
+    }
+
+    /// The main orb's edge in the direction (`ox`, `oy`) from its centre: the one [`Frame::paint`]
+    /// uses (one of `ANGLES` steps) and the same edge smoothly between the steps, for drawing it
+    /// far larger than the bar does (app_icon.rs).
+    #[cfg(test)]
+    pub fn edge_pair(&self, ox: f32, oy: f32) -> (f32, f32) {
+        let p = (oy.atan2(ox) + PI) / TAU * ANGLES as f32;
+        let k = (p as usize).min(ANGLES - 1);
+        let f = p - k as f32;
+        (self.edge[k], self.edge[k] + (self.edge[(k + 1) % ANGLES] - self.edge[k]) * f)
+    }
+
     /// Paints the orb at (`bx`, `by`), in screen pixels of the unscaled bar, over colour `c`
     /// with alpha `a`. Returns at once for pixels away from it.
     #[inline]
