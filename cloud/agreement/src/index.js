@@ -103,6 +103,8 @@ import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
 import { envFirst } from "../../shared/env.js";
+import { healthAnswer } from "../../shared/health.js";
+import { agreementCheck } from "../../shared/health-checks.js";
 
 const TERMS_URL = "https://www.projord.com/panoram/terms";
 const PRIVACY_URL = "https://www.projord.com/panoram/privacy";
@@ -882,6 +884,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
+      // Whether it's working; why only for Gate (PROJORD_HEALTH_SECRET).
+      if (url.pathname === "/health" && request.method === "GET") return await healthAnswer(request, env, agreementCheck(env));
       if (url.pathname === "/v1/agreement" && request.method === "POST") return await agree(request, env);
       if (url.pathname === "/v1/lesson" && request.method === "POST") return await lesson(request, env);
       if (url.pathname.startsWith("/v1/admin/")) {
