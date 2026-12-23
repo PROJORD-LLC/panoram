@@ -2793,6 +2793,18 @@ fn controller(
                 continue;
             }
         }
+        // Praise or thanks for Pano ("that's so cool", "nice job Pano"): the orb smiles, here and at
+        // once. While something plays, Pano says nothing and lets it play; otherwise the main
+        // model answers it as usual.
+        let playing = crate::media::playing();
+        if router::praise(&raw, playing || ui.captions().spoke_recently()) {
+            crate::orb::express(crate::orb::Expression::Smile);
+            if playing {
+                telemetry::utterance(&raw, "praise", None);
+                push_transcript(&mut transcript, raw);
+                continue;
+            }
+        }
         // "Pano, clear" / "move to the bottom right": the island bar, handled here at once. A
         // move the router recognised but whose spot nothing here could read ("pano move to the
         // …") is out of the way: moving Pano is never a task for the AI.
@@ -3214,6 +3226,10 @@ fn controller(
                 }
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
+                // A task of several steps starting: a moment of thinking on the orb.
+                if !quick {
+                    crate::orb::express(crate::orb::Expression::Thinking);
+                }
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
                 telemetry::utterance(&raw, route, Some(&request));

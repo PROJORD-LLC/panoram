@@ -1128,6 +1128,13 @@ fn execute_batch(
                     }
                 }
             }
+            "express" => match crate::orb::Expression::from_name(call.input["expression"].as_str().unwrap_or("")) {
+                Some(e) => {
+                    crate::orb::express(e);
+                    Ok(note(&format!("Showing {} on the orb.", e.name())))
+                }
+                None => Ok(ToolOut { text: "Not shown: expression is one of smile, laugh, wink, sad, surprised, thinking.".into(), images: vec![], is_error: true }),
+            },
             "about_pano" => Ok(note(&crate::about::facts())),
             "projord_account" => match crate::account::summary() {
                 Ok(Some(text)) => {
