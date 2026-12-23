@@ -108,6 +108,35 @@ pub fn play(sound: Sound) -> Duration {
     sound.length()
 }
 
+/// Whether `wav` is a clip Panoram plays: a WAV in its sounds' own format (48 kHz, 16-bit stereo,
+/// samples right after a 44-byte header), at most 10 seconds.
+pub fn clip_ok(wav: &[u8]) -> bool {
+    wav.len() > 44
+        && &wav[0..4] == b"RIFF"
+        && &wav[8..12] == b"WAVE"
+        && &wav[36..40] == b"data"
+        && u16::from_le_bytes([wav[20], wav[21]]) == 1
+        && u16::from_le_bytes([wav[22], wav[23]]) as usize == CHANNELS
+        && u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]) as usize == RATE
+        && u16::from_le_bytes([wav[34], wav[35]]) == 16
+        && wav.len() - 44 <= 10 * 2 * CHANNELS * RATE
+}
+
+/// Plays a clip without waiting (a downloaded widget's own game sound, chosen by Panoram). Returns
+/// false, playing nothing, when it isn't in the sounds' format ([`clip_ok`]).
+pub fn play_clip(wav: Arc<Vec<u8>>) -> bool {
+    if !clip_ok(&wav) {
+        return false;
+    }
+    if cfg!(test) {
+        return true;
+    }
+    let _ = std::thread::Builder::new().name("chime".into()).spawn(move || {
+        let _ = play_bytes(&wav[44..]);
+    });
+    true
+}
+
 /// Plays a sound, and returns once its notes are over, so words said next follow it rather than
 /// talk over it. For "didn't catch that" before Pano asks again.
 pub fn play_before_words(sound: Sound) {

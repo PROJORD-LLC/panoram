@@ -15,7 +15,7 @@
 //! [`Ready::Yes`].
 
 use super::Kind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
@@ -44,17 +44,18 @@ pub enum Ready {
     Failed,
 }
 
-/// Where a widget's parts are kept.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn dir(kind: Kind) -> PathBuf {
-    crate::config::app_dir().join("widgets").join(kind.name())
-}
 
 /// Whether `kind` can show now; the first time, starts downloading its parts.
 // Called by the first widget with parts (games); the standard's tests use it now.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn ready(kind: Kind) -> Ready {
-    ready_from(kind.name(), kind.parts(), &dir(kind), &[format!("{SOURCE}/{}", kind.name())]) // gate: an address; fetch::get checks each file
+    if kind.parts().is_empty() {
+        return Ready::Yes;
+    }
+    // Its parts are an item of their own (items.rs): recorded before anything is written.
+    let id = format!("pack:{}", kind.name());
+    let Ok(dir) = crate::items::path(&id, crate::items::Kind::Pack, &format!("the {} widget's parts", kind.name()), &format!("widgets/{}", kind.name())) else { return Ready::Failed };
+    ready_from(kind.name(), kind.parts(), &dir, &[format!("{SOURCE}/{}", kind.name())]) // gate: an address; fetch::get checks each file
 }
 
 /// The widgets whose parts are downloading now, and those whose last download failed.
