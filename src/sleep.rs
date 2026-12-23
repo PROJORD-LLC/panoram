@@ -16,14 +16,13 @@ use crate::meter::VoiceMeter;
 use crate::overlay::Overlay;
 use crate::whisper::{self, Runner, Stt};
 use anyhow::{anyhow, bail, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Only the start of each stretch of speech is checked for the name: "Hey Pano" takes about a
 /// second, and the detector adds a little sound before it.
-const HEAD_S: f32 = 2.0;
+pub(crate) const HEAD_S: f32 = 2.0;
 /// Pitched frames (about 120 ms) a stretch needs before it's checked at all: a door, a cough or a
 /// tap on the microphone has no voice's pitch.
 const TALKING_FRAMES: usize = 4;
@@ -53,48 +52,94 @@ pub enum Check {
     Name { rest: String },
 }
 
-/// The name detector: Whisper on the processor, for the start of each stretch of speech.
+/// The name detector, for the start of each stretch of speech: Pano's own wake-word model
+/// (wake.rs) when there is one, Whisper on the processor as before, or the model then Whisper
+/// (`wake::mode`).
 pub struct Detector {
-    stt: Stt,
+    /// Loaded at once, except with the model alone, where it's loaded when the name is first heard.
+    stt: Option<Stt>,
+    wake: Option<crate::wake::Model>,
+    mode: crate::wake::Mode,
     /// What the last check heard, for `--wake-check` only (never logged while asleep).
     heard: String,
 }
 
+fn load_stt() -> Result<Stt> {
+    let dir = whisper::hearing_dir();
+    if !dir.join("tokenizer.json").exists() {
+        bail!("the speech model isn't downloaded yet");
+    }
+    let mut stt = Stt::load_with(&dir, Runner::EngineCpu)?;
+    // The multilingual model needs a language to hear in (base.en, on an older copy, only English).
+    let _ = stt.set_language(crate::lang::default());
+    Ok(stt)
+}
+
 impl Detector {
     pub fn load() -> Result<Detector> {
-        let dir = whisper::hearing_dir();
-        if !dir.join("tokenizer.json").exists() {
-            bail!("the speech model isn't downloaded yet");
+        Detector::with(crate::wake::load())
+    }
+
+    /// With this model (or none): the mode follows (`wake::mode`).
+    pub fn with(wake: Option<crate::wake::Model>) -> Result<Detector> {
+        let mode = crate::wake::mode(wake.is_some());
+        Detector::with_mode(wake, mode)
+    }
+
+    /// With this model in this mode (one that needs a model falls back to Whisper without one).
+    pub fn with_mode(wake: Option<crate::wake::Model>, mode: crate::wake::Mode) -> Result<Detector> {
+        let mode = if wake.is_none() { crate::wake::Mode::Whisper } else { mode };
+        let stt = if mode == crate::wake::Mode::Model {
+            // Without the speech model to fall back on, Pano couldn't hear the request: make sure
+            // it's downloaded, as for the other modes, without loading it yet.
+            if !whisper::hearing_dir().join("tokenizer.json").exists() {
+                bail!("the speech model isn't downloaded yet");
+            }
+            None
+        } else {
+            Some(load_stt()?)
+        };
+        Ok(Detector { stt, wake: if mode == crate::wake::Mode::Whisper { None } else { wake }, mode, heard: String::new() })
+    }
+
+    fn stt(&mut self) -> Result<&mut Stt> {
+        if self.stt.is_none() {
+            self.stt = Some(load_stt()?);
         }
-        let mut stt = Stt::load_with(&dir, Runner::EngineCpu)?;
-        // The multilingual model needs a language to hear in (base.en, on an older copy, only English).
-        let _ = stt.set_language(crate::lang::default());
-        Ok(Detector { stt, heard: String::new() })
+        Ok(self.stt.as_mut().expect("just loaded"))
     }
 
     /// Checks the first [`HEAD_S`] seconds of `pcm16` (16 kHz mono) for the name.
     pub fn check(&mut self, pcm16: &[f32]) -> Check {
         let head = &pcm16[..pcm16.len().min((HEAD_S * 16_000.0) as usize)];
+        if let Some(w) = &mut self.wake {
+            if !w.hears_name(head) {
+                self.heard.clear();
+                return Check::Other;
+            }
+        }
         let text = {
             let _hint = hint();
-            match self.stt.transcribe(head) {
+            let Ok(stt) = self.stt() else { return Check::Other };
+            match stt.transcribe(head) {
                 Ok(t) => t,
                 Err(_) => return Check::Other,
             }
         };
         self.heard.clone_from(&text);
-        if self.stt.no_speech_prob() >= ears::NO_SPEECH_MAX || whisper::is_hallucination(&text) {
-            return Check::Other;
-        }
-        match after_name(&text) {
-            Some(rest) => Check::Name { rest },
-            None => Check::Other,
+        let words = self.stt.as_ref().is_some_and(|s| s.no_speech_prob() < ears::NO_SPEECH_MAX) && !whisper::is_hallucination(&text);
+        match (after_name(&text).filter(|_| words), self.mode) {
+            (Some(rest), _) => Check::Name { rest },
+            // The model alone decides: the name was said, and whatever Whisper heard is the request
+            // (it may have written the name as another word).
+            (None, crate::wake::Mode::Model) => Check::Name { rest: if words { text } else { String::new() } },
+            (None, _) => Check::Other,
         }
     }
 
     /// The whole of `pcm16`, with the speech model's usual hint: what was asked after the name.
     pub fn full(&mut self, pcm16: &[f32]) -> Result<String> {
-        self.stt.transcribe(pcm16)
+        self.stt()?.transcribe(pcm16)
     }
 }
 
@@ -224,41 +269,9 @@ impl Drop for Sleeper {
 /// heard or `running` is cleared.
 fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Woke)) -> Result<()> {
     let mut detector = Detector::load()?;
-    let device = cpal::default_host().default_input_device().ok_or_else(|| anyhow!("no microphone found"))?;
-    let supported = device.default_input_config()?;
-    let format = supported.sample_format();
-    let config = supported.config();
-    let channels = config.channels as usize;
-    let rate = config.sample_rate as usize;
-    let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
-    let stream = match format {
-        cpal::SampleFormat::F32 => device.build_input_stream(
-            config.clone(),
-            move |d: &[f32], _: &_| {
-                let _ = tx.send(ears::to_mono(d.iter().copied(), channels));
-            },
-            |e| eprintln!("audio stream error: {e}"),
-            None,
-        )?,
-        cpal::SampleFormat::I16 => device.build_input_stream(
-            config.clone(),
-            move |d: &[i16], _: &_| {
-                let _ = tx.send(ears::to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels));
-            },
-            |e| eprintln!("audio stream error: {e}"),
-            None,
-        )?,
-        cpal::SampleFormat::U16 => device.build_input_stream(
-            config.clone(),
-            move |d: &[u16], _: &_| {
-                let _ = tx.send(ears::to_mono(d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0), channels));
-            },
-            |e| eprintln!("audio stream error: {e}"),
-            None,
-        )?,
-        other => bail!("unsupported microphone sample format {other:?}"),
-    };
-    stream.play()?;
+    // The same microphone path as when awake, echo cancellation included (ears.rs `open_mic`):
+    // Pano's own voice, a video or music from the speakers stays out of what's checked.
+    let ears::Mic { rx, rate, playback: _playback, stream } = ears::open_mic()?;
     let meter = VoiceMeter::new();
     let mut waking = Waking::default();
     let pitched = std::cell::Cell::new(0usize);
@@ -424,16 +437,17 @@ const NEAR_MISSES: &[&str] = &[
     "Hang on a second.",
 ];
 
-/// `Panoram --wake-check [folder]`: Pano's own voices saying the name and near-misses, and any
-/// real recordings in `folder` (none of which say the name), through the name detector. Says how
-/// often it woke when it should and when it shouldn't, and how long each check took.
-pub fn wake_check(folder: &str) -> Result<String> {
+/// The clips `--wake-check` uses: Pano's own voices saying the name and near-misses (made once,
+/// then kept in Panoram's folder), and any real recordings in `folder` (a file whose name starts
+/// with "pano" says the name; the others don't).
+fn check_clips(folder: &str) -> Result<Vec<Clip>> {
     // Pano's voices take minutes to say them all: kept in Panoram's folder after the first run.
     let cache = crate::config::app_dir().join("test-wake");
     let mut clips = Vec::new();
     if cache.is_dir() {
-        for entry in std::fs::read_dir(&cache)? {
-            let path = entry?.path();
+        let mut paths: Vec<_> = std::fs::read_dir(&cache)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for path in paths {
             let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if let Some((kind, label)) = name.split_once("__") {
                 clips.push(Clip { label: label.to_string(), should_wake: kind == "wake", pcm16: whisper::read_wav(&path)? });
@@ -463,47 +477,124 @@ pub fn wake_check(folder: &str) -> Result<String> {
             }
         }
     }
-    let mut detector = Detector::load()?;
-    // The first run warms up; it isn't counted.
-    let _ = detector.check(&clips[0].pcm16);
-    let (mut woke, mut should, mut false_wakes, mut shouldnt) = (0, 0, 0, 0);
-    let mut times = Vec::new();
+    if clips.is_empty() {
+        bail!("no clips to check");
+    }
+    Ok(clips)
+}
+
+/// The modes `--wake-check` and `--wake-bench` compare: each that can run here, the model's first
+/// (on macOS memory is read as the most used so far, so the smallest goes first).
+fn modes_to_compare() -> Vec<crate::wake::Mode> {
+    use crate::wake::Mode;
+    let have = crate::wake::load().is_some();
+    match std::env::var("PANORAM_WAKE").as_deref() {
+        Ok("whisper") => vec![Mode::Whisper],
+        Ok("model") if have => vec![Mode::Model],
+        Ok("both") if have => vec![Mode::Both],
+        _ if have => vec![Mode::Model, Mode::Both, Mode::Whisper],
+        _ => vec![Mode::Whisper],
+    }
+}
+
+/// A detector in `mode`, and the memory the process held before loading it (bytes).
+fn detector_for(mode: crate::wake::Mode) -> Result<(Detector, Option<u64>)> {
+    let before = resident();
+    let wake = if mode == crate::wake::Mode::Whisper { None } else { crate::wake::load() };
+    Ok((Detector::with_mode(wake, mode)?, before))
+}
+
+fn grew(before: Option<u64>) -> Option<i64> {
+    resident().zip(before).map(|(a, b)| a as i64 - b as i64)
+}
+
+fn mb(bytes: Option<i64>) -> String {
+    match bytes {
+        Some(b) => format!("{:.0} MB", b as f64 / 1e6),
+        None => "not measured here".into(),
+    }
+}
+
+/// `Panoram --wake-check [folder]`: the clips (`check_clips`) through each name detector that can
+/// run (Whisper alone, and with Pano's own model: the model alone and the model then Whisper,
+/// wake.rs). Says for each how often it woke when it should, for "Pano" and for "Hey Pano" (and
+/// the other greetings) apart, how often it woke when it shouldn't, the processor time each check
+/// took and the memory it holds.
+///
+/// PANORAM_WAKE_MODEL=<a trainer's wake.onnx> checks a model before it's published; PANORAM_WAKE
+/// (whisper, model or both) checks one mode only.
+pub fn wake_check(folder: &str) -> Result<String> {
+    let clips = check_clips(folder)?;
     let mut out = String::new();
     use std::fmt::Write as _;
-    for (i, c) in clips.iter().enumerate() {
-        if i % 25 == 0 {
-            eprintln!("checking clip {i}");
-        }
-        let t = Instant::now();
-        let got = matches!(detector.check(&c.pcm16), Check::Name { .. });
-        times.push(t.elapsed().as_secs_f32() * 1000.0);
-        if c.should_wake {
-            should += 1;
-            woke += got as usize;
-        } else {
-            shouldnt += 1;
-            false_wakes += got as usize;
-        }
-        if got != c.should_wake {
-            let _ = writeln!(out, "WRONG  {}  (woke: {got}, heard {:?})", c.label, detector.heard);
-        }
-    }
-    times.sort_by(f32::total_cmp);
     let pct = |a: usize, b: usize| if b == 0 { 0.0 } else { a as f32 * 100.0 / b as f32 };
-    let _ = writeln!(out, "Woke for the name: {woke}/{should} ({:.1}%)", pct(woke, should));
-    let _ = writeln!(out, "Woke without it: {false_wakes}/{shouldnt} ({:.1}%)", pct(false_wakes, shouldnt));
-    let _ = writeln!(
-        out,
-        "Each check: median {:.0} ms, slowest tenth from {:.0} ms, slowest {:.0} ms (processor)",
-        times[times.len() / 2],
-        times[times.len() * 9 / 10],
-        times[times.len() - 1]
-    );
+    for mode in modes_to_compare() {
+        let (mut detector, before) = detector_for(mode)?;
+        let loaded = grew(before);
+        let _ = writeln!(out, "{}:", mode.name());
+        // The first run warms up; it isn't counted.
+        let _ = detector.check(&clips[0].pcm16);
+        let (mut alone, mut alone_of, mut greeted, mut greeted_of, mut false_wakes, mut shouldnt) = (0, 0, 0, 0, 0, 0);
+        // Processor time is counted over all the checks: the system's clock for it ticks every
+        // 15.6 ms on Windows, too coarse for one check of the model.
+        let mut times = Vec::new();
+        let cpu = process_cpu();
+        for (i, c) in clips.iter().enumerate() {
+            if i % 50 == 0 {
+                eprintln!("{}: clip {i} of {}", mode.name(), clips.len());
+            }
+            let t = Instant::now();
+            let got = matches!(detector.check(&c.pcm16), Check::Name { .. });
+            times.push(t.elapsed().as_secs_f32() * 1000.0);
+            if c.should_wake {
+                let with_greeting = !c.label.to_lowercase().starts_with("pano");
+                if with_greeting {
+                    greeted_of += 1;
+                    greeted += got as usize;
+                } else {
+                    alone_of += 1;
+                    alone += got as usize;
+                }
+            } else {
+                shouldnt += 1;
+                false_wakes += got as usize;
+            }
+            if got != c.should_wake {
+                let _ = writeln!(out, "  WRONG  {}  (woke: {got}, heard {:?})", c.label, detector.heard);
+            }
+        }
+        let cpu_each = process_cpu().saturating_sub(cpu).as_secs_f32() * 1000.0 / clips.len() as f32;
+        times.sort_by(f32::total_cmp);
+        let (woke, should) = (alone + greeted, alone_of + greeted_of);
+        let _ = writeln!(out, "  Woke for the name: {woke}/{should} ({:.1}%): \"Pano\" first {alone}/{alone_of} ({:.1}%), after a greeting {greeted}/{greeted_of} ({:.1}%)",
+            pct(woke, should), pct(alone, alone_of), pct(greeted, greeted_of));
+        let _ = writeln!(out, "  Woke without it: {false_wakes}/{shouldnt} ({:.1}%)", pct(false_wakes, shouldnt));
+        let _ = writeln!(
+            out,
+            "  Each check: {cpu_each:.1} ms of processor time on average; took median {:.1} ms, slowest tenth from {:.1} ms, slowest {:.1} ms",
+            times[times.len() / 2],
+            times[times.len() * 9 / 10],
+            times[times.len() - 1]
+        );
+        if let Some(w) = &mut detector.wake {
+            let cpu = process_cpu();
+            let t = Instant::now();
+            for c in &clips {
+                let _ = w.score(&c.pcm16);
+            }
+            let n = clips.len() as f32;
+            let _ = writeln!(out, "  The model by itself: {:.2} ms of processor time a check, {:.2} ms taken (average of {})",
+                process_cpu().saturating_sub(cpu).as_secs_f32() * 1000.0 / n, t.elapsed().as_secs_f32() * 1000.0 / n, clips.len());
+        }
+        let _ = writeln!(out, "  Memory: {} more once loaded, {} more after the checks{}", mb(loaded), mb(grew(before)),
+            if cfg!(target_os = "macos") { " (macOS: the most used so far)" } else { "" });
+    }
     Ok(out)
 }
 
 /// `Panoram --wake-bench`: how much processor time listening for the name takes while people
-/// talk nearby. A two-minute stretch of ordinary talk (Pano's own voices, sentences with short
+/// talk nearby, for each name detector that can run (as `--wake-check`), and the echo canceller's
+/// share. A two-minute stretch of ordinary talk (Pano's own voices, sentences with short
 /// pauses between them, none starting with the name) goes through the same detector and checks as
 /// while asleep, as fast as it can; the time taken over the sound's length is the share of one
 /// processor core the talking would cost.
@@ -538,48 +629,81 @@ pub fn wake_bench() -> Result<String> {
         }
     }
     let seconds = sound.len() as f32 / 16_000.0;
-    let mut detector = Detector::load()?;
-    let _ = detector.check(&sound[..16_000]);
-    let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
-    for chunk in sound.chunks(480) {
-        let _ = tx.send(chunk.to_vec());
-    }
-    drop(tx);
-    let running = AtomicBool::new(true);
-    let meter = VoiceMeter::new();
-    let (mut stretches, mut checked, mut wakes) = (0usize, 0usize, 0usize);
-    let pitched = std::cell::Cell::new(0usize);
-    let cpu = process_cpu();
-    let t = Instant::now();
-    ears::vad_loop(
-        &rx,
-        16_000,
-        &running,
-        &meter,
-        |_| {},
-        |_, _, p| pitched.set(pitched.get() + p as usize),
-        |_: &[f32]| {},
-        |utterance, _| {
-            stretches += 1;
-            if pitched.replace(0) >= TALKING_FRAMES {
-                checked += 1;
-                if matches!(detector.check(utterance), Check::Name { .. }) {
-                    wakes += 1;
+    let mut out = String::new();
+    use std::fmt::Write as _;
+    for mode in modes_to_compare() {
+        let (mut detector, _) = detector_for(mode)?;
+        let _ = detector.check(&sound[..16_000]);
+        let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
+        for chunk in sound.chunks(480) {
+            let _ = tx.send(chunk.to_vec());
+        }
+        drop(tx);
+        let running = AtomicBool::new(true);
+        let meter = VoiceMeter::new();
+        let (mut stretches, mut checked, mut wakes) = (0usize, 0usize, 0usize);
+        let pitched = std::cell::Cell::new(0usize);
+        let cpu = process_cpu();
+        let t = Instant::now();
+        ears::vad_loop(
+            &rx,
+            16_000,
+            &running,
+            &meter,
+            |_| {},
+            |_, _, p| pitched.set(pitched.get() + p as usize),
+            |_: &[f32]| {},
+            |utterance, _| {
+                stretches += 1;
+                if pitched.replace(0) >= TALKING_FRAMES {
+                    checked += 1;
+                    if matches!(detector.check(utterance), Check::Name { .. }) {
+                        wakes += 1;
+                    }
                 }
+                true
+            },
+        );
+        let wall = t.elapsed().as_secs_f32();
+        let cpu = process_cpu().saturating_sub(cpu).as_secs_f32();
+        let _ = writeln!(
+            out,
+            "{}: {seconds:.0} s of talk, {stretches} stretches of speech, {checked} checked for the name, {wakes} false wakes.\n  \
+             Processing took {wall:.1} s of time and {cpu:.1} s of processor time: {:.1}% of one core while people talk \
+             ({:.2}% of this computer's {} threads).",
+            mode.name(),
+            cpu * 100.0 / seconds,
+            cpu * 100.0 / seconds / threads() as f32,
+            threads()
+        );
+    }
+    // The echo canceller (aec.rs) runs on all of the microphone's sound while asleep, talk or
+    // not: its cost a second of sound, at a usual microphone rate, with the speakers silent and
+    // with them playing (the same talk, as from a video).
+    for playing in [false, true] {
+        const MIC_RATE: usize = 48_000;
+        // The talk at the microphone's rate (each sample three times: the canceller's work
+        // doesn't depend on what the sound is).
+        let mic: Vec<f32> = sound.iter().flat_map(|&s| [s; 3]).collect();
+        let mut c = crate::aec::Canceller::new(MIC_RATE, MIC_RATE);
+        let base = Instant::now();
+        let cpu = process_cpu();
+        for (i, chunk) in mic.chunks(MIC_RATE / 100).enumerate() {
+            let at = base + Duration::from_millis(10 * (i as u64 + 1));
+            if playing {
+                c.reference(at, chunk);
             }
-            true
-        },
-    );
-    let wall = t.elapsed().as_secs_f32();
-    let cpu = process_cpu().saturating_sub(cpu).as_secs_f32();
-    Ok(format!(
-        "{seconds:.0} s of talk: {stretches} stretches of speech, {checked} checked for the name, {wakes} false wakes.\n\
-         Processing took {wall:.1} s of time and {cpu:.1} s of processor time: {:.1}% of one core while people talk \
-         ({:.1}% of this computer's {} threads).",
-        cpu * 100.0 / seconds,
-        cpu * 100.0 / seconds / threads() as f32,
-        threads()
-    ))
+            let _ = c.capture(at, chunk);
+        }
+        let cpu = process_cpu().saturating_sub(cpu).as_secs_f32();
+        let _ = writeln!(
+            out,
+            "Echo canceller, speakers {}: {:.1}% of one core.",
+            if playing { "playing" } else { "silent" },
+            cpu * 100.0 / seconds
+        );
+    }
+    Ok(out)
 }
 
 /// `Panoram --asleep-bench [seconds]`: Panoram's asleep listener on the real microphone for a
@@ -655,6 +779,54 @@ pub fn process_cpu() -> Duration {
         unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
         let t = |v: libc::timeval| Duration::from_secs(v.tv_sec as u64) + Duration::from_micros(v.tv_usec as u64);
         t(ru.ru_utime) + t(ru.ru_stime)
+    }
+}
+
+/// The memory this process holds (resident), for the checks: the working set on Windows, the
+/// resident pages on Linux, and on macOS the most it has held so far (the one figure the standard
+/// library reaches there without new code).
+pub fn resident() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            page_faults: u32,
+            peak_working_set: usize,
+            working_set: usize,
+            quota: [usize; 4],
+            pagefile: usize,
+            peak_pagefile: usize,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn K32GetProcessMemoryInfo(process: windows_sys::Win32::Foundation::HANDLE, counters: *mut Counters, cb: u32) -> i32;
+        }
+        let mut c: Counters = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<Counters>() as u32;
+        // SAFETY: fills in `c`, whose size it's told, for this process.
+        let ok = unsafe { K32GetProcessMemoryInfo(windows_sys::Win32::System::Threading::GetCurrentProcess(), &mut c, c.cb) };
+        (ok != 0).then_some(c.working_set as u64)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: a plain query with no arguments to check.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        (page > 0).then(|| pages * page as u64)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: fills in `ru` for this process.
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
+        // In bytes on macOS (kilobytes on Linux).
+        Some(ru.ru_maxrss as u64)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        None
     }
 }
 
