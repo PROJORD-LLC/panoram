@@ -10,6 +10,7 @@ mod reply_speed;
 mod lang;
 mod legal_links;
 mod account;
+mod account_settings;
 mod agreement;
 mod ask;
 #[cfg(feature = "local-servers")]
@@ -769,6 +770,8 @@ impl App {
         let agreed = agreement::check_at_start(&mut cfg);
         // Connections kept in the Projord account: read now and every 5 minutes.
         connectors::in_account::start();
+        // Settings kept in the Projord account (account_settings.rs): in step from now on.
+        account_settings::start();
         if cfg.dev_upload_logs {
             if cfg.install_id.is_empty() {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();
@@ -1655,6 +1658,50 @@ fn pointer_on_clickables(ctx: &egui::Context) {
     }
 }
 
+impl App {
+    /// Puts a setting changed in the Projord account (on accounts.projord.com or another
+    /// computer) into effect here, the same way a change by voice is.
+    fn setting_from_account(&mut self, key: &str, value: &serde_json::Value) {
+        use serde_json::Value;
+        match (key, value) {
+            ("speak_replies", Value::Bool(on)) => {
+                voice::set_enabled(*on);
+                self.cfg.speak_replies = *on;
+                self.cfg.save();
+            }
+            ("takeover", Value::Bool(on)) => {
+                takeover::set_enabled(*on);
+                self.cfg.no_takeover = !on;
+                self.cfg.save();
+            }
+            ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
+            ("pano_name", Value::String(n)) if n.is_empty() => name::set(None),
+            ("pano_name", Value::String(n)) => {
+                if let Some(n) = name::clean(n) {
+                    name::set(Some(&n));
+                }
+            }
+            ("language", Value::String(code)) => {
+                let Some(l) = lang::by_code(code) else { return };
+                let change = settings::Change::Language(l.code);
+                let restart = settings::apply(&mut self.cfg, &change);
+                self.cfg.save();
+                if restart {
+                    if let Some(engine) = self.engine.take() {
+                        self.start_with(Some(engine.hand_over()), settings::restart_line(&change));
+                    }
+                }
+            }
+            ("voice", Value::String(id)) if voices::VOICES.iter().chain(voices::OTHER_VOICES).any(|v| v.id == id) => {
+                voice::set_voice(id);
+                self.cfg.voice = voice::voice();
+                self.cfg.save();
+            }
+            _ => crate::logs::append("settings", &format!("left a setting from the Projord account alone: {key}")),
+        }
+    }
+}
+
 impl eframe::App for App {
     /// Everything that isn't drawing: runs even while the window is hidden (eframe calls it on
     /// its own then), so the bar, the tray icon and changes made by voice work without it.
@@ -1876,6 +1923,11 @@ impl eframe::App for App {
         if voice::enabled() != self.cfg.speak_replies {
             self.cfg.speak_replies = voice::enabled();
             self.cfg.save();
+        }
+        // Settings kept in the Projord account: changes made here go up, the account's come in.
+        let cfg = &self.cfg;
+        for (key, value) in account_settings::step(|| account_settings::local(cfg)) {
+            self.setting_from_account(&key, &value);
         }
     }
 
