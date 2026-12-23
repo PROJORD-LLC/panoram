@@ -430,6 +430,12 @@ pub fn item_records() -> Vec<(String, String, Vec<String>, Vec<String>)> {
     out
 }
 
+/// Projord's connectors built into Panoram and always on (Projord, Home, and any added to
+/// [`ALWAYS_ON`] later): listed as installed items that are part of Panoram, never removed.
+pub fn built_in_items() -> Vec<(String, String)> {
+    ALWAYS_ON.iter().map(|(id, ..)| (format!("connector:{id}"), known(id).map_or(id.to_string(), |k| k.name.to_string()))).collect()
+}
+
 /// Removing a connector from the one list (items.rs): disconnected as by voice (the sign-in
 /// deleted here and in the Projord account, the service asked to cancel it), checked gone. Fine
 /// to run twice.
