@@ -2797,7 +2797,10 @@ fn controller(
         // once. While something plays, Pano says nothing and lets it play; otherwise the main
         // model answers it as usual.
         let playing = crate::media::playing();
-        if router::praise(&raw, playing || ui.captions().spoke_recently()) {
+        // Said to Pano: Pano's own reply or question is the last thing in the conversation, with
+        // nothing heard or done since, or what Pano plays is playing.
+        let pano_last = transcript.lines().last().is_some_and(|l| l.starts_with(crate::conversation::PANO));
+        if router::praise(&raw, playing || pano_last) {
             crate::orb::express(crate::orb::Expression::Smile);
             if playing {
                 telemetry::utterance(&raw, "praise", None);
