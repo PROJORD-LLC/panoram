@@ -440,16 +440,39 @@ fn run(cmd: &str, args: &[&str]) -> Result<()> {
 }
 
 /// `update.log` in Panoram's data folder: one line per install or failure, to see why an update
-/// didn't happen.
+/// didn't happen. Lines go after [`LOG_KEEP_SECS`] (13 months, as for every log Projord keeps).
 fn log(line: &str) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let path = crate::config::app_dir().join("update.log");
+    if let Ok(old) = std::fs::read_to_string(&path) {
+        let kept = recent_lines(&old, secs);
+        if kept.len() != old.len() {
+            let _ = std::fs::write(&path, kept);
+        }
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{secs} v{} {line}", env!("CARGO_PKG_VERSION"));
     }
+}
+
+/// How long update.log keeps a line: 13 months (396 days).
+const LOG_KEEP_SECS: u64 = 396 * 24 * 3600;
+
+/// The lines of update.log written in the last [`LOG_KEEP_SECS`] before `now` (each starts with
+/// its time in seconds; a line without one goes).
+fn recent_lines(text: &str, now: u64) -> String {
+    text.lines()
+        .filter(|l| {
+            l.split(' ')
+                .next()
+                .and_then(|t| t.parse::<u64>().ok())
+                .is_some_and(|t| now.saturating_sub(t) <= LOG_KEEP_SECS)
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// The Panoram.app this program runs from, if it runs from one.
@@ -511,6 +534,15 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn update_log_keeps_13_months() {
+        let now = 2_000_000_000;
+        let old = format!("{} v1 old\n{} v2 recent\nno time\n", now - LOG_KEEP_SECS - 1, now - 10);
+        assert_eq!(recent_lines(&old, now), format!("{} v2 recent\n", now - 10));
+        let fresh = format!("{} v2 recent\n", now - 10);
+        assert_eq!(recent_lines(&fresh, now), fresh);
+    }
 
     /// A test-only update key, made from a fixed seed. Never a real key: Projord's is made offline
     /// and only its public half is in the code.
