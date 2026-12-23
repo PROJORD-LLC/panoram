@@ -173,6 +173,41 @@ console.log("ok");
   // The lock lifts before a record is due: six years less a week, against six years.
   const { LOCK_SECONDS } = await import("./src/purge.js");
   assert.ok(LOCK_SECONDS * 1000 <= KEEP_MS - 7 * DAY);
+  // Manifests (they name installs) go once every record they list is gone and their lock has
+  // lifted, whichever is later; never before.
+  {
+    const { purgeManifests, manifestRecords, LOCK_SECONDS: LOCK } = await import("./src/purge.js");
+    const { sealBytes, publicKey } = await import("../shared/lock.js");
+    const testKey = JSON.parse(readFileSync(new URL("./fixtures/test-key.json", import.meta.url), "utf8"));
+    const kenv = { [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}` };
+    const to = publicKey(kenv, "PROJORD_LOCK_PUBLIC_KEY");
+    const ms = new Map();
+    const mb = {
+      async head(k) { return ms.get(k) || null; },
+      async get(k) { const o = ms.get(k); return o ? { arrayBuffer: async () => o.body.slice().buffer } : null; },
+      async delete(k) { ms.delete(k); },
+      async list({ prefix }) { return { objects: [...ms.values()].filter((o) => o.key.startsWith(prefix)), truncated: false }; },
+    };
+    const keep = (key, at) => ms.set(key, { key, uploaded: new Date(at).toISOString(), body: new Uint8Array(0) });
+    const manifest = async (key, at, m) => ms.set(key, { key, uploaded: new Date(at).toISOString(), body: await sealBytes(to, new TextEncoder().encode(JSON.stringify(m))) });
+    const t0 = Date.UTC(2026, 11, 23);
+    await manifest("consents/manifests/a.json.sealed", t0, { records: [{ key: "consents/panoram/agreements/i/r.json" }] });
+    await manifest("consents/manifests/b.json.sealed", t0, { done: [{ key: "consents/panoram/agreements/i/r.json", sealed_as: "consents/panoram/agreements/i/r.json.sealed" }] });
+    assert.deepEqual(manifestRecords({ records: [{ key: "x.json" }], done: [{ sealed_as: "x.json.sealed" }] }), ["x.json.sealed"]);
+    keep("consents/panoram/agreements/i/r.json.sealed", t0);
+    const env = { ...kenv, BUCKET: mb };
+    const lifted = t0 + LOCK * 1000 + DAY;
+    // Locked still: kept, even with its records gone.
+    ms.delete("consents/panoram/agreements/i/r.json.sealed");
+    assert.equal(await purgeManifests(env, { now: t0 + LOCK * 1000 - DAY }), 0);
+    // Lock lifted, but a record it lists is still kept: kept.
+    keep("consents/panoram/agreements/i/r.json.sealed", t0);
+    assert.equal(await purgeManifests(env, { now: lifted }), 0);
+    // Lock lifted and every record gone: both deleted.
+    ms.delete("consents/panoram/agreements/i/r.json.sealed");
+    assert.equal(await purgeManifests(env, { now: lifted }), 2);
+    assert.equal(ms.size, 0);
+  }
   console.log("purge ok");
 }
 
