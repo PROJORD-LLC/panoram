@@ -2084,6 +2084,8 @@ fn controller(
         crate::media::show_when_anything_plays(running.clone());
     }
     crate::checkout::set_voice(&ui, &speak);
+    // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
+    crate::connectors::terms::set_voice(&ui, &speak);
     // The voice print's model, loaded now rather than on the first thing said.
     crate::voiceprint::warm();
     ears::spawn(running.clone(), echo.clone(), utt_tx, ui.clone(), voice_meter);
@@ -2235,7 +2237,8 @@ fn controller(
                 }
                 // The training question: after a task or two went well (training_moment), quiet
                 // for a while, nothing running, Pano not talking, and another program in front.
-                let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
+                // Not while a Projord connection's terms wait for "I agree" (connectors/terms.rs).
+                let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking() && !crate::connectors::terms::is_open();
                 if idle && training_check.elapsed() > Duration::from_secs(2) {
                     training_check = Instant::now();
                     let member = crate::tester::joined();

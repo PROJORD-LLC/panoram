@@ -7,7 +7,8 @@
 //   ... --site http://127.0.0.1:8787              another copy of the site, such as a local one
 //
 // The versions come from the code: terms_version! in src/config.rs (Terms of Use and Privacy
-// Policy) and training_terms_version! in src/tester.rs (Training Terms), and the addresses from
+// Policy), training_terms_version! in src/tester.rs (Training Terms) and connections_version! in
+// src/connectors/terms.rs (Connection Terms), and the addresses from
 // legal_page! in src/config.rs. A page counts as live when it loads and its header
 // (class="legal-date") starts with "Version <N>", which is how the agreement service tells
 // versions apart too. Exits 1, naming each page that's missing or shows another version.
@@ -36,11 +37,13 @@ const codeBase = fromCode("src/config.rs", /macro_rules!\s*legal_page\s*\{[^}]*c
 const base = site ? site + new URL(codeBase).pathname : codeBase;
 const terms = versionIn("src/config.rs", "terms_version");
 const training = versionIn("src/tester.rs", "training_terms_version");
+const connections = versionIn("src/connectors/terms.rs", "connections_version");
 
 const pages = [
   ["Terms of Use", "terms", terms],
   ["Privacy Policy", "privacy", terms],
   ["Training Terms", "training-terms", training],
+  ["Connection Terms", "connections", connections],
 ];
 
 /** The version a page's header shows, or null. Same pattern as the agreement service's pageVersion. */
@@ -81,5 +84,5 @@ if (problems.length) {
   // exitCode, not exit(): Node on Windows can crash exiting with requests' handles still open.
   process.exitCode = 1;
 } else {
-  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}${release ? ", at their own and the plain addresses" : ""}.`);
+  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}, Connection Terms version ${connections}${release ? ", at their own and the plain addresses" : ""}.`);
 }
