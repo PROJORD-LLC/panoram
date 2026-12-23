@@ -23,8 +23,9 @@ use std::path::Path;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
-/// Projord's widget-signing public keys, by key id (Ed25519, base64). Empty until the owner makes
-/// the first key (projord-ops `widgets-signing`); until then no downloaded widget is accepted.
+/// Projord's widget-signing public keys, by key id (Ed25519, base64). w1 was made on Dec 23, 2026
+/// (projord-ops `widgets-signing`; its private half is only in the publish workflow's secret).
+
 pub const KEYS: &[(&str, &str)] = &[("w1", "FHAatZr41to2p+A4ZpELNzklhe0K1pOYRPV+1OzTEbA=")];
 
 /// What Panoram may hand a widget (sandbox.rs calls it with these): `pointer` (mouse or touch while
@@ -273,7 +274,7 @@ pub(crate) mod tests {
         let other = Signer::new("w9");
         let dir = folder(&other, b"\0asm\x01\0\0\0", "1.0.0", &["draw"]);
         assert!(verify(&dir, &trust(&keys, &Revoked::default(), None)).unwrap_err().to_string().contains("doesn't know"));
-        // The real list holds no key yet: nothing downloaded runs.
+        // A key the real list doesn't hold is refused there too.
         assert!(verify(&dir, &trust(KEYS, &Revoked::default(), None)).is_err());
     }
 
