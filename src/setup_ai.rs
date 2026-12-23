@@ -147,6 +147,13 @@ pub fn answer_line(t: Topic) -> String {
 /// Said to anything Pano can do only once an AI is connected; setup's next line follows.
 pub const OFF_TOPIC: &str = "I can help with that once an AI is connected.";
 
+/// The line for a request during setup, in the current language: what they asked for named back
+/// in their own words when that's clean and safe (setup_topic.rs), else [`OFF_TOPIC`]. Nothing
+/// said is kept or sent.
+pub fn off_topic_line(heard: &str) -> String {
+    crate::setup_topic::line(heard).unwrap_or_else(|| crate::lang::tr(OFF_TOPIC).into_owned())
+}
+
 /// The question asked before a tool Pano isn't sure of.
 fn question(tool: &Tool, step: &Step) -> String {
     match tool {
@@ -281,7 +288,11 @@ fn decide(m: &crate::understand::Model, step: &Step, heard: &str) -> Option<Mean
     let need = |t: &Tool| if meant(t.clone(), true, step).acts() { SURE_TO_ACT } else { SURE };
     let tool = tool_of(&label, step, heard)?;
     let sure = p >= need(&tool);
-    Some(meant(tool, sure, step))
+    let mut m = meant(tool, sure, step);
+    if m.tool == Tool::OffTopic {
+        m.say = off_topic_line(heard);
+    }
+    Some(m)
 }
 
 fn meant(tool: Tool, sure: bool, step: &Step) -> Meant {
@@ -430,6 +441,24 @@ pub fn ai_ready(cfg: &crate::config::Config) -> bool {
     may_act(cfg.terms_accepted(), cfg.connected())
 }
 
+/// Words setup itself is about: a line with one is setup, not a request.
+const SETUP: &[&str] = &[
+    "projord", "account", "sign", "signing", "log", "login", "key", "keys", "api", "anthropic", "claude", "openai", "chatgpt", "gpt",
+    "gemini", "openrouter", "router", "model", "models", "ollama", "olama", "lm", "llama", "local", "free", "page", "terms", "privacy",
+    "policy", "agree", "name", "voice", "setup", "ai", "again", "option", "options", "one", "copied", "clipboard",
+];
+
+/// Whether `text` names something setup itself is about.
+pub fn names_setup(text: &str) -> bool {
+    text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'')).any(|w| SETUP.contains(&w))
+}
+
+/// [`is_request`], and in Pano's other languages their command verbs (lang/*.rs `verbs`), for a
+/// line that names nothing setup knows.
+pub fn is_request_here(text: &str) -> bool {
+    is_request(text) || (crate::lang::is_obvious_command(text) && !names_setup(text))
+}
+
 /// Whether `text` asks Pano to do something (open a program, look something up, send a message,
 /// answer a general question), without naming anything setup knows. Set phrases, for when no
 /// setup model is approved: the setup model's `off_topic` covers it when there is one.
@@ -441,12 +470,6 @@ pub fn is_request(text: &str) -> bool {
         .map(|c| if c.is_alphanumeric() || c == '\'' { c } else { ' ' })
         .collect();
     let mut w: Vec<&str> = norm.split_whitespace().collect();
-    // Anything setup knows ("open the sign-in page again", "download the free model") isn't one.
-    const SETUP: &[&str] = &[
-        "projord", "account", "sign", "signing", "log", "login", "key", "keys", "api", "anthropic", "claude", "openai", "chatgpt", "gpt",
-        "gemini", "openrouter", "router", "model", "models", "ollama", "olama", "lm", "llama", "local", "free", "page", "terms", "privacy",
-        "policy", "agree", "name", "voice", "setup", "ai", "again", "option", "options", "one", "copied", "clipboard",
-    ];
     const LEAD: &[&str] = &[
         "pano", "hey", "hi", "um", "uh", "okay", "ok", "so", "please", "can", "could", "would", "will", "you", "just", "now", "first",
         "quickly", "i", "need", "want", "to", "go", "ahead", "and", "then", "also",
@@ -457,6 +480,7 @@ pub fn is_request(text: &str) -> bool {
         }
         w.remove(0);
     }
+    // Anything setup knows ("open the sign-in page again", "download the free model") isn't one.
     if w.iter().any(|x| SETUP.contains(x)) {
         return false;
     }
@@ -825,6 +849,8 @@ mod tests {
         let score = |name: &str, get: &dyn Fn(&Step, &str) -> (String, bool, Duration)| {
             let (mut right, mut acted_wrongly, mut asked, mut slowest, mut total) = (0, 0, 0, Duration::ZERO, Duration::ZERO);
             let mut per: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+            // By setup step too ("key:gemini" counts as "key"), with the wrong actions taken there.
+            let mut by_step: std::collections::BTreeMap<String, (u32, u32, u32)> = Default::default();
             for r in &rows {
                 let (step, said, want) = (eval_step(r["step"].as_str().unwrap()), r["text"].as_str().unwrap(), r["want"].as_str().unwrap());
                 let (got, sure, took) = get(&step, said);
@@ -845,6 +871,10 @@ mod tests {
                 let e = per.entry(r["kind"].as_str().unwrap_or("other").to_string()).or_default();
                 e.0 += ok as u32;
                 e.1 += 1;
+                let st = by_step.entry(r["step"].as_str().unwrap().split(':').next().unwrap().to_string()).or_default();
+                st.0 += ok as u32;
+                st.1 += 1;
+                st.2 += (!ok && acts && sure) as u32;
                 if show && !ok {
                     println!("  MISS [{}] {said:?}: wanted {want}, got {got}{}", r["step"].as_str().unwrap(), if sure { "" } else { " (asked first)" });
                 }
@@ -858,6 +888,9 @@ mod tests {
             );
             for (k, (a, n)) in per {
                 println!("  {k}: {a} of {n}");
+            }
+            for (k, (a, n, w)) in by_step {
+                println!("  step {k}: {a} of {n} ({:.0}%), wrong actions without asking {w}", 100.0 * a as f64 / n as f64);
             }
         };
         score("set phrases + sorter", &|s, t| {

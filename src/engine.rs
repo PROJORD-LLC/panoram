@@ -474,8 +474,8 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                     say(agreement::ABOUT_TERMS);
                 }
                 // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
-                _ if crate::setup_ai::is_request(&heard.text) => {
-                    let line = format!("{} {}", crate::setup_ai::OFF_TOPIC, agreement::UNCLEAR);
+                _ if crate::setup_ai::is_request_here(&heard.text) => {
+                    let line = format!("{} {}", crate::setup_ai::off_topic_line(&heard.text), agreement::UNCLEAR);
                     ui.notice(line.clone(), Tone::Normal, agreement::LINKS);
                     say(&line);
                 }
@@ -581,12 +581,12 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             missed || (m.sure && matches!(m.tool, Tool::OffTopic | Tool::Answer(_) | Tool::Control(_)))
         });
         // Without the setup model: a request still isn't a name (setup_ai.rs `may_act`).
-        if ai.is_none() && crate::setup_ai::is_request(&heard.text) {
+        if ai.is_none() && crate::setup_ai::is_request_here(&heard.text) {
             let again = match &checking {
                 Some((n, _)) => format!("Should I call you {n}?"),
                 None => "What should I call you?".to_string(),
             };
-            ask(&format!("{} {again}", crate::setup_ai::OFF_TOPIC));
+            ask(&format!("{} {again}", crate::setup_ai::off_topic_line(&heard.text)));
             continue;
         }
         // The setup model's answer to the name, when it gave one.
@@ -1582,9 +1582,9 @@ fn connect_by_voice(
         let meant = if ai.is_some() { from_ai } else { first.or_else(|| connect::meant(&heard.text)) };
         // A request: only setup until an AI is connected (setup_ai.rs `may_act`). Said once, with
         // what's needed next; the setup model says so itself (`Tool::OffTopic`).
-        if from_settings.is_none() && ai.is_none() && meant.is_none() && crate::setup_ai::is_request(&heard.text) {
+        if from_settings.is_none() && ai.is_none() && meant.is_none() && crate::setup_ai::is_request_here(&heard.text) {
             chatter.heard(true);
-            ask(&format!("{} {}", crate::setup_ai::OFF_TOPIC, next(&wait)), Tone::Normal);
+            ask(&format!("{} {}", crate::setup_ai::off_topic_line(&heard.text), next(&wait)), Tone::Normal);
             continue;
         }
         // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
@@ -2003,10 +2003,11 @@ fn sign_in_by_voice(
             continue;
         }
         // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
-        if crate::setup_ai::is_request(&heard.text) {
+        if crate::setup_ai::is_request_here(&heard.text) {
             chatter.heard(true);
             let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
-            tell((format!("{} {shown}", crate::setup_ai::OFF_TOPIC), format!("{} {said}", crate::setup_ai::OFF_TOPIC)), Tone::Normal);
+            let line = crate::setup_ai::off_topic_line(&heard.text);
+            tell((format!("{line} {shown}"), format!("{line} {said}")), Tone::Normal);
             continue;
         }
         // Anything else: reminded once, then left alone (they may be signing in while talking).
