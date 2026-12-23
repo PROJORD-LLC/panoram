@@ -2093,6 +2093,7 @@ fn controller(
         crate::media::show_when_anything_plays(running.clone());
     }
     crate::widgets::checkout::set_voice(&ui, &speak);
+    crate::widgets::addon::set_voice(&ui, &speak);
     // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
     crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);

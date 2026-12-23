@@ -48,6 +48,9 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 # Checks Projord's signature on the terms receipt (agreement.rs). Already built in for HTTPS.
 ring = "0.17"
+# Runs downloaded widgets (widgets/addon/): an interpreter, so no JIT (no macOS JIT entitlement),
+# with fuel to cap each frame's work and no WASI: a widget reaches only what Panoram hands it.
+wasmi = { version = "2", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
 # Reads a copied API key when you say "I've copied my key" (connect.rs). Already in the build
 # through eframe.
 arboard = { version = "3.7", default-features = false }
@@ -215,6 +218,10 @@ debug-assertions = true
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[dev-dependencies]
+# The sandbox's tests write their small widgets in WebAssembly's text form.
+wat = "1"
 
 [build-dependencies]
 winresource = "0.1"

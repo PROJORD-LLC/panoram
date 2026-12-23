@@ -5,12 +5,14 @@
 //! - **Projord Wallet's card** (widgets/wallet_card.rs), centred in the bubble.
 //! - **The list** (widgets/list.rs), in a panel spanning the bubble PAD from both its sides.
 //! - **The audio player** (widgets/player.rs), in a panel too.
+//! - **A downloaded widget** (widgets/addon/), at its own size, shrunk to fit.
 //! - **The checkout** (widgets/checkout.rs): its room left empty (clear), with the checkout's own
 //!   window in it.
 //!
 //! Widgets that leave with their message come with it ([`Media::set_widgets`]); the others come and
 //! go with what they show ([`Media::sync`]) and hold the bar open meanwhile.
 
+use crate::widgets::addon::AddOn;
 use crate::widgets::checkout::Room;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
@@ -27,6 +29,8 @@ pub(crate) struct Media {
     list: Option<List>,
     player: Option<Player>,
     player_version: u64,
+    /// A downloaded widget (widgets/addon/), and when it came (its clock).
+    addon: Option<(AddOn, std::time::Instant)>,
     checkout: Option<Room>,
     pub reduce: bool,
     /// The room across the bubble inside its padding: panels stretch to it, so they span the
@@ -86,15 +90,36 @@ impl Media {
         if let Some(p) = self.player.as_mut() {
             p.take_frame();
         }
+        // A downloaded widget: taken in, closed, or run for this frame; Pano says its lines.
+        let (new, close) = crate::widgets::addon::take();
+        if close && self.addon.take().is_some() {
+            changed = true;
+        }
+        if let Some(w) = new {
+            self.addon = Some((w, std::time::Instant::now()));
+            changed = true;
+        }
+        if let Some((w, since)) = self.addon.as_mut() {
+            w.step(since.elapsed().as_secs_f32());
+            let said = w.take_said();
+            if !said.is_empty() {
+                crate::widgets::addon::say(said);
+            }
+            if !w.running() {
+                self.addon = None;
+                changed = true;
+            }
+        }
         changed
     }
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 4] = [
+        let all: [Option<&dyn Widget>; 5] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
+            self.addon.as_ref().map(|(w, _)| w as &dyn Widget),
             self.checkout.as_ref().map(|w| w as &dyn Widget),
         ];
         all.into_iter().flatten()
@@ -294,7 +319,13 @@ mod tests {
             };
             let player = Player::new(now, dpi, room, None);
             let room_w = Room { dpi };
-            let all: [&dyn Widget; 4] = [&card, &list, &player, &room_w];
+            let s = crate::widgets::addon::manifest::tests::Signer::new("w1");
+            let keys = [(s.id, s.public)];
+            let dir = crate::widgets::addon::manifest::tests::folder(&s, &crate::widgets::addon::sandbox::tests::wasm(crate::widgets::addon::sandbox::tests::DRAWS), "1.0.0", &["draw"]);
+            let revoked = crate::widgets::addon::manifest::Revoked::default();
+            let t = crate::widgets::addon::manifest::Trust { keys: &keys, revoked: &revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" };
+            let addon = AddOn::load(&dir, &t, dpi, room).unwrap();
+            let all: [&dyn Widget; 5] = [&card, &list, &player, &addon, &room_w];
             for k in crate::widgets::ALL {
                 let wdg = all.iter().find(|w| w.kind() == *k).expect("every widget is checked here");
                 let (ww, wh) = wdg.size();
