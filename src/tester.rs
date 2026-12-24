@@ -31,6 +31,14 @@
 //! a small picture and the clip's description (program, window title, time) stay readable here,
 //! for listing and deleting it.
 //!
+//! While a clip is recorded, a checkpoint every [`CHECKPOINT`] makes its files whole on the disk so
+//! far and keeps, in `resume.lock`, its description and its key, locked with a key in this
+//! computer's credential store (vault.rs; none where there's no store). When Panoram ends
+//! suddenly (a crash, a power cut, the process killed), the next start cuts the clip back to its
+//! last checkpoint, where its video and inputs pair frame for frame, and seals and sends it like
+//! any other; a clip that can't be cut so is deleted. What members say is written to the disk as
+//! it's said, sealed for Projord (said.rs), and sent on the next start the same way.
+//!
 //! Each clip uploads as soon as it's finished, with numbers measured while recording (how much of
 //! it had keys or mouse in use, how much of the picture changed) that the service uses to drop
 //! junk. Sent clips stay listed here for a week (their picture and description only), and deleting
@@ -90,6 +98,13 @@ const DETAIL_BITRATE: u32 = 80_000;
 const CLIP_MAX: Duration = Duration::from_secs(10 * 60);
 /// Clips shorter than this (a quick glance at a window) are dropped.
 const CLIP_MIN_S: f64 = 5.0;
+/// How often a clip being recorded is made whole on the disk: a sudden end loses at most this
+/// much of it.
+pub const CHECKPOINT: Duration = Duration::from_secs(10);
+/// A clip's last checkpoint: its key, description and file lengths, locked with [`RESUME_KEY`].
+const RESUME: &str = "resume.lock";
+/// The credential store entry for the key that locks checkpoints (vault.rs).
+const RESUME_KEY: &str = "tester-resume-key";
 /// Sent clips stay listed (picture and description only) this long, so they can still be deleted.
 const SENT_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// After someone takes control back from the learned model, frames are marked "after_takeover"
@@ -247,14 +262,19 @@ fn prepare(dir: &std::path::Path, meta: serde_json::Value, key: Option<&[u8; 32]
         std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
         out.finish()?;
     }
-    lock::write_file(&dir.join("meta.thin.json"), to, serde_json::to_string_pretty(&meta)?.as_bytes())?;
+    // Whole before it's named: a meta.thin.json says every sealed file is ready to swap in.
+    lock::write_file(&dir.join("meta.part"), to, serde_json::to_string_pretty(&meta)?.as_bytes())?;
+    std::fs::rename(dir.join("meta.part"), dir.join("meta.thin.json"))?;
     if key.is_none() {
         // From before locking: the open originals are overwritten, not just replaced.
         for f in FILES {
             lock::shred(&dir.join(f));
         }
     }
-    thin::finish(dir)
+    thin::finish(dir)?;
+    // Sealed: its checkpoint (and the key in it) is no longer needed.
+    let _ = std::fs::remove_file(dir.join(RESUME));
+    Ok(())
 }
 
 /// What stays readable about a clip, for listing it here: no picture, keys or inputs.
@@ -273,15 +293,152 @@ fn sealed(dir: &std::path::Path) -> bool {
     lock::sealed_for_projord(&dir.join("meta.json"))
 }
 
-/// Clips left unfinished (Panoram crashed or the computer turned off mid-clip) can't be trusted
-/// to have their video and inputs line up: they're removed.
-fn remove_unfinished() {
-    let Ok(dir) = std::fs::read_dir(folder()) else { return };
-    for e in dir.flatten() {
-        if e.path().is_dir() && !e.path().join("meta.json").exists() {
-            let _ = std::fs::remove_dir_all(e.path());
+/// The key checkpoints are locked with, from this computer's credential store (made the first
+/// time). None where there's no store: then a clip ended suddenly is lost, as before checkpoints.
+fn resume_key() -> Option<[u8; 32]> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    if let Ok(Some(k)) = crate::vault::get(RESUME_KEY) {
+        if let Ok(k) = b64.decode(k).map_err(|_| ()).and_then(|v| <[u8; 32]>::try_from(v).map_err(|_| ())) {
+            return Some(k);
         }
     }
+    let k = lock::new_key().ok()?;
+    crate::vault::set(RESUME_KEY, &b64.encode(k)).ok()?;
+    Some(k)
+}
+
+/// Makes a clip's files whole on the disk up to its last frame: each file's length there, and
+/// meta.json's "keyframes" for the keyframes kept up to there (keyframes.rs).
+fn checkpoint_files(clip: &mut crate::recorder::Clip, kf: &keyframes::Writer) -> Result<(Vec<(String, u64)>, Option<serde_json::Value>)> {
+    let mut files: Vec<(String, u64)> = clip.checkpoint()?.into_iter().map(|(f, n)| (f.to_string(), n)).collect();
+    let keys = kf.checkpoint().map(|(at, meta)| {
+        files.push((keyframes::FILE.to_string(), at));
+        meta
+    });
+    Ok((files, keys))
+}
+
+/// A clip's checkpoint, as kept in its `resume.lock`.
+struct Resume {
+    key: [u8; 32],
+    meta: serde_json::Value,
+    /// Each file's length at the checkpoint; a file not named is left out of the clip.
+    files: Vec<(String, u64)>,
+}
+
+/// Keeps a clip's checkpoint, whole or not at all (written aside, then named).
+fn write_resume(dir: &std::path::Path, with: &[u8; 32], r: &Resume) -> Result<()> {
+    use base64::Engine;
+    let v = serde_json::json!({
+        "key": base64::engine::general_purpose::STANDARD.encode(r.key),
+        "meta": r.meta,
+        "files": r.files.iter().map(|(f, n)| (f.clone(), serde_json::json!(n))).collect::<serde_json::Map<_, _>>(),
+    });
+    let locked = lock::lock_bytes(with, v.to_string().as_bytes())?;
+    let part = dir.join("resume.part");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(&locked)?;
+        f.sync_data()?;
+    }
+    std::fs::rename(part, dir.join(RESUME))?;
+    Ok(())
+}
+
+fn read_resume(dir: &std::path::Path, with: &[u8; 32]) -> Result<Resume> {
+    use base64::Engine;
+    let v: serde_json::Value = serde_json::from_slice(&lock::unlock_bytes(with, &std::fs::read(dir.join(RESUME))?)?)?;
+    let key = base64::engine::general_purpose::STANDARD.decode(v["key"].as_str().unwrap_or_default())?;
+    let files = v["files"].as_object().map(|m| m.iter().filter_map(|(f, n)| Some((f.clone(), n.as_u64()?))).collect()).unwrap_or_default();
+    Ok(Resume { key: key.try_into().map_err(|_| anyhow!("bad key"))?, meta: v["meta"].clone(), files })
+}
+
+/// Cuts a clip back to its checkpoint: each file to its length there, files it didn't have yet
+/// removed, and what an unfinished seal left removed.
+fn cut_to(dir: &std::path::Path, files: &[(String, u64)]) -> Result<()> {
+    for need in ["video.h264", "frames.jsonl"] {
+        if !files.iter().any(|(f, _)| f == need) {
+            bail!("its checkpoint has no {need}");
+        }
+    }
+    for f in ["video.h264", "detail.h264", "frames.jsonl", keyframes::FILE] {
+        let path = dir.join(f);
+        match files.iter().find(|(n, _)| n == f) {
+            Some((_, len)) => {
+                let file = std::fs::OpenOptions::new().write(true).open(&path)?;
+                if file.metadata()?.len() < *len {
+                    bail!("{f} is shorter than at its checkpoint");
+                }
+                file.set_len(*len)?;
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.contains(".thin.") || name == "meta.part" || name == "resume.part" {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(())
+}
+
+/// After Panoram ended suddenly, each clip in `root` without a meta.json: one whose sealed files
+/// were all written is finished; one with a checkpoint is cut back to it and returned (its
+/// folder, description and key) to be sealed and sent; any other is removed, since its video and
+/// inputs can't be trusted to line up. `with`: the key checkpoints are locked with.
+fn recover_in(root: &std::path::Path, with: Option<&[u8; 32]>) -> Vec<(PathBuf, serde_json::Value, [u8; 32])> {
+    let mut out = vec![];
+    let Ok(list) = std::fs::read_dir(root) else { return out };
+    for e in list.flatten() {
+        let dir = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        // What's said waiting to go in a recording (said.rs) has a folder of its own.
+        if !dir.is_dir() || name.contains('.') {
+            continue;
+        }
+        if dir.join("meta.json").exists() {
+            let _ = std::fs::remove_file(dir.join(RESUME));
+            continue;
+        }
+        if dir.join("meta.thin.json").exists() && thin::finish(&dir).is_ok() {
+            let _ = std::fs::remove_file(dir.join(RESUME));
+            crate::logs::append("train", &format!("finished sealing {name} after Panoram ended suddenly"));
+            continue;
+        }
+        let kept = with.ok_or_else(|| anyhow!("no checkpoint key")).and_then(|k| read_resume(&dir, k)).and_then(|mut r| {
+            cut_to(&dir, &r.files)?;
+            r.meta["recovered"] = serde_json::json!(true);
+            Ok(r)
+        });
+        match kept {
+            Ok(r) => {
+                crate::logs::append("train", &format!("kept {name} up to its last checkpoint after Panoram ended suddenly"));
+                out.push((dir, r.meta, r.key));
+            }
+            Err(e) => {
+                crate::logs::append("train", &format!("removed {name}, left unfinished: {e:#}"));
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+    out
+}
+
+/// On start: clips Panoram was recording or sealing when it ended suddenly are kept up to their
+/// last checkpoint and sealed, or removed (see [`recover_in`]); sentences said then go in a
+/// conversation recording (said.rs).
+fn recover_unfinished() {
+    let root = folder();
+    let key = std::fs::read_dir(&root).is_ok().then(resume_key).flatten();
+    for (dir, meta, key) in recover_in(&root, key.as_ref()) {
+        queue_prepare(dir, meta, key);
+    }
+    said::recover(&root);
 }
 /// For checking the recorder without recording anything else: only windows whose title has this.
 static TEST_ONLY: Mutex<Option<String>> = Mutex::new(None);
@@ -583,6 +740,7 @@ pub fn leave() -> Result<()> {
     LEFT.store(true, Ordering::Relaxed);
     said::clear();
     with(true, |s| *s = None);
+    let _ = crate::vault::delete(RESUME_KEY);
     // The recorder lets go of the clip it was writing first.
     std::thread::sleep(Duration::from_millis(800));
     let _ = std::fs::remove_dir_all(folder());
@@ -639,12 +797,17 @@ fn now_s() -> u64 {
 }
 
 fn scan() -> Vec<Pending> {
+    scan_in(&folder())
+}
+
+fn scan_in(root: &std::path::Path) -> Vec<Pending> {
     let mut out = vec![];
-    let Ok(dir) = std::fs::read_dir(folder()) else { return out };
+    let Ok(dir) = std::fs::read_dir(root) else { return out };
     for e in dir.flatten() {
         let path = e.path();
-        // No meta.json yet: still being recorded or sealed.
-        if !path.join("meta.json").exists() {
+        // No meta.json yet: still being recorded or sealed. A name with a dot isn't a recording
+        // (what's said waiting to go in one, said.rs).
+        if !path.join("meta.json").exists() || e.file_name().to_string_lossy().contains('.') {
             continue;
         }
         // Its description (list.json; meta.json itself for clips from before locking).
@@ -1100,6 +1263,10 @@ mod imp {
         policy: keyframes::Policy,
         /// What censoring did (censor.rs).
         censor: CensorCount,
+        /// The key its checkpoints are locked with (None: no credential store, no checkpoints),
+        /// and when the last one was made.
+        resume: Option<[u8; 32]>,
+        marked: Instant,
     }
 
     /// Frames censored, held back and with typing hidden, and the kinds of private windows seen.
@@ -1182,19 +1349,13 @@ mod imp {
         }
     }
 
-    fn close(open: Option<Open>) {
-        let Some(o) = open else { return };
+    /// A clip's description as it stands: what close() keeps in meta.json, and each checkpoint
+    /// keeps in case Panoram ends before then. `session`: the session part (session.rs).
+    fn clip_meta(o: &Open, session: Option<serde_json::Value>, keys: Option<serde_json::Value>) -> serde_json::Value {
         let frames = o.clip.frames;
         let (seconds, real_fps) = (o.clip.seconds(), o.clip.real_fps());
-        let dir = folder().join(&o.id);
         // Who did each step, and the requests made meanwhile (crate::actor).
         let actors = o.clip.actor_meta(o.started.timestamp_millis(), chrono::Local::now().timestamp_millis());
-        let key = o.clip.local_key();
-        let keys = o.keyframes.finish();
-        if o.clip.finish().is_err() || seconds < CLIP_MIN_S {
-            let _ = std::fs::remove_dir_all(&dir);
-            return;
-        }
         let meta = serde_json::json!({
             "tester": true,
             "program": o.program,
@@ -1233,13 +1394,13 @@ mod imp {
         let mut meta = meta;
         // Which session of work across programs it's part of, and the programs used since the
         // session's last kept clip (session.rs).
-        if let Some(v) = session::for_clip() {
+        if let Some(v) = session {
             meta["session"] = v;
         }
         if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
             m.extend(a.clone());
         }
-        if let Some(k) = keys.meta() {
+        if let Some(k) = keys {
             meta["keyframes"] = k;
             meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
         }
@@ -1250,9 +1411,65 @@ mod imp {
                 "after_takeover_frames": o.takeover_frames,
             });
         }
+        meta
+    }
+
+    /// A checkpoint of the clip being recorded, after a frame: its files made whole on the disk
+    /// up to here, and its description and key kept beside them (`resume.lock`), so a sudden
+    /// end keeps the clip up to this point. Every [`CHECKPOINT`]; nothing without a key.
+    fn checkpoint(o: &mut Open) {
+        let Some(locked_with) = o.resume else { return };
+        if o.marked.elapsed() < CHECKPOINT {
+            return;
+        }
+        o.marked = Instant::now();
+        let Some(key) = o.clip.local_key() else { return };
+        let done = checkpoint_files(&mut o.clip, &o.keyframes).and_then(|(files, keys)| {
+            let meta = clip_meta(o, session::for_clip_so_far(), keys);
+            write_resume(&folder().join(&o.id), &locked_with, &Resume { key, meta, files })
+        });
+        if let Err(e) = done {
+            crate::logs::append("train", &format!("checkpoint of {} failed: {e:#}", o.id));
+        }
+        // Today's time per program, on disk as of this checkpoint too.
+        with(true, |_| {});
+    }
+
+    fn close(open: Option<Open>) {
+        let Some(o) = open else { return };
+        let seconds = o.clip.seconds();
+        let dir = folder().join(&o.id);
+        let key = o.clip.local_key();
+        let mut meta = clip_meta(&o, None, None);
+        let resume = o.resume;
+        let Open { clip, keyframes: kf, .. } = o;
+        let keys = kf.finish();
+        if clip.finish().is_err() || seconds < CLIP_MIN_S {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        if let Some(v) = session::for_clip() {
+            meta["session"] = v;
+        }
+        if let Some(k) = keys.meta() {
+            meta["keyframes"] = k;
+            meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
+        }
         // Thinned and sealed for Projord on its own thread; meta.json is written last.
         match key {
-            Some(k) => queue_prepare(dir, meta, k),
+            Some(k) => {
+                // Finished: its last checkpoint is all of it, in case Panoram ends while it's sealed.
+                if let Some(locked_with) = resume {
+                    let files = ["video.h264", "detail.h264", "frames.jsonl", keyframes::FILE]
+                        .iter()
+                        .filter_map(|f| Some((f.to_string(), std::fs::metadata(dir.join(f)).ok()?.len())))
+                        .collect();
+                    if let Err(e) = write_resume(&dir, &locked_with, &Resume { key: k, meta: meta.clone(), files }) {
+                        crate::logs::append("train", &format!("checkpoint of {} failed: {e:#}", dir.display()));
+                    }
+                }
+                queue_prepare(dir, meta, k)
+            }
             None => {
                 let _ = std::fs::remove_dir_all(&dir);
             }
@@ -1411,7 +1628,7 @@ mod imp {
 
     pub fn record_loop() {
         os::dpi_aware();
-        remove_unfinished();
+        recover_unfinished();
         let mut watch = Watch::new();
         watch.guard.start();
         // While nothing is being recorded, the window in front is checked this often.
@@ -1715,6 +1932,8 @@ mod imp {
                             keyframes,
                             policy: keyframes::Policy::default(),
                             censor: CensorCount::default(),
+                            resume: resume_key(),
+                            marked: Instant::now(),
                         });
                     }
                     Err(e) => {
@@ -1801,6 +2020,7 @@ mod imp {
                     *st.seconds.entry(program.clone()).or_insert(0.0) += step.as_secs_f64();
                 }
             });
+            checkpoint(o);
             set_live(Some(program), None);
         }
     }
@@ -1809,6 +2029,245 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A made-up clip for the sudden-end tests: plain changing pictures, no screen or inputs.
+    struct Fake {
+        dir: PathBuf,
+        key: [u8; 32],
+        clip: crate::recorder::Clip,
+        kf: keyframes::Writer,
+    }
+
+    impl Fake {
+        fn new(dir: PathBuf) -> Fake {
+            let key = lock::new_key().unwrap();
+            let clip = crate::recorder::Clip::create_to(&dir, WIDTH, HEIGHT, BITRATE, 20.0, lock::To::Local(key))
+                .and_then(|c| c.with_detail(&dir, DETAIL_SIZE, DETAIL_BITRATE))
+                .unwrap();
+            let kf = keyframes::Writer::new(&dir, Some(key));
+            Fake { dir, key, clip, kf }
+        }
+
+        fn frame(&mut self) {
+            let i = self.clip.frames as u32;
+            let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|p| [(i * 3) as u8, (p % 251) as u8, (p / 256 + i) as u8]).collect();
+            let sq: Vec<u8> = (0..DETAIL_SIZE * DETAIL_SIZE).flat_map(|p| [(p % 7) as u8 * 30, (i * 5) as u8, 60]).collect();
+            self.clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &Default::default(), None).unwrap();
+            if i == 5 {
+                self.kf.add(std::sync::Arc::new(image::RgbaImage::from_pixel(64, 48, image::Rgba([i as u8, 90, 200, 255]))), serde_json::json!({ "t": i, "kind": "click" }));
+            }
+        }
+
+        /// A checkpoint, as the recorder makes one every CHECKPOINT.
+        fn checkpoint(&mut self, with: &[u8; 32]) {
+            let (files, keys) = checkpoint_files(&mut self.clip, &self.kf).unwrap();
+            let mut meta = serde_json::json!({
+                "tester": true, "program": "Notepad", "window_title": "notes.txt - Notepad", "started": "2026-12-23T12:00:00-05:00",
+                "seconds_recorded": self.clip.seconds(), "frames": self.clip.frames, "fps": 20,
+            });
+            if let Some(k) = keys {
+                meta["keyframes"] = k;
+            }
+            write_resume(&self.dir, with, &Resume { key: self.key, meta, files }).unwrap();
+        }
+    }
+
+    /// Pictures in a video, as thinning counts them.
+    fn pictures(video: &[u8]) -> usize {
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let mut n = 0;
+        for nal in openh264::nal_units(video) {
+            if let Ok(Some(_)) = dec.decode(nal) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Frame lines in frames.jsonl (gaps aren't frames).
+    fn rows(lines: &[u8]) -> usize {
+        String::from_utf8_lossy(lines).lines().filter(|l| !l.trim().is_empty() && !l.contains("\"gap\":true")).count()
+    }
+
+    /// A recovered clip: its video, close-ups and inputs pair frame for frame, as many as its
+    /// description says; its keyframes are those its description lists.
+    fn assert_whole(dir: &std::path::Path, meta: &serde_json::Value, key: &[u8; 32]) -> usize {
+        let frames = meta["frames"].as_u64().unwrap() as usize;
+        assert_eq!(meta["recovered"], true);
+        assert_eq!(pictures(&lock::read_file(&dir.join("video.h264"), Some(key)).unwrap()), frames, "video");
+        assert_eq!(pictures(&lock::read_file(&dir.join("detail.h264"), Some(key)).unwrap()), frames, "close-ups");
+        assert_eq!(rows(&lock::read_file(&dir.join("frames.jsonl"), Some(key)).unwrap()), frames, "inputs");
+        match meta.get("keyframes") {
+            Some(k) => assert_eq!(lock::read_file(&dir.join(keyframes::FILE), Some(key)).unwrap().len() as u64, k["bytes"].as_u64().unwrap()),
+            None => assert!(!dir.join(keyframes::FILE).exists()),
+        }
+        frames
+    }
+
+    /// Panoram ended suddenly mid-clip: the clip is cut back to its last checkpoint, whole, then
+    /// sealed and listed to send. Clips that can't be cut so are removed; one whose sealed files
+    /// were all written is finished.
+    #[test]
+    fn a_clip_cut_short_is_kept_to_its_checkpoint() {
+        let root = crate::user_dirs::fresh("tester-recover");
+        let with = lock::new_key().unwrap();
+        let mut f = Fake::new(root.join("20261223-120000-notepad"));
+        for i in 1..=47 {
+            f.frame();
+            if i % 20 == 0 {
+                f.checkpoint(&with);
+                // The keyframes' own checkpoint is made on their thread, between pictures.
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        }
+        let Fake { dir, key, clip, kf } = f;
+        // Ended here: what was written after the checkpoint is on the disk in part, unfinished.
+        drop(clip);
+        drop(kf);
+        // Others: no checkpoint, a checkpoint whose files are shorter, a checkpoint locked with
+        // another computer's key, sealed files all written, a finished clip, what's said waiting.
+        let none = root.join("20261223-110000-paint");
+        std::fs::create_dir_all(&none).unwrap();
+        std::fs::write(none.join("video.h264"), b"x").unwrap();
+        let mut short = Fake::new(root.join("20261223-110500-word"));
+        short.frame();
+        short.checkpoint(&with);
+        let short_dir = short.dir.clone();
+        drop(short);
+        std::fs::write(short_dir.join("frames.jsonl"), b"").unwrap();
+        let mut other = Fake::new(root.join("20261223-111000-excel"));
+        other.frame();
+        other.checkpoint(&lock::new_key().unwrap());
+        let other_dir = other.dir.clone();
+        drop(other);
+        let sealing = root.join("20261223-111500-mail");
+        std::fs::create_dir_all(&sealing).unwrap();
+        std::fs::write(sealing.join("video.thin.h264"), b"sealed").unwrap();
+        std::fs::write(sealing.join("meta.thin.json"), b"sealed").unwrap();
+        std::fs::write(sealing.join(RESUME), b"old").unwrap();
+        let done = root.join("20261223-100000-chrome");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("meta.json"), b"{}").unwrap();
+        std::fs::write(done.join(RESUME), b"old").unwrap();
+        std::fs::create_dir_all(root.join(said::STAGED)).unwrap();
+
+        let jobs = recover_in(&root, Some(&with));
+        assert_eq!(jobs.len(), 1, "{:?}", jobs.iter().map(|j| j.0.clone()).collect::<Vec<_>>());
+        let (d, meta, k) = &jobs[0];
+        assert_eq!((d, k), (&dir, &key));
+        assert_eq!(assert_whole(d, meta, k), 40, "cut to the last checkpoint");
+        assert_eq!(meta["keyframes"]["count"], 1, "the keyframe from before the checkpoint");
+        for gone in [&none, &short_dir, &other_dir] {
+            assert!(!gone.exists(), "{} kept", gone.display());
+        }
+        assert!(sealing.join("meta.json").exists() && sealing.join("video.h264").exists() && !sealing.join(RESUME).exists());
+        assert!(done.join("meta.json").exists() && !done.join(RESUME).exists());
+        assert!(root.join(said::STAGED).exists(), "what's said is left to said.rs");
+
+        // Sealed as any clip is (to a key of the test's own here), then listed to send.
+        let out = lock::new_key().unwrap();
+        prepare(d, meta.clone(), Some(k), &lock::To::Local(out), &AtomicBool::new(false)).unwrap();
+        let sealed: serde_json::Value = serde_json::from_slice(&lock::read_file(&d.join("meta.json"), Some(&out)).unwrap()).unwrap();
+        assert_eq!(sealed["recovered"], true);
+        let kept = pictures(&lock::read_file(&d.join("video.h264"), Some(&out)).unwrap());
+        assert_eq!(rows(&lock::read_file(&d.join("frames.jsonl"), Some(&out)).unwrap()), kept, "still paired after thinning");
+        assert!(!d.join(RESUME).exists(), "the checkpoint goes once it's sealed");
+        let listed = scan_in(&root);
+        assert!(listed.iter().any(|p| p.id == "20261223-120000-notepad" && !p.sent && p.program == "Notepad"));
+        assert!(listed.iter().all(|p| !p.id.contains('.')), "what's said waiting isn't a recording");
+    }
+
+    /// The real thing: a separate process records a clip with checkpoints and keeps two sentences
+    /// (one still settling), and is killed mid-clip as `taskkill /F` does. The next start keeps
+    /// the clip cut to its last checkpoint and both sentences as a conversation recording, sealed
+    /// for Projord, and lists both to send.
+    #[test]
+    fn killed_mid_clip_and_mid_sentence() {
+        use base64::Engine;
+        use std::io::{BufRead, Read};
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let root = crate::user_dirs::fresh("tester-killed");
+        let with = lock::new_key().unwrap();
+        let (private, public) = lock::tests::recipient();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["tester::tests::killed_child", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("PANORAM_KILL_DIR", &root)
+            .env("PANORAM_KILL_WITH", b64.encode(with))
+            .env("PANORAM_KILL_PUB", b64.encode(public))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        // The test harness has written "test ... " on the same line before it.
+        while out.read_line(&mut line).unwrap() > 0 && !line.trim_end().ends_with("READY") {
+            line.clear();
+        }
+        assert!(line.trim_end().ends_with("READY"), "the recording process didn't start");
+        // Mid-clip: frames go on past the last checkpoint, then it's killed.
+        std::thread::sleep(Duration::from_millis(400));
+        child.kill().unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success(), "it was killed, not closed");
+
+        let jobs = recover_in(&root, Some(&with));
+        assert_eq!(jobs.len(), 1);
+        let (d, meta, k) = &jobs[0];
+        let frames = assert_whole(d, meta, k);
+        assert!(frames >= 40 && frames % 20 == 0, "cut to a checkpoint: {frames} frames");
+        let id = said::testing::recover(&root).expect("the sentences were kept");
+        let conv = root.join(&id);
+        assert!(lock::sealed_for_projord(&conv.join("meta.json")));
+        let mut said_meta = vec![];
+        lock::Opener::new(lock::Unlock::Private(private, public), std::fs::File::open(conv.join("meta.json")).unwrap())
+            .unwrap()
+            .read_to_end(&mut said_meta)
+            .unwrap();
+        let said_meta: serde_json::Value = serde_json::from_slice(&said_meta).unwrap();
+        let said = said_meta["said"].as_array().unwrap();
+        assert_eq!(said.len(), 2);
+        assert_eq!((said[0]["text"].as_str(), said[0]["reply"].as_str()), (Some("open the downloads folder"), Some("Opened it.")));
+        // Still settling when killed: kept as far as it was known.
+        assert_eq!((said[1]["text"].as_str(), said[1]["replied"].as_bool(), said[1].get("outcome")), (Some("what's the weather"), Some(false), None));
+
+        prepare(d, meta.clone(), Some(k), &lock::To::projord().unwrap(), &AtomicBool::new(false)).unwrap();
+        assert!(sealed(d));
+        let listed = scan_in(&root);
+        let ids: Vec<(&str, bool)> = listed.iter().map(|p| (p.id.as_str(), p.sent)).collect();
+        assert_eq!(listed.len(), 2, "{ids:?}");
+        assert!(listed.iter().all(|p| !p.sent), "both wait to be sent: {ids:?}");
+        println!("kept after the kill: {frames} frames; {ids:?}");
+    }
+
+    /// The process `killed_mid_clip_and_mid_sentence` kills (runs only when it starts it).
+    #[test]
+    #[ignore]
+    fn killed_child() {
+        use base64::Engine;
+        use std::io::Write;
+        let Ok(root) = std::env::var("PANORAM_KILL_DIR") else { return };
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let key32 = |v: &str| -> [u8; 32] { b64.decode(std::env::var(v).unwrap()).unwrap().try_into().unwrap() };
+        let (with, public) = (key32("PANORAM_KILL_WITH"), key32("PANORAM_KILL_PUB"));
+        let root = PathBuf::from(root);
+        let mut f = Fake::new(root.join("20261223-120000-notepad"));
+        let a = said::testing::keep("open the downloads folder", "command");
+        said::reply(Some(a), "Opened it.", Some("pano:local:qwen3.5-4b"));
+        said::testing::keep("what's the weather", "question");
+        said::testing::stage_to(&root, &lock::To::Key("t9".into(), public));
+        loop {
+            f.frame();
+            if f.clip.frames % 20 == 0 {
+                f.checkpoint(&with);
+                if f.clip.frames == 40 {
+                    println!("READY");
+                    let _ = std::io::stdout().flush();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn token_kept_in_the_credential_store() {

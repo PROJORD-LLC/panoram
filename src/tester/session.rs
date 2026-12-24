@@ -90,6 +90,11 @@ impl Session {
     /// programs used in the session up to `now_ms`.
     pub fn for_clip(&mut self, now_ms: i64) -> serde_json::Value {
         self.part += 1;
+        self.peek(now_ms)
+    }
+
+    /// The session as the last clip counted saw it, up to `now_ms`, without counting another.
+    fn peek(&self, now_ms: i64) -> serde_json::Value {
         let mut list = self.stretches.clone();
         if let Some((p, from)) = &self.current {
             if now_ms > *from {
@@ -137,6 +142,16 @@ pub fn end() {
 /// The session part for a kept clip's meta.json, if a session is going.
 pub fn for_clip() -> Option<serde_json::Value> {
     NOW.lock().ok()?.as_mut().map(|s| s.for_clip(now_ms()))
+}
+
+/// What [`for_clip`] would give for the clip being recorded if it ended now, without counting it:
+/// for its checkpoints.
+pub fn for_clip_so_far() -> Option<serde_json::Value> {
+    let now = NOW.lock().ok()?;
+    let s = now.as_ref()?;
+    let mut v = s.peek(now_ms());
+    v["part"] = serde_json::json!(s.part + 1);
+    Some(v)
 }
 
 #[cfg(test)]

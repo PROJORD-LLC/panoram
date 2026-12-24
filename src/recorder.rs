@@ -1043,6 +1043,17 @@ mod imp {
             self.to.local_key().copied()
         }
 
+        /// Makes the clip whole on the disk up to its last frame, and returns each file's length
+        /// there: cut to those lengths, video and inputs still pair frame for frame (the
+        /// Training Program keeps a clip cut so when Panoram ends suddenly).
+        pub fn checkpoint(&mut self) -> Result<Vec<(&'static str, u64)>> {
+            let mut out = vec![("video.h264", self.video.checkpoint()?), ("frames.jsonl", self.lines.checkpoint()?)];
+            if let Some(d) = self.detail.as_mut() {
+                out.push(("detail.h264", d.video.checkpoint()?));
+            }
+            Ok(out)
+        }
+
         pub fn finish(self) -> Result<()> {
             self.video.finish()?;
             self.lines.finish()?;

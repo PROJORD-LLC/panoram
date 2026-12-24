@@ -21,6 +21,10 @@
 //! nonce `0 x 7 | chunk number (u32 BE) | 1 on the last chunk, else 0`. The last chunk is always
 //! shorter than a full one (empty if need be), so a file cut short, chunks swapped, dropped or
 //! changed, or a changed header, fails to open.
+//!
+//! A file locked with a local key may hold several such streams one after another
+//! ([`Sealer::restart`]): a clip being recorded ends one at each checkpoint, so the file cut at
+//! the last checkpoint still opens whole. Files sealed for Projord are always one stream.
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;
@@ -134,6 +138,8 @@ pub struct Sealer<W: Write> {
     buf: Vec<u8>,
     counter: u32,
     written: u64,
+    /// The local key, for starting another stream after this one ([`Sealer::restart`]).
+    local: Option<[u8; 32]>,
 }
 
 impl<W: Write> Sealer<W> {
@@ -160,12 +166,39 @@ impl<W: Write> Sealer<W> {
         let salt = new_key()?;
         let h = header(KIND_LOCAL, "", &salt)?;
         let k = derive(key, &salt, &h)?;
-        Sealer::start(out, k, h)
+        let mut s = Sealer::start(out, k, h)?;
+        s.local = Some(*key);
+        Ok(s)
     }
 
     fn start(mut out: W, key: LessSafeKey, h: Vec<u8>) -> Result<Sealer<W>> {
         out.write_all(&h)?;
-        Ok(Sealer { out, key, buf: Vec::with_capacity(CHUNK + TAG), counter: 0, written: h.len() as u64 })
+        Ok(Sealer { out, key, buf: Vec::with_capacity(CHUNK + TAG), counter: 0, written: h.len() as u64, local: None })
+    }
+
+    /// Ends the stream so far, as [`Sealer::finish`] does, and starts a new one after it in the
+    /// same output, under the same local key with a new salt. Returns where the new one starts:
+    /// the output cut there is whole streams that open (with [`open_file`]). Local keys only: a
+    /// clip being recorded marks its last whole point this way, so a sudden end loses only what
+    /// came after it.
+    pub fn restart(&mut self) -> Result<u64> {
+        let key = self.local.ok_or_else(|| anyhow!("only a stream locked with a local key starts again"))?;
+        if self.buf.len() == CHUNK {
+            self.emit(false)?;
+        }
+        self.emit(true)?;
+        let at = self.written;
+        let salt = new_key()?;
+        let h = header(KIND_LOCAL, "", &salt)?;
+        self.key = derive(&key, &salt, &h)?;
+        self.out.write_all(&h)?;
+        self.written += h.len() as u64;
+        self.counter = 0;
+        Ok(at)
+    }
+
+    pub fn get_ref(&self) -> &W {
+        &self.out
     }
 
     fn emit(&mut self, last: bool) -> io::Result<()> {
@@ -263,6 +296,11 @@ pub struct Opener<R: Read> {
     out: Vec<u8>,
     pos: usize,
     done: bool,
+    /// A local key's file can be several streams one after another ([`Sealer::restart`]): the
+    /// key, to open the next one.
+    local: Option<[u8; 32]>,
+    /// Bytes read past the end of one stream, the start of the next.
+    back: Vec<u8>,
 }
 
 fn bad(what: &str) -> io::Error {
@@ -291,8 +329,12 @@ impl<R: Read> Opener<R> {
         let b32 = &rest[id_len..id_len + 32];
         let mut h = head.to_vec();
         h.extend_from_slice(&rest);
+        let mut local = None;
         let key = match (kind, with) {
-            (KIND_LOCAL, Unlock::Local(k)) => derive(&k, b32, &h)?,
+            (KIND_LOCAL, Unlock::Local(k)) => {
+                local = Some(k);
+                derive(&k, b32, &h)?
+            }
             (KIND_PROJORD, Unlock::Private(private, public)) => {
                 let mut salt = b32.to_vec();
                 salt.extend_from_slice(&public);
@@ -301,12 +343,14 @@ impl<R: Read> Opener<R> {
             (KIND_PROJORD, Unlock::Local(_)) => bail!("sealed for Projord: it can't be opened here"),
             _ => bail!("wrong kind of key"),
         };
-        Ok(Opener { inner, key, counter: 0, out: vec![], pos: 0, done: false })
+        Ok(Opener { inner, key, counter: 0, out: vec![], pos: 0, done: false, local, back: vec![] })
     }
 
-    fn next_chunk(&mut self) -> io::Result<()> {
-        let mut buf = vec![0u8; CHUNK + TAG];
-        let mut got = 0;
+    /// Reads until `buf` is full or the input ends, bytes put back first.
+    fn fill(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut got = self.back.len().min(buf.len());
+        buf[..got].copy_from_slice(&self.back[..got]);
+        self.back.drain(..got);
         while got < buf.len() {
             match self.inner.read(&mut buf[got..]) {
                 Ok(0) => break,
@@ -315,14 +359,43 @@ impl<R: Read> Opener<R> {
                 Err(e) => return Err(e),
             }
         }
+        Ok(got)
+    }
+
+    /// The next stream of a local key's file: its header, and the key it gives.
+    fn next_stream(&mut self) -> io::Result<()> {
+        let key = self.local.ok_or_else(|| bad("locked file has extra bytes"))?;
+        let mut h = [0u8; 6 + 32 + 4];
+        if self.fill(&mut h)? < h.len() || h[..4] != MAGIC[..] || h[4] != KIND_LOCAL || h[5] != 0 {
+            return Err(bad("locked file has extra bytes"));
+        }
+        if u32::from_be_bytes(h[38..42].try_into().unwrap_or_default()) as usize != CHUNK {
+            return Err(bad("unknown chunk size"));
+        }
+        self.key = derive(&key, &h[6..38], &h).map_err(|e| bad(&e.to_string()))?;
+        self.counter = 0;
+        Ok(())
+    }
+
+    fn next_chunk(&mut self) -> io::Result<()> {
+        let mut buf = vec![0u8; CHUNK + TAG];
+        let got = self.fill(&mut buf)?;
         // A full chunk is never the last; a short one always is.
         let last = got < CHUNK + TAG;
         if got < TAG {
             return Err(bad("locked file cut short"));
         }
         buf.truncate(got);
+        // Kept for a local key's file, where another stream may start inside what was read.
+        let read = self.local.map(|_| buf.clone());
         let n = nonce(self.counter, last);
-        let plain = self.key.open_in_place(n, Aad::empty(), &mut buf).map_err(|_| bad("locked file changed, cut short or the wrong key"))?;
+        let plain = match self.key.open_in_place(n, Aad::empty(), &mut buf) {
+            Ok(p) => p,
+            Err(_) => match read {
+                Some(read) => return self.stream_ends_in(read),
+                None => return Err(bad("locked file changed, cut short or the wrong key")),
+            },
+        };
         let len = plain.len();
         buf.truncate(len);
         self.out = buf;
@@ -330,12 +403,34 @@ impl<R: Read> Opener<R> {
         self.counter = self.counter.checked_add(1).ok_or_else(|| bad("too long"))?;
         if last {
             let mut extra = [0u8; 1];
-            if self.inner.read(&mut extra)? != 0 {
+            if self.fill(&mut extra)? != 0 {
                 return Err(bad("locked file has extra bytes"));
             }
             self.done = true;
         }
         Ok(())
+    }
+
+    /// `read` didn't open as this stream's next chunk: in a local key's file, it may hold this
+    /// stream's last chunk and the start of the next stream. Where that one's header starts, the
+    /// chunk before it must open as a last one; the rest is put back and the next stream starts.
+    fn stream_ends_in(&mut self, read: Vec<u8>) -> io::Result<()> {
+        for at in TAG..read.len().saturating_sub(MAGIC.len() - 1) {
+            if !read[at..].starts_with(MAGIC) {
+                continue;
+            }
+            let mut chunk = read[..at].to_vec();
+            let Ok(plain) = self.key.open_in_place(nonce(self.counter, true), Aad::empty(), &mut chunk) else { continue };
+            let len = plain.len();
+            chunk.truncate(len);
+            let mut rest = read[at..].to_vec();
+            rest.append(&mut self.back);
+            self.back = rest;
+            self.out = chunk;
+            self.pos = 0;
+            return self.next_stream();
+        }
+        Err(bad("locked file changed, cut short or the wrong key"))
     }
 }
 
@@ -430,6 +525,27 @@ impl FileOut {
         };
         f.flush()?;
         Ok(())
+    }
+
+    /// Makes everything written so far whole on the disk and returns the file's length at that
+    /// point: cut there, the file opens with all of it (a locked file ends its stream and starts
+    /// another, [`Sealer::restart`]). Written through to the disk, so a power cut keeps it too.
+    pub fn checkpoint(&mut self) -> Result<u64> {
+        let at = match self {
+            FileOut::Plain(f) => {
+                f.flush()?;
+                use std::io::Seek;
+                f.get_mut().stream_position()?
+            }
+            FileOut::Locked(s) => s.restart()?,
+        };
+        self.flush()?;
+        let file = match self {
+            FileOut::Plain(f) => f.get_ref(),
+            FileOut::Locked(s) => s.get_ref().get_ref(),
+        };
+        file.sync_data()?;
+        Ok(at)
     }
 }
 
@@ -571,6 +687,75 @@ pub mod tests {
         assert!(unlock_bytes(&new_key().unwrap(), &locked).is_err(), "wrong key");
         let (data, _, _) = sealed(&plain);
         assert!(unlock_bytes(&key, &data).is_err(), "Projord's files don't open locally");
+    }
+
+    /// A local key's file of several streams opens whole, and cut where any stream ends it
+    /// opens with everything before; cut anywhere else, it doesn't. Projord's files stay one
+    /// stream each.
+    #[test]
+    fn restarted_streams() {
+        let key = new_key().unwrap();
+        let plain = sample(5 * CHUNK + 333);
+        // Where streams end: mid-chunk, right on a chunk's end, twice in a row, at the very start.
+        let cuts = [0, 1000, CHUNK, CHUNK, 2 * CHUNK + 17, 4 * CHUNK - 1];
+        let mut s = Sealer::local(&key, vec![]).unwrap();
+        let mut marks = vec![];
+        let mut done = 0;
+        for &c in &cuts {
+            for piece in plain[done..c].chunks(7919) {
+                s.write_all(piece).unwrap();
+            }
+            done = c;
+            marks.push((s.restart().unwrap() as usize, c));
+        }
+        s.write_all(&plain[done..]).unwrap();
+        let (data, _) = s.finish().unwrap();
+        let open_local = |d: &[u8]| -> io::Result<Vec<u8>> {
+            let mut out = vec![];
+            Opener::local(&key, d).map_err(|e| bad(&e.to_string()))?.read_to_end(&mut out)?;
+            Ok(out)
+        };
+        assert_eq!(open_local(&data).unwrap(), plain, "the whole file");
+        for (at, upto) in marks {
+            assert_eq!(open_local(&data[..at]).unwrap(), &plain[..upto], "cut at the stream ending at {upto}");
+            // A stream's header alone after it, or a cut inside its chunk, doesn't open.
+            assert!(open_local(&data[..at + 20]).is_err(), "cut inside the next header, after {upto}");
+        }
+        assert!(open_local(&data[..data.len() - 5]).is_err(), "cut inside the last chunk");
+        // The wrong key opens none of it.
+        assert!(Opener::local(&new_key().unwrap(), &data[..]).map(|mut o| o.read_to_end(&mut vec![])).map_or(true, |r| r.is_err()));
+        // Two streams sealed for Projord, one after the other, don't open as one file.
+        let (a, k, p) = sealed(&plain[..100]);
+        let mut two = a.clone();
+        two.extend_from_slice(&a);
+        assert!(open(&two, k, p).is_err());
+        // A Projord stream can't be restarted.
+        let (_, p2) = recipient();
+        assert!(Sealer::to("t9", &p2, vec![]).unwrap().restart().is_err());
+    }
+
+    /// A file being written: its checkpoint is where it's whole, on disk.
+    #[test]
+    fn file_checkpoints() {
+        let dir = crate::user_dirs::fresh("lock-checkpoint");
+        let key = new_key().unwrap();
+        let path = dir.join("v.bin");
+        let mut f = FileOut::create(&path, &To::Local(key)).unwrap();
+        f.write_all(&sample(100_000)).unwrap();
+        let at = f.checkpoint().unwrap();
+        f.write_all(&sample(5_000)).unwrap();
+        // Ended suddenly: the file as it is on disk, cut at the checkpoint, opens.
+        let on_disk = std::fs::read(&path).unwrap();
+        assert!(on_disk.len() as u64 >= at);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(at).unwrap();
+        drop(file);
+        assert_eq!(read_file(&path, Some(&key)).unwrap(), sample(100_000));
+        drop(f);
+        // Plain files too.
+        let mut p = FileOut::create(&dir.join("p.txt"), &To::Plain).unwrap();
+        p.write_all(b"abc").unwrap();
+        assert_eq!(p.checkpoint().unwrap(), 3);
     }
 
     /// The production key slot exists and its id is the one written; a build without the key set
