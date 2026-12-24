@@ -624,7 +624,10 @@ pub(crate) fn to_mono(samples: impl Iterator<Item = f32>, channels: usize) -> Ve
         .collect()
 }
 
-/// Energy-based voice activity detection with an adaptive noise floor.
+/// Voice activity detection: a frame is voice when it's louder than the room's noise floor (which
+/// adapts) and the speech detector (speaking.rs) hears speech in it, so game sounds, music, taps
+/// and thumps don't open an utterance or the bubble, however loud or pitched they are. At a rate
+/// other than the detector's, loudness alone decides.
 pub(crate) fn vad_loop(
     rx: &Receiver<Vec<f32>>,
     rate: usize,
@@ -653,6 +656,7 @@ pub(crate) fn vad_loop(
     let mut pitch = 0.4f32;
     // Pitched frames in the sound so far: enough of them means someone is talking.
     let mut pitched = 0usize;
+    let mut detector = if rate == crate::speaking::RATE { crate::speaking::Detector::new() } else { None };
 
     while running.load(Ordering::Relaxed) {
         let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
@@ -671,7 +675,12 @@ pub(crate) fn vad_loop(
             } else {
                 (noise * 3.0).max(0.008)
             };
-            let voiced = rms > threshold;
+            let loud = rms > threshold;
+            // Speech to the detector: a higher bar to start than to keep going, as for loudness.
+            let says = detector.as_mut().is_none_or(|d| {
+                d.hear(&frame) >= if in_speech { crate::speaking::KEEP } else { crate::speaking::START }
+            });
+            let voiced = loud && says;
             let mut has_pitch = false;
             if voiced {
                 if let Some(hz) = meter::estimate_pitch(&frame, rate) {
@@ -694,7 +703,9 @@ pub(crate) fn vad_loop(
             on_frame(rms, voiced, has_pitch);
 
             if !in_speech {
-                if !voiced {
+                // By loudness alone: a loud game that isn't speech mustn't raise the floor a
+                // voice has to clear.
+                if !loud {
                     noise = (noise * 0.95 + rms * 0.05).clamp(0.0005, 0.05);
                 }
                 preroll.extend(frame.iter().copied());
@@ -787,6 +798,42 @@ pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::sounds_unfinished;
+
+    /// What the voice detection makes of `pcm` (16 kHz): the stretches it opened, and whether
+    /// the bubble was ever told someone is talking.
+    fn heard(pcm: &[f32]) -> (usize, bool) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for f in pcm.chunks(480) {
+            tx.send(f.to_vec()).unwrap();
+        }
+        // A second of quiet to close the last stretch.
+        tx.send(vec![0.0; 16_000]).unwrap();
+        drop(tx);
+        let meter = crate::meter::VoiceMeter::new();
+        let talking = std::cell::Cell::new(false);
+        let mut opened = 0;
+        let running = std::sync::atomic::AtomicBool::new(true);
+        super::vad_loop(&rx, 16_000, &running, &meter, |_| {}, |_, _, _| talking.set(talking.get() || meter.read().active), |_| {}, |_, _| {
+            opened += 1;
+            true
+        });
+        (opened, talking.get())
+    }
+
+    /// Bass thumps (a game's chopping through a speaker) are loud and pitched, but not speech: they
+    /// open nothing, while Pano's voice saying "Pano, open Chrome." opens one stretch and the
+    /// bubble (tests/speaking/reference.bin: hiss, the speech, then thumps).
+    #[test]
+    fn thumps_open_nothing_and_speech_does() {
+        let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
+        let n = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
+        let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let (speech, thumps) = pcm.split_at(n - 16_000);
+        // Louder than the voice, three times over.
+        let loud: Vec<f32> = thumps.repeat(3).iter().map(|s| (s * 2.0).clamp(-1.0, 1.0)).collect();
+        assert_eq!(heard(&loud), (0, false), "thumps opened a stretch or the bubble");
+        assert_eq!(heard(speech), (1, true));
+    }
 
     /// A voice has a pitch for most of a word; hiss and a sharp click don't.
     #[test]

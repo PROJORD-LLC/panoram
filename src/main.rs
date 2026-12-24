@@ -126,6 +126,7 @@ mod vault;
 mod voice;
 mod voices;
 mod speaker;
+mod speaking;
 mod spoken;
 mod daisy;
 mod uncover;
