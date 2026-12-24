@@ -46,7 +46,8 @@ fn state() -> State {
     }
 }
 
-fn queue(a: Action) {
+/// Asks for an action as if it were picked from the menu (also the taskbar button's close).
+pub(crate) fn queue(a: Action) {
     if let Ok(mut q) = ACTIONS.lock() {
         q.push(a);
     }

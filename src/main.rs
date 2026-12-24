@@ -617,8 +617,8 @@ fn main() -> eframe::Result {
 }
 
 /// Whether Panoram gets a taskbar button: opened by the user (not by the computer at sign-in), so it
-/// can be pinned. The button shows nothing; clicking it turns Pano on, and closing it leaves Panoram
-/// running by the clock. Not on a Mac, where the Dock already has Panoram's icon.
+/// can be pinned. The button shows nothing; clicking it turns Pano on or puts it to sleep, and
+/// closing it quits Panoram. Not on a Mac, where the Dock icon does the same (link.rs).
 fn taskbar_button_wanted() -> bool {
     !cfg!(target_os = "macos") && !std::env::args().any(|a| a == autostart::AT_SIGN_IN)
 }
@@ -997,9 +997,25 @@ impl App {
         self.ui.status("Asleep");
     }
 
+    /// Pano is on and listening (not asleep, not off): what the tray icon shows as awake.
+    fn awake(&self) -> bool {
+        self.sleeper.is_none() && (self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()))
+    }
+
+    /// Switches Pano between on and asleep: the taskbar button, or the Dock icon on a Mac.
+    fn toggle(&mut self, ctx: &egui::Context, from: &str) {
+        if self.awake() {
+            self.ui.log(format!("{from} clicked: going to sleep."));
+            self.go_to_sleep(ctx, true);
+        } else {
+            self.ui.log(format!("{from} clicked: turning on."));
+            self.turn_on();
+        }
+    }
+
     /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
-    /// off screen: clicking the button restores it, which turns Pano on and minimizes it again.
-    /// Closing it takes the button away; Panoram keeps running by the clock.
+    /// off screen: clicking the button restores it, which turns Pano on (or puts it to sleep when
+    /// it's on) and minimizes it again. Closing it quits Panoram.
     fn taskbar_button(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         // The picture over the button: the bubble, not the empty window (taskbar_thumb.rs).
         #[cfg(windows)]
@@ -1015,19 +1031,18 @@ impl App {
         let _ = frame;
         let (close, minimized) = ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
         if close && !self.quitting {
+            // Quits as the tray icon's Quit does: held open until the bar has closed and the
+            // quit chime played.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.taskbar_button = false;
-            taskbar_thumb::stop();
-            self.ui.log("Taskbar button closed: Panoram keeps running by the clock.");
+            self.ui.log("Taskbar button closed: quitting.");
+            tray::queue(tray::Action::Quit);
             return;
         }
         match minimized {
             Some(true) => self.taskbar_armed = true,
             Some(false) => {
                 if std::mem::take(&mut self.taskbar_armed) {
-                    self.ui.log("Taskbar button clicked: turning on.");
-                    self.turn_on();
+                    self.toggle(ctx, "Taskbar button");
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
@@ -1254,6 +1269,11 @@ impl eframe::App for App {
         // Without the window, starting Panoram again (or a panoram:// link) turns it on.
         if link::take_show() {
             self.turn_on();
+        }
+        // macOS: the Dock icon does what the taskbar button does elsewhere.
+        link::listen_for_dock();
+        if link::take_toggle() {
+            self.toggle(ctx, "Dock icon");
         }
         tray::set_state(if self.sleeper.is_some() {
             tray::State::Asleep

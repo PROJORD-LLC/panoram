@@ -12,7 +12,8 @@
 //! window and exits. The signal carries no text. Windows: a named mutex finds the first copy and a
 //! message-only window receives the signal. macOS and Linux: a private socket in the user's own
 //! folder. macOS also sends a link to the copy that's running by itself; Panoram answers that
-//! event the same way.
+//! event the same way. A click on the Dock icon while Panoram runs (macOS's reopen event) switches
+//! Pano between on and asleep instead.
 //!
 //! `Panoram --quit` asks the running copy to close as Quit does, quietly (no chime), and waits
 //! for it to finish: the Training Program's clip and sentences are sealed first (tester.rs). It
@@ -84,6 +85,32 @@ fn request_quit() {
 /// Ok(true): it closed; Ok(false): none was running.
 pub fn quit_running(wait: std::time::Duration) -> anyhow::Result<bool> {
     imp::quit_running(wait)
+}
+
+/// Set when Pano should switch between on and asleep (the Dock icon clicked, macOS).
+static TOGGLE: AtomicBool = AtomicBool::new(false);
+
+/// Whether Pano should switch between on and asleep this frame.
+pub fn take_toggle() -> bool {
+    TOGGLE.swap(false, Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+fn request_toggle() {
+    TOGGLE.store(true, Ordering::Relaxed);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// Once the event loop runs (macOS): a click on the Dock icon while Panoram runs switches Pano
+/// between on and asleep, as the taskbar button does on Windows and Linux.
+pub fn listen_for_dock() {
+    #[cfg(target_os = "macos")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(mac::listen_for_dock);
+    }
 }
 
 fn request_show() {
@@ -425,6 +452,9 @@ mod mac {
 
     /// 'GURL', both the event class and the event ID.
     const GURL: u32 = u32::from_be_bytes(*b"GURL");
+    /// kCoreEventClass and kAEReopenApplication: the Dock icon clicked while Panoram runs.
+    const AEVT: u32 = u32::from_be_bytes(*b"aevt");
+    const RAPP: u32 = u32::from_be_bytes(*b"rapp");
 
     define_class!(
         #[unsafe(super(NSObject))]
@@ -436,26 +466,36 @@ mod mac {
             fn handle_get_url(&self, _event: &AnyObject, _reply: &AnyObject) {
                 super::request_show();
             }
+
+            #[unsafe(method(handleReopenEvent:withReplyEvent:))]
+            fn handle_reopen(&self, _event: &AnyObject, _reply: &AnyObject) {
+                super::request_toggle();
+            }
         }
     );
 
-    /// Installed before the window's event loop starts, so a link that starts Panoram is caught too.
-    pub fn listen_for_links() {
+    /// Sets a handler for one kind of Apple Event. The manager doesn't keep the handler alive, so
+    /// it lives as long as Panoram.
+    fn install(selector: objc2::runtime::Sel, class: u32, id: u32) {
         let Some(cls) = AnyClass::get(c"NSAppleEventManager") else { return };
         unsafe {
             let handler: Retained<LinkHandler> = msg_send![LinkHandler::class(), new];
             let mgr: *mut AnyObject = msg_send![cls, sharedAppleEventManager];
             let Some(mgr) = mgr.as_ref() else { return };
-            let _: () = msg_send![
-                mgr,
-                setEventHandler: &*handler,
-                andSelector: sel!(handleGetURLEvent:withReplyEvent:),
-                forEventClass: GURL,
-                andEventID: GURL
-            ];
-            // The manager doesn't keep the handler alive; it lives as long as Panoram.
+            let _: () = msg_send![mgr, setEventHandler: &*handler, andSelector: selector, forEventClass: class, andEventID: id];
             std::mem::forget(handler);
         }
+    }
+
+    /// Installed before the window's event loop starts, so a link that starts Panoram is caught too.
+    pub fn listen_for_links() {
+        install(sel!(handleGetURLEvent:withReplyEvent:), GURL, GURL);
+    }
+
+    /// Installed once the app has finished launching: AppKit sets its own reopen handler while it
+    /// launches, which would replace one set earlier.
+    pub fn listen_for_dock() {
+        install(sel!(handleReopenEvent:withReplyEvent:), AEVT, RAPP);
     }
 }
 

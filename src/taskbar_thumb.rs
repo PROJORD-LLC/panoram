@@ -47,14 +47,6 @@ fn refresh() {
     }
 }
 
-/// The button went away: stop handing over pictures.
-pub fn stop() {
-    ACTIVE.store(false, Ordering::Relaxed);
-    if let Ok(mut l) = LAST.lock() {
-        *l = None;
-    }
-}
-
 /// Fits `w`×`h` into `max_w`×`max_h`, keeping its shape, at most twice its size.
 fn fit(w: usize, h: usize, max_w: usize, max_h: usize) -> (usize, usize) {
     let k = (max_w as f32 / w.max(1) as f32).min(max_h as f32 / h.max(1) as f32).min(2.0);
