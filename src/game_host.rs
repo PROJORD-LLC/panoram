@@ -181,6 +181,14 @@ pub fn start(name: &str, level_word: Option<&str>, draw: Option<u64>) -> Result<
     Ok(line)
 }
 
+/// Starts a game and says its first line: what the AI is told, or why not. The one way the AI's
+/// tools show a game (`start_game`, and a game asked for as a connector).
+pub fn show(name: &str, level_word: Option<&str>, draw: Option<u64>) -> Result<String, String> {
+    let line = start(name, level_word, draw)?;
+    say(line.clone());
+    Ok(format!("The game is showing in the bubble. Pano already said: \"{line}\""))
+}
+
 /// Takes the game down (the `quit_game` tool). False when none showed.
 pub fn quit() -> bool {
     crate::game_sound::stop();
