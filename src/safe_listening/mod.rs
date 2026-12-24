@@ -88,7 +88,6 @@ pub fn set(on: bool) {
     if !on {
         apps::restore_all();
     }
-    crate::tray::refresh();
 }
 
 /// Milliseconds since Panoram started (a clock for "when did that last happen").

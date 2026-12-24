@@ -4,9 +4,9 @@
 //! data and the card look the Wallet's site draws (shared/wallet-look.js there), so the bubble's
 //! card (paycard.rs) matches wallet.projord.com's.
 //!
-//! A card's nickname and colour are the person's own, sealed on their devices (e2e.rs). Panoram
-//! shows them when this computer has the account's key; without it, the card shows in its default
-//! colour with its kind ("Credit").
+//! A card's front shows its company (the network) top left and its kind ("Credit") top right, as
+//! the site does. A colour the person chose earlier is sealed on their devices (e2e.rs); Panoram
+//! uses it when this computer has the account's key, otherwise the card's default colour.
 //!
 //! Buying (connectors/builtin.rs): when Stripe's checkout offers saved cards
 //! (`checkout_shows_saved_cards`), the question before it opens shows the default card and names
@@ -101,10 +101,12 @@ pub struct Wallet {
 /// What the bubble draws: one card's front.
 #[derive(Debug, Clone)]
 pub struct Face {
-    pub title: String,
+    /// Top left: the card's company (its network, "Visa"); drawn at the layout's `title` spot.
+    pub company: String,
     pub number: String,
     pub expiry: String,
-    pub network: String,
+    /// Top right: its kind ("Credit", "Debit"); drawn right-aligned at the layout's `network` spot.
+    pub kind: String,
     pub from: [f32; 3],
     pub to: [f32; 3],
     pub ink: [f32; 3],
@@ -143,20 +145,19 @@ impl Wallet {
             .unwrap_or(Value::Null)
     }
 
-    /// A card's front, with the person's nickname and colour when they can be read here.
+    /// A card's front, in the person's colour when it can be read here.
     pub fn face(&self, card: &CardInfo, mine: &Value) -> Option<Face> {
         let own = &mine["cards"][&card.id];
         let finish_id = own["finish"].as_str().unwrap_or(&card.finish);
         let f = self.look.finishes.iter().find(|f| f.id == finish_id).or_else(|| self.look.finishes.iter().find(|f| f.id == card.finish)).or(self.look.finishes.first())?;
-        let nickname = own["nickname"].as_str().map(str::trim).filter(|n| !n.is_empty());
         Some(Face {
-            title: nickname.map(|n| n.chars().take(24).collect()).unwrap_or_else(|| kind_name(&card.funding).to_string()),
+            company: card.network.clone(),
             number: format!("•••• {}", card.last4),
             expiry: match (card.exp_month, card.exp_year) {
                 (Some(m), Some(y)) => format!("{m:02}/{:02}", y % 100),
                 _ => String::new(),
             },
-            network: card.network.clone(),
+            kind: kind_name(&card.funding).to_string(),
             from: hex(&f.from)?,
             to: hex(&f.to)?,
             ink: hex(&f.ink)?,
@@ -237,16 +238,16 @@ pub(crate) mod tests {
         let card = w.default_card().unwrap();
         assert_eq!(card.spoken, "Visa ending in 4242");
         let face = w.face(card, &Value::Null).unwrap();
-        assert_eq!((face.title.as_str(), face.number.as_str(), face.expiry.as_str(), face.network.as_str()), ("Credit", "•••• 4242", "08/29", "Visa"));
+        assert_eq!((face.company.as_str(), face.number.as_str(), face.expiry.as_str(), face.kind.as_str()), ("Visa", "•••• 4242", "08/29", "Credit"));
         assert_eq!(face.from, [61.0, 134.0, 255.0]);
     }
 
     #[test]
-    fn the_persons_own_name_and_colour_win() {
+    fn the_persons_own_colour_wins() {
         let w = sample();
-        let mine = serde_json::json!({ "cards": { "pm_bbbbbbbb": { "nickname": " Travel ", "finish": "gold" } } });
+        let mine = serde_json::json!({ "cards": { "pm_bbbbbbbb": { "finish": "gold" } } });
         let face = w.face(&w.cards[1], &mine).unwrap();
-        assert_eq!(face.title, "Travel");
+        assert_eq!(face.company, "American Express");
         assert_eq!(face.ink, [42.0, 33.0, 15.0]);
         // A colour this copy doesn't know falls back to the card's own.
         let odd = serde_json::json!({ "cards": { "pm_bbbbbbbb": { "finish": "neon" } } });

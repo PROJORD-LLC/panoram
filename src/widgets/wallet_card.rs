@@ -186,10 +186,10 @@ impl Shown {
                 }
             }
         };
-        put(&face.title, l.title, false);
+        put(&face.company, l.title, false);
         put(&face.number, l.number, false);
         put(&face.expiry, l.expiry, false);
-        put(&face.network, l.network, true);
+        put(&face.kind, l.network, true);
         // The words, then the light that stays put on the card: a glow at the top left and a
         // hairline along the top edge, as on the site's card. Done once, here, so a frame only
         // reads one picture.
@@ -455,7 +455,7 @@ mod tests {
 
     fn face() -> Face {
         let w = crate::wallet::tests::sample();
-        w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap()
+        w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": {} } })).unwrap()
     }
 
     #[test]
@@ -547,9 +547,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let w = crate::wallet::tests::sample();
         let faces = [
-            ("visa", w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": { "nickname": "Travel" } } })).unwrap()),
+            ("visa", w.face(&w.cards[0], &serde_json::json!({ "cards": { "pm_aaaaaaaa": {} } })).unwrap()),
             ("amex", w.face(&w.cards[1], &serde_json::Value::Null).unwrap()),
-            ("gold", w.face(&w.cards[1], &serde_json::json!({ "cards": { "pm_bbbbbbbb": { "nickname": "Work", "finish": "gold" } } })).unwrap()),
+            ("gold", w.face(&w.cards[1], &serde_json::json!({ "cards": { "pm_bbbbbbbb": { "finish": "gold" } } })).unwrap()),
         ];
         for (name, f) in faces {
             for (i, at) in [0.15f32, 0.45, 0.9, 2.0, 3.5, 5.0, 6.5, 8.0, 9.5].iter().enumerate() {
