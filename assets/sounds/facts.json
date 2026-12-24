@@ -164,7 +164,7 @@
         "start": "pub fn after_speech("
       }
     ],
-    "code_sha256": "7f3a5e151911d464f10dffb80c753f79b2b03a38c303b08df7eaaff3ec8996f6",
+    "code_sha256": "25ea0c33b67aa1311930257cd47598a83d5ca121e92f07da03de6dea088e1a55",
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
