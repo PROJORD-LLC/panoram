@@ -6,8 +6,8 @@
 //
 // Before signing, it checks the record: the audio's fingerprint matches, the clip is a plausible
 // length, the notice is one Panoram really shows (its fingerprint is in NOTICES), the terms version
-// is the current one (for joining the Training Program, any from TRAINING_TERMS_ACCEPTED_FROM to
-// the current one, while copies showing the older terms are in use), it was said after that
+// is one it still accepts (any from TERMS_ACCEPTED_FROM, or TRAINING_TERMS_ACCEPTED_FROM for joining
+// the Training Program, to the current one, while copies showing the older terms are in use), it was said after that
 // version was published and not in the future, its seal checks out with the copy's first key,
 // and its own transcription of the clip (a different model from Panoram's) also hears a clear
 // agreement. It never compares voices: no voiceprints are made.
@@ -91,7 +91,7 @@
 // (its hash is private.job_keys 'lessons'). Until they're retired, the old names (RECEIPT_KEY,
 // ADMIN_SECRET, LOCK_KEY_<ID>, LESSONS_KEY, REPORT_KEY) work too (../shared/env.js). Rotation:
 // docs/keys.md.
-// Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
+// Vars (wrangler.jsonc): TERMS_VERSION, TERMS_ACCEPTED_FROM, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
 // comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_ACCEPTED_FROM, TRAINING_TERMS_PUBLISHED,
 // TRAINING_NOTICES, TRAINING_EARLY_KEYS, RECEIPT_KEY_ID, PROJORD_LOCK_PUBLIC_KEY (the public half
 // of PROJORD_LOCK_KEY_P1, to seal records before they're kept). Bindings: BUCKET
@@ -353,13 +353,12 @@ export async function recording(rec, env) {
   }
 }
 
-/** The oldest terms version a record of this kind still gets a receipt for: for joining the
- * Training Program TRAINING_TERMS_ACCEPTED_FROM (empty or above the current: the current one),
- * for Panoram's terms the current one. */
+/** The oldest terms version a record of this kind still gets a receipt for:
+ * TRAINING_TERMS_ACCEPTED_FROM for joining the Training Program, TERMS_ACCEPTED_FROM for
+ * Panoram's terms (empty or above the current: the current one). */
 export function acceptedFrom(rec, env) {
   const current = Number(isTraining(rec) ? env.TRAINING_TERMS_VERSION : env.TERMS_VERSION);
-  if (!isTraining(rec)) return current;
-  const from = Number(env.TRAINING_TERMS_ACCEPTED_FROM);
+  const from = Number(isTraining(rec) ? env.TRAINING_TERMS_ACCEPTED_FROM : env.TERMS_ACCEPTED_FROM);
   return Number.isInteger(from) && from > 0 && from <= current ? from : current;
 }
 

@@ -46,7 +46,10 @@
     "ACCOUNTS_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_zkcZ9BrhtlgDJrKi3hVtcA_Cj-yIg77",
     "CALLSIES_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_yAqrctfCQ0Gs8GPprtGJ5Q_d3vRwUu7",
     // Raise with config::TERMS_VERSION in the same release.
-    "TERMS_VERSION": "4",
+    "TERMS_VERSION": "5",
+    // The oldest terms version agreement records still get a receipt for, while copies of
+    // Panoram asking for it are in use (version 4: copies released before version 5).
+    "TERMS_ACCEPTED_FROM": "4",
     // The id of the key in the RECEIPT_KEY secret, signed into every receipt. Change it together
     // with RECEIPT_KEY, after its public half is in Panoram (agreement.rs RECEIPT_KEYS) and the
     // tester service (RECEIPT_KEYS) under this id (docs/keys.md).
