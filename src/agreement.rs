@@ -222,7 +222,9 @@ pub fn wants_notice_again(heard: &str) -> bool {
 pub const TRAINING: &str = "training";
 
 /// [`Record::kind`] for agreeing to one of Projord's connectors' own terms: this, then the
-/// connector's slug ("connector:ad-skipper"; connectors/terms.rs).
+/// connector's slug ("connector:ad-skipper"). No connector has terms of its own now (Projord's
+/// own come under Panoram's Terms, Dec 23, 2026), so Panoram makes no such record; the kind stays
+/// while the agreement service still accepts it (docs/STATUS.md).
 pub const CONNECTOR: &str = "connector:";
 
 /// Whether `kind` names one of Projord's connectors by a well-formed slug.
@@ -660,7 +662,7 @@ pub fn load_pending() -> Option<Record> {
     }
 }
 
-/// Reads any kept record (connectors/terms.rs keeps its own): `Ok(None)` if there's none, `Err`
+/// Reads any kept record: `Ok(None)` if there's none, `Err`
 /// if there's one that doesn't check out as sealed by this copy (`key`).
 pub(crate) fn read_record(path: &std::path::Path, key: Option<&str>) -> std::result::Result<Option<Record>, &'static str> {
     let file = match std::fs::File::open(path) {

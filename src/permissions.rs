@@ -1,7 +1,7 @@
 //! What a widget or connector may do, in plain words, and which items Projord approved for "Can
 //! interrupt" (owner, Dec 23, 2026). A copy, word for word, of the one source: the projord repo's
 //! `js/data/connectors.js` (`PERMISSIONS`, `PERMISSION_STATES`, `ITEM_PERMISSIONS`), which
-//! Connections on accounts.projord.com and each connector's terms page use too. Change the words
+//! Connections on accounts.projord.com uses too. Change the words
 //! there first; projord's `npm run check:permissions` fails while this copy differs.
 //!
 //! - `can-interrupt` is the only one that needs a yes (interruptions.rs). An item not in

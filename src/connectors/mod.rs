@@ -26,7 +26,6 @@ pub mod metronome;
 pub mod oauth;
 pub mod registry;
 pub mod sounds;
-pub mod terms;
 
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
@@ -63,7 +62,8 @@ pub const CHECKED: &[Known] = &[
     Known { id: crate::flights::ID, name: "Flight status", url: "", about: crate::flights::UNWRITTEN, heard: &["flight status", "flights"], ask_always: &[] },
     // Built in too: timers and alarms (clock/). Its tools stay direct ones (brain.rs); what it's for is the open model's to write.
     Known { id: crate::clock::ID, name: "Clock", url: "", about: crate::clock::tool::UNWRITTEN, heard: &["clock", "the clock", "alarm clock", "clock connector"], ask_always: &[] },
-    // Made by Projord, working on this computer ([`MADE`]).
+    // Made by Projord, working on this computer: Ad Skipper turns on and off ([`MADE`]); the
+    // metronome and Sound Search are part of Panoram, always on ([`ALWAYS_ON`]).
     Known {
         id: crate::skip_ads::ID,
         name: "Ad Skipper",
@@ -108,10 +108,12 @@ pub const CHECKED: &[Known] = &[
     Known { id: "todoist", name: "Todoist", url: "https://ai.todoist.net/mcp", about: "your Todoist tasks and projects", heard: &["todoist", "to doist", "todo ist", "to do ist"], ask_always: &[] },
 ];
 
-/// Connectors Projord makes that work on this computer by themselves: nothing to sign in to.
-/// Connecting one turns it on and disconnecting turns it off, and it stays as it was left
-/// (made.json). While it's on, its tools (if it has any) are the AI's, like a connected service's.
-/// Each is in [`CHECKED`] too, under the same id, with an empty address.
+/// Connectors Projord makes that work on this computer by themselves and act without being asked
+/// each time (Ad Skipper presses Skip on every ad): nothing to sign in to and nothing to agree to,
+/// since Panoram's own Terms cover them (owner, Dec 23, 2026). Connecting one turns it on and
+/// disconnecting turns it off, and it stays as it was left (made.json). They have no tools.
+/// Each is in [`CHECKED`] too, under the same id, with an empty address. Projord's connectors that
+/// only act when the AI calls their tools are part of Panoram instead ([`ALWAYS_ON`]).
 pub struct Made {
     pub id: &'static str,
     /// Turns it on or off.
@@ -119,11 +121,6 @@ pub struct Made {
     /// What Pano says when it's connected, and disconnected.
     pub on_line: &'static str,
     pub off_line: &'static str,
-    /// Its tools for the AI while it's on, and what runs them.
-    pub tools: fn() -> Vec<mcp::Tool>,
-    pub call: CallFn,
-    /// Its own folders in Panoram's data folder (the installed-items list deletes them with it).
-    pub files: &'static [&'static str],
 }
 
 /// What runs one of Projord's own connectors' tools.
@@ -137,42 +134,70 @@ fn no_call(tool: &str, _: &Value, _: &UiHandle, _: &crate::voice::Speak) -> Resu
     bail!("it has no tool called {tool}")
 }
 
-pub const MADE: &[Made] = &[
-    Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE, tools: no_tools, call: no_call, files: &[] },
-    Made { id: metronome::ID, set: metronome::set_enabled, on_line: metronome::ON_LINE, off_line: metronome::OFF_LINE, tools: metronome::tools, call: metronome::call , files: &[] },
-    Made { id: sounds::ID, set: crate::found_sounds::set_enabled, on_line: crate::found_sounds::ON_LINE, off_line: crate::found_sounds::OFF_LINE, tools: crate::found_sounds::tools, call: crate::found_sounds::call, files: &[sounds::DIR] },
-];
+pub const MADE: &[Made] = &[Made { id: crate::skip_ads::ID, set: crate::skip_ads::set_enabled, on_line: crate::skip_ads::ON_LINE, off_line: crate::skip_ads::OFF_LINE }];
 
 fn projord_call(tool: &str, args: &Value, ui: &UiHandle, _: &crate::voice::Speak) -> Result<Out> {
     builtin::call(tool, args, ui)
 }
 
-/// Projord's connectors that are always on (nothing to connect): their tools and what runs them.
+/// One of Projord's connectors that's always on.
+struct AlwaysOn {
+    id: &'static str,
+    /// Its tools for the AI, and what runs them.
+    tools: fn() -> Vec<mcp::Tool>,
+    call: CallFn,
+    /// Its own folders in Panoram's data folder, made silently the first time it's used. With
+    /// none, it's in the installed items as part of Panoram; with some, it's an item only while
+    /// they're there, and removing it runs `clear` and deletes them (it still works, and makes
+    /// them again when next used).
+    files: &'static [&'static str],
+    clear: fn(),
+}
+
+fn nothing_to_clear() {}
+
+/// Projord's connectors that are always on: nothing to connect, sign in to or agree to.
 ///
 /// One pattern for Projord's built-in features (owner, Dec 23): each is a connector here, so it's
 /// in the installed items as part of Panoram and goes through the connectors' permissions; one
 /// the model needs at once keeps its tool as a direct tool too (brain.rs) and lists none here, so
 /// there's one way to call it. Flight status is the first; Clock (timers and alarms) follows it.
-const ALWAYS_ON: &[(&str, fn() -> Vec<mcp::Tool>, CallFn)] =
-    &[("projord", builtin::tools, projord_call), (crate::home::ID, crate::home::tools, crate::home::call), (crate::flights::ID, no_tools, no_call), (crate::clock::ID, no_tools, no_call)];
+/// Projord-made connectors that need no account are here too, with their tools always the AI's
+/// (owner, Dec 23, 2026: Sound Search "should just install it seamlessly"): the metronome and
+/// Sound Search.
+const ALWAYS_ON: &[AlwaysOn] = &[
+    AlwaysOn { id: "projord", tools: builtin::tools, call: projord_call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: crate::home::ID, tools: crate::home::tools, call: crate::home::call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: crate::flights::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: crate::clock::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: metronome::ID, tools: metronome::tools, call: metronome::call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: sounds::ID, tools: crate::found_sounds::tools, call: crate::found_sounds::call, files: &[sounds::DIR], clear: crate::found_sounds::clear },
+];
+
+fn always_on(id: &str) -> Option<&'static AlwaysOn> {
+    ALWAYS_ON.iter().find(|a| a.id == id)
+}
+
+/// Always-on connectors besides Projord and Home that have tools of their own for the AI (the
+/// metronome, Sound Search): listed as connected with their tools.
+fn always_on_with_tools() -> impl Iterator<Item = (&'static Known, Vec<mcp::Tool>)> {
+    ALWAYS_ON.iter().filter(|a| a.id != "projord" && a.id != crate::home::ID).filter_map(|a| Some((known(a.id)?, (a.tools)()))).filter(|(_, t)| !t.is_empty())
+}
 
 /// One of Projord's always-on connectors besides Projord and Home, which have their own lines.
 fn built_in_feature(id: &str) -> Option<&'static Known> {
-    (id != "projord" && id != crate::home::ID && ALWAYS_ON.iter().any(|(i, ..)| *i == id)).then(|| known(id)).flatten()
+    (id != "projord" && id != crate::home::ID && always_on(id).is_some()).then(|| known(id)).flatten()
 }
 
-/// The tools of one of Projord's own connectors while it's on, and what runs them; None when
-/// it's off or isn't Projord's.
+/// The tools of one of Projord's own connectors, and what runs them; None when it isn't
+/// Projord's or only turns on and off.
 fn own(id: &str) -> Option<(Vec<mcp::Tool>, CallFn)> {
-    if let Some((_, tools, call)) = ALWAYS_ON.iter().find(|(i, ..)| *i == id) {
-        return Some((tools(), *call));
-    }
-    made(id).filter(|m| made_is_on(m.id)).map(|m| ((m.tools)(), m.call))
+    always_on(id).map(|a| ((a.tools)(), a.call))
 }
 
 /// One of Projord's own connectors that only turns on and off.
 fn tool_less(id: &str) -> bool {
-    made(id).is_some_and(|m| (m.tools)().is_empty())
+    made(id).is_some()
 }
 
 fn made(id: &str) -> Option<&'static Made> {
@@ -183,9 +208,11 @@ fn made_path() -> std::path::PathBuf {
     crate::config::app_dir().join("made.json")
 }
 
-/// The ids of Projord's own connectors that are on.
+/// The ids of Projord's own connectors that are on (only those still in [`MADE`]: the metronome
+/// and Sound Search were once there and are always on now).
 fn made_on() -> Vec<String> {
-    std::fs::read_to_string(made_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let all: Vec<String> = std::fs::read_to_string(made_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    all.into_iter().filter(|id| made(id).is_some()).collect()
 }
 
 /// Whether one of Projord's own connectors is on.
@@ -372,19 +399,16 @@ pub fn ask(text: &str) -> Option<Ask> {
     }
     // "Turn on the Sonos" is about the device itself, not connecting it: that goes to the AI.
     let switching = w.starts_with("turn on") || w.starts_with("turn off") || w.contains(" turn on ") || w.contains(" turn off ");
-    // Turning one of Projord's own on or off that has tools is about using it, as is connecting
-    // it again once it's on.
-    let uses = |t: &Target| matches!(t, Target::Checked(id) if made(id).is_some() && !tool_less(id));
+    // Projord's own that are always on with tools (the metronome, Sound Search): connecting,
+    // turning on or off is about using them, the AI's to work out.
+    let uses = |t: &Target| matches!(t, Target::Checked(id) if own(id).is_some_and(|(tools, _)| !tools.is_empty()) && built_in_feature(id).is_some());
     if let Some(c) = connect.captures(w) {
         // Only a service Pano knows by name, or an address: "connect to the wifi" stays a task.
-        return target(&c[1])
-            .filter(|t| !(switching && matches!(t, Target::Device(_))))
-            .filter(|t| !(uses(t) && (switching || matches!(t, Target::Checked(id) if made_is_on(id)))))
-            .map(Ask::Connect);
+        return target(&c[1]).filter(|t| !(switching && matches!(t, Target::Device(_)))).filter(|t| !uses(t)).map(Ask::Connect);
     }
     if let Some(c) = disconnect.captures(w) {
         let t = target(&c[1])?;
-        if switching && (matches!(t, Target::Device(_)) || uses(&t)) {
+        if uses(&t) || (switching && matches!(t, Target::Device(_))) {
             return None;
         }
         // Only what's connected (or a checked name, to say it isn't).
@@ -473,8 +497,12 @@ pub fn item_records() -> Vec<(String, String, Vec<String>, Vec<String>)> {
         connected().into_iter().map(|s| (format!("connector:{}", s.id), s.name, vec![format!("connectors.json#{}", s.id)], icon(&s.id))).collect();
     for id in made_on() {
         let name = known(&id).map_or(id.clone(), |k| k.name.to_string());
-        let files = made(&id).map_or(vec![], |m| m.files.iter().map(|f| f.to_string()).collect());
-        out.push((format!("connector:{id}"), name, vec![format!("made.json#{id}")], files));
+        out.push((format!("connector:{id}"), name, vec![format!("made.json#{id}")], vec![]));
+    }
+    // An always-on connector's folders, while they're there (made on first use).
+    for a in ALWAYS_ON.iter().filter(|a| a.files.iter().any(|f| crate::config::app_dir().join(f).exists())) {
+        let name = known(a.id).map_or(a.id.to_string(), |k| k.name.to_string());
+        out.push((format!("connector:{}", a.id), name, vec![], a.files.iter().map(|f| f.to_string()).collect()));
     }
     for d in crate::home::connected() {
         out.push((format!("connector:home/{}", d.id), d.name, vec![format!("home.json#{}", d.id)], vec![]));
@@ -482,10 +510,11 @@ pub fn item_records() -> Vec<(String, String, Vec<String>, Vec<String>)> {
     out
 }
 
-/// Projord's connectors built into Panoram and always on (Projord, Home, and any added to
-/// [`ALWAYS_ON`] later): listed as installed items that are part of Panoram, never removed.
+/// Projord's connectors built into Panoram and always on with no folders of their own (Projord,
+/// Home, flight status, Clock, the metronome): listed as installed items that are part of
+/// Panoram, never removed.
 pub fn built_in_items() -> Vec<(String, String)> {
-    ALWAYS_ON.iter().map(|(id, ..)| (format!("connector:{id}"), known(id).map_or(id.to_string(), |k| k.name.to_string()))).collect()
+    ALWAYS_ON.iter().filter(|a| a.files.is_empty()).map(|a| (format!("connector:{}", a.id), known(a.id).map_or(a.id.to_string(), |k| k.name.to_string()))).collect()
 }
 
 /// Removing a connector from the one list (items.rs): disconnected as by voice (the sign-in
@@ -500,6 +529,11 @@ pub fn remove_item(item: &crate::items::Item) -> Result<()> {
         if crate::home::connected().iter().any(|d| d.id == dev) {
             bail!("{} is still connected", item.name);
         }
+        return Ok(());
+    }
+    // Always on, with folders (Sound Search): what it kept goes; it still works.
+    if let Some(a) = always_on(id).filter(|a| !a.files.is_empty()) {
+        (a.clear)();
         return Ok(());
     }
     if let Some(m) = made(id) {
@@ -583,13 +617,8 @@ pub fn start_connect(t: Target, ui: &UiHandle, speak: &crate::voice::Speak, conf
         Target::Checked("projord") => return "Projord is built in, so it's always connected. Your plans and usage come from your Projord account.".into(),
         Target::Checked(crate::home::ID) => return "Home is built in. Tell me which device to connect, or ask me what's on your network.".into(),
         Target::Checked(id) if built_in_feature(id).is_some() => return format!("{} is built in, so it's always on.", built_in_feature(id).expect("built in").name),
-        // One with its own part of the Connection Terms is turned on only after "I agree" (terms.rs).
-        Target::Checked(id) if made(id).is_some() => {
-            return match terms::needs(id) {
-                Some(s) => terms::ask(s),
-                None => set_made(made(id).expect("made"), true),
-            };
-        }
+        // Nothing to agree to: Panoram's own Terms cover Projord's connectors.
+        Target::Checked(id) if made(id).is_some() => return set_made(made(id).expect("made"), true),
         Target::Device(name) => return crate::home::connect_in_background(name, ui, speak),
         Target::Checked(id) => {
             let k = known(id).expect("checked");
@@ -729,14 +758,10 @@ pub fn take_used() -> Vec<String> {
     USED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
 }
 
-/// A yes or no said while a connect question is up (the AI's offer to connect, or a connection's
-/// terms). Returns what Pano says, or None when no such question is up. The unchecked-server
-/// warning is the door's own question ([`ask_then_connect`]), answered there.
+/// A yes or no said while a connect question is up (the AI's offer to connect). Returns what Pano
+/// says, or None when no such question is up. The unchecked-server warning is the door's own
+/// question ([`ask_then_connect`]), answered there.
 pub fn hear_answer(text: &str, ui: &UiHandle, speak: &crate::voice::Speak) -> Option<String> {
-    // "I agree" to a connection's part of the Connection Terms (terms.rs).
-    if let Some(said) = terms::hear(text) {
-        return Some(said);
-    }
     let fresh = |at: Instant| at.elapsed() < Duration::from_secs(60);
     let yes = crate::screen_guard::answer(text)?;
     if let Some((_, t)) = OFFERED.lock().ok()?.take().filter(|(at, _)| fresh(*at)) {
@@ -855,12 +880,13 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
         let about = known(&c.id).map(|k| k.about).unwrap_or("not checked by Projord");
         s.push_str(&format!("; {} ({about})", c.name));
     }
-    // Projord's own that are on, with their tools' names as Projord's.
-    for m in MADE.iter().filter(|m| made_is_on(m.id)) {
-        let Some(k) = known(m.id) else { continue };
-        let tools: Vec<String> = (m.tools)().into_iter().map(|t| t.name).collect();
-        let tools = if tools.is_empty() { String::new() } else { format!("; tools: {}", tools.join(", ")) };
-        s.push_str(&format!("; {} (made by Projord: {}{tools})", k.name, k.about));
+    // Projord's own that are always on with tools, and those turned on, with their tools' names.
+    for (k, tools) in always_on_with_tools() {
+        let tools: Vec<String> = tools.into_iter().map(|t| t.name).collect();
+        s.push_str(&format!("; {} (made by Projord: {}; tools: {})", k.name, k.about, tools.join(", ")));
+    }
+    for k in MADE.iter().filter(|m| made_is_on(m.id)).filter_map(|m| known(m.id)) {
+        s.push_str(&format!("; {} (made by Projord: {})", k.name, k.about));
     }
     // Each with its company's own description from the catalog, when it's known here, so the AI
     // can tell which one a request needs (registry.rs `own_words`).
@@ -886,9 +912,7 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
         }
     }
     s.push_str("</connectors>\n");
-    if made_is_on(sounds::ID) {
-        s.push_str(&crate::found_sounds::note());
-    }
+    s.push_str(&crate::found_sounds::note());
     s
 }
 
@@ -901,6 +925,7 @@ pub fn names_service(request: &str) -> bool {
     says("projord", "projord")
         || connected().iter().any(|c| says(&c.name, &c.id))
         || MADE.iter().filter(|m| made_is_on(m.id)).filter_map(|m| known(m.id)).any(|k| says(k.name, k.id))
+        || always_on_with_tools().any(|(k, _)| says(k.name, k.id))
 }
 
 /// Whether a connector_call only reads (free_split.rs): Projord's own read tools, or a connected
@@ -1038,7 +1063,7 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             let query = input["query"].as_str().unwrap_or("").trim();
             let checked: Vec<String> = CHECKED
                 .iter()
-                .map(|k| format!("- {} ({}): {}", k.name, if made(k.id).is_some() { "made by Projord" } else { "Projord checked" }, k.about))
+                .map(|k| format!("- {} ({}): {}", k.name, if k.url.is_empty() { "made by Projord" } else { "Projord checked" }, k.about))
                 .collect();
             let found = registry::search(query).unwrap_or_default();
             let listed: Vec<String> = found.iter().map(|l| format!("- {} (made by {}): {}", l.title, l.maker, l.about)).collect();
@@ -1208,6 +1233,31 @@ mod tests {
         assert_eq!(disconnect(&Target::Checked(crate::flights::ID)), "Flight status is built in, so it can't be disconnected.");
     }
 
+    /// Projord's connectors that need no account are part of Panoram (owner, Dec 23, 2026): Sound
+    /// Search's and the metronome's tools are always the AI's, a sound asked for never brings a
+    /// connect question, and nothing asks to agree to anything.
+    #[test]
+    fn projords_own_need_no_connecting() {
+        for id in [sounds::ID, metronome::ID] {
+            assert!(own(id).is_some_and(|(t, _)| !t.is_empty()), "{id}");
+            assert!(made(id).is_none(), "{id} doesn't turn on and off");
+        }
+        let note = request_note_with("Can you play a fart sound?", &[]);
+        let connected = note.split(".\nNot connected").next().unwrap();
+        assert!(connected.contains("Sound Search (made by Projord") && connected.contains(crate::found_sounds::FIND_TOOL), "{note}");
+        assert!(connected.contains("Reactive Metronome (made by Projord") && connected.contains("metronome_start"), "{note}");
+        assert!(names_service("find me a sound with sound search"));
+        for said in ["Can you play a fart sound?", "Play a fart noise", "connect sound search", "disconnect sound search", "turn off sound search"] {
+            assert_eq!(ask(said), None, "{said}");
+        }
+        assert_eq!(disconnect(&Target::Checked(sounds::ID)), "Sound Search is built in, so it can't be disconnected.");
+        // Its folder is an item only while it's there (made on first use), and removable.
+        assert!(!built_in_items().iter().any(|(id, _)| id == sounds::ITEM));
+        assert!(built_in_items().iter().any(|(id, _)| id == "connector:metronome"));
+        // Ad Skipper still turns on and off by voice, with nothing to agree to.
+        assert_eq!(ask("skip ads for me"), Some(Ask::Connect(Target::Checked(crate::skip_ads::ID))));
+    }
+
     #[test]
     fn connector_results_are_only_data() {
         use serde_json::json;
@@ -1237,10 +1287,13 @@ mod tests {
         let m = Target::Checked(metronome::ID);
         assert_eq!(target("the reactive metronome"), Some(m.clone()));
         assert_eq!(target("spacial metronome"), Some(m.clone()));
-        assert_eq!(ask("disconnect the reactive metronome"), Some(Ask::Disconnect(m)));
-        // Switching it on or off is using it: the AI starts or stops the clicks.
+        // Always on: connecting, disconnecting or switching it is using it, the AI's to work out
+        // (it starts or stops the clicks).
+        assert_eq!(ask("disconnect the reactive metronome"), None);
+        assert_eq!(ask("connect the metronome"), None);
         assert_eq!(ask("turn on the metronome"), None);
         assert_eq!(ask("turn off the metronome"), None);
+        assert_eq!(disconnect(&m), "Reactive Metronome is built in, so it can't be disconnected.");
         assert!(!tool_less(metronome::ID));
         assert!(tool_less(crate::skip_ads::ID));
         // Projord and Home are always on, with their tools.

@@ -17,8 +17,13 @@
 //! redirects, at most `sounds::MAX_BYTES`; the type is checked from the answer and then from the
 //! file's first bytes (MP3, FLAC, Ogg or WAV), and the file is opened only by Panoram's own decoder
 //! (clip/decode.rs) to check its length before it plays: [`MAX_SECONDS`] unless the person asked
-//! for longer. The file is kept in Sound Search's own folder (in the installed-items list), at
-//! most [`CAP`] in all and a day at most; disconnecting or removing Sound Search deletes the folder.
+//! for longer. The file is kept in Sound Search's own folder, made the first time a sound is
+//! found and listed in the installed items while it's there, at most [`CAP`] in all and a day at
+//! most; removing it from the installed items deletes the folder ([`clear`]).
+//!
+//! **Part of Panoram.** Sound Search needs no account, so it's always on (connectors
+//! `ALWAYS_ON`): nothing asks to connect it or to agree to anything (owner, Dec 23, 2026), since
+//! Panoram's own Terms cover it.
 
 use crate::connectors::sounds::{self, Found, Wish};
 use crate::connectors::Out;
@@ -64,7 +69,7 @@ fn with<T>(f: impl FnOnce(&mut Session) -> T) -> T {
     f(s)
 }
 
-/// Forgets what was found and played (Sound Search disconnected).
+/// Forgets what was found and played.
 pub fn forget() {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -156,7 +161,7 @@ pub fn call(tool: &str, args: &Value, _: &crate::ui_state::UiHandle, _: &crate::
     Ok(Out { text, is_error: false })
 }
 
-/// Sound Search's tools for the model while it's connected.
+/// Sound Search's tools for the model (always on).
 pub fn tools() -> Vec<crate::connectors::mcp::Tool> {
     vec![crate::connectors::mcp::Tool {
         name: FIND_TOOL.into(),
@@ -167,29 +172,20 @@ pub fn tools() -> Vec<crate::connectors::mcp::Tool> {
     }]
 }
 
-/// Connected or disconnected: disconnecting deletes everything it kept and stops a sound it found.
-pub fn set_enabled(on: bool) {
-    if on {
-        sounds::tidy(CAP);
-    } else {
-        let playing_ours = crate::clip::state().is_some_and(|c| c.by.ends_with("via Openverse"));
-        if playing_ours {
-            crate::clip::stop();
-        }
-        forget();
-        sounds::forget_all();
+/// Removed from the installed items: stops a sound it found and deletes everything it kept.
+/// Sound Search still works, and makes its folder again the next time it finds a sound.
+pub fn clear() {
+    let playing_ours = crate::clip::state().is_some_and(|c| c.by.ends_with("via Openverse"));
+    if playing_ours {
+        crate::clip::stop();
     }
+    forget();
+    sounds::forget_all();
 }
-
-pub const ON_LINE: &str = "Sound Search is connected. Ask me for any sound and I'll play one that's free to use. It finds them through Openverse, which doesn't endorse Panoram.";
-pub const OFF_LINE: &str = "Okay, Sound Search is disconnected, and the sounds it kept are deleted.";
 
 /// The core tool: plays the sound with this id, or the best fit for what's asked that hasn't
 /// played yet. Returns what happened, as data for the model.
 pub fn play(args: &Value) -> Result<String> {
-    if !crate::connectors::made_is_on(sounds::ID) {
-        return Err(anyhow!(crate::connectors::offer(sounds::ID)));
-    }
     let id = args["id"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let (pick, wish, asked) = match id {
         Some(id) => {
@@ -307,6 +303,15 @@ fn check(path: &std::path::Path, max: f32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asking for a sound never asks to connect anything (owner, Dec 23, 2026): "Can you play a
+    /// fart sound?", then "Play a fart noise", with Sound Search never used before.
+    #[test]
+    fn playing_never_asks_to_connect() {
+        let e = play(&json!({ "sound": " " })).unwrap_err().to_string();
+        assert_eq!(e, "say which sound to look for");
+        assert!(crate::connectors::request_note_with("Play a fart noise", &[]).split("\nNot connected").next().unwrap().contains(FIND_TOOL));
+    }
 
     #[test]
     fn longer_only_when_asked() {

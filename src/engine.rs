@@ -2154,8 +2154,6 @@ fn controller(
     // Safe listening for other apps' sound (safe_listening/apps.rs): what it lowered goes back
     // when this stops.
     crate::safe_listening::apps::watch(running.clone());
-    // Asks about a Projord connection's changed terms, or one connected from the account, when idle.
-    crate::connectors::terms::set_voice(&ui, &speak);
     crate::usage_notice::set_voice(&ui, &speak);
     // Lines about the Projord account's key (a recovery code, or a key to allow on another device).
     crate::e2e::set_voice(&ui, &speak);
@@ -2338,8 +2336,6 @@ fn controller(
                 if let Some(l) = h.lang {
                     follow_language(l, &ui);
                 }
-                // The sound, for the record of an "I agree" to a connector's terms (connectors/terms.rs).
-                crate::connectors::terms::heard(&h.audio);
                 (h.text, sure)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -2359,8 +2355,7 @@ fn controller(
                 }
                 // The training question: after a task or two went well (training_moment), quiet
                 // for a while, nothing running, Pano not talking, and another program in front.
-                // Not while a Projord connection's terms wait for "I agree" (connectors/terms.rs).
-                let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking() && !crate::connectors::terms::is_open();
+                let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
                 if idle && training_check.elapsed() > Duration::from_secs(2) {
                     training_check = Instant::now();
                     let member = crate::tester::joined();
