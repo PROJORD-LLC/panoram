@@ -48,9 +48,7 @@ fn named(text: &str) -> Vec<(&'static str, Kind)> {
 /// Links for a reply about Panoram itself: its own pages. A name only ever said as someone
 /// else's ("Spotify's Privacy Policy") isn't Panoram's, so it stays plain.
 pub fn panoram(text: &str) -> Links {
-    let mut links: Vec<(String, String)> = named(text).into_iter().filter(|(n, _)| !only_someone_elses(text, n)).map(|(n, k)| (n.to_string(), panoram_page(k).to_string())).collect();
-    // A Projord connector's own terms ("the Ad Skipper Terms"): its version this copy asks for.
-    links.extend(crate::connectors::terms::links_in(text).into_iter().map(|(n, u)| (n.to_string(), u.to_string())));
+    let links: Vec<(String, String)> = named(text).into_iter().filter(|(n, _)| !only_someone_elses(text, n)).map(|(n, k)| (n.to_string(), panoram_page(k).to_string())).collect();
     keep(links)
 }
 

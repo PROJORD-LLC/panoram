@@ -1,4 +1,5 @@
-//! Sound Search, one of Projord's own connectors (connectors `MADE`): finds sound effects that are
+//! Sound Search, one of Projord's own connectors, part of Panoram and always on (connectors
+//! `ALWAYS_ON`): finds sound effects that are
 //! free to use ("a fart", "a drum roll", "rain") through Openverse's audio search, and hands back
 //! what it found as data. It never downloads, plays or does
 //! anything else in Panoram: Panoram decides what to play (found_sounds.rs), the same way it
@@ -11,7 +12,8 @@
 //! Dec 23, 2026): Openverse lets an app without one search only about ten times a day per address
 //! (its `x-ratelimit-limit-anon_search` header), and the client's secret has to stay on a server.
 //! So Openverse sees Projord's server, not this computer. Results for a name are kept for a day
-//! in this connector's own folder ([`DIR`], recorded in the installed-items list, items.rs), so
+//! in this connector's own folder ([`DIR`], recorded in the installed-items list the first time it's
+//! written, items.rs), so
 //! "more gassy" or "shorter" after a fart ranks the same results again instead of searching again.
 //!
 //! **Licences.** Only results whose licence lets anyone play them for any purpose, commercial
@@ -25,7 +27,7 @@
 //! "sputtering", "without echo", at most 3 seconds). Ranking by how the sound itself sounds (an
 //! audio model, or measured pitch, echo and attack) is planned, not built: docs/STATUS.md.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, SystemTime};
@@ -194,6 +196,13 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// What the AI reads when Sound Search can't answer (the server is down, missing or refuses):
+/// the fact, and where found sounds play, so a website isn't taken for the same thing (Dec 23,
+/// 2026: with the server not yet deployed, the AI opened openverse.org in the browser instead).
+pub fn unavailable(why: &str) -> String {
+    format!("Sound Search can't find sounds right now ({why}), so no sound was found or played. Found sounds play only inside Panoram, in its player; a sound website opened in the browser doesn't play them in Panoram.")
+}
+
 /// Finds sounds by their name ("fart", "drum roll"): the day's kept results, or a search.
 pub fn search(sound: &str) -> Result<Vec<Found>> {
     let words = words(sound);
@@ -211,18 +220,16 @@ pub fn search(sound: &str) -> Result<Vec<Found>> {
         .build()
         .into();
     crate::gate::check(SERVICE)?;
-    let mut res = agent
-        .post(SERVICE)
-        .send_json(serde_json::json!({ "q": words }))
-        .map_err(|e| anyhow!("Projord's Sound Search server couldn't be reached ({e})"))?;
+    let refused = |why: String| -> anyhow::Error { Refused(unavailable(&why)).into() };
+    let mut res = agent.post(SERVICE).send_json(serde_json::json!({ "q": words })).map_err(|e| refused(format!("Projord's Sound Search server couldn't be reached: {e}")))?;
     let status = res.status().as_u16();
     if status == 429 {
-        return Err(Refused("the limit on sound searches is used up for now; try again in a minute".into()).into());
+        return Err(refused("the limit on sound searches is used up for about a minute".into()));
     }
     if status != 200 {
-        return Err(Refused(format!("Projord's Sound Search server answered {status}")).into());
+        return Err(refused(format!("Projord's Sound Search server answered {status}")));
     }
-    let body: Value = res.body_mut().with_config().limit(2 * 1024 * 1024).read_json().map_err(|e| anyhow!("the search's answer couldn't be read ({e})"))?;
+    let body: Value = res.body_mut().with_config().limit(2 * 1024 * 1024).read_json().map_err(|e| refused(format!("its answer couldn't be read: {e}")))?;
     let found = parse(&body);
     if let Some(p) = kept_path(&words) {
         if let Some(dir) = p.parent() {
@@ -355,6 +362,15 @@ pub fn tidy(cap: u64) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// When the server can't answer, the AI reads why and that sounds play only inside Panoram.
+    #[test]
+    fn unavailable_says_why_and_where_sounds_play() {
+        let e = Refused(unavailable("Projord's Sound Search server answered 404"));
+        let t = format!("{:#}", anyhow::Error::from(e));
+        assert!(t.starts_with("Sound Search can't find sounds right now (Projord's Sound Search server answered 404)"), "{t}");
+        assert!(t.contains("only inside Panoram"), "{t}");
+    }
 
     fn result(id: &str, licence: &str, url: &str, title: &str, tags: &[&str], ms: u64) -> Value {
         json!({

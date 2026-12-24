@@ -7,8 +7,7 @@
 //   ... --site http://127.0.0.1:8787              another copy of the site, such as a local one
 //
 // The versions come from the code: terms_version! in src/config.rs (Terms of Use and Privacy
-// Policy), training_terms_version! in src/tester.rs (Training Terms) and each connector's section!
-// in src/connectors/terms.rs (its own terms, at /connectors/<slug>/terms), and the addresses from
+// Policy) and training_terms_version! in src/tester.rs (Training Terms), and the addresses from
 // legal_page! in src/config.rs. A page counts as live when it loads and its header
 // (class="legal-date") starts with "Version <N>", which is how the agreement service tells
 // versions apart too. Exits 1, naming each page that's missing or shows another version.
@@ -37,12 +36,6 @@ const codeBase = fromCode("src/config.rs", /macro_rules!\s*legal_page\s*\{[^}]*c
 const base = site ? site + new URL(codeBase).pathname : codeBase;
 const terms = versionIn("src/config.rs", "terms_version");
 const training = versionIn("src/tester.rs", "training_terms_version");
-// Each Projord connector's terms: section!(id, "<slug>", "<name>", <version>, ...) in terms.rs.
-const connectorTerms = [...readFileSync(join(ROOT, "src/connectors/terms.rs"), "utf8").matchAll(/section!\(\s*[^,]+,\s*"([a-z0-9-]+)",\s*"([^"]+)",\s*(\d+)/g)].map((m) => [`${m[2]} Terms`, m[1], Number(m[3])]);
-if (!connectorTerms.length) {
-  console.error("check-legal-pages: couldn't find the connectors' terms (section!) in src/connectors/terms.rs. Update this script with the code.");
-  process.exit(2);
-}
 
 const pages = [
   ["Terms of Use", "terms", terms],
@@ -77,12 +70,6 @@ const checks = [];
 for (const [name, page, version] of pages) {
   checks.push([name, `${base}${page}/v${version}`, version]);
   if (release) checks.push([name, `${base}${page}`, version]);
-}
-// Connectors' terms live at <site>/connectors/<slug>/terms (projord repo, js/data/connectors.js).
-const connectorsBase = `${new URL(base).origin}/connectors/`;
-for (const [name, slug, version] of connectorTerms) {
-  checks.push([name, `${connectorsBase}${slug}/terms/v${version}`, version]);
-  if (release) checks.push([name, `${connectorsBase}${slug}/terms`, version]);
 }
 const results = await Promise.all(checks.map(([n, u, v]) => check(n, u, v)));
 for (let i = 0; i < checks.length; i++) console.log(`${results[i] ? "missing" : "ok     "} ${checks[i][1]}`);

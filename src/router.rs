@@ -344,6 +344,9 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&["play a fart sound", "(Pano replied) Here's a fart sound."], &[], "more gassy", None, "command"),
     (&["play a drum roll", "(Pano replied) Here's a drum roll."], &[], "shorter", None, "command"),
     (&["play a door creak", "(Pano replied) Here's a creaking door."], &[], "less echo", None, "command"),
+    // Sound Search never used before (Dec 23, 2026): a sound asked for as a question, then again.
+    (&[], &[], "Can you play a fart sound?", None, "command"),
+    (&["Can you play a fart sound?", "(Pano replied) Here's a fart sound."], &[], "Play a fart noise", None, "command"),
     (&[], &[], "open Chrome", Some("scroll YouTube Shorts in Chrome"), "ignore"),
     (&[], &[], "no, the other tab", Some("open the invoice tab"), "command"),
     (&[], &[], "hey Sam, thanks for coming", None, "ignore"),

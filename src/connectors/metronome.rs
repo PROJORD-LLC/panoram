@@ -1,6 +1,6 @@
-//! Reactive Metronome, one of Projord's own connectors (builtin.rs `OWN`): clicks at a tempo and a
-//! time signature, played on the default speakers, connected and disconnected by voice like any
-//! other connector. Nothing is recorded or sent anywhere: the clicks are made on this computer.
+//! Reactive Metronome, one of Projord's own connectors, part of Panoram and always on (connectors
+//! `ALWAYS_ON`): clicks at a tempo and a time signature, played on the default speakers, whenever
+//! the AI starts it. Nothing is recorded or sent anywhere: the clicks are made on this computer.
 //!
 //! **Timing.** The clicks are written into the audio stream itself: each click's first sample is
 //! worked out from the stream's own count of frames ([`Clock`]), never from a timer or a sleeping
@@ -350,17 +350,6 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
 }
 
 // ───────────────────────────── As a connector ─────────────────────────────
-
-/// What Pano says when it's connected, and disconnected.
-pub const ON_LINE: &str = "Reactive Metronome is connected. Tell me a tempo whenever you want a click.";
-pub const OFF_LINE: &str = "Okay, Reactive Metronome is disconnected.";
-
-/// Connected or disconnected (connectors `MADE`): disconnecting stops the clicks.
-pub fn set_enabled(on: bool) {
-    if !on {
-        stop();
-    }
-}
 
 /// Until the open model's description is approved (projord-ai `training/describe`, kept in
 /// descriptions/<tool>.json and read by descriptions.rs), a tool goes with this mark: descriptions

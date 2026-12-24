@@ -123,8 +123,7 @@ pub struct Remote {
     pub url: Option<String>,
     #[serde(default)]
     pub checked: bool,
-    /// For one of Projord's own: the version of its part of the Connection Terms agreed to
-    /// (terms.rs), as text. For an AI key: its last 4 characters.
+    /// For an AI key: its last 4 characters.
     #[serde(default)]
     pub hint: Option<String>,
     /// The version of its sealed sign-in or key (None: it has none).
@@ -399,21 +398,6 @@ pub fn after_connect(s: Saved) {
     let _ = std::thread::Builder::new().name("connection-move".into()).spawn(move || {
         if let Err(e) = move_in(&s) {
             crate::logs::append("connectors", &format!("{} stays on this computer for now: {e:#}", s.name));
-        }
-    });
-}
-
-/// Agreed here to a newer version of a connection's part of the Connection Terms (terms.rs): the
-/// account's copy says so too, in the background. One not in the account yet carries it when it
-/// moves in.
-pub fn note_agreed(id: &str) {
-    if !crate::account::is_signed_in() || !is_kept(id) {
-        return;
-    }
-    let body = json!({ "kind": "made", "id": id, "terms": super::terms::agreed(id) });
-    let _ = std::thread::Builder::new().name("connection-terms-save".into()).spawn(move || {
-        if let Err(e) = call("/api/connections/save", Some(body)) {
-            crate::logs::append("connectors", &format!("the agreed Connection Terms stay on this computer for now: {e:#}"));
         }
     });
 }
@@ -708,25 +692,17 @@ pub fn sync() -> Result<()> {
 
     // Projord's own add-ons: on here and in the account are the same thing.
     let made_remote: Vec<String> = remote.iter().filter(|r| r.kind == "made").map(|r| r.id.clone()).collect();
-    // Waiting for "I agree" here counts as here: still connected in the account.
-    let waiting = super::terms::waiting();
-    let made_here: Vec<String> = super::MADE.iter().filter(|m| super::made_is_on(m.id) || waiting.iter().any(|w| w == m.id)).map(|m| m.id.to_string()).collect();
+    let made_here: Vec<String> = super::MADE.iter().filter(|m| super::made_is_on(m.id)).map(|m| m.id.to_string()).collect();
     let was_made: Vec<String> = kept.ids.iter().filter(|i| super::made(i).is_some()).cloned().collect();
     let m = plan(&made_remote, &made_here, &was_made);
     now_kept.extend(m.kept.iter().cloned());
     for a in &m.add {
         if let Some(made) = super::made(&a.id) {
-            // Turned on only once its part of the Connection Terms is agreed to, here or on the
-            // computer that connected it (terms.rs).
-            let agreed = remote.iter().find(|r| r.id == a.id).and_then(|r| r.hint.as_deref()).and_then(|h| h.parse().ok()).unwrap_or(0);
-            if super::terms::from_account(made.id, agreed) {
-                super::set_made(made, true);
-            }
+            super::set_made(made, true);
         }
     }
     for id in &m.drop {
         if let Some(made) = super::made(id) {
-            super::terms::set_waiting(made.id, false);
             super::set_made(made, false);
         }
     }
@@ -736,7 +712,7 @@ pub fn sync() -> Result<()> {
         }
     }
     for id in &m.move_in {
-        match call("/api/connections/save", Some(json!({ "kind": "made", "id": id, "terms": super::terms::agreed(id) }))) {
+        match call("/api/connections/save", Some(json!({ "kind": "made", "id": id }))) {
             Ok(Some(_)) => now_kept.push(id.clone()),
             Ok(None) => {}
             Err(e) => crate::logs::append("connectors", &format!("{id} stays on this computer for now: {e:#}")),
