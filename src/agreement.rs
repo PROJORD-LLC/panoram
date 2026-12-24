@@ -35,7 +35,7 @@ pub const SERVICE: &str = "https://panoram-agreement.jmiller-08c.workers.dev";
 pub const SERVICE: &str = crate::local_servers::AGREEMENT_URL;
 
 /// Raised whenever [`notice`]'s words change, so the record says which words were shown.
-pub const NOTICE_VERSION: u32 = 6;
+pub const NOTICE_VERSION: u32 = 7;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
@@ -107,20 +107,13 @@ pub fn require() -> Result<()> {
 /// Pano's hello, shown and said just before the notice.
 pub const GREETING: &str = "Hi, I'm Pano. I'll help you get things done on your computer, just by asking.";
 
-/// The notice, one short line at a time: each is shown while Pano says it, so the bar never
-/// fills with text. The last, the question, stays up until answered. All of them together are
-/// the notice that's recorded (see [`notice`]).
+/// The notice: Pano's hello, then the question, which stays up until answered. Both together
+/// are the notice that's recorded (see [`notice`]). Like a checkbox beside linked terms, it names
+/// the pages (linked on screen) and says what the answer does; the pages say the rest. It also
+/// says the answer is recorded, which a checkbox doesn't need to (owner, Dec 24, 2026: the
+/// longer notice explained the pages line by line).
 pub fn steps() -> Vec<String> {
-    vec![
-        GREETING.to_string(),
-        format!("Before we get started, please agree to Panoram's Terms of Use and read its Privacy Policy, both updated {TERMS_DATE}."),
-        "What you say becomes text on this computer. That text and pictures of your screen go to the AI service you pick.".to_string(),
-        "Panoram moves your mouse and types for you, and it can make mistakes. You're responsible for what it does while it's on.".to_string(),
-        "Panoram also has a Training Program, which records your screen, keys and mouse to help train Panoram's own AI. You're only in it if you ask to join.".to_string(),
-        "Panoram comes as is, with no warranty, and Projord's liability is limited as the terms say.".to_string(),
-        RECORDED.to_string(),
-        question(),
-    ]
+    vec![GREETING.to_string(), question()]
 }
 
 /// The notice without Pano's hello: what "read it again" repeats.
@@ -128,15 +121,12 @@ pub fn terms_steps() -> Vec<String> {
     steps().into_iter().filter(|s| s != GREETING).collect()
 }
 
-/// Said just before the question: what happens to the answer.
-pub const RECORDED: &str = "If you agree, your answer is recorded and sent to Projord as proof.";
-
 /// The last step, left up while waiting. Both answers are quoted the same way, with what each does.
 /// What the speech model is told to expect while Pano waits for the answer (whisper::hint).
 pub const HEAR: &str = "I agree. I don't agree. Can you repeat that?";
 
 pub fn question() -> String {
-    "Do you agree to the Terms of Use, and have you read the Privacy Policy? Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
+    "Before we start, do you agree to Panoram's Terms of Use and Privacy Policy? Your answer is recorded as proof. Say \u{201c}I agree\u{201d} to continue, or \u{201c}I don't agree\u{201d} to close Panoram.".to_string()
 }
 
 /// Everything shown and said before asking, in order: what the record's fingerprint covers.
@@ -997,7 +987,7 @@ mod tests {
     #[test]
     fn the_notice_names_what_matters() {
         let n = notice();
-        for must in ["Terms of Use", "Privacy Policy", TERMS_DATE, "no warranty", "liability", "recorded and sent to Projord", "I agree", "close Panoram"] {
+        for must in ["Terms of Use", "Privacy Policy", "recorded as proof", "I agree", "close Panoram"] {
             assert!(n.contains(must), "notice is missing {must:?}");
         }
         assert_eq!(notice_fingerprint().len(), 64);
