@@ -24,7 +24,6 @@
 // has passed.
 
 import { publicKey, sealBytes } from "../../shared/lock.js";
-import { envFirst } from "../../shared/env.js";
 import { CONSENTS, KEEP_MS, STATE } from "./rule.js";
 
 const STATE_FILE = `${STATE}consent-copy.json`;
@@ -56,7 +55,7 @@ export function enabledSources(env) {
 }
 
 async function call(env, s, body) {
-  const key = envFirst(env, s.secret);
+  const key = env[s.secret];
   if (!key || !env[s.publishable]) throw new Error(`${s.secret} or ${s.publishable} isn't set`);
   const res = await fetch(`${s.url}/rest/v1/rpc/legal_consent_rows`, {
     method: "POST",

@@ -25,7 +25,6 @@
 //                                   the sealed length (so R2 can store it as it streams)
 //   sealedSize(size, id)            the sealed length of `size` bytes
 
-import { envFirst } from "./env.js";
 
 const MAGIC = [0x50, 0x4c, 0x4b, 0x31]; // "PLK1"
 const KIND_PROJORD = 1;
@@ -69,7 +68,7 @@ async function keyFor(env, header) {
   const eph = header.slice(6 + idLen, 6 + idLen + 32);
   const chunk = new DataView(header.buffer, header.byteOffset + 6 + idLen + 32, 4).getUint32(0);
   if (chunk !== CHUNK) throw new Error("unknown chunk size");
-  const secret = envFirst(env, `PROJORD_LOCK_KEY_${id.toUpperCase()}`, `LOCK_KEY_${id.toUpperCase()}`);
+  const secret = env[`PROJORD_LOCK_KEY_${id.toUpperCase()}`];
   if (!secret) throw new Error(`no private key for ${id}`);
   const raw = unb64(secret);
   if (raw.length !== 32) throw new Error(`PROJORD_LOCK_KEY_${id.toUpperCase()} isn't 32 bytes`);

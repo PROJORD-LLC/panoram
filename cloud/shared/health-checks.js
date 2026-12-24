@@ -28,8 +28,7 @@ async function supabase(env, fetcher) {
 }
 
 export const testerCheck = (env) => async () =>
-  missingKey(env, [["PROJORD_TESTER_TOKEN_SECRET", "TOKEN_SECRET"], ["PROJORD_TRAINER_WRITE_SECRET", "TRAINER_WRITE_SECRET"],
-    ["PROJORD_TRAINER_READ_SECRET", "TRAINER_READ_SECRET"]]) || (await bucket(env)) || { ok: true };
+  missingKey(env, ["PROJORD_TESTER_TOKEN_SECRET", "PROJORD_TRAINER_WRITE_SECRET", "PROJORD_TRAINER_READ_SECRET"]) || (await bucket(env)) || { ok: true };
 
 export const agreementCheck = (env, fetcher = fetch) => async () =>
-  missingKey(env, [["PROJORD_AGREEMENT_RECEIPT_KEY", "RECEIPT_KEY"], "RECEIPT_KEY_ID"]) || (await bucket(env)) || (await supabase(env, fetcher)) || { ok: true };
+  missingKey(env, ["PROJORD_AGREEMENT_RECEIPT_KEY", "RECEIPT_KEY_ID"]) || (await bucket(env)) || (await supabase(env, fetcher)) || { ok: true };

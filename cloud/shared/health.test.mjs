@@ -31,10 +31,9 @@ const throws = async () => { throw new TypeError("secret stuff in the message");
 assert.deepEqual(await read("Bearer s3cret-value", throws), { ok: false, reason: "error", detail: "TypeError in the health check", since: null });
 assert.deepEqual(await read(null, async () => ({ ok: true })), { ok: true });
 
-// Keys by name, old names while renamed; never the value.
+// Keys by name; never the value.
 assert.equal(missingKey(env, ["A"]), null);
-assert.deepEqual(missingKey(env, ["A", ["NEW_B", "OLD_B"]]), { ok: false, reason: "key", detail: "NEW_B is missing" });
-assert.equal(missingKey({ OLD_B: "v" }, [["NEW_B", "OLD_B"]]), null);
+assert.deepEqual(missingKey(env, ["A", "NEW_B"]), { ok: false, reason: "key", detail: "NEW_B is missing" });
 
 assert.equal(sameSecret("abc", "abc"), true);
 assert.equal(sameSecret("abc", "abcd"), false);

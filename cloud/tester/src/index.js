@@ -1,6 +1,5 @@
 import { purge, report, sealStored } from "./purge.js";
 import { isSealed, openBytes, openStream, sealBytes, sealStream, trainerKey } from "../../shared/lock.js";
-import { envFirst } from "../../shared/env.js";
 import { healthAnswer } from "../../shared/health.js";
 import { testerCheck } from "../../shared/health-checks.js";
 
@@ -178,7 +177,7 @@ const b64url = (buf) =>
 const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 async function key(env) {
-  return crypto.subtle.importKey("raw", enc.encode(envFirst(env, "PROJORD_TESTER_TOKEN_SECRET", "TOKEN_SECRET")), { name: "HMAC", hash: "SHA-256" }, false, [
+  return crypto.subtle.importKey("raw", enc.encode(env.PROJORD_TESTER_TOKEN_SECRET), { name: "HMAC", hash: "SHA-256" }, false, [
     "sign",
     "verify",
   ]);
@@ -344,8 +343,8 @@ async function bearerIs(request, secret) {
  * token; writing and deleting take the write token. */
 export async function trainerAccess(request, env) {
   const write = request.method === "PUT" || request.method === "DELETE";
-  if (write) return (await bearerIs(request, envFirst(env, "PROJORD_TRAINER_WRITE_SECRET", "TRAINER_WRITE_SECRET"))) ? "write" : null;
-  if (request.method === "GET") return (await bearerIs(request, envFirst(env, "PROJORD_TRAINER_READ_SECRET", "TRAINER_READ_SECRET"))) ? "read" : null;
+  if (write) return (await bearerIs(request, env.PROJORD_TRAINER_WRITE_SECRET)) ? "write" : null;
+  if (request.method === "GET") return (await bearerIs(request, env.PROJORD_TRAINER_READ_SECRET)) ? "read" : null;
   return null;
 }
 

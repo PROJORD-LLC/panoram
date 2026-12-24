@@ -88,9 +88,7 @@
 // Secrets (npx wrangler secret put ...): PROJORD_AGREEMENT_RECEIPT_KEY (the Ed25519 private key,
 // JWK), PROJORD_AGREEMENT_ADMIN_SECRET, PROJORD_LOCK_KEY_<ID> (Projord's X25519 private keys for
 // sealed recordings, ../shared/lock.js; PROJORD_LOCK_KEY_P1 at launch), PROJORD_AGREEMENT_LESSONS_KEY
-// (its hash is private.job_keys 'lessons'). Until they're retired, the old names (RECEIPT_KEY,
-// ADMIN_SECRET, LOCK_KEY_<ID>, LESSONS_KEY, REPORT_KEY) work too (../shared/env.js). Rotation:
-// docs/keys.md.
+// (its hash is private.job_keys 'lessons'). Rotation: docs/keys.md.
 // Vars (wrangler.jsonc): TERMS_VERSION, TERMS_PUBLISHED, NOTICES (allowed notice fingerprints,
 // comma-separated), TRAINING_TERMS_VERSION, TRAINING_TERMS_ACCEPTED_FROM, TRAINING_TERMS_PUBLISHED,
 // TRAINING_NOTICES, TRAINING_EARLY_KEYS, RECEIPT_KEY_ID, PROJORD_LOCK_PUBLIC_KEY (the public half
@@ -102,7 +100,6 @@ import { purge, purgeManifests, report } from "./purge.js";
 import { copyConsents, purgeConsents } from "./consent.js";
 import { CONSENTS, STATE } from "./rule.js";
 import { isSealed, openBytes, publicKey, sealBytes } from "../../shared/lock.js";
-import { envFirst } from "../../shared/env.js";
 import { healthAnswer } from "../../shared/health.js";
 import { agreementCheck } from "../../shared/health-checks.js";
 
@@ -526,7 +523,7 @@ export function receiptKeyId(env) {
 }
 
 async function signReceipt(env, r) {
-  const key = await crypto.subtle.importKey("jwk", JSON.parse(envFirst(env, "PROJORD_AGREEMENT_RECEIPT_KEY", "RECEIPT_KEY")), { name: "Ed25519" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("jwk", JSON.parse(env.PROJORD_AGREEMENT_RECEIPT_KEY), { name: "Ed25519" }, false, ["sign"]);
   return toB64(await crypto.subtle.sign({ name: "Ed25519" }, key, enc.encode(signedText(r))));
 }
 
@@ -792,7 +789,7 @@ async function lesson(request, env) {
   // The copy is its pinned key, whatever IP it comes from.
   const copy = await sha256Text(pin.seal_key);
   if (!(await allowed(env.COPY_LIMIT, `lesson:${copy}`))) return fail(429, "too many requests");
-  const lessonsKey = envFirst(env, "PROJORD_AGREEMENT_LESSONS_KEY", "LESSONS_KEY");
+  const lessonsKey = env.PROJORD_AGREEMENT_LESSONS_KEY;
   if (!lessonsKey || !env.SUPABASE_URL) return fail(503, "lessons aren't set up");
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_lesson_add`, {
     method: "POST",
@@ -817,7 +814,7 @@ async function lesson(request, env) {
 
 /** Projord's own bearer token is right (compared in constant time). */
 async function isAdmin(request, env) {
-  const secret = envFirst(env, "PROJORD_AGREEMENT_ADMIN_SECRET", "ADMIN_SECRET");
+  const secret = env.PROJORD_AGREEMENT_ADMIN_SECRET;
   if (!secret) return false;
   const got = enc.encode((request.headers.get("authorization") || "").replace(/^Bearer /, ""));
   const a = await crypto.subtle.digest("SHA-256", got);

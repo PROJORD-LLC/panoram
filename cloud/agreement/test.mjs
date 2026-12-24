@@ -183,7 +183,7 @@ console.log("ok");
     const { purgeManifests, manifestRecords, LOCK_SECONDS: LOCK } = await import("./src/purge.js");
     const { sealBytes, publicKey } = await import("../shared/lock.js");
     const testKey = JSON.parse(readFileSync(new URL("./fixtures/test-key.json", import.meta.url), "utf8"));
-    const kenv = { [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}` };
+    const kenv = { [`PROJORD_LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}` };
     const to = publicKey(kenv, "PROJORD_LOCK_PUBLIC_KEY");
     const ms = new Map();
     const mb = {
@@ -219,7 +219,7 @@ console.log("ok");
 {
   const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
   const testKey = fixture("test-key.json");
-  const lockEnv = { [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}` };
+  const lockEnv = { [`PROJORD_LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}` };
   // A kept record or receipt: sealed to Projord's key, opened here as the admin read does.
   const opened = async (v) => {
     assert.ok(v instanceof Uint8Array && isSealed(v), "kept sealed, never plain");
@@ -315,7 +315,7 @@ console.log("ok");
     TRAINING_NOTICES: vars.match(/"TRAINING_NOTICES": "([^"]*)"/)[1],
     TRAINING_TERMS_VERSION: "4",
     ...lockEnv,
-    RECEIPT_KEY: JSON.stringify(receiptKey.export({ format: "jwk" })),
+    PROJORD_AGREEMENT_RECEIPT_KEY: JSON.stringify(receiptKey.export({ format: "jwk" })),
     RECEIPT_KEY_ID: "t1",
     AGREE_LIMIT: limiter(1000),
     COPY_LIMIT: limiter(1000),
@@ -593,7 +593,7 @@ console.log("ok");
       sent.push({ url, body: JSON.parse(init.body) });
       return new Response(null, { status: 204 });
     };
-    const lenv = { ...env, LESSONS_KEY: "lk", SUPABASE_URL: "https://db", SUPABASE_PUBLISHABLE_KEY: "pk" };
+    const lenv = { ...env, PROJORD_AGREEMENT_LESSONS_KEY: "lk", SUPABASE_URL: "https://db", SUPABASE_PUBLISHABLE_KEY: "pk" };
     const send = async (l, e = lenv) => worker.fetch(new Request("https://x/v1/lesson", { method: "POST", body: JSON.stringify(l) }), e);
     // Not a confirmed copy yet.
     assert.equal((await send(await make())).status, 403);
@@ -677,7 +677,7 @@ console.log("ok");
 
   const store = new Map();
   const BUCKET = bucketOf(store);
-  const env = { BUCKET, [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`, ADMIN_SECRET: "s" };
+  const env = { BUCKET, [`PROJORD_LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private, PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`, PROJORD_AGREEMENT_ADMIN_SECRET: "s" };
   // Workers' own constant-time compare, which Node doesn't have.
   crypto.subtle.timingSafeEqual ||= (a, b) => Buffer.from(a).equals(Buffer.from(b));
   const admin = (path, method = "GET") => worker.fetch(new Request(`https://x${path}`, { method, headers: { authorization: "Bearer s" } }), env);
@@ -777,7 +777,7 @@ console.log("ok");
     CALLSIES_SUPABASE_PUBLISHABLE_KEY: "pk",
     PROJORD_CALLSIES_LEGAL_COPY_KEY: "k",
     PROJORD_LOCK_PUBLIC_KEY: `${testKey.kid}:${testKey.public}`,
-    [`LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private,
+    [`PROJORD_LOCK_KEY_${testKey.kid.toUpperCase()}`]: testKey.private,
   };
   assert.deepEqual(enabledSources(env), ["callsies"]);
   const A = "00000000-0000-4000-8000-00000000000a";

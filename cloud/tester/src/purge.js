@@ -15,7 +15,6 @@
 // stores (a few GB a day, so a large backlog takes several days). The original upload time goes
 // with each in its metadata ("uploaded"), so sealing never makes a recording look newer.
 
-import { envFirst } from "../../shared/env.js";
 import { sealStream } from "../../shared/lock.js";
 
 const DAY = 24 * 3600 * 1000;
@@ -138,9 +137,9 @@ export async function sealStored(bucket, to, { maxBytes = SEAL_MAX_BYTES, maxFil
 }
 
 /** Reports a run to Panoram's database (panoram_job_report). Needs SUPABASE_URL,
- * SUPABASE_PUBLISHABLE_KEY and the PROJORD_TESTER_REPORT_KEY secret (old name: REPORT_KEY); does nothing without the key. */
+ * SUPABASE_PUBLISHABLE_KEY and the PROJORD_TESTER_REPORT_KEY secret; does nothing without the key. */
 export async function report(env, job, ok, detail, overdue = 0, ranAt = new Date()) {
-  const key = envFirst(env, "PROJORD_TESTER_REPORT_KEY", "REPORT_KEY");
+  const key = env.PROJORD_TESTER_REPORT_KEY;
   if (!key || !env.SUPABASE_URL) return;
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/panoram_job_report`, {
     method: "POST",

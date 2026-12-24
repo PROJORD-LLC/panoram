@@ -172,7 +172,7 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   };
   const calls = new Map();
   const env = {
-    BUCKET, TOKEN_SECRET: "t".repeat(40), LOCK_KEY_T9: TEST_PRIVATE,
+    BUCKET, PROJORD_TESTER_TOKEN_SECRET: "t".repeat(40), PROJORD_LOCK_KEY_T9: TEST_PRIVATE,
     JOIN_LIMIT: { async limit({ key }) { calls.set(key, (calls.get(key) || 0) + 1); return { success: calls.get(key) <= 4 }; } },
   };
   const req = (path, method, body, token) =>
@@ -434,18 +434,17 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   // Cloudflare's; Node's stands in.)
   const { timingSafeEqual } = await import("node:crypto");
   crypto.subtle.timingSafeEqual ??= (a, b) => timingSafeEqual(Buffer.from(a), Buffer.from(b));
-  const tenv = { TRAINER_READ_SECRET: "r".repeat(40), TRAINER_WRITE_SECRET: "w".repeat(40) };
+  const tenv = { PROJORD_TRAINER_READ_SECRET: "r".repeat(40), PROJORD_TRAINER_WRITE_SECRET: "w".repeat(40) };
   const as = (method, t) => new Request("https://x/v1/admin/object?key=skills/a", { method, headers: { authorization: `Bearer ${t}` } });
   assert.equal(await trainerAccess(as("GET", "r".repeat(40)), tenv), "read");
   assert.equal(await trainerAccess(as("PUT", "r".repeat(40)), tenv), null);
   assert.equal(await trainerAccess(as("PUT", "w".repeat(40)), tenv), "write");
   assert.equal(await trainerAccess(as("GET", "w".repeat(40)), tenv), null);
-  assert.equal(await trainerAccess(as("GET", ""), { TRAINER_READ_SECRET: "" }), null, "an unset token opens nothing");
-  // The new names first; the old ones still work until they're retired.
-  const nenv = { PROJORD_TRAINER_READ_SECRET: "n".repeat(40), TRAINER_READ_SECRET: "r".repeat(40), PROJORD_TRAINER_WRITE_SECRET: "m".repeat(40) };
-  assert.equal(await trainerAccess(as("GET", "n".repeat(40)), nenv), "read");
-  assert.equal(await trainerAccess(as("GET", "r".repeat(40)), nenv), null, "the old name is only a fallback");
-  assert.equal(await trainerAccess(as("PUT", "m".repeat(40)), nenv), "write");
+  assert.equal(await trainerAccess(as("GET", ""), { PROJORD_TRAINER_READ_SECRET: "" }), null, "an unset token opens nothing");
+  // The old names open nothing.
+  const oenv = { TRAINER_READ_SECRET: "r".repeat(40), TRAINER_WRITE_SECRET: "w".repeat(40) };
+  assert.equal(await trainerAccess(as("GET", "r".repeat(40)), oenv), null, "the old read name is retired");
+  assert.equal(await trainerAccess(as("PUT", "w".repeat(40)), oenv), null, "the old write name is retired");
   delete RECEIPT_KEYS.t1;
 }
 
