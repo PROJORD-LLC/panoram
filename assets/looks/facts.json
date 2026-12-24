@@ -474,33 +474,5 @@
     "made": "2026-12-23",
     "approved": false,
     "rejected": false
-  },
-  "InControl": {
-    "look": "InControl",
-    "fact": "It tracks input actions like clicks and scrolls to generate visual ripples and updates cursor state when user control is active.",
-    "sources": [
-      {
-        "file": "src/orb.rs",
-        "start": "pub fn in_control("
-      },
-      {
-        "file": "src/orb.rs",
-        "start": "pub fn hand("
-      },
-      {
-        "file": "src/orb.rs",
-        "start": "pub(crate) fn feed("
-      },
-      {
-        "file": "src/ripple.rs",
-        "start": "pub fn at("
-      }
-    ],
-    "code_sha256": "0aa9d84d572fdf8ac122d1707c45a3d35fd7153f91b26523c97c62630d9dc080",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
-    "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
   }
 }

@@ -197,49 +197,5 @@
     "approved": true,
     "rejected": false,
     "approved_on": "2026-12-22"
-  },
-  "TakeControl": {
-    "sound": "TakeControl",
-    "fact": "A distinct sound plays to signal that the application has successfully taken control of the mouse and keyboard, immediately followed by a visual message confirming this new state.",
-    "lyrics": "u-pon the seat",
-    "notes": "D4 G4 B4 A4",
-    "sources": [
-      {
-        "file": "src/control.rs",
-        "start": "pub fn taking() {"
-      },
-      {
-        "file": "src/control.rs",
-        "start": "fn announce("
-      }
-    ],
-    "code_sha256": "198a160f0f38e4548d881159a70c42d20bc64d29aeb3ae7a64592966ea92482d",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
-    "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
-  },
-  "HandBack": {
-    "sound": "HandBack",
-    "fact": "A distinct sound plays to audibly signal that control of the mouse and keyboard has been returned to the user, confirming the completion of the current task.",
-    "lyrics": "u-pon the seat, backwards",
-    "notes": "A4 B4 G4 D4",
-    "sources": [
-      {
-        "file": "src/control.rs",
-        "start": "pub fn end(why: End) {"
-      },
-      {
-        "file": "src/control.rs",
-        "start": "fn announce("
-      }
-    ],
-    "code_sha256": "d88fe8f7af981d709b752fb7f7dfe1480b2f25bd1b432ad6c5e2debe4c8a9caa",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
-    "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
   }
 }

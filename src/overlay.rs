@@ -1702,19 +1702,6 @@ impl Bar {
         self.orb.set_usage(left);
     }
 
-    /// One thing Pano's hands did, straight to the orb (tests and snapshots; Panoram itself
-    /// reports through orb.rs `hand`).
-    #[cfg(test)]
-    pub(crate) fn feed_hand(&mut self, h: crate::orb::Hand) {
-        self.orb.feed(h, self.t);
-    }
-
-    /// Where the orb rests now.
-    #[cfg(test)]
-    pub(crate) fn orb_centre(&self) -> (f32, f32) {
-        (self.x.p + ORB_C * self.dpi, self.y.p + ORB_C * self.dpi)
-    }
-
     /// What the rest of Panoram reports for the orb (orb.rs): downloads, searching, Pano's
     /// voice, retries, "didn't catch that", no internet.
     pub fn set_signals(&mut self, s: crate::orb::Signals) {
@@ -1923,16 +1910,6 @@ impl Bar {
         let (mk, mz) = if self.drag.is_some() { (DRAG_K, DRAG_Z) } else if self.closing { (k, 1.0) } else { (k, z) };
         self.x.step(tx, dt, mk, mz);
         self.y.step(ty, dt, mk, mz);
-        // While Pano holds the mouse and keyboard, the mini bubble faces its pointer; over the
-        // bubble or close by, it keeps its last angle rather than spin.
-        if let Some((px, py)) = self.orb.sig.pointer {
-            let (ocx, ocy) = (self.x.p + ORB_C * dpi, self.y.p + ORB_C * dpi);
-            let near = crate::bar_style::RING_R * dpi;
-            let over_bubble = px > self.x.p - near && px < self.x.p + self.w.p + near && py > self.y.p - near && py < self.y.p + self.h.p + near;
-            if !over_bubble {
-                self.orb.face((py - ocy).atan2(px - ocx));
-            }
-        }
         self.orb.step(dt, t, self.reduce);
         // Closing eases into the circle without bouncing, and the bar is never smaller than it.
         let sz = if self.closing { 1.0 } else { z };
@@ -2261,17 +2238,6 @@ impl Bar {
         let (ey, fade_y) = (y + h - FADE_BOTTOM * dpi, FADE_Y * dpi * gy);
         let (text_x, text_y) = (x + CONTENT_X * dpi + self.sources.width(dpi) * icons_k, y + PAD * dpi);
         let word_alpha: Vec<f32> = self.content.as_ref().map(|c| c.word_alpha(t)).unwrap_or_default();
-        // Pano's clicks, keys and scrolls while it holds the mouse and keyboard: the pointer's
-        // ripple (ripple.rs) through the bubble, a click's out to the far corner, a key's small.
-        let ripples: Vec<(f32, f32, f32, f32, f32)> = self
-            .orb
-            .ripples(t, x + ORB_C * dpi, y + ORB_C * dpi, dpi)
-            .into_iter()
-            .map(|(rx, ry, age, small)| {
-                let far = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].iter().map(|(px, py)| (px - rx).hypot(py - ry)).fold(0.0, f32::max);
-                (rx, ry, age, if small { crate::ripple::SMALL_REACH } else { far / dpi }, crate::ripple::life(small))
-            })
-            .collect();
 
         let sdf = |lx: f32, ly: f32| {
             let qx = lx.abs() - (w / 2.0 - rad);
@@ -2362,12 +2328,6 @@ impl Bar {
                     match &self.backdrop {
                         Some(bd) => over(&mut c, &mut a, mix(bd.at(px, py), style.fill, BLUR_TINT), fill),
                         None => over(&mut c, &mut a, style.fill, fill * NO_FROST),
-                    }
-                    for &(rx, ry, age, reach, life) in &ripples {
-                        let k = crate::ripple::at(age, (bx - rx).hypot(by - ry), reach, life, dpi, self.reduce);
-                        if k > 0.0 {
-                            over(&mut c, &mut a, col, k * cover);
-                        }
                     }
                     orb.paint(bx, by, cover, &mut c, &mut a);
                     if icons_on && widen > 0.0 {

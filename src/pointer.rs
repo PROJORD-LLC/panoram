@@ -339,11 +339,10 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
                 }
                 *a = na;
             };
-            // Click ripples around the tip (ripple.rs: the bubble's are the same), in the orb's
-            // colour.
+            // Click ripples around the tip (ripple.rs), in the orb's colour.
             let dc = ((p.0 - c).powi(2) + (p.1 - c).powi(2)).sqrt();
             for age in &rings {
-                let ring = crate::ripple::at(*age, dc, crate::ripple::POINTER_REACH, crate::ripple::LIFE, dpi, false);
+                let ring = crate::ripple::at(*age, dc, crate::ripple::POINTER_REACH, dpi);
                 if ring > 0.0 {
                     over(&mut a, &mut col, ring, deep);
                 }

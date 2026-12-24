@@ -817,7 +817,7 @@ mod tests {
     #[test]
     fn its_own_line_misheard_is_its_own_voice() {
         use crate::voice::is_own_line;
-        let take = vec![crate::control::TAKE.to_string()];
+        let take = vec!["I'm using your mouse and keyboard now.".to_string()];
         assert!(is_own_line("I'm using my mouse and keyboard.", &take));
         assert!(is_own_line("I'm using your mouse and keyboard now.", &take));
         assert!(!is_own_line("Stop using my mouse and keyboard, I'm doing it myself.", &take));

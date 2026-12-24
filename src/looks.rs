@@ -43,7 +43,6 @@ pub const LOOKS: &[Look] = &[
     Look { name: "GameWidget", sources: &[("src/widgets/game.rs", "pub fn sync("), ("src/game_host.rs", "pub fn paint_into(")] },
     Look { name: "AddOnWidget", sources: &[("src/widgets/addon/mod.rs", "pub fn step("), ("src/widgets/addon/mod.rs", "fn paint(")] },
     Look { name: "CheckoutWidget", sources: &[("src/widgets/checkout.rs", "pub struct Room {"), ("src/bar_media.rs", "pub fn checkout_room(")] },
-    Look { name: "InControl", sources: &[("src/orb.rs", "pub fn in_control("), ("src/orb.rs", "pub fn hand("), ("src/orb.rs", "pub(crate) fn feed("), ("src/ripple.rs", "pub fn at(")] },
 ];
 
 static LOOK_FACTS: &str = include_str!(concat!(env!("OUT_DIR"), "/looks-facts.json"));

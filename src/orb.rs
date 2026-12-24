@@ -10,12 +10,6 @@
 //! - **Speaking**: the edge ripples with Pano's own voice, and no waves roll out.
 //! - **Working through steps**: a bright spot runs once round the inside for each step finished.
 //! - **Waiting for your yes**: red, and still (no breath).
-//! - **Using your mouse and keyboard** (control.rs): one mini bubble, the same as the download's,
-//!   rides round the orb like a joystick, facing where Pano's pointer is on the screen. Clicks,
-//!   keys and scrolling send the pointer's ripple (ripple.rs) through the bubble: a click from the
-//!   mini bubble (a right-click from the opposite side, a double click twice), each key a small
-//!   quick one, a scroll small ones on the side it scrolls to. While a button or key is held the
-//!   mini bubble shrinks a little, and letting go ripples.
 //! - **Retrying after an error**: orange, one small shake sideways.
 //! - **Didn't catch that**: orange, one small nod (dips smaller and springs back).
 //! - **No internet**: orange, slowly dimming and brightening.
@@ -28,7 +22,7 @@
 //! platform and costs only the pixels around the orb.
 
 use crate::overlay::{mix, over, smoothstep};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -45,14 +39,6 @@ static UNCLEAR: AtomicU64 = AtomicU64::new(0);
 static OFFLINE_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
 static KEY_USAGE: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
-static CONTROL: AtomicBool = AtomicBool::new(false);
-/// Where Pano's pointer is (the bar's pixels), what its hands did lately, numbered, and the
-/// newest number.
-static POINTER: Mutex<Option<(f32, f32)>> = Mutex::new(None);
-static HANDS: Mutex<std::collections::VecDeque<(u64, Hand)>> = Mutex::new(std::collections::VecDeque::new());
-static HAND_SEQ: AtomicU64 = AtomicU64::new(0);
-/// Hands kept for the bar to read (it reads every frame; more only while it's hidden).
-const HANDS_KEPT: usize = 16;
 
 /// "No internet" shows for at most this long after the last failed request (a later request
 /// that works ends it sooner).
@@ -85,59 +71,6 @@ pub fn transfer() -> Activity {
 /// Pano is searching the web: one small orb circles the orb until the guard is dropped.
 pub fn searching() -> Activity {
     hold(&SEARCHES)
-}
-
-/// Pano holds the mouse and keyboard (control.rs): the mini bubble shows round the orb until it
-/// hands them back.
-pub fn in_control(on: bool) {
-    if CONTROL.swap(on, Ordering::SeqCst) != on {
-        crate::overlay::wake();
-    }
-}
-
-/// What Pano's hands just did, as the bubble shows it while Pano holds the mouse and keyboard.
-/// Pano's own input reports it (hands.rs, player.rs); the system's pointer is never polled.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Hand {
-    /// Pano's pointer is here, in the bar's pixels (physical pixels; on a Mac, points times the
-    /// screen's scale): the mini bubble turns to face it.
-    Pointer { x: f32, y: f32 },
-    /// A click: one ripple from the mini bubble, two for a double click; a right-click's starts
-    /// on the opposite side.
-    Click { count: u8, right: bool },
-    /// Keys pressed or characters typed: a small quick ripple each (a few at most).
-    Keys(u32),
-    /// A scroll this way (screen y down): small ripples on that side of the orb.
-    Scroll { dx: f32, dy: f32 },
-    /// A button or key held down (a drag, a game's keys): the mini bubble shrinks a little.
-    Press,
-    /// Let go: it grows back, with a ripple.
-    Release,
-}
-
-/// Pano's hands did something (see [`Hand`]). Cheap: a lock and a push.
-pub fn hand(h: Hand) {
-    if let Hand::Pointer { x, y } = h {
-        if x.is_finite() && y.is_finite() {
-            if let Ok(mut p) = POINTER.lock() {
-                *p = Some((x, y));
-            }
-        }
-    } else if let Ok(mut q) = HANDS.lock() {
-        let n = HAND_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        q.push_back((n, h));
-        while q.len() > HANDS_KEPT {
-            q.pop_front();
-        }
-    }
-    if CONTROL.load(Ordering::Relaxed) {
-        crate::overlay::wake();
-    }
-}
-
-/// The hands numbered after `seen`, oldest first.
-fn hands_since(seen: u64) -> Vec<Hand> {
-    HANDS.lock().map(|q| q.iter().filter(|(n, _)| *n > seen).map(|(_, h)| *h).collect()).unwrap_or_default()
 }
 
 /// How loud Pano's voice is right now, 0 (silent) to 1, from the speakers' callback.
@@ -254,11 +187,6 @@ pub struct Signals {
     pub retries: u64,
     pub unclear: u64,
     pub offline: bool,
-    /// Pano holds the mouse and keyboard ([`in_control`]), where its pointer is, and the number
-    /// of its newest [`hand`].
-    pub control: bool,
-    pub pointer: Option<(f32, f32)>,
-    pub hands: u64,
 }
 
 pub fn read() -> Signals {
@@ -270,9 +198,6 @@ pub fn read() -> Signals {
         retries: RETRIES.load(Ordering::Relaxed),
         unclear: UNCLEAR.load(Ordering::Relaxed),
         offline: OFFLINE_SINCE.lock().ok().and_then(|s| *s).is_some_and(|s| s.elapsed() < OFFLINE_FOR),
-        control: CONTROL.load(Ordering::SeqCst),
-        pointer: POINTER.lock().ok().and_then(|p| *p),
-        hands: HAND_SEQ.load(Ordering::SeqCst),
     }
 }
 
@@ -323,11 +248,6 @@ const SHAKE: f32 = 0.18;
 const NOD: f32 = 0.18;
 const POP: f32 = 0.13;
 const DOT: f32 = 0.9;
-/// A small orb's radius (the download's six, and the mini bubble while Pano holds the mouse and
-/// keyboard), at 100%.
-const SMALL_R: f32 = 5.0;
-/// How long the mini bubble takes to grow in or shrink away.
-const HAND_FADE: f32 = 0.3;
 /// Orange after a retry, for this long.
 const RETRY_ORANGE: f32 = 2.6;
 
@@ -355,45 +275,7 @@ pub(crate) struct Orb {
     /// A retry, or "no internet", began since the bar last looked (for its words).
     retried: bool,
     went_offline: bool,
-    /// The mini bubble while Pano holds the mouse and keyboard: how far it has grown in (0 to 1),
-    /// its angle round the orb (unwrapped, so it turns the short way) and where it's turning to,
-    /// and when Pano last clicked.
-    hand_k: f32,
-    hand_ang: Spring,
-    hand_goal: f32,
-    /// Held buttons or keys, and the mini bubble's size for it (1, or a little smaller held).
-    held: u32,
-    hand_size: Spring,
-    /// Ripples running: when each starts, what started it, and how long it runs.
-    ripples: Vec<Ripple>,
 }
-
-/// One ripple through the bubble ([`Orb::ripples`]).
-#[derive(Clone, Copy, Debug)]
-struct Ripple {
-    at: f32,
-    from: Origin,
-    /// A key's small quick ripple, or a click's across the bubble.
-    small: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Origin {
-    /// The mini bubble.
-    Hand,
-    /// The side opposite it.
-    Opposite,
-    /// The orb's side this way (radians).
-    Side(f32),
-}
-
-/// Most ripples kept at once, the gap between a double click's, a key's in a burst, and how
-/// small the mini bubble gets while held.
-const RIPPLES: usize = 12;
-const CLICK_GAP: f32 = 0.1;
-const KEY_GAP: f32 = 0.06;
-const KEYS_SHOWN: u32 = 6;
-const HELD_SIZE: f32 = 0.75;
 
 impl Default for Orb {
     fn default() -> Self {
@@ -418,12 +300,6 @@ impl Default for Orb {
             ring_f: Spring::at(1.0),
             retried: false,
             went_offline: false,
-            hand_k: 0.0,
-            hand_ang: Spring::at(0.0),
-            hand_goal: 0.0,
-            held: 0,
-            hand_size: Spring::at(1.0),
-            ripples: Vec::new(),
         }
     }
 }
@@ -444,14 +320,6 @@ impl Orb {
             if s.offline && !self.sig.offline {
                 self.went_offline = true;
             }
-            if s.hands != self.sig.hands && s.control {
-                for h in hands_since(self.sig.hands) {
-                    self.feed(h, t);
-                }
-            }
-        }
-        if !s.control {
-            self.held = 0;
         }
         self.synced = true;
         self.sig = s;
@@ -531,88 +399,6 @@ impl Orb {
         let (ring, ring_f) = self.ring_target();
         self.ring.step(ring, dt, reduce);
         self.ring_f.step(ring_f, dt, reduce);
-        let want = if s.control { 1.0 } else { 0.0 };
-        self.hand_k = if self.hand_k < want { (self.hand_k + dt / HAND_FADE).min(1.0) } else { (self.hand_k - dt / HAND_FADE).max(0.0) };
-        self.hand_ang.step(self.hand_goal, dt, reduce);
-        self.hand_size.step(if self.held > 0 { HELD_SIZE } else { 1.0 }, dt, reduce);
-        self.ripples.retain(|r| t - r.at < crate::ripple::life(r.small));
-    }
-
-    /// One thing Pano's hands did, at `t` (the bar's clock).
-    pub(crate) fn feed(&mut self, h: Hand, t: f32) {
-        let mut add = |at: f32, from: Origin, small: bool| {
-            if self.ripples.len() >= RIPPLES {
-                self.ripples.remove(0);
-            }
-            self.ripples.push(Ripple { at, from, small });
-        };
-        match h {
-            Hand::Pointer { .. } => {}
-            Hand::Click { count, right } => {
-                for i in 0..count.clamp(1, 3) {
-                    add(t + i as f32 * CLICK_GAP, if right { Origin::Opposite } else { Origin::Hand }, false);
-                }
-            }
-            Hand::Keys(n) => {
-                for i in 0..n.min(KEYS_SHOWN) {
-                    add(t + i as f32 * KEY_GAP, Origin::Hand, true);
-                }
-            }
-            Hand::Scroll { dx, dy } => {
-                let a = if dx.hypot(dy) > 0.0 { dy.atan2(dx) } else { PI / 2.0 };
-                add(t, Origin::Side(a), true);
-                add(t + KEY_GAP, Origin::Side(a), true);
-            }
-            Hand::Press => self.held += 1,
-            Hand::Release => {
-                if self.held > 0 {
-                    self.held -= 1;
-                    add(t, Origin::Hand, false);
-                }
-            }
-        }
-    }
-
-    /// Faces the mini bubble towards `angle` (radians, screen y down), turning the short way.
-    /// While it isn't showing it's simply put there, so it appears facing the pointer.
-    pub(crate) fn face(&mut self, angle: f32) {
-        let mut turn = (angle - self.hand_goal) % TAU;
-        if turn > PI {
-            turn -= TAU;
-        } else if turn < -PI {
-            turn += TAU;
-        }
-        self.hand_goal += turn;
-        if self.hand_k <= 0.0 {
-            self.hand_ang = Spring::at(self.hand_goal);
-        }
-    }
-
-    /// The mini bubble's centre round an orb resting at (`cx`, `cy`), while it shows.
-    fn hand_at(&self, cx: f32, cy: f32, dpi: f32) -> Option<(f32, f32)> {
-        (self.hand_k > 0.0).then(|| {
-            let a = self.hand_ang.p;
-            (cx + a.cos() * RING_R * dpi, cy + a.sin() * RING_R * dpi)
-        })
-    }
-
-    /// The ripples running through the bubble at `t`, round an orb resting at (`cx`, `cy`): where
-    /// each starts, how old it is, and whether it's a key's small one.
-    pub fn ripples(&self, t: f32, cx: f32, cy: f32, dpi: f32) -> Vec<(f32, f32, f32, bool)> {
-        let Some((hx, hy)) = self.hand_at(cx, cy, dpi) else { return Vec::new() };
-        let r = RING_R * dpi;
-        self.ripples
-            .iter()
-            .filter(|p| t >= p.at)
-            .map(|p| {
-                let (x, y) = match p.from {
-                    Origin::Hand => (hx, hy),
-                    Origin::Opposite => (2.0 * cx - hx, 2.0 * cy - hy),
-                    Origin::Side(a) => (cx + a.cos() * r, cy + a.sin() * r),
-                };
-                (x, y, t - p.at, p.small)
-            })
-            .collect()
     }
 
     /// Whether the next frame would look different.
@@ -633,10 +419,6 @@ impl Orb {
             || self.ring.moving(ring, 0.002)
             || self.ring_f.moving(ring_f, 0.001)
             || (s.offline && !reduce)
-            || self.hand_k != if s.control { 1.0 } else { 0.0 }
-            || (self.hand_k > 0.0 && self.hand_ang.moving(self.hand_goal, 0.002))
-            || !self.ripples.is_empty()
-            || self.hand_size.moving(if self.held > 0 { HELD_SIZE } else { 1.0 }, 0.002)
     }
 
     /// Works out this frame's orb once, for [`Frame::paint`] to use per pixel.
@@ -692,9 +474,9 @@ impl Orb {
         // Small orbs: the download's five others (behind the big one), and the search's moon
         // (behind it on the far side of its orbit). Behind ones first in the list.
         let mut behind: Vec<Small> = Vec::with_capacity(6);
-        let mut front: Vec<Small> = Vec::with_capacity(2);
+        let mut front: Vec<Small> = Vec::with_capacity(1);
         if k > 0.001 {
-            let sm = SMALL_R * q.min(1.1) * d;
+            let sm = 5.0 * q.min(1.1) * d;
             let f = k.clamp(0.0, 1.05);
             for i in (1..=5).rev() {
                 let a = self.rot + i as f32 * TAU / 6.0 * f;
@@ -711,15 +493,10 @@ impl Orb {
             };
             if ds < 0.0 { behind.push(moon) } else { front.push(moon) }
         }
-        // Pano holds the mouse and keyboard: one small orb on the ring's circle, the way it last
-        // moved the mouse, growing in and shrinking away.
-        if let Some((x, y)) = self.hand_at(cx, cy, d) {
-            front.push(Small { x, y, r: SMALL_R * smoothstep(0.0, 1.0, self.hand_k) * self.hand_size.p.max(0.0) * d });
-        }
         let n_behind = behind.iter().filter(|s| s.r >= 0.4 * d).count();
-        let mut smalls = [Small::default(); 7];
+        let mut smalls = [Small::default(); 6];
         let mut n_small = 0;
-        for s in behind.iter().chain(front.iter()).filter(|s| s.r >= 0.4 * d).take(7) {
+        for s in behind.iter().chain(front.iter()).filter(|s| s.r >= 0.4 * d).take(6) {
             smalls[n_small] = *s;
             n_small += 1;
         }
@@ -825,7 +602,7 @@ pub(crate) struct Frame {
     listen: f32,
     waves: [(f32, f32, f32); 2],
     n_waves: usize,
-    smalls: [Small; 7],
+    smalls: [Small; 6],
     n_small: usize,
     n_behind: usize,
     dot: Option<(f32, f32, f32)>,

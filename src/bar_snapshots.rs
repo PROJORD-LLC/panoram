@@ -50,7 +50,7 @@ fn wall(x: i32, y: i32) -> [u8; 3] {
     [0, 1, 2].map(|k| (a[k] + (b[k] - a[k]) * f) as u8)
 }
 
-fn frost_on(bar: &mut Bar, wall: fn(i32, i32) -> [u8; 3]) {
+fn frost(bar: &mut Bar) {
     let Some((x0, y0, w, h)) = bar.frame_rect() else { return };
     let (gx, gy, gw, gh) = (x0 - 80, y0 - 80, w as usize + 160, h as usize + 160);
     let mut bg = vec![0u8; gw * gh * 4];
@@ -72,12 +72,7 @@ fn run(bar: &mut Bar, secs: f32, voice: Reading, busy: bool, shown: &Shown, sig:
 
 /// The bar over the wallpaper, as the screen would show it.
 fn picture(bar: &mut Bar) -> image::RgbImage {
-    picture_on(bar, wall)
-}
-
-/// The bar over any background.
-fn picture_on(bar: &mut Bar, wall: fn(i32, i32) -> [u8; 3]) -> image::RgbImage {
-    frost_on(bar, wall);
+    frost(bar);
     let (x0, y0, w, h) = bar.frame_rect().expect("the bar is showing");
     let (w, h) = (w as usize, h as usize);
     let mut buf = vec![0u8; w * h * 4];
@@ -163,89 +158,7 @@ fn states(dpi: f32) -> Vec<(String, image::RgbImage)> {
     add("11-first-start", &mut bar);
     run(&mut bar, 0.52, QUIET, false, &none, q);
     add("12-first-start-arriving", &mut bar);
-
-    // Pano holds the mouse and keyboard (control.rs): the mini bubble faces its pointer, down
-    // and to the right; then a click's ripple, halfway through.
-    let mut bar = Bar::new(dpi, AREA);
-    run(&mut bar, 0.6, TALK, false, &none, q);
-    let held = Signals { control: true, pointer: Some((1500.0, 700.0)), ..q };
-    run(&mut bar, 1.5, QUIET, true, &status(11, "Opening Chrome"), held);
-    add("13-in-control", &mut bar);
-    bar.feed_hand(crate::orb::Hand::Click { count: 1, right: false });
-    run(&mut bar, crate::ripple::LIFE / 2.0, QUIET, true, &status(11, "Opening Chrome"), held);
-    add("14-in-control-click", &mut bar);
     out
-}
-
-/// The mini bubble and its ripples on light and dark backgrounds, for looking at (not part of the
-/// gate): `PANORAM_CONTROL_OUT=<dir> cargo test --profile quick in_control_pictures -- --ignored`.
-/// Writes each moment, and a strip of frames of a move and a click.
-#[test]
-#[ignore]
-fn in_control_pictures() {
-    use crate::orb::Hand;
-    let Some(out) = std::env::var_os("PANORAM_CONTROL_OUT").map(std::path::PathBuf::from) else { return };
-    std::fs::create_dir_all(&out).unwrap();
-    let q = Signals::default();
-    let light: fn(i32, i32) -> [u8; 3] = |_, _| [244, 246, 250];
-    let dark: fn(i32, i32) -> [u8; 3] = |_, _| [18, 20, 26];
-    let status = status(1, "Opening Chrome");
-    for (bg_name, bg) in [("light", light), ("dark", dark)] {
-        let save = |bar: &mut Bar, name: &str| picture_on(bar, bg).save(out.join(format!("{bg_name}-{name}.png"))).unwrap();
-        let mut bar = Bar::new(2.0, AREA);
-        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
-        run(&mut bar, 1.0, QUIET, true, &status, q);
-        save(&mut bar, "0-before");
-        let (cx, cy) = (bar.orb_centre().0, bar.orb_centre().1);
-        // Facing the pointer at a few places round the screen.
-        for (n, (dx, dy)) in [(600.0, 0.0), (400.0, 400.0), (0.0, 500.0), (-500.0, 200.0), (-500.0, -40.0)].iter().enumerate() {
-            let s = Signals { control: true, pointer: Some((cx + dx, cy + dy)), ..q };
-            run(&mut bar, 1.0, QUIET, true, &status, s);
-            save(&mut bar, &format!("1-facing-{n}"));
-        }
-        let s = Signals { control: true, pointer: Some((cx + 400.0, cy + 400.0)), ..q };
-        run(&mut bar, 1.0, QUIET, true, &status, s);
-        for (name, h, at) in [
-            ("2-click", Hand::Click { count: 1, right: false }, 0.5),
-            ("3-double-click", Hand::Click { count: 2, right: false }, 0.6),
-            ("4-right-click", Hand::Click { count: 1, right: true }, 0.5),
-            ("5-key", Hand::Keys(1), 0.5),
-            ("6-scroll-down", Hand::Scroll { dx: 0.0, dy: 1.0 }, 0.5),
-        ] {
-            bar.feed_hand(h);
-            run(&mut bar, crate::ripple::life(matches!(h, Hand::Keys(_) | Hand::Scroll { .. })) * at, QUIET, true, &status, s);
-            save(&mut bar, name);
-            run(&mut bar, 1.0, QUIET, true, &status, s);
-        }
-        bar.feed_hand(Hand::Press);
-        run(&mut bar, 0.5, QUIET, true, &status, s);
-        save(&mut bar, "7-held");
-        bar.feed_hand(Hand::Release);
-        run(&mut bar, 0.15, QUIET, true, &status, s);
-        save(&mut bar, "8-let-go");
-        run(&mut bar, 1.0, QUIET, true, &status, s);
-        // Handed back: the mini bubble shrinks away.
-        run(&mut bar, 1.0, QUIET, true, &status, q);
-        save(&mut bar, "9-after");
-        // A strip: the pointer moves from the right to below, then a click.
-        let mut frames = Vec::new();
-        let s1 = Signals { control: true, pointer: Some((cx + 600.0, cy)), ..q };
-        run(&mut bar, 1.0, QUIET, true, &status, s1);
-        let s2 = Signals { control: true, pointer: Some((cx + 100.0, cy + 600.0)), ..q };
-        for i in 0..12 {
-            if i == 6 {
-                bar.feed_hand(Hand::Click { count: 1, right: false });
-            }
-            run(&mut bar, 0.06, QUIET, true, &status, s2);
-            frames.push(picture_on(&mut bar, bg));
-        }
-        let (fw, fh) = frames[0].dimensions();
-        let mut strip = image::RgbImage::new(fw * frames.len() as u32, fh);
-        for (i, f) in frames.iter().enumerate() {
-            image::imageops::replace(&mut strip, f, i as i64 * fw as i64, 0);
-        }
-        strip.save(out.join(format!("{bg_name}-strip.png"))).unwrap();
-    }
 }
 
 /// How far apart two pictures are: (pixels off by more than [`NEAR`], the most any is off).
