@@ -3178,11 +3178,21 @@ fn controller(
                 _ => None,
             }
         });
+        let follow_up = fast.is_some() && !obvious;
+        // A command the router on this computer is sure of skips the network router (local_router.rs).
+        // Only where the router only gates: the small model on this computer answers talk itself.
+        let local_at = Instant::now();
+        let sure = (fast.is_none() && replayed.is_none() && router::gates(&settings))
+            .then(|| crate::local_router::sure_command(&text, &recent, &unfinished, busy, previous.is_some()))
+            .flatten();
+        let local_took = local_at.elapsed();
+        let fast = fast.or_else(|| sure.map(|_| text.clone()));
         // How the utterance was understood, for (opt-in) usage data.
-        let route = match (obvious, fast.is_some()) {
-            (true, _) => "fast",
-            (false, true) => "follow_up",
-            (false, false) => "command",
+        let route = match (obvious, follow_up, sure.is_some()) {
+            (true, _, _) => "fast",
+            (false, true, _) => "follow_up",
+            (false, false, true) => "local",
+            (false, false, false) => "command",
         };
         // Not counted as something new while the router decides: it may not be for Pano.
         ASKED.store(asked_before, Ordering::Relaxed);
@@ -3194,6 +3204,12 @@ fn controller(
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
             _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
+            // The router on this computer said how much work it is and whether the topic changes.
+            Some(cmd) if sure.is_some() => {
+                let s = sure.unwrap_or(crate::local_router::Sure { quick: true, new_topic: false, chance: 0.0 });
+                new_topic = s.new_topic;
+                Ok(Intent::Command(cmd, s.quick))
+            }
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
             None => router::classify_routed(
@@ -3209,7 +3225,14 @@ fn controller(
                 r.intent
             }),
         };
-        if !obvious && route != "follow_up" {
+        if let Some(s) = sure {
+            ui.trace(format!(
+                "decided on this computer in {:.0} ms ({:.0}% sure){}",
+                local_took.as_secs_f64() * 1000.0,
+                s.chance * 100.0,
+                if new_topic { ", a new topic" } else { "" }
+            ));
+        } else if !obvious && route != "follow_up" {
             ui.trace(format!("router decided in {:.2}s{}", routed.elapsed().as_secs_f32(), if new_topic { ", a new topic" } else { "" }));
         }
         // The first thing said after Pano's own question goes to Pano even when the router would

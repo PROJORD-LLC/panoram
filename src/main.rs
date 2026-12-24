@@ -45,6 +45,7 @@ mod home;
 mod tray;
 mod care;
 mod training_voice;
+mod local_router;
 mod understand;
 mod data;
 mod descriptions;
