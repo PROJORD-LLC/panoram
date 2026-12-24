@@ -328,7 +328,7 @@ pub fn start_session(s: &RunSettings, install_id: &str) {
 }
 
 /// One transcribed utterance and what Panoram decided to do with it. `route` is one of `stop`,
-/// `fast` (a plain command, no router call), `follow_up`, `command`, `ignore`, `router_error`.
+/// `fast` (a plain command, no router call), `follow_up`, `local` (the router on this computer was sure), `command`, `ignore`, `router_error`.
 pub fn utterance(text: &str, route: &str, detail: Option<&str>) {
     // The Training Program keeps what members say, as text, with what Panoram did with it
     // (tester/said.rs): what usage data recorded, now part of the Training Program.
