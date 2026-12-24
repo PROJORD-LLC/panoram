@@ -56,7 +56,7 @@
     "RECEIPT_KEY_ID": "r2",
     // The day TERMS_VERSION was published (the pages' "Updated" date, agreement.rs TERMS_DATE):
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
-    "TERMS_PUBLISHED": "2026-12-22",
+    "TERMS_PUBLISHED": "2026-12-24",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
     "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
@@ -72,7 +72,7 @@
     "TRAINING_EARLY_KEYS": "",
     // The day TRAINING_TERMS_VERSION is published; empty skips the check. Set it to the day the
     // release with version 5 ships (version 4's date until then).
-    "TRAINING_TERMS_PUBLISHED": "2026-12-22",
+    "TRAINING_TERMS_PUBLISHED": "2026-12-24",
     // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
     // then a member's answer to the changed terms (training_voice.rs RENEW; v5: what members say
     // is kept as text, the third fingerprint; v6: and which programs they open, the fifth). Once a release has

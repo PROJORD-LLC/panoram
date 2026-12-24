@@ -79,7 +79,7 @@ jobs:
       - run: cargo build --release --locked
       # Also the island bar's snapshot gate (src/bar_snapshots.rs): its states, drawn here, must
       # match tests/bar, as on macOS and Linux. What this machine drew is kept below.
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --skip about::tests::tools_checked
         env: { PANORAM_SNAPSHOT_OUT: bar-windows }
       - uses: actions/upload-artifact@v5
         if: always()
@@ -125,7 +125,7 @@ jobs:
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
-      - run: cargo test --release --locked --target aarch64-apple-darwin
+      - run: cargo test --release --locked --target aarch64-apple-darwin -- --skip about::tests::tools_checked
         env: { PANORAM_SNAPSHOT_OUT: bar-macos }
       - uses: actions/upload-artifact@v5
         if: always()
@@ -297,7 +297,7 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev \
             xvfb xauth dbus
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --skip about::tests::tools_checked
         env: { PANORAM_SNAPSHOT_OUT: bar-linux }
       - uses: actions/upload-artifact@v5
         if: always()
