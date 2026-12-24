@@ -102,6 +102,8 @@ reference-runtime = ["dep:ort"]
 # The local test copy, pointed at servers on this computer (src/local_servers.rs, docs/LOCAL-TEST.md).
 # Built only by scripts/local-test.ps1, with --profile local-test; never in a release build.
 local-servers = []
+# On by default since the owner approved setup-1 (Dec 23, 2026; setup_model::RELEASE).
+default = ["setup-model"]
 # Builds Pano's setup model (assets/setup.bin) into Panoram. Off while no version is approved
 # (setup_model::RELEASE is None): setup runs on its set phrases and the sorter, and the 2 MB stays
 # out of the download. A test requires this feature and RELEASE to match.
