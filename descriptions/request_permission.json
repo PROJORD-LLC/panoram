@@ -12,7 +12,7 @@
       "start": "fn request("
     }
   ],
-  "code_sha256": "bd14b4fb9f52d01743b5aadab2abfae7535810ce5d665e6e65fb1d81c957c6f6",
+  "code_sha256": "6f352feb8cb418564a0b146303f44b08ad9e00d8cc4438fe7cf201abdba424ae",
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,

@@ -21,7 +21,7 @@
   },
   "Asking": {
     "look": "Asking",
-    "fact": "The application dynamically adjusts the visual color scheme of its interface based on the current context, shifting from a standard professional look to distinct hues like orange for warnings, red for confirmations, or green for success to provide immediate visual cues about the system's state.",
+    "fact": "The component dynamically assigns distinct visual colors to content based on its associated semantic tone, such as warning or success.",
     "sources": [
       {
         "file": "src/ui_state.rs",
@@ -33,7 +33,7 @@
       }
     ],
     "code_sha256": "228f349060fb7db73e133aecb02d3c1d3c2caed0f06fe379a8d1e0cf1964060a",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -41,7 +41,7 @@
   },
   "Done": {
     "look": "Done",
-    "fact": "The system visually confirms a successful operation by popping the orb to a \"Done\" state, triggering an animation that signifies the task has been completed without error.",
+    "fact": "The component removes the success tone from its queue and schedules the orb to pop at the current moment.",
     "sources": [
       {
         "file": "src/overlay.rs",
@@ -53,7 +53,7 @@
       }
     ],
     "code_sha256": "80b98cc3a1b72bda7e37d38d6bdc177f2067827b253cb7b3cd192944348530dd",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -93,7 +93,7 @@
   },
   "Speaking": {
     "look": "Speaking",
-    "fact": "The function updates the current voice volume level and triggers the overlay to wake up (displaying a visual indicator) only when the voice transitions from silence to speaking, ensuring the UI reflects the active state without unnecessary flickering.",
+    "fact": "It triggers the overlay to appear whenever the speaking audio level transitions from silence to any detectable sound.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -101,7 +101,7 @@
       }
     ],
     "code_sha256": "9cc0c9d7d17fe799a3b8cdad7a94b77670ef368cc517d8f7bf2b2892da881878",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -109,7 +109,7 @@
   },
   "StepDone": {
     "look": "StepDone",
-    "fact": "The application updates its internal state to record the completion of a specific procedural step, ensuring that duplicate step entries are avoided before storing the new text in the history.",
+    "fact": "It records a completion step in a history list and updates the current progress dot position based on the provided value.",
     "sources": [
       {
         "file": "src/overlay.rs",
@@ -121,7 +121,7 @@
       }
     ],
     "code_sha256": "5c5dabc081647e815b3453e95f7f57875e9de4b8dec42bd3818a3100ef557ea9",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -129,7 +129,7 @@
   },
   "Retrying": {
     "look": "Retrying",
-    "fact": "The application triggers a visual overlay update to indicate that an operation is being retried, providing immediate visual feedback to the user about the system's attempt to resolve an issue.",
+    "fact": "Incrementing the retry counter and waking the overlay to signal that a retry attempt is in progress.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -137,7 +137,7 @@
       }
     ],
     "code_sha256": "662d2cddddf8a3498d82a7087cdb3803c621e0fb74d52011be4ab359956af5ba",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -249,7 +249,7 @@
   },
   "UsageRing": {
     "look": "UsageRing",
-    "fact": "The application updates a visual \"Usage Ring\" to display the remaining battery or resource life, dynamically blending colors from red (critical) to orange (warning) to green (healthy) based on the current usage level, ensuring the indicator accurately reflects the system's status while accounting for both projected and actual remaining time.",
+    "fact": "This component calculates and displays a dynamic ring visualization of key usage, updating color gradients based on the duration and frequency of recent inputs.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -265,7 +265,7 @@
       }
     ],
     "code_sha256": "588523a293b07699c98da0e213b321c3ae31f5d18a81d6346de329cd6a2045df",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -273,7 +273,7 @@
   },
   "Warning": {
     "look": "Warning",
-    "fact": "The application dynamically adjusts its visual color scheme to reflect the current state of the interaction: it uses standard colors for normal operations, switches to orange (often indicating a warning or offline status), and highlights specific tones like \"Warning,\" \"Confirm,\" and \"Success\" with distinct colors to guide the user's attention to critical feedback.",
+    "fact": "This component dynamically selects visual colors based on message content tones, prioritizing orange for offline status or low timestamps, while mapping specific tones like warnings and confirmations to distinct color themes.",
     "sources": [
       {
         "file": "src/ui_state.rs",
@@ -289,7 +289,7 @@
       }
     ],
     "code_sha256": "c15b67a8bc25326587e59f9afc2e829508ece1c79d7b64d70e92bc4be9485c66",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -317,7 +317,7 @@
   },
   "ListWidget": {
     "look": "ListWidget",
-    "fact": "The code snippet manages the display of a list of items (likely chat messages or status updates) by enforcing strict limits on the number of items and lines shown to prevent UI clutter, while a separate method dynamically decides whether the list should animate (move) based on whether any active visual elements (like blinking orbs) are present.",
+    "fact": "It filters out empty list items and stores valid content, while checking if any orbital elements are actively moving.",
     "sources": [
       {
         "file": "src/widgets/list.rs",
@@ -328,8 +328,8 @@
         "start": "fn moving("
       }
     ],
-    "code_sha256": "aefd8eb7dbf448ae9bb223f408a6e42492ae3deb6964a6055e277767b9f23c1d",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "code_sha256": "b78c8819f4c07c5a0062080713e116de660c5ad212360c6f594f9c57970b9d07",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -357,7 +357,7 @@
   },
   "PlayerWidget": {
     "look": "PlayerWidget",
-    "fact": "The code implements a background watcher that automatically displays the current media player's status (like Spotify or Apple Music) in the UI whenever a new track starts playing, ensuring the interface stays synchronized with the system's active media without requiring manual interaction.",
+    "fact": "This widget monitors system media events to automatically display player metadata whenever a new track begins playing.",
     "sources": [
       {
         "file": "src/media.rs",
@@ -369,7 +369,135 @@
       }
     ],
     "code_sha256": "ad75b33b32a77ca0ec033bd3ae1a3c8605a01070e125be8afc42a039c0b11336",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "WalletCardWidget": {
+    "look": "WalletCardWidget",
+    "fact": "This widget manages a wallet card's visual state by accepting a face and updating its position and bounds during each frame.",
+    "sources": [
+      {
+        "file": "src/widgets/wallet_card.rs",
+        "start": "pub fn offer("
+      },
+      {
+        "file": "src/widgets/wallet_card.rs",
+        "start": "pub fn frame("
+      }
+    ],
+    "code_sha256": "19459241bcb1fddddba9567545d0123d4bd064875da2283d085d479c6867bf48",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "FlightWidget": {
+    "look": "FlightWidget",
+    "fact": "This widget renders a flight card displaying departure, arrival, and progress details with dynamic layout and visual feedback.",
+    "sources": [
+      {
+        "file": "src/widgets/flight.rs",
+        "start": "pub fn new("
+      },
+      {
+        "file": "src/widgets/flight.rs",
+        "start": "fn paint("
+      }
+    ],
+    "code_sha256": "2f5d73e86fe0ebd69a820013d74e2402498f0f57f2ee447d374a1272abf4fe3b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "TimerWidget": {
+    "look": "TimerWidget",
+    "fact": "This widget synchronizes and updates a countdown timer by calculating remaining duration for the next scheduled event and rendering its details.",
+    "sources": [
+      {
+        "file": "src/widgets/timer.rs",
+        "start": "pub fn sync("
+      },
+      {
+        "file": "src/clock/timer.rs",
+        "start": "pub fn sign("
+      }
+    ],
+    "code_sha256": "8b790c192bce66437228e254ad6c0194ec83cd4e9329b199a1793ab1c3937a2c",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "GameWidget": {
+    "look": "GameWidget",
+    "fact": "This widget synchronizes game state, updates rendering, and calculates dimensions to maintain a consistent visual representation.",
+    "sources": [
+      {
+        "file": "src/widgets/game.rs",
+        "start": "pub fn sync("
+      },
+      {
+        "file": "src/game_host.rs",
+        "start": "pub fn paint_into("
+      }
+    ],
+    "code_sha256": "e870e74c83ceb0bb4727f1ad1a1b60d3ee7b37903308eca3a845b5bb619aba3c",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "AddOnWidget": {
+    "look": "AddOnWidget",
+    "fact": "This widget processes sandbox-generated shapes to render rectangles, circles, text, and images while validating revocation status and handling rendering errors.",
+    "sources": [
+      {
+        "file": "src/widgets/addon/mod.rs",
+        "start": "pub fn step("
+      },
+      {
+        "file": "src/widgets/addon/mod.rs",
+        "start": "fn paint("
+      }
+    ],
+    "code_sha256": "beb4090d9d9d2d7e539262d7ae3cd74826ee8428b7eaa062a55c124b5c6b203b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "InControl": {
+    "look": "InControl",
+    "fact": "It tracks input actions like clicks and scrolls to generate visual ripples and updates cursor state when user control is active.",
+    "sources": [
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn in_control("
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub fn hand("
+      },
+      {
+        "file": "src/orb.rs",
+        "start": "pub(crate) fn feed("
+      },
+      {
+        "file": "src/ripple.rs",
+        "start": "pub fn at("
+      }
+    ],
+    "code_sha256": "0aa9d84d572fdf8ac122d1707c45a3d35fd7153f91b26523c97c62630d9dc080",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,

@@ -1,6 +1,6 @@
 {
   "tool": "connector_connect",
-  "description": "This function connects to a specified device by validating its identity, checking public catalogs for trusted connections, and prompting the user for confirmation if the service is unverified or third-party.",
+  "description": "This function connects to a device by validating its identity through a registry or direct connection, prompting the user for confirmation if the service is unverified or third-party.",
   "use": false,
   "sources": [
     {
@@ -48,7 +48,7 @@
       "start": "fn made("
     }
   ],
-  "code_sha256": "56a749bf37e4556c13e5b9a11a3db1ec423ae0d665c3800864f7614eacbcff71",
+  "code_sha256": "bcac6b36c36ee2b0cca60129c94fc548532aebb5ec4239a8bda578190340935c",
   "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
@@ -57,7 +57,7 @@
   "fact": "The system attempts to connect to a specified service by first verifying its identity against known devices or a public catalog, then issuing a confirmation prompt to the user if the connection source is unverified or third-party, and finally executing the connection while logging the interaction for future reference.",
   "fact_code_sha256": "56a749bf37e4556c13e5b9a11a3db1ec423ae0d665c3800864f7614eacbcff71",
   "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+  "fact_rejected": false
 }

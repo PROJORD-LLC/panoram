@@ -1,7 +1,7 @@
 {
   "Intro": {
     "sound": "Intro",
-    "fact": "The application plays a distinct introductory chime upon first launch to signal the start of the session, distinguishing it from the generic start sound used on subsequent openings.",
+    "fact": "Upon first launching the application, a distinct introductory sound plays to signal the start of the session and acknowledge the initial opening state.",
     "lyrics": "Dai-sy, Dai-sy",
     "notes": "D4 B3 G3 D3",
     "sources": [
@@ -15,7 +15,7 @@
       }
     ],
     "code_sha256": "540a57a98fca4c13fd0944a2bb14c7f0d77837418e01812faa955fed75ef0845",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -23,7 +23,7 @@
   },
   "Start": {
     "sound": "Start",
-    "fact": "The application initiates a startup sequence by playing a distinct chime to signal that the interface is waking up and ready for interaction, distinguishing between a fresh launch (playing the \"Intro\" sound) and a subsequent wake-up (playing the \"Start\" sound).",
+    "fact": "A distinct sound plays to signal that the application has successfully launched and is now ready for interaction, confirming the transition from the initial startup sequence to the active state.",
     "lyrics": "Dai-sy",
     "notes": "D4 B3",
     "sources": [
@@ -44,8 +44,8 @@
         "start": "if !start_asleep && !overlay::opening() {"
       }
     ],
-    "code_sha256": "71a0bd377faca08291b52ff76d5289187c23a0e57558b9e6cb9f6774d9e14ae8",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "code_sha256": "582f865e346624963b4bccee81666edf4f1c87d3f7b85de4ee92a7f6dfa5602b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -76,7 +76,7 @@
   },
   "Sleep": {
     "sound": "Sleep",
-    "fact": "The application plays a gentle chime to indicate that it is entering a low-power, listening-only state (sleep mode), confirming that it has stopped processing general commands and is now waiting specifically for its name to wake up.",
+    "fact": "Playing the sleep chime signals that the system has entered a low-power listening mode, providing an audible cue that it is now waiting specifically for a wake word while remaining inactive otherwise.",
     "lyrics": "-sy",
     "notes": "D3",
     "sources": [
@@ -90,7 +90,7 @@
       }
     ],
     "code_sha256": "d6ef721a8cbbb6764fff21b427fa9954b8285f406ea2e962bf86ebea4bd72a88",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -98,7 +98,7 @@
   },
   "Stopped": {
     "sound": "Stopped",
-    "fact": "The application plays a distinct \"Stopped\" chime to audibly confirm that a running task has been successfully cancelled or interrupted, whether triggered by the user pressing Escape, speaking a stop phrase, or explicitly invoking the stop intent.",
+    "fact": "The \"Stopped\" sound signals that an active task or automated process has been successfully halted, confirming to the user that the system has responded to the stop command.",
     "lyrics": "sweet",
     "notes": "A3, short",
     "sources": [
@@ -116,7 +116,7 @@
       }
     ],
     "code_sha256": "b8cfcbb306974433972c8eca9b1abf7b1f69dc7fb71f04a5f6aeee0e116d0e5f",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
     "approved": false,
@@ -151,7 +151,7 @@
   },
   "Waiting": {
     "sound": "Waiting",
-    "fact": "This sound signals that the program has presented a question and is now paused, waiting for your confirmation or response before proceeding with the requested task.",
+    "fact": "A distinct sound plays to signal that the system is currently paused and waiting for your response to a question.",
     "lyrics": "an-swer, do",
     "notes": "E3 G3 D3",
     "sources": [
@@ -164,10 +164,10 @@
         "start": "pub fn after_speech("
       }
     ],
-    "code_sha256": "25ea0c33b67aa1311930257cd47598a83d5ca121e92f07da03de6dea088e1a55",
-    "instruction_sha256": "9a506122767bbbb8ab4accbc0d2e86daecd46a8021b63ff317368197f1022199",
+    "code_sha256": "7f3a5e151911d464f10dffb80c753f79b2b03a38c303b08df7eaaff3ec8996f6",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-22",
+    "made": "2026-12-23",
     "approved": false,
     "rejected": false
   },
@@ -197,5 +197,49 @@
     "approved": true,
     "rejected": false,
     "approved_on": "2026-12-22"
+  },
+  "TakeControl": {
+    "sound": "TakeControl",
+    "fact": "A distinct sound plays to signal that the application has successfully taken control of the mouse and keyboard, immediately followed by a visual message confirming this new state.",
+    "lyrics": "u-pon the seat",
+    "notes": "D4 G4 B4 A4",
+    "sources": [
+      {
+        "file": "src/control.rs",
+        "start": "pub fn taking() {"
+      },
+      {
+        "file": "src/control.rs",
+        "start": "fn announce("
+      }
+    ],
+    "code_sha256": "198a160f0f38e4548d881159a70c42d20bc64d29aeb3ae7a64592966ea92482d",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
+  },
+  "HandBack": {
+    "sound": "HandBack",
+    "fact": "A distinct sound plays to audibly signal that control of the mouse and keyboard has been returned to the user, confirming the completion of the current task.",
+    "lyrics": "u-pon the seat, backwards",
+    "notes": "A4 B4 G4 D4",
+    "sources": [
+      {
+        "file": "src/control.rs",
+        "start": "pub fn end(why: End) {"
+      },
+      {
+        "file": "src/control.rs",
+        "start": "fn announce("
+      }
+    ],
+    "code_sha256": "d88fe8f7af981d709b752fb7f7dfe1480b2f25bd1b432ad6c5e2debe4c8a9caa",
+    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "made": "2026-12-23",
+    "approved": false,
+    "rejected": false
   }
 }

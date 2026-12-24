@@ -11,7 +11,7 @@
     }
   ],
   "code_sha256": "5aa0f9840151c8e4bb0436991b5bb0c1e828006db1e2450643d45c685f607fab",
-  "text": "The code validates task execution against existing user refusals and permits to [purpose], ensuring that operations proceed only when explicitly allowed or when a new request is necessary.",
+  "text": "The code validates user consent and handles permission requests to ensure an action proceeds only if explicitly approved or if a prior denial exists in the current task context.",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "made": "2026-12-23",
   "approved": false,
