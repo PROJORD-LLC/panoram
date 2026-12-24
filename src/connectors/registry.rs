@@ -127,10 +127,16 @@ pub struct Listing {
     pub about: String,
 }
 
-/// Servers in the catalog for a topic ("music"), at most 12, for the AI to pick from.
+/// Servers for a topic ("music"), at most 12, for the AI to pick from: from Projord connectors
+/// (accounts.projord.com/api/connectors, which searches descriptions too and puts Projord's own
+/// and reviewed ones first), else straight from the catalog. Only the search words are sent.
 pub fn search(query: &str) -> Result<Vec<Listing>> {
     if key(query).len() < 2 {
         return Ok(Vec::new());
+    }
+    match from_projord(query) {
+        Ok(found) => return Ok(found),
+        Err(e) => crate::logs::append("connectors", &format!("Projord connectors didn't answer, asking the catalog: {e:#}")),
     }
     let url = format!("{CATALOG}?search={}&version=latest&limit=100", encode(query.trim()));
     crate::gate::check(&url)?;
@@ -138,6 +144,34 @@ pub fn search(query: &str) -> Result<Vec<Listing>> {
     let mut res = agent.get(&url).call().map_err(|e| anyhow!("couldn't reach the catalog of connections: {e}"))?;
     let body: Value = res.body_mut().with_config().limit(4 << 20).read_json()?;
     Ok(listings(&body))
+}
+
+/// A search of Projord connectors (worker/connectors.js in projord-accounts), at most 8 seconds.
+fn from_projord(query: &str) -> Result<Vec<Listing>> {
+    let url = format!("{}/api/connectors?q={}", crate::account::ACCOUNTS_URL, encode(query.trim()));
+    crate::gate::check(&url)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
+    let mut res = agent.get(&url).call().map_err(|e| anyhow!("couldn't reach Projord connectors: {e}"))?;
+    let body: Value = res.body_mut().with_config().limit(1 << 20).read_json()?;
+    projord_listings(&body).ok_or_else(|| anyhow!("Projord connectors answered without results"))
+}
+
+/// The results in a Projord connectors answer, as listings (None when it isn't one).
+pub fn projord_listings(body: &Value) -> Option<Vec<Listing>> {
+    let results = body["results"].as_array()?;
+    Some(
+        results
+            .iter()
+            .filter_map(|r| {
+                let title = r["title"].as_str()?.trim().to_string();
+                let publisher = r["publisher"].as_str().unwrap_or("unknown");
+                let maker = if r["github"].as_bool() == Some(true) { format!("a GitHub user called {publisher}") } else { publisher.to_string() };
+                let about: String = r["about"].as_str().unwrap_or_default().chars().take(140).collect();
+                (!title.is_empty()).then_some(Listing { title, maker, about })
+            })
+            .take(12)
+            .collect(),
+    )
 }
 
 /// The callable, current servers in a catalog answer, as listings.
@@ -326,6 +360,20 @@ mod tests {
             println!("{name}: {:?}", lookup(name).unwrap());
         }
         println!("music: {:#?}", search("music").unwrap().iter().take(4).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn reads_projord_connectors() {
+        let body = json!({ "results": [
+            { "title": "Notion", "publisher": "notion.com", "github": false, "about": "Pages and databases", "level": "reviewed" },
+            { "title": "tunes", "publisher": "jdoe", "github": true, "about": "", "level": "listed" },
+            { "title": " ", "publisher": "x" },
+        ], "next": null });
+        let l = projord_listings(&body).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].title.as_str(), l[0].maker.as_str()), ("Notion", "notion.com"));
+        assert_eq!(l[1].maker, "a GitHub user called jdoe");
+        assert_eq!(projord_listings(&json!({ "error": { "code": "rate_limited" } })), None);
     }
 
     #[test]
