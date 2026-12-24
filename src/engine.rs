@@ -412,15 +412,12 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
         ui.user(heard.text.clone());
         if agreement::is_clear_agreement(&heard.text) {
             ui.log(format!("Heard a clear agreement: \"{}\"", heard.text));
-            // Kept here (sealed, the recording locked), so Panoram can be used from now on, even
-            // offline. Sent at once; if it can't be confirmed yet, it's sent in the background.
-            agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
             let outcome = {
-                let _busy = ui.busy();
                 // Answered: the terms make way for what Pano is doing, beside the busy orb.
-                ui.answered();
-                ui.caption("Confirming with Projord");
-                ui.status("Confirming with Projord");
+                let _busy = ui.working("Confirming with Projord");
+                // Kept here (sealed, the recording locked), so Panoram can be used from now on, even
+                // offline. Sent at once; if it can't be confirmed yet, it's sent in the background.
+                agreement::agree_here(agreement::Record::new(install_id, &heard.text, &heard.audio));
                 agreement::send_answer_now()
             };
             ui.log(format!("Agreement sent to Projord: {outcome:?}"));
@@ -642,7 +639,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                     }
                     // A name of their own: kept here and, signed in, put on the Projord account too.
                     Confirm::Yes => {
-                        let _busy = ui.busy();
+                        let _busy = ui.working("Saving your name");
                         let said = profile::change(&n, profile::part_of(&n), true);
                         last_line(&said);
                         return;
@@ -998,6 +995,8 @@ fn offer_training(
             }
         }
     };
+    // Answered: the question makes way while the answer is sealed and sent.
+    let _busy = ui.working("Sending your answer to Projord");
     // Projord checks the answer and signs; only then does training start.
     let install_id = crate::config::Config::load().install_id;
     let rec = tv::record(&install_id, &heard.text, &heard.audio, notice);
@@ -1006,13 +1005,15 @@ fn offer_training(
         ui.close_notice();
         return None;
     }
-    let _busy = ui.busy();
     for attempt in 0..4u32 {
         if !running.load(Ordering::Relaxed) {
             return None;
         }
-        ui.caption("Sending your answer to Projord");
-        ui.status("Sending your answer to Projord");
+        // After "Can't reach Projord yet": sending again.
+        if attempt > 0 {
+            ui.caption("Sending your answer to Projord");
+            ui.status("Sending your answer to Projord");
+        }
         let outcome = agreement::submit(&rec);
         ui.log(format!("Training answer sent to Projord: {outcome:?}"));
         let line = match outcome {
@@ -1728,9 +1729,7 @@ fn connect_by_voice(
                     if !connect::looks_like_key(p, &key) {
                         ask(&format!("The clipboard doesn't hold a {} key. Copy the key from the page, then let me know.", connect::name(p)), Tone::Warning);
                     } else {
-                        let _busy = ui.busy();
-                        ui.caption("Checking the key");
-                        ui.status("Checking the key");
+                        let _busy = ui.working("Checking the key");
                         match connect::check_key(p, &key) {
                             Ok(()) => {
                                 // The service it took as theirs was the right one.
@@ -1823,9 +1822,7 @@ fn agree_again_by_voice(
         ui.user(heard.text.clone());
         if crate::agreement::is_clear_agreement(&heard.text) {
             let result = {
-                let _busy = ui.busy();
-                ui.caption("Telling Projord");
-                ui.status("Telling Projord");
+                let _busy = ui.working("Telling Projord");
                 crate::account::accept_agreement(&a, signing_in)
             };
             match result {
@@ -1887,9 +1884,7 @@ fn sign_in_by_voice(
     // What Pano wasn't sure of and asked about first.
     let mut asked_first: Option<crate::setup_ai::Meant> = None;
     let started = {
-        let _busy = ui.busy();
-        ui.caption("Opening Projord's sign-in page");
-        ui.status("Opening Projord's sign-in page");
+        let _busy = ui.working("Opening Projord's sign-in page");
         account::device_start()
     };
     let d = match started {

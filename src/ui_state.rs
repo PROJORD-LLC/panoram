@@ -153,6 +153,20 @@ impl UiHandle {
         Busy(self.captions.clone())
     }
 
+    /// An answer to the question showing was taken and Pano is working on it (sending it to
+    /// Projord, checking a key): the question makes way at once for `what`, under the bubble and
+    /// in the window, busy until the guard is dropped. Before, the question stayed up until the
+    /// work was done, and the owner waited 3 to 5 seconds wondering whether to say it again
+    /// (Dec 24, 2026). Only for an answer taken: talk that isn't one leaves the question up
+    /// (`thinking` never hides it).
+    pub fn working(&self, what: &str) -> Busy {
+        let busy = self.busy();
+        self.answered();
+        self.caption(what);
+        self.status(what);
+        busy
+    }
+
     /// A behind-the-scenes event.
     pub fn log(&self, line: impl Into<String>) {
         self.push(Kind::Event, line.into());
@@ -520,6 +534,25 @@ mod tests {
         c.unpin();
         c.set(String::new());
         assert!(!c.shows_notice(notice) && c.get_full().text.is_empty());
+    }
+
+    /// Owner's report, Dec 24, 2026: after "I agree" to the new Training Terms, the question
+    /// stayed up for 3 to 5 seconds while the answer went to Projord ("Sending your answer to
+    /// Projord" was set but hidden). An answer taken moves on at once; talk that isn't one doesn't.
+    #[test]
+    fn an_answer_taken_moves_on_at_once() {
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        ui.notice("If you agree to the new Training Terms, say \u{201c}I agree\u{201d}.", Tone::Normal, &[]);
+        ui.thinking();
+        assert!(ui.captions().get_full().text.contains("I agree"), "talk that isn't an answer hid the question");
+        {
+            let _busy = ui.working("Sending your answer to Projord");
+            assert_eq!(ui.captions().get_full().text, "Sending your answer to Projord");
+            assert_eq!(ui.snapshot().status, "Sending your answer to Projord");
+        }
+        // The next status line replaces it as usual.
+        ui.caption("Done");
+        assert_eq!(ui.captions().get_full().text, "Done");
     }
 
     #[test]
