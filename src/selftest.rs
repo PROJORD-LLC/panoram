@@ -219,7 +219,7 @@ pub fn loopback_test(secs: u64) -> Result<()> {
     let Some(pb) = crate::playback::Playback::start() else {
         bail!("can't record this computer's sound here");
     };
-    println!("Recording what this computer plays for {secs} s (rate {} Hz)…", pb.rate);
+    println!("Recording what this computer plays for {secs} s (rate {} Hz)…", pb.rate());
     let from = Instant::now();
     std::thread::sleep(std::time::Duration::from_secs(secs));
     let played = pb.between(from, Instant::now());
@@ -227,7 +227,7 @@ pub fn loopback_test(secs: u64) -> Result<()> {
     let mut stt = whisper::Stt::load(&whisper::hearing_dir())?;
     let _ = stt.set_language(crate::lang::default());
     let t = Instant::now();
-    let text = stt.transcribe(&crate::ears::resample_to_16k(&played, pb.rate))?;
+    let text = stt.transcribe(&crate::ears::resample_to_16k(&played, pb.rate()))?;
     println!("  heard: {text:?} ({:?})", t.elapsed());
     let mic = "Open Chrome. Panoram, scroll down.";
     println!("  if the mic heard {mic:?}, Panoram keeps: {:?}", crate::voice::strip_echo(mic, &[text]));

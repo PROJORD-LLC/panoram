@@ -375,12 +375,24 @@ pub fn ring() {
         stop_ring();
     });
     let _ = std::thread::Builder::new().name("timer-ring".into()).spawn(|| {
-        // On the speakers in use, moving with them, until it's stopped.
+        // On the speakers in use, moving with them, until it's stopped. Speakers that won't open
+        // (in the middle of a switch) are tried again for a few seconds.
+        let mut failing: Option<std::time::Instant> = None;
         while RINGING.load(Ordering::SeqCst) {
             match ring_loop(samples_of(Played::TimerRing)) {
                 Ok(RingEnd::Stopped) => break,
                 // A moment for the system to settle on the new speakers.
-                Ok(RingEnd::Moved) => std::thread::sleep(Duration::from_millis(200)),
+                Ok(RingEnd::Moved) => {
+                    failing = None;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(why) if failing.is_none_or(|f| f.elapsed() < RING_TRIES) => {
+                    if failing.is_none() {
+                        crate::logs::append("clock", &format!("couldn't ring yet: {why}; trying again"));
+                        failing = Some(std::time::Instant::now());
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
                 Err(why) => {
                     // Nothing can sound: nothing is left ringing, and the log says why.
                     crate::logs::append("clock", &format!("couldn't ring: {why}"));
@@ -390,6 +402,9 @@ pub fn ring() {
         }
     });
 }
+
+/// How long the ring keeps trying speakers that won't open before it gives up.
+const RING_TRIES: Duration = Duration::from_secs(5);
 
 /// Stops the timer's ring. True when it was ringing.
 pub fn stop_ring() -> bool {
@@ -514,17 +529,13 @@ fn default_speakers() -> Option<(cpal::Device, String)> {
     Some((device, name))
 }
 
-/// Whether a stream's error means its sound stopped (the speakers went, or changed and the
-/// stream wasn't moved with them), rather than a glitch it plays on through.
-fn stream_ended(e: &cpal::Error) -> bool {
-    !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged)
-}
-
 /// Plays the ring on this thread, looped, until [`RINGING`] goes false, then fades it out over a
-/// moment. Ends as [`RingEnd::Moved`] when its speakers stop (unplugged, switched off, or the
-/// default speakers changed: Windows ends a stream then). Err says why when it can't play at all.
+/// moment. Ends as [`RingEnd::Moved`] when its speakers stop (unplugged, switched off) or other
+/// speakers are picked (audio_devices.rs). Err says why when it can't play at all.
 fn ring_loop(samples: &[u8]) -> Result<RingEnd, String> {
     let (device, name) = default_speakers().ok_or("no speakers to play on")?;
+    // The speakers in use as it opens: when others are picked, it moves to them.
+    let at = crate::audio_devices::changes(crate::audio_devices::On::Speakers);
     let config = device.default_output_config().map_err(|e| format!("the speakers gave no format ({e})"))?;
     let format = config.sample_format();
     let config = config.config();
@@ -541,7 +552,7 @@ fn ring_loop(samples: &[u8]) -> Result<RingEnd, String> {
     let on_error = {
         let lost = lost.clone();
         move |e: cpal::Error| {
-            if stream_ended(&e) {
+            if crate::audio_devices::ended(&e) {
                 crate::logs::append("clock", &format!("the ring's speakers stopped ({e}): ringing on the ones in use now"));
                 lost.store(true, Ordering::SeqCst);
             }
@@ -588,7 +599,7 @@ fn ring_loop(samples: &[u8]) -> Result<RingEnd, String> {
     crate::logs::append("clock", &format!("ringing on {}", if name.is_empty() { "the default speakers" } else { &name }));
     while RINGING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(20));
-        if lost.load(Ordering::SeqCst) {
+        if lost.load(Ordering::SeqCst) || crate::audio_devices::changes(crate::audio_devices::On::Speakers) != at {
             return Ok(RingEnd::Moved);
         }
     }

@@ -1,5 +1,6 @@
-//! Plays Pano's voice on the default speakers: 24 kHz samples queued as they're made, resampled
-//! to the device's rate. It can fade the voice down and back up, and stop at a given sample with
+//! Plays Pano's voice on the default speakers, moving to others when they're picked
+//! (audio_devices.rs `hold`): 24 kHz samples queued as they're made, resampled to the device's
+//! rate. It can fade the voice down and back up, and stop at a given sample with
 //! a short fade (never a click), which is how Pano stops when it's interrupted (interrupt.rs).
 //! It also keeps the last few seconds it played, so the ears can tell Pano's voice coming back
 //! through the mic from the user's.
@@ -79,10 +80,10 @@ impl State {
     }
 }
 
-/// The speakers, while this is kept: the stream stays on the thread that opened it.
+/// The speakers, while this is kept.
 pub struct Speaker {
     pub ctl: Control,
-    _stream: cpal::Stream,
+    _held: crate::audio_devices::Held,
 }
 
 /// What other threads use to queue, fade and stop the voice.
@@ -95,14 +96,9 @@ pub struct Control {
 }
 
 impl Speaker {
-    /// Opens the default speakers. None when there are none, or they refuse.
+    /// Opens the default speakers, and the ones in use whenever they change. None when there are
+    /// none, or they refuse.
     pub fn open() -> Option<Speaker> {
-        let device = crate::audio_devices::output()?;
-        let config = device.default_output_config().ok()?;
-        let format = config.sample_format();
-        let config = config.config();
-        let ch = config.channels as usize;
-        let step = RATE as f64 / config.sample_rate as f64;
         let state = Arc::new(Mutex::new(State {
             buf: VecDeque::new(),
             start: 0,
@@ -114,76 +110,93 @@ impl Speaker {
         }));
         let played = Arc::new(AtomicU64::new(0));
         let last_call = Arc::new(Mutex::new(Instant::now()));
-        let fill = {
-            let (state, played, last_call) = (state.clone(), played.clone(), last_call.clone());
-            move |out: &mut dyn FnMut(usize, f32), len: usize| {
-                let Ok(mut s) = state.lock() else { return };
-                let mut sum = 0f32;
-                let frames = len / ch.max(1);
-                for n in 0..frames {
-                    let v = s.next();
-                    sum += v * v;
-                    if (s.pos as u64) + 1 < s.end() && !s.holding() {
-                        s.pos += step;
-                    }
-                    for c in 0..ch {
-                        out(n * ch + c, v);
-                    }
+        let ctl = Control { state, played, last_call };
+        let c = ctl.clone();
+        let held = crate::audio_devices::hold("voice", crate::audio_devices::On::Speakers, move |lost| open_stream(&c, lost));
+        if let Err(e) = &held {
+            crate::logs::append("voice", &format!("the speakers wouldn't open: {e}"));
+        }
+        Some(Speaker { ctl, _held: held.ok()? })
+    }
+}
+
+/// One stream on the speakers in use, playing from `ctl`'s queue at the device's rate.
+fn open_stream(ctl: &Control, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
+    let device = crate::audio_devices::output().ok_or("no speakers")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let format = config.sample_format();
+    let config = config.config();
+    let ch = config.channels as usize;
+    let step = RATE as f64 / config.sample_rate as f64;
+    let fill = {
+        let (state, played, last_call) = (ctl.state.clone(), ctl.played.clone(), ctl.last_call.clone());
+        move |out: &mut dyn FnMut(usize, f32), len: usize| {
+            let Ok(mut s) = state.lock() else { return };
+            let mut sum = 0f32;
+            let frames = len / ch.max(1);
+            for n in 0..frames {
+                let v = s.next();
+                sum += v * v;
+                if (s.pos as u64) + 1 < s.end() && !s.holding() {
+                    s.pos += step;
                 }
-                // Forget what's long past.
-                let done = (s.pos as u64).saturating_sub(s.start) as usize;
-                if done > KEEP {
-                    let drop = done - KEEP;
-                    s.buf.drain(..drop);
-                    s.start += drop as u64;
-                }
-                played.store(s.pos as u64, Ordering::Relaxed);
-                // How loud Pano is right now: the orb's edge ripples with it (part P).
-                crate::orb::speaking(crate::orb::level_of((sum / frames.max(1) as f32).sqrt()));
-                if let Ok(mut t) = last_call.lock() {
-                    *t = Instant::now();
+                for c in 0..ch {
+                    out(n * ch + c, v);
                 }
             }
-        };
-        // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
-        let mut tap = crate::playback::own::Tap::new(config.sample_rate as usize, ch);
-        // Safe listening (safe_listening/guard.rs): every sample on its way out.
-        let mut guard = crate::safe_listening::Guard::new(config.sample_rate, ch);
-        let stream = match format {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                config,
-                move |d: &mut [f32], _: &_| {
-                    let len = d.len();
-                    fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
-                tap.send()
-                },
-                |_| {},
-                None,
-            ),
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                config,
-                move |d: &mut [i16], _: &_| {
-                    let len = d.len();
-                    fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
-                },
-                |_| {},
-                None,
-            ),
-            cpal::SampleFormat::U16 => device.build_output_stream(
-                config,
-                move |d: &mut [u16], _: &_| {
-                    let len = d.len();
-                    fill(&mut |i, v| d[i] = ((guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
-                },
-                |_| {},
-                None,
-            ),
-            _ => return None,
+            // Forget what's long past.
+            let done = (s.pos as u64).saturating_sub(s.start) as usize;
+            if done > KEEP {
+                let drop = done - KEEP;
+                s.buf.drain(..drop);
+                s.start += drop as u64;
+            }
+            played.store(s.pos as u64, Ordering::Relaxed);
+            // How loud Pano is right now: the orb's edge ripples with it (part P).
+            crate::orb::speaking(crate::orb::level_of((sum / frames.max(1) as f32).sqrt()));
+            if let Ok(mut t) = last_call.lock() {
+                *t = Instant::now();
+            }
         }
-        .ok()?;
-        stream.play().ok()?;
-        Some(Speaker { ctl: Control { state, played, last_call }, _stream: stream })
+    };
+    // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
+    let mut tap = crate::playback::own::Tap::new(config.sample_rate as usize, ch);
+    // Safe listening (safe_listening/guard.rs): every sample on its way out.
+    let mut guard = crate::safe_listening::Guard::new(config.sample_rate, ch);
+    let stream = match format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |d: &mut [f32], _: &_| {
+                let len = d.len();
+                fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
+            tap.send()
+            },
+            crate::audio_devices::lost_on(lost, "voice"),
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |d: &mut [i16], _: &_| {
+                let len = d.len();
+                fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
+            },
+            crate::audio_devices::lost_on(lost, "voice"),
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_output_stream(
+            config,
+            move |d: &mut [u16], _: &_| {
+                let len = d.len();
+                fill(&mut |i, v| d[i] = ((guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
+            },
+            crate::audio_devices::lost_on(lost, "voice"),
+            None,
+        ),
+        f => return Err(format!("the speakers take {f:?} samples")),
     }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(stream)
 }
 
 impl Control {

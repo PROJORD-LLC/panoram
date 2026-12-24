@@ -237,14 +237,18 @@ pub fn start(bpm: f64, per_bar: u32, bars: Option<u32>) -> Result<()> {
     std::thread::Builder::new()
         .name("metronome".into())
         .spawn(move || {
-            // The stream stays on this thread (it can't move between threads on every system),
-            // open until the clicks are over or the device fails.
+            // Open until the clicks are over, on the speakers in use: when others are picked it
+            // carries on there at the tempo it's at (counting its bars again).
             let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(1);
-            match open(bpm, per_bar, bars, rx, done_tx) {
-                Ok(stream) => {
+            let held = crate::audio_devices::hold("metronome", crate::audio_devices::On::Speakers, move |lost| {
+                let (b, k) = NOW.lock().ok().and_then(|n| n.as_ref().filter(|p| p.id == id).map(|p| (p.bpm, p.per_bar))).unwrap_or((bpm, per_bar));
+                open(b, k, bars, rx.clone(), done_tx.clone(), lost)
+            });
+            match held {
+                Ok(held) => {
                     let _ = ready_tx.send(Ok(()));
                     let _ = done_rx.recv();
-                    drop(stream);
+                    drop(held);
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
@@ -288,7 +292,7 @@ fn change(bpm: Option<f64>, per_bar: Option<u32>) -> Result<(f64, u32)> {
     Ok((p.bpm, p.per_bar))
 }
 
-fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Sender<()>) -> Result<cpal::Stream, String> {
+fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Sender<()>, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
     let device = crate::audio_devices::output().ok_or("there are no speakers to play on")?;
     let config = device.default_output_config().map_err(|e| format!("the speakers wouldn't open ({e})"))?;
     let format = config.sample_format();
@@ -299,7 +303,6 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
     // Bluetooth headphones need to wake up.
     let first = rate as u64 * crate::chime::LEAD_MS as u64 / 1000;
     let mut synth = Synth::new(rate, Clock::new(rate, bpm, per_bar, first, bars));
-    let failed = done.clone();
     let mut fill = move |out: &mut dyn FnMut(usize, f32), len: usize| {
         while let Ok(c) = rx.try_recv() {
             synth.apply(c);
@@ -314,10 +317,7 @@ fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Send
             let _ = done.try_send(());
         }
     };
-    let on_error = move |e: cpal::Error| {
-        crate::logs::append("metronome", &format!("speakers: {e}"));
-        let _ = failed.try_send(());
-    };
+    let on_error = crate::audio_devices::lost_on(lost, "metronome");
     // What goes to the speakers, for the echo canceller where they can't be recorded (playback.rs).
     let mut tap = crate::playback::own::Tap::new(rate as usize, channels);
     // Safe listening (safe_listening/guard.rs): every sample on its way out.

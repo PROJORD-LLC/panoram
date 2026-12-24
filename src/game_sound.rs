@@ -206,9 +206,22 @@ fn run() {
     }
 }
 
+/// Keeps the speakers in use open (moving to others when they're picked) until the sounds stop.
 fn stream_until_idle() -> Option<()> {
-    let device = crate::audio_devices::output()?;
-    let config = device.default_output_config().ok()?;
+    let _held = crate::audio_devices::hold("game sounds", crate::audio_devices::On::Speakers, open_stream).ok()?;
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let idle = MIXER.lock().ok().and_then(|m| m.as_ref().map(|m| m.voices.is_empty() && m.last.map_or(true, |l| l.elapsed() > IDLE))).unwrap_or(true);
+        if idle {
+            return Some(());
+        }
+    }
+}
+
+/// One stream on the speakers in use, playing the mixer.
+fn open_stream(lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
+    let device = crate::audio_devices::output().ok_or("no speakers")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
     let format = config.sample_format();
     let config = config.config();
     let ch = (config.channels as usize).max(1);
@@ -247,7 +260,7 @@ fn stream_until_idle() -> Option<()> {
                 });
                 tap.send()
             },
-            |_| {},
+            crate::audio_devices::lost_on(lost, "game sounds"),
             None,
         ),
         cpal::SampleFormat::I16 => device.build_output_stream(
@@ -256,20 +269,14 @@ fn stream_until_idle() -> Option<()> {
                 let len = d.len();
                 fill(len, &mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16)
             },
-            |_| {},
+            crate::audio_devices::lost_on(lost, "game sounds"),
             None,
         ),
-        _ => return None,
+        f => return Err(format!("the speakers take {f:?} samples")),
     }
-    .ok()?;
-    stream.play().ok()?;
-    loop {
-        std::thread::sleep(Duration::from_millis(250));
-        let idle = MIXER.lock().ok().and_then(|m| m.as_ref().map(|m| m.voices.is_empty() && m.last.map_or(true, |l| l.elapsed() > IDLE))).unwrap_or(true);
-        if idle {
-            return Some(());
-        }
-    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(stream)
 }
 
 #[cfg(test)]
