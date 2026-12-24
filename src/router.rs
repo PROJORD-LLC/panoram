@@ -326,6 +326,26 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     // Checking Pano is still there, often heard without its question mark (Dec 22, 2026).
     (&[], &[], "Still here?", None, "chat"),
     (&[], &[], "Still here.", None, "chat"),
+    // A mouse click heard as "Click." minutes after a finished answer, and after "Stop.": it
+    // restarted the stopped task and took the mouse (owner's log, Dec 23, 2026).
+    (
+        &[
+            "I'm telling you that the AirPods pros were there and I am connected to them.",
+            "(Pano replied) You’re right, I misread the screen. Windows shows “Headset, AirPods Pro” selected as the default input device.",
+            "I know it wasn't asking.",
+        ],
+        &["Click.", "Switch."],
+        "Click.",
+        None,
+        "ignore",
+    ),
+    (
+        &["Click.", "(task stopped) Click the selected AirPods Pro input option in Windows Sound settings.", "Now.", "Stop."],
+        &[],
+        "Click.",
+        None,
+        "ignore",
+    ),
     (&[], &[], "what can you do?", None, "chat"),
     (&[], &[], "yo yo yo", None, "chat"),
     (&[], &[], "how's it going?", None, "chat"),

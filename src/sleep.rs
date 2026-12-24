@@ -394,7 +394,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                     });
                     // Waking takes Pano's name, which any voice may use even with the voice print
                     // on (voiceprint.rs), so there's no voice to check here.
-                    let first = text.map(|text| Heard { text, audio: pcm16, over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None });
+                    let first = text.map(|text| Heard { audio: pcm16, ..Heard::said_now(text) });
                     ui.log("Heard Pano's name: awake.");
                     running.store(false, Ordering::Relaxed);
                     end(Woke::Name { bar: (bar, meter.clone()), first });

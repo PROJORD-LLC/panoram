@@ -86,6 +86,14 @@ impl Echo {
         strip_echo(heard, &said)
     }
 
+    /// What Pano said within the echo window, oldest first.
+    pub fn recently_said(&self) -> Vec<String> {
+        self.said
+            .lock()
+            .map(|s| s.iter().filter(|(at, _)| at.elapsed() < ECHO_WINDOW).map(|(_, t)| t.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Someone talked over Pano and the speakers already know where to stop: make no more of
     /// this reply.
     pub fn cut(&self) {
@@ -129,6 +137,17 @@ impl Echo {
 
 fn norm(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Whether every word of `heard` is a word of one thing Pano said: possibly its own voice coming
+/// back ("Say stop to stop." heard as "Stop."). False when nothing was said.
+pub fn only_said_words(heard: &str, said: &[String]) -> bool {
+    let words: Vec<String> = heard.split_whitespace().map(norm).filter(|w| !w.is_empty()).collect();
+    !words.is_empty()
+        && said.iter().any(|s| {
+            let s: Vec<String> = s.split_whitespace().map(norm).collect();
+            words.iter().all(|w| s.contains(w))
+        })
 }
 
 /// Short answers that stay the user's even when Pano's own words contain them ("Say yes or no.").
