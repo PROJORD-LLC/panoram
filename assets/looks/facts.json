@@ -36,8 +36,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "Done": {
     "look": "Done",
@@ -56,8 +57,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "Transfer": {
     "look": "Transfer",
@@ -104,8 +106,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "StepDone": {
     "look": "StepDone",
@@ -124,8 +127,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "Retrying": {
     "look": "Retrying",
@@ -140,8 +144,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "Unclear": {
     "look": "Unclear",
@@ -292,8 +297,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "SourceIcons": {
     "look": "SourceIcons",
@@ -412,8 +418,9 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   },
   "TimerWidget": {
     "look": "TimerWidget",
@@ -472,7 +479,8 @@
     "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-23"
   }
 }
