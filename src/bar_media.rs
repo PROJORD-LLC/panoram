@@ -22,7 +22,56 @@ use crate::widgets::timer::Timer;
 use crate::widgets::game::Game;
 use crate::widgets::wallet_card::Shown as WalletCard;
 use crate::widgets::{At, Input, Kind, Leaves, Widget};
-use crate::bar_style::GAP;
+use crate::bar_style::{CIRCLE, CONTENT_X, GAP, LINE, PAD};
+
+/// Where the bubble's parts go, from its top left, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    /// The bubble's size.
+    pub w: f32,
+    pub h: f32,
+    /// The widgets' area's top: GAP under the words, and never above the bottom of the orb's
+    /// circle (the orb's row is the words' first line).
+    pub media_top: f32,
+}
+
+/// The lowest the widgets' area's top goes: under the orb's circle, so a widget never covers the
+/// orb, words or none.
+pub(crate) fn media_floor(dpi: f32) -> f32 {
+    (PAD + LINE + GAP) * dpi
+}
+
+/// The widgets' area's top under words `words_h` tall (None: no words), and the free room above
+/// it that a widget's tilt or shadow may use: the gap under the words, none under the orb's
+/// circle.
+pub(crate) fn media_top(words_h: Option<f32>, dpi: f32) -> (f32, f32) {
+    let words_end = PAD * dpi + words_h.unwrap_or(0.0);
+    let top = (words_end + GAP * dpi).max(media_floor(dpi));
+    (top, top - words_end.max(CIRCLE * dpi))
+}
+
+/// Lays out the bubble: the orb in its circle at the top left, the words beside it (`text`: their
+/// block's size, with `icons_w` of source icons before them), and the widgets in their own room
+/// under both, PAD from the bubble's sides. The bubble grows to hold each part whole, so none
+/// covers another. Tells `media` the room above it and across. None when there's nothing to show
+/// (the circle).
+pub(crate) fn place(text: Option<(f32, f32)>, icons_w: f32, media: &mut Media, dpi: f32) -> Option<Place> {
+    let (pad, circle) = (PAD * dpi, CIRCLE * dpi);
+    let (top, above) = media_top(text.map(|t| t.1), dpi);
+    media.above = above;
+    let (mw, mh) = media.size();
+    let words_w = text.map_or(0.0, |(tw, _)| (CONTENT_X + PAD) * dpi + icons_w + tw);
+    let words_h = text.map_or(0.0, |(_, th)| th);
+    let place = if mh <= 0.0 {
+        text.map(|_| Place { w: words_w, h: (words_h + 2.0 * pad).max(circle), media_top: 0.0 })
+    } else {
+        Some(Place { w: words_w.max(mw + 2.0 * pad).max(circle), h: top + mh + pad, media_top: top })
+    };
+    if let Some(p) = place {
+        media.fill_w = p.w - 2.0 * pad;
+    }
+    place
+}
 
 /// The widgets showing, laid out at the bar's scale.
 #[derive(Default)]
@@ -46,8 +95,12 @@ pub(crate) struct Media {
     /// The room across the bubble inside its padding: panels stretch to it, so they span the
     /// bubble with the same padding on both sides.
     pub fill_w: f32,
-    /// The most height the list may take (overlay.rs sets it from the screen); 0: no limit.
+    /// The most height the widgets may take together (overlay.rs sets it from the screen, under
+    /// the words); the list shrinks to what the others leave. 0: no limit.
     pub room_h: f32,
+    /// The free room above the area (bar_media `place`): what the first widget's tilt or shadow
+    /// may use before it's moved down.
+    above: f32,
 }
 
 impl Media {
@@ -56,10 +109,13 @@ impl Media {
     pub fn set_widgets(&mut self, items: Option<Vec<Item>>, dpi: f32, max_w: f32) {
         self.dpi = dpi;
         self.pay = crate::widgets::wallet_card::take().map(|f| WalletCard::new(&f, dpi));
-        let max_h = if self.room_h > 0.0 { self.room_h } else { f32::INFINITY };
-        self.list = items.and_then(|i| List::new(i, dpi, max_w, max_h));
         let now = chrono::Utc::now().fixed_offset();
         self.flight = crate::widgets::flight::take().and_then(|f| FlightCard::new(&f, dpi, max_w, now));
+        // The list gets the room the other widgets leave (it shrinks its rows to fit).
+        self.list = None;
+        let others = self.size().1;
+        let max_h = if self.room_h > 0.0 { (self.room_h - others - if others > 0.0 { GAP * dpi } else { 0.0 }).max((2.0 * PAD + crate::bar_style::PIC) * dpi) } else { f32::INFINITY };
+        self.list = items.and_then(|i| List::new(i, dpi, max_w, max_h));
     }
 
     /// For pictures: the payment card as if it came `s` seconds ago, at that moment's tilt.
@@ -169,21 +225,31 @@ impl Media {
     }
 
     /// Each widget showing, top to bottom: its top (y) and its size, GAP apart. A panel's size is
-    /// its own; it's drawn stretched to `fill_w`. Without allocating: it's asked for every pixel.
+    /// its own; it's drawn stretched to `fill_w`. A widget drawing past its block (the Wallet
+    /// card's tilt and shadow, [`Widget::reach`]) may use the gap, and past the gap it's given the
+    /// room, so what it draws never meets the words above or another widget. The area's top is
+    /// GAP under the words, or right under the orb's circle. Without allocating: it's asked for every pixel.
     fn blocks(&self) -> impl Iterator<Item = (&dyn Widget, f32, f32, f32)> {
         let gap = GAP * self.dpi;
-        let mut y = 0.0;
+        // The bottom of the block above (the words' bottom for the first), and how far it draws
+        // past it.
+        let (mut above, mut spill, mut free) = (0.0, 0.0f32, self.above);
         self.widgets().map(move |w| {
             let (bw, bh) = w.size();
-            let top = y;
-            y += bh + gap;
+            let (up, down) = w.reach();
+            let top = above + (up + spill - free).max(0.0);
+            free = gap;
+            above = top + bh + gap;
+            spill = down;
             (w, top, bw, bh)
         })
     }
 
-    /// Its size in pixels (0, 0 when empty).
+    /// Its size in pixels (0, 0 when empty): every block, and how far the last draws past its
+    /// block beyond the bubble's padding.
     pub fn size(&self) -> (f32, f32) {
-        self.blocks().fold((0.0, 0.0), |(w, _), (_, y, bw, bh)| (w.max(bw), y + bh))
+        let pad = crate::bar_style::PAD * self.dpi;
+        self.blocks().fold((0.0, 0.0), |(w, _), (wd, y, bw, bh)| (w.max(bw), y + bh + (wd.reach().1 - pad).max(0.0)))
     }
 
     /// The checkout's room, from the media area's top left (x, y, w, h).
@@ -211,8 +277,10 @@ impl Media {
     /// What the payment card draws on this frame (left, top, right, bottom) from the media
     /// area's top left.
     pub fn card_drawn(&self) -> Option<[f32; 4]> {
+        let top = self.card_top()?;
         self.pay.as_ref().map(|p| {
             let (l, t) = p.at(self.fill_w);
+            let t = t + top;
             let b = p.drawn();
             [l + b[0], t + b[1], l + b[2], t + b[3]]
         })
@@ -247,7 +315,12 @@ impl Media {
     pub fn solid(&self, x: f32, y: f32) -> Option<[f32; 3]> {
         let p = self.pay.as_ref()?;
         let (l, t) = p.at(self.fill_w);
-        p.solid(x - l, y - t)
+        p.solid(x - l, y - t - self.card_top()?)
+    }
+
+    /// The Wallet card's block's top, from the media area's top.
+    fn card_top(&self) -> Option<f32> {
+        self.blocks().find(|b| b.0.kind() == Kind::WalletCard).map(|b| b.1)
     }
 
     /// Draws the pixel at (x, y) from the media area's top left over `c`/`a`, at opacity `k`:
@@ -274,7 +347,7 @@ impl Media {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bar_style::{LINE, PAD, PIC};
+    use crate::bar_style::PIC;
     use crate::widgets::list::Pic;
 
     #[test]
@@ -347,50 +420,204 @@ mod tests {
         assert_eq!(m.size().0, list.cols.name_x + list.rows[0].name.w as f32 + PAD);
     }
 
+    /// One of each widget, laid out at `dpi` in `room`: a long title or label each, so they wrap.
+    fn every_widget(dpi: f32, room: f32) -> Media {
+        let long = "A very long line of words that has to wrap inside the widget's room to fit it".to_string();
+        let list = List::new(vec![Item { pic: Pic::Tokens(3), lines: vec![long.clone(), long.clone(), long.clone()] }], dpi, room, f32::INFINITY).unwrap();
+        let w = crate::wallet::tests::sample();
+        let card = WalletCard::new(&w.face(&w.cards[0], &serde_json::Value::Null).unwrap(), dpi);
+        let now = crate::media::Now {
+            app: "Tunes".into(),
+            title: long.clone(),
+            artist: long.clone(),
+            cover: None,
+            position: 1.0,
+            duration: 2.0,
+            playing: true,
+            stopped: false,
+            read_at: std::time::Instant::now(),
+        };
+        let player = Player::new(now, dpi, room, None);
+        let s = crate::widgets::addon::manifest::tests::Signer::new("w1");
+        let keys = [(s.id, s.public)];
+        let dir = crate::widgets::addon::manifest::tests::folder(&s, &crate::widgets::addon::sandbox::tests::wasm(crate::widgets::addon::sandbox::tests::DRAWS), "1.0.0", &["draw"]);
+        let revoked = crate::widgets::addon::manifest::Revoked::default();
+        let t = crate::widgets::addon::manifest::Trust { keys: &keys, revoked: &revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" };
+        let addon = AddOn::load(&dir, &t, dpi, room).unwrap();
+        let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
+        let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
+        let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
+        let game = {
+            let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());
+            crate::game_host::start("pool", None, None).unwrap();
+            let (game, _) = Game::sync(None, dpi, room, true);
+            crate::game_host::quit();
+            game.expect("the game shows")
+        };
+        let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
+        Media {
+            dpi,
+            pay: Some(card),
+            list: Some(list),
+            flight: Some(flight),
+            player: Some(player),
+            timer: Some(timer),
+            game: Some(game),
+            addon: Some((addon, std::time::Instant::now())),
+            checkout: Some(Room { dpi }),
+            reduce: true,
+            ..Media::default()
+        }
+    }
+
+    /// Moves the widgets whose bit is set in `bits` (in [`crate::widgets::ALL`]'s order) between
+    /// `a` and `b`.
+    fn swap_widgets(a: &mut Media, b: &mut Media, bits: u32) {
+        use std::mem::swap;
+        let on = |i: u32| bits & (1 << i) != 0;
+        if on(0) {
+            swap(&mut a.pay, &mut b.pay);
+        }
+        if on(1) {
+            swap(&mut a.list, &mut b.list);
+        }
+        if on(2) {
+            swap(&mut a.flight, &mut b.flight);
+        }
+        if on(3) {
+            swap(&mut a.player, &mut b.player);
+        }
+        if on(4) {
+            swap(&mut a.timer, &mut b.timer);
+        }
+        if on(5) {
+            swap(&mut a.game, &mut b.game);
+        }
+        if on(6) {
+            swap(&mut a.addon, &mut b.addon);
+        }
+        if on(7) {
+            swap(&mut a.checkout, &mut b.checkout);
+        }
+    }
+
     /// Every widget lays out within the room it's given, at 100% and 200%, so the bubble never
     /// grows past its widest line for one.
     #[test]
     fn every_widget_fits_its_room() {
         for dpi in [1.0, 2.0] {
-            let room = (crate::bar_style::MAX_TEXT_W + crate::bar_style::CONTENT_X - PAD) * dpi;
-            let long = "A very long line of words that has to wrap inside the widget's room to fit it".to_string();
-            let list = List::new(vec![Item { pic: Pic::Tokens(3), lines: vec![long.clone(), long.clone(), long.clone()] }], dpi, room, f32::INFINITY).unwrap();
-            let w = crate::wallet::tests::sample();
-            let card = WalletCard::new(&w.face(&w.cards[0], &serde_json::Value::Null).unwrap(), dpi);
-            let now = crate::media::Now {
-                app: "Tunes".into(),
-                title: long.clone(),
-                artist: long.clone(),
-                cover: None,
-                position: 1.0,
-                duration: 2.0,
-                playing: true,
-                stopped: false,
-                read_at: std::time::Instant::now(),
-            };
-            let player = Player::new(now, dpi, room, None);
-            let room_w = Room { dpi };
-            let s = crate::widgets::addon::manifest::tests::Signer::new("w1");
-            let keys = [(s.id, s.public)];
-            let dir = crate::widgets::addon::manifest::tests::folder(&s, &crate::widgets::addon::sandbox::tests::wasm(crate::widgets::addon::sandbox::tests::DRAWS), "1.0.0", &["draw"]);
-            let revoked = crate::widgets::addon::manifest::Revoked::default();
-            let t = crate::widgets::addon::manifest::Trust { keys: &keys, revoked: &revoked, highest: None, now: 1_800_000_000, panoram: "1.0.0" };
-            let addon = AddOn::load(&dir, &t, dpi, room).unwrap();
-            let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
-            let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
-            let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
-            let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());
-            crate::game_host::start("pool", None, None).unwrap();
-            let (game, _) = Game::sync(None, dpi, room, true);
-            crate::game_host::quit();
-            let game = game.expect("the game shows");
-            let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
-            let all: [&dyn Widget; 8] = [&card, &list, &flight, &player, &timer, &game, &addon, &room_w];
+            let room = (crate::bar_style::MAX_TEXT_W + CONTENT_X - PAD) * dpi;
+            let m = every_widget(dpi, room);
+            let all: Vec<&dyn Widget> = m.widgets().collect();
             for k in crate::widgets::ALL {
                 let wdg = all.iter().find(|w| w.kind() == *k).expect("every widget is checked here");
                 let (ww, wh) = wdg.size();
                 assert!(ww <= room + 0.5 && wh > 0.0, "{k:?} at {dpi}x: {ww} wide, room {room}");
             }
         }
+    }
+
+    /// Each widget has its own room in the bubble (owner, Dec 23, 2026: widgets overlapped the
+    /// orb): whatever it draws, its tilt and shadow included, never meets the orb's circle, the
+    /// words or another widget, and stays inside the bubble. Every widget alone, every two, all
+    /// at once; with no words, one line, several, and source icons; at 100%, 125%, 150% and 200%.
+    #[test]
+    fn widgets_never_overlap_the_orb_the_words_or_each_other() {
+        type R = [f32; 4];
+        let meets = |a: R, b: R| a[0] < b[2] - 0.5 && b[0] < a[2] - 0.5 && a[1] < b[3] - 0.5 && b[1] < a[3] - 0.5;
+        let n = crate::widgets::ALL.len() as u32;
+        for dpi in [1.0, 1.25, 1.5, 2.0] {
+            let room = (crate::bar_style::MAX_TEXT_W + CONTENT_X - PAD) * dpi;
+            let mut full = every_widget(dpi, room);
+            let mut sets: Vec<u32> = (0..n).map(|i| 1 << i).collect();
+            for i in 0..n {
+                for j in i + 1..n {
+                    sets.push(1 << i | 1 << j);
+                }
+            }
+            sets.push((1 << n) - 1);
+            let texts = [None, Some((120.0, LINE)), Some((crate::bar_style::MAX_TEXT_W, 4.0 * LINE)), Some((200.0, 2.0 * LINE))];
+            for bits in sets {
+                let mut m = Media { dpi, reduce: true, ..Media::default() };
+                swap_widgets(&mut full, &mut m, bits);
+                for (ti, text) in texts.iter().enumerate() {
+                    let text = text.map(|(w, h)| (w * dpi, h * dpi));
+                    let icons = if ti == 3 { 3.0 * crate::bar_style::ICON_STEP * dpi } else { 0.0 };
+                    let p = place(text, icons, &mut m, dpi).expect("a widget opens the bubble");
+                    let what = format!("widgets {bits:#010b}, text {ti}, at {dpi}x");
+                    let mut taken: Vec<(String, R)> = vec![("the orb".into(), [0.0, 0.0, CIRCLE * dpi, CIRCLE * dpi])];
+                    if let Some((tw, th)) = text {
+                        let x = CONTENT_X * dpi + icons;
+                        taken.push(("the words".into(), [x, PAD * dpi, x + tw, PAD * dpi + th]));
+                    }
+                    for (w, top, bw, bh) in m.blocks() {
+                        let (up, down) = w.reach();
+                        let wide = if w.kind().panel() { bw.max(m.fill_w) } else { bw };
+                        let (x, y) = (PAD * dpi, p.media_top + top);
+                        let r = [x, y - up, x + wide, y + bh + down];
+                        assert!(r[0] >= -0.5 && r[1] >= -0.5 && r[2] <= p.w + 0.5 && r[3] <= p.h + 0.5, "{:?} leaves the bubble {}x{}: {r:?} ({what})", w.kind(), p.w, p.h);
+                        for (name, o) in &taken {
+                            assert!(!meets(r, *o), "{:?} {r:?} meets {name} {o:?} ({what})", w.kind());
+                        }
+                        taken.push((format!("{:?}", w.kind()), r));
+                    }
+                    // The Wallet card as drawn on this frame, inside its room.
+                    if let Some(c) = m.card_drawn() {
+                        let r = [c[0] + PAD * dpi, c[1] + p.media_top, c[2] + PAD * dpi, c[3] + p.media_top];
+                        for (name, o) in taken.iter().filter(|t| t.0 != "WalletCard") {
+                            assert!(!meets(r, *o), "the card drawn {r:?} meets {name} {o:?} ({what})");
+                        }
+                    }
+                }
+                swap_widgets(&mut full, &mut m, bits);
+            }
+        }
+    }
+
+    /// The bubble stays on the screen with a widget under a line of words: on a 1366 x 768
+    /// laptop at 100% and a 1080p screen at 100%, 150% and 200%.
+    #[test]
+    fn widgets_fit_the_screen() {
+        for (dpi, screen_h) in [(1.0, 728.0), (1.0, 1032.0), (1.5, 1032.0), (2.0, 1032.0)] {
+            let room = (crate::bar_style::MAX_TEXT_W + CONTENT_X - PAD) * dpi;
+            let mut full = every_widget(dpi, room);
+            for i in 0..crate::widgets::ALL.len() as u32 {
+                let mut m = Media { dpi, reduce: true, ..Media::default() };
+                swap_widgets(&mut full, &mut m, 1 << i);
+                let p = place(Some((300.0 * dpi, LINE * dpi)), 0.0, &mut m, dpi).unwrap();
+                let most = (screen_h - 2.0 * crate::bar_style::EDGE) * dpi;
+                assert!(p.h <= most, "{:?} at {dpi}x makes the bubble {} tall on a screen {most} tall", m.widgets().next().unwrap().kind(), p.h);
+                swap_widgets(&mut full, &mut m, 1 << i);
+            }
+        }
+    }
+
+    /// The list gets the height the screen leaves under the words and the other widgets.
+    #[test]
+    fn the_list_fits_what_the_screen_leaves() {
+        let mut m = Media { room_h: 300.0, ..Media::default() };
+        let many: Vec<Item> = (0..12).map(|i| Item { pic: Pic::Tokens(1), lines: vec![format!("Pack {i}"), "Never expires".into()] }).collect();
+        m.set_widgets(Some(many), 1.0, 560.0);
+        assert!(m.size().1 <= 300.0, "{:?}", m.size());
+    }
+
+    /// With no words, a widget sits under the orb's circle, not over it; with words, GAP under them.
+    #[test]
+    fn widgets_go_under_the_orb() {
+        let item = || Some(vec![Item { pic: Pic::Tokens(1), lines: vec!["$5 pack".into()] }]);
+        let mut m = Media::default();
+        m.set_widgets(item(), 1.0, 560.0);
+        let (_, mh) = m.size();
+        let p = place(None, 0.0, &mut m, 1.0).unwrap();
+        assert_eq!(p.media_top, CIRCLE);
+        assert_eq!(p.h, CIRCLE + mh + PAD);
+        m.set_widgets(item(), 2.0, 1120.0);
+        let p = place(Some((400.0, 6.0 * LINE)), 0.0, &mut m, 2.0).unwrap();
+        assert_eq!(p.media_top, (PAD + 3.0 * LINE + GAP) * 2.0);
+        // Words alone keep their old size.
+        let mut empty = Media::default();
+        let p = place(Some((200.0, LINE)), 0.0, &mut empty, 1.0).unwrap();
+        assert_eq!((p.w, p.h), (CONTENT_X + PAD + 200.0, CIRCLE));
+        assert_eq!(place(None, 0.0, &mut empty, 1.0), None);
     }
 }

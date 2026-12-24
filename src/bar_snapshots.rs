@@ -487,6 +487,54 @@ fn every_element_in_the_bar() {
         // A long list: compact rows instead of dropping any (scale, don't drop).
         let many: Vec<Item> = (1..=9).map(|i| card(Pic::Tokens((i % 3 + 1) as u8), &[&format!("Pack {i}"), &format!("${}", i * 5), "Never expires"])).collect();
         save("27-long-list", &mut shows("Nine packs match.", Some(many), &[]));
+        // Each widget gets its own room: never over the orb, the words or another widget.
+        crate::media::show_for_test(Some(now("Northern Lights", "Kai Rivers", None)));
+        let mut bar = Bar::new(dpi, AREA);
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
+        save("28-player-alone", &mut bar);
+        save(
+            "29-player-long-message",
+            &mut shows("Playing Northern Lights by Kai Rivers, from the album Long Winter. It runs three and a half minutes, and the next track is Harbor Song by The Wires.", None, &[]),
+        );
+        let mut bar = Bar::new(dpi, AREA);
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, TALK, true, &message(1, "Playing Northern Lights.", Tone::Normal), q);
+        save("30-player-talking", &mut bar);
+        let mut bar = Bar::new(dpi, AREA);
+        bar.apply(crate::ui_state::BarCommand::Spot { top: false, col: crate::ui_state::Col::Right });
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, QUIET, false, &message(1, "Playing Northern Lights.", Tone::Normal), q);
+        save("31-player-corner", &mut bar);
+        crate::media::show_for_test(None);
+        crate::widgets::flight::offer(&crate::widgets::flight::tests::sample_now());
+        save(
+            "32-two-widgets",
+            &mut shows("UA1234 is late. Here are two packs.", Some(vec![card(Pic::Tokens(1), &["$5 pack", "Never expires"]), card(Pic::Tokens(2), &["$10 pack"])]), &[]),
+        );
+        crate::widgets::wallet_card::offer(w.face(&w.cards[0], &serde_json::Value::Null).unwrap());
+        let mut bar = Bar::new(dpi, AREA);
+        bar.reduce = true;
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        crate::widgets::list::offer(vec![card(Pic::Orb("pro".into()), &["Pro", "$20 a month"])]);
+        run(&mut bar, 3.0, QUIET, false, &message(1, "Pro, with your Visa ending in 4242.", Tone::Normal), q);
+        save("33-card-and-list", &mut bar);
+        crate::widgets::checkout::open_for_test(true);
+        let mut bar = Bar::new(dpi, AREA);
+        run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+        run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
+        save("34-checkout-alone", &mut bar);
+        crate::widgets::checkout::open_for_test(false);
+        {
+            let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());
+            crate::game_host::start("solitaire", None, None).unwrap();
+            let mut bar = Bar::new(dpi, AREA);
+            bar.reduce = true;
+            run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+            run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
+            save("35-game-alone", &mut bar);
+            crate::game_host::quit();
+        }
     }
 }
 

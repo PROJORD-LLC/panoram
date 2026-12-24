@@ -920,6 +920,12 @@ pub(crate) struct Bar {
     /// The widgets (the list, the audio player, the checkout, the Wallet card), under the words
     /// (bar_media.rs, widgets/).
     media: crate::bar_media::Media,
+    /// The widgets' area's top from the bubble's top, easing to where [`crate::bar_media::place`]
+    /// puts it when the words above change, so a widget moves smoothly and the words never run
+    /// under it.
+    media_top: Spring,
+    /// Where `media_top` is going.
+    media_goal: f32,
     /// The last frame drawn while only the payment card moved, so the next one redraws just the
     /// card's box.
     last: std::sync::Mutex<Option<LastFrame>>,
@@ -972,6 +978,8 @@ impl Bar {
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
             media: crate::bar_media::Media::default(),
+            media_top: Spring::at(0.0),
+            media_goal: 0.0,
             last: std::sync::Mutex::new(None),
             content: None,
             next: None,
@@ -1518,13 +1526,14 @@ impl Bar {
         let (t, dpi) = (self.t, self.dpi);
         let text = shown.text.trim().to_string();
         let max_w = self.max_text_w();
+        let block = self.lay_message(&text, None, shown.links);
         // Widgets offered for this message come up with it (widgets/list.rs, wallet_card.rs). The
         // list's panel spans the bubble: the words' room plus the orb's column, less the padding
-        // on its left.
-        // The list takes at most 40% of the screen's height, below the words' 60%.
-        self.media.room_h = (self.area.b - self.area.t) * 0.4;
+        // on its left. The widgets get the screen's height left under the words (at most 60%), so
+        // the bubble stays on the screen.
+        let (top, _) = crate::bar_media::media_top(Some(block.h as f32), dpi);
+        self.media.room_h = ((self.area.b - self.area.t) - (2.0 * EDGE + PAD) * dpi - top).max(crate::bar_style::PIC * dpi);
         self.media.set_widgets(crate::widgets::list::take(), dpi, max_w + (CONTENT_X - PAD) * dpi);
-        let block = self.lay_message(&text, None, shown.links);
         let mut c = Content {
             word_at: vec![f32::INFINITY; block.words],
             block,
@@ -1831,21 +1840,26 @@ impl Bar {
         self.sources.step(dt, self.reduce, dpi);
         let icons_w = self.sources.width(dpi);
         let block = self.block();
-        let (mw, mh) = self.media.size();
-        let gap = if block.is_some() && mh > 0.0 { crate::bar_style::GAP * dpi } else { 0.0 };
         let ready = !self.closing && t >= self.open_at && self.intro_until.is_none();
-        let (tw, th) = match block {
-            // During Panoram's start, only the circle: text in the big bar would look broken, so
-            // anything to say waits until it has settled at its usual size.
-            // Panels under the words span the bubble, PAD from both its sides.
-            Some(b) if ready => (
-                ((CONTENT_X + PAD) * dpi + icons_w + b.w as f32).max(mw + 2.0 * PAD * dpi),
-                (b.h as f32 + gap + mh + 2.0 * PAD * dpi).max(circle),
-            ),
-            None if ready && mh > 0.0 => (mw + 2.0 * PAD * dpi, (mh + 2.0 * PAD * dpi).max(circle)),
-            _ => (circle, circle),
-        };
-        self.media.fill_w = tw - 2.0 * PAD * dpi;
+        // During Panoram's start, only the circle: text in the big bar would look broken, so
+        // anything to say waits until it has settled at its usual size. Otherwise the orb, the
+        // words and each widget get their own room (bar_media.rs `place`).
+        let place = if ready { crate::bar_media::place(block.map(|b| (b.w as f32, b.h as f32)), icons_w, &mut self.media, dpi) } else { None };
+        let (tw, th) = place.map_or((circle, circle), |p| (p.w, p.h));
+        // The widgets' top eases to its place without bouncing as the words above change; a
+        // widget just come is put straight there (the bubble grows round it). Never above the
+        // orb's circle.
+        match place.filter(|p| p.media_top > 0.0) {
+            Some(p) if self.media_top.p > 0.0 => {
+                self.media_goal = p.media_top;
+                let (k, _) = if self.reduce { (600.0, 1.0) } else { (SPRING_K, SPRING_Z) };
+                self.media_top.step(p.media_top, dt, k, 1.0);
+                self.media_top.p = self.media_top.p.max(crate::bar_media::media_floor(dpi));
+            }
+            Some(p) => (self.media_top, self.media_goal) = (Spring::at(p.media_top), p.media_top),
+            None if self.media.is_empty() => (self.media_top, self.media_goal) = (Spring::at(0.0), 0.0),
+            None => {}
+        }
         // Place: under the pointer while dragged, else from the spot.
         let (a, g) = (self.area, EDGE * dpi);
         let (tx, ty) = if let Some(d) = &self.drag {
@@ -2029,7 +2043,7 @@ impl Bar {
         }
         let (tx, ty, tw, th) = self.target;
         let d = self.dpi;
-        let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d));
+        let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d) && self.media_top.resting(self.media_goal, d));
         let popping = self.grow_in < 1.0 || self.shrink > 0.0 || self.fade < 1.0 || self.closing;
         // Words still coming in, or to come in as Pano says them.
         let revealing = self.content.as_ref().is_some_and(|c| (c.reveal && self.t < c.revealed_at) || c.voice.is_some()) || self.next.is_some();
@@ -2087,8 +2101,7 @@ impl Bar {
     /// Where the media area starts on screen (under the words).
     fn media_origin(&self) -> (f32, f32) {
         let dpi = self.dpi;
-        let below = self.block().map_or(0.0, |b| b.h as f32 + crate::bar_style::GAP * dpi);
-        (self.x.p + PAD * dpi, self.y.p + PAD * dpi + below)
+        (self.x.p + PAD * dpi, self.y.p + self.media_top.p.max(crate::bar_media::media_floor(dpi)))
     }
 
     /// A point on screen, from the media area's top left.
@@ -2114,7 +2127,13 @@ impl Bar {
         let (rx, ry, rw, rh) = self.media.checkout_room()?;
         let (tx, ty, tw, th) = self.target;
         let d = self.dpi;
-        let settled = self.shown && !self.closing && self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d);
+        let settled = self.shown
+            && !self.closing
+            && self.x.resting(tx, d)
+            && self.y.resting(ty, d)
+            && self.w.resting(tw, d)
+            && self.h.resting(th, d)
+            && self.media_top.resting(self.media_goal, d);
         if !settled {
             return None;
         }
@@ -2263,6 +2282,10 @@ impl Bar {
         // The widgets (bar_media.rs), under the words.
         let has_media = !self.media.is_empty() && widen > 0.0;
         let (media_x, media_y) = self.media_origin();
+        // The words end above the widgets: while the widgets' top eases down to make room for
+        // more lines, the lines not yet clear of it fade in as it passes (at rest, nothing fades).
+        let half = crate::bar_style::HALF * dpi;
+        let words_end = if has_media { media_y - half } else { f32::INFINITY };
 
         // Only the payment card tilting, at full size and still otherwise: the last frame, with
         // just the card's box drawn again (a full frame of a big bubble costs many times more).
@@ -2363,7 +2386,8 @@ impl Bar {
                                 };
                                 let fr = if bx >= ex { 0.0 } else if fade_x > 0.5 && bx > ex - fade_x { (ex - bx) / fade_x } else { 1.0 };
                                 let fb = if by >= ey { 0.0 } else if fade_y > 0.5 && by > ey - fade_y { (ey - by) / fade_y } else { 1.0 };
-                                let ta = m as f32 / 255.0 * wa * widen * fr * fb * cover;
+                                let fm = ((words_end - by) / half).clamp(0.0, 1.0);
+                                let ta = m as f32 / 255.0 * wa * widen * fr * fb * fm * cover;
                                 if ta > 0.0 {
                                     let is_link = b.word[k] > 0 && b.link.get(b.word[k] as usize - 1).is_some_and(|&l| l > 0);
                                     over(&mut c, &mut a, if is_link { style.link } else { style.text }, ta);
