@@ -60,11 +60,10 @@ pub fn taking_over() -> bool {
     TOOK_OVER.load(Ordering::Relaxed)
 }
 
-/// Panoram is using the keyboard or mouse for the running task: from now on your own key or
-/// click stops it. The first input of a stretch is marked (control.rs).
+/// Panoram used the keyboard or mouse for the running task: from now on your own key or click
+/// stops it.
 pub fn hands_used() {
     HANDS.store(true, Ordering::Relaxed);
-    crate::control::taking();
 }
 
 /// Whether the running task may start using the keyboard or mouse. Not when you pressed a key or
@@ -215,16 +214,8 @@ pub fn check(secs: u64) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// Tests that use the take-over's statics take turns.
-    pub(crate) static TURN: Mutex<()> = Mutex::new(());
-
-    /// Your own key press or click.
-    pub(crate) fn touch() {
-        touched();
-    }
 
     #[test]
     fn which_keys_take_over() {
@@ -238,7 +229,6 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_running_task_stops() {
-        let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let a = Arc::new(AtomicBool::new(false));
         if let Ok(mut t) = TASK.lock() {
             *t = Some(a.clone());

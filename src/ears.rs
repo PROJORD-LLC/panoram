@@ -835,7 +835,7 @@ mod tests {
     /// unless it's only Pano's own words.
     #[test]
     fn a_stop_over_pano_is_taken() {
-        let take = vec![crate::control::TAKE.to_string()];
+        let take = vec!["I'm using your mouse and keyboard now.".to_string()];
         for heard in ["Stop.", "Stop, stop, stop.", "Stop it.", "Cancel."] {
             assert!(super::stop_over_pano(heard, &take), "{heard}");
             assert!(super::stop_over_pano(heard, &[]), "{heard}");

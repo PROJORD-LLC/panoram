@@ -363,17 +363,12 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     // Every relay call in this task carries one task id, so it can finish its steps.
     let _task = crate::projord::task_scope();
     crate::screen_guard::begin(&ctx.ui, &ctx.speak, &ctx.cancel);
-    // Its first input takes the mouse and keyboard, with a sound and a line (control.rs).
-    crate::control::begin(&ctx.ui, &ctx.speak, &ctx.cancel);
     // Only the user's own words (never the AI's rewrite) can let a window be minimized or
     // maximized without asking.
     crate::screen_guard::set_user_words(&user_words(&handoff));
     let mut stats = Stats { before: crate::desktop::snapshot(), ..Stats::default() };
     let began = std::time::Instant::now();
     let done = run_inner(ctx, &handoff, &mut stats);
-    // Finished, stopped or failed: the mouse and keyboard are handed back before anything more is
-    // said (unless you took over).
-    crate::control::task_ended(&ctx.cancel);
     let seconds = began.elapsed().as_secs_f32();
     crate::screen_guard::end(&ctx.cancel);
     crate::truth::finished(crate::truth::Record {
@@ -777,8 +772,6 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             if cancelled(ctx) {
                 return Ok(("Stopped.".into(), "stopped"));
             }
-            // Its last input is done: the mouse and keyboard are handed back before the reply.
-            crate::control::end(crate::control::End::Reply);
             ui.assistant(summary.clone());
             // Items a connector gave during the task come up with the reply, in the list widget
             // (widgets/list.rs).
@@ -838,7 +831,6 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         crate::projord::set_task_progress(steps as u32 + 1, stuck_steps);
         if !plan.ongoing && steps >= MAX_TURNS {
             let msg = "I stopped because the task was taking too many steps.".to_string();
-            crate::control::end(crate::control::End::Reply);
             ctx.ui.message(msg.clone());
             let _ = ctx.speak.send(msg.clone());
             return Ok((msg, "too_many_steps"));
@@ -852,7 +844,6 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // Only the free model, and it didn't manage: say so rather than keep trying.
             let line = crate::free_split::NOT_ON_FREE.to_string();
             ui.log(format!("The free model didn't finish this in {steps} step{}.", if steps == 1 { "" } else { "s" }));
-            crate::control::end(crate::control::End::Reply);
             ui.message(line.clone());
             let _ = ctx.speak.send(line.clone());
             return Ok((line, "free_limit"));

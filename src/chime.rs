@@ -1,8 +1,7 @@
 //! Panoram's sounds, each a piece of the "Daisy Bell" chorus (Harry Dacre, 1892), in G major: the
 //! intro the first time it ever starts, the start chime every other time and on waking, the quit
 //! chime when it closes normally, and five short ones for moments Pano doesn't put into words
-//! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task),
-//! and two that mark Pano taking the mouse and keyboard and handing them back (control.rs).
+//! (sleeping, stopping, not understanding an answer, waiting for a yes, finishing a long task).
 //! A timer's end rings with the owner's own sound (assets/sounds/timer_ring.wav, carried as FLAC like the rest), over and over
 //! until it's stopped ([`ring`]).
 //! Built into Panoram (assets/sounds: 48 kHz, 16-bit stereo) and played on the default speakers.
@@ -26,11 +25,6 @@ static STOPPED: &[u8] = include_bytes!("../assets/sounds/stopped.flac");
 static HEARD_NOTHING: &[u8] = include_bytes!("../assets/sounds/heard_nothing.flac");
 static WAITING: &[u8] = include_bytes!("../assets/sounds/waiting.flac");
 static TASK_FINISHED: &[u8] = include_bytes!("../assets/sounds/task_finished.flac");
-// PLACEHOLDERS until the owner's recordings arrive: plain tones of the same notes, synthesized
-// in the other sounds' octave and format (48 kHz, 16-bit stereo, 44-byte header). The owner's
-// WAV files replace these two under the same names (then scripts/sounds-to-flac.sh).
-static TAKE_CONTROL: &[u8] = include_bytes!("../assets/sounds/take_control.flac");
-static HAND_BACK: &[u8] = include_bytes!("../assets/sounds/hand_back.flac");
 // The owner's timer ring. Its whole length, the silence at its end included, is how often it
 // rings: it repeats back to back with no gap.
 static TIMER_RING: &[u8] = include_bytes!("../assets/sounds/timer_ring.flac");
@@ -53,12 +47,6 @@ pub enum Sound {
     Waiting,
     /// A D G: "built for two", home.
     TaskFinished,
-    /// D4 G4 B4 A4: "u-pon the seat". Pano starts using the mouse and keyboard (control.rs).
-    /// Placeholder file until the owner's: assets/sounds/take_control.wav.
-    TakeControl,
-    /// A4 B4 G4 D4: "u-pon the seat" backwards. Pano hands the mouse and keyboard back (control.rs).
-    /// Placeholder file until the owner's: assets/sounds/hand_back.wav.
-    HandBack,
 }
 
 /// The sounds' sample rate and channels (checked in a test).
@@ -77,8 +65,6 @@ impl Sound {
             Sound::HeardNothing => HEARD_NOTHING,
             Sound::Waiting => WAITING,
             Sound::TaskFinished => TASK_FINISHED,
-            Sound::TakeControl => TAKE_CONTROL,
-            Sound::HandBack => HAND_BACK,
         };
         wav
     }
@@ -163,9 +149,7 @@ pub fn level(p: Played) -> Level {
             | Sound::Stopped
             | Sound::HeardNothing
             | Sound::Waiting
-            | Sound::TaskFinished
-            | Sound::TakeControl
-            | Sound::HandBack,
+            | Sound::TaskFinished,
         ) => Level::Normal,
     }
 }
@@ -229,7 +213,7 @@ fn rise(end: f32, secs: f32) -> f32 {
 }
 
 /// Every chime, for comparing levels.
-const ALL: [Sound; 10] = [
+const ALL: [Sound; 8] = [
     Sound::Intro,
     Sound::Start,
     Sound::Quit,
@@ -238,8 +222,6 @@ const ALL: [Sound; 10] = [
     Sound::HeardNothing,
     Sound::Waiting,
     Sound::TaskFinished,
-    Sound::TakeControl,
-    Sound::HandBack,
 ];
 
 /// The ring's left channel as -1 to 1, and its Alert level's gain, for the echo canceller's test.
@@ -722,7 +704,7 @@ mod tests {
     #[test]
     fn safe_listening_leaves_the_chimes_alone() {
         crate::safe_listening::set_for_test(true);
-        let all = [Sound::Intro, Sound::Start, Sound::Quit, Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished, Sound::TakeControl, Sound::HandBack];
+        let all = [Sound::Intro, Sound::Start, Sound::Quit, Sound::Sleep, Sound::Stopped, Sound::HeardNothing, Sound::Waiting, Sound::TaskFinished];
         let mut g = crate::safe_listening::Guard::new(RATE as u32, CHANNELS);
         for s in all {
             let x: Vec<f32> = s.samples().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
@@ -740,7 +722,7 @@ mod tests {
     }
 
     /// The owner's WAV files, the source of the built-in FLAC copies.
-    const WAVS: [(Sound, &[u8]); 10] = [
+    const WAVS: [(Sound, &[u8]); 8] = [
         (Sound::Intro, include_bytes!("../assets/sounds/intro.wav")),
         (Sound::Start, include_bytes!("../assets/sounds/start.wav")),
         (Sound::Quit, include_bytes!("../assets/sounds/quit.wav")),
@@ -749,8 +731,6 @@ mod tests {
         (Sound::HeardNothing, include_bytes!("../assets/sounds/heard_nothing.wav")),
         (Sound::Waiting, include_bytes!("../assets/sounds/waiting.wav")),
         (Sound::TaskFinished, include_bytes!("../assets/sounds/task_finished.wav")),
-        (Sound::TakeControl, include_bytes!("../assets/sounds/take_control.wav")),
-        (Sound::HandBack, include_bytes!("../assets/sounds/hand_back.wav")),
     ];
 
     /// Each built-in FLAC copy gives back its WAV's samples exactly. When this fails after a WAV
@@ -786,11 +766,6 @@ mod tests {
             assert!(s.length() < Duration::from_millis(1300), "{s:?} is {:?}", s.length());
         }
         assert!(Sound::Stopped.length() < Duration::from_millis(600));
-        // Taking control comes before Pano's first click and waits for it, and handing back
-        // comes before its reply: both stay under 2 s.
-        for s in [Sound::TakeControl, Sound::HandBack] {
-            assert!(s.length() > Duration::from_millis(300) && s.length() < Duration::from_secs(2), "{s:?} is {:?}", s.length());
-        }
     }
 
     /// The owner's timer ring: the sounds' format, and the length it repeats at.

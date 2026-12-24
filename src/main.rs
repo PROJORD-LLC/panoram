@@ -27,7 +27,6 @@ mod bar_media;
 mod bar_style;
 mod brain;
 mod chime;
-mod control;
 mod ripple;
 mod clip;
 mod fade;
