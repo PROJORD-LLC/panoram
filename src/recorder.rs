@@ -1488,10 +1488,18 @@ mod tests {
         let mut c = Inputs { keys: vec![0xa2, 0x43], tapped: vec![0x43], ..Default::default() };
         c.hide_typing();
         assert_eq!(c.tapped, [0x43]);
-        // Ctrl+Alt types characters on some keyboards: hidden.
+        // Ctrl+Alt types characters on some Windows and Linux keyboards (AltGr): hidden. On a Mac,
+        // Option alone types characters (hidden) and Control+Option+key is a shortcut (kept).
         let mut g = Inputs { keys: vec![0xa2, 0xa4, 0x51], tapped: vec![0x51], ..Default::default() };
         g.hide_typing();
-        assert_eq!(g.tapped, [HIDDEN_KEY]);
+        if cfg!(target_os = "macos") {
+            assert_eq!(g.tapped, [0x51]);
+            let mut o = Inputs { keys: vec![0xa4, 0x51], tapped: vec![0x51], ..Default::default() };
+            o.hide_typing();
+            assert_eq!(o.tapped, [HIDDEN_KEY]);
+        } else {
+            assert_eq!(g.tapped, [HIDDEN_KEY]);
+        }
     }
 
     #[test]
