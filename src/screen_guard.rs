@@ -1653,6 +1653,9 @@ fn press_fill(keys: &[Key]) {
     #[cfg(not(test))]
     {
         use enigo::{Direction, Keyboard};
+        if !crate::input_gate::allowed() {
+            return;
+        }
         let Ok(mut k) = enigo::Enigo::new(&crate::actor::enigo_settings()) else { return };
         let _sending = crate::actor::sending();
         for key in keys {

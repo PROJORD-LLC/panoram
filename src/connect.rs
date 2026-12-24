@@ -300,6 +300,9 @@ pub fn open_sign_in_page(url: &str) -> bool {
 
 /// `title`: part of the page's title, to find its window by.
 fn open_page_titled(url: &str, title: Option<&'static str>) -> bool {
+    if !crate::input_gate::allowed() {
+        return false;
+    }
     // The bar keeps off the page for a while (uncover.rs).
     crate::uncover::page_opened();
     #[cfg(not(windows))]

@@ -54,6 +54,9 @@ pub fn start() {
 /// while the page keeps the screen, as Chrome asks when a page locks the keyboard), then Ctrl+W
 /// (Cmd+W on a Mac) closes the tab. No program is ended.
 pub fn close_tab() {
+    if !crate::input_gate::allowed() {
+        return;
+    }
     use enigo::{Direction, Keyboard};
     let Ok(mut k) = enigo::Enigo::new(&crate::actor::enigo_settings()) else { return };
     crate::hotkey::note_self_escape();
@@ -211,6 +214,9 @@ mod sys {
     }
 
     pub fn press(name: &str) -> bool {
+        if !crate::input_gate::allowed() {
+            return false;
+        }
         let h = unsafe { GetForegroundWindow() };
         uia(|u| {
             let root = u.element_from_handle(Handle::from(h as isize)).ok()?;
@@ -496,6 +502,9 @@ mod sys {
     }
 
     pub fn press(name: &str) -> bool {
+        if !crate::input_gate::allowed() {
+            return false;
+        }
         let Some((_, win)) = front() else { return false };
         let Some(area) = web_area(&win) else { return false };
         let mut queue = VecDeque::from([area]);
@@ -696,6 +705,9 @@ mod sys {
     }
 
     pub fn press(label: &str) -> bool {
+        if !crate::input_gate::allowed() {
+            return false;
+        }
         let Some(bus) = bus() else { return false };
         let Some((_, win)) = active() else { return false };
         let mut queue = VecDeque::from([win]);

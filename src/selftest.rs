@@ -280,6 +280,9 @@ pub fn focus_test(secs: u64) -> Result<()> {
 
 /// `panoram --esc-test`: Panoram's own Escape must be ignored, a "user" Escape must stop it.
 pub fn esc_test() -> Result<()> {
+    if !crate::input_gate::allowed() {
+        return Err(anyhow::anyhow!("the keyboard isn't used under tests"));
+    }
     use enigo::{Direction, Enigo, Key, Keyboard};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;

@@ -217,6 +217,9 @@ mod sys {
 
         /// Presses the first skip-ad button in `e` or under it. Returns whether it did.
         fn press_in(&self, e: &UIElement) -> bool {
+            if !crate::input_gate::allowed() {
+                return false;
+            }
             let Ok(found) = e.find_all_build_cache(TreeScope::Subtree, &self.cond, &self.cache) else { return false };
             for b in found {
                 let name = b.get_cached_name().unwrap_or_default();
@@ -380,6 +383,9 @@ mod sys {
     /// Presses the first skip-ad button in `n` or under it, found by the program itself
     /// (Collection.GetMatches: showing, enabled push buttons). Returns whether it did.
     fn press_in(bus: &Connection, n: &Node) -> bool {
+        if !crate::input_gate::allowed() {
+            return false;
+        }
         // AT-SPI states: Sensitive 24, Showing 25. Role: push button 43.
         let states = vec![(1i32 << 24) | (1i32 << 25), 0i32];
         let roles = vec![0i32, 1i32 << (43 - 32)];
@@ -690,6 +696,9 @@ mod sys {
     }
 
     fn look(kept: &mut Option<(Cf, Cf)>) {
+        if !crate::input_gate::allowed() {
+            return;
+        }
         if !sound_playing() {
             return;
         }

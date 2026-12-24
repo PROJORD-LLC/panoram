@@ -751,6 +751,9 @@ mod imp {
     }
 
     pub fn play(path: &std::path::Path, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
+        if !crate::input_gate::allowed() {
+            return Err(anyhow!("the keyboard and mouse aren't used under tests"));
+        }
         // Checked again right before it drives the keys: a model only plays with Projord's signature.
         let program = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or_default();
         if !super::signed(program, path) {

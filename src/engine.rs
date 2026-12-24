@@ -3762,6 +3762,9 @@ fn base_command(ui: &UiHandle, text: &str, say: &dyn Fn(&str)) -> bool {
 /// The bar's move out of the way of the window in front and the pointer, in the bar's pixels.
 /// None when neither can be read.
 fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
+    if !crate::input_gate::allowed() {
+        return None;
+    }
     use enigo::Mouse;
     let ipp = crate::screen::input_per_pixel();
     let px = |v: i32| (v as f64 / ipp).round() as i32;

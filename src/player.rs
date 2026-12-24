@@ -830,6 +830,9 @@ fn lowest_priority() {
 }
 
 fn run(inner: &Arc<(Mutex<Shared>, Condvar)>, stop: &AtomicBool, cancel: &AtomicBool, scale: f64) -> Result<()> {
+    if !crate::input_gate::allowed() {
+        return Err(anyhow!("the keyboard and mouse aren't used under tests"));
+    }
     let monitor = screen::primary_monitor()?;
     let (mw, mh) = (monitor.width().map_err(|e| anyhow!("{e}"))?, monitor.height().map_err(|e| anyhow!("{e}"))?);
     let mut input = Input {
