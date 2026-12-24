@@ -71,7 +71,7 @@ pub const SERVICE: &str = crate::local_servers::TESTER_URL;
 /// [`TERMS_VERSION`] as a literal, so the page address can carry it.
 macro_rules! training_terms_version {
     () => {
-        5
+        6
     };
 }
 /// Bump when the tester terms change: testers who joined earlier are asked again. Raise it in
