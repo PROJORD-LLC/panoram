@@ -28,9 +28,10 @@ use image::RgbaImage;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const FILE: &str = "keyframes.bin";
 /// JPEG quality: small UI text stays readable (measured in `keyframe_cost`).
@@ -142,7 +143,7 @@ struct Job {
 }
 
 /// What a clip's keyframes came to.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Done {
     pub list: Vec<Value>,
     pub bytes: u64,
@@ -171,11 +172,23 @@ impl Done {
     }
 }
 
+/// The keyframes file's last checkpoint: its length there and meta.json's "keyframes" for what
+/// it holds (None while there are none).
+pub type Mark = Option<(u64, Value)>;
+
+/// Asks the writing thread for a checkpoint, and holds the last one it made.
+#[derive(Default)]
+struct Marks {
+    wanted: AtomicBool,
+    last: Mutex<Mark>,
+}
+
 /// Writes one clip's keyframes on its own thread.
 pub struct Writer {
     tx: Option<SyncSender<Job>>,
     handle: Option<std::thread::JoinHandle<Done>>,
     dropped: u32,
+    marks: Arc<Marks>,
 }
 
 impl Writer {
@@ -183,8 +196,17 @@ impl Writer {
     pub fn new(dir: &Path, key: Option<[u8; 32]>) -> Writer {
         let (tx, rx) = sync_channel::<Job>(1);
         let path = dir.join(FILE);
-        let handle = key.and_then(|k| std::thread::Builder::new().name("tester-keyframes".into()).spawn(move || write_loop(rx, path, crate::lock::To::Local(k))).ok());
-        Writer { tx: handle.as_ref().map(|_| tx), handle, dropped: 0 }
+        let marks = Arc::new(Marks::default());
+        let m = marks.clone();
+        let handle = key.and_then(|k| std::thread::Builder::new().name("tester-keyframes".into()).spawn(move || write_loop(rx, path, crate::lock::To::Local(k), m)).ok());
+        Writer { tx: handle.as_ref().map(|_| tx), handle, dropped: 0, marks }
+    }
+
+    /// Asks for a checkpoint of what's written so far (made on the writing thread, between
+    /// pictures), and returns the last one made: every picture in it is from a frame before now.
+    pub fn checkpoint(&self) -> Mark {
+        self.marks.wanted.store(true, Ordering::Relaxed);
+        self.marks.last.lock().map(|m| m.clone()).unwrap_or_default()
     }
 
     /// Queues a keyframe; dropped (false) if the last one is still waiting.
@@ -217,7 +239,7 @@ impl Drop for Writer {
     }
 }
 
-fn write_loop(rx: Receiver<Job>, path: PathBuf, to: crate::lock::To) -> Done {
+fn write_loop(rx: Receiver<Job>, path: PathBuf, to: crate::lock::To, marks: Arc<Marks>) -> Done {
     // Below the voice and the recorder, so encoding never delays them.
     #[cfg(windows)]
     unsafe {
@@ -226,7 +248,23 @@ fn write_loop(rx: Receiver<Job>, path: PathBuf, to: crate::lock::To) -> Done {
     }
     let mut done = Done::default();
     let mut file: Option<std::io::BufWriter<crate::lock::FileOut>> = None;
-    for job in rx {
+    loop {
+        let job = match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(job) => Some(job),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if marks.wanted.swap(false, Ordering::Relaxed) {
+            let mark: Option<Mark> = match file.as_mut() {
+                Some(f) => f.flush().map_err(anyhow::Error::from).and_then(|_| f.get_mut().checkpoint()).ok().map(|at| done.meta().map(|v| (at, v))),
+                None => Some(None),
+            };
+            // A checkpoint that failed keeps the one before.
+            if let (Some(m), Ok(mut last)) = (mark, marks.last.lock()) {
+                *last = m;
+            }
+        }
+        let Some(job) = job else { continue };
         let t = Instant::now();
         let Ok(jpeg) = encode(&job.img, QUALITY) else {
             done.dropped += 1;

@@ -25,10 +25,15 @@
 //! [`MAX_EACH`] sentences, pausing or closing; a sentence waits [`SETTLE`] first so its reply and
 //! any correction are in, and up to [`HOLD`] for a task it started to end. They upload, list and
 //! delete like any recording, and leaving deletes them with the rest.
+//!
+//! Until then, the sentences waiting are on the disk too, as they're said and as what came of
+//! them changes ([`STAGED`]: a conversation recording's sealed meta.json and listing, sealed for
+//! Projord like any other, rewritten whole each time). When Panoram ends suddenly, the next start
+//! makes that a conversation recording as it stood, and sends it.
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -52,6 +57,12 @@ pub const HOLD: Duration = Duration::from_secs(30 * 60);
 pub const CORRECTION: Duration = Duration::from_secs(20);
 /// A reply that asked something and got no answer this long after is `ignored`.
 pub const NO_ANSWER: Duration = Duration::from_secs(20);
+/// The folder, in the Training Program's, holding the sentences waiting to go in a recording
+/// (its name has a dot, so it's never taken for a recording itself).
+pub const STAGED: &str = "said.pending";
+/// What came of a waiting sentence is written to the disk at most this often (the sentence itself
+/// at once).
+const STAGE_EVERY: Duration = Duration::from_secs(1);
 /// Longest words, reply and request kept, in characters.
 const MAX_TEXT: usize = 1000;
 const MAX_REPLY: usize = 4000;
@@ -174,6 +185,11 @@ static HEARD: Mutex<Option<(String, String)>> = Mutex::new(None);
 static ROUTED: Mutex<Option<Routed>> = Mutex::new(None);
 /// The last sentence kept, for linking its reply or task.
 static LAST: AtomicU64 = AtomicU64::new(0);
+/// A waiting sentence changed since the sentences were last written to the disk, and when that was.
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static STAGED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// One writer of the waiting sentences at a time.
+static STAGING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug)]
 struct Routed {
@@ -276,12 +292,14 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     let id = s.id;
     list.push(s);
     drop(list);
-    super::with(false, |st| {
+    // Today's count is on the disk with it, so a sudden end doesn't reset it.
+    super::with(true, |st| {
         if let Some(st) = st.as_mut() {
             st.said += 1;
         }
     });
     LAST.store(id, Ordering::SeqCst);
+    stage();
     Some(id)
 }
 
@@ -354,6 +372,7 @@ pub fn tone_set(id: Option<u64>, tag: &str) {
     if let Ok(mut list) = SAID.lock() {
         let Some(at) = list.iter().position(|s| s.id == id) else { return };
         list[at].tone_set = Some(tag.to_string());
+        DIRTY.store(true, Ordering::Relaxed);
         if at > 0 {
             let near = list[at - 1].at.zip(list[at].at).is_some_and(|(a, b)| b.saturating_duration_since(a) < CORRECTION);
             let prev = &mut list[at - 1];
@@ -389,6 +408,7 @@ fn with_said(id: u64, f: impl FnOnce(&mut Said)) {
     if let Ok(mut list) = SAID.lock() {
         if let Some(s) = list.iter_mut().find(|s| s.id == id) {
             f(s);
+            DIRTY.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -645,6 +665,9 @@ fn ready(s: &Said, force: bool) -> bool {
 /// [`EVERY`], at [`MAX_EACH`] sentences, or right away when paused or asleep).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn tick(paused: bool) {
+    if DIRTY.load(Ordering::Relaxed) && STAGED_AT.lock().map(|t| t.is_none_or(|t| t.elapsed() >= STAGE_EVERY)).unwrap_or(true) {
+        stage();
+    }
     let due = {
         let list = SAID.lock().unwrap_or_else(|e| e.into_inner());
         let Some(first) = list.first() else { return };
@@ -669,6 +692,7 @@ pub(crate) fn flush(force: bool) {
     }
     // Not kept any more (left, or the terms changed): nothing is written.
     if !super::joined() || !super::terms_current() {
+        stage();
         return;
     }
     finish_tasks(&mut take);
@@ -685,16 +709,22 @@ pub(crate) fn flush(force: bool) {
             crate::logs::append("train", &format!("couldn't keep {} sentences: {e:#}", part.len()));
         }
     }
+    // Those in a recording now leave the ones waiting on the disk.
+    stage();
     // Today's count is kept on disk.
     super::with(true, |_| {});
     super::forget_pending();
     super::UPLOAD_NOW.store(true, Ordering::Relaxed);
 }
 
-/// Forgets every sentence not yet in a recording (the member left).
+/// Forgets every sentence not yet in a recording (the member left), on the disk too.
 pub(crate) fn clear() {
     if let Ok(mut l) = SAID.lock() {
         l.clear();
+    }
+    {
+        let _one = STAGING.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::fs::remove_dir_all(super::folder().join(STAGED));
     }
     if let Ok(mut r) = ROUTED.lock() {
         *r = None;
@@ -727,9 +757,24 @@ pub(crate) fn meta(said: &[Said]) -> Value {
 /// last, so a folder with a meta.json is complete).
 fn write(root: &std::path::Path, said: &[Said], to: &lock::To) -> anyhow::Result<std::path::PathBuf> {
     let meta = meta(said);
-    let started = chrono::DateTime::parse_from_rfc3339(meta["started"].as_str().unwrap_or_default())
-        .map(|t| t.with_timezone(&chrono::Local))
-        .unwrap_or_else(|_| chrono::Local::now());
+    let dir = root.join(new_id(root, said.first().map(|s| s.t_unix_ms).unwrap_or(0)));
+    std::fs::create_dir_all(&dir)?;
+    write_meta(&dir, &meta, to)?;
+    Ok(dir)
+}
+
+/// A conversation recording's listing, then its sealed meta.json: written aside and then named,
+/// so a meta.json there is always whole.
+fn write_meta(dir: &std::path::Path, meta: &Value, to: &lock::To) -> anyhow::Result<()> {
+    super::write_listing(dir, meta);
+    lock::write_file(&dir.join("meta.part"), to, serde_json::to_string(meta)?.as_bytes())?;
+    std::fs::rename(dir.join("meta.part"), dir.join("meta.json"))?;
+    Ok(())
+}
+
+/// The next free name for a conversation recording that started at `started_ms`.
+fn new_id(root: &std::path::Path, started_ms: i64) -> String {
+    let started = chrono::DateTime::from_timestamp_millis(started_ms).map(|t| t.with_timezone(&chrono::Local)).unwrap_or_else(chrono::Local::now);
     let base = format!("{}-panoram-conversation", started.format("%Y%m%d-%H%M%S"));
     let mut id = base.clone();
     let mut n = 2;
@@ -737,12 +782,108 @@ fn write(root: &std::path::Path, said: &[Said], to: &lock::To) -> anyhow::Result
         id = format!("{base}-{n}");
         n += 1;
     }
-    let dir = root.join(&id);
+    id
+}
+
+/// Writes the sentences waiting to the disk, as a conversation recording would hold them now
+/// (what's known of their replies, tasks and reactions so far), sealed for Projord; or removes
+/// them there when none wait or they're no longer kept.
+fn stage() {
+    DIRTY.store(false, Ordering::Relaxed);
+    if let Ok(mut t) = STAGED_AT.lock() {
+        *t = Some(Instant::now());
+    }
+    let kept = super::joined() && super::terms_current();
+    let to = lock::To::projord();
+    let waiting: Vec<Said> = if kept { SAID.lock().map(|l| l.clone()).unwrap_or_default() } else { vec![] };
+    let r = match to {
+        Ok(to) => stage_in(&super::folder(), waiting, &to),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = r {
+        crate::logs::append("train", &format!("couldn't write the sentences waiting: {e:#}"));
+    }
+}
+
+fn stage_in(root: &std::path::Path, mut waiting: Vec<Said>, to: &lock::To) -> anyhow::Result<()> {
+    let _one = STAGING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = root.join(STAGED);
+    if waiting.is_empty() {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        return Ok(());
+    }
+    mark_ignored(&mut waiting);
+    finish_tasks(&mut waiting);
+    waiting.truncate(MAX_EACH);
     std::fs::create_dir_all(&dir)?;
-    super::write_listing(&dir, &meta);
-    lock::write_file(&dir.join("meta.thin.json"), to, serde_json::to_string(&meta)?.as_bytes())?;
-    std::fs::rename(dir.join("meta.thin.json"), dir.join("meta.json"))?;
-    Ok(dir)
+    write_meta(&dir, &meta(&waiting), to)
+}
+
+/// On start, before anything new is said: sentences left waiting when Panoram ended suddenly
+/// become a conversation recording as they stood, and are sent; left, or under terms not agreed
+/// to, they're removed.
+pub(crate) fn recover(root: &std::path::Path) {
+    let kept = super::joined() && super::terms_current();
+    if let Some(id) = recover_in(root, kept) {
+        crate::logs::append("train", &format!("kept the sentences said before Panoram ended suddenly, as {id}"));
+        super::forget_pending();
+        super::UPLOAD_NOW.store(true, Ordering::Relaxed);
+    }
+}
+
+fn recover_in(root: &std::path::Path, kept: bool) -> Option<String> {
+    let _one = STAGING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = root.join(STAGED);
+    if !dir.exists() {
+        return None;
+    }
+    if !kept || !dir.join("meta.json").exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+    let _ = std::fs::remove_file(dir.join("meta.part"));
+    let started = std::fs::read_to_string(dir.join("list.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v["started"].as_str()?).ok())
+        .map(|t| t.timestamp_millis())
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let id = new_id(root, started);
+    match std::fs::rename(&dir, root.join(&id)) {
+        Ok(()) => Some(id),
+        Err(e) => {
+            crate::logs::append("train", &format!("couldn't keep the sentences said before Panoram ended: {e:#}"));
+            None
+        }
+    }
+}
+
+/// For tests elsewhere (tester.rs's sudden-end test): sentences kept and written as Panoram
+/// does, into a folder and to a key of the test's own.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// Keeps a sentence as [`decided`] does once it may be kept.
+    pub fn keep(text: &str, route: &str) -> u64 {
+        let mut s = make(text, None, route, None, &Front::Panoram, false, chrono::Utc::now().timestamp_millis());
+        s.at = Some(Instant::now());
+        let id = s.id;
+        SAID.lock().unwrap().push(s);
+        id
+    }
+
+    /// Writes the sentences waiting into `root`, as [`stage`] does into the Training Program's.
+    pub fn stage_to(root: &std::path::Path, to: &lock::To) {
+        let waiting = SAID.lock().unwrap().clone();
+        stage_in(root, waiting, to).unwrap();
+    }
+
+    pub fn recover(root: &std::path::Path) -> Option<String> {
+        recover_in(root, true)
+    }
 }
 
 #[cfg(test)]
@@ -878,6 +1019,57 @@ mod tests {
         assert_eq!(ended_as("stopped", 1, false), Some("said_no"));
         assert_eq!(ended_as("taken_over", 0, false), Some("took_over"));
         assert_eq!(ended_as("too_many_steps", 0, false), Some("error"));
+    }
+
+    /// The sentences waiting are on the disk as they stand, sealed, and rewritten as they change;
+    /// after a sudden end they become a conversation recording; left, they're removed.
+    #[test]
+    fn waiting_sentences_outlast_a_sudden_end() {
+        let root = crate::user_dirs::fresh("said-staged");
+        let key = lock::new_key().unwrap();
+        let to = lock::To::Local(key);
+        let read = |dir: &std::path::Path| -> Value { serde_json::from_slice(&lock::read_file(&dir.join("meta.json"), Some(&key)).unwrap()).unwrap() };
+        let mut a = make("open the downloads folder", None, "command", None, &Front::Panoram, false, 1_766_400_000_000);
+        a.at = Some(Instant::now());
+        a.replied = true;
+        a.reply = Some("Opened it.".into());
+        let mut b = make("what's the weather", None, "question", None, &Front::Panoram, false, 1_766_400_005_000);
+        b.at = Some(Instant::now());
+        stage_in(&root, vec![a.clone(), b.clone()], &to).unwrap();
+        let staged = root.join(STAGED);
+        let files: Vec<String> = std::fs::read_dir(&staged).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        for f in &files {
+            assert!(!String::from_utf8_lossy(&std::fs::read(staged.join(f)).unwrap()).contains("downloads"), "{f} can be read");
+        }
+        let m = read(&staged);
+        assert_eq!((m["kind"].as_str(), m["said"].as_array().unwrap().len()), (Some("conversation"), 2));
+        assert_eq!(m["said"][0]["reply"], "Opened it.");
+        // The first went in a recording: only the second is left waiting.
+        stage_in(&root, vec![b.clone()], &to).unwrap();
+        assert_eq!(read(&staged)["said"][0]["text"], "what's the weather");
+        // Panoram ended here: the next start makes it a recording of its own.
+        let id = recover_in(&root, true).unwrap();
+        assert!(id.ends_with("-panoram-conversation"), "{id}");
+        assert!(!staged.exists());
+        assert_eq!(read(&root.join(&id))["said"][0]["text"], "what's the weather");
+        // A second one in the same second gets its own name.
+        stage_in(&root, vec![b.clone()], &to).unwrap();
+        assert_ne!(recover_in(&root, true).unwrap(), id);
+        // Left the program (or terms not agreed to): removed, not kept.
+        stage_in(&root, vec![b.clone()], &to).unwrap();
+        assert_eq!(recover_in(&root, false), None);
+        assert!(!staged.exists());
+        // Cut off while first written (no meta.json yet): removed.
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("meta.part"), b"half").unwrap();
+        assert_eq!(recover_in(&root, true), None);
+        assert!(!staged.exists());
+        // None waiting: nothing on the disk.
+        stage_in(&root, vec![b], &to).unwrap();
+        stage_in(&root, vec![], &to).unwrap();
+        assert!(!staged.exists());
+        assert_eq!(recover_in(&root, true), None);
     }
 
     /// A conversation recording is one sealed meta.json and its listing: nothing readable here

@@ -167,6 +167,20 @@ fn main() -> eframe::Result {
     if link::started_by_link() {
         return gui();
     }
+    // `Panoram --quit` (link.rs): the running copy closes as Quit does, quietly, sealing the
+    // Training Program's recording first; this waits for it. Exit code 0: no copy runs now.
+    if std::env::args().nth(1).as_deref() == Some("--quit") {
+        match link::quit_running(link::QUIT_WAIT) {
+            Ok(closed) => {
+                println!("{}", if closed { "Panoram closed." } else { "Panoram wasn't running." });
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Claude Code's permission hook (claude_code.rs): decide one tool call and exit, before
     // anything else starts.
     if std::env::args().nth(1).as_deref() == Some("--claude-code-hook") {
@@ -668,6 +682,8 @@ struct App {
     leaving: Option<std::time::Instant>,
     /// Asleep: listening for Pano's name only (sleep.rs).
     sleeper: Option<sleep::Sleeper>,
+    /// Closing for `Panoram --quit`: no quit chime.
+    quiet_quit: bool,
 }
 
 /// Said in the bar when the free model on this computer can't start.
@@ -788,6 +804,7 @@ impl App {
             quitting: false,
             leaving: None,
             sleeper: None,
+            quiet_quit: false,
         }
     }
 
@@ -1183,6 +1200,12 @@ impl eframe::App for App {
             self.cfg.intro_played = true;
             self.cfg.save();
         }
+        // `Panoram --quit` from another process (link.rs): closes now, without the chime.
+        if link::take_quit() && !self.quitting {
+            self.quiet_quit = true;
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // The tray icon's menu (tray.rs): Turn on, Wake up, Go to sleep, Quit.
         for action in tray::take_actions() {
             match action {
@@ -1358,7 +1381,7 @@ impl eframe::App for App {
         free_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play), unless it already
         // played while the bar closed.
-        if self.leaving.is_none() {
+        if self.leaving.is_none() && !self.quiet_quit {
             chime::play_and_wait(chime::Sound::Quit);
         }
     }
