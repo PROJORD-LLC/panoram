@@ -155,7 +155,7 @@
   },
   "Waiting": {
     "sound": "Waiting",
-    "fact": "A distinct sound plays to signal that the system is currently paused and waiting for your response to a question.",
+    "fact": "An auditory cue is triggered after the system speaks a question to signal that it is now waiting for a user response, confirming the transition from speaking to listening mode.",
     "lyrics": "an-swer, do",
     "notes": "E3 G3 D3",
     "sources": [
@@ -168,13 +168,12 @@
         "start": "pub fn after_speech("
       }
     ],
-    "code_sha256": "25ea0c33b67aa1311930257cd47598a83d5ca121e92f07da03de6dea088e1a55",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "code_sha256": "90b09c8c926fc66d22b50635d7b074e2ef01a0afcf64ce034e3bdde1ab8c639c",
+    "examples_sha256": "c79478d839fda59c1d1212e1065d69d0769ae4733071ad4293544a4326034038",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-24"
+    "made": "2026-12-24",
+    "approved": false,
+    "rejected": false
   },
   "TaskFinished": {
     "sound": "TaskFinished",
