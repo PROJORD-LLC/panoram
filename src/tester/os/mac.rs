@@ -619,6 +619,15 @@ fn window_of(pid: u32, title: &str, wait: f32) -> Option<Cf> {
     all.into_iter().find(|w| text(w, "AXTitle") == title).or_else(|| attr(&app, "AXFocusedWindow"))
 }
 
+/// The file the program's focused window shows (its AXDocument, a file:// address), when it says.
+/// A file opened from Finder reaches the program in a message of its own, not in the words it
+/// starts with, so this is how a launch event learns which file it was (procs.rs).
+pub fn document(pid: u32) -> Option<String> {
+    let w = window_of(pid, "\u{0}", 0.5)?;
+    let d = url(&attr(&w, "AXDocument"));
+    (!d.is_empty()).then_some(d)
+}
+
 /// The field with the keyboard is a password field, and which program has it.
 fn focused_password() -> Option<(u32, bool)> {
     let sys = crate::screen_guard::read::mac::system();

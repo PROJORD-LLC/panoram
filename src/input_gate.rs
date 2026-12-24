@@ -49,6 +49,7 @@ mod tests {
         ("tray.rs", "SetForegroundWindow(", "Panoram's own tray menu, which Windows needs in front to close it"),
         ("widgets/checkout.rs", "SetForegroundWindow(", "Panoram's own checkout window, shown when the person asks to pay"),
         ("door.rs", "*", "the door's own test lists the names it looks for"),
+        ("tester/events.rs", "Command::new(\"open\")", "real_launch, a test run only by hand (--ignored), opens TextEdit to check that a real launch becomes an event"),
     ];
 
     /// The lines with a marker that sit in a function that doesn't ask, in this file's text.
