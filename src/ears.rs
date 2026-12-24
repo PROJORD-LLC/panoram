@@ -43,6 +43,15 @@ const END_SILENCE_FRAMES: usize = 12;
 const SHORT_END_FRAMES: usize = 8;
 const SHORT_UTTERANCE_MS: usize = 1200;
 const PREROLL_MS: usize = 300;
+thread_local! {
+    /// When the person last spoke, as of the utterance being handed over (latency.rs).
+    static SPOKE_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// When the utterance being handled ended: its last voiced frame.
+fn spoke_until() -> std::time::Instant {
+    SPOKE_UNTIL.with(|c| c.get()).unwrap_or_else(std::time::Instant::now)
+}
 /// Quiet frames (1.2 s) after which Pano, held for a sound that was never written out (too
 /// short), carries on.
 const HELD_QUIET_FRAMES: usize = 40;
@@ -161,6 +170,9 @@ pub struct Heard {
     pub lang: Option<&'static crate::lang::Language>,
     /// When it was heard: something not handled within [`STALE`] is dropped (engine.rs).
     pub at: std::time::Instant,
+    /// When the person stopped talking, the utterance closed and its words were ready, for the
+    /// answer's timing (latency.rs).
+    pub timing: crate::latency::Timing,
 }
 
 /// Something heard and not handled within this long is dropped rather than acted on late: an
@@ -170,7 +182,7 @@ pub const STALE: Duration = Duration::from_secs(30);
 impl Heard {
     /// What the router's phrase for one of Pano's controls, or a wake word's request, is heard as.
     pub fn said_now(text: String) -> Self {
-        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None, at: std::time::Instant::now() }
+        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None, at: std::time::Instant::now(), timing: crate::latency::Timing::now() }
     }
 
     /// Heard longer ago than [`STALE`].
@@ -405,6 +417,7 @@ fn run(
         }
     };
     vad_loop(&rx, rate, running, voice, wake, on_frame, on_early, |utterance, last_chance| {
+        let closed = std::time::Instant::now();
         let early_check = early.borrow_mut().take();
         // When the words began (the audio ended just now and opens with PREROLL_MS kept from
         // before them), to tell whether Panoram was talking over them. Counting from the
@@ -531,7 +544,8 @@ fn run(
                         // Only how long it held things up: never the score or anything of the voice.
                         ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
                     }
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in, at: std::time::Instant::now() });
+                    let timing = crate::latency::Timing { spoke_until: spoke_until(), closed, heard: std::time::Instant::now() };
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in, at: std::time::Instant::now(), timing });
                     true
                 }
             }
@@ -657,6 +671,8 @@ pub(crate) fn vad_loop(
     // Pitched frames in the sound so far: enough of them means someone is talking.
     let mut pitched = 0usize;
     let mut detector = if rate == crate::speaking::RATE { crate::speaking::Detector::new() } else { None };
+    // When the last frame with a voice in it came (latency.rs).
+    let mut last_voiced = std::time::Instant::now();
 
     while running.load(Ordering::Relaxed) {
         let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
@@ -713,6 +729,9 @@ pub(crate) fn vad_loop(
                     preroll.pop_front();
                 }
                 voiced_run = if voiced { voiced_run + 1 } else { 0 };
+                if voiced {
+                    last_voiced = std::time::Instant::now();
+                }
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
                     crate::llm::warm_up();
@@ -730,6 +749,7 @@ pub(crate) fn vad_loop(
                     if held_frames >= CONTINUE_FRAMES {
                         // Nothing more came: act on what was said.
                         held = false;
+                        SPOKE_UNTIL.with(|c| c.set(Some(last_voiced)));
                         on_utterance(&speech, true);
                         speech.clear();
                     }
@@ -741,6 +761,9 @@ pub(crate) fn vad_loop(
                     on_early(&speech);
                 }
                 silent_run = if voiced { 0 } else { silent_run + 1 };
+                if voiced {
+                    last_voiced = std::time::Instant::now();
+                }
                 let end_after = if speech.len() < rate * SHORT_UTTERANCE_MS / 1000 {
                     SHORT_END_FRAMES
                 } else {
@@ -752,6 +775,7 @@ pub(crate) fn vad_loop(
                     pitched = 0;
                     if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
                         let last_chance = speech.len() >= rate * MAX_UTTERANCE_S;
+                        SPOKE_UNTIL.with(|c| c.set(Some(last_voiced)));
                         if on_utterance(&speech, last_chance) {
                             speech.clear();
                         } else {
