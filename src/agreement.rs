@@ -39,7 +39,7 @@ pub const NOTICE_VERSION: u32 = 7;
 
 /// The "Updated" date on the terms and privacy pages for [`config::TERMS_VERSION`]. Keep in step
 /// with the pages.
-pub const TERMS_DATE: &str = "December 22, 2026";
+pub const TERMS_DATE: &str = "December 24, 2026";
 
 /// Projord's public keys for receipts (Ed25519), by key id: each receipt names the key that
 /// signed it ([`Receipt::key_id`]). The private half of each is a secret of the agreement service
