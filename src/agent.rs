@@ -644,7 +644,13 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // (projord.rs `Hint`): the step each request decides, and the steps in a row that got nowhere.
     let mut stuck_steps = 0u32;
     crate::projord::set_task_progress(1, 0);
-    let mut chain = if projord { crate::projord::chain(level) } else { Vec::new() };
+    // Now and then a Training Program member's task tries Projord's own model first, whatever its
+    // place (projord.rs `explores`): its own steps are what it learns from.
+    let exploring = projord && crate::projord::explores(level);
+    if exploring {
+        ui.trace("Projord AI goes first for this task (a share of Training Program tasks)");
+    }
+    let mut chain = if exploring { crate::projord::chain_exploring(level) } else if projord { crate::projord::chain(level) } else { Vec::new() };
     if projord {
         crate::projord::set_step_deadline(Some(level));
     }
