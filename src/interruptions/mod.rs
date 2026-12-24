@@ -498,7 +498,9 @@ pub fn fire(item: &str, alert: &str, kind: Kind) {
     // Projord's own item may give Pano's line itself (Clock: "Your 7:00 alarm."); never a
     // third-party item's words.
     let own = if ask_keep { None } else { own_line(item, alert) };
-    present(Shown { item: item.into(), line: own.unwrap_or_else(|| line(&name, ask_keep)), name, alert: alert.into(), kind, sound: sound_for(item, alert), ask_keep });
+    let sound = sound_for(item, alert);
+    log_line(&format!("{item}: {alert}, with {}", if sound.is_some() { "its own sound" } else { "Panoram's ring" }));
+    present(Shown { item: item.into(), line: own.unwrap_or_else(|| line(&name, ask_keep)), name, alert: alert.into(), kind, sound, ask_keep });
 }
 
 type OwnLine = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -771,6 +773,27 @@ pub(crate) mod tests {
         let before = load_held(&root, "connector:notion");
         schedule_from_result("connector:notion", &Some(serde_json::json!({ "panoram": { "schedule": [{ "alert": "alarm", "at": now_s() + 60 }] } })));
         assert_eq!(load_held(&root, "connector:notion"), before);
+    }
+
+    /// A timer's end starts Panoram's ring, not Pano's line alone: Clock's timer fires through
+    /// the scheduler with no sound file of its own, so its sound is the ring, which keeps going
+    /// until it's answered; stop or snooze ends it.
+    #[test]
+    fn a_timer_ending_starts_the_ring() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        crate::chime::stop_ring();
+        set_asleep(false);
+        assert_eq!(sound_for(clock(), "timer"), None, "Clock's timer has no sound but the ring");
+        fire(clock(), "timer", Kind::Scheduled);
+        assert!(crate::chime::ringing(), "the timer's end didn't start the ring");
+        let shown = Shown { item: clock().into(), line: String::new(), name: "Clock".into(), alert: "timer".into(), kind: Kind::Scheduled, sound: None, ask_keep: false };
+        assert_eq!(act(&shown, answer::Answer::Snooze).as_deref(), Some("Okay, again in 9 minutes."));
+        assert!(!crate::chime::ringing(), "snooze didn't stop the ring");
+        // An alarm rings the same way, and stop ends it.
+        fire(clock(), "alarm", Kind::Scheduled);
+        assert!(crate::chime::ringing());
+        assert_eq!(act(&shown, answer::Answer::Stop), None);
+        assert!(!crate::chime::ringing());
     }
 
     #[test]
