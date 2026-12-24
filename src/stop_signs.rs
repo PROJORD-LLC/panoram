@@ -597,7 +597,7 @@ pub fn program_file(name: &str) -> Option<String> {
 
 /// Whether a file with this name is in the Downloads folder.
 fn downloaded(file: &str) -> bool {
-    dirs::download_dir().is_some_and(|d| d.join(file).is_file())
+    crate::user_dirs::download_dir().is_some_and(|d| d.join(file).is_file())
 }
 
 /// Pano is about to open or run a downloaded program: by double-clicking it or pressing Enter on

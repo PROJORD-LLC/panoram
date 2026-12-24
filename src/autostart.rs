@@ -218,7 +218,7 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     fn plist_path() -> Option<PathBuf> {
-        Some(dirs::home_dir()?.join("Library/LaunchAgents").join(format!("{}.plist", super::AGENT_LABEL)))
+        Some(crate::user_dirs::home_dir()?.join("Library/LaunchAgents").join(format!("{}.plist", super::AGENT_LABEL)))
     }
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
@@ -396,8 +396,8 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     fn entry_path() -> Option<PathBuf> {
-        let xdg = std::env::var("XDG_CONFIG_HOME").ok();
-        Some(super::autostart_dir(xdg.as_deref(), dirs::home_dir().as_deref())?.join("panoram.desktop"))
+        let xdg = crate::user_dirs::folder_var("XDG_CONFIG_HOME").and_then(|v| v.into_string().ok());
+        Some(super::autostart_dir(xdg.as_deref(), crate::user_dirs::home_dir().as_deref())?.join("panoram.desktop"))
     }
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {

@@ -78,7 +78,7 @@ pub fn find_files(query: &str, extensions: &[String]) -> Vec<Found> {
     } else {
         extensions.iter().map(|e| e.trim_start_matches('.').to_lowercase()).collect()
     };
-    let mut roots: Vec<PathBuf> = [dirs::download_dir(), dirs::desktop_dir(), dirs::document_dir()].into_iter().flatten().collect();
+    let mut roots: Vec<PathBuf> = [crate::user_dirs::download_dir(), crate::user_dirs::desktop_dir(), crate::user_dirs::document_dir()].into_iter().flatten().collect();
     roots.dedup();
     let mut found = Vec::new();
     let mut budget = 0usize;

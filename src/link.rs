@@ -295,7 +295,7 @@ mod imp {
     /// sign-out), else Panoram's settings folder.
     fn socket_path() -> PathBuf {
         #[cfg(not(target_os = "macos"))]
-        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+        if let Some(dir) = crate::user_dirs::folder_var("XDG_RUNTIME_DIR") {
             return PathBuf::from(dir).join("panoram.sock");
         }
         crate::config::app_dir().join("panoram.sock")
