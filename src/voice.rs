@@ -712,6 +712,12 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                                 }
                                 Err(e) => crate::logs::append("voice", &format!("couldn't speak \"{piece}\": {e}")),
                             }
+                            // From the end of what the person said to this first sound (latency.rs).
+                            if first && n == 0 {
+                                if let Some(line) = crate::latency::first_sound(asked) {
+                                    crate::logs::append("trace", &line);
+                                }
+                            }
                         }
                         if pause {
                             // A short pause between voices; a stop during it ends at once.

@@ -2319,6 +2319,10 @@ fn controller(
                 continue;
             }
             Ok(h) => {
+                // Pano's next first sound is timed from this (latency.rs); not a replayed phrase.
+                if replayed.is_none() {
+                    crate::latency::begin(h.timing);
+                }
                 // With the voice print on, another voice is ignored unless it says Pano's name
                 // (voiceprint.rs). What it said isn't kept or shown.
                 if h.mine == Some(false) && !crate::voiceprint::says_name(&h.text) {
@@ -3225,6 +3229,7 @@ fn controller(
                 r.intent
             }),
         };
+        crate::latency::routed();
         if let Some(s) = sure {
             ui.trace(format!(
                 "decided on this computer in {:.0} ms ({:.0}% sure){}",

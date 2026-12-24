@@ -8,6 +8,7 @@ mod actor;
 #[cfg(test)]
 mod reply_speed;
 mod lang;
+mod latency;
 mod legal_links;
 mod account;
 mod account_settings;
