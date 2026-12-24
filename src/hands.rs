@@ -506,6 +506,9 @@ impl Drop for Hands {
 
 impl Hands {
     pub fn new() -> Result<Hands> {
+        if !crate::input_gate::allowed() {
+            return Err(anyhow!("the keyboard and mouse aren't used under tests"));
+        }
         crate::userinput::start();
         // Every event carries Panoram's stamp, so recordings can tell it from the person's (actor.rs).
         let enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("input init: {e}"))?;

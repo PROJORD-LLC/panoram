@@ -49,6 +49,9 @@ mod imp {
     impl Touch {
         /// None on Windows versions without synthetic pointer input (before 10 1809).
         pub fn new() -> Option<Touch> {
+            if !crate::input_gate::allowed() {
+                return None;
+            }
             let touch = unsafe { CreateSyntheticPointerDevice(PT_TOUCH, 1, POINTER_FEEDBACK_NONE) };
             if touch == 0 as HSYNTHETICPOINTERDEVICE {
                 return None;
@@ -63,6 +66,9 @@ mod imp {
         }
 
         fn touch(&self, x: i32, y: i32, flags: POINTER_FLAGS) -> bool {
+            if !crate::input_gate::allowed() {
+                return false;
+            }
             let mut info = POINTER_TYPE_INFO {
                 r#type: PT_TOUCH,
                 ..Default::default()
@@ -84,6 +90,9 @@ mod imp {
         }
 
         fn pen(&self, x: i32, y: i32, flags: POINTER_FLAGS, barrel: bool) -> bool {
+            if !crate::input_gate::allowed() {
+                return false;
+            }
             let Some(dev) = self.pen else { return false };
             let mut info = POINTER_TYPE_INFO {
                 r#type: PT_PEN,
@@ -204,6 +213,9 @@ mod imp {
     /// is signed (negative = up/left). Returns false if there's no window there to post to. Some
     /// windows ignore posted wheel messages; the caller checks whether anything moved.
     pub fn post_scroll(x: i32, y: i32, notches: i32, horizontal: bool) -> bool {
+        if !crate::input_gate::allowed() {
+            return false;
+        }
         let hwnd: HWND = unsafe { WindowFromPoint(POINT { x, y }) };
         if hwnd.is_null() {
             return false;
@@ -257,6 +269,9 @@ mod imp {
     }
 
     pub fn set_cursor_pos(p: (i32, i32)) {
+        if !crate::input_gate::allowed() {
+            return;
+        }
         unsafe { SetCursorPos(p.0, p.1) };
     }
 }

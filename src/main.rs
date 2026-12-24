@@ -88,6 +88,7 @@ mod meter;
 mod model_stops;
 mod models;
 mod name;
+mod input_gate;
 mod other_apps;
 mod audio_devices;
 mod user_dirs;

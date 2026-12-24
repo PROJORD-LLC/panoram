@@ -2486,6 +2486,9 @@ mod imp {
 
     /// Opens one of the bar's links (only the legal pages, compiled in) in the browser.
     fn open_page(url: &str) {
+        if !crate::input_gate::allowed() {
+            return;
+        }
         let _ = std::process::Command::new("explorer").arg(url).spawn();
     }
     use crate::meter::VoiceMeter;

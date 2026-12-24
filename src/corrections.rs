@@ -215,6 +215,9 @@ fn migrate_from(heard: &std::path::Path, lessons: &std::path::Path) {
 /// Shows the store in the computer's file manager, with the file selected where it can be.
 /// Makes an empty store first if there's none, so there's something to show.
 pub fn show() {
+    if !crate::input_gate::allowed() {
+        return;
+    }
     let p = path();
     if !p.exists() {
         let _ = write_file(&[]);

@@ -181,6 +181,9 @@ mod imp {
 /// `secs` for a real key press, to show that one does stop it. `Panoram --takeover-check 10`.
 #[cfg(windows)]
 pub fn check(secs: u64) -> String {
+    if !crate::input_gate::allowed() {
+        return "the keyboard isn't used under tests".to_string();
+    }
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP};
     let cancel = Arc::new(AtomicBool::new(false));
     task_started(&cancel);

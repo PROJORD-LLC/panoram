@@ -171,6 +171,9 @@ pub fn raise(_id: u32) -> Result<()> {
 /// Brings window `id` (a window handle) to the front, restoring it if minimized.
 #[cfg(windows)]
 pub fn raise(id: u32) -> Result<()> {
+    if !crate::input_gate::allowed() {
+        bail!("windows aren't brought forward under tests");
+    }
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
@@ -201,6 +204,9 @@ pub fn raise(id: u32) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn focus_window(_id: u32, w: &xcap::Window) -> Result<()> {
+    if !crate::input_gate::allowed() {
+        bail!("windows aren't brought forward under tests");
+    }
     // Raise the app, then the exact window (by title), un-minimizing it if needed. Needs the
     // Accessibility permission Panoram already asks for.
     let pid = w.pid()?;
@@ -227,6 +233,9 @@ end tell"#
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn focus_window(id: u32, _w: &xcap::Window) -> Result<()> {
+    if !crate::input_gate::allowed() {
+        bail!("windows aren't brought forward under tests");
+    }
     // X11: whichever of wmctrl / xdotool is installed.
     let hex = format!("0x{id:08x}");
     let dec = id.to_string();
@@ -344,6 +353,9 @@ pub fn friendly_app(app: &str) -> String {
 /// (Chrome, Edge and Brave reopen their last tabs; Visual Studio Code reopens its folders by
 /// itself). `path` is from [`Win::path`].
 pub fn reopen(app: &str, path: &str) -> Result<()> {
+    if !crate::input_gate::allowed() {
+        bail!("programs aren't started under tests");
+    }
     let chromium = ["chrome", "msedge", "brave", "google chrome", "microsoft edge", "chromium", "brave browser", "google-chrome"]
         .iter()
         .any(|c| app.eq_ignore_ascii_case(c));
