@@ -56,6 +56,7 @@ mod ears;
 mod e2e;
 mod engine;
 mod clock;
+mod closed_tasks;
 mod exact;
 mod flights;
 mod found_sounds;

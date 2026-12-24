@@ -2263,7 +2263,10 @@ fn controller(
     }
     // Recent utterances the router ignored: possibly the start of a request said in pieces.
     let mut fragments: VecDeque<(Instant, String)> = VecDeque::new();
-    let last_task: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
+    // The last task, and the tasks closed this session (closed_tasks.rs): a stopped or replaced
+    // task never starts again unless the person asks for it.
+    let last_task: Arc<Mutex<Option<crate::closed_tasks::LastTask>>> = Arc::new(Mutex::new(None));
+    let closed: Arc<Mutex<crate::closed_tasks::Closed>> = Arc::default();
     let mut current: Option<Task> = None;
     // When the last command was given, for short follow-ups like "a little more".
     let mut last_command_at: Option<Instant> = None;
@@ -2314,6 +2317,12 @@ fn controller(
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
         let (raw, sure) = match next {
+            // Heard too long ago to act on now (handed back from a question, or queued while
+            // Pano was busy): dropped, so nothing old is carried out late.
+            Ok(h) if replayed.is_none() && h.stale() => {
+                ui.log(format!("Dropped \"{}\": it was said {:.0} s ago and wasn't handled in time.", h.text, h.at.elapsed().as_secs_f32()));
+                continue;
+            }
             Ok(h) => {
                 // With the voice print on, another voice is ignored unless it says Pano's name
                 // (voiceprint.rs). What it said isn't kept or shown.
@@ -3155,7 +3164,11 @@ fn controller(
         let recent: Vec<String> = transcript.lines();
         fragments.retain(|(at, _)| at.elapsed() < FRAGMENT_WINDOW);
         let unfinished: Vec<String> = fragments.iter().map(|(_, s)| s.clone()).collect();
-        let previous = last_task.lock().ok().and_then(|g| g.clone());
+        // The last task goes with this only while it's recent and open, or when asked to carry on.
+        let previous = last_task
+            .lock()
+            .ok()
+            .and_then(|g| crate::closed_tasks::carried(g.as_ref(), &text, Instant::now()));
         // A plain command ("open Chrome") goes straight to the agent; only ambiguous speech, or
         // speech that may continue earlier pieces, waits for the router's network call.
         // While a task or automation runs, even a plain command goes to the router: it may be a
@@ -3314,6 +3327,8 @@ fn controller(
         match intent {
             Intent::Ignore => {
                 ui.log(format!("Not for me (yet): \"{text}\""));
+                // Heard but not for Pano: it doesn't keep the conversation going (conversation.rs).
+                transcript.aside_last();
                 telemetry::utterance(&raw, "ignore", None);
                 settle(&ui, &current);
                 fragments.push_back((Instant::now(), text.clone()));
@@ -3390,7 +3405,7 @@ fn controller(
                 ui.log(format!("Understood as \"{phrase}\"."));
                 settle(&ui, &current);
                 replay = Some(text.clone());
-                handed_back = Some(ears::Heard { text: phrase, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None });
+                handed_back = Some(ears::Heard::said_now(phrase));
             }
             Intent::Name(n, part) => {
                 telemetry::utterance("(about the user's name)", "name", None);
@@ -3434,6 +3449,18 @@ fn controller(
                     t.cancel.store(true, Ordering::Relaxed);
                     ui.log("Stopping the task.");
                 }
+            }
+            // The router read this as a closed task (stopped or replaced) starting again, but
+            // the person didn't ask for it: dropped. A click heard as "Click." restarted a
+            // stopped task twice (Dec 23, 2026).
+            Intent::Command(request, _)
+                if replayed.is_none()
+                    && closed.lock().ok().and_then(|c| c.restarts(&request, &text)).is_some() =>
+            {
+                ui.log(format!("Not starting a stopped task again: \"{text}\" didn't ask for it (understood as \"{request}\")."));
+                telemetry::utterance(&raw, "closed_task", Some(&request));
+                settle(&ui, &current);
+                transcript.aside_last();
             }
             Intent::Command(mut request, quick) => {
                 // With the free model chosen, only questions and one-step commands stay on it;
@@ -3521,12 +3548,14 @@ fn controller(
                     request: request.clone(),
                     quick,
                     transcript: transcript.thread(),
-                    // A new topic doesn't follow on from the last task either.
+                    // A new topic doesn't follow on from the last task either, nor does anything
+                    // once that task is old or closed (closed_tasks.rs `carried`).
                     previous_task: previous.filter(|_| !new_topic),
                 };
                 // The task's reply joins the conversation, so what's said next can follow on from it.
                 let said = transcript.clone();
                 let last = last_task.clone();
+                let closed2 = closed.clone();
                 let ui2 = ui.clone();
                 let req2 = request.clone();
                 let interrupted = Arc::new(AtomicBool::new(false));
@@ -3582,8 +3611,22 @@ fn controller(
                             said.pano(&report.summary);
                             crate::tester::said::task_reply(said_id, &report.summary);
                         }
+                        // Stopped by the person (voice, Esc, a click or a key) or replaced by a newer
+                        // request: closed, in the conversation too.
+                        let was_closed = took_over || ctx.cancel.load(Ordering::Relaxed);
+                        if was_closed {
+                            if let Ok(mut c) = closed2.lock() {
+                                c.push(&req2);
+                            }
+                            said.stopped(&req2);
+                        }
                         if let Ok(mut l) = last.lock() {
-                            *l = Some((req2, report.summary));
+                            *l = Some(crate::closed_tasks::LastTask {
+                                request: req2,
+                                summary: report.summary,
+                                ended: Instant::now(),
+                                closed: was_closed,
+                            });
                         }
                         if !ctx.cancel.load(Ordering::Relaxed) {
                             ui2.status("Listening");

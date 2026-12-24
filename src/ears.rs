@@ -59,6 +59,25 @@ const CONTINUE_FRAMES: usize = 50;
 /// A sound rated as no speech that came out as the start of Whisper's prompt is still taken as
 /// words when at least this much of it has a voice's pitch (a tap or a thud has almost none).
 const PROMPT_WORDS_VOICED_MS: usize = 200;
+/// From this "no speech" rating, words from the start of Whisper's prompt ("Click.", "Open.")
+/// are checked as a possible sound too. The owner's mouse clicks came out as "Click." rated 0.26
+/// to 0.49 and started tasks; real "Stop." and "Click." rated 0.00 to 0.11 (Dec 22-23, 2026).
+const PROMPT_WORDS_NO_SPEECH: f32 = 0.2;
+
+/// Whether these are words from the start of Whisper's prompt with a rating doubtful enough to
+/// be a click or a tap ([`PROMPT_WORDS_NO_SPEECH`]). Never a stop: a noise heard as "Stop."
+/// can only stop something, and a real one must never wait or be dropped.
+fn doubtful_prompt_words(heard: &str, no_speech: f32) -> bool {
+    no_speech >= PROMPT_WORDS_NO_SPEECH
+        && !crate::router::is_stop_phrase(heard)
+        && whisper::from_prompt(&crate::router::collapse_repeats(heard))
+}
+
+/// Whether a transcript is checked as a possible sound ([`is_sound`]) before it's taken as words.
+/// `rated_sound`: Whisper rated it as no speech, and doubtful sounds aren't being passed on.
+pub(crate) fn check_as_sound(heard: &str, no_speech: f32, rated_sound: bool) -> bool {
+    !heard.trim().is_empty() && (rated_sound || whisper::repeats_prompt(heard) || (no_speech < NO_SPEECH_MAX && doubtful_prompt_words(heard, no_speech)))
+}
 
 /// How much of a sound (16 kHz) has a voice's pitch, in ms, by 30 ms frames.
 pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
@@ -82,10 +101,10 @@ pub(crate) fn voiced_ms(pcm16: &[f32]) -> usize {
 /// A longer copy of the prompt ([`whisper::repeats_prompt`]) is heard again that way even when
 /// rated as speech, since noise rated 0.47 once came out as a whole sentence of it.
 pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32) -> bool {
-    if no_speech < NO_SPEECH_MAX {
+    if no_speech < NO_SPEECH_MAX && !doubtful_prompt_words(heard, no_speech) {
         return whisper::repeats_prompt(heard) && !heard_again_same(stt, pcm16, heard);
     }
-    if !whisper::from_prompt(heard) || voiced_ms(pcm16) < PROMPT_WORDS_VOICED_MS {
+    if !whisper::from_prompt(&crate::router::collapse_repeats(heard)) || voiced_ms(pcm16) < PROMPT_WORDS_VOICED_MS {
         return true;
     }
     !heard_again_same(stt, pcm16, heard)
@@ -99,6 +118,12 @@ const POLITE_VOICED_MS: usize = 250;
 /// dropped as noise every time (Dec 22, 2026).
 fn said_plainly(heard: &str, pcm16: &[f32], no_speech: f32) -> bool {
     whisper::is_polite_word(heard) && no_speech < NO_SPEECH_MAX && voiced_ms(pcm16) >= POLITE_VOICED_MS
+}
+
+/// Whether words heard over Pano's voice are a stop the person said: a stop phrase
+/// (router.rs `is_stop_phrase`) that isn't only words Pano itself just said.
+pub(crate) fn stop_over_pano(heard: &str, pano_said: &[String]) -> bool {
+    crate::router::is_stop_phrase(heard) && !crate::voice::only_said_words(heard, pano_said)
 }
 
 /// Whether the sound, heard again without Whisper's prompt, starts with the same word.
@@ -134,6 +159,24 @@ pub struct Heard {
     /// The language it was heard in, once Pano follows the language each sentence is said in
     /// (lang/mod.rs `hear_in`). None: the conversation's, as before.
     pub lang: Option<&'static crate::lang::Language>,
+    /// When it was heard: something not handled within [`STALE`] is dropped (engine.rs).
+    pub at: std::time::Instant,
+}
+
+/// Something heard and not handled within this long is dropped rather than acted on late: an
+/// utterance handed back from a question, or one queued while Pano was busy.
+pub const STALE: Duration = Duration::from_secs(30);
+
+impl Heard {
+    /// What the router's phrase for one of Pano's controls, or a wake word's request, is heard as.
+    pub fn said_now(text: String) -> Self {
+        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None, at: std::time::Instant::now() }
+    }
+
+    /// Heard longer ago than [`STALE`].
+    pub fn stale(&self) -> bool {
+        self.at.elapsed() > STALE
+    }
 }
 
 /// Told once, when the ears start, whether the computer's own sound can be recorded (engine.rs:
@@ -397,7 +440,7 @@ fn run(
             && TAKE_DOUBTFUL.load(Ordering::Relaxed);
         if let Ok(raw) = &heard {
             let rated_sound = no_speech >= NO_SPEECH_MAX && !doubtful;
-            if (rated_sound || whisper::repeats_prompt(raw)) && !raw.trim().is_empty() {
+            if check_as_sound(raw, no_speech, rated_sound) {
                 // Only how long it had a voice's pitch, to tell a tap from quick words later.
                 let voiced = voiced_ms(&pcm16);
                 if is_sound(&mut stt, &pcm16, raw, no_speech) {
@@ -405,7 +448,7 @@ fn run(
                     ui.log(format!("Ignored a sound that wasn't speech (it came out as \"{}\"; voiced {voiced} ms)", raw.trim()));
                     return true;
                 }
-                if rated_sound {
+                if rated_sound || doubtful_prompt_words(raw, no_speech) {
                     ui.trace(format!("\"{}\" was rated as no speech, but it had a voice and was heard again the same: taken as words", raw.trim()));
                 } else {
                     ui.trace(format!("\"{}\" copies Whisper's prompt, but was heard again the same: taken as words", raw.trim()));
@@ -454,6 +497,13 @@ fn run(
                     // They stopped Pano by talking over it during these words.
                     let talked_over = over_pano
                         && talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started);
+                    // A stop said over Pano is always taken, unless it's Pano's own words coming
+                    // back: two "Stop."s over "I'm using your mouse and keyboard now." were
+                    // dropped while it clicked on (Dec 23, 2026).
+                    let talked_over = talked_over || (over_pano && stop_over_pano(&text, &echo.recently_said()));
+                    if talked_over && !talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started) {
+                        ui.log(format!("Taken over Pano's voice: \"{text}\" is a stop"));
+                    }
                     if over_pano && !talked_over {
                         // Dropped by every step as Pano's own voice: in the log, to tell when it wasn't.
                         ui.log(format!("Heard while Pano was speaking (not taken): \"{text}\""));
@@ -474,7 +524,7 @@ fn run(
                         // Only how long it held things up: never the score or anything of the voice.
                         ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
                     }
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in });
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in, at: std::time::Instant::now() });
                     true
                 }
             }
@@ -759,5 +809,33 @@ mod tests {
         for t in ["Open Spotify.", "Play my liked songs", "Scroll down", "Stop.", "What does this say?"] {
             assert!(!sounds_unfinished(t), "{t}");
         }
+    }
+
+    /// The owner's logs, Dec 23, 2026: mouse clicks heard as "Click.", "Open.", "Switch." with
+    /// these ratings started tasks; they're checked as sounds now. Real ones are taken at once.
+    #[test]
+    fn clicks_heard_as_words_are_checked_as_sounds() {
+        for (heard, ns) in [("Click.", 0.43), ("Click.", 0.32), ("Click.", 0.26), ("Open.", 0.26), ("Switch.", 0.43), ("Click. Click. Click.", 0.34), ("Click.", 0.49)] {
+            assert!(super::check_as_sound(heard, ns, false), "{heard} {ns}");
+        }
+        for (heard, ns) in [("Stop.", 0.00), ("Stop.", 0.11), ("Stop.", 0.40), ("Click.", 0.02), ("Close it.", 0.01), ("Now.", 0.30), ("Open Spotify.", 0.30), ("", 0.4)] {
+            assert!(!super::check_as_sound(heard, ns, false), "{heard} {ns}");
+        }
+    }
+
+    /// The owner's log, Dec 23, 2026, 19:11:53: "Stop." twice over "I'm using your mouse and
+    /// keyboard now." was dropped as Pano's voice while it clicked. A stop is always taken,
+    /// unless it's only Pano's own words.
+    #[test]
+    fn a_stop_over_pano_is_taken() {
+        let take = vec![crate::control::TAKE.to_string()];
+        for heard in ["Stop.", "Stop, stop, stop.", "Stop it.", "Cancel."] {
+            assert!(super::stop_over_pano(heard, &take), "{heard}");
+            assert!(super::stop_over_pano(heard, &[]), "{heard}");
+        }
+        assert!(!super::stop_over_pano("Start.", &take));
+        assert!(!super::stop_over_pano("I'm using my mouse and keyboard.", &take));
+        // Pano's own "stop" coming back isn't the person's.
+        assert!(!super::stop_over_pano("Stop.", &["Say stop to stop me.".to_string()]));
     }
 }

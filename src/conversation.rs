@@ -2,8 +2,9 @@
 //! every model Pano asks (the router, question answers, tasks) can follow on from it ("what
 //! type?" right after Pano said it plays games, "do the same for the other window" after a task).
 //! Only what was really shown or said goes in: an AI's answer only once it's the one shown
-//! (stream.rs keeps a slower model's text out of everything), never a draft. Nothing is written to
-//! disk.
+//! (stream.rs keeps a slower model's text out of everything), never a draft. A task the person
+//! stopped is marked closed ([`STOPPED`], closed_tasks.rs), so nothing reads it as still to do.
+//! Nothing is written to disk.
 //!
 //! How much carries over is judged by topic, not by a set number of lines: the router marks each
 //! request it reads as carrying on the conversation or starting a new topic (router.rs `topic`),
@@ -14,7 +15,8 @@
 //! Hard limits keep it small whatever the topic: [`MOST`] lines kept, [`FOR_ROUTER`] of them for
 //! the router, [`BUDGET`] characters of thread for a question or task, and it ends after
 //! [`QUIET_GAP`] with nothing heard or said, and when Panoram stops or goes to sleep (the
-//! controller that holds it ends).
+//! controller that holds it ends). Things heard that weren't for Pano (a noise heard as "Click.")
+//! stay in for the router but don't keep the conversation going ([`Recent::aside_last`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -35,11 +37,15 @@ const LONGEST: usize = 300;
 pub const PANO: &str = "(Pano replied) ";
 /// Put between two topics in the router's transcript.
 pub const NEW_TOPIC: &str = "(new topic)";
+/// How a task the person stopped (or a newer request replaced) is marked, before its request.
+pub const STOPPED: &str = "(task stopped) ";
 
 struct Line {
     at: Instant,
     text: String,
     topic: u64,
+    /// Heard but not for Pano: doesn't keep the conversation going.
+    aside: bool,
 }
 
 #[derive(Default)]
@@ -63,6 +69,23 @@ impl Recent {
         self.push(format!("{PANO}{text}"));
     }
 
+    /// A task that was stopped (or replaced) and is closed: it's no longer something to do.
+    pub fn stopped(&self, request: &str) {
+        let request = request.lines().next().unwrap_or("").trim();
+        if !request.is_empty() {
+            self.push(format!("{STOPPED}{request}"));
+        }
+    }
+
+    /// The newest line heard wasn't for Pano: it stays for the router, but the conversation ends
+    /// [`QUIET_GAP`] after the last line that was.
+    pub fn aside_last(&self) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = s.lines.iter_mut().rev().find(|l| !l.text.starts_with(PANO) && !l.text.starts_with(STOPPED)) {
+            l.aside = true;
+        }
+    }
+
     /// What's said from now on starts a new topic: questions and tasks no longer get what came
     /// before.
     pub fn new_topic(&self) {
@@ -79,12 +102,13 @@ impl Recent {
         // A question Pano asks waits for its answer; anything heard has had its turn (answering.rs).
         match text.strip_prefix(PANO) {
             Some(line) => crate::answering::said(line),
+            None if text.starts_with(STOPPED) => {}
             None => crate::answering::close(),
         }
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         prune(&mut s.lines, at);
         let topic = s.topic;
-        s.lines.push_back(Line { at, text, topic });
+        s.lines.push_back(Line { at, text, topic, aside: false });
         while s.lines.len() > MOST {
             s.lines.pop_front();
         }
@@ -148,17 +172,24 @@ fn fit(lines: &[String]) -> Vec<String> {
 }
 
 /// Drops everything before the last quiet gap: the conversation is what's been said since.
+/// Lines heard aside (not for Pano) don't bridge a gap, and once the last line that was for Pano
+/// is older than the gap, everything goes.
 fn prune(t: &mut VecDeque<Line>, now: Instant) {
     let mut later = now;
     let mut keep = t.len();
+    let mut last_real: Option<Instant> = None;
     for (i, l) in t.iter().enumerate().rev() {
+        if l.aside {
+            continue;
+        }
+        last_real.get_or_insert(l.at);
         if later.saturating_duration_since(l.at) > QUIET_GAP {
             break;
         }
         later = l.at;
         keep = t.len() - i;
     }
-    if t.back().is_some_and(|l| now.saturating_duration_since(l.at) > QUIET_GAP) {
+    if last_real.is_none_or(|at| now.saturating_duration_since(at) > QUIET_GAP) {
         keep = 0;
     }
     let drop = t.len() - keep;
@@ -171,9 +202,10 @@ pub fn for_answer(lines: &[String]) -> Vec<String> {
     let lines: Vec<String> = lines.iter().filter(|l| *l != NEW_TOPIC).map(|l| cut(l)).collect();
     fit(&lines)
         .into_iter()
-        .map(|l| match l.strip_prefix(PANO) {
-            Some(said) => format!("Pano: {said}"),
-            None => format!("Heard: {l}"),
+        .map(|l| match (l.strip_prefix(PANO), l.strip_prefix(STOPPED)) {
+            (Some(said), _) => format!("Pano: {said}"),
+            (_, Some(task)) => format!("Stopped: {task}"),
+            _ => format!("Heard: {l}"),
         })
         .collect()
 }
@@ -209,6 +241,41 @@ mod tests {
         assert_eq!(r.thread_at(later).len(), 3);
         // Quiet for longer than the gap: gone.
         assert!(r.lines_at(t0 + Duration::from_secs(20) + QUIET_GAP + Duration::from_secs(1)).is_empty());
+    }
+
+    /// The owner's log, Dec 23, 2026: the AirPods talk ended at 19:04:51, then noise heard as
+    /// "Click." and "Switch." (not for Pano) kept coming. They don't keep that conversation going.
+    #[test]
+    fn noise_doesnt_keep_a_conversation_going() {
+        let r = Recent::default();
+        let t0 = Instant::now();
+        r.push_at(t0, "I'm telling you that the AirPods pros were there and I am connected to them.".into());
+        r.push_at(t0 + Duration::from_secs(5), format!("{PANO}You're right, I misread the screen."));
+        for i in 1..=2 {
+            r.push_at(t0 + Duration::from_secs(i * 150), "Click.".into());
+            r.aside_last();
+        }
+        // Still there before the gap, for the router to join pieces with.
+        assert_eq!(r.lines_at(t0 + Duration::from_secs(400)).len(), 4);
+        for i in 3..=5 {
+            r.push_at(t0 + Duration::from_secs(i * 150), "Click.".into());
+            r.aside_last();
+        }
+        // Ten minutes after the last line for Pano, the AirPods talk is gone.
+        let after = t0 + Duration::from_secs(5) + QUIET_GAP + Duration::from_secs(1);
+        assert!(r.lines_at(after).iter().all(|l| l == "Click."));
+        assert!(r.thread_at(after).iter().all(|l| l == "Click."));
+    }
+
+    /// A stopped task is closed in what the main model reads.
+    #[test]
+    fn a_stopped_task_is_marked_closed() {
+        let r = Recent::default();
+        r.push("Click.".into());
+        r.stopped("Click the selected AirPods Pro input option in Windows Sound settings.\n(This interrupts the task you were doing: \"x\".)");
+        r.push("Stop.".into());
+        let lines = for_answer(&r.thread());
+        assert_eq!(lines[1], "Stopped: Click the selected AirPods Pro input option in Windows Sound settings.");
     }
 
     #[test]
