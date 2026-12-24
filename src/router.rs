@@ -353,6 +353,13 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "give me a click at 120 in three four", None, "command"),
     (&[], &[], "slow the metronome down a bit", None, "command"),
     (&[], &[], "actually I don't want you learning from my games anymore", None, "training"),
+    // Asking to join, in the owner's words (Dec 23, 2026): the first went to the main model, the
+    // rest were dropped as not for Pano.
+    (&[], &[], "Can I join the training program?", None, "training"),
+    (&[], &[], "I want to join the training program.", None, "training"),
+    (&["Can I join the training program?", "(Pano replied) You're not helping train me right now. If you'd like to, just let me know."], &[], "I would like to.", None, "training"),
+    (&["Can I join the training program?", "(Pano replied) You're not helping train me right now. If you'd like to, just let me know."], &[], "can i join", None, "training"),
+    (&["Can I join the training program?", "(Pano replied) You're not helping train me right now. If you'd like to, just let me know."], &[], "I want to join.", None, "training"),
     (&[], &[], "what's the email on my Projord account", None, "command"),
     (&[], &[], "I just got married, so my last name is Lee now", None, "name"),
     // An answer to Pano's own question, even misheard, is for Pano (owner's report, Dec 23, 2026:

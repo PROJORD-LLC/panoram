@@ -194,8 +194,20 @@ pub fn is_open() -> bool {
     asked().is_some()
 }
 
+/// Open for [`OPEN_FOR`] after asking, and after that for as long as its notice is still up: a
+/// notice on screen always takes its "I agree" (owner, Dec 23, 2026: an answer to a notice still
+/// showing was dropped). Once it's gone and the time is up, the question is closed.
 fn asked() -> Option<&'static str> {
-    ASKED.lock().ok()?.as_ref().filter(|(at, ..)| at.elapsed() < OPEN_FOR).map(|(_, id, _)| *id)
+    let (at, id, q) = ASKED.lock().ok()?.clone()?;
+    if at.elapsed() < OPEN_FOR || showing(&q) {
+        return Some(id);
+    }
+    None
+}
+
+/// Whether the question's notice is still up, waiting for its answer.
+fn showing(q: &str) -> bool {
+    VOICE.lock().ok().and_then(|v| v.as_ref().map(|(ui, _)| ui.captions().shows_notice(q))).unwrap_or(false)
 }
 
 /// The sound of what was just heard (engine.rs, for every utterance): kept only while a question

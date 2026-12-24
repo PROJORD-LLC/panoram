@@ -542,7 +542,7 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                 // Two minutes without an answer: go on without a name, and don't ask again.
                 if last.elapsed() > Duration::from_secs(120) {
                     profile::skip_name();
-                    ui.clear_caption();
+                    ui.close_notice();
                     return;
                 }
                 continue;
@@ -738,7 +738,7 @@ fn rename_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>,
             Ok(h) => h,
             Err(RecvTimeoutError::Timeout) => {
                 if last.elapsed() > Duration::from_secs(60) {
-                    ui.clear_caption();
+                    ui.close_notice();
                     return;
                 }
                 continue;
@@ -814,10 +814,37 @@ fn rename_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>,
     }
 }
 
+/// How long Pano has waited for an answer to what it just said: counted from when its voice went
+/// quiet, and again from zero whenever it speaks (a question read in full, a hint said again).
+struct AnswerWait {
+    quiet_since: Option<Instant>,
+}
+
+impl AnswerWait {
+    fn new() -> Self {
+        AnswerWait { quiet_since: None }
+    }
+
+    /// True once Pano has been quiet for `limit` (checked on each tick of the waiting loop).
+    fn over(&mut self, limit: Duration) -> bool {
+        if crate::voice::speaking_now() {
+            self.quiet_since = None;
+            return false;
+        }
+        self.quiet_since.get_or_insert_with(Instant::now).elapsed() > limit
+    }
+}
+
 /// The training question (training_voice.rs), asked once by itself or when the user asks to
-/// start: exactly "I agree" starts it, after Projord checks the answer and signs a receipt; any
-/// clear no declines. Something else said is handed back, so a command given meanwhile isn't
-/// lost. Asked by itself at most once a launch; once answered, never by itself again.
+/// start (`asked`: then said as a notice, not asked as a question): exactly "I agree" starts it,
+/// after Projord checks the answer and signs a receipt; any clear no declines. Something else said
+/// is handed back, so a command given meanwhile isn't lost. Asked by itself at most once a launch;
+/// once answered, never by itself again.
+///
+/// The answer is listened for until two minutes after Pano's voice has finished the question
+/// (not from when it was queued: a question read in full takes half a minute). Whenever listening
+/// ends without an answer, the notice comes down with it, so no notice stays up that "I agree" no
+/// longer works for (owner, Dec 23, 2026).
 ///
 /// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
 /// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
@@ -829,10 +856,21 @@ fn offer_training(
     running: &Arc<AtomicBool>,
     app: Option<String>,
     lead_in: Option<&str>,
+    asked: bool,
 ) -> Option<ears::Heard> {
     use crate::agreement::{self, Outcome};
-    use crate::training_voice::{self as tv, Answer};
+    use crate::training_voice::{self as tv, Answer, Notice};
     let renewing = crate::tester::joined();
+    if crate::tester::token_lost() {
+        ui.log("This computer's Training Program token is gone from the credential store: agreeing again gets it back.");
+    }
+    let notice = if renewing {
+        Notice::Renew
+    } else if asked {
+        Notice::Joining
+    } else {
+        Notice::Offer
+    };
     if renewing {
         crate::profile::set_training_renew_asked();
     }
@@ -870,7 +908,7 @@ fn offer_training(
         if renewing { "the new Training Terms" } else { "helping train Pano" },
         app.as_deref().map(|a| format!(" (in front: {a})")).unwrap_or_default()
     ));
-    let question = if renewing { tv::RENEW.to_string() } else { tv::question(app.as_deref()) };
+    let question = notice.for_app(app.as_deref());
     // Read whole, like the terms at setup (interrupt.rs `hold`): talking over it doesn't stop the
     // voice, and anything said over it isn't taken as the answer (Dec 21, 2026: the voice
     // stopped at "I agree" while the answer still had to wait for the question's end).
@@ -881,23 +919,29 @@ fn offer_training(
         None => say(&question),
     }
     while rx.try_recv().is_ok() {}
-    let started = Instant::now();
+    let mut wait = AnswerWait::new();
     let mut hinted = false;
     let heard = loop {
         if !running.load(Ordering::Relaxed) {
+            ui.close_notice();
             return None;
         }
         let heard = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(h) => h,
             Err(RecvTimeoutError::Timeout) => {
-                // No answer for two minutes: left unanswered (it stays off).
-                if started.elapsed() > Duration::from_secs(120) {
-                    ui.clear_caption();
+                // No answer two minutes after the question was said: left unanswered (it stays
+                // off), and the notice comes down.
+                if wait.over(Duration::from_secs(120)) {
+                    ui.log("No answer to the Training Program question.");
+                    ui.close_notice();
                     return None;
                 }
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Disconnected) => {
+                ui.close_notice();
+                return None;
+            }
         };
         // Pano saying "I agree" in the question never counts.
         if heard.over_pano || heard.doubtful {
@@ -905,6 +949,7 @@ fn offer_training(
             continue;
         }
         if router::is_turn_off(&heard.text) {
+            ui.close_notice();
             return Some(heard);
         }
         if base_command(ui, &heard.text, say) {
@@ -934,10 +979,13 @@ fn offer_training(
                 hinted = true;
                 ui.notice(tv::ABOUT, Tone::Normal, tv::LINKS);
                 say(tv::ABOUT);
+                wait = AnswerWait::new();
             }
-            // A plain command, or a second answer that isn't one: back to the usual handling.
+            // A plain command, or a second answer that isn't one: back to the usual handling, and
+            // the notice comes down (its "I agree" isn't listened for any more).
             Answer::Unclear if hinted || router::obvious_command(&heard.text).is_some() => {
-                ui.clear_caption();
+                ui.log("Training Program question left: something else was said.");
+                ui.close_notice();
                 return Some(heard);
             }
             Answer::Unclear => {
@@ -946,14 +994,16 @@ fn offer_training(
                 let hint = if renewing { tv::RENEW_HINT } else { tv::HINT };
                 ui.notice(hint, Tone::Normal, tv::LINKS);
                 say(hint);
+                wait = AnswerWait::new();
             }
         }
     };
     // Projord checks the answer and signs; only then does training start.
     let install_id = crate::config::Config::load().install_id;
-    let rec = tv::record(&install_id, &heard.text, &heard.audio, renewing);
+    let rec = tv::record(&install_id, &heard.text, &heard.audio, notice);
     // The same check Projord makes.
     if !tv::is_clear_agreement(&rec.transcript) {
+        ui.close_notice();
         return None;
     }
     let _busy = ui.busy();
@@ -1048,9 +1098,10 @@ fn voice_print_by_voice(
     ui.notice(vp::NOTICE, Tone::Normal, vp::LINKS);
     say(vp::NOTICE);
     while rx.try_recv().is_ok() {}
-    // The next thing said, or None when Panoram was turned off or nothing came for `wait`.
+    // The next thing said, or None when Panoram was turned off or nothing came for `wait` after
+    // Pano's voice went quiet.
     let next = |wait: Duration| -> Option<ears::Heard> {
-        let started = Instant::now();
+        let mut quiet = AnswerWait::new();
         loop {
             if !running.load(Ordering::Relaxed) {
                 return None;
@@ -1058,7 +1109,7 @@ fn voice_print_by_voice(
             match rx.recv_timeout(Duration::from_millis(250)) {
                 Ok(h) if h.over_pano || h.doubtful => ui.clear_caption(),
                 Ok(h) => return Some(h),
-                Err(RecvTimeoutError::Timeout) if started.elapsed() > wait => return None,
+                Err(RecvTimeoutError::Timeout) if quiet.over(wait) => return None,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
@@ -1069,13 +1120,16 @@ fn voice_print_by_voice(
         let mut asked_again = false;
         loop {
             let Some(h) = next(Duration::from_secs(120)) else {
-                ui.clear_caption();
+                // No answer: the notice comes down, as its "I agree" isn't listened for now.
+                ui.close_notice();
                 return None;
             };
             if router::is_turn_off(&h.text) {
+                ui.close_notice();
                 return Some(h);
             }
             if vp::is_agreement(&h.text) {
+                ui.answered();
                 ui.user(h.text.clone());
                 break h.text;
             }
@@ -1088,7 +1142,7 @@ fn voice_print_by_voice(
             // A command, or a second answer that isn't one: nothing is made, and it's handled
             // as usual.
             if asked_again || router::obvious_command(&h.text).is_some() {
-                ui.clear_caption();
+                ui.close_notice();
                 ui.log("No voice print: the answer wasn't \u{201c}I agree\u{201d}.");
                 return Some(h);
             }
@@ -2293,6 +2347,16 @@ fn controller(
                     current = None;
                     ui.status("Listening");
                 }
+                // The main model asked to start joining the Training Program (its tool,
+                // training_voice.rs): the notice, once its reply is done.
+                if current.is_none() && !echo.speaking() && crate::training_voice::take_join_request() {
+                    let say = |text: &str| {
+                        let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+                    };
+                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, true);
+                    last_heard = Instant::now();
+                    continue;
+                }
                 // The training question: after a task or two went well (training_moment), quiet
                 // for a while, nothing running, Pano not talking, and another program in front.
                 // Not while a Projord connection's terms wait for "I agree" (connectors/terms.rs).
@@ -2314,7 +2378,7 @@ fn controller(
                             // Tied to what just happened, before the question itself (whose words
                             // stay as they are: they're the notice Projord keeps).
                             let lead_in = (!member).then_some(TRAINING_LEAD_IN);
-                            handed_back = offer_training(&ui, &utt_rx, &say, &running, Some(app), lead_in);
+                            handed_back = offer_training(&ui, &utt_rx, &say, &running, Some(app), lead_in, false);
                             last_heard = Instant::now();
                         }
                     }
@@ -2626,7 +2690,7 @@ fn controller(
             ui.user(raw.clone());
             let said = match asked {
                 Ask::Status => tv::status(),
-                Ask::Join if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
+                Ask::Join if member && crate::tester::terms_current() => crate::training_voice::ALREADY.to_string(),
                 Ask::Join if crate::tester::unsupported().is_some() => crate::tester::unsupported().unwrap_or_default().to_string(),
                 Ask::Join if !tv::open_here() => tv::NOT_HERE.to_string(),
                 Ask::Join => {
@@ -2638,7 +2702,7 @@ fn controller(
                     let say = |text: &str| {
                         let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                     };
-                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None);
+                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, true);
                     continue;
                 }
                 _ if !member => tv::NOT_JOINED.to_string(),
@@ -3033,6 +3097,11 @@ fn controller(
         // Pano just asked something: this is very likely the answer, with its choices heard as
         // themselves ("Less do mentally" is "Less do monthly"), and not dropped (answering.rs).
         let answer = crate::answering::open();
+        if answer.is_none() {
+            if let Some(q) = crate::answering::saying() {
+                ui.trace(format!("heard before Pano finished saying \"{q}\": not taken as its answer"));
+            }
+        }
         let (text, named) = match &answer {
             Some(q) => crate::answering::correct(&text, &crate::answering::options(q)),
             None => (text, false),
@@ -3339,14 +3408,14 @@ fn controller(
                 settle(&ui, &current);
                 let member = crate::tester::joined();
                 let said = match what.as_str() {
-                    "start" if member && crate::tester::terms_current() => "You're already helping train me. Thank you!".to_string(),
+                    "start" if member && crate::tester::terms_current() => crate::training_voice::ALREADY.to_string(),
                     "start" if crate::tester::unsupported().is_some() => crate::tester::unsupported().unwrap_or_default().to_string(),
                     "start" if !tv::open_here() => tv::NOT_HERE.to_string(),
                     "start" => {
                         let say = |text: &str| {
                             let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                         };
-                        handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None);
+                        handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, true);
                         continue;
                     }
                     "stop" if member => tv::LEAVE_QUESTION.to_string(),
@@ -3667,6 +3736,19 @@ fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
 #[cfg(test)]
 mod tests {
     use super::stale;
+
+    /// Owner's log, Dec 23, 2026: "I agree" said 2:01 after the Training Program question was
+    /// queued was dropped, because the two minutes ran from the queueing, not from when Pano's
+    /// voice had finished the half-minute question. The wait now starts when the voice is quiet.
+    #[test]
+    fn the_wait_for_an_answer_starts_when_pano_is_quiet() {
+        use std::time::Duration;
+        let mut w = super::AnswerWait::new();
+        assert!(!w.over(Duration::from_secs(120)), "just asked");
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(w.over(Duration::from_millis(20)), "quiet for longer than the limit");
+        assert!(!super::AnswerWait::new().over(Duration::from_millis(20)), "a new question starts over");
+    }
 
     /// The owner's log: five minutes of a conversation in the room during setup, each bit answered
     /// with the same line. Now: answered once, then quiet, then Pano turns off.

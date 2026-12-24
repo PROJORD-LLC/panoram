@@ -46,6 +46,11 @@ pub enum Ask {
     DeleteLast,
 }
 
+/// How a wish or a question about doing something starts, once `phrase` has left out "can",
+/// "could", "would", "please" and "me": "I want to", "I'd like to", "I would like to" ("i like
+/// to"), "can I" ("i"), "let me" ("let").
+const WISH: &[&str] = &["i want to ", "i wanna ", "i'd like to ", "i like to ", "i'd love to ", "i love to ", "let ", "i "];
+
 /// What it's called. The old name still works.
 const PROGRAM: &[&str] = &["training", "training program", "tester program", "training programme"];
 
@@ -75,8 +80,11 @@ pub fn ask(text: &str) -> Option<Ask> {
     ) {
         return Some(Ask::Leave);
     }
-    if let Some(r) = after(&["join ", "sign up for ", "sign me up for ", "enroll in ", "start "]) {
-        if names_it(&r) {
+    // Asked for in a wish or a question ("I want to join the Training Program", "can I join
+    // it?", with "can" and "would" left out by `phrase`): the same as asking outright.
+    let wished = WISH.iter().find_map(|w| p.strip_prefix(w)).unwrap_or(&p);
+    for pre in ["join ", "sign up for ", "sign me up for ", "enroll in ", "start "] {
+        if wished.strip_prefix(pre).is_some_and(names_it) {
             return Some(Ask::Join);
         }
     }
@@ -112,6 +120,45 @@ pub fn ask(text: &str) -> Option<Ask> {
     }
     None
 }
+
+/// The main model's way to start joining (brain.rs): when the person says they want to join in
+/// any words ("yes, I would" after Pano mentioned it), it calls this. Panoram then shows and says
+/// the notice itself, as when it's asked outright, once Pano's reply has been said (engine.rs
+/// [`take_join_request`]). The agreement stays the exact spoken "I agree" to that notice.
+pub const TOOL: &str = "join_training";
+
+/// Descriptions steer the model, so they aren't written here.
+pub const UNWRITTEN: &str = "(description not written yet)";
+
+/// The tool's input: nothing.
+pub fn schema() -> serde_json::Value {
+    serde_json::json!({ "type": "object", "properties": {} })
+}
+
+static JOIN_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The tool, called: what Panoram does about it, in words.
+pub fn call() -> String {
+    if tester::joined() && tester::terms_current() {
+        return ALREADY.to_string();
+    }
+    if let Some(why) = tester::unsupported() {
+        return why.to_string();
+    }
+    if !open_here() {
+        return NOT_HERE.to_string();
+    }
+    JOIN_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    "Panoram shows and says the Training Program notice after this reply.".to_string()
+}
+
+/// A request from the tool to show the notice, taken once.
+pub fn take_join_request() -> bool {
+    JOIN_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Said to a member with current terms who asks to join.
+pub const ALREADY: &str = "You're already helping train me. Thank you!";
 
 /// How training is going, for a member.
 pub fn status() -> String {
@@ -209,7 +256,9 @@ pub fn delete_last() -> String {
     }
 }
 
-/// Raise when the question changes (with TRAINING_NOTICES in the agreement service).
+/// Raised when what the question says changes (its fingerprint goes on TRAINING_NOTICES in the
+/// agreement service whenever its words change). The wording for someone who asked to join says
+/// the same as the one asked by itself, so both are version 5.
 pub const NOTICE_VERSION: u32 = 5;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL)];
@@ -217,17 +266,49 @@ pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL
 /// Where the app in front goes in the question.
 const APP: &str = "{app}";
 
-/// The question, asked once (the first time another program is in front) or when the user asks
-/// to start. {name} and {app} are filled in for the bar and the voice; the record keeps them as
-/// they are here, so every copy sends the same notice.
+/// The question, asked once by itself (the first time another program is in front). {name} and
+/// {app} are filled in for the bar and the voice; the record keeps them as they are here, so every
+/// copy sends the same notice.
 pub const QUESTION: &str = "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.";
+
+/// The same notice for someone who just asked to join: they've said they want to, so it isn't
+/// asked as a question (owner, Dec 23, 2026). Same facts, the same 18+, link and "I agree".
+pub const JOINING: &str = "Great, {name}. I can get better at {app} and your other apps by learning from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}.";
+
+/// Which notice was shown and said: the record keeps that one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Notice {
+    /// Asked by itself.
+    Offer,
+    /// The person asked to join.
+    Joining,
+    /// A member, about the changed Training Terms.
+    Renew,
+}
+
+impl Notice {
+    /// Its words as the record keeps them ({name} and {app} not filled in).
+    pub fn text(self) -> &'static str {
+        match self {
+            Notice::Offer => QUESTION,
+            Notice::Joining => JOINING,
+            Notice::Renew => RENEW,
+        }
+    }
+
+    /// Its words for the app in front ("your apps" when none is).
+    pub fn for_app(self, app: Option<&str>) -> String {
+        let text = self.text();
+        match app {
+            Some(a) => text.replace(APP, a),
+            None => text.replace(&format!("{APP} and your other apps"), "your apps"),
+        }
+    }
+}
 
 /// The question for the app in front ("your apps" when none is).
 pub fn question(app: Option<&str>) -> String {
-    match app {
-        Some(a) => QUESTION.replace(APP, a),
-        None => QUESTION.replace(&format!("{APP} and your other apps"), "your apps"),
-    }
+    Notice::Offer.for_app(app)
 }
 
 pub fn notice() -> String {
@@ -393,14 +474,14 @@ impl Hidden for std::process::Command {
     }
 }
 
-/// The record of the answer, for Projord to check: to joining, or (`renewing`) a member's
-/// answer to the changed terms.
-pub fn record(install_id: &str, said: &str, audio: &[f32], renewing: bool) -> crate::agreement::Record {
+/// The record of the answer, for Projord to check, with the notice it answered: to joining, or
+/// a member's answer to the changed terms.
+pub fn record(install_id: &str, said: &str, audio: &[f32], notice: Notice) -> crate::agreement::Record {
     let mut rec = crate::agreement::Record::new(install_id, said.trim(), audio);
     rec.kind = crate::agreement::TRAINING.to_string();
     rec.terms_version = tester::TERMS_VERSION;
     rec.notice_version = NOTICE_VERSION;
-    rec.notice_text = if renewing { RENEW.to_string() } else { notice() };
+    rec.notice_text = notice.text().to_string();
     rec.notice_sha256 = fingerprint(&rec.notice_text);
     // Sealed again as it now is (agreement::Record::new sealed the terms version of it).
     rec.seal();
@@ -422,7 +503,7 @@ mod tests {
         let pcm: Vec<f32> = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
         let id = uuid::Uuid::new_v4().to_string();
         let said = "I agree.";
-        let rec = record(&id, said, &pcm, false);
+        let rec = record(&id, said, &pcm, Notice::Offer);
         let out = crate::agreement::submit(&rec);
         println!("install {id}: {out:?}");
         let crate::agreement::Outcome::Confirmed(receipt) = out else { panic!("not confirmed") };
@@ -459,6 +540,45 @@ mod tests {
             .unwrap();
         println!("left: {}", res.status());
         assert!(res.status().is_success());
+    }
+
+    /// The owner's words, Dec 23, 2026: asking to join in a wish or a question is asking to join.
+    /// Said with no program named, it's left to the main model, which has the conversation.
+    #[test]
+    fn hears_asking_to_join() {
+        for said in [
+            "Can I join the training program?",
+            "I want to join the training program.",
+            "I would like to join the training program.",
+            "I'd like to join the Training Program",
+            "Could I sign up for the training program?",
+            "Let me join the training program.",
+        ] {
+            assert_eq!(ask(said), Some(Ask::Join), "{said}");
+        }
+        for said in ["can i join", "I want to join.", "Yes, I would.", "I would like to.", "I want to join the meeting.", "Can I start Chrome?"] {
+            assert_eq!(ask(said), None, "{said}");
+        }
+    }
+
+    /// Someone who asked to join hears it said, not asked; the facts, 18+, the link and the
+    /// legal "I agree" are the same, and the agreement service knows every wording.
+    #[test]
+    fn the_joining_notice_says_what_the_question_does() {
+        let j = Notice::Joining.for_app(Some("Visual Studio Code"));
+        assert!(j.contains("get better at Visual Studio Code and your other apps") && !j.contains('?'), "{j}");
+        assert!(Notice::Joining.for_app(None).contains("get better at your apps by"));
+        for must in ["recordings of how you use them", "passwords and private windows", "pause me anytime", "18 or older", "Training Terms", "\u{201c}I agree\u{201d}"] {
+            assert!(QUESTION.contains(must) && JOINING.contains(must), "{must}");
+        }
+        assert!(!JOINING.contains('\u{2014}') && !JOINING.contains('\u{2013}'), "no dashes");
+        let vars = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/cloud/agreement/wrangler.jsonc")).unwrap();
+        for n in [Notice::Offer, Notice::Joining, Notice::Renew] {
+            let f = fingerprint(n.text());
+            assert!(vars.contains(&f), "add {f} ({n:?}) to TRAINING_NOTICES in cloud/agreement/wrangler.jsonc");
+            let rec = record("00000000-0000-4000-8000-000000000001", "I agree.", &[0.0; 16], n);
+            assert_eq!((rec.notice_text.as_str(), rec.notice_sha256.as_str()), (n.text(), f.as_str()));
+        }
     }
 
     #[test]
@@ -501,7 +621,7 @@ mod tests {
         assert!(q.contains("at Terraria and your other apps?") && q.contains("Training Terms"));
         assert!(question(None).contains("better at your apps?"));
         // Only the legal "I agree" is quoted, and no other answer is scripted.
-        for line in [QUESTION, RENEW, RENEW_HINT] {
+        for line in [QUESTION, JOINING, RENEW, RENEW_HINT] {
             assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");
             assert!(!line.contains("say no"), "{line}");
         }

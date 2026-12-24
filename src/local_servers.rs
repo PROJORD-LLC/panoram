@@ -141,7 +141,7 @@ mod tests {
             panic!("terms not confirmed")
         };
         assert!(terms.valid_for(&id));
-        let agreement::Outcome::Confirmed(training) = agreement::submit(&crate::training_voice::record(&id, "I agree.", &pcm, false)) else {
+        let agreement::Outcome::Confirmed(training) = agreement::submit(&crate::training_voice::record(&id, "I agree.", &pcm, crate::training_voice::Notice::Offer)) else {
             panic!("training terms not confirmed")
         };
         assert!(training.valid_for_training(&id));
