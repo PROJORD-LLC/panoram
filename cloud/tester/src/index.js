@@ -96,7 +96,7 @@ const MAX_DAY = 3 * 1024 * 1024 * 1024;
 // before): a member who
 // agreed to an earlier version keeps uploading nothing, and their recordings aren't trained on,
 // until they agree (TERMS_RELEASED in wrangler.jsonc starts their 30 days).
-export const TERMS_VERSION = 6;
+export const TERMS_VERSION = 7;
 // The oldest version still accepted, while copies of Panoram that show it are in use: such a copy
 // can join, agree and send screen recordings under it. Members who agreed to at least this version
 // keep the recordings they sent; recordings by members below it are deleted 30 days after
