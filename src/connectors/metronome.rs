@@ -24,7 +24,7 @@ use super::mcp::Tool;
 use super::Out;
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -289,7 +289,7 @@ fn change(bpm: Option<f64>, per_bar: Option<u32>) -> Result<(f64, u32)> {
 }
 
 fn open(bpm: f64, per_bar: u32, bars: Option<u32>, rx: Receiver<Cmd>, done: Sender<()>) -> Result<cpal::Stream, String> {
-    let device = cpal::default_host().default_output_device().ok_or("there are no speakers to play on")?;
+    let device = crate::audio_devices::output().ok_or("there are no speakers to play on")?;
     let config = device.default_output_config().map_err(|e| format!("the speakers wouldn't open ({e})"))?;
     let format = config.sample_format();
     let config = config.config();

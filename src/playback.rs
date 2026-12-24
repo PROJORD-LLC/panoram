@@ -4,7 +4,7 @@
 //! Linux where PulseAudio or PipeWire offers a "Monitor of …" input. Wherever it can't start,
 //! Panoram simply works as before.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,14 +24,13 @@ pub struct Playback {
 impl Playback {
     /// Starts recording what the speakers play. None where that isn't possible.
     pub fn start() -> Option<Playback> {
-        let host = cpal::default_host();
         let (device, config) = if cfg!(any(windows, target_os = "macos")) {
             // Opening the speakers as an input records what they play.
-            let d = host.default_output_device()?;
+            let d = crate::audio_devices::output()?;
             let c = d.default_output_config().ok()?;
             (d, c)
         } else {
-            let d = host.input_devices().ok()?.find(|d| {
+            let d = crate::audio_devices::inputs().into_iter().find(|d| {
                 d.description().is_ok_and(|n| n.name().to_lowercase().contains("monitor"))
             })?;
             let c = d.default_input_config().ok()?;

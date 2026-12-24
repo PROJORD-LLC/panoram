@@ -174,8 +174,8 @@ fn screens() -> Option<Value> {
 
 /// The default microphone's name and rate.
 fn microphone() -> Option<Value> {
-    use cpal::traits::{DeviceTrait, HostTrait};
-    let d = cpal::default_host().default_input_device()?;
+    use cpal::traits::DeviceTrait;
+    let d = crate::audio_devices::input()?;
     let name = d.description().ok().map(|x| x.name().to_string());
     let rate = d.default_input_config().ok().map(|c| c.config().sample_rate);
     Some(json!({ "name": name, "sample_rate": rate }))
