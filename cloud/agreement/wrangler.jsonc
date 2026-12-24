@@ -60,7 +60,7 @@
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
     "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
-    "TRAINING_TERMS_VERSION": "6",
+    "TRAINING_TERMS_VERSION": "7",
     // The oldest Training Terms version joining records still get a receipt for, while copies of
     // Panoram showing it are in use (version 4: copies released before version 5). Records from it
     // up to TRAINING_TERMS_VERSION are confirmed; older ones are kept as "outdated", without a
@@ -71,7 +71,7 @@
     // live yet. Everyone else is refused until the page shows that version. Not secret.
     "TRAINING_EARLY_KEYS": "",
     // The day TRAINING_TERMS_VERSION is published; empty skips the check. Set it to the day the
-    // release with version 5 ships (version 4's date until then).
+    // release with that version ships (version 7: Dec 24, 2026).
     "TRAINING_TERMS_PUBLISHED": "2026-12-24",
     // cargo test hears_the_training -- --nocapture prints them. Notice v4: joining (one "I agree"),
     // then a member's answer to the changed terms (training_voice.rs RENEW; v5: what members say
