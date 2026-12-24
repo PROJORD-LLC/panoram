@@ -1501,11 +1501,7 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
         None => return Err(NotDone("Not done: there was no one to ask.".into()).into()),
         Some(true) => {
             log_line(format!("Refused: {} ({what}). You said no to this already.", w.doing()));
-            return Err(NotDone(format!(
-                "Not done: this would {}, and the user already said no to that in this task. Don't try it another way; tell the user it wasn't done.",
-                w.doing()
-            ))
-            .into());
+            return Err(NotDone(refused_again_line(w.doing())).into());
         }
         Some(false) => {}
     }
@@ -1719,6 +1715,31 @@ fn fingerprint(text: &str) -> String {
 }
 
 /// What the AI is told it may now do, as data.
+/// What the AI reads after a no to its request: Panoram asked `question` and the user said no.
+pub fn said_no_line(doing: &str, question: &str) -> String {
+    format!("Not done: this would {doing}. Panoram asked the user \u{201c}{question}\u{201d} and they said no. Don't try it another way; tell the user it wasn't done.")
+}
+
+/// What the AI reads when it asks again for what the user already said no to in this task.
+pub fn refused_again_line(doing: &str) -> String {
+    format!("Not done: this would {doing}, and the user already said no to that in this task. Don't try it another way; tell the user it wasn't done.")
+}
+
+/// The request tool's replies and each kind's words, for training (brain.rs request_template):
+/// the same lines the AI reads here, with {doing} and {question} left to fill.
+pub fn permission_template() -> serde_json::Value {
+    let kinds: serde_json::Map<String, serde_json::Value> = What::ALL
+        .iter()
+        .map(|w| (w.id().to_string(), serde_json::json!({ "doing": w.doing(), "question": w.question() })))
+        .collect();
+    serde_json::json!({
+        "granted": granted(What::Send, &None).replace("\"send\"", "\"{kind}\""),
+        "declined": said_no_line("{doing}", "{question}"),
+        "refused": refused_again_line("{doing}"),
+        "kinds": kinds,
+    })
+}
+
 fn granted(w: What, line: &Option<String>) -> String {
     let mut data = serde_json::json!({ "granted": w.id(), "presses": 1 });
     if let (Some(l), What::RunCommand | What::RunFile | What::Upload) = (line, w) {
@@ -1956,11 +1977,7 @@ fn hold_at(window: &str, what: What, line: Option<&[String]>, for_good: bool, wh
         }
         Some(true) => {
             log_line(format!("Refused: {} ({why}). You said no to this already.", what.doing()));
-            return Err(NotDone(format!(
-                "Not done: this would {}, and the user already said no to that in this task. Don't try it another way; tell the user it wasn't done.",
-                what.doing()
-            ))
-            .into());
+            return Err(NotDone(refused_again_line(what.doing())).into());
         }
         Some(false) => {}
     }
@@ -2176,11 +2193,7 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
             crate::actor::note_said_no();
             ui.log("You said no: it wasn't done.");
             ui.message("Okay, I won't.");
-            Err(NotDone(format!(
-                "Not done: this would {}. Panoram asked the user \u{201c}{q}\u{201d} and they said no. Don't try it another way; tell the user it wasn't done.",
-                doing
-            ))
-            .into())
+            Err(NotDone(said_no_line(doing, &q)).into())
         }
         None => Err(NotDone("Not done: the user stopped the task.".into()).into()),
     }
