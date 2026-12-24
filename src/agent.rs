@@ -1202,11 +1202,10 @@ fn execute_batch(
                 }
             }
             // The game widgets (game_host.rs): the game says its own first line.
-            "start_game" => match crate::game_host::start(call.input["game"].as_str().unwrap_or(""), call.input["level"].as_str(), call.input["draw"].as_u64()) {
-                Ok(line) => {
+            "start_game" => match crate::game_host::show(call.input["game"].as_str().unwrap_or(""), call.input["level"].as_str(), call.input["draw"].as_u64()) {
+                Ok(said) => {
                     stats.actions += 1;
-                    crate::game_host::say(line.clone());
-                    Ok(note(&format!("The game is showing in the bubble. Pano already said: \"{line}\"")))
+                    Ok(note(&said))
                 }
                 Err(why) => Ok(ToolOut { text: why, images: vec![], is_error: true }),
             },

@@ -2724,17 +2724,6 @@ fn controller(
             push_transcript(&mut transcript, raw);
             continue;
         }
-        // A yes or no to "do you still want to connect it?" or the AI's offer to connect a
-        // service (connectors/mod.rs). Like the guard's questions, only the user's own sure answer
-        // counts (not one said over Pano, unclear, or in another voice).
-        if let Some(said) = sure.then(|| crate::connectors::hear_answer(&raw, &ui, &speak)).flatten() {
-            ui.user(raw.clone());
-            ui.message(said.clone());
-            let _ = speak.send(said);
-            telemetry::utterance(&raw, "connectors", None);
-            push_transcript(&mut transcript, raw);
-            continue;
-        }
         // Connecting, disconnecting and listing services in the usual words; other wordings go to
         // the AI, which has the same as tools.
         if let Some(asked) = crate::connectors::ask(&raw) {
