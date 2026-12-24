@@ -1200,7 +1200,6 @@ impl eframe::App for App {
                 tray::Action::Quit => {}
                 tray::Action::TurnOn | tray::Action::Wake => self.turn_on(),
                 tray::Action::Sleep => self.go_to_sleep(ctx, true),
-                tray::Action::SafeListening(on) => safe_listening::set(on),
             }
         }
         // Asleep: the name was heard (the bar is already open), or listening failed.

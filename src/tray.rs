@@ -22,8 +22,6 @@ pub enum Action {
     /// Asleep: listening for Pano's name only (sleep.rs).
     Sleep,
     Wake,
-    /// Safe listening on (true) or off (safe_listening/).
-    SafeListening(bool),
     Quit,
 }
 
@@ -93,24 +91,14 @@ fn tooltip() -> &'static str {
     }
 }
 
-/// The menu's choices for a state, before "Quit Panoram": the state's, then safe listening's.
+/// The menu's choice for a state, before "Quit Panoram". Safe listening isn't here: it's a
+/// setting, changed by voice or in the Projord account (owner, Dec 23, 2026).
 fn choices(s: State) -> Vec<(&'static str, Action)> {
-    let state = match s {
+    vec![match s {
         State::Awake => ("Go to sleep", Action::Sleep),
         State::Asleep => ("Wake up", Action::Wake),
         State::Off => ("Turn on", Action::TurnOn),
-    };
-    let safe = if crate::safe_listening::on() {
-        ("Turn off safe listening", Action::SafeListening(false))
-    } else {
-        ("Turn on safe listening", Action::SafeListening(true))
-    };
-    vec![state, safe]
-}
-
-/// Builds the menu again (safe listening was switched).
-pub fn refresh() {
-    imp::refresh();
+    }]
 }
 
 #[cfg(windows)]
@@ -661,7 +649,7 @@ mod imp {
                     p.get("label").and_then(|v| String::try_from(v.try_clone().unwrap()).ok()).unwrap_or_else(|| "-".into())
                 })
                 .collect();
-            assert_eq!(labels, ["Go to sleep", "Turn off safe listening", "-", "Quit Panoram"]);
+            assert_eq!(labels, ["Go to sleep", "-", "Quit Panoram"]);
             conn.call_method(Some(name.as_str()), "/MenuBar", Some("com.canonical.dbusmenu"), "Event", &(1i32, "clicked", Value::from(0i32), 0u32))
                 .unwrap();
             assert_eq!(crate::tray::take_actions(), [crate::tray::Action::Sleep]);
@@ -675,12 +663,9 @@ mod tests {
 
     #[test]
     fn menu_follows_the_state() {
-        crate::safe_listening::set_for_test(true);
-        let safe = Action::SafeListening(false);
-        assert_eq!(choices(State::Awake).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Sleep, safe]);
-        assert_eq!(choices(State::Asleep).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::Wake, safe]);
-        assert_eq!(choices(State::Off).iter().map(|c| c.1).collect::<Vec<_>>(), [Action::TurnOn, safe]);
-        crate::safe_listening::set_for_test(false);
-        assert_eq!(choices(State::Awake)[1], ("Turn on safe listening", Action::SafeListening(true)));
+        assert_eq!(choices(State::Awake), [("Go to sleep", Action::Sleep)]);
+        assert_eq!(choices(State::Asleep), [("Wake up", Action::Wake)]);
+        assert_eq!(choices(State::Off), [("Turn on", Action::TurnOn)]);
     }
+
 }
