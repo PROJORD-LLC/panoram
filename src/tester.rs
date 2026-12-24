@@ -326,8 +326,18 @@ pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(test))]
 fn state_path() -> PathBuf {
     crate::config::app_dir().join("tester.json")
+}
+
+/// Tests keep their own tester.json, never the real one: their credential store is in memory
+/// (vault.rs), so a test reading a real tester.json written before the token moved to the store
+/// moved the member's token into that memory and saved the file without it (Dec 23, 2026: the
+/// owner's membership was lost so).
+#[cfg(test)]
+fn state_path() -> PathBuf {
+    std::env::temp_dir().join(format!("panoram-test-{}", std::process::id())).join("tester.json")
 }
 
 /// The credential store entry for the member's tester-service token.
@@ -396,8 +406,11 @@ fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
         match g.as_mut() {
             Some(s) => {
                 if let Ok(text) = serde_json::to_string_pretty(&for_file(s)) {
-                    let _ = std::fs::create_dir_all(crate::config::app_dir());
-                    let _ = std::fs::write(state_path(), text);
+                    let path = state_path();
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(path, text);
                 }
             }
             None => {
@@ -411,6 +424,13 @@ fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R {
 
 pub fn joined() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| !s.token.is_empty() || s.token_stored))
+}
+
+/// tester.json names a member, but the token is gone from the credential store (deleted outside
+/// Panoram): not joined here. Projord still has the membership, and agreeing again gets the token
+/// back (the tester service gives it to the same copy again for a new receipt).
+pub fn token_lost() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| !s.tester.is_empty() && s.token.is_empty() && !s.token_stored))
 }
 
 pub fn paused() -> bool {
@@ -532,17 +552,20 @@ pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     }
     with(true, |s| {
         LEFT.store(false, Ordering::Relaxed);
-        *s = Some(State {
-            tester,
-            token,
-            joined: chrono::Local::now().to_rfc3339(),
-            terms: TERMS_VERSION,
-            day: today(),
-            ..Default::default()
-        })
+        *s = Some(joined_state(s.take(), tester, token));
     });
     start();
     Ok(())
+}
+
+/// The state after joining. The same member given back to this copy (its token was lost) keeps
+/// what it had here: when it joined, its pause and the programs never recorded.
+fn joined_state(before: Option<State>, tester: String, token: String) -> State {
+    let fresh = State { tester: tester.clone(), token: token.clone(), joined: chrono::Local::now().to_rfc3339(), terms: TERMS_VERSION, day: today(), ..Default::default() };
+    match before {
+        Some(old) if !old.tester.is_empty() && old.tester == tester => State { token, token_stored: false, terms: TERMS_VERSION, ..old },
+        _ => fresh,
+    }
 }
 
 /// Leaves: everything already sent is deleted on Projord's side, and everything waiting here too.
@@ -1822,6 +1845,21 @@ mod tests {
         assert_eq!(file.token, "secret-token");
         assert!(!file.token_stored);
         crate::vault::store::set_available(true);
+    }
+
+    /// The owner's membership, Dec 23, 2026: the token gone from the store, tester.json kept.
+    /// Not joined here, the loss is told apart, and joining again as the same member keeps what
+    /// the copy had.
+    #[test]
+    fn a_lost_token_joins_again_as_the_same_member() {
+        crate::vault::store::set_available(true);
+        let kept = State { tester: "m1".into(), token: String::new(), token_stored: false, joined: "2026-12-21".into(), terms: 5, blocked: vec!["Discord".into()], ..Default::default() };
+        let again = joined_state(Some(kept.clone()), "m1".into(), "m1.sig".into());
+        assert_eq!((again.joined.as_str(), again.blocked.clone(), again.token.as_str()), ("2026-12-21", vec!["Discord".to_string()], "m1.sig"));
+        let other = joined_state(Some(kept), "m2".into(), "m2.sig".into());
+        assert!(other.blocked.is_empty() && other.joined != "2026-12-21");
+        // Tests never read or write the real tester.json.
+        assert!(state_path().starts_with(std::env::temp_dir()));
     }
 
     #[test]

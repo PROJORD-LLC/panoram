@@ -75,6 +75,6 @@
     // is kept as text, the third fingerprint). Once a release has
     // shipped a notice, keep its fingerprint while older copies may still send it; v2 and v3 never
     // shipped (their wording scripted "say no"), so they're off the list.
-    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252,16b8b2cd7212fcd1b06459d64a1afe097d047839e373a30acce5c8ff6ad9f775"
+    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252,16b8b2cd7212fcd1b06459d64a1afe097d047839e373a30acce5c8ff6ad9f775,1fd91b72d109eb50feb245764af8e36f8e57397f65b71c2505af18150b5c9894"
   }
 }

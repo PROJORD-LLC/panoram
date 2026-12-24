@@ -315,6 +315,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         // A sound found by Sound Search, played in Panoram's player (found_sounds.rs): its
         // description is the open model's.
         (crate::found_sounds::PLAY_TOOL, crate::found_sounds::UNWRITTEN.into(), crate::found_sounds::play_schema()),
+        // Joining the Training Program (training_voice.rs): Panoram then shows and says the
+        // notice itself. Its description is the open model's.
+        (crate::training_voice::TOOL, crate::training_voice::UNWRITTEN.into(), crate::training_voice::schema()),
         // Safe listening on or off (safe_listening/): its description is the open model's.
         (crate::safe_listening::TOOL, crate::safe_listening::UNWRITTEN.into(), crate::safe_listening::schema()),
         // Asking the user before one action that needs their yes (screen_guard.rs): a press like

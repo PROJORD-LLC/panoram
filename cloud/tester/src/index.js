@@ -500,11 +500,23 @@ export default {
       const r = body.agreement;
       if (!(await joiningReceiptOk(r, Date.now(), receiptKeys(env, r))) || r.terms_version !== body.terms)
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
-      // One member per copy of Panoram at a time.
+      // One member per copy of Panoram at a time. A copy that's already a member and agreed
+      // again (its token was lost on the computer) gets the same member's token back: the receipt
+      // is bound to this copy's own key, as when it joined.
       const bound = await env.BUCKET.get(`installs/${r.install_id}.json`);
       if (bound) {
         const was = (await bound.json()).member;
-        if (await env.BUCKET.head(`testers/${was}.json`)) return fail(409, "This copy of Panoram is already a member.");
+        const o = await env.BUCKET.get(`testers/${was}.json`);
+        if (o) {
+          if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used to join.");
+          const record = await o.json();
+          record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
+          record.agreed = [...(record.agreed || []), { terms: body.terms, at: new Date().toISOString(), country: where }];
+          record.terms = Math.max(Number(record.terms) || 0, body.terms);
+          record.agreement = { record_id: r.record_id, install_id: r.install_id };
+          await putMember(env, was, record);
+          return json({ tester: was, token: await sign(env, was), rejoined: true });
+        }
       }
       const id = crypto.randomUUID();
       if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used to join.");

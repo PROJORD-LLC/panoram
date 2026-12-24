@@ -187,7 +187,17 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   const { token, tester: firstMember } = await ok.json();
   const member1 = () => firstMember;
   assert.equal((await join(first, "3.3.3.3")).status, 409, "a receipt joins once");
-  assert.equal((await join(receipt(), "3.3.3.3")).status, 409, "one member per copy");
+  // One member per copy: a new receipt from the same copy (its token was lost) gets the same
+  // member and token back, with the receipt kept on the member.
+  {
+    const again = receipt();
+    const res = await join(again, "3.3.3.3");
+    assert.equal(res.status, 200, "the same copy, agreeing again");
+    const body = await res.json();
+    assert.deepEqual([body.tester, body.token, body.rejoined], [firstMember, token, true]);
+    assert.ok(JSON.parse(store.get(`testers/${firstMember}.json`).body).receipts.includes(again.record_id));
+    assert.equal((await join(again, "3.3.3.3")).status, 409, "that receipt joins once too");
+  }
   assert.equal((await join(receipt({ install_id: "00000000-0000-4000-8000-0000000000b1" }), "4.4.4.4")).status, 200);
   // Per IP: the fifth try in a minute is refused before anything is read.
   for (let i = 0; i < 2; i++) await join(undefined, "2.2.2.2");

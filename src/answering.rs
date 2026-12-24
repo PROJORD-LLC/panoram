@@ -60,9 +60,19 @@ fn last_sentence(text: &str) -> &str {
 }
 
 /// A line's last sentence, letters and digits only, to tell the line said from the line shown
-/// (the voice's copy can differ in punctuation and spacing).
+/// (the voice's copy can differ in punctuation and spacing). The person's name and Pano's own go
+/// in first, as the voice says them: "Want to join, {name}?" is said "Want to join, Jordan?".
 fn ending(text: &str) -> String {
-    last_sentence(text).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let said = crate::name::said(&crate::profile::fill(text));
+    last_sentence(&said).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Pano is still saying a question (for the log: something heard then isn't taken as its answer).
+pub fn saying() -> Option<String> {
+    match get()? {
+        State::Saying(q) => Some(q),
+        State::Open(_) => None,
+    }
 }
 
 fn set(s: Option<State>) {
@@ -86,9 +96,11 @@ pub fn said(line: &str) {
 pub fn finished_speaking(line: &str) {
     let end = ending(line);
     with(|x| {
-        if let Some(State::Saying(q)) = &x.state {
-            if ending(q) == end {
-                x.state = Some(State::Open(q.clone()));
+        if let Some(State::Saying(q)) = x.state.clone() {
+            if ending(&q) == end {
+                #[cfg(not(test))]
+                crate::logs::append("answering", &format!("waiting for the answer to \"{}\"", last_sentence(&q)));
+                x.state = Some(State::Open(q));
             }
         }
         x.finished = end;
@@ -288,5 +300,15 @@ mod tests {
         // The end of speech with no question waiting opens nothing.
         finished_speaking("Hello.");
         assert_eq!(open(), None);
+        // A question with the person's name in it opens when the voice has said it with the name.
+        let named = "The Training Program lets me learn from how you use your apps. Want to join, {name}?";
+        said(named);
+        assert_eq!(saying().as_deref(), Some(named));
+        finished_speaking(&crate::profile::fill(named));
+        assert_eq!(open().as_deref(), Some(named));
+        // The owner's answer, Dec 23, 2026: "Yes, I would." is the first thing said after it, so
+        // it goes to the main model (engine.rs), which has the join_training tool.
+        talk.push("Yes, I would.".into());
+        assert_eq!(open(), None, "one answer per question");
     }
 }

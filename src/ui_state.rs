@@ -107,6 +107,13 @@ impl UiHandle {
         self.captions.unpin();
     }
 
+    /// Pano stopped listening for the notice's answer (no answer in time, or something else was
+    /// said): it comes down, so no notice stays up that an answer no longer works for.
+    pub fn close_notice(&self) {
+        self.captions.unpin();
+        self.clear_caption();
+    }
+
     /// Shows a status line under the voice bubble (the newest replaces the last).
     pub fn caption(&self, text: impl Into<String>) {
         self.captions.set(text.into());
@@ -427,6 +434,14 @@ impl Captions {
         self.latest.lock().map(|l| (l.id, crate::overlay::plain(&l.text))).unwrap_or_default()
     }
 
+    /// Whether the notice waiting for an answer is still up and says `raw` (as given to
+    /// [`UiHandle::notice`], before the name and language go in).
+    pub fn shows_notice(&self, raw: &str) -> bool {
+        let legal = no_dashes(&crate::profile::fill(raw));
+        let plain = no_dashes(&crate::name::said(&crate::profile::fill(&crate::lang::tr(raw))));
+        self.latest.lock().is_ok_and(|l| l.pinned && (l.text == legal || l.text == plain))
+    }
+
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn get_full(&self) -> Shown {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
@@ -488,6 +503,23 @@ mod tests {
         c.unpin();
         c.set("Confirming with Projord".into());
         assert_eq!(c.get_full().text, "Confirming with Projord");
+    }
+
+    /// Owner's report, Dec 23, 2026: the Training Program notice stayed up after Pano stopped
+    /// listening for its "I agree". Clearing the caption alone leaves a notice up; closing it
+    /// takes it down, and only the notice still showing counts as shown.
+    #[test]
+    fn a_notice_no_longer_listened_for_comes_down() {
+        let c = Captions::default();
+        let notice = "If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}.";
+        c.put_full(notice.into(), true, Tone::Normal, &[("Training Terms", "https://www.projord.com/panoram/training-terms")], true);
+        assert!(c.shows_notice(notice));
+        c.set(String::new());
+        assert!(c.shows_notice(notice), "clear_caption alone leaves it up");
+        // UiHandle::close_notice
+        c.unpin();
+        c.set(String::new());
+        assert!(!c.shows_notice(notice) && c.get_full().text.is_empty());
     }
 
     #[test]

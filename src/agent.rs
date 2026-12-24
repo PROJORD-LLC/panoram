@@ -1167,6 +1167,11 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: format!("{e:#}"), images: vec![], is_error: true }),
                 }
             }
+            // Joining the Training Program: the notice is Panoram's own, after this reply.
+            crate::training_voice::TOOL => {
+                stats.done.push(crate::truth::Done::Tool(crate::training_voice::TOOL.into()));
+                Ok(note(&crate::training_voice::call()))
+            }
             crate::safe_listening::TOOL => match crate::safe_listening::call(&call.input) {
                 Ok(line) => {
                     stats.done.push(crate::truth::Done::Tool(crate::safe_listening::TOOL.into()));
