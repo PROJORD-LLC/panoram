@@ -34,9 +34,13 @@ pub struct Release {
     pub sha256: &'static str,
 }
 
-/// The approved version, set by the owner's approval (docs/setup-model-plan.md). None: no version
-/// is approved yet, so setup runs on the set phrases and the sorter.
-pub const RELEASE: Option<Release> = None;
+/// The approved version, set by the owner's approval (docs/setup-model-plan.md). None would mean
+/// no version is approved, so setup runs on the set phrases and the sorter.
+/// Setup-1, approved by the owner Dec 23, 2026 (training data: commit 8d791f2).
+pub const RELEASE: Option<Release> = Some(Release {
+    version: "setup-1",
+    sha256: "53bc186f5be051946c5ad756334501f68510e757e7f76c274887d623284c143a",
+});
 
 fn sha256(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
