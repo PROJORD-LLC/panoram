@@ -1,6 +1,6 @@
 {
   "tool": "run_job",
-  "description": "This function executes a saved job by locating it, resolving the source file (either provided or the latest match), and returning the preview output while updating the job's last source record.",
+  "description": "This tool executes a saved job by locating the job definition, resolving its source file, updating the job's last source record, and returning the preview outcome.",
   "use": false,
   "sources": [
     {
@@ -25,7 +25,7 @@
   "fact": "The function executes a saved job by locating the matching configuration, automatically selecting the most recent relevant file if none is specified, and persisting the updated job state with the new file reference.",
   "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
   "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c"
+  "fact_rejected": false
 }
