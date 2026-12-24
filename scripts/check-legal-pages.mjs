@@ -49,7 +49,17 @@ const pageVersion = (html) => {
   return m ? Number(m[1]) : null;
 };
 
+// projord.com's own Workers address: the same deployment, outside the zone's Bot Fight Mode, which
+// answers cloud machines (GitHub's runners) with a challenge (HTTP 403) instead of the page.
+const WORKER = "https://projord.jmiller-08c.workers.dev/";
+
 async function check(name, url, version) {
+  const problem = await checkAt(name, url, version);
+  if (!problem?.includes("(HTTP 403)") || !url.startsWith("https://www.projord.com/")) return problem;
+  return checkAt(name, WORKER + url.slice("https://www.projord.com/".length), version);
+}
+
+async function checkAt(name, url, version) {
   let res;
   for (let attempt = 1; ; attempt++) {
     try {
