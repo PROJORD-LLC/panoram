@@ -745,6 +745,7 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
         "trigger": agent::TRIGGER_AUDIO,
         "transcript": agent::voice_transcript(&["{said}".to_string()]),
         "previous_task": agent::previous_task_note("{previous_request}", "{previous_reply}"),
+        "permission": crate::screen_guard::permission_template(),
         "open_windows": agent::open_windows_note("{open_windows}"),
         "pages": agent::pages_note("{pages}"),
         "request": agent::request_line("{request}"),
