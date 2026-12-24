@@ -41,6 +41,15 @@ mod real {
     pub fn document_dir() -> Option<PathBuf> {
         dirs::document_dir()
     }
+    pub fn picture_dir() -> Option<PathBuf> {
+        dirs::picture_dir()
+    }
+    pub fn audio_dir() -> Option<PathBuf> {
+        dirs::audio_dir()
+    }
+    pub fn video_dir() -> Option<PathBuf> {
+        dirs::video_dir()
+    }
     /// Variables that name one of the user's folders ($XDG_CONFIG_HOME, $XDG_RUNTIME_DIR).
     pub fn folder_var(name: &str) -> Option<std::ffi::OsString> {
         std::env::var_os(name).filter(|v| !v.is_empty())
@@ -72,6 +81,15 @@ mod real {
     }
     pub fn document_dir() -> Option<PathBuf> {
         Some(test_root().join("home").join("Documents"))
+    }
+    pub fn picture_dir() -> Option<PathBuf> {
+        Some(test_root().join("home").join("Pictures"))
+    }
+    pub fn audio_dir() -> Option<PathBuf> {
+        Some(test_root().join("home").join("Music"))
+    }
+    pub fn video_dir() -> Option<PathBuf> {
+        Some(test_root().join("home").join("Videos"))
     }
     /// Tests see none of them set, so the folder comes from the test home.
     pub fn folder_var(_name: &str) -> Option<std::ffi::OsString> {
@@ -107,6 +125,18 @@ pub fn desktop_dir() -> Option<PathBuf> {
 
 pub fn document_dir() -> Option<PathBuf> {
     real::document_dir()
+}
+
+pub fn picture_dir() -> Option<PathBuf> {
+    real::picture_dir()
+}
+
+pub fn audio_dir() -> Option<PathBuf> {
+    real::audio_dir()
+}
+
+pub fn video_dir() -> Option<PathBuf> {
+    real::video_dir()
 }
 
 /// An environment variable naming one of the user's folders, when it's set and not empty

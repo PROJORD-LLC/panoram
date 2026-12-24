@@ -56,8 +56,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::lock;
 
 pub(crate) mod censor;
+mod events;
 mod keyframes;
 mod os;
+mod procs;
 pub mod said;
 mod session;
 mod thin;
@@ -455,6 +457,15 @@ fn active() -> bool {
 /// The tester accepted the current tester terms (asked again when they change).
 pub fn terms_current() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.terms >= TERMS_VERSION))
+}
+
+/// The first Training Terms version that lists launch events (events.rs): they're recorded only
+/// for members who agreed to it, and from it on.
+pub const EVENTS_TERMS: u32 = 6;
+
+/// The member agreed to Training Terms that list launch events.
+fn events_agreed() -> bool {
+    test_only().is_some() || with(false, |s| s.as_ref().is_some_and(|s| s.terms >= EVENTS_TERMS))
 }
 
 /// A member agrees to the current Training Terms (they changed since joining). The service is
@@ -1261,6 +1272,10 @@ mod imp {
         /// Full-size pictures at clicks and typing (keyframes.rs).
         keyframes: keyframes::Writer,
         policy: keyframes::Policy,
+        /// Programs started by a click or key (events.rs), and whether they were watched for the
+        /// whole clip (the member agreed to the terms that list them).
+        events: Vec<serde_json::Value>,
+        events_watched: bool,
         /// What censoring did (censor.rs).
         censor: CensorCount,
         /// The key its checkpoints are locked with (None: no credential store, no checkpoints),
@@ -1403,6 +1418,11 @@ mod imp {
         if let Some(k) = keys {
             meta["keyframes"] = k;
             meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
+        }
+        // There whenever events were watched: empty means none happened, missing means not known.
+        if o.events_watched {
+            meta["events"] = serde_json::json!(o.events);
+            meta["events_note"] = serde_json::json!(events::NOTE);
         }
         if o.autoplay_frames + o.takeover_frames > 0 {
             meta["autoplay"] = serde_json::json!({
@@ -1629,6 +1649,7 @@ mod imp {
     pub fn record_loop() {
         os::dpi_aware();
         recover_unfinished();
+        events::start();
         let mut watch = Watch::new();
         watch.guard.start();
         // While nothing is being recorded, the window in front is checked this often.
@@ -1931,6 +1952,8 @@ mod imp {
                             goals: Vec::new(),
                             keyframes,
                             policy: keyframes::Policy::default(),
+                            events: vec![],
+                            events_watched: events_agreed(),
                             censor: CensorCount::default(),
                             resume: resume_key(),
                             marked: Instant::now(),
@@ -1976,6 +1999,25 @@ mod imp {
                 continue;
             }
             let line_t = o.clip.last_line_t;
+            // A click or key: a program starting just after came from it (events.rs).
+            if !clicked.is_empty() || inputs.key_presses() > 0 {
+                events::input(events::Input {
+                    at: Instant::now(),
+                    actors: inputs.step_actors(crate::actor::current()),
+                    careful: place.is_some(),
+                    clip: o.id.clone(),
+                    program: o.program.clone(),
+                });
+            }
+            for f in events::take() {
+                if o.events_watched && o.events.len() < events::MAX_PER_CLIP {
+                    let ago = f.at.elapsed().as_millis() as i64;
+                    let mut e = f.event;
+                    e["t"] = serde_json::json!(o.clip.now_ms() as i64 - ago);
+                    e["unix_ms"] = serde_json::json!(chrono::Local::now().timestamp_millis() - ago);
+                    o.events.push(e);
+                }
+            }
             let now_full = grab.full_shared();
             if let Some(kind) = keyframe {
                 // Training can't use steps by models whose makers don't allow it: no keyframe.
