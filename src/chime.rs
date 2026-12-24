@@ -393,9 +393,18 @@ pub fn ring() {
         stop_ring();
     });
     let _ = std::thread::Builder::new().name("timer-ring".into()).spawn(|| {
-        if ring_loop(samples_of(Played::TimerRing)).is_none() {
-            // No speakers: nothing sounds, and nothing is left ringing.
-            RINGING.store(false, Ordering::SeqCst);
+        // On the speakers in use, moving with them, until it's stopped.
+        while RINGING.load(Ordering::SeqCst) {
+            match ring_loop(samples_of(Played::TimerRing)) {
+                Ok(RingEnd::Stopped) => break,
+                // A moment for the system to settle on the new speakers.
+                Ok(RingEnd::Moved) => std::thread::sleep(Duration::from_millis(200)),
+                Err(why) => {
+                    // Nothing can sound: nothing is left ringing, and the log says why.
+                    crate::logs::append("clock", &format!("couldn't ring: {why}"));
+                    RINGING.store(false, Ordering::SeqCst);
+                }
+            }
         }
     });
 }
@@ -429,99 +438,181 @@ fn ring_pos(i: usize, step: f64, n: usize) -> (usize, usize, f32) {
     (k, (k + 1) % n, (pos - k as f64) as f32)
 }
 
-/// Plays the ring on this thread, looped, until [`RINGING`] goes false, then fades it out over
-/// a moment. None when there's no way to play it.
-fn ring_loop(samples: &[u8]) -> Option<()> {
+/// What the ring sends to the speakers, frame by frame, at a device's rate and channels: the
+/// owner's sound looped back to back, its Alert rise, the turn down while someone talks, the
+/// fade out once stopped. The speakers' callback and the tests both take their samples from
+/// here, and pass each through safe listening.
+struct RingSound {
+    src: Vec<[f32; 2]>,
+    out_ch: usize,
+    out_rate: usize,
+    step: f64,
+    lead: usize,
+    ramp: f32,
+    out_step: f32,
+    /// Its class's level, reached by the rise (an Alert's), worked out once.
+    end: f32,
+    alert: bool,
+    /// Device frames sent so far, and the talk-down gain now.
+    at: usize,
+    gain: f32,
+}
+
+impl RingSound {
+    /// None when the ring has no samples.
+    fn new(samples: &[u8], out_rate: usize, out_ch: usize) -> Option<RingSound> {
+        let src: Vec<[f32; 2]> = samples
+            .chunks_exact(4)
+            .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
+            .collect();
+        if src.is_empty() || out_rate == 0 {
+            return None;
+        }
+        let out_ch = out_ch.max(1);
+        Some(RingSound {
+            src,
+            out_ch,
+            out_rate,
+            step: RATE as f64 / out_rate as f64,
+            lead: out_rate * LEAD_MS / 1000,
+            ramp: 1.0 / (RING_RAMP_S * out_rate as f32),
+            out_step: 1.0 / (RING_OUT_S * out_rate as f32),
+            end: gain(Played::TimerRing),
+            alert: level(Played::TimerRing) == Level::Alert,
+            at: 0,
+            gain: 1.0,
+        })
+    }
+
+    /// The next `len` interleaved samples, handed to `out` by index: ringing while `on`, faded
+    /// out once it isn't, turned down while `ducked`.
+    fn fill(&mut self, on: bool, ducked: bool, out: &mut dyn FnMut(usize, f32), len: usize) {
+        let frames = len / self.out_ch;
+        let start = self.at;
+        self.at += frames;
+        let target = if ducked { RING_DUCKED } else { 1.0 };
+        for n in 0..frames {
+            self.gain = if on { self.gain + (target - self.gain).clamp(-self.ramp, self.ramp) } else { (self.gain - self.out_step).max(0.0) };
+            let [l, r] = match (start + n).checked_sub(self.lead) {
+                None => [0.0, 0.0],
+                Some(i) => {
+                    let (k, k1, f) = ring_pos(i, self.step, self.src.len());
+                    let (a, b) = (self.src[k], self.src[k1]);
+                    // The Alert's rise, from when the ring's first sample sounds.
+                    let g = self.gain * if self.alert { rise(self.end, i as f32 / self.out_rate as f32) } else { self.end };
+                    [(a[0] + (b[0] - a[0]) * f) * g, (a[1] + (b[1] - a[1]) * f) * g]
+                }
+            };
+            for c in 0..self.out_ch {
+                let v = match (self.out_ch, c) {
+                    (1, _) => 0.5 * (l + r),
+                    (_, 0) => l,
+                    (_, 1) => r,
+                    _ => 0.0,
+                };
+                out(n * self.out_ch + c, v);
+            }
+        }
+    }
+}
+
+/// How one stream of the ring ended.
+#[derive(Debug, PartialEq)]
+enum RingEnd {
+    /// Stopped: nothing more to play.
+    Stopped,
+    /// Its speakers stopped while it rang: it carries on on the speakers in use now.
+    Moved,
+}
+
+/// The default speakers' name, for the log.
+fn default_speakers() -> Option<(cpal::Device, String)> {
     let device = crate::audio_devices::output()?;
-    let config = device.default_output_config().ok()?;
+    let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
+    Some((device, name))
+}
+
+/// Whether a stream's error means its sound stopped (the speakers went, or changed and the
+/// stream wasn't moved with them), rather than a glitch it plays on through.
+fn stream_ended(e: &cpal::Error) -> bool {
+    !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged)
+}
+
+/// Plays the ring on this thread, looped, until [`RINGING`] goes false, then fades it out over a
+/// moment. Ends as [`RingEnd::Moved`] when its speakers stop (unplugged, switched off, or the
+/// default speakers changed: Windows ends a stream then). Err says why when it can't play at all.
+fn ring_loop(samples: &[u8]) -> Result<RingEnd, String> {
+    let (device, name) = default_speakers().ok_or("no speakers to play on")?;
+    let config = device.default_output_config().map_err(|e| format!("the speakers gave no format ({e})"))?;
     let format = config.sample_format();
     let config = config.config();
     let out_ch = config.channels as usize;
     let out_rate = config.sample_rate as usize;
-    let src: Arc<Vec<[f32; 2]>> = Arc::new(
-        samples
-            .chunks_exact(4)
-            .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
-            .collect(),
-    );
-    if src.is_empty() {
-        return None;
-    }
-    let step = RATE as f64 / out_rate as f64;
-    let lead = out_rate * LEAD_MS / 1000;
-    let (ramp, out_step) = (1.0 / (RING_RAMP_S * out_rate as f32), 1.0 / (RING_OUT_S * out_rate as f32));
-    let at = Arc::new(AtomicUsize::new(0));
-    // Its class's level, reached by the rise (an Alert's), worked out once.
-    let end = gain(Played::TimerRing);
-    let alert = level(Played::TimerRing) == Level::Alert;
-    let fill = {
-        let (at, src) = (at.clone(), src.clone());
-        let mut gain = 1.0f32;
-        move |out: &mut dyn FnMut(usize, f32), len: usize| {
-            let frames = len / out_ch.max(1);
-            let start = at.fetch_add(frames, Ordering::Relaxed);
-            let (on, target) = (RINGING.load(Ordering::Relaxed), if RING_DUCK.load(Ordering::Relaxed) { RING_DUCKED } else { 1.0 });
-            for n in 0..frames {
-                gain = if on { gain + (target - gain).clamp(-ramp, ramp) } else { (gain - out_step).max(0.0) };
-                let [l, r] = match (start + n).checked_sub(lead) {
-                    None => [0.0, 0.0],
-                    Some(i) => {
-                        let (k, k1, f) = ring_pos(i, step, src.len());
-                        let (a, b) = (src[k], src[k1]);
-                        // The Alert's rise, from when the ring's first sample sounds.
-                        let g = gain * if alert { rise(end, i as f32 / out_rate as f32) } else { end };
-                        [(a[0] + (b[0] - a[0]) * f) * g, (a[1] + (b[1] - a[1]) * f) * g]
-                    }
-                };
-                for c in 0..out_ch {
-                    let v = match (out_ch, c) {
-                        (1, _) => 0.5 * (l + r),
-                        (_, 0) => l,
-                        (_, 1) => r,
-                        _ => 0.0,
-                    };
-                    out(n * out_ch + c, v);
-                }
-            }
-        }
-    };
+    let mut sound = RingSound::new(samples, out_rate, out_ch).ok_or("the ring has no sound")?;
     // What goes to the speakers, for the echo canceller where they can't be recorded
     // (playback.rs), so a stop word is heard over the ring.
     let mut tap = crate::playback::own::Tap::new(out_rate, out_ch);
     // Safe listening (safe_listening/guard.rs) holds over the Alert level too.
     let mut guard = crate::safe_listening::Guard::new(out_rate as u32, out_ch);
-    let mut fill = fill;
+    // Set when the stream reports its speakers gone.
+    let lost = Arc::new(AtomicBool::new(false));
+    let on_error = {
+        let lost = lost.clone();
+        move |e: cpal::Error| {
+            if stream_ended(&e) {
+                crate::logs::append("clock", &format!("the ring's speakers stopped ({e}): ringing on the ones in use now"));
+                lost.store(true, Ordering::SeqCst);
+            }
+        }
+    };
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config,
             move |d: &mut [f32], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
+                let (on, ducked) = (RINGING.load(Ordering::Relaxed), RING_DUCK.load(Ordering::Relaxed));
+                sound.fill(on, ducked, &mut |i, v| { let v = guard.next(v); d[i] = v; tap.sample(i, v) }, len);
                 tap.send()
             },
-            |_| {},
+            on_error.clone(),
             None,
         ),
         cpal::SampleFormat::I16 => device.build_output_stream(
             config,
             move |d: &mut [i16], _: &_| {
                 let len = d.len();
-                fill(&mut |i, v| { let v = guard.next(v); d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16; tap.sample(i, v) }, len);
+                let (on, ducked) = (RINGING.load(Ordering::Relaxed), RING_DUCK.load(Ordering::Relaxed));
+                sound.fill(on, ducked, &mut |i, v| { let v = guard.next(v); d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16; tap.sample(i, v) }, len);
                 tap.send()
             },
-            |_| {},
+            on_error.clone(),
             None,
         ),
-        _ => return None,
+        cpal::SampleFormat::U16 => device.build_output_stream(
+            config,
+            move |d: &mut [u16], _: &_| {
+                let len = d.len();
+                let (on, ducked) = (RINGING.load(Ordering::Relaxed), RING_DUCK.load(Ordering::Relaxed));
+                sound.fill(on, ducked, &mut |i, v| { let v = guard.next(v); d[i] = ((v.clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16; tap.sample(i, v) }, len);
+                tap.send()
+            },
+            on_error,
+            None,
+        ),
+        other => return Err(format!("the speakers take {other:?} samples, which it can't play")),
     }
-    .ok()?;
-    stream.play().ok()?;
+    .map_err(|e| format!("the speakers refused it ({e})"))?;
+    stream.play().map_err(|e| format!("the speakers wouldn't start ({e})"))?;
+    crate::logs::append("clock", &format!("ringing on {}", if name.is_empty() { "the default speakers" } else { &name }));
     while RINGING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(20));
+        if lost.load(Ordering::SeqCst) {
+            return Ok(RingEnd::Moved);
+        }
     }
     // The fade out, then the device's own delay (Bluetooth plays behind what's handed over).
     std::thread::sleep(Duration::from_millis((RING_OUT_S * 1000.0) as u64 + 100));
-    Some(())
+    Ok(RingEnd::Stopped)
 }
 
 /// Plays 16-bit stereo samples at [`RATE`] on this thread until they end, at `gain` (its level
@@ -780,6 +871,41 @@ mod tests {
         }
         // Normal sounds don't rise.
         assert_eq!(gain_at(Played::Chime(Sound::Start), 0.0), 1.0);
+    }
+
+    /// What the speakers get from a ring: from its first moment, under Pano's line (turned down)
+    /// and after it, it sounds, loud enough to hear over Pano's voice once that ends, and it keeps
+    /// ringing for as long as it isn't stopped; stopped, it goes silent within a moment.
+    #[test]
+    fn the_ring_sounds_until_stopped() {
+        // Speakers at 48 kHz, 44.1 kHz, 5.1, and a Bluetooth headset while its microphone is on
+        // (one channel at 16 kHz).
+        for (rate, ch) in [(48_000, 2), (44_100, 2), (48_000, 6), (16_000, 1)] {
+            let mut sound = RingSound::new(samples_of(Played::TimerRing), rate, ch).unwrap();
+            // Through safe listening, as the speakers' callback does.
+            let mut guard = crate::safe_listening::Guard::new(rate as u32, ch);
+            // Two seconds a window: longer than one round of the ring, its end silence included.
+            let block = rate / 100;
+            let mut level_db = |sound: &mut RingSound, on: bool, ducked: bool| {
+                let (mut sum, mut n) = (0f64, 0usize);
+                for _ in 0..200 {
+                    sound.fill(on, ducked, &mut |i, v| { let v = guard.next(v); if i % ch == 0 { sum += (v as f64).powi(2); n += 1 } }, block * ch);
+                }
+                10.0 * (sum / n.max(1) as f64 + 1e-20).log10()
+            };
+            // Pano says which timer it was (about 2 s), the ring turned down under it.
+            let under = level_db(&mut sound, true, true);
+            // Then the ring alone, for a minute.
+            let after: Vec<f64> = (0..30).map(|_| level_db(&mut sound, true, false)).collect();
+            println!("ring at {rate} Hz x{ch}: {under:.1} dB under Pano's line, then {:.1} to {:.1} dB", after[0], after.iter().cloned().fold(f64::MIN, f64::max));
+            assert!(under > -45.0, "{rate} Hz x{ch}: silent under Pano's line ({under:.1} dB)");
+            for (i, db) in after.iter().enumerate() {
+                assert!(*db > -30.0, "{rate} Hz x{ch}: too quiet {} s after Pano's line ({db:.1} dB)", 2 * i);
+            }
+            let stopped = level_db(&mut sound, false, false);
+            let silent = level_db(&mut sound, false, false);
+            assert!(stopped < after[29] && silent < -90.0, "{rate} Hz x{ch}: still sounding once stopped ({silent:.1} dB)");
+        }
     }
 
     /// Ringing is one loop however many timers end, and stopping says whether it rang. A new
