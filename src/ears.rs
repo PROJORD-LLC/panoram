@@ -6,12 +6,12 @@ use crate::meter::{self, VoiceMeter};
 use crate::voice::Echo;
 use crate::ui_state::UiHandle;
 use crate::whisper::{self, Stt};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const FRAME_MS: usize = 30;
@@ -218,6 +218,8 @@ pub fn spawn(
 
 /// The microphone as Panoram listens to it, awake (here) or asleep (sleep.rs): mono chunks on
 /// `rx` at `rate`, with what the speakers play taken out first (aec.rs) where it can be recorded.
+/// It moves to another microphone or speakers when they're picked (audio_devices.rs `hold`),
+/// and `rx` carries on from the new ones.
 pub(crate) struct Mic {
     pub rx: Receiver<Vec<f32>>,
     pub rate: usize,
@@ -225,37 +227,56 @@ pub(crate) struct Mic {
     /// transcriptions are checked against.
     pub playback: Option<crate::playback::Playback>,
     /// Closing it (dropping) stops the microphone.
-    pub stream: cpal::Stream,
+    pub held: crate::audio_devices::Held,
 }
 
 /// Opens the default microphone and starts it.
 pub(crate) fn open_mic() -> Result<Mic> {
-    let device = crate::audio_devices::input()
-        .ok_or_else(|| anyhow!("no microphone found"))?;
-    let supported = device.default_input_config()?;
+    let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
+    // Also record what the speakers play: the echo canceller takes it out of the microphone's
+    // sound (aec.rs), and what's left is checked against it again after transcription.
+    let pb = crate::playback::Playback::unopened();
+    let first_heard: Arc<Mutex<Option<bool>>> = Arc::default();
+    let heard = first_heard.clone();
+    let p = pb.clone();
+    let held = crate::audio_devices::hold("microphone", crate::audio_devices::On::Both, move |lost| {
+        let playback = p.open(lost).ok();
+        let first = {
+            let mut h = heard.lock().unwrap_or_else(|e| e.into_inner());
+            let first = h.is_none();
+            h.get_or_insert(playback.is_some());
+            first
+        };
+        if first {
+            crate::device::note("hears_computer", playback.is_some());
+            if let Some(tell) = HEARS_COMPUTER.lock().ok().and_then(|mut t| t.take()) {
+                let _ = tell.send(playback.is_some());
+            }
+        }
+        let mic = mic_stream(&p, playback.is_some(), &tx, lost)?;
+        Ok((playback, mic))
+    })
+    .map_err(|e| anyhow!(e))?;
+    let heard = first_heard.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(false);
+    Ok(Mic { rx, rate: crate::aec::OUT_RATE, playback: heard.then_some(pb), held })
+}
+
+/// One stream on the microphone in use, its sound cleaned by a canceller of its own and sent on
+/// `tx`: against what `pb` records of the speakers when `hears` them, or Panoram's own sound.
+fn mic_stream(pb: &crate::playback::Playback, hears: bool, tx: &Sender<Vec<f32>>, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
+    let device = crate::audio_devices::input().ok_or("no microphone found")?;
+    let supported = device.default_input_config().map_err(|e| e.to_string())?;
     let format = supported.sample_format();
     let config = supported.config();
     let channels = config.channels as usize;
     let mic_rate = config.sample_rate as usize;
-    let (tx, rx) = crossbeam_channel::unbounded::<Vec<f32>>();
-    // Also record what the speakers play: the echo canceller takes it out of the microphone's
-    // sound (aec.rs), and what's left is checked against it again after transcription.
-    let playback = crate::playback::Playback::start();
-    crate::device::note("hears_computer", playback.is_some());
     // The microphone's chunks go to the canceller stamped, and the cleaned sound comes out at its
-    // rate.
+    // rate. It ends with this stream.
     let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<(std::time::Instant, Vec<f32>)>();
     // Where the speakers can't be recorded, Panoram's own sound is the reference instead
     // (playback.rs `own`): at least its voice, chimes and clips are taken out.
-    let (reference, ref_rate) = match &playback {
-        Some(pb) => (pb.subscribe(), pb.rate),
-        None => (crate::playback::own::subscribe(), crate::playback::own::RATE),
-    };
+    let (reference, ref_rate) = if hears { (pb.subscribe(), pb.rate()) } else { (crate::playback::own::subscribe(), crate::playback::own::RATE) };
     crate::aec::spawn(raw_rx, mic_rate, reference, ref_rate, tx.clone());
-    let rate = crate::aec::OUT_RATE;
-    if let Some(tell) = HEARS_COMPUTER.lock().ok().and_then(|mut t| t.take()) {
-        let _ = tell.send(playback.is_some());
-    }
     let deliver = move |mono: Vec<f32>| {
         let _ = raw_tx.send((std::time::Instant::now(), mono));
     };
@@ -266,29 +287,30 @@ pub(crate) fn open_mic() -> Result<Mic> {
             device.build_input_stream(
                 config.clone(),
                 move |d: &[f32], _: &_| deliver(to_mono(d.iter().copied(), channels)),
-                |e| eprintln!("audio stream error: {e}"),
+                crate::audio_devices::lost_on(lost, "microphone"),
                 None,
-            )?
+            )
         }
         cpal::SampleFormat::I16 => {
             let deliver = deliver.clone();
             device.build_input_stream(
                 config.clone(),
                 move |d: &[i16], _: &_| deliver(to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels)),
-                |e| eprintln!("audio stream error: {e}"),
+                crate::audio_devices::lost_on(lost, "microphone"),
                 None,
-            )?
+            )
         }
         cpal::SampleFormat::U16 => device.build_input_stream(
             config.clone(),
             move |d: &[u16], _: &_| deliver(to_mono(d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0), channels)),
-            |e| eprintln!("audio stream error: {e}"),
+            crate::audio_devices::lost_on(lost, "microphone"),
             None,
-        )?,
-        other => bail!("unsupported microphone sample format {other:?}"),
-    };
-    stream.play()?;
-    Ok(Mic { rx, rate, playback, stream })
+        ),
+        other => return Err(format!("unsupported microphone sample format {other:?}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(stream)
 }
 
 fn run(
@@ -310,7 +332,7 @@ fn run(
     stt.set_language(lang)?;
     crate::device::note("speech", stt.describe());
 
-    let Mic { rx, rate, playback, stream } = open_mic()?;
+    let Mic { rx, rate, playback, held } = open_mic()?;
     if playback.is_some() {
         ui.log("Also listening to this computer's own sound, to take it out of what the microphone hears.");
     } else {
@@ -567,7 +589,7 @@ fn run(
         ui.status("Listening");
         done
     });
-    drop(stream);
+    drop(held);
     Ok(())
 }
 
@@ -617,7 +639,7 @@ fn without_playback(
     if !crate::playback::audible(&played) {
         return heard.to_string();
     }
-    let played_text = match stt.transcribe(&resample_to_16k(&played, pb.rate)) {
+    let played_text = match stt.transcribe(&resample_to_16k(&played, pb.rate())) {
         Ok(t) if !t.trim().is_empty() && !whisper::is_hallucination(&t) => t,
         _ => return heard.to_string(),
     };

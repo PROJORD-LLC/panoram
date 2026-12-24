@@ -271,7 +271,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
     let mut detector = Detector::load()?;
     // The same microphone path as when awake, echo cancellation included (ears.rs `open_mic`):
     // Pano's own voice, a video or music from the speakers stays out of what's checked.
-    let ears::Mic { rx, rate, playback: _playback, stream } = ears::open_mic()?;
+    let ears::Mic { rx, rate, playback: _playback, held } = ears::open_mic()?;
     let meter = VoiceMeter::new();
     let mut waking = Waking::default();
     let pitched = std::cell::Cell::new(0usize);
@@ -403,7 +403,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
             }
         },
     );
-    drop(stream);
+    drop(held);
     Ok(())
 }
 

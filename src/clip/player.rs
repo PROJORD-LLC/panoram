@@ -212,26 +212,53 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "That clip is too big to play here, or its download broke off.".to_string())
 }
 
-/// The speakers, fed from a queue of samples at the device's rate and channel count.
+/// The speakers, fed from a queue of samples at the device's rate and channel count. They move
+/// to others when they're picked (audio_devices.rs `hold`), which may take another rate.
 struct Out {
     queue: Arc<Mutex<VecDeque<f32>>>,
     /// Frames the speakers have played.
     played: Arc<AtomicU64>,
+    fmt: Arc<Mutex<Fmt>>,
+    _held: crate::audio_devices::Held,
+}
+
+/// The speakers' rate and channel count, and how many times they've opened: each opening is on
+/// the speakers in use then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fmt {
     rate: u32,
     channels: usize,
-    _stream: cpal::Stream,
+    opened: u64,
+}
+
+impl Out {
+    fn fmt(&self) -> Fmt {
+        *self.fmt.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// Opens the speakers, with safe listening's guard on the way out: `steady` is the clip's gain
 /// once it's measured whole.
 fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
-    let device = crate::audio_devices::output()?;
-    let config = device.default_output_config().ok()?;
+    let queue: Arc<Mutex<VecDeque<f32>>> = Arc::default();
+    let played = Arc::new(AtomicU64::new(0));
+    let fmt = Arc::new(Mutex::new(Fmt { rate: 0, channels: 0, opened: 0 }));
+    let (q, p, f) = (queue.clone(), played.clone(), fmt.clone());
+    let held = crate::audio_devices::hold("clip", crate::audio_devices::On::Speakers, move |lost| open_stream(&q, &p, &f, steady.clone(), lost)).ok()?;
+    Some(Out { queue, played, fmt, _held: held })
+}
+
+/// One stream on the speakers in use, playing from `queue`. What's queued was made for the
+/// speakers before, so it's dropped; the player makes it again for these ([`Fmt`]).
+fn open_stream(queue: &Arc<Mutex<VecDeque<f32>>>, played: &Arc<AtomicU64>, fmt: &Mutex<Fmt>, steady: crate::safe_listening::Steady, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
+    let device = crate::audio_devices::output().ok_or("no speakers")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
     let format = config.sample_format();
     let config = config.config();
     let ch = config.channels as usize;
-    let queue: Arc<Mutex<VecDeque<f32>>> = Arc::default();
-    let played = Arc::new(AtomicU64::new(0));
+    if let Ok(mut q) = queue.lock() {
+        q.clear();
+    }
     let fill = {
         let (queue, played) = (queue.clone(), played.clone());
         // Down and up with the talk-over fade (crate::fade, Panoram's one fade).
@@ -285,7 +312,7 @@ fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
                     tap.send()
                 }
             },
-            |_| {},
+            crate::audio_devices::lost_on(lost, "clip"),
             None,
         ),
         cpal::SampleFormat::I16 => device.build_output_stream(
@@ -297,7 +324,7 @@ fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
                     fill(&mut |i, v| d[i] = (guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i16, len)
                 }
             },
-            |_| {},
+            crate::audio_devices::lost_on(lost, "clip"),
             None,
         ),
         cpal::SampleFormat::U16 => device.build_output_stream(
@@ -309,14 +336,17 @@ fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
                     fill(&mut |i, v| d[i] = ((guard.next(v).clamp(-1.0, 1.0) * 32767.0) as i32 + 32768) as u16, len)
                 }
             },
-            |_| {},
+            crate::audio_devices::lost_on(lost, "clip"),
             None,
         ),
-        _ => return None,
+        f => return Err(format!("the speakers take {f:?} samples")),
     }
-    .ok()?;
-    stream.play().ok()?;
-    Some(Out { queue, played, rate: config.sample_rate, channels: ch, _stream: stream })
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    if let Ok(mut f) = fmt.lock() {
+        *f = Fmt { rate: config.sample_rate, channels: ch, opened: f.opened + 1 };
+    }
+    Ok(stream)
 }
 
 /// Turns decoded samples (`from_rate`, `from_ch` interleaved) into the speakers' rate and channel
@@ -446,8 +476,10 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
     crate::media::clip_changed();
     let _ = started.send(Ok(()));
 
-    let mut rs = match (&out, info.audio) {
-        (Some(o), Some((rate, ch))) => Some(Resampler::new(rate, ch as usize, o.rate, o.channels)),
+    // The speakers' format the queued sound is made for.
+    let mut fmt = out.as_ref().map(|o| o.fmt());
+    let mut rs = match (fmt, info.audio) {
+        (Some(f), Some((rate, ch))) => Some(Resampler::new(rate, ch as usize, f.rate, f.channels)),
         _ => None,
     };
     // The clock: seconds in at `base_played` speaker frames (or at `wall`, with no sound).
@@ -464,14 +496,14 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
         if !current(gen) {
             break;
         }
-        let (paused, seek_to) = match SHARED.lock() {
+        let (paused, mut seek_to) = match SHARED.lock() {
             Ok(mut s) => (s.paused, s.seek_to.take()),
             Err(_) => break,
         };
         // Where the clip is now.
-        let now_secs = match &out {
-            Some(o) => base + (o.played.load(Ordering::Relaxed) - base_played) as f64 / o.rate as f64,
-            None => {
+        let now_secs = match (&out, fmt) {
+            (Some(o), Some(f)) => base + o.played.load(Ordering::Relaxed).saturating_sub(base_played) as f64 / f.rate.max(1) as f64,
+            _ => {
                 match (paused, wall_paused) {
                     (true, None) => wall_paused = Some(Instant::now()),
                     (false, Some(p)) => {
@@ -483,6 +515,17 @@ fn run(clip: Clip, gen: u64, started: std::sync::mpsc::Sender<Result<(), String>
                 base + wall_paused.unwrap_or_else(Instant::now).duration_since(wall).as_secs_f64()
             }
         };
+        // Other speakers: the sound carries on from here, made for their rate.
+        if let (Some(o), Some(f)) = (&out, fmt) {
+            let now = o.fmt();
+            if now.opened != f.opened {
+                fmt = Some(now);
+                if let (Some((rate, ch)), Some(r)) = (info.audio, rs.as_mut()) {
+                    *r = Resampler::new(rate, ch as usize, now.rate, now.channels);
+                }
+                seek_to = seek_to.or(Some(now_secs));
+            }
+        }
         if let Some(to) = seek_to {
             let to = if info.duration > 0.0 { to.min(info.duration - 0.05).max(0.0) } else { to };
             if dec.seek(to).is_ok() {

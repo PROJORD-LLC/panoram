@@ -6,45 +6,70 @@
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How much recent playback to keep.
 const KEEP: Duration = Duration::from_secs(30);
 
+/// What the speakers play, kept whichever speakers are in use: it's recorded again from new ones
+/// as they're picked (audio_devices.rs `hold`). A clone shares the same recording.
+#[derive(Clone)]
 pub struct Playback {
     /// Mono chunks, each stamped with when it arrived.
     chunks: Arc<Mutex<VecDeque<(Instant, Vec<f32>)>>>,
     /// Where each chunk also goes as it arrives, once the echo canceller asks (aec.rs).
     live: Arc<Mutex<Option<crossbeam_channel::Sender<(Instant, Vec<f32>)>>>>,
-    pub rate: usize,
-    _stream: cpal::Stream,
+    /// The rate of the speakers it records now.
+    rate: Arc<AtomicUsize>,
+    /// The recording, when this keeps its own (not the microphone's, ears.rs).
+    _held: Option<Arc<crate::audio_devices::Held>>,
 }
 
 impl Playback {
     /// Starts recording what the speakers play. None where that isn't possible.
     pub fn start() -> Option<Playback> {
+        let pb = Playback::unopened();
+        let p = pb.clone();
+        let held = crate::audio_devices::hold("playback", crate::audio_devices::On::Speakers, move |lost| p.open(lost)).ok()?;
+        Some(Playback { _held: Some(Arc::new(held)), ..pb })
+    }
+
+    /// One that records nothing until [`Playback::open`] opens a stream for it.
+    pub(crate) fn unopened() -> Playback {
+        Playback { chunks: Arc::default(), live: Arc::default(), rate: Arc::new(AtomicUsize::new(0)), _held: None }
+    }
+
+    /// The rate of the speakers it records now.
+    pub fn rate(&self) -> usize {
+        self.rate.load(Ordering::Relaxed)
+    }
+
+    /// Records the speakers in use now into this, for as long as the stream is kept. Err where
+    /// that isn't possible.
+    pub(crate) fn open(&self, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
         let (device, config) = if cfg!(any(windows, target_os = "macos")) {
             // Opening the speakers as an input records what they play.
-            let d = crate::audio_devices::output()?;
-            let c = d.default_output_config().ok()?;
+            let d = crate::audio_devices::output().ok_or("no speakers")?;
+            let c = d.default_output_config().map_err(|e| e.to_string())?;
             (d, c)
         } else {
-            let d = crate::audio_devices::inputs().into_iter().find(|d| {
-                d.description().is_ok_and(|n| n.name().to_lowercase().contains("monitor"))
-            })?;
-            let c = d.default_input_config().ok()?;
+            let d = crate::audio_devices::inputs()
+                .into_iter()
+                .find(|d| d.description().is_ok_and(|n| n.name().to_lowercase().contains("monitor")))
+                .ok_or("no monitor of the speakers")?;
+            let c = d.default_input_config().map_err(|e| e.to_string())?;
             (d, c)
         };
         let format = config.sample_format();
         let config = config.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate as usize;
-        let chunks: Arc<Mutex<VecDeque<(Instant, Vec<f32>)>>> = Arc::default();
-        let live: Arc<Mutex<Option<crossbeam_channel::Sender<(Instant, Vec<f32>)>>>> = Arc::default();
+        self.rate.store(rate, Ordering::Relaxed);
         let push = {
-            let chunks = chunks.clone();
-            let live = live.clone();
+            let chunks = self.chunks.clone();
+            let live = self.live.clone();
             move |mono: Vec<f32>| {
                 let now = Instant::now();
                 if let Ok(mut l) = live.lock() {
@@ -70,7 +95,7 @@ impl Playback {
                         crate::safe_listening::apps::feed(d.iter().copied(), channels, rate as u32);
                         push(crate::ears::to_mono(d.iter().copied(), channels))
                     },
-                    |e| eprintln!("playback stream error: {e}"),
+                    crate::audio_devices::lost_on(lost, "playback"),
                     None,
                 )
             }
@@ -80,19 +105,14 @@ impl Playback {
                     crate::safe_listening::apps::feed(d.iter().map(|&s| s as f32 / 32768.0), channels, rate as u32);
                     push(crate::ears::to_mono(d.iter().map(|&s| s as f32 / 32768.0), channels))
                 },
-                |e| eprintln!("playback stream error: {e}"),
+                crate::audio_devices::lost_on(lost, "playback"),
                 None,
             ),
-            _ => return None,
+            f => return Err(format!("the speakers give {f:?} samples")),
         }
-        .ok()?;
-        stream.play().ok()?;
-        Some(Playback {
-            chunks,
-            live,
-            rate,
-            _stream: stream,
-        })
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(stream)
     }
 
     /// Each chunk from now on, stamped with when it arrived, for the echo canceller. Asking
