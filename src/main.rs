@@ -318,6 +318,12 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // What projord-ai's route comparison measures Projord's own model against.
+    if std::env::args().nth(1).as_deref() == Some("--dump-routes") {
+        println!("{}", projord::dump_routes());
+        return Ok(());
+    }
+
     // What Projord Gate is trained on: the router request Panoram sends (projord-ai/training/gate).
     if std::env::args().nth(1).as_deref() == Some("--dump-router-spec") {
         if let Err(e) = taskset::dump_router_spec() {
@@ -705,6 +711,7 @@ impl App {
         cfg.usage_asked |= cfg.share_usage;
         telemetry::set_enabled(cfg.share_usage);
         projord::set_own_model(!cfg.projord_model_off);
+        projord::start_places();
         voice::set_enabled(cfg.speak_replies);
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
