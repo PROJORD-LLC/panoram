@@ -165,6 +165,13 @@ fn place_before(before: Option<&str>, base: &[Route]) -> usize {
 /// `GET /api/projord-model/place`; None: after them all.
 static PLACES: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
 
+/// The share of a level's tasks where Projord's own model goes first whatever its place (owner,
+/// Dec 24, 2026: "sometimes Projord AI is randomly picked over the others, like an A/B test"), from
+/// the same answer's `explore`; 0 until it's read. Only for Training Program members ([`explores`]).
+static EXPLORE: Mutex<[f32; 3]> = Mutex::new([0.0; 3]);
+/// The most any level's share may be, whatever the server says.
+const MOST_EXPLORE: f32 = 0.5;
+
 fn level_index(level: Level) -> usize {
     match level {
         Level::Simple => 0,
@@ -203,6 +210,50 @@ fn parse_places(v: &Value) -> Option<([Option<String>; 3], u64)> {
     Some((out, refresh))
 }
 
+/// Each level's share of tasks where Projord's own model goes first (`levels.<level>.explore`, 0 to
+/// [`MOST_EXPLORE`]); a level without one, or anything that isn't a number, is 0.
+fn parse_explore(v: &Value) -> [f32; 3] {
+    let mut out = [0.0; 3];
+    for level in LEVELS {
+        let share = v["levels"][level_name(level)]["explore"].as_f64().unwrap_or(0.0) as f32;
+        out[level_index(level)] = if share.is_finite() { share.clamp(0.0, MOST_EXPLORE) } else { 0.0 };
+    }
+    out
+}
+
+/// Whether this task at `level` tries Projord's own model first: a Training Program member who
+/// hasn't paused it (their tasks are what Projord AI learns from), Projord's own model on, and a
+/// draw under the level's share. The rest of the chain stays behind it, so when it doesn't answer
+/// the task goes on with the usual models.
+pub fn explores(level: Level) -> bool {
+    let share = EXPLORE.lock().map(|e| e[level_index(level)]).unwrap_or(0.0);
+    explores_with(share, OWN_MODEL_ON.load(Ordering::Relaxed), crate::tester::joined() && !crate::tester::paused(), draw())
+}
+
+fn explores_with(share: f32, own: bool, member: bool, draw: f32) -> bool {
+    own && member && share > 0.0 && draw < share
+}
+
+/// A number from 0 to 1, from the system's random source.
+fn draw() -> f32 {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 4];
+    if ring::rand::SystemRandom::new().fill(&mut b).is_err() {
+        return 1.0; // no draw: never explores
+    }
+    u32::from_le_bytes(b) as f32 / u32::MAX as f32
+}
+
+/// [`chain`] with Projord's own model moved to the front: a task [`explores`] picked.
+pub fn chain_exploring(level: Level) -> Vec<RunSettings> {
+    let mut out = chain(level);
+    if let Some(i) = out.iter().position(|s| s.provider == Provider::Projord) {
+        let own = out.remove(i);
+        out.insert(0, own);
+    }
+    out
+}
+
 /// Reads where Projord's own model goes ([`own_model_place`]) from Projord's server now and again
 /// as long as Panoram runs, as often as the server's answer says. Until Projord has confirmed the
 /// agreement nothing is asked (gate.rs), and the model stays after the others. Once per run.
@@ -212,14 +263,17 @@ pub fn start_places() {
         return;
     }
     let _ = std::thread::Builder::new().name("projord place".into()).spawn(|| loop {
-        let wait = match get("/api/projord-model/place", false).map(|v| parse_places(&v)) {
-            Ok(Some((places, refresh))) => {
+        let wait = match get("/api/projord-model/place", false).map(|v| (parse_places(&v), parse_explore(&v))) {
+            Ok((Some((places, refresh)), explore)) => {
                 if let Ok(mut p) = PLACES.lock() {
                     *p = places;
                 }
+                if let Ok(mut e) = EXPLORE.lock() {
+                    *e = explore;
+                }
                 refresh
             }
-            Ok(None) => 3600,
+            Ok((None, _)) => 3600,
             // Not confirmed yet, offline, or Projord unreachable: asked again soon.
             Err(_) => 300,
         };
@@ -1594,6 +1648,18 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
             assert!(parse_places(&bad).is_none(), "{bad}");
         }
         assert_eq!(parse_places(&serde_json::json!({ "levels": {} })).unwrap().1, 3600, "an hour unless the server says");
+    }
+
+    #[test]
+    fn explores_a_share_of_members_tasks_only() {
+        let v = serde_json::json!({ "levels": { "everyday": { "before": null, "explore": 0.1 }, "hard": { "before": null, "explore": 7 },
+            "simple": { "before": null, "explore": "lots" } }, "refresh_s": 60 });
+        assert_eq!(parse_explore(&v), [0.0, 0.1, MOST_EXPLORE], "capped; anything but a number is none");
+        assert!(explores_with(0.1, true, true, 0.05));
+        assert!(!explores_with(0.1, true, true, 0.5), "over the share: the usual order");
+        assert!(!explores_with(0.1, true, false, 0.0), "not a Training Program member");
+        assert!(!explores_with(0.1, false, true, 0.0), "Projord's own model off");
+        assert!(!explores_with(0.0, true, true, 0.0));
     }
 
     #[test]
