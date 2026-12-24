@@ -81,5 +81,5 @@ if (problems.length) {
   // exitCode, not exit(): Node on Windows can crash exiting with requests' handles still open.
   process.exitCode = 1;
 } else {
-  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}, ${connectorTerms.map(([n, , v]) => `${n} version ${v}`).join(", ")}${release ? ", at their own and the plain addresses" : ""}.`);
+  console.log(`Legal pages live: Terms of Use and Privacy Policy version ${terms}, Training Terms version ${training}${release ? ", at their own and the plain addresses" : ""}.`);
 }
