@@ -557,7 +557,9 @@ fn check_key(info: &wgpu::AdapterInfo) -> String {
 }
 
 fn check_file() -> std::path::PathBuf {
-    crate::config::models_dir().join("speech-checks.txt")
+    // Tests may read a real models folder (config::TEST_DOWNLOADS) but write only their own.
+    let dir = if cfg!(test) { crate::config::app_dir() } else { crate::config::models_dir() };
+    dir.join("speech-checks.txt")
 }
 
 fn checked(key: &str) -> Option<String> {

@@ -274,7 +274,7 @@ pub fn bin_contents() -> Option<(u64, u64)> {
     }
     #[cfg(not(windows))]
     {
-        let dir = if cfg!(target_os = "macos") { dirs::home_dir()?.join(".Trash") } else { dirs::data_dir()?.join("Trash").join("files") };
+        let dir = if cfg!(target_os = "macos") { crate::user_dirs::home_dir()?.join(".Trash") } else { crate::user_dirs::data_dir()?.join("Trash").join("files") };
         let mut items = 0u64;
         let mut bytes = 0u64;
         // Only the top level is counted as items; sizes of folders aren't added up (that could

@@ -116,10 +116,10 @@ fn log(text: String) {
 fn claude_exe() -> Option<PathBuf> {
     let name = if cfg!(windows) { "claude.exe" } else { "claude" };
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::user_dirs::home_dir() {
         dirs.push(home.join(".local").join("bin"));
         dirs.push(home.join(".claude").join("local"));
-        if let Some(appdata) = dirs::data_dir() {
+        if let Some(appdata) = crate::user_dirs::data_dir() {
             dirs.push(appdata.join("npm"));
         }
         dirs.push(home.join(".npm-global").join("bin"));
@@ -129,14 +129,14 @@ fn claude_exe() -> Option<PathBuf> {
     let mut found = dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file());
     // npm's launcher on Windows is claude.cmd.
     if found.is_none() && cfg!(windows) {
-        found = dirs::data_dir().map(|d| d.join("npm").join("claude.cmd")).filter(|p| p.is_file());
+        found = crate::user_dirs::data_dir().map(|d| d.join("npm").join("claude.cmd")).filter(|p| p.is_file());
     }
     found
 }
 
 /// The folders Claude Code has been used in, from its own settings (~/.claude.json).
 fn known_projects() -> Vec<PathBuf> {
-    let Some(home) = dirs::home_dir() else { return vec![] };
+    let Some(home) = crate::user_dirs::home_dir() else { return vec![] };
     let Ok(text) = std::fs::read_to_string(home.join(".claude.json")) else { return vec![] };
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return vec![] };
     let mut out: Vec<PathBuf> = v["projects"]

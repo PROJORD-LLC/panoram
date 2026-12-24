@@ -236,6 +236,7 @@ debug-assertions = true
 opt-level = 3
 
 [dev-dependencies]
+ctor = "1.0.15"
 # The sandbox's tests write their small widgets in WebAssembly's text form.
 wat = "1"
 

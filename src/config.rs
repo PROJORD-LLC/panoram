@@ -499,7 +499,7 @@ fn default_voice() -> String {
 
 #[cfg(not(feature = "local-servers"))]
 pub fn app_dir() -> PathBuf {
-    dirs::data_local_dir()
+    crate::user_dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Panoram")
 }
@@ -508,8 +508,9 @@ pub fn app_dir() -> PathBuf {
 #[cfg(feature = "local-servers")]
 pub fn app_dir() -> PathBuf {
     match crate::local_servers::APP_DIR {
-        Some(dir) => PathBuf::from(dir),
-        None => dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::local_servers::APP_NAME),
+        // Tests keep their own folder (user_dirs.rs), whatever the build names.
+        Some(dir) if !cfg!(test) => PathBuf::from(dir),
+        _ => crate::user_dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::local_servers::APP_NAME),
     }
 }
 
@@ -532,5 +533,21 @@ pub fn keep_folder_private() {
 }
 
 pub fn models_dir() -> PathBuf {
-    app_dir().join("models")
+    downloads_dir().join("models")
+}
+
+/// Names, under tests, a Panoram folder whose downloaded models/ tests may read, such as the real
+/// one (%LOCALAPPDATA%\Panoram). Nothing else of that folder is reached (user_dirs.rs); the
+/// speech engine's runtime, built into Panoram, is unpacked into the tests' own folder.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const TEST_DOWNLOADS: &str = "PANORAM_TEST_DOWNLOADS_DIR";
+
+/// Where the downloaded models are: the app folder, or under tests the folder
+/// [`TEST_DOWNLOADS`] names, else the tests' own (with none in it).
+fn downloads_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = std::env::var_os(TEST_DOWNLOADS).filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    app_dir()
 }

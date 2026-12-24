@@ -87,6 +87,7 @@ mod meter;
 mod model_stops;
 mod models;
 mod name;
+mod user_dirs;
 mod orb;
 mod overlay;
 mod aec;

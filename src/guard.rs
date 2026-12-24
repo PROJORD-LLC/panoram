@@ -187,7 +187,7 @@ fn remote_site(url: &str) -> Option<String> {
 /// The sites the user lets Claude Code fetch from in their own settings
 /// (`"WebFetch(domain:docs.rs)"` in ~/.claude/settings.json).
 pub fn user_web_sites() -> Vec<String> {
-    let Some(home) = dirs::home_dir() else { return vec![] };
+    let Some(home) = crate::user_dirs::home_dir() else { return vec![] };
     let Ok(text) = std::fs::read_to_string(home.join(".claude").join("settings.json")) else { return vec![] };
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return vec![] };
     v["permissions"]["allow"]

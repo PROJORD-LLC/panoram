@@ -218,7 +218,7 @@ impl Private {
             .iter()
             .filter_map(|k| std::env::var(k).ok())
             .collect();
-        if let Some(home) = dirs::home_dir().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())) {
+        if let Some(home) = crate::user_dirs::home_dir().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())) {
             words.push(home);
         }
         if let Some(h) = sys::host_name() {

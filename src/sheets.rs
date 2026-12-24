@@ -806,7 +806,7 @@ fn run_job(name: &str, file: Option<String>) -> Result<Outcome> {
 /// a new export usually lands).
 fn newest_match(job: &Job) -> Option<String> {
     let mut dirs: Vec<PathBuf> = vec![PathBuf::from(&job.folder)];
-    if let Some(d) = dirs::download_dir() {
+    if let Some(d) = crate::user_dirs::download_dir() {
         dirs.push(d);
     }
     let mut best: Option<(std::time::SystemTime, PathBuf)> = None;

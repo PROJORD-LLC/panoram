@@ -326,18 +326,9 @@ pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(test))]
+/// Under tests, in the tests' own folder (user_dirs.rs), never the real one.
 fn state_path() -> PathBuf {
     crate::config::app_dir().join("tester.json")
-}
-
-/// Tests keep their own tester.json, never the real one: their credential store is in memory
-/// (vault.rs), so a test reading a real tester.json written before the token moved to the store
-/// moved the member's token into that memory and saved the file without it (Dec 23, 2026: the
-/// owner's membership was lost so).
-#[cfg(test)]
-fn state_path() -> PathBuf {
-    std::env::temp_dir().join(format!("panoram-test-{}", std::process::id())).join("tester.json")
 }
 
 /// The credential store entry for the member's tester-service token.
@@ -1859,7 +1850,7 @@ mod tests {
         let other = joined_state(Some(kept), "m2".into(), "m2.sig".into());
         assert!(other.blocked.is_empty() && other.joined != "2026-12-21");
         // Tests never read or write the real tester.json.
-        assert!(state_path().starts_with(std::env::temp_dir()));
+        assert!(state_path().starts_with(crate::user_dirs::test_root()));
     }
 
     #[test]

@@ -448,14 +448,14 @@ fn on_path(name: &str) -> Option<PathBuf> {
 }
 
 fn home() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    crate::user_dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Ollama's program, where its installers put it, or on the PATH.
 pub fn ollama_program() -> Option<PathBuf> {
     let mut places = vec![];
     if cfg!(windows) {
-        if let Some(d) = dirs::data_local_dir() {
+        if let Some(d) = crate::user_dirs::data_local_dir() {
             places.push(d.join("Programs/Ollama/ollama.exe"));
         }
         places.push(PathBuf::from("C:/Program Files/Ollama/ollama.exe"));
@@ -597,18 +597,18 @@ fn roots(hint: Option<&str>) -> Vec<(PathBuf, Place, usize)> {
         .or_else(|| std::env::var_os("HF_HOME").map(|d| PathBuf::from(d).join("hub")))
         .unwrap_or_else(|| h.join(".cache/huggingface/hub"));
     r.push((hf, Place::HuggingFace, 4));
-    let llama = std::env::var_os("LLAMA_CACHE").map(PathBuf::from).or_else(|| dirs::cache_dir().map(|d| d.join("llama.cpp")));
+    let llama = std::env::var_os("LLAMA_CACHE").map(PathBuf::from).or_else(|| crate::user_dirs::cache_dir().map(|d| d.join("llama.cpp")));
     r.extend(llama.map(|d| (d, Place::LlamaCpp, 2)));
-    r.extend(dirs::data_local_dir().map(|d| (d.join("nomic.ai/GPT4All"), Place::Gpt4All, 2)));
-    r.extend(dirs::download_dir().map(|d| (d, Place::Downloads, 3)));
+    r.extend(crate::user_dirs::data_local_dir().map(|d| (d.join("nomic.ai/GPT4All"), Place::Gpt4All, 2)));
+    r.extend(crate::user_dirs::download_dir().map(|d| (d, Place::Downloads, 3)));
     r.push((h.join("models"), Place::HomeModels, 4));
     r.push((crate::config::models_dir(), Place::Panoram, 3));
     let said = hint.map(hint_words).unwrap_or_default();
     if said.iter().any(|w| w.starts_with("document")) {
-        r.extend(dirs::document_dir().map(|d| (d, Place::Documents, 3)));
+        r.extend(crate::user_dirs::document_dir().map(|d| (d, Place::Documents, 3)));
     }
     if said.iter().any(|w| w == "desktop") {
-        r.extend(dirs::desktop_dir().map(|d| (d, Place::Desktop, 2)));
+        r.extend(crate::user_dirs::desktop_dir().map(|d| (d, Place::Desktop, 2)));
     }
     let mut seen = std::collections::HashSet::new();
     r.retain(|(d, _, _)| d.is_dir() && seen.insert(d.canonicalize().unwrap_or_else(|_| d.clone())));

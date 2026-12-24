@@ -42,7 +42,7 @@ fn make(exe: &std::path::Path) -> anyhow::Result<()> {
     use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let programs = dirs::data_dir()
+    let programs = crate::user_dirs::data_dir()
         .context("no AppData folder")?
         .join(r"Microsoft\Windows\Start Menu\Programs");
     std::fs::create_dir_all(&programs)?;
@@ -75,7 +75,7 @@ fn make(exe: &std::path::Path) -> anyhow::Result<()> {
 #[cfg(all(unix, not(target_os = "macos"), not(debug_assertions)))]
 fn make(exe: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context;
-    let share = dirs::data_dir().context("no data folder")?;
+    let share = crate::user_dirs::data_dir().context("no data folder")?;
     let icons = share.join("icons/hicolor/256x256/apps");
     std::fs::create_dir_all(&icons)?;
     std::fs::write(icons.join("panoram.png"), crate::LOGO_PNG)?;

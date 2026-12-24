@@ -20,11 +20,8 @@ pub const MAX_SEND: usize = 1_000_000;
 /// The file being written to, once there is one.
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Under tests, in the tests' own folder (user_dirs.rs).
 pub fn dir() -> PathBuf {
-    // Tests log to a folder of their own, never into the person's real logs.
-    if cfg!(test) {
-        return std::env::temp_dir().join("panoram-test-logs");
-    }
     crate::config::config_path().with_file_name("logs")
 }
 

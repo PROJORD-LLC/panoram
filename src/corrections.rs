@@ -323,7 +323,7 @@ fn to_trash(p: &std::path::Path) -> std::io::Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn linux_trash() -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    let trash = dirs::data_dir()?.join("Trash");
+    let trash = crate::user_dirs::data_dir()?.join("Trash");
     std::fs::create_dir_all(trash.join("files")).ok()?;
     std::fs::create_dir_all(trash.join("info")).ok()?;
     let here = std::fs::metadata(crate::config::app_dir()).ok()?.dev();
