@@ -7,7 +7,7 @@
 
 use super::decode::{self, Decoder, Packet};
 use crate::widgets::Picture;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -225,7 +225,7 @@ struct Out {
 /// Opens the speakers, with safe listening's guard on the way out: `steady` is the clip's gain
 /// once it's measured whole.
 fn open_speakers(steady: crate::safe_listening::Steady) -> Option<Out> {
-    let device = cpal::default_host().default_output_device()?;
+    let device = crate::audio_devices::output()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
     let config = config.config();

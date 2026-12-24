@@ -13,7 +13,7 @@
 //! goes. What they play goes to the echo canceller like Pano's own sounds, so Pano doesn't hear
 //! them as someone talking.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -207,7 +207,7 @@ fn run() {
 }
 
 fn stream_until_idle() -> Option<()> {
-    let device = cpal::default_host().default_output_device()?;
+    let device = crate::audio_devices::output()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
     let config = config.config();

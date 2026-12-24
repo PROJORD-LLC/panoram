@@ -13,7 +13,7 @@
 //! A sound that can't play (no speakers, a device that refuses, Panoram being ended) is skipped
 //! quietly: nothing here can stop Panoram starting or closing.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -432,7 +432,7 @@ fn ring_pos(i: usize, step: f64, n: usize) -> (usize, usize, f32) {
 /// Plays the ring on this thread, looped, until [`RINGING`] goes false, then fades it out over
 /// a moment. None when there's no way to play it.
 fn ring_loop(samples: &[u8]) -> Option<()> {
-    let device = cpal::default_host().default_output_device()?;
+    let device = crate::audio_devices::output()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
     let config = config.config();
@@ -528,7 +528,7 @@ fn ring_loop(samples: &[u8]) -> Option<()> {
 /// class's, [`gain`]).
 fn play_bytes(samples: &[u8], gain: f32) -> Option<()> {
     let length = Duration::from_secs_f64(samples.len() as f64 / (2 * CHANNELS * RATE) as f64);
-    let device = cpal::default_host().default_output_device()?;
+    let device = crate::audio_devices::output()?;
     let config = device.default_output_config().ok()?;
     let format = config.sample_format();
     let config = config.config();

@@ -7,7 +7,7 @@ use crate::voice::Echo;
 use crate::ui_state::UiHandle;
 use crate::whisper::{self, Stt};
 use anyhow::{anyhow, bail, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -218,9 +218,7 @@ pub(crate) struct Mic {
 
 /// Opens the default microphone and starts it.
 pub(crate) fn open_mic() -> Result<Mic> {
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
+    let device = crate::audio_devices::input()
         .ok_or_else(|| anyhow!("no microphone found"))?;
     let supported = device.default_input_config()?;
     let format = supported.sample_format();

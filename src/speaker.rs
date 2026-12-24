@@ -4,7 +4,7 @@
 //! It also keeps the last few seconds it played, so the ears can tell Pano's voice coming back
 //! through the mic from the user's.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -97,7 +97,7 @@ pub struct Control {
 impl Speaker {
     /// Opens the default speakers. None when there are none, or they refuse.
     pub fn open() -> Option<Speaker> {
-        let device = cpal::default_host().default_output_device()?;
+        let device = crate::audio_devices::output()?;
         let config = device.default_output_config().ok()?;
         let format = config.sample_format();
         let config = config.config();
