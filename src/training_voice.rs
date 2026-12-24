@@ -257,9 +257,9 @@ pub fn delete_last() -> String {
 }
 
 /// Raised when what the question says changes (its fingerprint goes on TRAINING_NOTICES in the
-/// agreement service whenever its words change). The wording for someone who asked to join says
-/// the same as the one asked by itself, so both are version 5.
-pub const NOTICE_VERSION: u32 = 5;
+/// agreement service whenever its words change). The offer, joining and renewal notices change
+/// together, so they share one version.
+pub const NOTICE_VERSION: u32 = 6;
 
 pub const LINKS: crate::ui_state::Links = &[("Training Terms", tester::TERMS_URL)];
 
@@ -268,12 +268,14 @@ const APP: &str = "{app}";
 
 /// The question, asked once by itself (the first time another program is in front). {name} and
 /// {app} are filled in for the bar and the voice; the record keeps them as they are here, so every
-/// copy sends the same notice.
-pub const QUESTION: &str = "{name}, want me to get better at {app} and your other apps? I'd learn from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.";
+/// copy sends the same notice. Like the terms' notice (agreement.rs `steps`), it says what joining
+/// means in a few words, who may join, that the answer is recorded, and how to answer; the linked
+/// Training Terms say the rest (owner, Dec 24, 2026).
+pub const QUESTION: &str = "{name}, want to help train me by letting me record how you use {app} and your other apps? You need to be 18 or older and agree to the Training Terms. Your answer is recorded as proof. If you do, say \u{201c}I agree\u{201d}. If not, just tell me.";
 
 /// The same notice for someone who just asked to join: they've said they want to, so it isn't
-/// asked as a question (owner, Dec 23, 2026). Same facts, the same 18+, link and "I agree".
-pub const JOINING: &str = "Great, {name}. I can get better at {app} and your other apps by learning from recordings of how you use them. I'm built to avoid passwords and private windows, and you can pause me anytime. If you're 18 or older and agree to the Training Terms, say \u{201c}I agree\u{201d}.";
+/// asked as a question (owner, Dec 23, 2026). The same 18+, link, recording and "I agree".
+pub const JOINING: &str = "Great, {name}. I'll learn by recording how you use {app} and your other apps. You need to be 18 or older and agree to the Training Terms. Your answer is recorded as proof. If you do, say \u{201c}I agree\u{201d}.";
 
 /// Which notice was shown and said: the record keeps that one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -328,7 +330,7 @@ fn fingerprint(text: &str) -> String {
 /// Asked once to a member when the Training Terms change (tester::TERMS_VERSION rose since they
 /// agreed), or when they ask to go on. Their recordings aren't trained on until they agree; a no
 /// stops training and deletes what they sent. The agreement service checks its fingerprint too.
-pub const RENEW: &str = "{name}, the Training Terms have changed. While you're helping, I'd also keep what you say to me, as text, with what I did next, and which programs you open, with the type of file but never its name. I keep no sound. If you agree, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete everything you've sent.";
+pub const RENEW: &str = "{name}, the Training Terms have changed. Your answer is recorded as proof. If you agree to the new Training Terms, say \u{201c}I agree\u{201d}. If not, tell me, and I'll stop and delete everything you've sent.";
 pub const RENEW_HINT: &str = "To keep helping train me, say \u{201c}I agree\u{201d}. If you'd rather not, tell me, and I'll stop and delete what you've sent.";
 
 pub const RENEW_LATER: &str = "Okay. I won't record until you agree. Just ask me to start training when you're ready.";
@@ -566,10 +568,13 @@ mod tests {
     #[test]
     fn the_joining_notice_says_what_the_question_does() {
         let j = Notice::Joining.for_app(Some("Visual Studio Code"));
-        assert!(j.contains("get better at Visual Studio Code and your other apps") && !j.contains('?'), "{j}");
-        assert!(Notice::Joining.for_app(None).contains("get better at your apps by"));
-        for must in ["recordings of how you use them", "passwords and private windows", "pause me anytime", "18 or older", "Training Terms", "\u{201c}I agree\u{201d}"] {
+        assert!(j.contains("recording how you use Visual Studio Code and your other apps") && !j.contains('?'), "{j}");
+        assert!(Notice::Joining.for_app(None).contains("recording how you use your apps."));
+        for must in ["record", "18 or older", "Training Terms", "recorded as proof", "\u{201c}I agree\u{201d}"] {
             assert!(QUESTION.contains(must) && JOINING.contains(must), "{must}");
+        }
+        for must in ["Training Terms have changed", "recorded as proof", "\u{201c}I agree\u{201d}", "delete everything you've sent"] {
+            assert!(RENEW.contains(must), "{must}");
         }
         assert!(!JOINING.contains('\u{2014}') && !JOINING.contains('\u{2013}'), "no dashes");
         let vars = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/cloud/agreement/wrangler.jsonc")).unwrap();
@@ -618,8 +623,8 @@ mod tests {
         assert!(is_clear_agreement("I agree."));
         assert!(!is_clear_agreement("I agree to nothing"));
         let q = question(Some("Terraria"));
-        assert!(q.contains("at Terraria and your other apps?") && q.contains("Training Terms"));
-        assert!(question(None).contains("better at your apps?"));
+        assert!(q.contains("how you use Terraria and your other apps?") && q.contains("Training Terms"));
+        assert!(question(None).contains("how you use your apps?"));
         // Only the legal "I agree" is quoted, and no other answer is scripted.
         for line in [QUESTION, JOINING, RENEW, RENEW_HINT] {
             assert_eq!(line.matches('\u{201c}').count(), line.matches("\u{201c}I agree\u{201d}").count(), "{line}");

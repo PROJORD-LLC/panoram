@@ -55,7 +55,7 @@
     // records said more than a day before it are refused. Raise with TERMS_VERSION.
     "TERMS_PUBLISHED": "2026-12-22",
     // Fingerprints of the notices Panoram shows (cargo test the_notice -- --nocapture prints it).
-    "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e",
+    "NOTICES": "85a219ad17ef4c6d4d484f90131d626b63c6c49194e254af64e07ad09ad0848e,697909bb5b36b9a657560153e3ae0d980f7d691bece3e75631e566fff9f71577",
     // Joining the Training Program: raise with tester::TERMS_VERSION (and the tester service's).
     "TRAINING_TERMS_VERSION": "6",
     // The oldest Training Terms version joining records still get a receipt for, while copies of
@@ -75,6 +75,6 @@
     // is kept as text, the third fingerprint; v6: and which programs they open, the fifth). Once a release has
     // shipped a notice, keep its fingerprint while older copies may still send it; v2 and v3 never
     // shipped (their wording scripted "say no"), so they're off the list.
-    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252,16b8b2cd7212fcd1b06459d64a1afe097d047839e373a30acce5c8ff6ad9f775,1fd91b72d109eb50feb245764af8e36f8e57397f65b71c2505af18150b5c9894,788bc2c8561903ced9132faf9078ba459175d291ba094a98fde7fbe68f62cbd8"
+    "TRAINING_NOTICES": "747a3d92291c6d2fa845c6b57bf899d96562ec4ec2783c0fb404b207cb88af2f,e916b08d8994fb582868b1e3d430040b5db80f488f797e6c6d2cfe458a6a6252,16b8b2cd7212fcd1b06459d64a1afe097d047839e373a30acce5c8ff6ad9f775,1fd91b72d109eb50feb245764af8e36f8e57397f65b71c2505af18150b5c9894,788bc2c8561903ced9132faf9078ba459175d291ba094a98fde7fbe68f62cbd8,7186afdd313b552bc8e6184274667d516518aea1b50922ff46ee7e6095820b6a,65fdc54293ea77b6ec5c92579f19af37debca5042c80aba28a5167ddee484c0a,1a0f36bd5673b9432547fd25443e8e2b55ef0d6a919242b71bd615b007d5a4df"
   }
 }
