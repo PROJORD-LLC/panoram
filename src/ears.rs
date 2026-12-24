@@ -462,8 +462,17 @@ fn run(
                 // that stopped Pano: the talk-over check already told them from its voice, and
                 // repeating its own words back ("Switch to the American voice.") was dropped as
                 // its echo (Dec 21, 2026).
+                // Still, a near copy of one of Pano's own lines is its voice, whatever stopped it:
+                // the talk-over check can take Pano's voice for someone's (Dec 23, 2026).
                 let stopped_pano = talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started);
-                let text = if stopped_pano { raw.clone() } else { echo.strip(&raw, started) };
+                let text = if !stopped_pano {
+                    echo.strip(&raw, started)
+                } else if crate::voice::is_own_line(&raw, &echo.recently_said()) {
+                    talked_over_at.set(None);
+                    String::new()
+                } else {
+                    raw.clone()
+                };
                 // And anything the computer played meanwhile (a video, an ad, a game).
                 let text = match &playback {
                     Some(pb) => without_playback(&mut stt, pb, &text, started, ui),

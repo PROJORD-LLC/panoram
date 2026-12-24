@@ -139,6 +139,46 @@ fn norm(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// Least words for [`is_own_line`] to judge: shorter answers ("yes", "stop") stay the person's.
+const OWN_LINE_WORDS: usize = 3;
+/// Share of the heard words, in Pano's order, that must be its words for [`is_own_line`].
+const OWN_LINE_HEARD: f32 = 0.8;
+/// Share of Pano's line those words must cover: a person repeating a choice Pano offered says a
+/// part of a longer line ("Switch to the American voice."); its echo brings most of it back.
+const OWN_LINE_COVERS: f32 = 0.6;
+
+/// Whether `heard` is one of Pano's own recent lines coming back, even slightly misheard: most of
+/// the heard words are that line's, in its order, and they make up most of the line. Used where
+/// the talk-over check took Pano's voice for someone's: its "I'm using your mouse and keyboard
+/// now." stopped it and came back as "I'm using my mouse and keyboard." (Dec 23, 2026).
+pub fn is_own_line(heard: &str, said: &[String]) -> bool {
+    let words: Vec<String> = heard.split_whitespace().map(norm).filter(|w| !w.is_empty()).collect();
+    if words.len() < OWN_LINE_WORDS {
+        return false;
+    }
+    said.iter().any(|s| {
+        let line: Vec<String> = s.split_whitespace().map(norm).filter(|w| !w.is_empty()).collect();
+        let same = in_order(&words, &line);
+        !line.is_empty()
+            && same as f32 >= OWN_LINE_HEARD * words.len() as f32
+            && same as f32 >= OWN_LINE_COVERS * line.len() as f32
+    })
+}
+
+/// How many words `a` and `b` share in the same order (longest common subsequence).
+fn in_order(a: &[String], b: &[String]) -> usize {
+    let mut row = vec![0usize; b.len() + 1];
+    for x in a {
+        let mut diag = 0;
+        for (j, y) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if x == y { diag + 1 } else { up.max(row[j]) };
+            diag = up;
+        }
+    }
+    row[b.len()]
+}
+
 /// Whether every word of `heard` is a word of one thing Pano said: possibly its own voice coming
 /// back ("Say stop to stop." heard as "Stop."). False when nothing was said.
 pub fn only_said_words(heard: &str, said: &[String]) -> bool {
@@ -771,6 +811,21 @@ pub fn play(echo: &Echo, samples: &[f32], words: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::strip_echo;
+
+    /// The owner's log, Dec 23, 2026, 18:42:24: Pano's own line stopped it as talk-over and came
+    /// back as the owner's words. A person repeating a choice Pano offered stays theirs (Dec 21).
+    #[test]
+    fn its_own_line_misheard_is_its_own_voice() {
+        use crate::voice::is_own_line;
+        let take = vec![crate::control::TAKE.to_string()];
+        assert!(is_own_line("I'm using my mouse and keyboard.", &take));
+        assert!(is_own_line("I'm using your mouse and keyboard now.", &take));
+        assert!(!is_own_line("Stop using my mouse and keyboard, I'm doing it myself.", &take));
+        assert!(!is_own_line("Stop.", &take));
+        assert!(!is_own_line("Mouse and keyboard.", &[]));
+        let offer = vec!["I'm speaking in the British voice. Say switch to the American voice to change it.".to_string()];
+        assert!(!is_own_line("Switch to the American voice.", &offer));
+    }
 
     #[test]
     fn removes_own_voice_keeps_users() {
