@@ -635,6 +635,9 @@ mod sys {
     };
 
     fn session() -> Option<Session> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         let m = Manager::RequestAsync().ok()?.join().ok()?;
         m.GetCurrentSession().ok()
     }
@@ -681,6 +684,9 @@ mod sys {
     /// or stops playing, or plays something else. None when the system can't say.
     pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
         use windows::Foundation::TypedEventHandler;
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         let m = Manager::RequestAsync().ok()?.join().ok()?;
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         // Every session's own changes, each registered once.
@@ -768,6 +774,9 @@ mod sys {
         use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
         // The volumes before turning down, by process id.
         static SAVED: Mutex<Vec<(u32, f32)>> = Mutex::new(Vec::new());
+        if !crate::other_apps::reachable() {
+            return false;
+        }
         let stem = super::app_stem(app);
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -831,6 +840,9 @@ mod sys {
     use std::time::Instant;
 
     fn run(args: &[&str]) -> Option<String> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         let out = Command::new("playerctl").args(args).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
@@ -911,6 +923,9 @@ mod sys {
     use std::time::Instant;
 
     fn osa(script: &str) -> Option<String> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         let out = Command::new("osascript").args(["-e", script]).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }

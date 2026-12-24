@@ -397,6 +397,9 @@ mod sys {
 
     /// The players playing now, by playerctl's names ("chromium", "firefox").
     fn playing() -> Vec<String> {
+        if !crate::other_apps::reachable() {
+            return vec![];
+        }
         let Ok(out) = Command::new("playerctl").args(["--all-players", "--format", "{{playerName}}\t{{status}}", "status"]).output() else {
             return vec![];
         };
@@ -411,6 +414,9 @@ mod sys {
     /// A message each time a player starts, pauses or stops: playerctl follows MPRIS's own
     /// notices, so nothing is read on a timer.
     fn follow(tx: Sender<()>) {
+        if !crate::other_apps::reachable() {
+            return;
+        }
         let _ = std::thread::Builder::new().name("skip-ads-players".into()).spawn(move || {
             let Ok(mut child) = Command::new("playerctl")
                 .args(["--all-players", "--follow", "status"])

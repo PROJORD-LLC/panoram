@@ -523,6 +523,9 @@ mod sys {
     }
 
     fn device() -> Option<IMMDevice> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         unsafe {
             init();
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -574,6 +577,9 @@ mod sys {
 
     /// Sets every session of the process to `volume`.
     pub fn set(s: &Session, volume: f32) -> bool {
+        if !crate::other_apps::reachable() {
+            return false;
+        }
         let mut done = false;
         unsafe {
             let Some(device) = device() else { return false };
@@ -604,6 +610,9 @@ mod sys {
     pub fn init() {}
 
     fn pactl(args: &[&str]) -> Option<String> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         // In English whatever the system's language, so the output can be read.
         let out = Command::new("pactl").args(args).env("LC_ALL", "C").output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -686,6 +695,9 @@ mod sys {
     pub fn init() {}
 
     fn osa(script: &str) -> Option<String> {
+        if !crate::other_apps::reachable() {
+            return None;
+        }
         let out = Command::new("osascript").args(["-e", script]).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
