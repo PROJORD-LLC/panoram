@@ -143,18 +143,108 @@ pub fn set_own_model(on: bool) {
 }
 
 /// Where Projord's own model goes in a level's list: by measurement, like every other model
-/// (owner, Dec 21, 2026: picked when it's the best). Measured alone on the task set (Dec 21,
-/// 2026, projord-ai/cloud/projord-model/COST.md: 72.5% of 240 tasks, 93.6% of clicks on target), but not
-/// yet beside the models above on the same runs (no company keys on the measuring computer), so
-/// for simple and everyday requests it comes after them, the next company when they fail.
-/// projord-ai/cloud/projord-model/compare_routes.py gives its place once they're compared. Hard
-/// tasks too (owner, Dec 22, 2026): Projord's server picks which of its models answers, and the
-/// hint tells it the step is complex. Questions that search the web never get it
-/// ([`question_chain`]): it can't search the web.
-fn own_model_place(level: Level) -> Option<usize> {
+/// (owner, Dec 21, 2026: picked when it's the best). projord-ai's training loop measures it beside
+/// the other models on the task set after each change to it (cloud/projord-model/compare_routes.py)
+/// and gives Projord's server the model it goes before at each level, which Panoram reads
+/// ([`start_places`]). Until that's read, or when the model it names isn't in `base`, it comes
+/// after them all: the next model when they fail. Hard tasks too (owner, Dec 22, 2026): Projord's
+/// server picks which of its models answers, and the hint tells it the step is complex. Questions
+/// that search the web never get it ([`question_chain`]): it can't search the web.
+fn own_model_place(level: Level, base: &[Route]) -> Option<usize> {
+    let places = PLACES.lock().ok()?;
+    Some(place_before(places[level_index(level)].as_deref(), base))
+}
+
+/// Where a model goes in `base` to come just before `before`: after them all when `before` is None
+/// or not in it.
+fn place_before(before: Option<&str>, base: &[Route]) -> usize {
+    before.and_then(|m| base.iter().position(|r| r.model == m)).unwrap_or(usize::MAX)
+}
+
+/// The model Projord's own model goes before at each level ([`Level`] order), from
+/// `GET /api/projord-model/place`; None: after them all.
+static PLACES: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
+
+fn level_index(level: Level) -> usize {
     match level {
-        Level::Simple | Level::Everyday | Level::Hard => Some(usize::MAX),
+        Level::Simple => 0,
+        Level::Everyday => 1,
+        Level::Hard => 2,
     }
+}
+
+/// The name each level goes by in Projord's server and projord-ai.
+pub fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::Simple => "simple",
+        Level::Everyday => "everyday",
+        Level::Hard => "hard",
+    }
+}
+
+const LEVELS: [Level; 3] = [Level::Simple, Level::Everyday, Level::Hard];
+
+/// What `GET /api/projord-model/place` says: `{"levels": {"simple": {"before": "<model>" or
+/// null}, ...}, "refresh_s": N}`, as (each level's model to go before, seconds until asking again).
+/// None when it isn't that shape. A level it doesn't name stays after them all.
+fn parse_places(v: &Value) -> Option<([Option<String>; 3], u64)> {
+    let levels = v["levels"].as_object()?;
+    let mut out: [Option<String>; 3] = [None, None, None];
+    for level in LEVELS {
+        let Some(l) = levels.get(level_name(level)) else { continue };
+        out[level_index(level)] = match &l["before"] {
+            Value::Null => None,
+            Value::String(m) if !m.is_empty() && m.len() <= 100 => Some(m.clone()),
+            _ => return None,
+        };
+    }
+    // The server says how long its answer holds; kept between 5 minutes and a day.
+    let refresh = v["refresh_s"].as_u64().unwrap_or(3600).clamp(300, 86_400);
+    Some((out, refresh))
+}
+
+/// Reads where Projord's own model goes ([`own_model_place`]) from Projord's server now and again
+/// as long as Panoram runs, as often as the server's answer says. Until Projord has confirmed the
+/// agreement nothing is asked (gate.rs), and the model stays after the others. Once per run.
+pub fn start_places() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("projord place".into()).spawn(|| loop {
+        let wait = match get("/api/projord-model/place", false).map(|v| parse_places(&v)) {
+            Ok(Some((places, refresh))) => {
+                if let Ok(mut p) = PLACES.lock() {
+                    *p = places;
+                }
+                refresh
+            }
+            Ok(None) => 3600,
+            // Not confirmed yet, offline, or Projord unreachable: asked again soon.
+            Err(_) => 300,
+        };
+        std::thread::sleep(Duration::from_secs(wait));
+    });
+}
+
+/// `Panoram --dump-routes`: each level's models in order, without Projord's own, as
+/// `{"levels": {"simple": [{"service": "openai", "model": "gpt-6-luna"}, ...], ...}}`. What
+/// projord-ai's route comparison measures Projord's model against.
+pub fn dump_routes() -> Value {
+    let service = |p: Provider| match p {
+        Provider::OpenAI => "openai",
+        Provider::Anthropic => "anthropic",
+        Provider::Gemini => "gemini",
+        Provider::OpenRouter => "openrouter",
+        Provider::Local => "local",
+        Provider::Projord => "projord",
+    };
+    let mut levels = serde_json::Map::new();
+    for (level, list) in ROUTES {
+        let models: Vec<Value> = list.iter().map(|r| serde_json::json!({ "service": service(r.provider), "model": r.model })).collect();
+        levels.insert(level_name(level).into(), Value::Array(models));
+    }
+    serde_json::json!({ "levels": levels })
 }
 
 /// A question's models: [`chain`] at its level, without Projord's own model when it searches the web.
@@ -175,7 +265,7 @@ pub fn question_chain_with(web: bool, own: bool) -> Vec<RunSettings> {
 pub fn routes_with(level: Level, own: bool) -> Vec<Route> {
     let base = ROUTES.iter().find(|(l, _)| *l == level).map(|(_, r)| *r).unwrap_or(ROUTES[1].1);
     let mut list = base.to_vec();
-    if let (true, Some(at)) = (own, own_model_place(level)) {
+    if let (true, Some(at)) = (own, own_model_place(level, base)) {
         list.insert(at.min(list.len()), r(Provider::Projord, OWN_MODEL));
     }
     list
@@ -1488,6 +1578,35 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
         assert!(ROUTES.iter().all(|(_, l)| l.last().unwrap().provider == Provider::Gemini), "Gemini last until its grid is read");
         let models: Vec<&str> = everyday.iter().map(|s| s.agent_model.as_str()).collect();
         assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len(), "each model once");
+    }
+
+    #[test]
+    fn own_model_goes_where_projord_measured_it() {
+        let v = serde_json::json!({ "levels": { "simple": { "before": SONNET }, "everyday": { "before": null } }, "refresh_s": 60 });
+        let (places, refresh) = parse_places(&v).unwrap();
+        assert_eq!(places, [Some(SONNET.to_string()), None, None], "a level it doesn't name stays last");
+        assert_eq!(refresh, 300, "asked again no sooner than every 5 minutes");
+        let base = ROUTES[0].1;
+        assert_eq!(place_before(places[0].as_deref(), base), 1, "just before the model it beat");
+        assert_eq!(place_before(None, base), usize::MAX);
+        assert_eq!(place_before(Some("a-model-panoram-no-longer-lists"), base), usize::MAX, "unknown: last");
+        for bad in [serde_json::json!({}), serde_json::json!({ "levels": { "hard": { "before": 3 } } })] {
+            assert!(parse_places(&bad).is_none(), "{bad}");
+        }
+        assert_eq!(parse_places(&serde_json::json!({ "levels": {} })).unwrap().1, 3600, "an hour unless the server says");
+    }
+
+    #[test]
+    fn dump_routes_lists_every_level_without_projords_own() {
+        let v = dump_routes();
+        for (level, list) in ROUTES {
+            let got = v["levels"][level_name(level)].as_array().unwrap();
+            assert_eq!(got.len(), list.len());
+            for (g, r) in got.iter().zip(list) {
+                assert_eq!(g["model"], r.model);
+                assert_ne!(g["service"], "projord");
+            }
+        }
     }
 
     #[test]

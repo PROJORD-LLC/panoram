@@ -655,7 +655,12 @@ pub fn check(args: &[String]) -> Result<()> {
     let provider = args.first().ok_or_else(|| anyhow!("usage: --task-check <service> <model> [--level L] [--ids a,b] [--limit N] [--out file]"))?;
     let model = args.get(1).ok_or_else(|| anyhow!("model missing"))?;
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-    require_terms()?;
+    // No agreement needed (owner, Dec 24, 2026): the task check sends nothing from this computer,
+    // only the task set's own screenshots, to the AI named in the command with the key given for
+    // it, and nothing is clicked or typed (input_gate.rs). Projord's training loop runs it on fresh
+    // machines with no person present. Counts as agreed here for this run only, as the other
+    // developer checks do; Projord's own hosts still wait for a confirmed agreement (gate.rs).
+    crate::agreement::set_accepted(true);
     let s = settings(provider, model)?;
     // Projord's own model is paid by the GPU-hour, not the token: its cost is the server's bill.
     crate::usage::set_free(matches!(s.provider, Provider::Local | Provider::Projord));
@@ -806,4 +811,19 @@ pub fn route_check(args: &[String]) -> Result<()> {
     }
     println!("obvious_command (free, on this computer) caught {obvious_all} requests, {obvious_quick} of them simple ones");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// projord-ai's route comparison writes only the keys into config.with-keys.json
+    /// (cloud/projord-model/compare_routes.py write_keys), with these names.
+    #[test]
+    fn a_key_file_with_only_keys_is_read() {
+        let cfg: Config = serde_json::from_str(r#"{"keys":{"OpenAI":"a","Anthropic":"b","Gemini":"c"}}"#).unwrap();
+        assert_eq!(cfg.keys.get(&Provider::OpenAI).map(String::as_str), Some("a"));
+        assert_eq!(cfg.keys.get(&Provider::Anthropic).map(String::as_str), Some("b"));
+        assert_eq!(cfg.keys.get(&Provider::Gemini).map(String::as_str), Some("c"));
+    }
 }
