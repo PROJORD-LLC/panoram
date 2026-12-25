@@ -50,7 +50,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-24",
-  "fact": "The tool manages connections to external services by validating the target against a public catalog or local registry, prompting the user for confirmation on untrusted or third-party connections, and executing the appropriate link, control, or game action.",
+  "fact": "This tool facilitates connecting to external services, devices, or games by resolving user speech into specific targets, validating catalog availability, issuing safety warnings for unverified connections, and executing the connection request while providing audible and visual feedback.",
   "fact_code_sha256": "91be80809ee46e9fc4308f02af04ef61fc9403ef6cb1d8dd86a29d8b5320e740",
   "fact_examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
   "fact_approved": false,

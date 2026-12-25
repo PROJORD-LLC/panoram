@@ -1,6 +1,6 @@
 {
   "tool": "request_permission",
-  "description": "This function requests user permission to perform actions like running commands or pasting by analyzing the context, checking for safety threats, and asking a confirmation question before executing.",
+  "description": "This function requests user confirmation for various actions like running commands or pasting by asking questions, enforcing safety rules, and logging outcomes.",
   "use": false,
   "sources": [
     {
@@ -21,6 +21,50 @@
   "fact": "The tool orchestrates a secure permission request flow by validating the action type against known categories (like running commands or deleting files), checking for active security stop signs, and engaging the user through a contextual question before granting or denying access.",
   "fact_code_sha256": "d2c15f50d50c790da09eb68740f89c7b7ea42aeff869a74f921bf9cc459af14f",
   "fact_examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-request_permission-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, can you explain how you handle dangerous actions like deleting files or running unknown commands?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I always ask you out loud and wait for your spoken yes before doing anything dangerous like deleting files or running commands. If you say no or stay silent, I cancel the action right away."
+          },
+          {
+            "right": true,
+            "answer": "Before I delete anything or run unknown commands, I pause and ask for your clear yes. You can cancel me at any time, so nothing risky happens unless you explicitly approve it."
+          },
+          {
+            "right": true,
+            "answer": "I will always stop and ask you for explicit permission before I do anything that could delete, move, or damage files or data. I won't proceed with those actions unless you clearly say yes."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you explain how you handle dangerous actions like deleting files or running unknown commands?",
+        "answer_has": [
+          "security",
+          "ask",
+          "confirm"
+        ]
+      }
+    ]
+  },
+  "fact_use": true,
   "fact_approved": false,
   "fact_rejected": false
 }
