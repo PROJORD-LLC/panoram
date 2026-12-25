@@ -21,7 +21,7 @@
   "fact": "This tool retrieves web-based answers to user questions, optionally searching the internet, and dynamically updates the application's task queue with relevant web pages found during the lookup.",
   "fact_code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
@@ -91,5 +91,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

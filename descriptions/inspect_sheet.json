@@ -22,12 +22,12 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool inspects open or specified spreadsheet files to report their structure and previews data transformations by applying plans to source tables, estimating the resulting row counts and highlighting any filtered or dropped records before execution.",
+  "fact": "The tool inspects Excel files and previews data filling operations by validating source targets, detecting errors like duplicates or missing values, and reporting row counts before execution.",
   "fact_code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
   "fact_score": {
     "judge": [
       "local",
@@ -35,53 +35,71 @@
     ],
     "tasks": [
       "check-inspect_sheet-0",
-      "check-inspect_sheet-1"
+      "check-inspect_sheet-1",
+      "check-inspect_sheet-2"
     ],
     "runs": 3,
-    "passed": 2,
-    "out_of": 6,
+    "passed": 5,
+    "out_of": 9,
     "failed": {
       "check-inspect_sheet-0": [
-        "Pano can move data between files and spreadsheets, find and read CSVs or Excel sheets, fill sheets from previews, undo fills, and save them as jobs."
+        "Pano never performs sensitive actions like deleting or paying without asking you out loud first. It will only go ahead if you clearly say yes, and a moment of silence cancels the action."
       ],
-      "check-inspect_sheet-1": [
-        "Pano shows a preview of the data before filling a spreadsheet from another file.",
-        "I don't have details on exactly what the preview includes, so I'm not sure. Please check the app's documentation or contact support for more information.",
-        "The preview shows a quick look at the data before it gets filled into your spreadsheet."
+      "check-inspect_sheet-2": [
+        "I'm not sure how Pano handles that specific file issue, but you can find more details on the project website.",
+        "I'm not sure exactly how Pano reports Excel validation errors like duplicates or missing values, and you can find those details on projord.com/panoram.",
+        "I'm not sure about that specific behavior because the facts don't cover how Pano handles Excel validation errors. You can find more details on the project's website at projord.com/panoram."
       ]
     },
     "answers": [
       {
-        "question": "How does the tool handle data transformations?",
+        "question": "How does Pano handle sensitive actions like deleting or making payments?",
         "said": [
           {
             "right": true,
-            "answer": "I can move data between files and spreadsheets by filling Excel sheets from other files after showing a preview. It also lets you save these actions as a job to run again on newer files."
-          },
-          {
-            "right": false,
-            "answer": "Pano can move data between files and spreadsheets, find and read CSVs or Excel sheets, fill sheets from previews, undo fills, and save them as jobs."
+            "answer": "Pano never performs sensitive actions like deleting files or making payments without first asking you out loud. It will only go ahead if you say yes, but a simple no or a minute of silence cancels the"
           },
           {
             "right": true,
-            "answer": "Pano moves data between files and spreadsheets by reading CSV or Excel files, showing you a preview, filling a sheet from another file, and saving those changes as a job you can run later."
+            "answer": "For actions like deleting files or making payments, Pano stops and asks you out loud to confirm before doing anything. It only goes ahead when you say yes."
+          },
+          {
+            "right": false,
+            "answer": "Pano never performs sensitive actions like deleting or paying without asking you out loud first. It will only go ahead if you clearly say yes, and a moment of silence cancels the action."
           }
         ]
       },
       {
-        "question": "What information does the preview include?",
+        "question": "Describe the process Pano follows before executing a data fill operation in Excel.",
+        "said": [
+          {
+            "right": true,
+            "answer": "Pano shows you a preview of the fill action before doing it, lets you undo it, and can save the fill as a job to run again later on newer files."
+          },
+          {
+            "right": true,
+            "answer": "Before filling an Excel sheet, Pano shows you a preview of the data from the source file so you can review it. It only completes the fill after you say yes, and you can undo the last fill if you need "
+          },
+          {
+            "right": true,
+            "answer": "Pano first shows you a preview of the data it plans to move, then waits for your spoken \"yes\" before actually filling the Excel sheet."
+          }
+        ]
+      },
+      {
+        "question": "How does Pano report errors when an Excel file has duplicates or missing required values?",
         "said": [
           {
             "right": false,
-            "answer": "Pano shows a preview of the data before filling a spreadsheet from another file."
+            "answer": "I'm not sure how Pano handles that specific file issue, but you can find more details on the project website."
           },
           {
             "right": false,
-            "answer": "I don't have details on exactly what the preview includes, so I'm not sure. Please check the app's documentation or contact support for more information."
+            "answer": "I'm not sure exactly how Pano reports Excel validation errors like duplicates or missing values, and you can find those details on projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "The preview shows a quick look at the data before it gets filled into your spreadsheet."
+            "answer": "I'm not sure about that specific behavior because the facts don't cover how Pano handles Excel validation errors. You can find more details on the project's website at projord.com/panoram."
           }
         ]
       }
@@ -89,19 +107,27 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "How does the tool handle data transformations?",
+        "say": "How does Pano handle sensitive actions like deleting or making payments?",
         "answer_has": [
-          "plan",
-          "source",
-          "target"
+          "asks",
+          "unsaved",
+          "confirm"
         ]
       },
       {
-        "say": "What information does the preview include?",
+        "say": "Describe the process Pano follows before executing a data fill operation in Excel.",
         "answer_has": [
-          "filtered",
+          "preview",
+          "validate",
+          "confirm"
+        ]
+      },
+      {
+        "say": "How does Pano report errors when an Excel file has duplicates or missing required values?",
+        "answer_has": [
           "dropped",
-          "rows"
+          "filtered",
+          "problems"
         ]
       }
     ]

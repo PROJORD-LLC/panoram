@@ -18,12 +18,12 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool automatically activates the most recently learned AI model for the currently active application, allowing it to handle subsequent interactions immediately after the current turn concludes.",
+  "fact": "The tool activates a specialized learned model for the currently active application to handle subsequent turns automatically until manually stopped.",
   "fact_code_sha256": "f998dc78d366c772be92977d2244a45ad853b32cded379360a988efdbb378cb3",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
   "fact_score": {
     "judge": [
       "local",
@@ -34,47 +34,52 @@
       "check-autoplay-1"
     ],
     "runs": 3,
-    "passed": 3,
+    "passed": 0,
     "out_of": 6,
     "failed": {
+      "check-autoplay-0": [
+        "When you finish a turn in an app with a learned model, the system checks if the action is safe and then confirms it with you before proceeding, unless you've already agreed to that kind of action.",
+        "I can't say exactly what happens in that specific case because the facts don't cover it. You might find more details on projord.com/panoram.",
+        "I can't say exactly what happens in your specific app because those details aren't in my fact sheet. You're signed in to the Training Program, so check the program's notice in Panoram or visit projord"
+      ],
       "check-autoplay-1": [
-        "Yes, you can use a learned model even when there is no program open, as long as you have a signed-in Projord account connected.",
-        "You can't use a learned model without a program open, even if there isn't one in front of you.",
-        "Yes, you can still use a learned model even if there's no program open."
+        "You can't stop the learned model from handling future turns, as it stays active to help you until you close Panoram.",
+        "You can't stop the learned model from handling turns while Panoram is running. If you want Pano to behave differently, you can change its settings or disconnect AI services, but the learned behaviors ",
+        "You can't stop the learned model because it isn't a separate model; those corrections just help Pano understand names better on this computer. I can't turn that feature off."
       ]
     },
     "answers": [
       {
-        "question": "Pano, how do I activate the most recently learned AI model?",
+        "question": "Pano, what happens when I finish a turn in an app with a learned model?",
         "said": [
           {
-            "right": true,
-            "answer": "You don't need to activate a model; Panoram automatically picks the best one for your task. If you want to see how much usage you have left today, just ask me."
+            "right": false,
+            "answer": "When you finish a turn in an app with a learned model, the system checks if the action is safe and then confirms it with you before proceeding, unless you've already agreed to that kind of action."
           },
           {
-            "right": true,
-            "answer": "You can't manually pick a specific model because Pano automatically chooses the best one based on how hard the task is. Just ask Pano to do something, and it will use the right model without you needi"
+            "right": false,
+            "answer": "I can't say exactly what happens in that specific case because the facts don't cover it. You might find more details on projord.com/panoram."
           },
           {
-            "right": true,
-            "answer": "You can't manually activate a model; Pano picks the best one automatically based on the request. If you'd like to know more, check projord.com/panoram."
+            "right": false,
+            "answer": "I can't say exactly what happens in your specific app because those details aren't in my fact sheet. You're signed in to the Training Program, so check the program's notice in Panoram or visit projord"
           }
         ]
       },
       {
-        "question": "Pano, can I use a learned model if there is no program in front?",
+        "question": "Pano, how do I stop the learned model from handling subsequent turns?",
         "said": [
           {
             "right": false,
-            "answer": "Yes, you can use a learned model even when there is no program open, as long as you have a signed-in Projord account connected."
+            "answer": "You can't stop the learned model from handling future turns, as it stays active to help you until you close Panoram."
           },
           {
             "right": false,
-            "answer": "You can't use a learned model without a program open, even if there isn't one in front of you."
+            "answer": "You can't stop the learned model from handling turns while Panoram is running. If you want Pano to behave differently, you can change its settings or disconnect AI services, but the learned behaviors "
           },
           {
             "right": false,
-            "answer": "Yes, you can still use a learned model even if there's no program open."
+            "answer": "You can't stop the learned model because it isn't a separate model; those corrections just help Pano understand names better on this computer. I can't turn that feature off."
           }
         ]
       }
@@ -82,18 +87,15 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, how do I activate the most recently learned AI model?",
+        "say": "Pano, what happens when I finish a turn in an app with a learned model?",
         "answer_has": [
-          "automatically",
-          "active application"
+          "takes over"
         ]
       },
       {
-        "say": "Pano, can I use a learned model if there is no program in front?",
+        "say": "Pano, how do I stop the learned model from handling subsequent turns?",
         "answer_has": [
-          "no learned model",
-          "play",
-          "keep_going"
+          "manually stopped"
         ]
       }
     ]

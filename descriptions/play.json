@@ -1,0 +1,23 @@
+{
+  "tool": "play",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "\"play\" =>"
+    }
+  ],
+  "code_sha256": "36a534bb0804808bdeb85e00a07bafaa23a5d03fa6ea5ede35748569d87d4cd7",
+  "examples_sha256": "67c988f4bee8f20d2139f87996d14ba613a2e310a93ab152e77c150e8e6224c5",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "The tool initializes a video player to execute a sequence of visual orders, displays the resulting frames, and sets the system status to indicate active playback.",
+  "fact_code_sha256": "36a534bb0804808bdeb85e00a07bafaa23a5d03fa6ea5ede35748569d87d4cd7",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+}

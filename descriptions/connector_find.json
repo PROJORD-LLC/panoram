@@ -33,7 +33,7 @@
   "fact": "The tool searches a public catalog and internal registry for services matching a user query, prioritizing verified connections and presenting a concise summary of available options for potential integration.",
   "fact_code_sha256": "90920a2aeca38cd4d998f298b1168c0fb22ba56f4e28776da8723ed5022d86ca",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
@@ -77,5 +77,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

@@ -21,59 +21,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "The tool permanently disables a specific scheduled task or notification by revoking its permission and marking it as turned off in the system state.",
+  "fact": "The tool permanently disables a specific wake trigger by removing its configuration files and setting its state to turned-off.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "fact_score": {
-    "judge": [
-      "local",
-      "qwen3.5-9b"
-    ],
-    "tasks": [
-      "check-interrupt_revoke-0"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "check-interrupt_revoke-0": [
-        "I cannot permanently disable scheduled tasks or notifications, as I don't have access to those system settings. You will need to manage them through your computer's control panel or notification setti",
-        "I cannot permanently disable tasks or notifications; that requires system settings outside my control. I can help you manage apps and services connected to Panoram instead.",
-        "I'm not sure I can permanently disable a scheduled task or notification. I suggest checking the official Projord documentation for more details."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you permanently disable a specific scheduled task or notification?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I cannot permanently disable scheduled tasks or notifications, as I don't have access to those system settings. You will need to manage them through your computer's control panel or notification setti"
-          },
-          {
-            "right": false,
-            "answer": "I cannot permanently disable tasks or notifications; that requires system settings outside my control. I can help you manage apps and services connected to Panoram instead."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure I can permanently disable a scheduled task or notification. I suggest checking the official Projord documentation for more details."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Pano, can you permanently disable a specific scheduled task or notification?",
-        "answer_has": [
-          "revoke",
-          "turned-off"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }

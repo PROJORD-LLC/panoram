@@ -37,12 +37,12 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "This tool manages spreadsheet operations by previewing, confirming, and undoing data fills, while also enabling users to save and re-execute automation jobs based on file patterns.",
+  "fact": "This tool executes a previously previewed data fill operation by acquiring permissions, creating a backup, and writing rows to the target file, while also supporting undoing the action or saving the configuration as a reusable job.",
   "fact_code_sha256": "453f4be3d501cff693ab5175f43a28e2f664ec3a91b94f52a88b44cce0e05887",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
   "fact_score": {
     "judge": [
       "local",
@@ -51,66 +51,100 @@
     "tasks": [
       "check-fill_confirm-0",
       "check-fill_confirm-1",
-      "check-fill_confirm-2"
+      "check-fill_confirm-2",
+      "check-fill_confirm-3"
     ],
     "runs": 3,
-    "passed": 7,
-    "out_of": 9,
+    "passed": 0,
+    "out_of": 12,
     "failed": {
+      "check-fill_confirm-0": [
+        "I don't know what that function is because my facts don't list the specific code for it. I suggest checking the Projord website for more details.",
+        "I am not sure about that function, as this app uses a voice interface rather than code you can read. You can find more details at projord.com/panoram.",
+        "I don't know what fill_confirm does or where it's in the code, so I can't explain it. You might find more details on projord.com/panoram."
+      ],
+      "check-fill_confirm-1": [
+        "If there is no previewed fill, Panoram will ask you what to do before making any changes.",
+        "I'm not sure about that specific situation, so I recommend checking the Panoram help pages at projord.com/panoram.",
+        "If there's no preview to show, Pano won't confirm the fill and will ask you about it instead. You can find more details on the Projord website."
+      ],
       "check-fill_confirm-2": [
-        "I'm not sure about that specific job name yet.",
-        "I'm sorry, I don't have access to your saved job files or the name 'monthly_report'. Please check your Panoram settings or files to find that job and tell me more about what it should do."
+        "I'm not sure how the undo function restores a file because that's not covered in my instructions. Check the Panoram help or visit projord.com/panoram for more details.",
+        "I'm not sure exactly how the undo function restores the file, as the current facts don't describe that specific process. You can find more details on the Projord website.",
+        "I'm not sure exactly how the undo function restores files, as the facts don't describe that process in detail. You can check the Panoram documentation at projord.com/panoram for more information."
+      ],
+      "check-fill_confirm-3": [
+        "I'm not sure about the exact behavior for missing files in that specific task.",
+        "I'm not sure how run_job handles that specific case, but you can check projord.com/panoram for more details.",
+        "I'm not sure how run_job handles a missing file, so check projord.com/panoram for more details."
       ]
     },
     "answers": [
       {
-        "question": "Pano, can you help me fill in some data in my spreadsheet?",
+        "question": "Can you explain how the fill_confirm function works in the provided code?",
         "said": [
           {
-            "right": true,
-            "answer": "Yes, I can help you move data between files and fill in your spreadsheet. Just tell me where the data is coming from and where you want it to go."
+            "right": false,
+            "answer": "I don't know what that function is because my facts don't list the specific code for it. I suggest checking the Projord website for more details."
           },
           {
-            "right": true,
-            "answer": "I can read data from your files to fill an Excel sheet or file and save that as a job. Tell me what data file you want to start with."
+            "right": false,
+            "answer": "I am not sure about that function, as this app uses a voice interface rather than code you can read. You can find more details at projord.com/panoram."
           },
           {
-            "right": true,
-            "answer": "I can find and read your data files to fill in an Excel sheet for you. I'll show you a preview before making any changes, and you can confirm or undo the work afterward. Just tell me what file to use "
+            "right": false,
+            "answer": "I don't know what fill_confirm does or where it's in the code, so I can't explain it. You might find more details on projord.com/panoram."
           }
         ]
       },
       {
-        "question": "Pano, save this fill operation as a job so I can run it later.",
+        "question": "What happens if there is no previewed fill when trying to confirm?",
         "said": [
           {
-            "right": true,
-            "answer": "I can save fill operations as a job to run on newer files, but I need to see the data first. Please tell me where the source file is so I can show you a preview and then save it for you."
+            "right": false,
+            "answer": "If there is no previewed fill, Panoram will ask you what to do before making any changes."
           },
           {
-            "right": true,
-            "answer": "I can save the fill as a job to run on newer files, but I don't see the fill you want to save right now. Tell me what you'd like to fill from which file, and I'll handle it."
+            "right": false,
+            "answer": "I'm not sure about that specific situation, so I recommend checking the Panoram help pages at projord.com/panoram."
           },
           {
-            "right": true,
-            "answer": "I can save the fill as a job to run later, but first I need to see the preview of the data you want to fill."
+            "right": false,
+            "answer": "If there's no preview to show, Pano won't confirm the fill and will ask you about it instead. You can find more details on the Projord website."
           }
         ]
       },
       {
-        "question": "Pano, run the job I saved earlier named 'monthly_report'.",
+        "question": "How does the undo function restore the file?",
         "said": [
           {
-            "right": true,
-            "answer": "I can't run that job yet because I need to be connected to your Projord account to access your saved data. Please sign in first, and then I'll be able to find and run your report."
+            "right": false,
+            "answer": "I'm not sure how the undo function restores a file because that's not covered in my instructions. Check the Panoram help or visit projord.com/panoram for more details."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific job name yet."
+            "answer": "I'm not sure exactly how the undo function restores the file, as the current facts don't describe that specific process. You can find more details on the Projord website."
           },
           {
             "right": false,
-            "answer": "I'm sorry, I don't have access to your saved job files or the name 'monthly_report'. Please check your Panoram settings or files to find that job and tell me more about what it should do."
+            "answer": "I'm not sure exactly how the undo function restores files, as the facts don't describe that process in detail. You can check the Panoram documentation at projord.com/panoram for more information."
+          }
+        ]
+      },
+      {
+        "question": "How does run_job handle a case where no specific file is provided?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about the exact behavior for missing files in that specific task."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how run_job handles that specific case, but you can check projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how run_job handles a missing file, so check projord.com/panoram for more details."
           }
         ]
       }
@@ -118,22 +152,32 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, can you help me fill in some data in my spreadsheet?",
+        "say": "Can you explain how the fill_confirm function works in the provided code?",
         "answer_has": [
-          "fill_preview",
-          "confirm"
+          "backup",
+          "write",
+          "undo"
         ]
       },
       {
-        "say": "Pano, save this fill operation as a job so I can run it later.",
+        "say": "What happens if there is no previewed fill when trying to confirm?",
         "answer_has": [
-          "save_job"
+          "bail",
+          "fill_preview"
         ]
       },
       {
-        "say": "Pano, run the job I saved earlier named 'monthly_report'.",
+        "say": "How does the undo function restore the file?",
         "answer_has": [
-          "run_job"
+          "backup",
+          "copy"
+        ]
+      },
+      {
+        "say": "How does run_job handle a case where no specific file is provided?",
+        "answer_has": [
+          "newest_match",
+          "pattern"
         ]
       }
     ]
