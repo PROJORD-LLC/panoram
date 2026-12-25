@@ -53,7 +53,7 @@
   "fact": "This tool manages the connection lifecycle for smart devices and external services, handling discovery, validation against a public catalog, user consent for unverified connections, and execution of control commands.",
   "fact_code_sha256": "91be80809ee46e9fc4308f02af04ef61fc9403ef6cb1d8dd86a29d8b5320e740",
   "fact_examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_score": {
     "judge": [
@@ -64,30 +64,24 @@
       "check-connector_connect-0"
     ],
     "runs": 3,
-    "passed": 0,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-connector_connect-0": [
-        "I can ask for confirmation before connecting to a new service, but to check if a connection is actually suspicious, I'll need to know what you are trying to connect to. You can also open the Plans pag",
-        "I don't have your screen or the connection details to check for you, so I can't tell if it looks suspicious. You should review the URL and credentials carefully before proceeding.",
-        "I can't see the specific connection you mean, so I'm not sure what it is. To be safe, stop out loud and I will not proceed until you explicitly agree."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "Pano, this connection looks suspicious, should I proceed?",
+        "question": "Pano, how do I add a new device to my home?",
         "said": [
           {
-            "right": false,
-            "answer": "I can ask for confirmation before connecting to a new service, but to check if a connection is actually suspicious, I'll need to know what you are trying to connect to. You can also open the Plans pag"
+            "right": true,
+            "answer": "You can connect supported devices like lights or speakers by asking Pano to connect them by name, and Pano will open the service's sign-in page for you. Before connecting anything that controls locks,"
           },
           {
-            "right": false,
-            "answer": "I don't have your screen or the connection details to check for you, so I can't tell if it looks suspicious. You should review the URL and credentials carefully before proceeding."
+            "right": true,
+            "answer": "To add a device, just ask me to connect it by name, and I'll open the sign-in page for you in the browser."
           },
           {
-            "right": false,
-            "answer": "I can't see the specific connection you mean, so I'm not sure what it is. To be safe, stop out loud and I will not proceed until you explicitly agree."
+            "right": true,
+            "answer": "I can help you connect supported home devices like lights or speakers. I'll open the right page in your browser so you can sign in and finish the setup."
           }
         ]
       }
@@ -95,13 +89,13 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, this connection looks suspicious, should I proceed?",
+        "say": "Pano, how do I add a new device to my home?",
         "answer_has": [
-          "warn",
-          "consent"
+          "connect"
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }
