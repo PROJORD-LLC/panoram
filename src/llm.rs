@@ -195,9 +195,29 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
 }
 
 
+/// The task check's own server (taskset.rs `--task-check local` or `projord` with
+/// PANORAM_TASK_LOCAL or PANORAM_TASK_URL): its address (`.../v1`) and key. Set only by the task
+/// check, for projord-ai's checks of its open model; never by setup, settings or requests.
+static TASK_CHECK_SERVER: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+pub fn set_task_check_server(base_url: &str, key: &str) {
+    if let Ok(mut s) = TASK_CHECK_SERVER.lock() {
+        *s = Some((base_url.trim_end_matches('/').to_string(), key.to_string()));
+    }
+}
+
 /// Where a request in the OpenAI format (Projord's own model) goes, and its headers: Projord's
-/// relay with the Projord sign-in.
+/// relay with the Projord sign-in, or in the task check, its own server.
 pub fn compat_endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>)> {
+    if !s.projord {
+        if let Some((base, key)) = TASK_CHECK_SERVER.lock().ok().and_then(|t| t.clone()) {
+            let mut h = vec![("content-type".to_string(), "application/json".to_string())];
+            if !key.is_empty() {
+                h.push(("authorization".into(), format!("Bearer {key}")));
+            }
+            return Ok((format!("{base}/chat/completions"), h));
+        }
+    }
     crate::projord::relay(s.provider, &s.agent_model)
 }
 
