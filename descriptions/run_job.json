@@ -22,10 +22,10 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The function executes a saved job by locating the matching configuration, automatically selecting the most recent relevant file if none is specified, and persisting the updated job state with the new file reference.",
+  "fact": "This tool executes a predefined job by locating a matching saved configuration, resolving the required source file (either provided or inferred), and generating a preview while updating the job's stored metadata with the latest source path.",
   "fact_code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
-  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
-  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e"
 }

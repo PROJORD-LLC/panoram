@@ -18,13 +18,13 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The function generates a preview of a data import operation by applying a transformation plan to a source table, calculating row counts and identifying dropped or problematic entries, and returning a descriptive text summary along with a pending task state to request user confirmation before executing the write.",
-  "fact_code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
-  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
-  "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
   "approved": true,
   "rejected": false,
-  "approved_on": "2026-12-23"
+  "approved_on": "2026-12-23",
+  "fact": "The tool generates a preview report detailing the impact of a data fill operation by simulating row application, identifying dropped or problematic entries, and presenting a sample of the resulting dataset to the user for confirmation.",
+  "fact_code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e"
 }
