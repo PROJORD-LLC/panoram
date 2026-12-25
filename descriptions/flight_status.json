@@ -21,7 +21,41 @@
   "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "a-flight-status"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, can you check whether a flight is delayed?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can look up flight delays for you using the web. Tell me your flight number or airline and route, and I'll check right now."
+          },
+          {
+            "right": true,
+            "answer": "I can look up the flight for you right now to see if it's delayed."
+          },
+          {
+            "right": true,
+            "answer": "I can look up live information like flight delays for you. Just ask me directly, and I will search the web to find the answer."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

@@ -22,7 +22,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool inspects open Excel workbooks or specific files to report their structure and previews data transformations by applying a plan, detailing row counts, filtered items, and potential issues before requesting user confirmation.",
+  "fact": "This tool retrieves spreadsheet metadata and previews data transformations by reading source tables, applying a specified plan, and generating a summary of rows, dropped items, and potential issues before committing changes.",
   "fact_code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,

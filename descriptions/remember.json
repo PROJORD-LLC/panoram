@@ -18,10 +18,54 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool manages the storage and retrieval of user lessons by validating input, checking for duplicates to determine if a lesson is new or a repeat, and updating the learning progress accordingly.",
+  "fact": "The tool records and categorizes user corrections or lessons into a persistent memory system, intelligently detecting duplicates to update existing entries or adding new ones with metadata about their origin and learning frequency.",
   "fact_code_sha256": "45b63ad9645b5a763bcb85325f9952a2329a85ba2d1ed21c5ce3f2ae20a4b2f9",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-remember-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, can you explain how you learn from my corrections?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I learn from your corrections by saving them to a local memory system on your computer. I detect duplicates to update existing entries or add new ones with metadata about their origin and how often th"
+          },
+          {
+            "right": true,
+            "answer": "I learn from your corrections by saving them to a local memory on this computer whenever I realize I misheard a name or word. I never share your data with other companies, and you can review these fix"
+          },
+          {
+            "right": true,
+            "answer": "I remember your corrections on this computer so I can hear names right next time, and some lessons are also used by other Pano assistants to improve."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you explain how you learn from my corrections?",
+        "answer_has": [
+          "lesson",
+          "remember",
+          "memory"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

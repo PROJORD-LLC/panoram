@@ -18,7 +18,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool manages alarm operations by validating user inputs against a defined schema and executing specific actions such as setting, listing, canceling, stopping, or snoozing alarms based on the requested command.",
+  "fact": "This tool manages alarm scheduling by validating input parameters and executing actions such as setting, listing, canceling, stopping, or snoozing alarms based on specified times and recurrence patterns.",
   "fact_code_sha256": "1f7eac7adc63dfe642696bff47c9a693ca646534af34e89a9404b0e28860b604",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,

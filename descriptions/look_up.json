@@ -18,10 +18,59 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool retrieves answers to user questions by searching the web or internal knowledge, optionally fetching and summarizing relevant web pages to provide a comprehensive response.",
+  "fact": "This tool retrieves answers to user questions by searching the web if requested, while simultaneously tracking and organizing the resulting search results and related pages for further context.",
   "fact_code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-look_up-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-look_up-0": [
+        "I pause and ask for your yes before I do anything risky like deleting files or making payments. I will only go ahead when you agree, and I cancel if you say no or stay silent.",
+        "I ask you out loud before I do anything risky like deleting files or making payments. I only go ahead if you say yes, and a minute of silence or a no cancels it.",
+        "I pause and ask for your spoken yes before doing anything risky like deleting files or making payments. I only go ahead if you agree, otherwise I cancel the action."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you explain how you handle risky actions like deleting files or making payments?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I pause and ask for your yes before I do anything risky like deleting files or making payments. I will only go ahead when you agree, and I cancel if you say no or stay silent."
+          },
+          {
+            "right": false,
+            "answer": "I ask you out loud before I do anything risky like deleting files or making payments. I only go ahead if you say yes, and a minute of silence or a no cancels it."
+          },
+          {
+            "right": false,
+            "answer": "I pause and ask for your spoken yes before doing anything risky like deleting files or making payments. I only go ahead if you agree, otherwise I cancel the action."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you explain how you handle risky actions like deleting files or making payments?",
+        "answer_has": [
+          "asks",
+          "unsaved"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

@@ -17,12 +17,12 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The tool translates diverse input commands into specific computer actions while actively validating them against security stop signs and contextual signals before execution.",
+  "fact": "The tool translates high-level user commands into specific computer actions like clicks, typing, or scrolling while actively validating inputs against security rules and contextual window states to prevent dangerous operations.",
   "fact_code_sha256": "c132ee505a19ccd24634a701be795195700dbdba8458e8a3ea10c3541624d35c",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e",
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
     "judge": [
       "local",
@@ -33,28 +33,24 @@
       "a-tasks-across-apps"
     ],
     "runs": 3,
-    "passed": 5,
+    "passed": 6,
     "out_of": 6,
-    "failed": {
-      "a-complex-tasks": [
-        "Yes, I can handle complex jobs like coding, managing files, and controlling smart home devices. I'll ask for your permission before taking any risky actions, like deleting data or making payments."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
         "question": "Pano, can you do complex tasks?",
         "said": [
           {
             "right": true,
-            "answer": "Yes, I can handle complex tasks like opening programs, drawing, or moving data between files. For things that need internet or decision-making, I use AI models to work through them step by step."
+            "answer": "Yes, I can handle complex tasks like moving data between files or controlling smart home devices by breaking them into smaller steps. I also ask for your permission before doing anything risky or perm"
           },
           {
             "right": true,
-            "answer": "I can handle complex tasks by using the AI to perform actions across apps and answer detailed questions, but I need you to be ready to confirm steps before I make big changes. You can ask me to do any"
+            "answer": "Yes, I can handle complex tasks by breaking them down into steps, but I always ask you for permission before doing anything risky like deleting files or making purchases."
           },
           {
-            "right": false,
-            "answer": "Yes, I can handle complex jobs like coding, managing files, and controlling smart home devices. I'll ask for your permission before taking any risky actions, like deleting data or making payments."
+            "right": true,
+            "answer": "Yes, I can handle complex tasks like analyzing data files, managing apps, or controlling connected services. I break big jobs into steps and ask you before doing anything risky, like deleting files or"
           }
         ]
       },
@@ -63,19 +59,20 @@
         "said": [
           {
             "right": true,
-            "answer": "Yes, I can handle long tasks that move between many different apps and do several things in one go. Just ask me what you need, and I'll take it step by step."
+            "answer": "Yes, I can handle long tasks that move between many apps, but I will ask you for permission before doing anything risky like sending messages or deleting files."
           },
           {
             "right": true,
-            "answer": "I can handle tasks that move across many apps by looking at screens, clicking, and typing. I also repeat simple steps on a timer and keep going with ongoing tasks like turn-based games."
+            "answer": "Yes, I can keep going with a long task across different apps, making choices at each step until you tell me to stop."
           },
           {
             "right": true,
-            "answer": "Yes, I can handle multi-step tasks by switching between apps, using the keyboard, and clicking buttons."
+            "answer": "Yes, I can handle complex tasks across different apps by looking at the screen and controlling it like a person would. I will stop and ask you for confirmation before doing anything important, like de"
           }
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

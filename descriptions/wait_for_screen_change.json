@@ -17,45 +17,90 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "This tool initiates a screen change wait with a configurable timeout or processes a series of mouse strokes to simulate drawing, validating input constraints and preventing excessive data loads.",
+  "fact": "This tool defines computer actions for waiting for screen changes and drawing shapes, including validation logic that ensures stroke data is properly formatted and adheres to point limits before execution.",
   "fact_code_sha256": "f1f9b113f5ae3bd292c2ebd4f46f74f232924501a5acd61b0ec4fe175264a11d",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e",
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
     "judge": [
       "local",
       "qwen3.5-9b"
     ],
     "tasks": [
-      "check-wait_for_screen_change-0"
+      "check-wait_for_screen_change-0",
+      "check-wait_for_screen_change-1",
+      "check-wait_for_screen_change-2"
     ],
     "runs": 3,
-    "passed": 0,
-    "out_of": 3,
+    "passed": 1,
+    "out_of": 9,
     "failed": {
       "check-wait_for_screen_change-0": [
-        "I can draw a complex shape with multiple points for you using the mouse in a drawing app.",
-        "I can draw freehand with the mouse on a canvas or in a drawing app. Since I can't see the screen, tell me where you want me to start, and I'll create the shape for you.",
-        "Yes, I can draw a complex shape with multiple points using the mouse in a drawing app or on a canvas."
+        "Pano helps you control your computer by voice, opening apps, managing files, and handling tasks like answering questions or managing connected services. You can also ask it to play music, skip ads, or",
+        "I help you by using apps on your computer, answering questions, and controlling smart home devices."
+      ],
+      "check-wait_for_screen_change-1": [
+        "I'm not sure about that specific detail. You can find more information on projord.com/panoram.",
+        "I'm not sure about that specific detail and don't have information on it in my settings. You might find more details on the Projord website.",
+        "I'm not sure about that, as those facts aren't covered here. You can check projord.com/panoram for more details."
+      ],
+      "check-wait_for_screen_change-2": [
+        "If you go over your daily AI usage limit, Pano stops using remote models until it resets tomorrow. You can still use local commands and sleep features until then.",
+        "I don't know what you mean by stroke count, and I'm not sure if I can help with that.",
+        "I am not sure what you mean by stroke count, and the facts don't cover that, so I can't answer."
       ]
     },
     "answers": [
       {
-        "question": "Pano, can you draw a complex shape with multiple points?",
+        "question": "What does this tool do?",
         "said": [
           {
             "right": false,
-            "answer": "I can draw a complex shape with multiple points for you using the mouse in a drawing app."
+            "answer": "Pano helps you control your computer by voice, opening apps, managing files, and handling tasks like answering questions or managing connected services. You can also ask it to play music, skip ads, or"
           },
           {
             "right": false,
-            "answer": "I can draw freehand with the mouse on a canvas or in a drawing app. Since I can't see the screen, tell me where you want me to start, and I'll create the shape for you."
+            "answer": "I help you by using apps on your computer, answering questions, and controlling smart home devices."
+          },
+          {
+            "right": true,
+            "answer": "I help you use your computer by listening to your voice and controlling apps, opening pages, drawing, or answering questions. I can also search the web for news, manage connected services like smart l"
+          }
+        ]
+      },
+      {
+        "question": "How does it validate stroke data?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific detail. You can find more information on projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "Yes, I can draw a complex shape with multiple points using the mouse in a drawing app or on a canvas."
+            "answer": "I'm not sure about that specific detail and don't have information on it in my settings. You might find more details on the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that, as those facts aren't covered here. You can check projord.com/panoram for more details."
+          }
+        ]
+      },
+      {
+        "question": "What happens if the stroke count exceeds the limit?",
+        "said": [
+          {
+            "right": false,
+            "answer": "If you go over your daily AI usage limit, Pano stops using remote models until it resets tomorrow. You can still use local commands and sleep features until then."
+          },
+          {
+            "right": false,
+            "answer": "I don't know what you mean by stroke count, and I'm not sure if I can help with that."
+          },
+          {
+            "right": false,
+            "answer": "I am not sure what you mean by stroke count, and the facts don't cover that, so I can't answer."
           }
         ]
       }
@@ -63,9 +108,24 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, can you draw a complex shape with multiple points?",
+        "say": "What does this tool do?",
         "answer_has": [
-          "stroke"
+          "wait",
+          "draw"
+        ]
+      },
+      {
+        "say": "How does it validate stroke data?",
+        "answer_has": [
+          "points",
+          "MAX_DRAW_POINTS"
+        ]
+      },
+      {
+        "say": "What happens if the stroke count exceeds the limit?",
+        "answer_has": [
+          "split",
+          "too many"
         ]
       }
     ]

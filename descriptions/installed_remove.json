@@ -18,7 +18,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool safely removes a specified item from the system by first verifying user consent and then executing the deletion while handling potential errors.",
+  "fact": "The tool executes the removal of a specified system item after validating the action against security constraints and obtaining user confirmation.",
   "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,

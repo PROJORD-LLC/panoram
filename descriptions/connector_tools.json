@@ -45,7 +45,51 @@
   "fact": "This tool manages the discovery and description of available connectors by checking their connection status, retrieving their tool definitions, and handling the user review process for new services.",
   "fact_code_sha256": "5bf78281db8ed97675ef531a1d45d50aa51769d50b01a973f0913e149019e2d8",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-connector_tools-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How does Panoram handle safety when performing actions?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Panoram asks you out loud before doing anything risky like deleting files, buying things, or sending messages. It waits for your spoken yes to proceed and cancels the action if you say no or stay quie"
+          },
+          {
+            "right": true,
+            "answer": "Panoram asks for your spoken confirmation before doing anything risky, like sending money or deleting files, and it only acts if you say yes."
+          },
+          {
+            "right": true,
+            "answer": "Pano asks for your spoken permission before doing anything risky, like deleting files, placing orders, or changing settings, and it waits for your yes to proceed."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does Panoram handle safety when performing actions?",
+        "answer_has": [
+          "stop",
+          "ask"
+        ]
+      }
+    ]
+  },
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

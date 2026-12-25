@@ -1,6 +1,6 @@
 {
   "tool": "interrupt_revoke",
-  "description": "This function disables a specific tool by updating its state to \"turned-off\" and removing it from the active configuration.",
+  "description": "This code revokes a tool's permission by removing its persistent data and setting its state to \"turned-off\" to prevent future wake-ups.",
   "use": false,
   "sources": [
     {
@@ -13,15 +13,64 @@
     }
   ],
   "code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool permanently disables a specific item by updating its state to \"turned-off\" and removing its wake-up capability from the system.",
+  "fact": "The tool permanently disables a specific item from triggering wake events by updating its state to \"turned-off\" and removing it from the active list.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-interrupt_revoke-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-interrupt_revoke-0": [
+        "You can't disable specific items, but you can go to sleep to ignore everything except your name.",
+        "I'm not sure how to permanently disable wake triggers for specific items, and projord.com/panoram has more details on that.",
+        "I can't turn off wake events for specific items because I only wake when you say my name or a request with my name. If you want me to stop listening entirely, ask me to go to sleep."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, how do you permanently disable a specific item from triggering wake events?",
+        "said": [
+          {
+            "right": false,
+            "answer": "You can't disable specific items, but you can go to sleep to ignore everything except your name."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how to permanently disable wake triggers for specific items, and projord.com/panoram has more details on that."
+          },
+          {
+            "right": false,
+            "answer": "I can't turn off wake events for specific items because I only wake when you say my name or a request with my name. If you want me to stop listening entirely, ask me to go to sleep."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, how do you permanently disable a specific item from triggering wake events?",
+        "answer_has": [
+          "turned-off",
+          "revoke"
+        ]
+      }
+    ]
+  },
+  "fact_use": false,
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_rejected": false
 }

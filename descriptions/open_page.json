@@ -34,16 +34,91 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool validates and opens web pages while enforcing security checks to prevent opening URLs containing sensitive data, and subsequently captures the resulting screen state to report changes or confirm successful navigation.",
-  "fact_code_sha256": "c440d18a2fdc7a70826581233b5c9a9d08d30d17dd09a50dc1ba86a03a6a862a",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "candidate": "This code opens web pages with safety checks, captures scaled screenshots, and analyzes screen changes to generate visual reports for an AI agent.",
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-22",
   "edited_by_owner": true,
-  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998"
+  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
+  "fact": "The tool validates URLs for safety, opens web pages while checking for sensitive context, and subsequently captures and analyzes screen changes to provide visual feedback.",
+  "fact_code_sha256": "c440d18a2fdc7a70826581233b5c9a9d08d30d17dd09a50dc1ba86a03a6a862a",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "a-open-websites",
+      "a-open-found-page",
+      "a-page-loading"
+    ],
+    "runs": 3,
+    "passed": 6,
+    "out_of": 9,
+    "failed": {
+      "a-page-loading": [
+        "Yes, I wait for pages and downloads to finish before I do anything else.",
+        "Yes, I wait for pages to finish loading before I move on.",
+        "Yes, I wait until a page is fully loaded before I continue with any other tasks."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you open a website for me?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can open a website for you, but please tell me the name or address of the site you want to visit."
+          },
+          {
+            "right": true,
+            "answer": "I can open a website, but I need the specific link or address you want to visit."
+          },
+          {
+            "right": true,
+            "answer": "I can open a safe website for you, but I'll need the address first."
+          }
+        ]
+      },
+      {
+        "question": "Pano, after you look something up, can you open the page you found?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Yes, I can open the web page for you right after I finish looking it up."
+          },
+          {
+            "right": true,
+            "answer": "Yes, I can open the page for you. Just tell me what you want to find, and I'll search and open it."
+          },
+          {
+            "right": true,
+            "answer": "Yes, I can open the web page for you after I search for the information."
+          }
+        ]
+      },
+      {
+        "question": "Pano, when you open a page, do you wait until it's fully loaded?",
+        "said": [
+          {
+            "right": false,
+            "answer": "Yes, I wait for pages and downloads to finish before I do anything else."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I wait for pages to finish loading before I move on."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I wait until a page is fully loaded before I continue with any other tasks."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

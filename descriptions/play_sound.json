@@ -18,10 +18,59 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool locates and plays a specific sound file from the conversation history or available library, managing playback state and tracking usage while handling potential errors like missing files or access limits.",
+  "fact": "The tool retrieves a sound file by ID or description, validates it against usage limits, plays it through the audio system, and updates the internal state to track played items and credits.",
   "fact_code_sha256": "4a122654c10f5179dcfc0498a671caf25e2c07ff30bf08a8522db2324a32a4a7",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-play_sound-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-play_sound-0": [
+        "I don't know which sound I just played. If you need more details, please check the Projord website.",
+        "I'm not sure which sound you just played.",
+        "I don't know which sound you are referring to."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you tell me which sound you just played?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I don't know which sound I just played. If you need more details, please check the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure which sound you just played."
+          },
+          {
+            "right": false,
+            "answer": "I don't know which sound you are referring to."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you tell me which sound you just played?",
+        "answer_has": [
+          "credit",
+          "source"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

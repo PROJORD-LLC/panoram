@@ -30,10 +30,115 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool identifies a specific connected service or device from user input and safely disconnects it after confirming the action, while handling built-in components and invalid targets with appropriate feedback.",
+  "fact": "The tool identifies a specific connected service or device from natural language input and securely terminates its session after verifying user permission, while providing feedback on whether the disconnection succeeded or was blocked by system constraints.",
   "fact_code_sha256": "3f0c4a1f92bef6ad6fabd0b091dd31ebaaed239d37b0e8d7be3db8e700246b9f",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-connector_disconnect-0",
+      "check-connector_disconnect-1",
+      "check-connector_disconnect-2"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 9,
+    "failed": {
+      "check-connector_disconnect-0": [
+        "I can disconnect your Projord account if you ask, but I cannot do that while Panoram is currently running.",
+        "I will disconnect your Projord account now. Please note that you will need to sign in again to use AI features until then."
+      ],
+      "check-connector_disconnect-1": [
+        "I can disconnect services like Google Cast, Apple Home accessories, and Matter devices, but I cannot disconnect your phone directly.",
+        "I can't disconnect your phone, but I can disconnect other connected services like Notion or Todoist if you'd like.",
+        "I can't disconnect your phone, but I can turn off your lights or control other connected devices like speakers and TVs."
+      ],
+      "check-connector_disconnect-2": [
+        "I cannot disconnect your laptop because I can only control apps and devices you explicitly connect to Panoram, like smart lights or speakers. If you want to shut down your computer, please use your sy",
+        "I can't turn off your laptop, but I can put myself to sleep so my bar disappears.",
+        "I can't disconnect your laptop because Panoram only controls programs and devices shown on your main screen, not the hardware itself. You should use your computer's power menu or a keyboard shortcut t"
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, disconnect my Projord account.",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can disconnect your Projord account if you ask, but I cannot do that while Panoram is currently running."
+          },
+          {
+            "right": false,
+            "answer": "I will disconnect your Projord account now. Please note that you will need to sign in again to use AI features until then."
+          },
+          {
+            "right": true,
+            "answer": "I have disconnected your Projord account. You will need to sign in again to use AI services or access your account data."
+          }
+        ]
+      },
+      {
+        "question": "Pano, disconnect my phone.",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can disconnect services like Google Cast, Apple Home accessories, and Matter devices, but I cannot disconnect your phone directly."
+          },
+          {
+            "right": false,
+            "answer": "I can't disconnect your phone, but I can disconnect other connected services like Notion or Todoist if you'd like."
+          },
+          {
+            "right": false,
+            "answer": "I can't disconnect your phone, but I can turn off your lights or control other connected devices like speakers and TVs."
+          }
+        ]
+      },
+      {
+        "question": "Pano, disconnect my laptop.",
+        "said": [
+          {
+            "right": false,
+            "answer": "I cannot disconnect your laptop because I can only control apps and devices you explicitly connect to Panoram, like smart lights or speakers. If you want to shut down your computer, please use your sy"
+          },
+          {
+            "right": false,
+            "answer": "I can't turn off your laptop, but I can put myself to sleep so my bar disappears."
+          },
+          {
+            "right": false,
+            "answer": "I can't disconnect your laptop because Panoram only controls programs and devices shown on your main screen, not the hardware itself. You should use your computer's power menu or a keyboard shortcut t"
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, disconnect my Projord account.",
+        "answer_has": [
+          "disconnected"
+        ]
+      },
+      {
+        "say": "Pano, disconnect my phone.",
+        "answer_has": [
+          "disconnected"
+        ]
+      },
+      {
+        "say": "Pano, disconnect my laptop.",
+        "answer_has": [
+          "disconnected"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

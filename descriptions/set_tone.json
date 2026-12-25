@@ -1,27 +1,70 @@
 {
   "tool": "set_tone",
-  "description": "This function triggers a training program notice by checking prerequisites like tester status and window focus before signaling the user to join.",
+  "description": "This function parses a tone tag and words from input, sets the tone as the current context, and returns the corresponding value string.",
   "use": false,
   "sources": [
     {
       "file": "src/agent.rs",
-      "start": "crate::training_voice::TOOL =>"
+      "start": "crate::tone::TOOL =>"
     },
     {
-      "file": "src/training_voice.rs",
-      "start": "fn call("
+      "file": "src/tone.rs",
+      "start": "fn run("
     }
   ],
-  "code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "code_sha256": "cf6e7a91e24c4ad97fd5932e2a1d73ddafb32d0312677dc2c2720d9944c4f2eb",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
-  "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact": "The tool captures a new visual tone configuration from input and broadcasts the updated style settings to the system and testing modules for immediate application.",
+  "fact_code_sha256": "cf6e7a91e24c4ad97fd5932e2a1d73ddafb32d0312677dc2c2720d9944c4f2eb",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-set_tone-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How does the tool handle tone configuration updates?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Pano captures the new visual tone settings from your input and immediately broadcasts them to the system and testing modules for application."
+          },
+          {
+            "right": true,
+            "answer": "Pano captures the new visual tone settings you provide and immediately sends them to the system and testing modules for application."
+          },
+          {
+            "right": true,
+            "answer": "It captures the new tone settings from your input and sends them straight to the system for immediate use."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does the tool handle tone configuration updates?",
+        "answer_has": [
+          "broadcast",
+          "immediate"
+        ]
+      }
+    ]
+  },
+  "fact_use": true,
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_rejected": false
 }

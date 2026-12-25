@@ -21,45 +21,68 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "The tool generates a preview report detailing the impact of a data fill operation by simulating row application, identifying dropped or problematic entries, and presenting a sample of the resulting dataset to the user for confirmation.",
+  "fact": "The tool generates a preview of how data will be applied to a target file by calculating row counts, detecting issues like duplicates or missing values, and presenting a sample of the output before executing the actual update.",
   "fact_code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e",
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
     "judge": [
       "local",
       "qwen3.5-9b"
     ],
     "tasks": [
-      "check-fill_preview-0"
+      "check-fill_preview-0",
+      "check-fill_preview-1"
     ],
     "runs": 3,
     "passed": 0,
-    "out_of": 3,
+    "out_of": 6,
     "failed": {
       "check-fill_preview-0": [
-        "If the destination sheet is empty, I'll show you a preview before filling it. You can then undo the last fill or save it as a job to run again later.",
-        "If the destination sheet is empty, Pano fills it after showing you a preview. If you don't see a preview, it will fill the sheet and then save that fill as a job you can run again.",
-        "I am not sure about that specific detail, so please check the official help page at projord.com/panoram."
+        "I'm not sure about that specific detail. Check the fact sheet or projord.com/panoram for more information.",
+        "I'm not sure about the specific details of every preview output, but you can check the Projord website for more information.",
+        "I don't have specific details about the preview output format. Check the app's help section or project website for more info."
+      ],
+      "check-fill_preview-1": [
+        "I stop before writing data if I'm not sure the action is safe or if you say no or wait quietly.",
+        "I stop before writing data if I'm unsure you want me to delete files, run a program, or send information out. I also ask before making risky changes or opening external pages.",
+        "I stop before writing data when I am asked to delete files, install software, run a program, or execute any command that isn't clearly harmless. I also ask first before pressing buttons in apps where "
       ]
     },
     "answers": [
       {
-        "question": "Pano, what happens if the destination sheet is empty when I run a fill operation?",
+        "question": "What information is included in the preview output?",
         "said": [
           {
             "right": false,
-            "answer": "If the destination sheet is empty, I'll show you a preview before filling it. You can then undo the last fill or save it as a job to run again later."
+            "answer": "I'm not sure about that specific detail. Check the fact sheet or projord.com/panoram for more information."
           },
           {
             "right": false,
-            "answer": "If the destination sheet is empty, Pano fills it after showing you a preview. If you don't see a preview, it will fill the sheet and then save that fill as a job you can run again."
+            "answer": "I'm not sure about the specific details of every preview output, but you can check the Projord website for more information."
           },
           {
             "right": false,
-            "answer": "I am not sure about that specific detail, so please check the official help page at projord.com/panoram."
+            "answer": "I don't have specific details about the preview output format. Check the app's help section or project website for more info."
+          }
+        ]
+      },
+      {
+        "question": "Under what conditions does the tool stop before writing data?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I stop before writing data if I'm not sure the action is safe or if you say no or wait quietly."
+          },
+          {
+            "right": false,
+            "answer": "I stop before writing data if I'm unsure you want me to delete files, run a program, or send information out. I also ask before making risky changes or opening external pages."
+          },
+          {
+            "right": false,
+            "answer": "I stop before writing data when I am asked to delete files, install software, run a program, or execute any command that isn't clearly harmless. I also ask first before pressing buttons in apps where "
           }
         ]
       }
@@ -67,10 +90,16 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, what happens if the destination sheet is empty when I run a fill operation?",
+        "say": "What information is included in the preview output?",
         "answer_has": [
-          "headers",
-          "plan's column names"
+          "rows",
+          "dropped"
+        ]
+      },
+      {
+        "say": "Under what conditions does the tool stop before writing data?",
+        "answer_has": [
+          "confirm"
         ]
       }
     ]

@@ -18,10 +18,49 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
+  "fact": "This tool initiates the Safe Listening Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can turn down music or videos smoothly when you are talking, but I cannot lower all loud sounds to protect your hearing.",
+        "I can turn down loud sounds smoothly when you speak, but I can't block them completely. If you want to block all sound, you'll need to use your computer's system settings.",
+        "I can lower the volume of music and videos when I hear you speaking, but I cannot change how loud other sounds are on your computer."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can turn down music or videos smoothly when you are talking, but I cannot lower all loud sounds to protect your hearing."
+          },
+          {
+            "right": false,
+            "answer": "I can turn down loud sounds smoothly when you speak, but I can't block them completely. If you want to block all sound, you'll need to use your computer's system settings."
+          },
+          {
+            "right": false,
+            "answer": "I can lower the volume of music and videos when I hear you speaking, but I cannot change how loud other sounds are on your computer."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

@@ -18,10 +18,58 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool automatically activates a learned model for the currently focused program, prompting the user to conclude the current turn to allow the AI to take over.",
+  "fact": "This tool automatically activates a learned model for the currently focused program by fetching and scheduling its execution, ensuring the AI takes over immediately after the current turn concludes.",
   "fact_code_sha256": "f998dc78d366c772be92977d2244a45ad853b32cded379360a988efdbb378cb3",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-autoplay-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-autoplay-0": [
+        "I'm not sure exactly how to activate a learned model for the current program because the specific steps aren't in my fact sheet. Please check projord.com/panoram for more information.",
+        "I'm not sure how to activate a learned model for a specific program. Check Projord's help pages for details on that.",
+        "I'm not sure how to activate a learned model for a specific program. Please check projord.com/panoram for more details."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, how do I activate a learned model for the current program?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure exactly how to activate a learned model for the current program because the specific steps aren't in my fact sheet. Please check projord.com/panoram for more information."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how to activate a learned model for a specific program. Check Projord's help pages for details on that."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how to activate a learned model for a specific program. Please check projord.com/panoram for more details."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, how do I activate a learned model for the current program?",
+        "answer_has": [
+          "autoplay"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

@@ -14,10 +14,53 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool enables an ongoing mode that removes step limits, allowing the system to continue executing actions indefinitely until explicitly instructed to stop.",
+  "fact": "The tool enables an ongoing mode that removes step limits, allowing the AI to continue acting indefinitely until the user explicitly commands it to stop.",
   "fact_code_sha256": "5dc7b2fd6f81a9305f4597bdcd52a20d1592ee43562b52f989c2439bf18f22d6",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-keep_going-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the 'keep_going' tool enable?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The keep_going tool lets the AI work without any step limits until you tell it to stop."
+          },
+          {
+            "right": true,
+            "answer": "The tool lets me keep acting without stopping, even when I hit step limits. I'll continue until you tell me to stop."
+          },
+          {
+            "right": true,
+            "answer": "The keep_going tool lets me keep working without stopping, even if there are no limits on how many steps I take, until you tell me to stop."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the 'keep_going' tool enable?",
+        "answer_has": [
+          "ongoing",
+          "stop"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

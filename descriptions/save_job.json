@@ -26,10 +26,90 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool manages jobs by saving their configuration based on a source file and executing them by locating the specified file within the defined directory pattern.",
+  "fact": "This tool manages the lifecycle of automated jobs by saving job definitions to disk and executing them against specific source files while tracking usage history.",
   "fact_code_sha256": "f85b9329083e86af6af3a06809193938c841792c89e0d7cca6257dac7f0cfeec",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-save_job-0",
+      "check-save_job-1"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 6,
+    "failed": {
+      "check-save_job-0": [
+        "I'm not sure about that specific situation, but you can find more details at projord.com/panoram.",
+        "I'm not sure how this specific version handles that situation. You can check the details on the Panoram website.",
+        "I'm not sure exactly how Panoram handles a non-existent job, but I'd recommend checking the Projord website for more details."
+      ],
+      "check-save_job-1": [
+        "I'm not sure about the specific matching logic for file jobs, but you can find those details on the Projord website.",
+        "I'm not sure how the tool handles file matching for jobs, but you can check projord.com/panoram for more details.",
+        "I'm not sure about the exact details of job file matching, but you can check projord.com/panoram for more information."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, what happens if I try to run a job that doesn't exist?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific situation, but you can find more details at projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how this specific version handles that situation. You can check the details on the Panoram website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly how Panoram handles a non-existent job, but I'd recommend checking the Projord website for more details."
+          }
+        ]
+      },
+      {
+        "question": "Pano, how does the tool handle file matching when running a job?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about the specific matching logic for file jobs, but you can find those details on the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how the tool handles file matching for jobs, but you can check projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the exact details of job file matching, but you can check projord.com/panoram for more information."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, what happens if I try to run a job that doesn't exist?",
+        "answer_has": [
+          "no saved job",
+          "context"
+        ]
+      },
+      {
+        "say": "Pano, how does the tool handle file matching when running a job?",
+        "answer_has": [
+          "newest_match",
+          "pattern",
+          "folder"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
