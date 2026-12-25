@@ -4,9 +4,9 @@
 //! Dec 24, 2026). It only takes the fast path for a command it's sure of, while Pano is idle and
 //! no earlier pieces wait, in English; everything else goes to the router as before, so it adds
 //! one possible mistake, background speech taken as a command, held to at most half a percent of
-//! the commands it's sure of on Gate's kept-back lines (projord-ai `training/local_router`).
+//! the commands it's sure of on the router model's kept-back lines (projord-ai `training/local_router`).
 //!
-//! `assets/local-router.bin` is made by projord-ai `training/local_router/train.py` from Gate's
+//! `assets/local-router.bin` is made by projord-ai `training/local_router/train.py` from the router model's
 //! checked lines (the open model's, never an AI company's): a bag of hashed features, one hidden
 //! layer and three outputs, at half precision, with the bar it must clear. Its features must match
 //! train.py's exactly.

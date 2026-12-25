@@ -185,7 +185,7 @@ pub fn dump_request(args: &[String]) -> Result<()> {
 }
 
 /// `Panoram --dump-router < situations.jsonl`: the router request Panoram sends for each situation,
-/// for training Projord Gate (projord-ai/training/gate) on exactly that. Each input line is a JSON object
+/// for training Projord's router model (projord-ai/training/gate) on exactly that. Each input line is a JSON object
 /// with `utterance` and optionally `recent`, `unfinished` (lists of lines), `busy` (the running
 /// task), `last_task` ([request, reply]) and `services` (connected services besides Projord). Each
 /// output line has `system` (the gate's instructions), `name_hint` (added when the person has
@@ -218,7 +218,7 @@ pub fn dump_router() -> Result<()> {
     Ok(())
 }
 
-/// `Panoram --dump-router-spec`: what Projord Gate is trained and tested against, as one JSON
+/// `Panoram --dump-router-spec`: what Projord's router model is trained and tested against, as one JSON
 /// object: this Panoram's version, the gate's instructions, the name hint, Pano's control phrases
 /// and the router's hand-written test cases. The projord-ai repo keeps one per Panoram version
 /// (projord-ai/training/gate/panoram/).

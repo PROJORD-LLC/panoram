@@ -307,7 +307,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // What Projord Gate is trained on: the router request Panoram sends (projord-ai/training/gate).
+    // What Projord's router model is trained on: the router request Panoram sends (projord-ai/training/gate).
     if std::env::args().nth(1).as_deref() == Some("--dump-router-spec") {
         if let Err(e) = taskset::dump_router_spec() {
             eprintln!("dump router spec failed: {e:#}");
