@@ -75,7 +75,7 @@ pub const CONTROLS: &[&str] = &[
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them (also `--dump-router` and
-/// `--dump-router-spec`, for training Projord Gate on exactly this).
+/// `--dump-router-spec`, for training Projord's router model on exactly this).
 pub(crate) fn gate_system() -> String {
     fill(GATE)
 }
@@ -247,7 +247,7 @@ pub(crate) fn parse(reply: &str, utterance: &str) -> Intent {
 }
 
 /// The router's hand-written test cases: `--router-check` sends them to each AI service, and
-/// `--dump-router-spec` writes them out for Projord Gate's tests (projord-ai repo, projord-ai/training/gate).
+/// `--dump-router-spec` writes them out for the router model's tests (projord-ai repo, projord-ai/training/gate).
 // (recent, unfinished, utterance, busy with, expected: command-quick / command-complex /
 // stop / chat / ignore)
 pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
