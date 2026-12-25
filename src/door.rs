@@ -5,7 +5,7 @@
 //!
 //! - Presses on the screen (hands.rs): [`press`]. Refused unless the AI asked first
 //!   ([`request`], the [`REQUEST_TOOL`]) and the user said yes out loud; secrets never typed.
-//! - Direct commands (Claude Code's tools, a connected service's tools): the call itself is the
+//! - Direct commands (a connected service's tools): the call itself is the
 //!   named request, so [`ask_for_call`] / [`ask_for_background`] put the same spoken question
 //!   before it runs; [`command_needs_yes`] decides which do.
 //! - The fast game player and learned models, which can't ask: [`fast_press_ok`].
@@ -24,16 +24,16 @@ use std::time::Duration;
 /// How long the door's question waits for the user; silence is a no.
 pub const ASK_TIMEOUT: Duration = crate::screen_guard::ASK_TIMEOUT;
 
-pub use crate::screen_guard::{fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, What, REQUEST_DESC, REQUEST_TOOL};
+pub use crate::screen_guard::{fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, REQUEST_DESC, REQUEST_TOOL};
 
 /// Before any click, key or typing the AI asks for (hands.rs).
 pub fn press(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
     crate::screen_guard::check(action, to_input, here)
 }
 
-/// What a direct command (a Claude Code or MCP tool call) would do that needs a yes, or None.
-pub fn command_needs_yes(tool: &str, input: &serde_json::Value, cx: &crate::guard::Context) -> Option<String> {
-    crate::guard::needs_yes_in(tool, input, cx)
+/// What a direct command (a connected service's tool call) would do that needs a yes, or None.
+pub fn command_needs_yes(tool: &str) -> Option<String> {
+    crate::guard::needs_yes(tool)
 }
 
 /// The spoken question before a direct command the AI called in a task: the call is the request,
@@ -42,18 +42,17 @@ pub fn ask_for_call(question: &str, doing: &str) -> anyhow::Result<()> {
     crate::screen_guard::ask_spoken(question, doing)
 }
 
-/// The same for Claude Code working in the background, outside a task.
+/// The same outside a task (connecting a service the user named, connectors/mod.rs).
 pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
 }
 
 /// Before the AI opens a page whose address it built (agent.rs `open_page`): asked about only
 /// when the address carries something Panoram saw (on the screen, on the clipboard, in a file
-/// read this task) that the user didn't say, and the site isn't one the user trusts
-/// (guard.rs `user_web_sites`). Links the user asked for, and links clicked on a page, aren't
-/// asked about (owner, Dec 23).
+/// read this task) that the user didn't say, and it isn't on this computer. Links the user asked
+/// for, and links clicked on a page, aren't asked about (owner, Dec 23).
 pub fn open_page(url: &str) -> anyhow::Result<()> {
-    if crate::guard::own_site(url, &crate::guard::user_web_sites()) {
+    if crate::guard::on_this_computer(url) {
         return Ok(());
     }
     let words = crate::screen_guard::user_words();
@@ -156,7 +155,7 @@ mod tests {
     #[test]
     fn one_door() {
         // Reached only through this module.
-        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "guard::needs_yes_in(", "guard::needs_yes("];
+        let inner = ["screen_guard::check(", "screen_guard::ask_spoken(", "screen_guard::ask_spoken_from(", "screen_guard::request(", "screen_guard::allow_checkout(", "guard::needs_yes("];
         // Where keyboard and mouse input is sent, and why that's safe.
         let input_ok: &[(&str, &str)] = &[
             ("hands.rs", "the AI's steps: door::press runs before every one"),

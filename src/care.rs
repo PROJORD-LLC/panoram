@@ -173,23 +173,6 @@ pub fn confirms_delete(text: &str) -> bool {
     )
 }
 
-/// What this session has cost so far.
-pub fn spending_line() -> String {
-    let t = crate::usage::totals();
-    if t.requests == 0 {
-        return "Nothing yet this session.".to_string();
-    }
-    let asks = if t.requests == 1 { "1 request".to_string() } else { format!("{} requests", t.requests) };
-    match t.usd {
-        Some(usd) if usd == 0.0 => format!("This session: {asks}, free (a model on this computer)."),
-        Some(usd) => format!(
-            "This session: {asks}, about {}. An estimate: your bill from the service is the real figure.",
-            crate::usage::dollars(usd)
-        ),
-        None => format!("This session: {asks}. I don't know the prices for this model, so I can't add up the cost."),
-    }
-}
-
 /// Shows the store of corrections (corrections.rs): names misheard and lessons, in one file.
 pub fn open_lessons() -> String {
     crate::corrections::show();

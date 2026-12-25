@@ -14,7 +14,7 @@
 //!
 //! Checked on what Pano is about to do, below the AI: lines it runs in a terminal, the Run box or
 //! a launcher (screen_guard.rs follows what it typed), the button under a click and the window it's
-//! in, the Delete key in a system folder, and Claude Code's shell commands (claude_code.rs).
+//! in, and the Delete key in a system folder.
 //! Patterns match lowercase text. Each is narrow: an ordinary command or button shouldn't trip it.
 
 use regex::Regex;

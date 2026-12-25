@@ -4,9 +4,10 @@
 //! asks for is done: each action is checked against the task's expected steps, and the next
 //! saved screen is sent back. Nothing on this computer is ever clicked or typed.
 //!
-//! `Panoram --task-check <anthropic|openai|gemini|local|projord> <model> [--level L] [--ids a,b]
+//! `Panoram --task-check <anthropic|openai|gemini|projord> <model> [--level L] [--ids a,b]
 //! [--limit N] [--out results.jsonl]`, and `Panoram --route-check <service> <model>` for how
-//! well the router sorts the same requests into levels. Grading rules: tests/tasks/README.md.
+//! well the router sorts the same requests into levels. Every model is reached through Projord's
+//! relay with the Projord account signed in on this computer. Grading rules: tests/tasks/README.md.
 
 use crate::brain::{self, Call, ToolOut};
 use crate::config::{Config, Provider, RunSettings};
@@ -73,64 +74,19 @@ fn load(dir: &Path) -> Result<Set> {
     Ok(Set { tasks: t["tasks"].as_array().cloned().unwrap_or_default(), windows, boxes, dir: dir.to_path_buf() })
 }
 
-/// The service's settings with the keys from config.with-keys.json (or config.json), never shown.
+/// The model's settings, through Projord's relay with the Projord account signed in here.
 fn settings(provider: &str, model: &str) -> Result<RunSettings> {
     let p = match provider.to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => Provider::Anthropic,
         "openai" => Provider::OpenAI,
         "gemini" | "google" => Provider::Gemini,
-        "local" => Provider::Local,
-        "openrouter" => Provider::OpenRouter,
-        // Projord's own model straight from its server (projord-ai/cloud/projord-model), not through the
-        // relay: PANORAM_TASK_URL (the server's address plus /v1) and PANORAM_TASK_KEY.
         "projord" => Provider::Projord,
         other => bail!("unknown service {other}"),
     };
-    if p == Provider::Projord {
-        let url = std::env::var("PANORAM_TASK_URL").map_err(|_| anyhow!("set PANORAM_TASK_URL to the server's address plus /v1"))?;
-        // Named in the command itself (the switching rule's model server next to it on Modal):
-        // trusted for this run, not saved.
-        crate::local_trust::named_for_run(&url);
-        return Ok(RunSettings {
-            provider: p,
-            api_key: std::env::var("PANORAM_TASK_KEY").unwrap_or_default(),
-            base_url: url.trim_end_matches('/').to_string(),
-            agent_model: model.into(),
-            fast_model: Some(model.into()),
-            router_model: model.into(),
-            projord: false,
-            simple_local: None,
-        });
+    if !crate::account::is_signed_in() {
+        bail!("sign in to a Projord account in Panoram on this computer first");
     }
-    let with_keys = crate::config::app_dir().join("config.with-keys.json");
-    let cfg: Config = std::fs::read_to_string(&with_keys)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(Config::load);
-    let api_key = cfg.keys.get(&p).cloned().unwrap_or_default().trim().to_string();
-    if p.needs_key() && api_key.is_empty() {
-        bail!("no {p:?} key saved");
-    }
-    let base_url = match p {
-        Provider::Local => {
-            let url = std::env::var("PANORAM_TASK_LOCAL").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into());
-            // Named for this run by whoever started it (training/describe's judge): trusted for
-            // this run only, as the projord service's server is above.
-            crate::local_trust::named_for_run(&url);
-            url
-        }
-        _ => p.fixed_url().to_string(),
-    };
-    Ok(RunSettings {
-        provider: p,
-        api_key,
-        base_url,
-        agent_model: model.into(),
-        fast_model: Some(model.into()),
-        router_model: model.into(),
-        projord: false,
-        simple_local: None,
-    })
+    Ok(RunSettings { provider: p, agent_model: model.into(), fast_model: Some(model.into()), router_model: model.into(), projord: true })
 }
 
 /// Panoram refuses every AI request until the terms are agreed; this copy's own answer counts.
@@ -425,7 +381,7 @@ struct Outcome {
 
 fn cost(s: &RunSettings, before: crate::usage::Totals, after: crate::usage::Totals, searches: u64) -> f64 {
     let (input, cached, output) = (after.input - before.input, after.cached - before.cached, after.output - before.output);
-    let tokens = if matches!(s.provider, Provider::Local | Provider::Projord) {
+    let tokens = if s.provider == Provider::Projord {
         0.0
     } else if let Some((i, c, o)) = price(&s.agent_model) {
         ((input - cached) as f64 * i + cached as f64 * c + output as f64 * o) / 1e6
@@ -663,7 +619,7 @@ pub fn check(args: &[String]) -> Result<()> {
     crate::agreement::set_accepted(true);
     let s = settings(provider, model)?;
     // Projord's own model is paid by the GPU-hour, not the token: its cost is the server's bill.
-    crate::usage::set_free(matches!(s.provider, Provider::Local | Provider::Projord));
+    crate::usage::set_free(s.provider == Provider::Projord);
     let set = load(&dir())?;
     let level = opt("--level");
     let ids: Option<Vec<String>> = opt("--ids").map(|v| v.split(',').map(str::to_string).collect());
@@ -811,19 +767,4 @@ pub fn route_check(args: &[String]) -> Result<()> {
     }
     println!("obvious_command (free, on this computer) caught {obvious_all} requests, {obvious_quick} of them simple ones");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// projord-ai's route comparison writes only the keys into config.with-keys.json
-    /// (cloud/projord-model/compare_routes.py write_keys), with these names.
-    #[test]
-    fn a_key_file_with_only_keys_is_read() {
-        let cfg: Config = serde_json::from_str(r#"{"keys":{"OpenAI":"a","Anthropic":"b","Gemini":"c"}}"#).unwrap();
-        assert_eq!(cfg.keys.get(&Provider::OpenAI).map(String::as_str), Some("a"));
-        assert_eq!(cfg.keys.get(&Provider::Anthropic).map(String::as_str), Some("b"));
-        assert_eq!(cfg.keys.get(&Provider::Gemini).map(String::as_str), Some("c"));
-    }
 }

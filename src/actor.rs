@@ -164,20 +164,8 @@ pub fn for_model(provider: crate::config::Provider, model: &str) -> String {
         Provider::Anthropic => format!("pano:anthropic:{model}"),
         Provider::OpenAI => format!("pano:openai:{model}"),
         Provider::Gemini => format!("pano:google:{model}"),
-        Provider::Local => format!("pano:local:{model}"),
         // Projord's own models (projord-lite, -standard, -max), through the relay.
         Provider::Projord => format!("pano:projord:{model}"),
-        Provider::OpenRouter => {
-            // "anthropic/claude-sonnet-4.5": the company, then its model.
-            let (company, name) = model.split_once('/').unwrap_or(("unknown", model));
-            let company = match company.to_lowercase().as_str() {
-                "google" | "google-ai" | "gemini" => "google".to_string(),
-                "openai" => "openai".to_string(),
-                "anthropic" => "anthropic".to_string(),
-                c => c.to_string(),
-            };
-            format!("pano:openrouter:{company}:{name}")
-        }
     }
 }
 
@@ -438,10 +426,6 @@ mod tests {
         assert_eq!(for_model(Provider::Anthropic, "claude-sonnet-5-5"), "pano:anthropic:claude-sonnet-5-5");
         assert_eq!(for_model(Provider::OpenAI, "gpt-6-luna"), "pano:openai:gpt-6-luna");
         assert_eq!(for_model(Provider::Gemini, "gemini-3.8-flash"), "pano:google:gemini-3.8-flash");
-        assert_eq!(for_model(Provider::Local, "qwen3.5-4b"), "pano:local:qwen3.5-4b");
-        assert_eq!(for_model(Provider::OpenRouter, "anthropic/claude-sonnet-4.5"), "pano:openrouter:anthropic:claude-sonnet-4.5");
-        assert_eq!(for_model(Provider::OpenRouter, "google/gemini-2.5-pro"), "pano:openrouter:google:gemini-2.5-pro");
-        assert_eq!(for_model(Provider::OpenRouter, "qwen/qwen3-vl"), "pano:openrouter:qwen:qwen3-vl");
         assert_eq!(for_model(Provider::Projord, crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
         assert!(!restricted(&for_model(Provider::Projord, crate::projord::OWN_MODEL)));
         assert_eq!(for_skill("Minecraft"), "pano:skill:minecraft");
@@ -468,13 +452,10 @@ mod tests {
     fn relay_requests_name_the_company() {
         let relay = |provider: Provider, model: &str| crate::config::RunSettings {
             provider,
-            api_key: String::new(),
-            base_url: String::new(),
             agent_model: model.to_string(),
             fast_model: None,
             router_model: String::new(),
             projord: true,
-            simple_local: None,
         };
         let claude = for_settings(&relay(Provider::Anthropic, "claude-haiku-5-5"));
         let gpt = for_settings(&relay(Provider::OpenAI, crate::projord::LUNA));
@@ -490,10 +471,6 @@ mod tests {
                 assert!(!a.starts_with("pano:projord:") && restricted(&a), "{a}");
             }
         }
-        // The free model on this computer is kept.
-        let mut local = relay(Provider::Local, crate::free_model::ALIAS);
-        local.projord = false;
-        assert!(!restricted(&for_settings(&local)));
     }
 
     #[test]

@@ -54,15 +54,6 @@ pub fn set_ctx(ctx: &eframe::egui::Context) {
     }
 }
 
-/// Wakes the window for one frame, so something that finished in the background (the free model
-/// loading) is acted on now. Panoram's window stays minimized behind its taskbar button, so
-/// without this nothing runs until the next click.
-pub fn wake() {
-    if let Some(ctx) = CTX.get() {
-        ctx.request_repaint();
-    }
-}
-
 /// Whether the window should come to the front this frame.
 pub fn take_show() -> bool {
     SHOW.swap(false, Ordering::Relaxed)

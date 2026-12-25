@@ -1,7 +1,6 @@
-//! Projord's AI (plan part H): AI that Projord pays for, counted against the person's Projord
-//! usage, for anyone signed in with no AI key or local model of their own (config.rs
-//! `without_own_ai`); their own always wins and is never counted. It picks a model for each
-//! request by how hard it is ([`Level`], [`ROUTES`], [`pick`]), and says which only when asked.
+//! Projord's AI: the AI Panoram uses, counted against the person's Projord usage. It picks a
+//! model for each request by how hard it is ([`Level`], [`ROUTES`], [`route`]), and says which
+//! only when asked.
 //!
 //! - **The relay.** Requests go to accounts.projord.com/api/ai/<service>/... instead of the AI
 //!   company, with the Projord sign-in in place of a key. The body and the answer are the
@@ -14,7 +13,7 @@
 //!   credit packs in credits.
 //! - **Running out.** A task already started finishes its steps (each of its calls carries an
 //!   `x-projord-task` id, [`task_scope`]). The next request gets one line saying when usage
-//!   resets, offering the plans, the person's own key or a local model.
+//!   resets, offering the plans.
 //! - **Plans.** "What plans are there?" and "how much is Pro?" are answered from Projord's own plan
 //!   list, fetched live each time, so nothing about plans or prices is built into the app.
 
@@ -289,8 +288,6 @@ pub fn dump_routes() -> Value {
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
         Provider::Gemini => "gemini",
-        Provider::OpenRouter => "openrouter",
-        Provider::Local => "local",
         Provider::Projord => "projord",
     };
     let mut levels = serde_json::Map::new();
@@ -345,34 +342,15 @@ pub fn route(level: Level) -> Route {
     routes(level)[0]
 }
 
-/// Where a level's requests go first: the model on this computer for simple ones when one is
-/// installed (never counted), else the relay (always counted).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Pick {
-    Local,
-    Relay(Route),
-}
-
-pub fn pick(level: Level, local_installed: bool) -> Pick {
-    if level == Level::Simple && local_installed {
-        Pick::Local
-    } else {
-        Pick::Relay(route(level))
-    }
-}
-
 /// The settings for one relay model. Every slot names it, so each code path (router, question,
 /// task) uses it whatever it asks for.
 pub fn settings_for(r: Route) -> RunSettings {
     RunSettings {
         provider: r.provider,
-        api_key: String::new(),
-        base_url: String::new(),
         agent_model: r.model.to_string(),
         fast_model: Some(r.model.to_string()),
         router_model: r.model.to_string(),
         projord: true,
-        simple_local: None,
     }
 }
 
@@ -419,127 +397,6 @@ pub fn first_word_wait(level: Level) -> Duration {
         Level::Simple => FIRST_WORD_SIMPLE,
         Level::Everyday => FIRST_WORD_EVERYDAY,
         Level::Hard => FIRST_WORD_HARD,
-    }
-}
-
-// --- Their own AI first, Projord's behind it ---------------------------------------------------------
-//
-// Someone with their own AI key (or a model on this computer they chose) who is also signed in
-// uses their own first, for everything: understanding, questions and tasks. Only when that
-// service says the key is out of credit, quota or billing, or it's rate-limiting or not answering,
-// do requests move to Projord's AI and its usage (owner, Dec 21, 2026). Pano says so once. Their
-// own is tried again after [`KEY_RETRY`], and at the next start. Not signed in: nothing changes.
-
-/// Why their own key stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyTrouble {
-    /// Out of credit, quota or billing.
-    OutOfCredit,
-    /// Rate-limited, down, or not answering.
-    NotAnswering,
-}
-
-/// Reads an error from their own service. None for anything else (a bad request, a wrong key).
-pub fn key_trouble(e: &anyhow::Error) -> Option<KeyTrouble> {
-    let text = format!("{e:#}");
-    let lower = text.to_lowercase();
-    let status = text.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
-    if lower.contains("insufficient_quota")
-        || lower.contains("credit balance is too low")
-        || lower.contains("resource_exhausted")
-        || lower.contains("billing")
-        || lower.contains("exceeded your current quota")
-        || status == Some(402)
-    {
-        return Some(KeyTrouble::OutOfCredit);
-    }
-    match status {
-        Some(429 | 500..=599) => Some(KeyTrouble::NotAnswering),
-        None if lower.contains("network error") || lower.contains("timed out") || lower.contains("timeout") || lower.contains("stream") => {
-            Some(KeyTrouble::NotAnswering)
-        }
-        _ => None,
-    }
-}
-
-/// How long requests stay on Projord's AI before their own key is tried again.
-pub const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
-
-static FALLBACK_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-static SWITCH_LINE: Mutex<Option<String>> = Mutex::new(None);
-static SWITCH_SAID: AtomicBool = AtomicBool::new(false);
-
-/// Whether these (their own) settings have Projord's AI behind them: they're signed in.
-pub fn can_fall_back(s: &RunSettings) -> bool {
-    !s.projord && crate::account::is_signed_in()
-}
-
-/// Whether requests on their own settings go to Projord's AI for now.
-pub fn falling_back(s: &RunSettings) -> bool {
-    can_fall_back(s) && FALLBACK_UNTIL.lock().ok().and_then(|g| *g).is_some_and(|t| std::time::Instant::now() < t)
-}
-
-/// At each start: their own AI first again, and the line may be said again.
-pub fn reset_fallback() {
-    if let Ok(mut g) = FALLBACK_UNTIL.lock() {
-        *g = None;
-    }
-    SWITCH_SAID.store(false, Ordering::Relaxed);
-}
-
-/// Projord's AI in place of their own: the everyday model, keeping the model on this computer
-/// for simple requests.
-pub fn fallback_settings(s: &RunSettings) -> RunSettings {
-    RunSettings { simple_local: s.simple_local.clone(), ..settings_for(route(Level::Everyday)) }
-}
-
-/// Said once, the first time requests move.
-pub fn switch_line(p: Provider, t: KeyTrouble) -> String {
-    let name = match p {
-        Provider::Local => return "The model on this computer isn't answering, so I'm using your Projord usage for now.".to_string(),
-        Provider::Gemini => "Google Gemini",
-        p => p.label(),
-    };
-    match t {
-        KeyTrouble::OutOfCredit => format!("Your {name} key is out of credit, so I'm using your Projord usage now."),
-        KeyTrouble::NotAnswering => format!("{name} isn't answering right now, so I'm using your Projord usage for now."),
-    }
-}
-
-/// When their own service's error means moving to Projord's AI (signed in, and the key is out or
-/// not answering): notes it and returns true.
-pub fn switch_to_projord(s: &RunSettings, e: &anyhow::Error) -> bool {
-    let Some(t) = key_trouble(e).filter(|_| can_fall_back(s)) else { return false };
-    crate::logs::append("projord", &format!("their own {} key: {t:?} ({e:#}); Projord's AI takes over", s.provider.label()));
-    if let Ok(mut g) = FALLBACK_UNTIL.lock() {
-        *g = Some(std::time::Instant::now() + KEY_RETRY);
-    }
-    if !SWITCH_SAID.swap(true, Ordering::Relaxed) {
-        if let Ok(mut l) = SWITCH_LINE.lock() {
-            *l = Some(switch_line(s.provider, t));
-        }
-    }
-    true
-}
-
-/// The line about moving to Projord's AI, once, to say before the next answer.
-pub fn take_switch_line() -> Option<String> {
-    SWITCH_LINE.lock().ok().and_then(|mut l| l.take())
-}
-
-/// Runs `f` on their own settings, or on Projord's AI when their own is out or not answering and
-/// they're signed in. A request that moves is sent again from the start; nothing from the
-/// failed one was shown, said or kept (it failed before answering).
-pub fn own_first<T>(s: &RunSettings, f: impl Fn(&RunSettings) -> Result<T>) -> Result<T> {
-    if !can_fall_back(s) {
-        return f(s);
-    }
-    if falling_back(s) {
-        return f(&fallback_settings(s));
-    }
-    match f(s) {
-        Err(e) if switch_to_projord(s, &e) => f(&fallback_settings(s)),
-        r => r,
     }
 }
 
@@ -646,23 +503,21 @@ pub const PLANS_PAGE: &str = "https://accounts.projord.com/plans";
 const ACCOUNTS_PAGES: &str = "https://accounts.projord.com/"; // gate: compares an address
 
 /// The relay's address for a service and model: `/api/ai/<service>/...`, then that service's
-/// own path. None for a service the relay doesn't carry yet.
-pub fn relay_url(provider: Provider, model: &str) -> Option<String> {
+/// own path.
+pub fn relay_url(provider: Provider, model: &str) -> String {
     match provider {
-        Provider::Gemini => Some(format!("{ACCOUNTS_URL}/api/ai/gemini/{model}:generateContent")),
-        Provider::Anthropic => Some(format!("{ACCOUNTS_URL}/api/ai/anthropic/v1/messages")),
-        Provider::OpenAI => Some(format!("{ACCOUNTS_URL}/api/ai/openai/v1/responses")),
-        Provider::Projord => Some(format!("{ACCOUNTS_URL}/api/ai/projord/v1/chat/completions")),
-        Provider::OpenRouter | Provider::Local => None,
+        Provider::Gemini => format!("{ACCOUNTS_URL}/api/ai/gemini/{model}:generateContent"),
+        Provider::Anthropic => format!("{ACCOUNTS_URL}/api/ai/anthropic/v1/messages"),
+        Provider::OpenAI => format!("{ACCOUNTS_URL}/api/ai/openai/v1/responses"),
+        Provider::Projord => format!("{ACCOUNTS_URL}/api/ai/projord/v1/chat/completions"),
     }
 }
 
-/// The relay's address and headers for a request to `provider`: the person's Projord sign-in
-/// in place of their own key.
+/// The relay's address and headers for a request to `provider`, with the person's Projord sign-in.
 pub fn relay(provider: Provider, model: &str) -> Result<(String, Vec<(String, String)>)> {
-    let url = relay_url(provider, model).ok_or_else(|| anyhow!("Projord's AI doesn't carry {} yet", provider.label()))?;
+    let url = relay_url(provider, model);
     crate::gate::check(&url)?;
-    let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again, or add your own AI key."))?;
+    let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again."))?;
     let mut headers = vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())];
     if let Some(id) = task_id() {
         headers.push(("x-projord-task".into(), id));
@@ -947,12 +802,12 @@ pub fn today_line(resets_at: Option<DateTime<Utc>>, month: bool) -> String {
     if month {
         let until = local.map(|at| format!(" until {}", spoken_date(at))).unwrap_or_default();
         return format!(
-            "That's all of your usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer."
+            "That's all of your usage{until}. I can show you the plans."
         );
     }
     let until = local.map(|at| format!(" until {}", spoken_time(at, chrono::Local::now()))).unwrap_or_default();
     format!(
-        "That's all of today's usage{until}. I can show you the plans, or you can add your own AI key or use a model on this computer."
+        "That's all of today's usage{until}. I can show you the plans."
     )
 }
 
@@ -1109,10 +964,7 @@ pub fn usage_line(u: &Usage) -> String {
 }
 
 /// The answer to "how much usage do I have left?".
-pub fn usage_answer(on_projord: bool) -> String {
-    if !on_projord {
-        return "You're using your own AI, so nothing counts toward Projord usage. I can tell you what this session has cost, if you'd like.".to_string();
-    }
+pub fn usage_answer() -> String {
     match fetch_usage() {
         Ok(u) => usage_line(&u),
         Err(e) => {
@@ -1328,7 +1180,7 @@ pub fn packs_line(p: &Plans) -> String {
 /// The answer to a plans question, fetched live.
 pub fn answer(asked: &Ask) -> String {
     match asked {
-        Ask::UsageLeft => usage_answer(true),
+        Ask::UsageLeft => usage_answer(),
         Ask::ShowPlans => {
             crate::connect::open_page(PLANS_PAGE); // gate: a page opened in the browser
             "I've opened the plans page.".to_string()
@@ -1529,7 +1381,7 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
         assert!(is_out(&anyhow::Error::new(out).context("asking")));
         read_headers(Some("0.6"), None);
         assert!(out_now().is_none(), "an answer that went through clears it");
-        assert!(out_line(None).ends_with("add your own AI key or use a model on this computer."));
+        assert!(out_line(None).ends_with("I can show you the plans."));
 
         // Projord's monthly budget is spent: Free usage pauses until the 1st, said as Projord says it.
         let paused = r#"{"error":{"code":"out_of_usage","message":"Free usage is paused until January 1. Plans and credit packs still work.","resets_at":"2099-01-01T00:00:00Z","free_paused":true}}"#;
@@ -1555,7 +1407,7 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
         let out = out_of_usage(month).unwrap();
         assert_eq!(
             out.to_string(),
-            "That's all of your usage until January 5. I can show you the plans, or you can add your own AI key or use a model on this computer."
+            "That's all of your usage until January 5. I can show you the plans."
         );
         assert!(out_now().unwrap().starts_with("That's all of your usage until January 5."));
         // A later day's refusal (no limited_by: an older server) is worded as the day's again.
@@ -1576,7 +1428,7 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
         assert!(!parse_usage(&json!({ "left_fraction": 0.2 })).unwrap().month, "older servers: the day's");
         assert_eq!(
             today_line(Some(jan5), true),
-            "That's all of your usage until January 5. I can show you the plans, or you can add your own AI key or use a model on this computer."
+            "That's all of your usage until January 5. I can show you the plans."
         );
         assert!(today_line(None, true).starts_with("That's all of your usage. I can show you"));
         assert!(today_line(Some(jan5), false).starts_with("That's all of today's usage until "));
@@ -1614,9 +1466,6 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
 
     #[test]
     fn picks_a_model_by_level() {
-        assert_eq!(pick(Level::Simple, true), Pick::Local, "simple ones on this computer when there's a model");
-        assert_eq!(pick(Level::Simple, false), Pick::Relay(route(Level::Simple)));
-        assert_eq!(pick(Level::Hard, true), Pick::Relay(route(Level::Hard)), "local only for simple ones");
         assert_eq!(Level::Everyday.step_up(), Some(Level::Hard));
         assert_eq!(Level::Hard.step_up(), None);
         // Each level has a model at more than one company, and the step up follows its own list.
@@ -1693,7 +1542,7 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
             let chain = chain_with(level, true);
             let own = chain.iter().position(|s| s.provider == Provider::Projord).unwrap();
             assert_eq!(chain[own].agent_model, OWN_MODEL);
-            assert!(chain[own].projord && chain[own].api_key.is_empty(), "through the relay, with the sign-in");
+            assert!(chain[own].projord, "through the relay, with the sign-in");
         }
         // Hard tasks get it last too, but a web question never does (no web search of its own).
         let hard = routes_with(Level::Hard, true);
@@ -1757,23 +1606,6 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
     }
 
     #[test]
-    fn tells_when_their_own_key_is_out() {
-        let out = |t: &str| key_trouble(&anyhow!("{t}"));
-        assert_eq!(out(r#"HTTP 429: {"error":{"type":"insufficient_quota"}}"#), Some(KeyTrouble::OutOfCredit));
-        assert_eq!(out("HTTP 400: Your credit balance is too low to access the Anthropic API."), Some(KeyTrouble::OutOfCredit));
-        assert_eq!(out(r#"HTTP 429: {"error":{"status":"RESOURCE_EXHAUSTED"}}"#), Some(KeyTrouble::OutOfCredit));
-        assert_eq!(out("HTTP 402: Insufficient credits"), Some(KeyTrouble::OutOfCredit));
-        assert_eq!(out("HTTP 429: rate limited"), Some(KeyTrouble::NotAnswering));
-        assert_eq!(out("HTTP 529: overloaded"), Some(KeyTrouble::NotAnswering));
-        assert_eq!(out("network error: connection refused"), Some(KeyTrouble::NotAnswering));
-        assert_eq!(out("HTTP 400: bad request"), None);
-        assert_eq!(out("HTTP 401: invalid x-api-key"), None);
-        assert_eq!(switch_line(Provider::OpenAI, KeyTrouble::OutOfCredit), "Your OpenAI key is out of credit, so I'm using your Projord usage now.");
-        let f = fallback_settings(&settings_for(route(Level::Simple)));
-        assert!(f.projord && !can_fall_back(&f), "Projord's AI has nothing behind it");
-    }
-
-    #[test]
     fn marks_a_task_relay_calls() {
         assert_eq!(task_id(), None);
         let first = {
@@ -1823,22 +1655,21 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
 
     #[test]
     fn knows_the_relay() {
-        let url = relay_url(Provider::Gemini, "gemini-3.8-flash").unwrap();
+        let url = relay_url(Provider::Gemini, "gemini-3.8-flash");
         assert_eq!(url, "https://accounts.projord.com/api/ai/gemini/gemini-3.8-flash:generateContent");
         assert!(is_relay(&url));
         for (_, list) in ROUTES {
             for r in list {
-                assert!(relay_url(r.provider, r.model).unwrap().starts_with("https://accounts.projord.com/api/ai/"), "{r:?}");
+                assert!(relay_url(r.provider, r.model).starts_with("https://accounts.projord.com/api/ai/"), "{r:?}");
             }
         }
-        assert_eq!(relay_url(Provider::Projord, OWN_MODEL).unwrap(), "https://accounts.projord.com/api/ai/projord/v1/chat/completions");
+        assert_eq!(relay_url(Provider::Projord, OWN_MODEL), "https://accounts.projord.com/api/ai/projord/v1/chat/completions");
         for level in [Level::Simple, Level::Everyday, Level::Hard] {
             for r in routes_with(level, true) {
-                assert!(is_relay(&relay_url(r.provider, r.model).unwrap()), "{r:?}");
+                assert!(is_relay(&relay_url(r.provider, r.model)), "{r:?}");
             }
         }
-        assert!(relay_url(Provider::Local, "qwen3.5:4b").is_none(), "a model on this computer never goes through Projord");
         assert!(!is_relay("https://accounts.projord.com/api/usage"));
-        assert!(!is_relay(&crate::llm::gemini_url("gemini-3.8-flash")));
+        assert!(!is_relay("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"));
     }
 }

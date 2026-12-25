@@ -103,7 +103,7 @@ impl Item {
 /// onnxruntime, logs, tester.json, training) is part of it.
 pub const PANORAM_OWNS: &[&str] = &[
     "items.json", "items.json.new", "models", "onnxruntime", "logs", "tester.json", "training", "config.json", "config.with-keys.json", "panoram.log", "update.log",
-    "update", "update-installed-tag", "widgets", "claude-code", "voiceprint.json", "trusted-servers.json", "test-wake", "start-menu-shortcut", "skills",
+    "update", "update-installed-tag", "widgets", "voiceprint.json", "test-wake", "start-menu-shortcut", "skills",
     "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "icons", "home.json",
     "home-network-notice", "forget.json", "counted.json", "corrections.json", "tone.json", "connectors.json", "connections-in-account.json",
     "settings-in-account.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts", "interrupts-revoke-all",
@@ -312,6 +312,41 @@ pub fn remove_in(root: &Path, id: &str, undo: Undo) -> Result<u64> {
     Ok(freed)
 }
 
+/// Items earlier versions installed whose feature this version no longer has, each with the folder
+/// it kept its files in: the built-in games' sound packs, and the free model on this computer with
+/// the engine that ran it (all removed Dec 25, 2026). Removed at start with their files, listed
+/// as an item or not.
+const RETIRED: &[(&str, &str)] = &[
+    ("pack:solitaire", "widgets/solitaire"),
+    ("pack:pool", "widgets/pool"),
+    ("model:free", "models/qwen3.5-4b"),
+    ("model:engine", "models/llama.cpp"),
+];
+
+/// Removes the [`RETIRED`] items and folders that are still here. Returns the ids removed.
+pub fn retire_in(root: &Path) -> Vec<String> {
+    // The engine was part of Panoram; retired, it's removed like any item.
+    let _ = change(root, |items| {
+        for i in items.iter_mut().filter(|i| RETIRED.iter().any(|(id, _)| *id == i.id)) {
+            i.part_of_panoram = false;
+        }
+    });
+    let have = load(root).unwrap_or_default();
+    let mut gone = vec![];
+    for (id, folder) in RETIRED {
+        let removed = if have.iter().any(|i| i.id == *id) {
+            remove_in(root, id, &undo).is_ok()
+        } else {
+            let at = root.join(folder);
+            std::fs::symlink_metadata(&at).is_ok() && delete(&at).is_ok()
+        };
+        if removed {
+            gone.push(id.to_string());
+        }
+    }
+    gone
+}
+
 /// Finishes removals cut short. Returns the ids finished.
 pub fn resume_in(root: &Path, undo: Undo) -> Vec<String> {
     let waiting: Vec<String> = load(root).unwrap_or_default().into_iter().filter(|i| i.removing).map(|i| i.id).collect();
@@ -395,12 +430,15 @@ pub fn leftovers_in(root: &Path, overlay: Option<&str>) -> Vec<String> {
     gone
 }
 
+/// A size in gigabytes, to one decimal.
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
 // --- Adopting what earlier versions left ---------------------------------------------------------
 
 /// Optional downloads in `models/`, by folder: (folder, id, kind, name, part of Panoram).
 const MODELS: &[(&str, &str, Kind, &str, bool)] = &[
-    ("models/qwen3.5-4b", "model:free", Kind::Model, "the free model", false),
-    ("models/llama.cpp", "model:engine", Kind::Model, "the model engine", true),
     ("models/voice", "model:voice", Kind::Model, "Pano's voice", true),
     ("models/whisper-base", "model:hearing", Kind::Model, "Pano's hearing", true),
 ];
@@ -482,7 +520,7 @@ pub fn adopt_in(root: &Path) -> Result<Vec<String>> {
 // --- In Panoram ------------------------------------------------------------------------------------
 
 /// What each kind's own code undoes when one is removed: connectors disconnect (in the account
-/// too) and lose their sign-in, a widget on screen closes, the free model stops if it's running.
+/// too) and lose their sign-in, a widget on screen closes.
 fn undo(item: &Item) -> Result<()> {
     // Its permission to interrupt goes with it: the live key is revoked in the account at once.
     crate::interruptions::on_removed(item);
@@ -490,12 +528,6 @@ fn undo(item: &Item) -> Result<()> {
         Kind::Connector => crate::connectors::remove_item(item),
         Kind::Widget => {
             crate::widgets::addon::close_named(item.id.trim_start_matches("widget:"));
-            Ok(())
-        }
-        Kind::Model if item.id == "model:free" => {
-            if crate::free_model::running_weights().is_some() {
-                crate::free_model::stop();
-            }
             Ok(())
         }
         _ => Ok(()),
@@ -512,6 +544,7 @@ pub fn start() {
         }
         sync_connectors(&root);
         resume_in(&root, &undo);
+        retire_in(&root);
         sweep_in(&root);
         leftovers_in(&root, crate::ingame::dll_name().as_deref());
     });
@@ -591,7 +624,7 @@ pub fn for_model() -> String {
         .filter(|(i, _)| !i.removing)
         .map(|(i, size)| {
             let part = if i.part_of_panoram { ", part of Panoram" } else { "" };
-            let size = if *size > 0 { format!(", {}", crate::free_model::gb(*size)) } else { String::new() };
+            let size = if *size > 0 { format!(", {}", gb(*size)) } else { String::new() };
             let perms = permissions_line(i);
             format!("- {} ({}{size}{part}){perms}", i.name, i.kind.word())
         })
@@ -709,7 +742,7 @@ pub(crate) mod tests {
         let kinds = [
             ("widget:sketch", Kind::Widget, "sketch", "widgets/sketch", vec!["1.0.0/w.wasm", "saved.bin"]),
             ("connector:notion", Kind::Connector, "Notion", "icons/notion.png", vec![""]),
-            ("model:free", Kind::Model, "the free model", "models/qwen3.5-4b", vec!["model.gguf"]),
+            ("model:hearing", Kind::Model, "Pano's hearing", "models/whisper-base", vec!["model.safetensors"]),
             ("language:es", Kind::Language, "es", "models/voice/es", vec!["voices.safetensors"]),
             ("pack:list", Kind::Pack, "list", "widgets/list", vec!["paper.png"]),
         ];
@@ -818,12 +851,41 @@ pub(crate) mod tests {
         assert!(!load(&root).unwrap()[0].removing);
     }
 
+    /// The retired games' sound packs and the free model with its engine go at start with their
+    /// files, listed as items or not; other items stay.
+    #[test]
+    fn retired_items_are_removed() {
+        let root = folder();
+        for (id, kind, name, rel) in [
+            ("pack:solitaire", Kind::Pack, "solitaire", "widgets/solitaire"),
+            ("pack:list", Kind::Pack, "list", "widgets/list"),
+            ("model:engine", Kind::Model, "the model engine", "models/llama.cpp"),
+        ] {
+            let d = path_in(&root, id, kind, name, rel).unwrap();
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("a.bin"), b"x").unwrap();
+        }
+        change(&root, |items| items.iter_mut().filter(|i| i.id == "model:engine").for_each(|i| i.part_of_panoram = true)).unwrap();
+        // The free model's folder, with no item for it.
+        std::fs::create_dir_all(root.join("models/qwen3.5-4b")).unwrap();
+        std::fs::write(root.join("models/qwen3.5-4b/model.gguf"), b"x").unwrap();
+        let mut gone = retire_in(&root);
+        gone.sort();
+        assert_eq!(gone, vec!["model:engine", "model:free", "pack:solitaire"]);
+        for g in ["widgets/solitaire", "models/llama.cpp", "models/qwen3.5-4b"] {
+            assert!(!root.join(g).exists(), "{g}");
+        }
+        assert!(root.join("widgets/list/a.bin").exists());
+        assert_eq!(load(&root).unwrap().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["pack:list"]);
+        assert!(retire_in(&root).is_empty(), "nothing left to do");
+    }
+
     /// The sweep removes what nobody owns, at the top and inside widgets/, and never touches
     /// Panoram's own (the owner's keep-list among it), an item's files or anything in models/.
     #[test]
     fn the_sweep_takes_only_what_nobody_owns() {
         let root = folder();
-        for keep in ["models/qwen3.5-4b/x.gguf", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json"] {
+        for keep in ["models/voice/x.bin", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json"] {
             let p = root.join(keep);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"k").unwrap();
@@ -837,7 +899,7 @@ pub(crate) mod tests {
         let mut gone = sweep_in(&root);
         gone.sort();
         assert_eq!(gone, vec!["left-behind.json", "old-cache", "widgets/other"]);
-        for keep in ["models/qwen3.5-4b/x.gguf", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json", "widgets/sketch/w.wasm", "items.json"] {
+        for keep in ["models/voice/x.bin", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json", "widgets/sketch/w.wasm", "items.json"] {
             assert!(root.join(keep).exists(), "{keep} was swept");
         }
     }
@@ -881,8 +943,6 @@ pub(crate) mod tests {
             ("home.json", br#"[{"id":"hue-1","name":"Hall lights","brand":"hue"}]"#),
             ("backups/2026-12-23/config.json", b"{}"),
             ("logs/panoram.log", b"x"),
-            ("models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf", b"x"),
-            ("models/llama.cpp/b1/bin/llama-server.exe", b"x"),
             ("models/voice/kokoro.safetensors", b"x"),
             ("models/voice/es/voices.safetensors", b"x"),
             ("models/whisper-base/model-f16.safetensors", b"x"),
@@ -907,7 +967,7 @@ pub(crate) mod tests {
         ids.sort();
         assert_eq!(
             ids,
-            vec!["connector:adskipper", "connector:home/hue-1", "connector:notion", "language:es", "model:engine", "model:free", "model:hearing", "model:voice", "widget:sketch"]
+            vec!["connector:adskipper", "connector:home/hue-1", "connector:notion", "language:es", "model:hearing", "model:voice", "widget:sketch"]
         );
         let notion = load(&root).unwrap().into_iter().find(|i| i.id == "connector:notion").unwrap();
         assert_eq!(notion.account, vec!["connection:notion".to_string()]);

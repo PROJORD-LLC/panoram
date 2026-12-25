@@ -67,10 +67,26 @@ fn allowed_before(url: &str) -> bool {
 /// Ok to contact `url` now: it isn't Projord's, it's allowed before confirmation, or Projord has
 /// confirmed the agreement.
 pub fn check(url: &str) -> Result<()> {
+    #[cfg(test)]
+    if OPEN_HERE.with(|o| o.get()) {
+        return Ok(());
+    }
     if !is_projord(url) || allowed_before(url) || crate::agreement::confirmed() {
         return Ok(());
     }
     bail!("{WAITING}")
+}
+
+#[cfg(test)]
+thread_local! {
+    static OPEN_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests that only build requests to Projord (never send them): the gate lets them through on
+/// this thread, without touching the agreement other tests check.
+#[cfg(test)]
+pub fn open_on_this_thread() {
+    OPEN_HERE.with(|o| o.set(true));
 }
 
 #[cfg(test)]

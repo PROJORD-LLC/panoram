@@ -1,15 +1,19 @@
-//! Signing in with a Projord account: one email and password for every Projord product, through
-//! Projord's sign-in service at accounts.projord.com (design: projord-accounts repo,
-//! docs/DESIGN.md). Two ways: by voice, "sign in to Projord" opens the sign-in page in the browser
-//! and the account comes back to Panoram ([`device_start`]); or the window's own form, which calls
-//! the service's API.
+//! The Projord account Panoram works through: one account for every Projord product, at Projord's
+//! sign-in service accounts.projord.com (design: projord-accounts repo, docs/DESIGN.md).
+//!
+//! Agreeing to the terms makes a free account for this computer by itself, with no email or
+//! password ([`computer_account`]): the computer's own key (computer_key.rs) signs a challenge
+//! from the service, and the same key signs in again whenever the session has ended. Someone
+//! who already has an account says so, and Pano links this computer to it ([`link_start`]),
+//! approved at accounts.projord.com/device; the browser sign-in ([`device_start`]) is the same
+//! flow for a service that doesn't offer the link.
 //!
 //! The refresh token is kept in the system's credential store (Windows Credential Manager, the
 //! macOS Keychain, the Secret Service on Linux), never in config.json. The access token lasts 15
 //! minutes and is kept in memory only.
 //!
-//! Used for "Sign in" on the first screen, and for Projord's AI (projord.rs): AI that Projord pays for, counted against the
-//! account's usage (a daily and a monthly limit), used when there's no AI key or model of the person's own.
+//! Projord's AI (projord.rs) is used through it: AI that Projord pays for, counted against the
+//! account's usage (a daily and a monthly limit).
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -34,7 +38,13 @@ const REFRESH_BEFORE_S: i64 = 60;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct User {
     pub id: String,
+    /// Empty for an account made by this computer, which has no email until one is added.
+    #[serde(default, deserialize_with = "text_or_null")]
     pub email: String,
+}
+
+fn text_or_null<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// What's kept in the credential store.
@@ -123,9 +133,10 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
     if err["code"] == "agreement_needed" {
         note_agreement(err);
     }
+    // Errors come as {"error": {"code", "message"}}, or as {"error": "code"}.
     Err(ApiError {
         status,
-        code: err["code"].as_str().unwrap_or("server_error").to_string(),
+        code: err["code"].as_str().or(err.as_str()).unwrap_or("server_error").to_string(),
         message: err["message"]
             .as_str()
             .unwrap_or("Couldn't reach Projord's sign-in service. Try again in a moment.")
@@ -204,7 +215,9 @@ pub fn sign_in(email: &str, password: &str) -> Result<SignIn> {
     if status == 202 || body["needs_code"].as_bool() == Some(true) {
         return Ok(SignIn::NeedsCode);
     }
-    Ok(SignIn::Done(keep(&body, &mut access)?))
+    let user = keep(&body, &mut access)?;
+    set_signed_out_by_choice(false);
+    Ok(SignIn::Done(user))
 }
 
 /// Signing in while the agreement to the terms waits to be sent: it's sent first (gate.rs).
@@ -366,8 +379,11 @@ pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Res
 /// A browser sign-in in progress.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceSignIn {
-    /// Kept on this computer; sent only to accounts.projord.com to collect the sign-in.
+    /// Kept on this computer; sent only to accounts.projord.com to collect the sign-in. For a
+    /// link ([`link_start`]), the link's id.
     device_code: String,
+    /// Linking this computer's key to the account ([`link_start`]), not a browser sign-in.
+    link: bool,
     /// The short code the page shows, such as "WDJB-MJHT".
     pub user_code: String,
     /// The page to open: always on accounts.projord.com.
@@ -403,6 +419,7 @@ fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
     }
     Some(DeviceSignIn {
         device_code: v["device_code"].as_str().filter(|c| c.len() >= 20)?.to_string(),
+        link: false,
         user_code: v["user_code"].as_str().filter(|c| !c.is_empty())?.to_string(),
         verify_url,
         interval: Duration::from_secs(v["interval"].as_u64().unwrap_or(5).clamp(2, 30)),
@@ -427,11 +444,26 @@ fn platform() -> &'static str {
     }
 }
 
-/// Asks whether the browser sign-in was approved: `POST /api/device/token`. When it was, the
-/// sign-in is kept as `sign_in` keeps one.
+/// Asks whether the browser sign-in or the link was approved: `POST /api/device/token`, or
+/// `/api/computer/link/finish` signed with this computer's key. When it was, the account replaces
+/// the one on this computer (which is signed out), and is kept as `sign_in` keeps one.
 pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
-    match post("/api/device/token", serde_json::json!({ "device_code": d.device_code })) {
-        Ok((_, body)) => Ok(DevicePoll::Done(keep(&body, &mut lock())?)),
+    let answer = if d.link {
+        signed(serde_json::json!({ "link_id": d.device_code })).and_then(|body| post("/api/computer/link/finish", body))
+    } else {
+        post("/api/device/token", serde_json::json!({ "device_code": d.device_code }))
+    };
+    match answer {
+        Ok((_, body)) => {
+            let before = load();
+            let user = keep(&body, &mut lock())?;
+            set_signed_out_by_choice(false);
+            // The account this computer had is signed out here (it stays on Projord's side).
+            if let Some(old) = before.filter(|o| o.user.id != user.id) {
+                let _ = post("/api/sign-out", serde_json::json!({ "refresh_token": old.refresh_token }));
+            }
+            Ok(DevicePoll::Done(user))
+        }
         Err(e) => match e.downcast_ref::<ApiError>().map(|a| a.code.as_str()) {
             Some("authorization_pending") => Ok(DevicePoll::Pending),
             Some("slow_down") => Ok(DevicePoll::SlowDown),
@@ -446,7 +478,25 @@ pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
 /// A current access token for Projord's services, refreshing it when it's about to run out.
 /// Ok(None) when nobody is signed in, or the session ended (signed out elsewhere, password
 /// changed, or 60 days unused); the sign-in on this computer is then forgotten.
+///
+/// With no session, this computer's key makes or signs in to its account first
+/// ([`computer_account`]), unless the person signed out: so an account set up offline is made on
+/// the first request after the connection is back, and a session that ended opens again.
 pub fn access_token() -> Result<Option<String>> {
+    if let Some(token) = session_token()? {
+        return Ok(Some(token));
+    }
+    if signed_out_by_choice() || !may_try_computer() {
+        return Ok(None);
+    }
+    match computer_account() {
+        Ready::Made | Ready::SignedIn => session_token(),
+        _ => Ok(None),
+    }
+}
+
+/// The session's token, refreshed when it's about to run out. Ok(None) when there's no session.
+fn session_token() -> Result<Option<String>> {
     let mut access = lock();
     if let Some(a) = access.as_ref() {
         if a.expires_at - now_s() > REFRESH_BEFORE_S {
@@ -469,6 +519,232 @@ pub fn access_token() -> Result<Option<String>> {
         }
         Err(e) => Err(e),
     }
+}
+
+// --- The computer's own account ---------------------------------------------------------------------
+//
+// Agreeing to the terms makes the account: this computer's key (computer_key.rs) signs a challenge
+// from the service, and the service makes a free account that the key signs in to from then on. Only
+// the public key and signatures leave the computer. The agreement's id, and the training
+// agreement's when the person joined the Training Program, go with it, so the account holds them.
+
+/// How making or signing in to this computer's account went.
+#[derive(Debug)]
+pub enum Ready {
+    /// A new account was made for this computer.
+    Made,
+    /// This computer's account (or the one linked to it) is signed in.
+    SignedIn,
+    /// No connection, or Projord didn't answer: tried again on the next request that needs it.
+    Offline,
+    /// The service has made as many accounts from this connection as it allows for now.
+    TooMany,
+    /// The terms aren't agreed to on this computer yet.
+    NotAgreed,
+    Failed(anyhow::Error),
+}
+
+/// When the last automatic try failed, so requests made while offline don't each wait for it.
+static LAST_TRY: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+fn may_try_computer() -> bool {
+    LAST_TRY.lock().map(|t| t.is_none_or(|t| t.elapsed() >= RETRY_AFTER)).unwrap_or(true)
+}
+
+/// A fresh challenge from the service, with this computer's public key and its signature over it,
+/// added to `body`.
+fn signed(mut body: serde_json::Value) -> Result<serde_json::Value> {
+    let (_, c) = post("/api/computer/challenge", serde_json::json!({}))?;
+    let challenge = c["challenge"].as_str().filter(|c| !c.is_empty()).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))?;
+    body["public_key"] = crate::computer_key::public_key()?.into();
+    body["signature"] = crate::computer_key::sign(challenge)?.into();
+    body["challenge"] = challenge.into();
+    Ok(body)
+}
+
+/// The agreement ids the account holds: Panoram's terms, and the Training Program's when joined.
+fn agreement_ids(body: &mut serde_json::Value) {
+    if let Some(id) = crate::agreement::record_id() {
+        body["agreement_id"] = id.into();
+    }
+    if let Some(id) = crate::tester::agreement_id() {
+        body["training_agreement_id"] = id.into();
+    }
+}
+
+/// Whether an error is the connection or the service being down, as opposed to an answer.
+fn offline(e: &anyhow::Error) -> bool {
+    match e.downcast_ref::<ApiError>() {
+        Some(a) => a.status >= 500 || a.status == 408,
+        None => e.to_string().starts_with("Couldn't reach Projord's sign-in service"),
+    }
+}
+
+/// Signs in to this computer's account with its key, or makes the account when there's none
+/// yet: `POST /api/computer/signin`, else `/api/computer/account`. A key Projord doesn't know is
+/// replaced. Already signed in: that account.
+pub fn computer_account() -> Ready {
+    // One at a time, so two requests never make two accounts.
+    static MAKING: Mutex<()> = Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if signed_in().is_some() {
+        return Ready::SignedIn;
+    }
+    if !crate::config::Config::load().terms_accepted() {
+        return Ready::NotAgreed;
+    }
+    let ready = computer_account_now();
+    if let Ok(mut t) = LAST_TRY.lock() {
+        *t = match ready {
+            Ready::Made | Ready::SignedIn => None,
+            _ => Some(std::time::Instant::now()),
+        };
+    }
+    match &ready {
+        Ready::Made | Ready::SignedIn => {
+            crate::logs::append("account", &format!("signed in with this computer's key, kept in {}", crate::computer_key::store_kind().unwrap_or("no store")));
+            set_signed_out_by_choice(false);
+            WAITING.set(false);
+        }
+        Ready::Offline | Ready::TooMany => WAITING.set(true),
+        Ready::Failed(e) => {
+            WAITING.set(true);
+            crate::logs::append("account", &format!("this computer's account: {e}"));
+        }
+        Ready::NotAgreed => {}
+    }
+    ready
+}
+
+fn computer_account_now() -> Ready {
+    let fail = |e: anyhow::Error| {
+        if offline(&e) {
+            Ready::Offline
+        } else {
+            Ready::Failed(e)
+        }
+    };
+    // The agreement goes to Projord first, so the account can name it.
+    if let Err(crate::agreement::Outcome::Offline | crate::agreement::Outcome::ProjordDown) = crate::agreement::confirm_first() {
+        return Ready::Offline;
+    }
+    if crate::computer_key::exists() {
+        let mut body = serde_json::json!({});
+        agreement_ids(&mut body);
+        match signed(body).and_then(|b| post("/api/computer/signin", b)) {
+            Ok((_, body)) => return keep(&body, &mut lock()).map(|_| Ready::SignedIn).unwrap_or_else(Ready::Failed),
+            Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 404) => crate::computer_key::delete(),
+            Err(e) => return fail(e),
+        }
+    }
+    let mut body = serde_json::json!({ "platform": platform(), "terms_version": crate::config::TERMS_VERSION });
+    agreement_ids(&mut body);
+    match signed(body).and_then(|b| post("/api/computer/account", b)) {
+        Ok((_, body)) => keep(&body, &mut lock()).map(|_| Ready::Made).unwrap_or_else(Ready::Failed),
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 429) => Ready::TooMany,
+        Err(e) => fail(e),
+    }
+}
+
+/// Gives the signed-in account the agreements it holds (after joining the Training Program): a
+/// sign-in with this computer's key that carries their ids. Kept only when the key signs in to the
+/// same account.
+pub fn note_agreements() {
+    let Some(before) = load() else { return };
+    if !crate::computer_key::exists() {
+        return;
+    }
+    let mut body = serde_json::json!({});
+    agreement_ids(&mut body);
+    match signed(body).and_then(|b| post("/api/computer/signin", b)) {
+        Ok((_, b)) if b["user"]["id"].as_str() == Some(before.user.id.as_str()) => {
+            let _ = keep(&b, &mut lock());
+        }
+        Ok(_) => {}
+        Err(e) => crate::logs::append("account", &format!("couldn't give the account its agreements: {e}")),
+    }
+}
+
+/// Starts linking this computer to an account the person already has: `POST
+/// /api/computer/link/start`, signed with this computer's key. The person approves it at the page
+/// it names (accounts.projord.com/device); [`device_poll`] then finishes it.
+pub fn link_start() -> Result<DeviceSignIn> {
+    let (_, v) = post("/api/computer/link/start", signed(serde_json::json!({ "platform": platform() }))?)?;
+    parse_link_start(&v).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))
+}
+
+fn parse_link_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
+    let verify_url = v["verify_url"].as_str()?.to_string();
+    if !verify_url.starts_with(&format!("{ACCOUNTS_URL}/")) { // gate: compares an address
+        return None;
+    }
+    Some(DeviceSignIn {
+        device_code: v["link_id"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        link: true,
+        user_code: v["user_code"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        verify_url,
+        interval: Duration::from_secs(v["interval"].as_u64().unwrap_or(5).clamp(2, 30)),
+        expires_in: Duration::from_secs(v["expires_in"].as_u64().unwrap_or(600).clamp(60, 1800)),
+    })
+}
+
+/// A file in Panoram's folder that marks a state across restarts, read once and kept in step.
+struct Marker {
+    file: &'static str,
+    /// 0: not read yet, 1: no, 2: yes.
+    on: std::sync::atomic::AtomicU8,
+}
+
+impl Marker {
+    const fn new(file: &'static str) -> Self {
+        Marker { file, on: std::sync::atomic::AtomicU8::new(0) }
+    }
+
+    fn get(&self) -> bool {
+        match self.on.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => {
+                let on = crate::config::app_dir().join(self.file).exists();
+                self.on.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+                on
+            }
+            n => n == 2,
+        }
+    }
+
+    fn set(&self, on: bool) {
+        if self.get() != on {
+            let path = crate::config::app_dir().join(self.file);
+            let _ = if on { std::fs::write(path, b"") } else { std::fs::remove_file(path) };
+        }
+        self.on.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The person signed out on purpose: Panoram doesn't sign in again by itself until they ask.
+static SIGNED_OUT: Marker = Marker::new("signed-out");
+/// Setup finished without the account (no connection, or the service made too many from this
+/// connection): it's made by the next request that needs it ([`access_token`]).
+static WAITING: Marker = Marker::new("account-waiting");
+
+/// The person signed out on purpose. Cheap after the first call.
+pub fn signed_out_by_choice() -> bool {
+    SIGNED_OUT.get()
+}
+
+fn set_signed_out_by_choice(on: bool) {
+    SIGNED_OUT.set(on);
+}
+
+/// The account is waiting to be made. Cheap after the first call.
+pub fn waiting() -> bool {
+    !is_signed_in() && WAITING.get()
+}
+
+/// Holds an access token for tests, as if just signed in, without the credential store.
+#[cfg(test)]
+pub fn set_test_access_token(token: &str) {
+    *lock() = Some(Access { token: token.to_string(), expires_at: now_s() + 3600 });
 }
 
 /// Drops the access token in memory, so the next [`access_token`] refreshes it: for a service
@@ -611,6 +887,7 @@ pub fn sign_out() {
     }
     forget();
     *access = None;
+    set_signed_out_by_choice(true);
 }
 
 /// Signs in with PANORAM_ACCOUNT_EMAIL and PANORAM_ACCOUNT_PASSWORD, refreshes, asks who's
@@ -683,6 +960,28 @@ mod tests {
         assert_eq!(versions(&a), serde_json::json!({ "terms": "2", "privacy": "3" }));
         assert!(parse_agreement(&serde_json::json!({ "documents": [] })).is_none());
         set_agreement(None);
+    }
+
+    #[test]
+    fn reads_short_errors_and_accounts_without_email() {
+        let res = ureq::http::Response::builder().status(429).body(ureq::Body::builder().data(r#"{"error":"too_many_new_accounts"}"#)).unwrap();
+        let err = read(res).unwrap_err();
+        assert_eq!(err.downcast_ref::<ApiError>().map(|a| (a.status, a.code.as_str())), Some((429, "too_many_new_accounts")));
+        let u: User = serde_json::from_value(serde_json::json!({ "id": "a1", "email": null })).unwrap();
+        assert_eq!(u, User { id: "a1".into(), email: String::new() });
+        let u: User = serde_json::from_value(serde_json::json!({ "id": "a1" })).unwrap();
+        assert_eq!(u.email, "");
+    }
+
+    #[test]
+    fn starts_a_link_only_on_projord() {
+        let ok = serde_json::json!({ "link_id": "l1", "user_code": "WDJB-MJHT", "verify_url": "https://accounts.projord.com/device", "expires_in": 600 });
+        let d = parse_link_start(&ok).unwrap();
+        assert!(d.link);
+        assert_eq!(d.user_code, "WDJB-MJHT");
+        let mut bad = ok.clone();
+        bad["verify_url"] = "https://accounts.projord.com.evil.example/device".into();
+        assert!(parse_link_start(&bad).is_none());
     }
 
     #[test]

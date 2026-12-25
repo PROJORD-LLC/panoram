@@ -126,7 +126,7 @@ pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Item
     match asked {
         Ask::UsageLeft => match projord::fetch_usage() {
             Ok(u) => (projord::usage_line(&u), Some("Your usage".into()), vec![usage_item(&u)]),
-            Err(_) => (projord::usage_answer(true), None, vec![]),
+            Err(_) => (projord::usage_answer(), None, vec![]),
         },
         Ask::Plans | Ask::Packs | Ask::Price(_) => match projord::fetch_plans() {
             Ok(p) => match asked {
@@ -399,7 +399,7 @@ mod tests {
         assert!(t.iter().all(|t| !t.description.is_empty()));
         assert_eq!(t.iter().find(|t| t.name == "buy").and_then(|t| t.read_only), Some(false));
         // Buying is spending: the general check asks too.
-        assert!(crate::door::command_needs_yes("mcp__projord__buy", &json!({}), &Default::default()).is_some());
+        assert!(crate::door::command_needs_yes("mcp__projord__buy").is_some());
     }
 
     #[test]

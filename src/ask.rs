@@ -1,8 +1,7 @@
 //! Answering questions (plan part A1): one call to the fast model, with no screenshot and no
-//! agent loop. When the question needs live facts (`web`), the request turns on the service's own
-//! search: Claude's web search tool, OpenAI's `web_search`, Gemini's Google Search grounding or
-//! OpenRouter's web plugin. A local model searches through Projord's search when the person is
-//! signed in to Projord (part A2, search.rs); otherwise it answers from what it knows and says so.
+//! agent loop, through Projord's AI. When the question needs live facts (`web`), the request turns
+//! on the service's own search (Claude's web search tool, OpenAI's `web_search`, Gemini's Google
+//! Search grounding) or Projord's search (part A2, search.rs).
 //! The answer is shown in the bar and spoken, so it's short and tidied into plain sentences, and
 //! names its source in words when it came from a search.
 
@@ -162,9 +161,7 @@ fn sites(sources: &[Source]) -> Vec<String> {
 ///
 /// On Projord's AI an everyday request (a hard one when it searches the web), from the first of its models to start answering; a slow
 /// one has the next started beside it, and one that breaks partway is carried on by the next
-/// without a break (stream.rs). With Projord usage gone and a model on this computer loaded,
-/// that model answers instead (it isn't counted). With the person's own key, the same streaming
-/// from their service; OpenRouter and a model on this computer answer in one piece.
+/// without a break (stream.rs).
 #[allow(dead_code)]
 pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<String> {
     answer_full(s, q, on_text).map(|(a, _)| a)
@@ -172,21 +169,7 @@ pub fn answer_stream(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str
 
 /// [`answer_stream`], with the pages the answer drew on.
 fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> Result<(String, Vec<Source>)> {
-    // Their own AI out or not answering for now, and signed in: Projord's AI answers.
-    let fallback;
-    let s = if crate::projord::falling_back(s) {
-        fallback = crate::projord::fallback_settings(s);
-        &fallback
-    } else {
-        s
-    };
     if s.projord {
-        if let (Some(_), Some(local)) = (crate::projord::out_now(), s.simple_local.as_deref()) {
-            crate::logs::append("projord", "Projord usage is out; the model on this computer answers");
-            let (a, sources) = answer_on(local, q)?;
-            on_text(&a);
-            return Ok((a, sources));
-        }
         // Projord's search, once it's measured better than the built-in one: the search starts at
         // once, and an everyday model answers from its lines. If it can't be done, the built-in
         // search answers as before.
@@ -203,19 +186,14 @@ fn answer_full(s: &RunSettings, q: &Question, on_text: &mut dyn FnMut(&str)) -> 
         let level = crate::projord::question_level(q.web);
         return stream_on(&crate::projord::question_chain(q.web), Some(crate::projord::first_word_wait(level)), q, None, on_text);
     }
-    // Signed in: Projord's AI behind their own, carrying on mid-answer if their key's service runs
-    // out or stops answering (stream.rs); not signed in, their own twice.
-    let behind = if crate::projord::can_fall_back(s) { crate::projord::question_chain(q.web) } else { vec![s.clone()] };
+    // One model named in the settings (tests): its own streaming, or one piece in the OpenAI format.
     match s.provider {
-        Provider::Anthropic | Provider::OpenAI | Provider::Gemini => {
-            let chain: Vec<RunSettings> = std::iter::once(s.clone()).chain(behind).collect();
-            stream_on(&chain, None, q, None, on_text)
-        }
-        Provider::OpenRouter | Provider::Local | Provider::Projord => {
-            let (a, sources) = crate::projord::own_first(s, |c| if c.projord { stream_on(&crate::projord::question_chain(q.web), None, q, None, &mut |_| {}) } else { answer_on(c, q) })?;
+        Provider::Projord => {
+            let (a, sources) = answer_on(s, q)?;
             on_text(&a);
             Ok((a, sources))
         }
+        _ => stream_on(&[s.clone()], None, q, None, on_text),
     }
 }
 
@@ -260,14 +238,8 @@ fn stream_on(
             }
         }
     };
-    // From their own key to Projord's AI behind it (noted, and said once when it's out or not
-    // answering); between Projord's models, as failover does.
-    let can_switch = |i: usize, e: &anyhow::Error| {
-        if i == 0 && !chain[0].projord && chain.len() > 1 && chain[1].projord {
-            crate::projord::switch_to_projord(&chain[0], e);
-        }
-        crate::projord::fails_over(e)
-    };
+    // Between Projord's models, as failover does.
+    let can_switch = |_: usize, e: &anyhow::Error| crate::projord::fails_over(e);
     // Searching: one small orb circles the orb until the answer starts arriving (part P).
     let mut searching = q.web.then(crate::orb::searching);
     let mut on_text = |piece: &str| {
@@ -303,27 +275,9 @@ pub(crate) fn answer_counted(s: &RunSettings, q: &Question) -> Result<(String, u
 
 fn answer_on_counted(s: &RunSettings, q: &Question) -> Result<(String, Vec<Source>, u64)> {
     let model = answer_model(s);
-    // A model on this computer, signed in to Projord: Projord's search (part A2). Out of usage or
-    // a failed search answers from what it knows, as before; out of usage says so first.
-    let mut out_line = None;
-    let found = if q.web && s.provider == Provider::Local && crate::search::used_for(s) {
-        match crate::search::search(&q.text) {
-            Ok(f) if !f.pages.is_empty() => Some(f),
-            Ok(_) => None,
-            Err(e) => {
-                if crate::projord::is_out(&e) {
-                    out_line = crate::projord::out_now();
-                }
-                crate::logs::append("search", &format!("no search for the local model: {e:#}"));
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let search = q.web && s.provider != Provider::Local;
+    let search = q.web;
     let facts = if q.about_pano { crate::about::facts() } else { String::new() };
-    let system = with_results(system_prompt(&today(), q, search || found.is_some(), &facts), found.as_ref());
+    let system = system_prompt(&today(), q, search, &facts);
     let question = asked(q);
     let req = request(s, &model, &system, &question, search)?;
     let searching = search.then(crate::orb::searching);
@@ -336,24 +290,18 @@ fn answer_on_counted(s: &RunSettings, q: &Question) -> Result<(String, Vec<Sourc
         r => r?,
     };
     drop(searching);
-    let (text, mut sources) = read(s.provider, &v);
-    if let Some(f) = &found {
-        sources = found_sources(f);
-    }
+    let (text, sources) = read(s.provider, &v);
     let mut a = tidy(&text);
     if a.is_empty() {
         bail!("the AI service sent back no answer");
     }
-    if search || found.is_some() {
+    if search {
         if let Some(name) = unnamed_source(&a, &sources) {
             a.push_str(&format!(" That's from {name}."));
         }
     } else if q.web {
         a.push(' ');
         a.push_str(NO_WEB);
-    }
-    if let Some(line) = out_line {
-        a = format!("{line} {a}");
     }
     Ok((a, sources, searches(s.provider, &v)))
 }
@@ -364,7 +312,7 @@ fn searches(provider: Provider, v: &Value) -> u64 {
         Provider::Anthropic => v["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or(0),
         Provider::OpenAI => v["output"].as_array().map_or(0, |o| o.iter().filter(|i| i["type"] == "web_search_call").count() as u64),
         Provider::Gemini => v["candidates"][0]["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len() as u64),
-        Provider::OpenRouter | Provider::Local | Provider::Projord => 0,
+        Provider::Projord => 0,
     }
 }
 
@@ -391,14 +339,9 @@ question, say you couldn't find it.\n<search_results>\n",
     system
 }
 
-/// The fast model: Auto's quick-command model, or the service's fast one when the user picked an
-/// action model. Locally, whatever model is loaded.
+/// The fast model: the quick-command model when there is one, else the action model.
 fn answer_model(s: &RunSettings) -> String {
-    match (&s.fast_model, s.provider) {
-        (_, Provider::Local) => s.agent_model.clone(),
-        (Some(m), _) => m.clone(),
-        (None, p) => p.fast_agent_model().to_string(),
-    }
+    s.fast_model.clone().unwrap_or_else(|| s.agent_model.clone())
 }
 
 /// The date, the time and this computer's time zone (exact/mod.rs), so "what time is it in
@@ -493,10 +436,10 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
                 body["tools"] = json!([{ "google_search": {} }]);
             }
             // Google with the person's key, or Projord's relay with their sign-in.
-            let (url, headers) = llm::gemini_endpoint(s, model)?;
+            let (url, headers) = llm::gemini_endpoint(model)?;
             Request { url, headers, body }
         }
-        Provider::OpenRouter | Provider::Local | Provider::Projord => {
+        Provider::Projord => {
             let mut body = json!({
                 "model": model,
                 "max_tokens": 1024,
@@ -506,10 +449,7 @@ fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: b
                 ],
             });
             llm::local_extras(s, &mut body);
-            if search && s.provider == Provider::OpenRouter {
-                body["plugins"] = json!([{ "id": "web", "max_results": 3 }]);
-            }
-            // The service's address, or Projord's relay for Projord's own model.
+            // Projord's relay for Projord's own model.
             let (url, headers) = llm::compat_endpoint(s)?;
             Request { url, headers, body }
         }
@@ -528,7 +468,7 @@ fn send(provider: Provider, mut req: Request) -> Result<Value> {
         Provider::Anthropic => "output_config",
         Provider::OpenAI => "reasoning",
         Provider::Gemini => "generationConfig",
-        Provider::OpenRouter | Provider::Local | Provider::Projord => "",
+        Provider::Projord => "",
     };
     let mut v = match post(&req) {
         Err(e) if !field.is_empty() && e.to_string().starts_with("HTTP 400") && req.body.get(field).is_some() => {
@@ -601,7 +541,7 @@ fn read(provider: Provider, v: &Value) -> (String, Vec<Source>) {
             }
             llm::gemini_text(v)
         }
-        Provider::OpenRouter | Provider::Local | Provider::Projord => {
+        Provider::Projord => {
             for a in v["choices"][0]["message"]["annotations"].as_array().into_iter().flatten() {
                 add(&a["url_citation"]["url"], &a["url_citation"]["title"]);
             }
@@ -802,20 +742,10 @@ mod tests {
     }
 
     fn settings(p: Provider) -> RunSettings {
-        RunSettings {
-            provider: p,
-            api_key: "k".into(),
-            base_url: match p {
-                Provider::OpenRouter => "https://openrouter.ai/api/v1".into(),
-                Provider::Local => "http://localhost:11434/v1".into(),
-                _ => String::new(),
-            },
-            agent_model: "strong".into(),
-            fast_model: Some("fast".into()),
-            router_model: "router".into(),
-            projord: false,
-            simple_local: None,
-        }
+        // Requests are only built here, never sent.
+        crate::gate::open_on_this_thread();
+        crate::account::set_test_access_token("test-token");
+        RunSettings { provider: p, agent_model: "strong".into(), fast_model: Some("fast".into()), router_model: "router".into(), projord: true }
     }
 
     /// The owner's exchange (Dec 21): "Tell me about yourself", Pano says it can play games, then
@@ -836,8 +766,8 @@ mod tests {
         assert!(a.starts_with("<recent_conversation>\nHeard: Tell me about yourself.\nPano: I'm Pano."), "{a}");
         assert!(a.ends_with("</recent_conversation>\n\nWhat types of games can you play?"), "{a}");
         assert!(system_prompt("d", &q, false, "facts").contains("follow on from it"));
-        // Every service gets it: own keys, OpenRouter and the model on this computer.
-        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
+        // Every service on Projord's relay gets it.
+        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Projord] {
             let r = request(&settings(p), "m", "sys", &a, false).unwrap();
             assert!(r.body.to_string().contains("play games"), "{p:?}");
         }
@@ -852,36 +782,30 @@ mod tests {
     #[test]
     fn each_service_uses_its_own_search() {
         let r = request(&settings(Provider::Anthropic), "fast", "sys", "q", true).unwrap();
-        assert_eq!(r.url, llm::ANTHROPIC_URL);
+        assert_eq!(r.url, crate::projord::relay_url(Provider::Anthropic, "fast"));
         assert_eq!(r.body["tools"][0]["type"], "web_search_20260318");
         assert_eq!(r.body["tools"][0]["name"], "web_search");
         assert_eq!(r.body["system"], "sys");
         assert_eq!(r.body["messages"][0]["content"], "q");
 
         let r = request(&settings(Provider::OpenAI), "fast", "sys", "q", true).unwrap();
-        assert_eq!(r.url, llm::OPENAI_URL);
+        assert_eq!(r.url, crate::projord::relay_url(Provider::OpenAI, "fast"));
         assert_eq!(r.body["tools"][0]["type"], "web_search");
         assert_eq!(r.body["instructions"], "sys");
 
         let r = request(&settings(Provider::Gemini), "fast", "sys", "q", true).unwrap();
-        assert!(r.url.contains("models/fast:generateContent"));
+        assert!(r.url.ends_with("/gemini/fast:generateContent"));
         assert!(r.body["tools"][0]["google_search"].is_object());
-
-        let r = request(&settings(Provider::OpenRouter), "fast", "sys", "q", true).unwrap();
-        assert_eq!(r.url, "https://openrouter.ai/api/v1/chat/completions");
-        assert_eq!(r.body["plugins"][0]["id"], "web");
-        assert_eq!(r.body["messages"][0]["role"], "system");
     }
 
     #[test]
     fn no_search_unless_asked() {
-        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
+        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::Projord] {
             let r = request(&settings(p), "m", "sys", "q", false).unwrap();
             assert!(r.body.get("tools").is_none() && r.body.get("plugins").is_none(), "{p:?}");
         }
-        // A local server gets no plugins even if asked, and thinking is off.
-        let r = request(&settings(Provider::Local), "m", "sys", "q", true).unwrap();
-        assert!(r.body.get("plugins").is_none());
+        // Projord's own model answers without thinking first.
+        let r = request(&settings(Provider::Projord), "m", "sys", "q", true).unwrap();
         assert_eq!(r.body["chat_template_kwargs"]["enable_thinking"], false);
     }
 
@@ -890,8 +814,7 @@ mod tests {
         assert_eq!(answer_model(&settings(Provider::Anthropic)), "fast");
         let mut s = settings(Provider::OpenAI);
         s.fast_model = None;
-        assert_eq!(answer_model(&s), Provider::OpenAI.fast_agent_model());
-        assert_eq!(answer_model(&settings(Provider::Local)), "strong");
+        assert_eq!(answer_model(&s), "strong");
     }
 
     #[test]
@@ -931,7 +854,7 @@ mod tests {
 
         let v = json!({"choices": [{"message": {"content": "Hi", "annotations": [
             {"type": "url_citation", "url_citation": {"url": "https://www.espn.com/nba", "title": "NBA"}}]}}]});
-        let (_, s) = read(Provider::OpenRouter, &v);
+        let (_, s) = read(Provider::Projord, &v);
         assert_eq!(source_name(&s[0]).as_deref(), Some("ESPN"));
     }
 
@@ -999,7 +922,7 @@ mod tests {
 /// model, a prompt change) has to match or beat it.
 #[cfg(test)]
 pub(crate) mod question_set {
-    use crate::config::{Config, Provider, RunSettings};
+    use crate::config::{Config, RunSettings};
     use serde_json::Value;
 
     pub struct Case {
@@ -1029,23 +952,14 @@ pub(crate) mod question_set {
             .collect()
     }
 
-    /// The services with a saved key (or Local with an address), limited to
-    /// PANORAM_TEST_PROVIDER when it's set ("Anthropic", "OpenAI", "Gemini", "OpenRouter", "Local").
+    /// Projord's AI, when this copy is signed in.
     pub fn services() -> Vec<RunSettings> {
         let cfg = Config::load();
-        let only = std::env::var("PANORAM_TEST_PROVIDER").unwrap_or_default();
-        let mut out = Vec::new();
-        for p in [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local] {
-            if !only.is_empty() && !format!("{p:?}").eq_ignore_ascii_case(&only) {
-                continue;
-            }
-            let mut c = cfg.clone();
-            c.provider = p;
-            if c.connected() {
-                out.push(c.run_settings());
-            }
+        if cfg.connected() {
+            vec![cfg.run_settings()]
+        } else {
+            Vec::new()
         }
-        out
     }
 
     #[test]
@@ -1179,30 +1093,13 @@ pub(crate) mod question_set {
 }
 
 /// `Panoram --follow-up-check [rounds]`: follow-up questions after something Pano said, through
-/// the router and the answer, on the model on this computer (started if needed) or the service
-/// set up. Each case runs with the recent conversation and, for the time it adds, without.
+/// the router and the answer, on Projord's AI. Each case runs with the recent conversation and, for the time it adds, without.
 /// Prints what each was understood as, the answers, and median times.
 pub fn follow_up_check(rounds: usize) -> Result<String> {
     use crate::config::Config;
     use std::fmt::Write as _;
     use std::time::Instant;
-    let mut s = Config::load().run_settings();
-    if s.provider == Provider::Local {
-        // A developer's check on the model on this computer: nothing leaves it, so the terms
-        // (which cover giving the service) aren't asked for. Any other service needs them agreed.
-        crate::agreement::set_accepted(true);
-        // PANORAM_LOCAL_URL: a model server already running, instead of starting Panoram's own.
-        s.base_url = match std::env::var("PANORAM_LOCAL_URL") {
-            Ok(u) => u,
-            Err(_) => crate::free_model::start()?,
-        };
-        if s.agent_model.is_empty() {
-            s.agent_model = crate::free_model::ALIAS.to_string();
-        }
-        if s.router_model.is_empty() {
-            s.router_model = s.agent_model.clone();
-        }
-    }
+    let s = Config::load().run_settings();
     // (what was said before, the follow-up, words the answer should have, words it shouldn't)
     const CASES: &[(&[&str], &str, &[&str], &[&str])] = &[
         (
@@ -1292,91 +1189,4 @@ pub fn follow_up_check(rounds: usize) -> Result<String> {
         med(&mut answer_ms[1])
     );
     Ok(out)
-}
-
-#[cfg(test)]
-mod flow_measure {
-    use super::*;
-    use std::time::Instant;
-
-    /// The conversation's flow on the model on this computer (the free model, started here and
-    /// stopped after; nothing leaves the computer): follow-ups, a change of topic and a request
-    /// that mixes talk and actions, through the router and the answer. Prints what each was
-    /// understood as and median times.
-    /// `cargo test --profile quick conversation_flow_on_free_model -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn conversation_flow_on_free_model() {
-        crate::agreement::set_accepted(true);
-        let url = std::env::var("PANORAM_LOCAL_URL").unwrap_or_else(|_| crate::free_model::start_free().unwrap());
-        let s = RunSettings {
-            provider: Provider::Local,
-            api_key: String::new(),
-            base_url: url,
-            agent_model: crate::free_model::ALIAS.into(),
-            fast_model: None,
-            router_model: crate::free_model::ALIAS.into(),
-            projord: false,
-            simple_local: None,
-        };
-        // (said before, said now, what it should be understood as, whether it starts a new topic)
-        const CASES: &[(&[&str], &str, &str, Option<bool>)] = &[
-            (&["Tell me about yourself.", "(Pano replied) I'm Pano, a voice assistant on your computer. I can open apps, click, type, scroll, fill spreadsheets and even play games."], "What type of games.", "question", Some(false)),
-            (&["What's the tallest building in the world?", "(Pano replied) It's the Burj Khalifa in Dubai, at 828 metres."], "Why is it so tall?", "question", Some(false)),
-            (&["What's the capital of Australia?", "(Pano replied) Canberra."], "And New Zealand?", "question", Some(false)),
-            (&["What's the weather in Paris today?", "(Pano replied) Sunny and 18 degrees in Paris today."], "and what about tomorrow?", "question", Some(false)),
-            (&["What's the capital of Australia?", "(Pano replied) Canberra."], "Pano, how many ounces are in a pound?", "question", Some(true)),
-            (&["Open Spotify and play my liked songs", "(Pano replied) Playing your liked songs on Spotify."], "Pano, what's the tallest mountain in Africa?", "question", Some(true)),
-            (&["Open my budget spreadsheet in Excel", "(Pano replied) Your budget spreadsheet is open in Excel."], "now do the same for the other window", "command", Some(false)),
-            (&[], "Open Spotify and tell me what's playing", "command", None),
-            (&["What's 15% of 80?", "(Pano replied) 12."], "Pano, open the calculator and work out 15% of 90 on it", "command", None),
-        ];
-        let label = |i: &crate::router::Intent| match i {
-            crate::router::Intent::Command(..) => "command",
-            crate::router::Intent::Question(_) => "question",
-            crate::router::Intent::Chat(_) => "chat",
-            crate::router::Intent::Ignore => "ignore",
-            _ => "other",
-        };
-        let (mut route_ms, mut answer_ms) = (Vec::new(), Vec::new());
-        let (mut right, mut topic_right, mut topic_total) = (0, 0, 0);
-        let rounds: usize = std::env::var("PANORAM_FLOW_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(2);
-        for _ in 0..rounds {
-            for (before, said, want, new_topic) in CASES {
-                let recent: Vec<String> = before.iter().map(|x| x.to_string()).collect();
-                let user = crate::router::prompt(&recent, &[], said, None, None);
-                let t = Instant::now();
-                let reply = llm::complete_text(&s, &s.router_model, &crate::router::system(), &user).unwrap();
-                route_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-                let routed = crate::router::parse_routed(&reply, said);
-                let got = label(&routed.intent);
-                right += (got == *want) as usize;
-                if let Some(n) = new_topic {
-                    topic_total += 1;
-                    topic_right += (routed.new_topic == *n) as usize;
-                }
-                let mut line = format!("  {said:?} -> {got} (want {want}), new topic: {} (want {new_topic:?})", routed.new_topic);
-                if let crate::router::Intent::Question(mut q) = routed.intent {
-                    let thread = if routed.new_topic { Vec::new() } else { recent.clone() };
-                    q.context = crate::conversation::for_answer(&thread);
-                    let t = Instant::now();
-                    let a = answer_on(&s, &q).map(|(a, _)| a).unwrap_or_else(|e| format!("error: {e:#}"));
-                    answer_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-                    line.push_str(&format!("\n      asked {:?} -> {a}", q.text));
-                }
-                println!("{line}");
-            }
-        }
-        let med = |v: &mut Vec<f64>| {
-            v.sort_by(|a, b| a.total_cmp(b));
-            v.get(v.len() / 2).copied().unwrap_or(0.0)
-        };
-        println!(
-            "\nRight: {right} of {}. Topic right: {topic_right} of {topic_total}. Median router {:.0} ms, answer {:.0} ms.",
-            CASES.len() * rounds,
-            med(&mut route_ms),
-            med(&mut answer_ms)
-        );
-        crate::free_model::stop_engine();
-    }
 }

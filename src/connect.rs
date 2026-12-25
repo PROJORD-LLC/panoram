@@ -1,99 +1,25 @@
-//! Connecting an AI service by voice (plan part M, step 2), right after the terms.
-//!
-//! Pano lists the choices and you say one. Signing in to Projord opens Projord's sign-in page in
-//! your browser, and the account comes back to Panoram by itself (account.rs `device_start`);
-//! Projord's AI then answers, counted against the account's usage. For your own key, Pano opens the service's page for
-//! making one in your browser; you copy it and say "I've copied my key", and Pano reads it from
-//! the clipboard once, checks it with the service, and keeps it. For a model on this computer,
-//! Pano finds the program running it, or offers to download the free model (free_model.rs). Nothing is typed or
-//! clicked in Panoram.
+//! Signing in to Projord by voice. Agreeing to the terms makes the person's free Projord account
+//! with this computer's key (account.rs, computer_key.rs), with nothing to type. Someone who
+//! already has an account can ask to use it: Pano opens Projord's page, says the code it shows,
+//! and the account comes back to Panoram by itself (account.rs `link_start`, `device_start`).
+//! Nothing is typed or clicked in Panoram.
 
-use crate::config::Provider;
-use anyhow::{bail, Result};
-use std::sync::Mutex;
-use std::time::Duration;
+/// How the speech model may hear Projord's name.
+const PROJORD: &[&str] = &["projord", "pro jord", "progord", "pro george", "progeorge", "projor", "pro jor"];
 
-/// What was said, as a choice.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Choice {
-    Service(Provider),
-    /// "My own AI", "my own key", without saying whose.
-    OwnKey,
-    /// "On this computer".
-    Local,
-}
-
-/// Step 1 (owner, Dec 21, 2026): the Projord account first, as it's simpler, or their own AI.
-/// Draft wording; the owner will refine it.
-pub const ASK: &str = "To get started, sign in to your Projord account, or connect your own AI. Which would you like?";
-
-/// Step 2, only after "my own AI": the services for a key, and the free model on this computer.
-pub const OWN: &str = "You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?";
-
-/// What the speech model is told to expect while choosing an AI (whisper::hint).
-pub const HEAR: &str = "Sign in to Projord. My own AI. My own key. This computer. OpenAI. Anthropic. Claude. Google Gemini. OpenRouter. I've copied my key. Done. Never mind. Actually, I want a different one.";
-
-/// Step 1, not understood.
-pub const UNCLEAR: &str = "Sorry, I didn't catch that. Would you like to sign in to your Projord account, or connect your own AI?";
-
-/// Step 2, not understood.
-pub const UNCLEAR_OWN: &str = "Sorry, I didn't catch which one. You can pick Anthropic, OpenAI, Google Gemini or OpenRouter, or the free model on this computer.";
-
-/// After answering a question at step 1: what's needed next.
-pub const NEXT_CHOICE: &str = "Would you like to sign in to your Projord account, or connect your own AI?";
-
-/// "Sign in", "log in to Projord", "my Projord account": signing in to Projord. Checked before
-/// the other choices, as the small model on this computer doesn't know this one yet.
-pub fn wants_sign_in(heard: &str) -> bool {
-    let w = words(heard);
-    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
-    has(&[
-        "sign in", "sign me in", "sign into", "sign me into", "signing in", "log in", "log me in", "log into", "log me into", "login", "logging in", "sign on", "projord", "pro jord",
-        "progord", "pro george", "progeorge", "projor", "pro jor", "my account",
-    ])
-}
-
-/// "Try again", "let's try that again": back to signing in, after it timed out, was turned down or
-/// couldn't reach Projord (those lines offer to try again).
-pub fn wants_retry(heard: &str) -> bool {
-    let w = words(heard);
-    ["try again", "try it again", "try that again", "retry", "give it another go", "another try"]
-        .iter()
-        .any(|p| w.contains(&format!(" {p} ")))
-}
-
-/// "Sign in to Projord" while Pano is running: both the signing in and Projord named, so
-/// "sign in to the website" stays a task.
+/// "Sign in to Projord", "use my account", "I already have a Projord account": using an account
+/// the person already has on this computer. Signing in with Projord named, or their own account
+/// named, so "sign in to the website" stays a task.
 pub fn wants_projord_sign_in(heard: &str) -> bool {
     let w = words(heard);
     let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
-    has(&["sign in", "sign me in", "log in", "log me in", "login", "sign into", "log into", "sign me into", "log me into"])
-        && has(&["projord", "pro jord", "progord", "pro george", "progeorge", "projor", "pro jor"])
-}
-
-/// "The first one", "the second", "the last one": which choice, counted in the order the step
-/// lists them. Step 1 (`own` false): sign in, then their own AI. Step 2: Anthropic, OpenAI,
-/// Google Gemini, OpenRouter, then this computer. Read here, as the order depends on the step.
-pub fn ordinal(heard: &str, own: bool) -> Option<&'static str> {
-    let w = words(heard);
-    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
-    let n = if has(&["last one", "the last", "last option"]) {
-        usize::MAX
-    } else if has(&["first one", "the first", "first option", "number one", "option one"]) {
-        0
-    } else if has(&["second one", "the second", "second option", "number two", "option two"]) {
-        1
-    } else if has(&["third one", "the third", "third option", "number three", "option three"]) {
-        2
-    } else if has(&["fourth one", "the fourth", "fourth option", "number four", "option four"]) {
-        3
-    } else if has(&["fifth one", "the fifth", "fifth option", "number five", "option five"]) {
-        4
-    } else {
-        return None;
-    };
-    let order: &[&'static str] = if own { &["anthropic", "openai", "gemini", "openrouter", "local"] } else { &["sign_in", "own_ai"] };
-    order.get(n.min(order.len() - 1)).copied()
+    let signing_in = has(&["sign in", "sign me in", "log in", "log me in", "login", "sign into", "log into", "sign me into", "log me into"]);
+    let own_account = has(&[
+        "use my account", "use my own account", "use my projord account", "use my existing account", "use my other account",
+        "i already have an account", "i already have a projord account", "i have an account", "i have a projord account",
+        "my existing account", "switch to my account", "switch accounts", "switch account",
+    ]);
+    own_account || (signing_in && (has(PROJORD) || has(&["my account"])))
 }
 
 fn words(heard: &str) -> String {
@@ -101,67 +27,6 @@ fn words(heard: &str) -> String {
     let w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     format!(" {} ", w.join(" "))
 }
-
-/// The choice in what was said, if any.
-pub fn choice(heard: &str) -> Option<Choice> {
-    let w = words(heard);
-    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
-    let service = if has(&["openrouter", "open router"]) {
-        Some(Provider::OpenRouter)
-    } else if has(&["anthropic", "claude", "clod", "cloud key"])
-        // However the speech model spells it: "antheropic", "anthropics", "anthro pic".
-        || w.split_whitespace().any(|x| x.starts_with("anthro") || x.starts_with("anthero") || x.starts_with("antro"))
-    {
-        Some(Provider::Anthropic)
-    } else if has(&["openai", "open ai", "chatgpt", "chat gpt", "gpt"]) {
-        Some(Provider::OpenAI)
-    } else if has(&["gemini", "google"]) {
-        Some(Provider::Gemini)
-    } else {
-        None
-    };
-    if let Some(p) = service {
-        return Some(Choice::Service(p));
-    }
-    if has(&["this computer", "my computer", "local", "locally", "ollama", "olama", "lm studio", "llama", "free", "offline"]) {
-        return Some(Choice::Local);
-    }
-    if has(&["my own key", "own key", "a key", "my key", "api key", "my own", "own ai", "my ai", "use mine", "connect mine"]) {
-        return Some(Choice::OwnKey);
-    }
-    None
-}
-
-/// What the set phrases below find in what was said, as a label from
-/// projord-ai/training/understand/SPEC.md.
-pub fn rules_label(heard: &str) -> Option<&'static str> {
-    match choice(heard) {
-        Some(Choice::Service(p)) => Some(match p {
-            Provider::Anthropic => "anthropic",
-            Provider::OpenAI => "openai",
-            Provider::Gemini => "gemini",
-            _ => "openrouter",
-        }),
-        Some(Choice::Local) => Some("local"),
-        Some(Choice::OwnKey) => Some("own_ai"),
-        None if wants_other(heard) => Some("other"),
-        None if is_cancel(heard) => Some("cancel"),
-        None if says_copied(heard) => Some("copied"),
-        None if says_done(heard) => Some("done"),
-        None => None,
-    }
-}
-
-/// What was meant, with the small model on this computer (understand.rs) behind the phrases.
-pub fn meant(heard: &str) -> Option<&'static str> {
-    crate::understand::meant(crate::understand::Step::Connect, heard, rules_label(heard))
-}
-
-/// "What's an API key?", "is it free?".
-pub const ABOUT_KEYS: &str = "A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.";
-
-/// "What's Ollama?", "is the free one any good?".
-pub const ABOUT_LOCAL: &str = "The free option runs a model right on your computer, so what it works on stays there. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.";
 
 /// "Actually, a different one" / "go back" / "change it": back to the choices, without naming one.
 pub fn wants_other(heard: &str) -> bool {
@@ -174,21 +39,7 @@ pub fn wants_other(heard: &str) -> bool {
     ])
 }
 
-pub const OTHER: &str = "Sure. You can sign in to your Projord account, or connect your own AI. Which would you like?";
-
-
-/// Said to anything else while waiting for a copied key: no AI is connected yet to answer it.
-pub fn waiting_key_line(p: Provider) -> String {
-    format!(
-        "I can answer once an AI is connected. Copy your {} key from the page I opened, and let me know when you have it.",
-        name(p)
-    )
-}
-
-
-pub const CANCELLED: &str = "Okay, I'll leave the AI service as it is.";
-
-/// "Never mind", "cancel", "stop": leaving connecting a service from settings.
+/// "Never mind", "cancel", "stop": leaving signing in.
 pub fn is_cancel(heard: &str) -> bool {
     let w = words(heard);
     ["never mind", "nevermind", "cancel", "stop", "forget it", "not now", "leave it", "skip"]
@@ -196,30 +47,6 @@ pub fn is_cancel(heard: &str) -> bool {
         .any(|p| w.contains(&format!(" {p} ")))
 }
 
-/// "Skip", "later", "not now": pausing setup at the AI step (owner, Dec 21, 2026). Setup can't be
-/// skipped, since Pano needs an AI; Pano turns off and picks up at the same step next time.
-pub fn wants_pause(heard: &str) -> bool {
-    let w = words(heard);
-    ["skip", "later", "not now", "not right now", "another time", "some other time", "not today", "pause"]
-        .iter()
-        .any(|p| w.contains(&format!(" {p} ")))
-}
-
-/// Said when setup pauses, just before Pano turns off.
-pub const PAUSED: &str = "Okay. We can finish this next time you turn me on.";
-
-/// "I've copied my key", "done", "got it".
-pub fn says_copied(heard: &str) -> bool {
-    let w = words(heard);
-    [
-        "copied", "copy it", "got it", "done", "ready", "i have it", "i've got it", "pasted", "it's copied", "all set", "here it is",
-        "here you go", "i've got the key", "i have the key", "got the key", "finished",
-    ]
-        .iter()
-        .any(|p| w.contains(&format!(" {p} ")))
-}
-
-/// "Done" after installing a model program.
 /// "Approved", "I'm signed in", "done": they think the sign-in is finished, so check now.
 pub fn says_signed_in(heard: &str) -> bool {
     let w = words(heard);
@@ -237,54 +64,7 @@ pub fn sign_in_not_yet(code: &str) -> (String, String) {
     with_code(line.to_string(), line.to_string(), code)
 }
 
-pub fn says_done(heard: &str) -> bool {
-    let w = words(heard);
-    ["done", "ready", "installed", "it's running", "try again", "check again", "okay", "ok"].iter().any(|p| w.contains(&format!(" {p} ")))
-}
-
-/// Said after opening a service's key page.
-pub fn key_page_line(p: Provider) -> String {
-    let tip = match p {
-        Provider::Anthropic => "Add credits under Billing first: a Claude subscription doesn't include it.",
-        Provider::OpenAI => "Add a payment method under Billing first: ChatGPT Plus doesn't include it.",
-        Provider::Gemini => "There's a free tier to start with.",
-        Provider::OpenRouter => "Add credits for the best models.",
-        Provider::Local | Provider::Projord => "",
-    };
-    format!(
-        "I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.",
-        name(p)
-    )
-}
-
-/// The service's name as said aloud.
-pub fn name(p: Provider) -> &'static str {
-    match p {
-        Provider::Anthropic => "Anthropic",
-        Provider::OpenAI => "OpenAI",
-        Provider::Gemini => "Google",
-        Provider::OpenRouter => "OpenRouter",
-        Provider::Local => "this computer",
-        Provider::Projord => "Projord",
-    }
-}
-
-/// Whether text looks like a key for this service (before asking the service).
-pub fn looks_like_key(p: Provider, key: &str) -> bool {
-    let k = key.trim();
-    if k.len() < 20 || k.len() > 300 || k.chars().any(char::is_whitespace) {
-        return false;
-    }
-    match p {
-        Provider::Anthropic => k.starts_with("sk-ant-"),
-        Provider::OpenRouter => k.starts_with("sk-or-"),
-        Provider::OpenAI => k.starts_with("sk-") && !k.starts_with("sk-ant-") && !k.starts_with("sk-or-"),
-        Provider::Gemini => k.starts_with("AIza"),
-        Provider::Local | Provider::Projord => false,
-    }
-}
-
-/// Opens a page in the browser (a service's key page, or where to get a model program).
+/// Opens a page in the browser.
 /// On Windows this asks the shell to open it in the default browser (ShellExecute), the same way a
 /// link clicked anywhere else opens: `explorer <url>` doesn't reliably open a browser on Windows 11.
 /// False when no browser took it (none installed, or none set as the default).
@@ -400,94 +180,25 @@ fn bring_browser_forward(before: Vec<(u32, String)>, title: Option<&'static str>
 
 /// The text on the clipboard, once. Not logged anywhere.
 pub fn clipboard_text() -> Option<String> {
-    let t = arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())?;
-    // Whatever it is, it never reaches the log if it's a key.
-    if looks_like_key(Provider::Anthropic, &t) || looks_like_key(Provider::OpenAI, &t) || looks_like_key(Provider::Gemini, &t) || looks_like_key(Provider::OpenRouter, &t) {
-        crate::logs::hide(&t);
-    }
-    Some(t)
+    arboard::Clipboard::new().ok()?.get_text().ok().map(|t| t.trim().to_string())
 }
 
-/// The key is saved: it comes off the clipboard, where any program could read it. Only if the
-/// clipboard still holds that key (something copied since is left alone).
-pub fn forget_copied_key(key: &str) {
-    crate::logs::hide(key);
-    let Ok(mut c) = arboard::Clipboard::new() else { return };
-    if c.get_text().is_ok_and(|t| t.trim() == key.trim()) {
-        let _ = c.clear();
-    }
-}
+// --- Lines for the account -------------------------------------------------------------------------
 
-/// Asks the service whether the key works (by listing its models; OpenRouter: its key page).
-pub fn check_key(p: Provider, key: &str) -> Result<()> {
-    crate::agreement::require()?;
-    if p == Provider::OpenRouter {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let res = agent
-            .get(&format!("{}/key", crate::config::OPENROUTER_URL))
-            .header("Authorization", &format!("Bearer {}", key.trim()))
-            .call()?;
-        if !res.status().is_success() {
-            bail!("OpenRouter didn't accept the key ({})", res.status());
-        }
-        return Ok(());
-    }
-    crate::models::check(p, key.trim())
-}
-
-/// A connection made by voice, for the window to keep in config.json.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Connection {
-    Key(Provider, String),
-    Local(String),
-    /// Signed in to Projord (the sign-in itself is kept by account.rs).
-    Projord,
-}
-
-static DELIVERED: Mutex<Option<Connection>> = Mutex::new(None);
-
-pub fn deliver(c: Connection) {
-    if let Ok(mut d) = DELIVERED.lock() {
-        *d = Some(c);
-    }
-}
-
-pub fn take_delivered() -> Option<Connection> {
-    DELIVERED.lock().ok().and_then(|mut d| d.take())
-}
-
-/// Keeps a connection in the settings.
-pub fn apply(cfg: &mut crate::config::Config, c: &Connection) {
-    match c {
-        Connection::Key(p, key) => {
-            cfg.keys.insert(*p, key.trim().to_string());
-            cfg.provider = *p;
-        }
-        Connection::Local(url) => {
-            cfg.local_url = url.clone();
-            cfg.provider = Provider::Local;
-            // A server Panoram started (the free model, a model file it found, Ollama or LM
-            // Studio): started again each time Panoram opens (local.rs).
-            crate::local::remember(cfg, url);
-        }
-        // Projord's AI follows from being signed in with no AI of your own (config.rs).
-        Connection::Projord => {}
-    }
-    cfg.chose_start = true;
-}
-
-/// Said (green) once connected.
-pub fn connected_line(c: &Connection) -> String {
-    match c {
-        Connection::Key(p, _) => format!("Connected to {}.", crate::config::Provider::label(*p)),
-        Connection::Local(_) => "Connected to the model on this computer.".to_string(),
-        Connection::Projord => "You're signed in, so I'll use Projord's AI.".to_string(),
-    }
-}
+/// Said once agreeing to the terms has made the free Projord account.
+pub const ACCOUNT_READY: &str = "Your free Projord account is ready. If you already have a Projord account, I can use that one instead.";
+/// Said when this computer is offline as the account would be made: it's made by itself later.
+pub const ACCOUNT_LATER: &str = "I'll finish making your free Projord account once this computer is online.";
+/// Said by anything that needs Projord's AI after the person signed out.
+pub const ACCOUNT_SIGNED_OUT: &str = "You're signed out of Projord, so I can't do that yet. I can sign you in again whenever you like.";
+/// Said when the account couldn't be made for another reason: tried again by the next request.
+pub const ACCOUNT_TRY_LATER: &str = "I couldn't make your free Projord account just now, so I'll try again later.";
+/// Said when Projord has had too many new accounts from this connection today.
+pub const ACCOUNT_LIMIT: &str = "Projord can't make another account from this connection today. I'll try again later, or I can use a Projord account you already have.";
+/// Said when this computer now uses the account the person already had.
+pub const ACCOUNT_SWITCHED: &str = "Done. This computer now uses your Projord account.";
+/// Said by anything that needs Projord's AI while the account isn't ready yet.
+pub const ACCOUNT_NOT_READY: &str = "I need your Projord account for that, and it isn't ready yet. I'll make it as soon as this computer is online.";
 
 // --- Lines for signing in to Projord ---------------------------------------------------------------
 
@@ -511,17 +222,14 @@ pub const SIGN_IN_PAGE_AGAIN: &str = "Opened it again.";
 
 /// Said to anything else while waiting for the sign-in.
 pub fn waiting_sign_in_line(code: &str) -> (String, String) {
-    let line = "Waiting for you to sign in with this code. I can open the page again, or we can connect another way.";
+    let line = "Waiting for you to sign in with this code. I can open the page again.";
     with_code(line.to_string(), line.to_string(), code)
 }
 
-pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again, or you can choose another way.";
-pub const SIGN_IN_DENIED: &str = "The sign-in was turned down on the page. We can try again, or you can choose another way.";
-pub const SIGN_IN_FAILED: &str = "I can't reach Projord to sign in right now. Try again in a moment, or choose another way.";
+pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again whenever you like.";
+pub const SIGN_IN_DENIED: &str = "The sign-in was turned down on the page. We can try again whenever you like.";
+pub const SIGN_IN_FAILED: &str = "I can't reach Projord to sign in right now. Try again in a moment.";
 pub const SIGN_IN_CANCELLED: &str = "Okay, I won't sign in.";
-pub const ALREADY_SIGNED_IN: &str = "You're already signed in to Projord.";
-/// Signed in while your own AI is connected: it keeps answering (config.rs `without_own_ai`).
-pub const SIGNED_IN_OWN_AI: &str = "You're signed in to Projord. I'll keep using your own AI.";
 
 #[cfg(test)]
 mod tests {
@@ -558,42 +266,13 @@ mod tests {
     }
 
     #[test]
-    fn understands_the_choices() {
-        assert_eq!(choice("Gemini."), Some(Choice::Service(Provider::Gemini)));
-        assert_eq!(choice("My own Gemini key"), Some(Choice::Service(Provider::Gemini)));
-        assert_eq!(choice("Let's use Claude."), Some(Choice::Service(Provider::Anthropic)));
-        assert_eq!(choice("OpenAI please"), Some(Choice::Service(Provider::OpenAI)));
-        assert_eq!(choice("Open router."), Some(Choice::Service(Provider::OpenRouter)));
-        assert_eq!(choice("The one on this computer."), Some(Choice::Local));
-        assert_eq!(choice("Ollama"), Some(Choice::Local));
-        assert_eq!(choice("My own key."), Some(Choice::OwnKey));
-        assert_eq!(choice("What's the weather?"), None);
-        // Switching while on another service's page, however the speech model spells it.
-        assert_eq!(choice("Can we actually do antheropic?"), Some(Choice::Service(Provider::Anthropic)));
-        assert_eq!(choice("Anthropics, please."), Some(Choice::Service(Provider::Anthropic)));
-        // A move is Pano's own control (engine.rs base_command), never a choice here.
-        assert_eq!(rules_label("Can you move out of that way?"), None);
-        assert!(crate::router::bar_command("Can you move out of that way?", true).is_some(), "a move");
-    }
-
-    #[test]
     fn hears_signing_in_first() {
-        for t in ["Sign in.", "Sign me in to Projord", "Log in", "My ProJord account", "Use Projord's AI"] {
-            assert!(wants_sign_in(t), "{t}");
+        for t in ["Sign in to Projord.", "Log me into my ProJord account", "Use my account.", "I already have an account", "Can you use my Projord account?"] {
+            assert!(wants_projord_sign_in(t), "{t}");
         }
-        for t in ["This computer.", "My own Gemini key", "Never mind"] {
-            assert!(!wants_sign_in(t), "{t}");
+        for t in ["Sign in to the website", "What's Projord?", "Delete my account", "Never mind"] {
+            assert!(!wants_projord_sign_in(t), "{t}");
         }
-        assert!(wants_projord_sign_in("Sign in to Projord."));
-        assert!(wants_projord_sign_in("Log me into my ProJord account"));
-        assert!(!wants_projord_sign_in("Sign in to the website"));
-        assert!(!wants_projord_sign_in("What's Projord?"));
-        assert_eq!(ordinal("The first one.", false), Some("sign_in"));
-        assert_eq!(ordinal("The second one.", false), Some("own_ai"));
-        assert_eq!(ordinal("The last one", false), Some("own_ai"));
-        assert_eq!(ordinal("The first one.", true), Some("anthropic"));
-        assert_eq!(ordinal("The last one", true), Some("local"));
-        assert_eq!(ordinal("Gemini", false), None);
         let a = crate::account::Agreement {
             documents: vec![
                 crate::account::Document { id: "terms".into(), name: "Terms of Service".into(), url: "https://projord.com/terms".into(), version: "2".into() },
@@ -609,28 +288,6 @@ mod tests {
             assert!(shown.contains(&crate::overlay::code("WDJB-MJHT")), "{shown}");
             assert_eq!(crate::overlay::without_codes(&shown), said);
         }
-    }
-
-    #[test]
-    fn hears_when_the_key_is_copied() {
-        assert!(says_copied("I've copied my key."));
-        assert!(says_copied("Okay, got it."));
-        assert!(says_copied("All set, here you go."));
-        assert!(says_copied("I've got the key now"));
-        assert!(wants_retry("Let's try that again."));
-        assert!(!wants_retry("Gemini"));
-        assert!(!wants_retry("What were the options again?"));
-        assert!(!says_copied("Wait a second."));
-    }
-
-    #[test]
-    fn checks_the_key_shape() {
-        assert!(looks_like_key(Provider::Gemini, "AIzaSyA1234567890abcdefghijklmnop"));
-        assert!(!looks_like_key(Provider::Gemini, "sk-ant-api03-1234567890abcdefghij"));
-        assert!(looks_like_key(Provider::Anthropic, "sk-ant-api03-1234567890abcdefghij"));
-        assert!(!looks_like_key(Provider::OpenAI, "sk-ant-api03-1234567890abcdefghij"));
-        assert!(looks_like_key(Provider::OpenAI, "sk-proj-1234567890abcdefghijkl"));
-        assert!(!looks_like_key(Provider::OpenAI, "hello there, this is not a key"));
     }
 }
 
@@ -649,7 +306,7 @@ pub fn agreement_line(a: &crate::account::Agreement) -> String {
 }
 
 pub const AGREED: &str = "Thanks, that's recorded.";
-pub const AGREEMENT_DECLINED: &str = "Okay. I won't use Projord's AI until you agree. You can keep going with your own AI key or a model on this computer, or delete your Projord account at accounts.projord.com.";
+pub const AGREEMENT_DECLINED: &str = "Okay. I won't use Projord's AI until you agree. You can delete your Projord account at accounts.projord.com.";
 pub const AGREEMENT_UNCLEAR: &str = "To keep using Projord's AI, say \u{201c}I agree\u{201d}. If you'd rather not, just tell me.";
 pub const AGREEMENT_FAILED: &str = "I couldn't reach Projord to record that. Say \u{201c}I agree\u{201d} again in a moment.";
 

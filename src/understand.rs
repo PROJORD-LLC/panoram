@@ -1,5 +1,5 @@
 //! Understanding setup without an AI service (plan part Q). Before an AI is connected, Pano knows
-//! set phrases (connect.rs, profile.rs, agreement.rs, training_voice.rs); when they miss, this small
+//! set phrases (profile.rs, agreement.rs, training_voice.rs); when they miss, this small
 //! model picks what was meant from the step's few options, or nothing. It runs on this computer and
 //! sends nothing anywhere.
 //!
@@ -22,8 +22,6 @@ static MODEL_BYTES: &[u8] = include_bytes!("../assets/understand.bin");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
-    /// Choosing an AI service, and waiting for a key or a model program (connect.rs).
-    Connect,
     /// "Should I call you Jordan?" (profile.rs).
     NameCheck,
     /// The terms question (agreement.rs): only "read it again" and questions.
@@ -35,7 +33,6 @@ pub enum Step {
 impl Step {
     fn name(self) -> &'static str {
         match self {
-            Step::Connect => "connect",
             Step::NameCheck => "name_check",
             Step::Terms => "terms",
             Step::Training => "training",
@@ -282,15 +279,6 @@ mod tests {
     #[test]
     fn loads_and_picks() {
         assert!(model().is_some(), "assets/understand.bin didn't load");
-        assert_eq!(meant(Step::Connect, "Let's go with Claude.", None), Some("anthropic"));
-        assert_eq!(meant(Step::Connect, "Is the key free?", Some("own_ai")), Some("ask_key"));
-        // The two setup steps, in natural words.
-        assert_eq!(meant(Step::Connect, "I'll just log in.", None), Some("sign_in"));
-        assert_eq!(meant(Step::Connect, "I've got my own ChatGPT key.", crate::connect::rules_label("I've got my own ChatGPT key.")), Some("openai"));
-        assert_eq!(crate::connect::meant("The free one on my laptop."), Some("local"));
-        // Its likeliest pick, though under the bar: Pano asks again rather than guess.
-        assert_eq!(model_scores(Step::Connect, "I don't want to make an account.").map(|s| s.0).as_deref(), Some("own_ai"));
-        assert_eq!(meant(Step::Connect, "Use mine.", crate::connect::rules_label("Use mine.")), Some("own_ai"));
         // Never an agreement: agreeing words are nothing here.
         assert_eq!(meant(Step::Terms, "Yeah sure, fine.", None), None);
         assert_eq!(meant(Step::Training, "Sure, why not.", None), None);
@@ -330,7 +318,6 @@ mod tests {
     /// What Panoram does with a gate line: its set phrases first, then the model.
     fn system(step: Step, text: &str, model_on: bool) -> &'static str {
         let rules: Option<&'static str> = match step {
-            Step::Connect => crate::connect::rules_label(text),
             Step::NameCheck => match crate::profile::confirm(text, "Jordan") {
                 crate::profile::Confirm::Yes => Some("yes"),
                 crate::profile::Confirm::No => Some("no"),
@@ -380,7 +367,8 @@ mod tests {
             for r in &rows {
                 let step_name = r["step"].as_str().unwrap();
                 let step = match step_name {
-                    "connect" => Step::Connect,
+                    // Choosing an AI is no longer a setup step.
+                    "connect" => continue,
                     "name_check" => Step::NameCheck,
                     "terms" => Step::Terms,
                     _ => Step::Training,
@@ -388,8 +376,7 @@ mod tests {
                 let got = system(step, r["text"].as_str().unwrap(), model_on);
                 let ok = got == r["label"].as_str().unwrap();
                 right += ok as u32;
-                acted += (!ok && matches!((step_name, got), ("training", "decline") | ("name_check", "yes"))
-                    || !ok && step_name == "connect" && !matches!(got, "none" | "ask_key" | "ask_local")) as u32;
+                acted += (!ok && matches!((step_name, got), ("training", "decline") | ("name_check", "yes"))) as u32;
                 let e = per.entry(step_name).or_default();
                 e.0 += ok as u32;
                 e.1 += 1;
@@ -415,7 +402,7 @@ mod tests {
         let mut worst = 0f32;
         for r in &rows {
             let step = match r["step"].as_str().unwrap() {
-                "connect" => Step::Connect,
+                "connect" => continue,
                 "name_check" => Step::NameCheck,
                 "terms" => Step::Terms,
                 _ => Step::Training,

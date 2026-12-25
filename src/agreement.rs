@@ -7,7 +7,7 @@
 //!
 //! Three states:
 //! - **Not agreed**: Panoram does nothing else. [`require`] is checked by the voice loop, every
-//!   request to an AI service, every mouse and keyboard action, the task runner and Claude Code,
+//!   request to an AI service, every mouse and keyboard action and the task runner,
 //!   so no one path can give the service before the terms are agreed.
 //! - **Agreed here, not yet confirmed**: the record is kept on this computer, sealed (sign.rs)
 //!   and with its recording locked to Projord's key (lock.rs), in `agreement-pending.json`.
@@ -95,7 +95,7 @@ pub fn accepted() -> bool {
 }
 
 /// The safeguard: an error unless the terms are agreed (here or confirmed). Every path that gives
-/// the service (AI requests, mouse and keyboard, tasks, Claude Code) calls this first.
+/// the service (AI requests, mouse and keyboard, tasks) calls this first.
 pub fn require() -> Result<()> {
     if accepted() {
         Ok(())
@@ -867,6 +867,17 @@ pub fn deliver(r: Receipt) {
 /// The receipt confirmed since the last call, once.
 pub fn take_delivered() -> Option<Receipt> {
     DELIVERED.lock().ok().and_then(|mut d| d.take())
+}
+
+/// The id (`record_id`) of the agreement to Panoram's current terms: the receipt Projord confirmed,
+/// else the one agreed on this computer and waiting to be sent. Sent with the Projord account so
+/// the account holds it (account.rs).
+pub fn record_id() -> Option<String> {
+    let cfg = config::Config::load();
+    load_receipt(&cfg)
+        .filter(|r| r.kind.is_empty())
+        .map(|r| r.record_id)
+        .or_else(|| load_pending().filter(|r| r.kind.is_empty()).map(|r| r.record_id))
 }
 
 /// The receipt stored in config, checked again at every start.

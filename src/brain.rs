@@ -64,7 +64,7 @@ pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
             contents: vec![],
             grid: None,
         }),
-        Provider::OpenRouter | Provider::Local | Provider::Projord => {
+        Provider::Projord => {
             // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
             // instructions from cache on later steps, as it does direct. Other models cache by
             // themselves or not at all.
@@ -316,8 +316,6 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
     ];
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
-    // Coding work handed to the user's Claude Code, which runs in the background.
-    tools.extend(crate::claude_code::tools());
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and
     // disconnect, one to find services that fit. A service's own tools are sent only when a request needs them.
     tools.extend(crate::connectors::tools());

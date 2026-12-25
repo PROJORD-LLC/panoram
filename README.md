@@ -18,25 +18,12 @@ screen. It runs on Windows 10 and 11, Mac and Linux, and it's made by PROJORD.
      it to your app menu, or `./Panoram` to start it. Spoken replies use speech-dispatcher, which
      most Linux desktops include. Panoram works best in an X11 session: if clicks or screenshots
      fail, log in with X11 in place of Wayland.
-2. Open Panoram, accept the terms, and choose whether to share usage data. It starts switched off.
-3. Pick the AI Panoram talks to:
-   - **Claude, ChatGPT or Gemini.** Paste in a key from that company. A key (they call it an "API
-     key") is a long code that lets Panoram use your account, and it's how the company bills you for
-     what you use. Press **Connect** and Panoram opens the page where you make one:
-     [Claude Console](https://platform.claude.com/settings/keys),
-     [OpenAI Platform](https://platform.openai.com/api-keys) (for ChatGPT's maker) or
-     [Google AI Studio](https://aistudio.google.com/apikey). A Claude Pro or ChatGPT Plus
-     subscription is billed separately, so add credit or a payment method on that page. Gemini has a
-     free tier.
-   - **OpenRouter.** One key that reaches AI from many companies, from
-     [OpenRouter](https://openrouter.ai/settings/keys). A few of its free choices work without
-     credit, with a daily limit.
-   - **On this computer (free).** Panoram offers to download a free AI (Qwen3.5 4B, about 3.4 GB)
-     and the program that runs it, then starts it for you. If you already run Ollama, LM Studio or
-     llama.cpp, it uses that instead. It costs nothing and keeps everything on your computer. It
-     needs 8 GB of memory, it's slow without a graphics card of its own, and it's less accurate than
-     the online services. Not on Intel Macs yet.
-4. Press **Enable** and start talking. Press **Disable** when you're done.
+2. Open Panoram. Pano reads you the [Terms of Use](https://www.projord.com/panoram/terms) and the
+   [Privacy Policy](https://www.projord.com/panoram/privacy); say "I agree" to continue, or "I don't
+   agree" to close Panoram.
+3. Panoram makes your free Projord account, with no email or password to type. If you already have a
+   Projord account, ask Pano to use it, and approve this computer on the page Pano opens.
+4. Tell Pano what to call you, choose whether to join the Training Program, and start talking.
 
 The download from projord.com includes Pano's voice and its speech engine, so Panoram hears and
 speaks from the first start, even offline. Updates leave them out, and Panoram downloads them again
@@ -97,24 +84,16 @@ backup copy goes into the `backups` folder in Panoram's data folder (the newest 
 Anything that Excel would turn into a formula goes in as plain text. "Undo that" takes the rows out
 again, and "save that as the weekly orders job" lets you say "run the weekly orders job" next week.
 
-### Coding with Claude Code
-
-If you use Claude Code (Anthropic's coding assistant) and have a Claude key in Panoram, ask for
-coding work ("fix the login bug in my project") and Panoram hands it to Claude Code, which works in
-the background and is billed to your Claude key. Panoram tells you when it's done, and asks you first
-before anything that deletes files, runs a program or gives something access.
-
 ## What it costs
 
-Panoram is free. With Claude, ChatGPT, Gemini or OpenRouter, you pay that company for what you use;
-an AI on your own computer costs nothing.
+Panoram is free. It uses Projord's AI through your free Projord account, which has a daily and a
+monthly usage limit; plans and credit packs at [accounts.projord.com](https://accounts.projord.com)
+add more. Ask Pano how much you have left.
 
-- Listening costs almost nothing. Your words are turned into text on your computer, and a small,
-  cheap AI reads each sentence to decide whether it was meant for Panoram (plain commands like
-  "scroll down" go straight through).
-- Doing things costs a little. Each step of a task sends one screenshot to the AI.
-- The Panoram window shows how much this session has used, with a dollar estimate for Claude and
-  OpenRouter.
+- Listening uses almost none. Your words are turned into text on your computer, and a small AI reads
+  each sentence to decide whether it was meant for Panoram (plain commands like "scroll down" go
+  straight through).
+- Doing things uses a little. Each step of a task sends one screenshot to the AI.
 
 ## Safety
 
@@ -141,15 +120,15 @@ Panoram works your real computer, so:
   encrypted with a key in your computer's credential store, and never sent anywhere. Ask Pano to
   forget your voice and it's deleted at once.
 - **Your screen:** while Panoram is on, it checks a tiny, low-detail copy of your screen a few times a
-  second to notice changes, and that stays on your computer. Screenshots go only to the AI you
-  picked, and only while it's working on something you asked for.
-- **What you say, as text,** goes to the AI you picked when Panoram needs to tell whether a sentence
-  was meant for it, and with each request, along with a list of your open windows and the lessons
-  for the app you're using. With an AI on your own computer, all of this stays there.
-- **Your key** is kept in your computer's credential store: Windows Credential Manager, the macOS
-  Keychain, or your Linux system's keyring. On a Linux computer without a keyring, it's stored as
-  plain text in `config.json` in `~/.local/share/Panoram`. Either way, anything running under your
-  account can get to it, so protect that computer as you would a password.
+  second to notice changes, and that stays on your computer. Screenshots go only to Projord's
+  AI, and only while it's working on something you asked for.
+- **What you say, as text,** goes to Projord's AI when Panoram needs to tell whether a sentence was
+  meant for it, and with each request, along with a list of your open windows and the lessons for
+  the app you're using.
+- **Your Projord account** signs in with a key Panoram makes for this computer: in the computer's
+  security chip (TPM) on Windows where there is one, otherwise in Windows' key storage, the macOS
+  Keychain or your Linux system's keyring. Only its public half leaves the computer. The sign-in is
+  kept in the same credential store.
 - **Copy counts:** once you've accepted the terms, Panoram tells PROJORD when a copy runs for the first
   time and once on each day it's open. Each message carries only the app version and the operating
   system, with no ID, so they can't be linked to each other or to you.
@@ -159,12 +138,12 @@ Panoram works your real computer, so:
   PROJORD what it heard, how it understood each sentence (a command, ignored, "stop"), and how each
   command turned out (done, error, stopped, the reply, how long it took and how many actions failed),
   with the app version, operating system, AI service and model names, and a random install ID. It
-  also sends the lessons Panoram learns. Screenshots,
-  audio and your key are never sent. **Delete my data** in settings deletes everything your copy sent.
+  also sends the lessons Panoram learns. Screenshots
+  and audio are never sent. **Delete my data** in settings deletes everything your copy sent.
 - **Logs:** each session's log (what Panoram heard, what it did, how long each step took, and which
   window was in front) is saved in a `logs` folder in Panoram's data folder, and is deleted after 30
   days, or sooner once all the logs pass 100 MB. If something went wrong, **Send log** in settings
-  sends the current session's log to PROJORD, once, with your key taken out.
+  sends the current session's log to PROJORD, once, with keys and sign-in tokens taken out.
 - **Lessons:** when you correct how Panoram did something ("no, zodiac signs are dots joined by
   lines"), or a step fails and another way works, it saves a one- or two-sentence lesson about that
   app, one file per app, and uses the ones that fit later requests. Lessons are about using the app
@@ -199,20 +178,9 @@ request:
 | **Ears** | Always-on mic with energy-based voice-activity detection and local Whisper (`base.en`, on the processor through candle) speech-to-text. A small text-only router model decides whether each utterance is meant for Panoram; obvious commands skip it (`router.rs`). | Local, plus a cheap router call per non-obvious utterance |
 | **Brain & Hands** | Wakes on a request with one screenshot plus the recent transcript, acts with mouse and keyboard, and goes back to sleep (`agent.rs`, `brain.rs`, `hands.rs`). While waiting for a page or download, it waits on an Eyes screen change in place of polling with screenshots. | Billed per step while working |
 
-Default models (changeable under **Advanced settings**; "Auto" picks the fast action model for quick
-commands and the strong one for the rest, and steps up when the fast one gets stuck):
-
-| Service | Action model (strong) | Action model (fast) | Router model |
-| --- | --- | --- | --- |
-| Anthropic | `claude-opus-5-5` (native computer-use toolset) | `claude-sonnet-5-5` | `claude-haiku-5-5` |
-| OpenAI | `gpt-6.3-astra` | `gpt-6.1-terra` | `gpt-6-luna` |
-| Google Gemini | `gemini-4-carbon` | `gemini-3.8-flash` | `gemini-3.5-flash-lite` |
-| OpenRouter | `anthropic/claude-opus-5.5` | `anthropic/claude-sonnet-5.5` | `anthropic/claude-haiku-5.5` |
-| On this computer | whatever model the local server has loaded | (none) | the action model |
-
-The local option talks to any OpenAI-compatible server (Ollama, LM Studio, llama.cpp), found
-automatically (`local.rs`), or to the llama.cpp server Panoram downloads and runs itself
-(`free_model.rs`). All downloads go through `fetch.rs`; the full build's files are in `bundle.rs`.
+Every AI request goes to Projord's AI through accounts.projord.com (`projord.rs`), signed in with
+the Projord account, and Projord picks the model for each request by how hard it is. All downloads
+go through `fetch.rs`; the full build's files are in `bundle.rs`.
 
 ### Settings for developers
 

@@ -18,7 +18,7 @@
 //! The service: projord-accounts repo, worker/search.js.
 
 use crate::account::ACCOUNTS_URL; // gate: an import
-use crate::config::{Provider, RunSettings};
+use crate::config::RunSettings;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -74,18 +74,17 @@ impl Found {
     }
 }
 
-/// Whether a web question goes to Projord's search with these settings: a model on this computer
-/// with a Projord sign-in, or Projord's AI once [`ON_PROJORD_AI`] (or `PANORAM_SEARCH`) says so.
+/// Whether a web question goes to Projord's search with these settings: on Projord's AI once
+/// [`ON_PROJORD_AI`] (or `PANORAM_SEARCH`) says so.
 pub fn used_for(s: &RunSettings) -> bool {
-    let set = std::env::var("PANORAM_SEARCH").unwrap_or_default().to_lowercase();
-    if s.projord {
-        return match set.as_str() {
-            "projord" => true,
-            "own" => false,
-            _ => ON_PROJORD_AI,
-        };
+    if !s.projord {
+        return false;
     }
-    s.provider == Provider::Local && set != "own" && crate::account::signed_in().is_some()
+    match std::env::var("PANORAM_SEARCH").unwrap_or_default().to_lowercase().as_str() {
+        "projord" => true,
+        "own" => false,
+        _ => ON_PROJORD_AI,
+    }
 }
 
 /// Searches the web for a question through Projord. Errors: out of usage
@@ -168,6 +167,7 @@ fn read(v: &Value) -> Found {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Provider;
 
     fn found() -> Found {
         read(&json!({
@@ -211,8 +211,6 @@ mod tests {
         // Someone's own key never uses it.
         s.projord = false;
         s.provider = Provider::Anthropic;
-        assert!(!used_for(&s));
-        s.provider = Provider::OpenRouter;
         assert!(!used_for(&s));
     }
 }

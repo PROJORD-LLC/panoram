@@ -1,5 +1,4 @@
-//! Panoram's downloads: the speech model, Pano's voice, the free model and the program that runs
-//! it, and anything later. One downloader for all of them.
+//! Panoram's downloads: the speech model, Pano's voice, and anything later. One downloader for all of them.
 //!
 //! Each file's SHA-256 is fixed in Panoram's code, so only that exact file is ever used, wherever
 //! it came from. Sources are tried in order (Projord's download server first, then Hugging Face),
@@ -49,7 +48,7 @@ impl File {
 /// What's downloading right now, all downloads together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Progress {
-    /// What it is, as Pano says it ("Pano's voice", "the free model"); the latest one started
+    /// What it is, as Pano says it ("Pano's voice", "the speech model"); the latest one started
     /// when several run at once.
     pub what: String,
     /// Bytes done and in all (`total` is 0 until a size is known).
@@ -64,17 +63,12 @@ impl Progress {
     }
 }
 
-/// For the orb (plan part P): what's downloading now, or None when nothing is. Cheap; call it
-/// every frame.
-pub fn now() -> Option<Progress> {
+/// What's downloading now, or None when nothing is (tests).
+#[cfg(test)]
+fn now() -> Option<Progress> {
     let jobs = JOBS.lock().ok()?;
-    let last = jobs.iter().filter(|j| !j.quiet).last()?;
-    let (mut done, mut total) = (0, 0);
-    for j in jobs.iter().filter(|j| !j.quiet) {
-        done += j.done.load(Ordering::Relaxed);
-        total += j.total.load(Ordering::Relaxed);
-    }
-    Some(Progress { what: last.what.clone(), done, total })
+    let last = jobs.last()?;
+    Some(Progress { what: last.what.clone(), done: last.done.load(Ordering::Relaxed), total: last.total.load(Ordering::Relaxed) })
 }
 
 /// Called (from the downloading thread) when a download starts, ends, or moves on by about 1%.
@@ -96,8 +90,6 @@ struct Job {
     what: String,
     done: AtomicU64,
     total: AtomicU64,
-    /// Copying from the full build: too quick to show.
-    quiet: bool,
 }
 
 /// Registered while a download runs; gone (and the orb told) when dropped.
@@ -110,7 +102,7 @@ struct Shown<'a> {
 
 impl<'a> Shown<'a> {
     fn new(what: &str, quiet: bool, report: &'a dyn Fn(&Progress)) -> Shown<'a> {
-        let job = Arc::new(Job { what: what.to_string(), done: 0.into(), total: 0.into(), quiet });
+        let job = Arc::new(Job { what: what.to_string(), done: 0.into(), total: 0.into() });
         if let Ok(mut j) = JOBS.lock() {
             j.push(job.clone());
         }

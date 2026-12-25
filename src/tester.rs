@@ -147,6 +147,10 @@ struct State {
     /// The service refused uploads (left, or not accepted from here): why.
     #[serde(default)]
     refused: Option<String>,
+    /// The training agreement's id (its receipt's `record_id`), sent with the Projord account so
+    /// the account holds it (account.rs).
+    #[serde(default)]
+    agreement_id: String,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -592,6 +596,11 @@ pub fn token_lost() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| !s.tester.is_empty() && s.token.is_empty() && !s.token_stored))
 }
 
+/// The training agreement's id while joined: sent when the Projord account is made or signed in to.
+pub fn agreement_id() -> Option<String> {
+    with(false, |s| s.as_ref().filter(|s| !s.agreement_id.is_empty()).map(|s| s.agreement_id.clone())).filter(|_| joined())
+}
+
 pub fn paused() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.paused))
 }
@@ -711,9 +720,13 @@ pub fn join(agreement: &crate::agreement::Receipt) -> Result<()> {
     }
     with(true, |s| {
         LEFT.store(false, Ordering::Relaxed);
-        *s = Some(joined_state(s.take(), tester, token));
+        let mut st = joined_state(s.take(), tester, token);
+        st.agreement_id = agreement.record_id.clone();
+        *s = Some(st);
     });
     start();
+    // The Projord account holds the training agreement too.
+    std::thread::spawn(crate::account::note_agreements);
     Ok(())
 }
 
