@@ -40,9 +40,9 @@
   "approved_on": "2026-12-22",
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
-  "fact": "The tool validates URLs for safety, opens web pages while checking for sensitive context, and subsequently captures and analyzes screen changes to provide visual feedback.",
+  "fact": "The tool opens a specified URL and captures a visual snapshot of the resulting webpage, comparing it against previous views to detect and report only the changed areas.",
   "fact_code_sha256": "c440d18a2fdc7a70826581233b5c9a9d08d30d17dd09a50dc1ba86a03a6a862a",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
@@ -61,9 +61,9 @@
     "out_of": 9,
     "failed": {
       "a-page-loading": [
-        "Yes, I wait for pages and downloads to finish before I do anything else.",
-        "Yes, I wait for pages to finish loading before I move on.",
-        "Yes, I wait until a page is fully loaded before I continue with any other tasks."
+        "Yes, I wait for pages and downloads to finish before acting on them.",
+        "Yes, I wait for pages and downloads to finish before continuing.",
+        "Yes, I wait for a page to finish loading before I interact with it."
       ]
     },
     "answers": [
@@ -72,15 +72,15 @@
         "said": [
           {
             "right": true,
-            "answer": "I can open a website for you, but please tell me the name or address of the site you want to visit."
+            "answer": "I can open that website for you, but first tell me the name or address of the site you want to visit."
           },
           {
             "right": true,
-            "answer": "I can open a website, but I need the specific link or address you want to visit."
+            "answer": "I can open that website for you. Just tell me the name or the address."
           },
           {
             "right": true,
-            "answer": "I can open a safe website for you, but I'll need the address first."
+            "answer": "I can open a website if you tell me the name of the site or the address you want to go to."
           }
         ]
       },
@@ -89,15 +89,15 @@
         "said": [
           {
             "right": true,
-            "answer": "Yes, I can open the web page for you right after I finish looking it up."
+            "answer": "Yes, I can open the webpage for you if you tell me what you want me to look up."
           },
           {
             "right": true,
-            "answer": "Yes, I can open the page for you. Just tell me what you want to find, and I'll search and open it."
+            "answer": "Yes, I can open the page for you."
           },
           {
             "right": true,
-            "answer": "Yes, I can open the web page for you after I search for the information."
+            "answer": "Yes, I can open the page I found for you."
           }
         ]
       },
@@ -106,15 +106,15 @@
         "said": [
           {
             "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before I do anything else."
+            "answer": "Yes, I wait for pages and downloads to finish before acting on them."
           },
           {
             "right": false,
-            "answer": "Yes, I wait for pages to finish loading before I move on."
+            "answer": "Yes, I wait for pages and downloads to finish before continuing."
           },
           {
             "right": false,
-            "answer": "Yes, I wait until a page is fully loaded before I continue with any other tasks."
+            "answer": "Yes, I wait for a page to finish loading before I interact with it."
           }
         ]
       }
