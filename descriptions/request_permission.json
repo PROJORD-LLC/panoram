@@ -65,6 +65,10 @@
     ]
   },
   "fact_use": true,
-  "fact_approved": false,
-  "fact_rejected": false
+  "fact_approved": true,
+  "fact_rejected": false,
+  "fact_approved_on": "2026-12-24",
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-24"
 }
