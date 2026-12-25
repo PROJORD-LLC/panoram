@@ -28,11 +28,12 @@
       "start": "fn look("
     }
   ],
-  "code_sha256": "945fd60f09184f0cf933a97b4f973ee280634499d7075a6bb4aaab7e161f6a20",
+  "code_sha256": "44de93dcd0213f3542d53f52682de63e7e6fe1220bcdc3068641c63b56aa2552",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
-  "made": "2026-12-23",
-  "candidate": "Used to open an HTTP/HTTPS URL that isn't the user's own site and doesn't contain sensitive screen/clipboard/file content, the function validates the address, checks for security guards, and either opens the page to capture a screenshot or returns an error if blocked or invalid.",
+  "made": "2026-12-24",
+  "candidate": "This code opens web pages with safety checks, captures scaled screenshots, and analyzes screen changes to generate visual reports for an AI agent.",
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-22",

@@ -78,7 +78,7 @@
   },
   "Sleep": {
     "sound": "Sleep",
-    "fact": "Playing the sleep chime signals that the system has entered a low-power listening mode, providing an audible cue that it is now waiting specifically for a wake word while remaining inactive otherwise.",
+    "fact": "The \"Sleep\" sound signals that the system has entered a low-power listening mode, confirming that it is now waiting specifically for the user's name to wake up.",
     "lyrics": "-sy",
     "notes": "D3",
     "sources": [
@@ -91,13 +91,12 @@
         "start": "fn go_to_sleep("
       }
     ],
-    "code_sha256": "d6ef721a8cbbb6764fff21b427fa9954b8285f406ea2e962bf86ebea4bd72a88",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
+    "code_sha256": "a4b0bc9530fd1b756d6460875d3c5e322a231b5464e11545a444d4d90e6839a9",
+    "examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": true,
-    "rejected": false,
-    "approved_on": "2026-12-23"
+    "made": "2026-12-24",
+    "approved": false,
+    "rejected": false
   },
   "Stopped": {
     "sound": "Stopped",
@@ -155,7 +154,7 @@
   },
   "Waiting": {
     "sound": "Waiting",
-    "fact": "An auditory cue is triggered after the system speaks a question to signal that it is now waiting for a user response, confirming the transition from speaking to listening mode.",
+    "fact": "The \"Waiting\" sound plays after the system asks a question and begins speaking, signaling to the user that the application is paused and awaiting their response before proceeding.",
     "lyrics": "an-swer, do",
     "notes": "E3 G3 D3",
     "sources": [

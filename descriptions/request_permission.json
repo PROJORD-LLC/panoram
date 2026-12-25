@@ -1,6 +1,6 @@
 {
   "tool": "request_permission",
-  "description": "This function validates and executes a user-requested action (like running a command or pasting text) by checking for prior refusals, applying security filters, and prompting the user for confirmation before granting the request.",
+  "description": "This function requests user permission to perform actions like running commands or pasting by analyzing the context, checking for safety threats, and asking a confirmation question before executing.",
   "use": false,
   "sources": [
     {
@@ -12,15 +12,15 @@
       "start": "fn request("
     }
   ],
-  "code_sha256": "6f352feb8cb418564a0b146303f44b08ad9e00d8cc4438fe7cf201abdba424ae",
-  "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
+  "code_sha256": "d2c15f50d50c790da09eb68740f89c7b7ea42aeff869a74f921bf9cc459af14f",
+  "examples_sha256": "bd8f20728d808558c7f89ab883ce169a01a1788421955b44e440d9d7760223b6",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
-  "made": "2026-12-23",
-  "fact": "The function processes user requests for various actions like running commands or deleting files by validating inputs against safety rules, checking for prior refusals, and interacting with the user to confirm or deny the operation before updating the task state.",
-  "fact_code_sha256": "bd14b4fb9f52d01743b5aadab2abfae7535810ce5d665e6e65fb1d81c957c6f6",
-  "fact_examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
-  "fact_instruction_sha256": "ece60ddaa1e40d4a8f574f4aadc089a972c2d6fc5719176ad854ea7bd82fcb5c",
+  "made": "2026-12-24",
+  "fact": "The tool orchestrates a secure permission request flow by validating the action type against known categories (like running commands or deleting files), checking for active security stop signs, and engaging the user through a contextual question before granting or denying access.",
+  "fact_code_sha256": "d2c15f50d50c790da09eb68740f89c7b7ea42aeff869a74f921bf9cc459af14f",
+  "fact_examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
   "fact_approved": false,
   "fact_rejected": false
 }
