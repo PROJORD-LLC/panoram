@@ -29,7 +29,7 @@ This session: {asks}, free (a model on this computer).	Nesta sessão: {asks}, gr
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	Nesta sessão: {asks}, cerca de {}. É uma estimativa: o valor real é o da fatura do serviço.
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	Nesta sessão: {asks}. Não sei os preços deste modelo, então não consigo somar o custo.
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	Mostrei o arquivo com o que aprendi com as suas correções: nomes que entendi errado e lições sobre os seus apps. Apague um item, ou o arquivo inteiro, para eu esquecer.
-This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	Isso apaga o que este computador enviou para a Projord: o que eu ouvi, se os seus comandos funcionaram, os registros que você enviou e as lições que aprendi. O seu aceite dos termos continua guardado, e as gravações do Programa de Treinamento são à parte. Posso apagar?
+Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	Excluo o que este computador enviou à Projord? Seu aceite dos termos e as gravações de treinamento ficam.
 Okay, nothing was deleted.	Certo, nada foi apagado.
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	Enviando o registro desta sessão para a Projord: o que ouvi, o que fiz e os nomes das janelas em que trabalhei. Nunca capturas de tela, áudio ou a sua chave.
 Payment done. Thank you! It can take a minute to show on your account.	Pagamento feito. Obrigado! Pode levar um minuto para aparecer na sua conta.
@@ -326,7 +326,7 @@ Signing in…	Entrando…
 Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	O seu cadastro não foi concluído. Digite o código que enviamos para {}. Ele vale por 10 minutos.
 Forgot password?	Esqueceu a senha?
 You can tell me not to record a program, to delete the last recording, or to stop.	Você pode me pedir para não gravar um programa, para apagar a última gravação ou para parar.
-If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	Se eu parar, também vou apagar todas as gravações que você enviou e as que ainda estão esperando aqui. Posso parar?
+Leave the Training Program and delete all your recordings?	Sair do Programa de Treinamento e excluir todas as suas gravações?
 Okay, I'll keep learning.	Certo, vou continuar aprendendo.
 You're not helping train me right now. If you'd like to, just let me know.	Você não está ajudando no meu treinamento agora. Se quiser, é só me avisar.
 Done. I've stopped, and everything you sent is deleted.	Pronto. Parei, e tudo o que você enviou foi apagado.
@@ -409,21 +409,20 @@ Forgotten. The file is in the trash.	Esquecido. O arquivo está na lixeira.
 Forgotten.	Esquecido.
 I couldn't forget them: {}. Nothing was deleted.	Não consegui esquecer: {}. Nada foi apagado.
 Let's finish setting up first.	Primeiro, vamos terminar a configuração.
-Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	Sua conta Projord é desativada agora, e em 30 dias é excluída com tudo o que tem nela: configurações, conexões, uso e planos.
-Your Training Program recording pauses until then.	A gravação do Programa de Treinamento fica pausada até lá.
-You can ask me to keep it before then. Should I delete your account?	Você pode me pedir para mantê-la antes disso. Excluo sua conta?
-Your account stays as it is.	Sua conta continua como está.
-This computer isn't signed in to a Projord account, so there's nothing to delete.	Este computador não está conectado a uma conta Projord, então não há nada para excluir.
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	Sua conta Projord entra com seu e-mail, então ela é excluída em accounts.projord.com. Abri a página.
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	Sua conta Projord entra com seu e-mail, então ela é excluída em accounts.projord.com, na página Excluir conta.
-Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	Sua conta Projord já está marcada para ser excluída. Se quiser ela de volta, é só me pedir para mantê-la.
-Your Projord account isn't set to be deleted, so there's nothing to undo.	Sua conta Projord não está marcada para ser excluída, então não há nada para desfazer.
-Kept. Your Projord account is back, just as it was.	Pronto. Sua conta Projord voltou, do jeito que estava.
-Your Training Program recording picks up again too.	A gravação do Programa de Treinamento também volta.
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	Pronto. Sua conta Projord está desativada e este computador saiu dela. Ela será excluída em {}, a menos que você me peça para mantê-la.
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	Pronto. Sua conta Projord está desativada e este computador saiu dela. Ela será excluída em 30 dias, a menos que você me peça para mantê-la.
-I couldn't delete your account just now: {} Nothing changed.	Não consegui excluir sua conta agora: {} Nada mudou.
-Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	Sua conta Projord já está marcada para ser excluída em {}. Se quiser ela de volta, é só me pedir para mantê-la.
-I couldn't keep your account just now: {}	Não consegui manter sua conta agora: {}
-Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	Sua conta Projord está marcada para ser excluída, então não posso fazer isso. Se quiser ela de volta, é só me pedir para mantê-la.
-Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	Sua conta Projord está marcada para ser excluída, então por enquanto vou funcionar sem ela. Se quiser ela de volta, é só me pedir para mantê-la.
+Delete your Projord account and everything in it?	Excluo sua conta Projord e tudo o que tem nela?
+Training recording pauses meanwhile.	A gravação de treinamento fica pausada enquanto isso.
+You can undo it for 30 days.	Você pode desfazer isso por 30 dias.
+There's no account to delete.	Não há nenhuma conta para excluir.
+That's done on accounts.projord.com. I've opened it.	Isso é feito em accounts.projord.com. Já abri.
+That's done on accounts.projord.com, under Delete account.	Isso é feito em accounts.projord.com, em Excluir conta.
+It's already set to be deleted.	Ela já está marcada para ser excluída.
+It isn't set to be deleted.	Ela não está marcada para ser excluída.
+Kept. Your account's back.	Pronto. Sua conta voltou.
+Training recording is back on too.	A gravação de treinamento também voltou.
+Done. It's deleted on {} unless you undo it.	Pronto. Ela é excluída em {} se você não desfizer.
+Done. It's deleted in 30 days unless you undo it.	Pronto. Ela é excluída em 30 dias se você não desfizer.
+I couldn't delete it: {}	Não consegui excluir: {}
+It's already set to be deleted on {}.	Ela já está marcada para ser excluída em {}.
+I couldn't keep it: {}	Não consegui manter: {}
+I can't do that while your account's set to be deleted.	Não posso fazer isso enquanto sua conta está marcada para ser excluída.
+Your account's set to be deleted, so I'm working without it.	Sua conta está marcada para ser excluída, então estou trabalhando sem ela.

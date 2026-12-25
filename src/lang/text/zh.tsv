@@ -29,7 +29,7 @@ This session: {asks}, free (a model on this computer).	这次：{asks}，免费�
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	这次：{asks}，大约 {}。这是估算：以服务商的账单为准。
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	这次：{asks}。我不知道这个模型的价格，所以算不出费用。
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	我打开了记录我从你的纠正中学到内容的文件：我听错的名字和关于你的应用的课程。删掉一条或整个文件，我就会忘掉它。
-This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	这会删除这台电脑发给 Projord 的内容：我听到的话、你的指令是否成功、你发送的日志和我学到的课程。你对条款的同意会保留，训练计划的录制内容另外处理。要删除吗？
+Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	要删除这台电脑发给 Projord 的内容吗？你对条款的同意和训练录制会保留。
 Okay, nothing was deleted.	好的，什么都没删。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
 Payment done. Thank you! It can take a minute to show on your account.	付款完成。谢谢！可能要一分钟左右才会显示在你的账户里。
@@ -326,7 +326,7 @@ Signing in…	正在登录…
 Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	你的注册还没完成。请输入我们发到 {} 的验证码，10 分钟内有效。
 Forgot password?	忘记密码？
 You can tell me not to record a program, to delete the last recording, or to stop.	你可以让我不录制某个程序、删除最近一段录制内容，或者停止。
-If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	如果停止，我还会删除你发送过的所有录制内容，以及还在这里等待发送的那些。要停止吗？
+Leave the Training Program and delete all your recordings?	要退出训练计划并删除你的所有录制吗？
 Okay, I'll keep learning.	好的，我会继续学习。
 You're not helping train me right now. If you'd like to, just let me know.	你现在没有在帮忙训练我。如果你愿意，跟我说一声就行。
 Done. I've stopped, and everything you sent is deleted.	好了。我已经停止，你发送的所有内容都已删除。
@@ -409,21 +409,20 @@ Forgotten. The file is in the trash.	已忘掉。文件在回收站里。
 Forgotten.	已忘掉。
 I couldn't forget them: {}. Nothing was deleted.	我没能忘掉它们：{}。没有删除任何东西。
 Let's finish setting up first.	我们先完成设置吧。
-Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	你的 Projord 账户现在就会停用，30 天后连同其中的一切被删除：设置、连接、用量和套餐。
-Your Training Program recording pauses until then.	在那之前，你的训练计划录制会暂停。
-You can ask me to keep it before then. Should I delete your account?	在那之前，你可以让我保留它。要删除你的账户吗？
-Your account stays as it is.	你的账户保持不变。
-This computer isn't signed in to a Projord account, so there's nothing to delete.	这台电脑没有登录 Projord 账户，所以没有可删除的内容。
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	你的 Projord 账户用邮箱登录，所以要在 accounts.projord.com 上删除。我已经打开了页面。
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	你的 Projord 账户用邮箱登录，所以要在 accounts.projord.com 的删除账户页面上删除。
-Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	你的 Projord 账户已经安排删除。如果想要回来，告诉我保留它就行。
-Your Projord account isn't set to be deleted, so there's nothing to undo.	你的 Projord 账户没有安排删除，所以没有什么要撤销的。
-Kept. Your Projord account is back, just as it was.	已保留。你的 Projord 账户回来了，和原来一样。
-Your Training Program recording picks up again too.	你的训练计划录制也恢复了。
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	好了。你的 Projord 账户已停用，这台电脑也已退出登录。它将在 {} 被删除，除非你让我保留它。
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	好了。你的 Projord 账户已停用，这台电脑也已退出登录。它将在 30 天后被删除，除非你让我保留它。
-I couldn't delete your account just now: {} Nothing changed.	我现在没能删除你的账户：{} 什么都没有改变。
-Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	你的 Projord 账户已经安排在 {} 删除。如果想要回来，告诉我保留它就行。
-I couldn't keep your account just now: {}	我现在没能保留你的账户：{}
-Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	你的 Projord 账户已安排删除，所以我做不了这件事。如果想要回来，告诉我保留它就行。
-Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	你的 Projord 账户已安排删除，所以我暂时不用它工作。如果想要回来，告诉我保留它就行。
+Delete your Projord account and everything in it?	要删除你的 Projord 账户和其中的一切吗？
+Training recording pauses meanwhile.	在此期间，训练录制会暂停。
+You can undo it for 30 days.	30 天内可以撤销。
+There's no account to delete.	没有可删除的账户。
+That's done on accounts.projord.com. I've opened it.	这要在 accounts.projord.com 上完成，我已经打开了。
+That's done on accounts.projord.com, under Delete account.	这要在 accounts.projord.com 的 Delete account 里完成。
+It's already set to be deleted.	它已经安排删除了。
+It isn't set to be deleted.	它没有安排删除。
+Kept. Your account's back.	已保留，你的账户回来了。
+Training recording is back on too.	训练录制也恢复了。
+Done. It's deleted on {} unless you undo it.	好了。如果不撤销，它会在 {} 删除。
+Done. It's deleted in 30 days unless you undo it.	好了。如果不撤销，它会在 30 天后删除。
+I couldn't delete it: {}	没能删除：{}
+It's already set to be deleted on {}.	它已经安排在 {} 删除。
+I couldn't keep it: {}	没能保留：{}
+I can't do that while your account's set to be deleted.	你的账户在等待删除，我现在做不了。
+Your account's set to be deleted, so I'm working without it.	你的账户在等待删除，所以我先不用它。

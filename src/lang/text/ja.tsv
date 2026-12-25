@@ -29,7 +29,7 @@ This session: {asks}, free (a model on this computer).	このセッション：{
 This session: {asks}, about {}. An estimate: your bill from the service is the real figure.	このセッション：{asks}、約{}。これは見積もりで、実際の金額はサービスからの請求額です。
 This session: {asks}. I don't know the prices for this model, so I can't add up the cost.	このセッション：{asks}。このモデルの料金がわからないので、費用は計算できません。
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	あなたの訂正から学んだことのファイルを表示しました。聞き間違えた名前と、アプリについてのレッスンが入っています。項目かファイルごと削除すると、それを忘れます。
-This deletes what this computer sent to Projord: what I heard, whether your commands worked, logs you sent and lessons I learned. Your agreement to the terms is kept, and Training Program recordings are separate. Should I delete it?	このパソコンからProjordに送ったものを削除します。聞き取った内容、コマンドがうまくいったかどうか、送ってもらったログ、学んだレッスンです。利用規約への同意は残り、トレーニングプログラムの録画は別扱いです。削除しますか？
+Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	このコンピューターが Projord に送ったものを削除しますか？規約への同意とトレーニングの録画は残ります。
 Okay, nothing was deleted.	わかりました。何も削除していません。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	このセッションのログをProjordに送っています。聞き取った内容、私がしたこと、作業したウィンドウの名前です。スクリーンショット、音声、キーは送りません。
 Payment done. Thank you! It can take a minute to show on your account.	お支払いが完了しました。ありがとうございます！アカウントに反映されるまで1分ほどかかることがあります。
@@ -326,7 +326,7 @@ Signing in…	サインイン中…
 Your sign-up wasn't finished. Enter the code we sent to {}. It works for 10 minutes.	登録がまだ終わっていません。{}に送ったコードを入力してください。有効期限は10分です。
 Forgot password?	パスワードをお忘れですか？
 You can tell me not to record a program, to delete the last recording, or to stop.	特定のプログラムを録画しないように頼んだり、最後の録画を削除したり、やめたりできます。
-If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?	やめる場合は、送ってもらった録画と、ここで送信待ちの録画もすべて削除します。やめますか？
+Leave the Training Program and delete all your recordings?	トレーニングプログラムをやめて、録画をすべて削除しますか？
 Okay, I'll keep learning.	わかりました。引き続き学びます。
 You're not helping train me right now. If you'd like to, just let me know.	今はトレーニングに協力してもらっていません。協力してもらえるなら、教えてください。
 Done. I've stopped, and everything you sent is deleted.	完了しました。やめて、送ってもらったものはすべて削除しました。
@@ -409,21 +409,20 @@ Forgotten. The file is in the trash.	忘れました。ファイルはゴミ箱�
 Forgotten.	忘れました。
 I couldn't forget them: {}. Nothing was deleted.	忘れられませんでした：{}。何も削除していません。
 Let's finish setting up first.	まずセットアップを終わらせましょう。
-Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	Projord アカウントは今すぐ停止され、30日後に設定、接続、利用状況、プランなど中身ごと削除されます。
-Your Training Program recording pauses until then.	それまでトレーニングプログラムの録画は一時停止します。
-You can ask me to keep it before then. Should I delete your account?	それまでなら、残すように言ってもらえれば元に戻せます。アカウントを削除しますか？
-Your account stays as it is.	アカウントはそのままです。
-This computer isn't signed in to a Projord account, so there's nothing to delete.	このパソコンは Projord アカウントにサインインしていないので、削除するものはありません。
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	Projord アカウントはメールでサインインするので、accounts.projord.com で削除します。ページを開きました。
-Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	Projord アカウントはメールでサインインするので、accounts.projord.com のアカウント削除ページで削除します。
-Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	Projord アカウントはすでに削除予定です。戻したいときは、残すように言ってください。
-Your Projord account isn't set to be deleted, so there's nothing to undo.	Projord アカウントは削除予定ではないので、取り消すものはありません。
-Kept. Your Projord account is back, just as it was.	残しました。Projord アカウントは元どおりです。
-Your Training Program recording picks up again too.	トレーニングプログラムの録画も再開します。
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	完了しました。Projord アカウントは停止され、このパソコンはサインアウトしました。{} に削除されます。残すように言ってもらえれば取り消せます。
-Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	完了しました。Projord アカウントは停止され、このパソコンはサインアウトしました。30日後に削除されます。残すように言ってもらえれば取り消せます。
-I couldn't delete your account just now: {} Nothing changed.	今はアカウントを削除できませんでした：{} 何も変わっていません。
-Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	Projord アカウントはすでに {} に削除予定です。戻したいときは、残すように言ってください。
-I couldn't keep your account just now: {}	今はアカウントを残せませんでした：{}
-Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	Projord アカウントは削除予定なので、それはできません。戻したいときは、残すように言ってください。
-Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	Projord アカウントは削除予定なので、しばらくはアカウントなしで動きます。戻したいときは、残すように言ってください。
+Delete your Projord account and everything in it?	Projord アカウントと中身をすべて削除しますか？
+Training recording pauses meanwhile.	その間、トレーニングの録画は止まります。
+You can undo it for 30 days.	30日間は取り消せます。
+There's no account to delete.	削除するアカウントはありません。
+That's done on accounts.projord.com. I've opened it.	accounts.projord.com で行います。開きました。
+That's done on accounts.projord.com, under Delete account.	accounts.projord.com の Delete account で行います。
+It's already set to be deleted.	すでに削除の予定になっています。
+It isn't set to be deleted.	削除の予定はありません。
+Kept. Your account's back.	残しました。アカウントは元どおりです。
+Training recording is back on too.	トレーニングの録画も再開します。
+Done. It's deleted on {} unless you undo it.	完了しました。取り消さなければ {} に削除されます。
+Done. It's deleted in 30 days unless you undo it.	完了しました。取り消さなければ30日後に削除されます。
+I couldn't delete it: {}	削除できませんでした: {}
+It's already set to be deleted on {}.	すでに {} に削除の予定です。
+I couldn't keep it: {}	残せませんでした: {}
+I can't do that while your account's set to be deleted.	アカウントの削除が予定されている間はできません。
+Your account's set to be deleted, so I'm working without it.	アカウントの削除が予定されているので、アカウントなしで動いています。
