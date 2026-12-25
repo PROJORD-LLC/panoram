@@ -144,14 +144,26 @@ pub fn answer_line(t: Topic) -> String {
     }
 }
 
-/// Said to anything Pano can do only once an AI is connected; setup's next line follows.
-pub const OFF_TOPIC: &str = "I can help with that once an AI is connected.";
+/// Said to anything that isn't setup; setup's next step follows, so it's clear what to say. It
+/// promises nothing about what comes after setup (owner, Dec 24, 2026: setup "was trying to over
+/// promise what's possible before you complete setup").
+pub const OFF_TOPIC: &str = "Let's finish setting up first.";
 
-/// The line for a request during setup, in the current language: what they asked for named back
-/// in their own words when that's clean and safe (setup_topic.rs), else [`OFF_TOPIC`]. Nothing
-/// said is kept or sent.
-pub fn off_topic_line(heard: &str) -> String {
-    crate::setup_topic::line(heard).unwrap_or_else(|| crate::lang::tr(OFF_TOPIC).into_owned())
+/// How long after saying [`OFF_TOPIC`] anything else unrelated is left unanswered: in a noisy room
+/// Pano doesn't keep talking over itself (the step stays on screen).
+const OFF_TOPIC_QUIET: std::time::Duration = std::time::Duration::from_secs(30);
+static OFF_TOPIC_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The line for something said during setup that isn't setup, in the current language, or None
+/// when it was said in the last [`OFF_TOPIC_QUIET`] (then nothing is said). Nothing heard is kept
+/// or sent.
+pub fn off_topic_line() -> Option<String> {
+    let mut at = OFF_TOPIC_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if at.is_some_and(|t| t.elapsed() < OFF_TOPIC_QUIET) {
+        return None;
+    }
+    *at = Some(std::time::Instant::now());
+    Some(crate::lang::tr(OFF_TOPIC).into_owned())
 }
 
 /// The question asked before a tool Pano isn't sure of.
@@ -290,7 +302,8 @@ fn decide(m: &crate::understand::Model, step: &Step, heard: &str) -> Option<Mean
     let sure = p >= need(&tool);
     let mut m = meant(tool, sure, step);
     if m.tool == Tool::OffTopic {
-        m.say = off_topic_line(heard);
+        // Said again within the quiet time: nothing (the callers say nothing for an empty line).
+        m.say = off_topic_line().unwrap_or_default();
     }
     Some(m)
 }

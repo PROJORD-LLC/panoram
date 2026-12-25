@@ -702,6 +702,14 @@ pub(crate) fn vad_loop(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        // Locked: nothing heard is kept, and a sentence in progress is dropped (screen_lock.rs).
+        if crate::screen_lock::locked() {
+            pending.clear();
+            preroll.clear();
+            speech.clear();
+            (in_speech, held, early_sent, voiced_run, silent_run) = (false, false, false, 0, 0);
+            continue;
+        }
         pending.extend_from_slice(&chunk);
         while pending.len() >= frame_len {
             let frame: Vec<f32> = pending.drain(..frame_len).collect();

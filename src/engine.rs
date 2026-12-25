@@ -472,9 +472,11 @@ fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<AtomicBool>, vo
                 }
                 // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
                 _ if crate::setup_ai::is_request_here(&heard.text) => {
-                    let line = format!("{} {}", crate::setup_ai::off_topic_line(&heard.text), agreement::UNCLEAR);
-                    ui.notice(line.clone(), Tone::Normal, agreement::LINKS);
-                    say(&line);
+                    if let Some(first) = crate::setup_ai::off_topic_line() {
+                        let line = format!("{first} {}", agreement::UNCLEAR);
+                        ui.notice(line.clone(), Tone::Normal, agreement::LINKS);
+                        say(&line);
+                    }
                 }
                 _ => {
                     crate::orb::unclear();
@@ -583,7 +585,10 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                 Some((n, _)) => format!("Should I call you {n}?"),
                 None => "What should I call you?".to_string(),
             };
-            ask(&format!("{} {again}", crate::setup_ai::off_topic_line(&heard.text)));
+            match crate::setup_ai::off_topic_line() {
+                Some(first) => ask(&format!("{first} {again}")),
+                None => ui.clear_caption(),
+            }
             continue;
         }
         // The setup model's answer to the name, when it gave one.
@@ -597,6 +602,10 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
                         running.store(false, Ordering::Relaxed);
                         return;
                     }
+                    continue;
+                }
+                Tool::OffTopic if m.say.is_empty() => {
+                    ui.clear_caption();
                     continue;
                 }
                 Tool::Answer(_) | Tool::OffTopic => {
@@ -1539,6 +1548,10 @@ fn connect_by_voice(
                     }
                     continue;
                 }
+                Tool::OffTopic if m.say.is_empty() => {
+                    ui.clear_caption();
+                    continue;
+                }
                 Tool::Answer(_) | Tool::OffTopic => {
                     chatter.heard(true);
                     ask(&format!("{} {}", m.say, next(&wait)), Tone::Normal);
@@ -1639,7 +1652,10 @@ fn connect_by_voice(
         // what's needed next; the setup model says so itself (`Tool::OffTopic`).
         if from_settings.is_none() && ai.is_none() && meant.is_none() && crate::setup_ai::is_request_here(&heard.text) {
             chatter.heard(true);
-            ask(&format!("{} {}", crate::setup_ai::off_topic_line(&heard.text), next(&wait)), Tone::Normal);
+            match crate::setup_ai::off_topic_line() {
+                Some(first) => ask(&format!("{first} {}", next(&wait)), Tone::Normal),
+                None => ui.clear_caption(),
+            }
             continue;
         }
         // Talk that isn't to Pano (a conversation in the room): answered once, then left alone,
@@ -2019,6 +2035,7 @@ fn sign_in_by_voice(
                         return SignedIn::Off;
                     }
                 }
+                Tool::OffTopic if m.say.is_empty() => ui.clear_caption(),
                 Tool::Answer(_) | Tool::OffTopic => {
                     chatter.heard(true);
                     let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
@@ -2054,9 +2071,13 @@ fn sign_in_by_voice(
         // A request: only setup until an AI is connected (setup_ai.rs `may_act`).
         if crate::setup_ai::is_request_here(&heard.text) {
             chatter.heard(true);
-            let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
-            let line = crate::setup_ai::off_topic_line(&heard.text);
-            tell((format!("{line} {shown}"), format!("{line} {said}")), Tone::Normal);
+            match crate::setup_ai::off_topic_line() {
+                Some(line) => {
+                    let (shown, said) = connect::waiting_sign_in_line(&d.user_code);
+                    tell((format!("{line} {shown}"), format!("{line} {said}")), Tone::Normal);
+                }
+                None => ui.clear_caption(),
+            }
             continue;
         }
         // Anything else: reminded once, then left alone (they may be signing in while talking).

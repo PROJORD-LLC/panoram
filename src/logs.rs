@@ -316,7 +316,7 @@ mod tests {
     fn nothing_said_before_the_terms_is_kept() {
         use super::kept;
         assert_eq!(kept("heard", "qx zz", false), None);
-        assert_eq!(kept("said", "Happy to help with qx once an AI is connected.", false), None);
+        assert_eq!(kept("said", "Let's finish setting up first. qx", false), None);
         assert_eq!(kept("event", "Heard a clear no to the terms: \"qx zz\". Closing Panoram.", false).as_deref(), Some("Heard a clear no to the terms: [speech]. Closing Panoram."));
         assert_eq!(kept("voice", "couldn't speak \u{201c}qx\u{201d}: no device", false).as_deref(), Some("couldn't speak [speech]: no device"));
         assert_eq!(kept("event", "setup: step key reached, 3 ms", false).as_deref(), Some("setup: step key reached, 3 ms"));

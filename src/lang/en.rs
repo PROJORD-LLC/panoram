@@ -21,7 +21,5 @@ pub static LANG: Language = Language {
     verbs: &[],
     offer_yes: &[],
     verbs_last: false,
-    topic_stops: &[],
-    rude: &[],
     text: "",
 };
