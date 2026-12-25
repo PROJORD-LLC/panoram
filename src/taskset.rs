@@ -4,10 +4,13 @@
 //! asks for is done: each action is checked against the task's expected steps, and the next
 //! saved screen is sent back. Nothing on this computer is ever clicked or typed.
 //!
-//! `Panoram --task-check <anthropic|openai|gemini|projord> <model> [--level L] [--ids a,b]
+//! `Panoram --task-check <anthropic|openai|gemini|local|projord> <model> [--level L] [--ids a,b]
 //! [--limit N] [--out results.jsonl]`, and `Panoram --route-check <service> <model>` for how
-//! well the router sorts the same requests into levels. Every model is reached through Projord's
-//! relay with the Projord account signed in on this computer. Grading rules: tests/tasks/README.md.
+//! well the router sorts the same requests into levels. The AI companies' models are reached
+//! through Projord's relay with the Projord account signed in on this computer. `local` is an
+//! OpenAI-format server named by PANORAM_TASK_LOCAL (default http://127.0.0.1:8080/v1), and
+//! `projord` with PANORAM_TASK_URL (plus PANORAM_TASK_KEY) is Projord's model straight from its
+//! server: projord-ai's checks of its open model. Grading rules: tests/tasks/README.md.
 
 use crate::brain::{self, Call, ToolOut};
 use crate::config::{Config, Provider, RunSettings};
@@ -74,13 +77,29 @@ fn load(dir: &Path) -> Result<Set> {
     Ok(Set { tasks: t["tasks"].as_array().cloned().unwrap_or_default(), windows, boxes, dir: dir.to_path_buf() })
 }
 
-/// The model's settings, through Projord's relay with the Projord account signed in here.
+/// The model's settings: through Projord's relay with the Projord account signed in here, or
+/// for `local` and `projord` with PANORAM_TASK_URL, straight to the server named.
 fn settings(provider: &str, model: &str) -> Result<RunSettings> {
+    settings_with(provider, model, &|name| std::env::var(name).ok())
+}
+
+fn settings_with(provider: &str, model: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<RunSettings> {
+    let direct = |url: String, key: String| {
+        crate::llm::set_task_check_server(&url, &key);
+        RunSettings { provider: Provider::Projord, agent_model: model.into(), fast_model: Some(model.into()), router_model: model.into(), projord: false }
+    };
     let p = match provider.to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => Provider::Anthropic,
         "openai" => Provider::OpenAI,
         "gemini" | "google" => Provider::Gemini,
-        "projord" => Provider::Projord,
+        // A server named for this run by whoever started it (training/steer's judge).
+        "local" => return Ok(direct(env("PANORAM_TASK_LOCAL").unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()), String::new())),
+        // Projord's own model straight from its server (projord-ai/cloud/projord-model), not through
+        // the relay: PANORAM_TASK_URL (the server's address plus /v1) and PANORAM_TASK_KEY.
+        "projord" => match env("PANORAM_TASK_URL") {
+            Some(url) => return Ok(direct(url, env("PANORAM_TASK_KEY").unwrap_or_default())),
+            None => Provider::Projord,
+        },
         other => bail!("unknown service {other}"),
     };
     if !crate::account::is_signed_in() {
@@ -767,4 +786,34 @@ pub fn route_check(args: &[String]) -> Result<()> {
     }
     println!("obvious_command (free, on this computer) caught {obvious_all} requests, {obvious_quick} of them simple ones");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `local` and `projord` with PANORAM_TASK_URL go straight to the server named, with its key;
+    /// nothing else does.
+    #[test]
+    fn a_named_server_gets_the_requests() {
+        let env = |name: &str| match name {
+            "PANORAM_TASK_LOCAL" => Some("http://127.0.0.1:9911/v1/".to_string()),
+            _ => None,
+        };
+        let s = settings_with("local", "judge", &env).unwrap();
+        assert!(!s.projord);
+        let (url, h) = crate::llm::compat_endpoint(&s).unwrap();
+        assert_eq!(url, "http://127.0.0.1:9911/v1/chat/completions");
+        assert!(!h.iter().any(|(k, _)| k == "authorization"));
+        let env = |name: &str| match name {
+            "PANORAM_TASK_URL" => Some("https://model.example/v1".to_string()),
+            "PANORAM_TASK_KEY" => Some("k1".to_string()),
+            _ => None,
+        };
+        let s = settings_with("projord", "pano-1", &env).unwrap();
+        let (url, h) = crate::llm::compat_endpoint(&s).unwrap();
+        assert_eq!(url, "https://model.example/v1/chat/completions");
+        assert!(h.contains(&("authorization".to_string(), "Bearer k1".to_string())));
+        assert!(settings_with("nonsense", "m", &|_| None).is_err());
+    }
 }
