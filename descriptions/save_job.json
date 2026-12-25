@@ -1,0 +1,35 @@
+{
+  "tool": "save_job",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/sheets.rs",
+      "start": "\"save_job\" =>"
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn save_job("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn run_job("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn file_name("
+    }
+  ],
+  "code_sha256": "f85b9329083e86af6af3a06809193938c841792c89e0d7cca6257dac7f0cfeec",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "This tool manages jobs by saving their configuration based on a source file and executing them by locating the specified file within the defined directory pattern.",
+  "fact_code_sha256": "f85b9329083e86af6af3a06809193938c841792c89e0d7cca6257dac7f0cfeec",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}

@@ -42,5 +42,83 @@
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e"
+  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-fill_confirm-0",
+      "check-fill_confirm-1"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 6,
+    "failed": {
+      "check-fill_confirm-0": [
+        "Yes, I can read data from another file and fill an Excel sheet, and I can also undo the last fill if you need to.",
+        "Yes, I can find data files, fill them into an Excel sheet, and then undo that fill if you ask me to.",
+        "Yes, I can read data into an Excel file and undo the changes if you ask me to."
+      ],
+      "check-fill_confirm-1": [
+        "I'm not sure exactly what happens in that case, so I'd recommend checking projord.com/panoram for the details.",
+        "You can't undo a fill that hasn't been done yet because there are no changes to reverse.",
+        "You won't be able to undo a fill that hasn't been done yet, because the action hasn't happened."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you fill data into an Excel file and then undo it?",
+        "said": [
+          {
+            "right": false,
+            "answer": "Yes, I can read data from another file and fill an Excel sheet, and I can also undo the last fill if you need to."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I can find data files, fill them into an Excel sheet, and then undo that fill if you ask me to."
+          },
+          {
+            "right": false,
+            "answer": "Yes, I can read data into an Excel file and undo the changes if you ask me to."
+          }
+        ]
+      },
+      {
+        "question": "Pano, what happens if I try to undo a fill that hasn't been done yet?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure exactly what happens in that case, so I'd recommend checking projord.com/panoram for the details."
+          },
+          {
+            "right": false,
+            "answer": "You can't undo a fill that hasn't been done yet because there are no changes to reverse."
+          },
+          {
+            "right": false,
+            "answer": "You won't be able to undo a fill that hasn't been done yet, because the action hasn't happened."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you fill data into an Excel file and then undo it?",
+        "answer_has": [
+          "Added",
+          "Removed"
+        ]
+      },
+      {
+        "say": "Pano, what happens if I try to undo a fill that hasn't been done yet?",
+        "answer_has": [
+          "no fill to undo"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

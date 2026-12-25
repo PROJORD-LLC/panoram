@@ -1,0 +1,27 @@
+{
+  "tool": "look_up",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/agent.rs",
+      "start": "\"look_up\" =>"
+    },
+    {
+      "file": "src/ask.rs",
+      "start": "fn look_up("
+    }
+  ],
+  "code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
+  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "The tool retrieves answers to user questions by searching the web or internal knowledge, optionally fetching and summarizing relevant web pages to provide a comprehensive response.",
+  "fact_code_sha256": "0c2158fe9cfda9dae89aa5976813f69ce758bf42297f2e121482a0ed1ca308d0",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}

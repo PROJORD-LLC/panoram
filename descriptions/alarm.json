@@ -1,0 +1,27 @@
+{
+  "tool": "alarm",
+  "description": "This code defines a JSON schema for alarm configurations and executes actions like setting, listing, canceling, stopping, or snoozing alarms based on the provided input.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/clock/tool.rs",
+      "start": "pub fn alarm_schema("
+    },
+    {
+      "file": "src/clock/tool.rs",
+      "start": "pub fn run_alarm("
+    }
+  ],
+  "code_sha256": "1f7eac7adc63dfe642696bff47c9a693ca646534af34e89a9404b0e28860b604",
+  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "This tool manages alarm operations by validating user inputs against a defined schema and executing specific actions such as setting, listing, canceling, stopping, or snoozing alarms based on the requested command.",
+  "fact_code_sha256": "1f7eac7adc63dfe642696bff47c9a693ca646534af34e89a9404b0e28860b604",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}

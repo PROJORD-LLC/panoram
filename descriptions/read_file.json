@@ -1,0 +1,51 @@
+{
+  "tool": "read_file",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/sheets.rs",
+      "start": "\"read_file\" =>"
+    },
+    {
+      "file": "src/guard.rs",
+      "start": "fn secret_path("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn file_name("
+    },
+    {
+      "file": "src/door.rs",
+      "start": "fn ask_for_call("
+    },
+    {
+      "file": "src/data.rs",
+      "start": "fn read_table("
+    },
+    {
+      "file": "src/data.rs",
+      "start": "fn sample_text("
+    },
+    {
+      "file": "src/door.rs",
+      "start": "fn note_read("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn out("
+    }
+  ],
+  "code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "The tool reads files of various formats, automatically detects sensitive paths to trigger a security confirmation, and outputs a summary of the file's structure and content.",
+  "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}

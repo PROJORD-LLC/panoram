@@ -1,0 +1,51 @@
+{
+  "tool": "connector_tools",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "\"connector_tools\" =>"
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn tool_less("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn made_is_on("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn made_state("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn own("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn describe("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn load_reviewed("
+    },
+    {
+      "file": "src/connectors/mod.rs",
+      "start": "fn tools_of("
+    }
+  ],
+  "code_sha256": "5bf78281db8ed97675ef531a1d45d50aa51769d50b01a973f0913e149019e2d8",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "This tool manages the discovery and description of available connectors by checking their connection status, retrieving their tool definitions, and handling the user review process for new services.",
+  "fact_code_sha256": "5bf78281db8ed97675ef531a1d45d50aa51769d50b01a973f0913e149019e2d8",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}

@@ -1,0 +1,31 @@
+{
+  "tool": "inspect_sheet",
+  "description": "",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/sheets.rs",
+      "start": "\"inspect_sheet\" =>"
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn inspect("
+    },
+    {
+      "file": "src/sheets.rs",
+      "start": "fn preview("
+    }
+  ],
+  "code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
+  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "score": null,
+  "made": "2026-12-25",
+  "fact": "The tool inspects open Excel workbooks or specific files to report their structure and previews data transformations by applying a plan, detailing row counts, filtered items, and potential issues before requesting user confirmation.",
+  "fact_code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
+  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+}
