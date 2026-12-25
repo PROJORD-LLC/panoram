@@ -10,8 +10,10 @@
 //!
 //! It's never trained on what people say, or on any AI service's answers. Projord trains it on
 //! lines written by an open model whose licence allows training on them (Qwen3.5, Apache 2.0;
-//! projord-ai/training/setup), and each version is reviewed and approved by the owner before it
-//! ships (docs/setup-model-plan.md). A version is used only when its SHA-256 is [`RELEASE`]'s;
+//! projord-ai/training/setup). Gate's Setup job (projord-ai) releases a version by itself once it
+//! passes its checks: the eval test here, at least as good as the version in use on it, and the bar
+//! on the owner's labelled setup lines. Its Publish job then commits the file and its SHA-256 here.
+//! A version is used only when its SHA-256 is [`RELEASE`]'s;
 //! until then setup uses its set phrases and the sorter, as before. `PANORAM_SETUP_MODEL` (a file
 //! from projord-ai/training/setup/train.py) runs a candidate for evaluation, and `PANORAM_SETUP_AI=0` turns
 //! it off.
@@ -34,8 +36,9 @@ pub struct Release {
     pub sha256: &'static str,
 }
 
-/// The approved version, set by the owner's approval (docs/setup-model-plan.md). None would mean
-/// no version is approved, so setup runs on the set phrases and the sorter.
+/// The approved version, set by Gate's Publish job when a candidate passes the Setup job's checks
+/// (projord-ai: gate/pipeline.py `release_check`, steer/publish.py `setup_release`). None would
+/// mean no version is approved, so setup runs on the set phrases and the sorter.
 /// Setup-1, approved by the owner Dec 23, 2026 (training data: commit 8d791f2).
 pub const RELEASE: Option<Release> = Some(Release {
     version: "setup-1",
