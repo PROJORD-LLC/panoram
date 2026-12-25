@@ -2166,7 +2166,6 @@ fn controller(
     }
     crate::widgets::checkout::set_voice(&ui, &speak);
     crate::widgets::addon::set_voice(&ui, &speak);
-    crate::game_host::connect(ui.clone(), speak.clone());
     // Safe listening for other apps' sound (safe_listening/apps.rs): what it lowered goes back
     // when this stops.
     crate::safe_listening::apps::watch(running.clone());
@@ -2996,19 +2995,6 @@ fn controller(
             };
             ui.captions().command(cmd);
             ui.log(format!("Bar: {cmd:?}"));
-            push_transcript(&mut transcript, raw);
-            continue;
-        }
-
-        // A move or control of the game showing ("put the red seven on the black eight",
-        // "shoot the 3 in the corner"): Pano's own controls, handled here at once.
-        if let Some(line) = crate::game_host::voice(&raw) {
-            ui.user(raw.clone());
-            telemetry::utterance(&raw, "game", None);
-            if let Some(line) = line {
-                ui.message(line.clone());
-                let _ = speak.send(line);
-            }
             push_transcript(&mut transcript, raw);
             continue;
         }

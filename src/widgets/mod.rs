@@ -11,7 +11,7 @@
 //! - **The audio player** ([`player`]): the cover, the title, who it's by and the track; a video
 //!   clip's picture above them.
 //! - **Downloaded widgets** ([`addon`]): installed the first time they're used, signed by Projord
-//!   and run in a sandbox (games, first).
+//!   and run in a sandbox.
 //! - **The checkout** ([`checkout`]): a room left clear for the service's own checkout page.
 //!
 //! Every widget follows one standard (docs/WIDGETS.md):
@@ -26,7 +26,6 @@
 pub mod addon;
 pub mod checkout;
 pub mod flight;
-pub mod game;
 pub mod list;
 pub mod parts;
 pub mod picture;
@@ -49,15 +48,13 @@ pub enum Kind {
     Player,
     /// The next timer to end (exact/timer.rs): its clock, label and track.
     Timer,
-    /// A game (solitaire, pool: src/games, game_host.rs): its own picture, mouse and touch too.
-    Game,
     /// A downloaded widget (addon/): its code and parts install on first use, signed and sandboxed.
     AddOn,
     Checkout,
 }
 
 /// Every widget, in the order the bubble stacks them, top to bottom.
-pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Player, Kind::Timer, Kind::Game, Kind::AddOn, Kind::Checkout];
+pub const ALL: &[Kind] = &[Kind::WalletCard, Kind::List, Kind::Flight, Kind::Player, Kind::Timer, Kind::AddOn, Kind::Checkout];
 
 /// How a widget leaves the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +89,7 @@ pub enum Input {
     /// A service's own page that takes clicks and typing, because a card number can't safely be
     /// said aloud (owner, Dec 21, 2026). The bubble leaves its room clear.
     Page,
-    /// Voice, and the mouse or touch while it's focused: games only (owner, Dec 23, 2026).
+    /// Voice, and the mouse or touch while it's focused: downloaded widgets only (owner, Dec 23, 2026).
     VoiceAndPointer,
 }
 
@@ -105,7 +102,6 @@ impl Kind {
             Kind::Flight => "FlightWidget",
             Kind::Player => "PlayerWidget",
             Kind::Timer => "TimerWidget",
-            Kind::Game => "GameWidget",
             Kind::AddOn => "AddOnWidget",
             Kind::Checkout => "CheckoutWidget",
         }
@@ -119,7 +115,6 @@ impl Kind {
             Kind::Flight => "flight",
             Kind::Player => "player",
             Kind::Timer => "timer",
-            Kind::Game => "game",
             Kind::AddOn => "add-on",
             Kind::Checkout => "checkout",
         }
@@ -128,7 +123,7 @@ impl Kind {
     pub const fn leaves(self) -> Leaves {
         match self {
             Kind::WalletCard | Kind::List | Kind::Flight => Leaves::WithMessage,
-            Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
+            Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => Leaves::WhenOver,
         }
     }
 
@@ -141,14 +136,14 @@ impl Kind {
             // Pano says the timer is set, and says its label when it rings.
             Kind::Timer => Says::ItsMessageAndTheEnd,
             Kind::Checkout => Says::ItsMessageAndTheEnd,
-            Kind::Game | Kind::AddOn => Says::ItsOwnLines,
+            Kind::AddOn => Says::ItsOwnLines,
         }
     }
 
     pub const fn input(self) -> Input {
         match self {
             Kind::Checkout => Input::Page,
-            Kind::Game | Kind::AddOn => Input::VoiceAndPointer,
+            Kind::AddOn => Input::VoiceAndPointer,
             _ => Input::Voice,
         }
     }
@@ -164,8 +159,7 @@ impl Kind {
     /// widget's parts come in its own signed pack (addon/).
     pub const fn parts(self) -> &'static [parts::Part] {
         match self {
-            // The games' sound packs are one per game: game::PACKS.
-            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Player | Kind::Timer | Kind::Game | Kind::AddOn | Kind::Checkout => &[],
+            Kind::WalletCard | Kind::List | Kind::Flight | Kind::Player | Kind::Timer | Kind::AddOn | Kind::Checkout => &[],
         }
     }
 
@@ -310,9 +304,9 @@ mod tests {
             // Today's widgets download no separate parts (the built-in ones are needed offline
             // and for core flows; a downloaded one's parts are in its signed pack).
             assert!(k.parts().is_empty(), "{k:?}");
-            // Only games take the pointer (owner, Dec 23): the built-in games and downloaded ones.
+            // Only downloaded widgets take the pointer (owner, Dec 23).
             if k.input() == Input::VoiceAndPointer {
-                assert!(matches!(k, Kind::Game | Kind::AddOn), "{k:?}");
+                assert!(matches!(k, Kind::AddOn), "{k:?}");
                 assert_eq!(k.says(), Says::ItsOwnLines, "{k:?}");
             }
             if !k.built_in() {

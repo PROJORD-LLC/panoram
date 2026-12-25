@@ -438,16 +438,6 @@ fn every_element_in_the_bar() {
         run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
         save("34-checkout-alone", &mut bar);
         crate::widgets::checkout::open_for_test(false);
-        {
-            let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());
-            crate::game_host::start("solitaire", None, None).unwrap();
-            let mut bar = Bar::new(dpi, AREA);
-            bar.reduce = true;
-            run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
-            run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
-            save("35-game-alone", &mut bar);
-            crate::game_host::quit();
-        }
     }
 }
 

@@ -12,7 +12,7 @@
 name: platform tests
 on:
   push:
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", "games-wasm/**", "scripts/games-wasm-check.sh", ".github/workflows/platform-tests.yml"]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/platform-tests.yml"]
   workflow_dispatch:
     inputs:
       filter:
@@ -72,6 +72,3 @@ jobs:
         if: runner.os == 'macOS'
         env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
         run: cargo check --profile quick --locked --target x86_64-apple-darwin --all-targets
-      - name: Game widgets build for sandboxed WebAssembly, importing nothing
-        if: runner.os == 'Linux'
-        run: bash scripts/games-wasm-check.sh

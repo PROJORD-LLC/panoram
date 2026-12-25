@@ -249,14 +249,14 @@ pub(crate) mod tests {
     pub(crate) fn folder(by: &Signer, module: &[u8], version: &str, declares: &[&str]) -> std::path::PathBuf {
         let dir = crate::fetch::tests::temp();
         std::fs::write(dir.join("w.wasm"), module).unwrap();
-        std::fs::write(dir.join("felt.bin"), b"felt").unwrap();
+        std::fs::write(dir.join("paper.bin"), b"paper").unwrap();
         let m = Manifest {
-            name: "pool".into(),
+            name: "sketch".into(),
             version: version.into(),
             min_panoram: "0.1.0".into(),
             expires: 4_000_000_000,
             module: FileRef { file: "w.wasm".into(), sha256: sha256_hex(module) },
-            assets: vec![FileRef { file: "felt.bin".into(), sha256: sha256_hex(b"felt") }],
+            assets: vec![FileRef { file: "paper.bin".into(), sha256: sha256_hex(b"paper") }],
             inputs: declares.iter().filter(|c| INPUTS.contains(c)).map(|c| c.to_string()).collect(),
             outputs: declares.iter().filter(|c| !INPUTS.contains(c)).map(|c| c.to_string()).collect(),
             size: [280.0, 160.0],
@@ -278,7 +278,7 @@ pub(crate) mod tests {
         let keys = [(s.id, s.public)];
         let dir = folder(&s, b"\0asm\x01\0\0\0", "1.0.0", &["draw", "say", "pointer"]);
         let m = verify(&dir, &trust(&keys, &Revoked::default(), None)).unwrap();
-        assert_eq!(m.name, "pool");
+        assert_eq!(m.name, "sketch");
     }
 
     #[test]
@@ -326,7 +326,7 @@ pub(crate) mod tests {
         let s = Signer::new("w1");
         let keys = [(s.id, s.public)];
         let dir = folder(&s, b"\0asm\x01\0\0\0", "1.0.0", &["draw"]);
-        let list = Revoked { issued: 5, widgets: vec![RevokedWidget { name: "pool".into(), version: "1.0.0".into() }], keys: vec![] };
+        let list = Revoked { issued: 5, widgets: vec![RevokedWidget { name: "sketch".into(), version: "1.0.0".into() }], keys: vec![] };
         assert!(verify(&dir, &trust(&keys, &list, None)).unwrap_err().to_string().contains("revoked"));
         let list = Revoked { issued: 5, widgets: vec![], keys: vec!["w1".into()] };
         assert!(verify(&dir, &trust(&keys, &list, None)).is_err(), "a revoked key");
@@ -344,7 +344,7 @@ pub(crate) mod tests {
     fn undeclarable_inputs_and_outputs_are_refused() {
         let s = Signer::new("w1");
         let keys = [(s.id, s.public)];
-        for bad in ["files", "network", "clock", "audio", "tool", "tool:open_page", "widget:solitaire"] {
+        for bad in ["files", "network", "clock", "audio", "tool", "tool:open_page", "widget:other"] {
             let dir = folder(&s, b"\0asm\x01\0\0\0", "1.0.0", &[bad]);
             assert!(verify(&dir, &trust(&keys, &Revoked::default(), None)).is_err(), "{bad}");
         }
