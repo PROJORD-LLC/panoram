@@ -605,6 +605,14 @@ pub fn paused() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.paused))
 }
 
+/// The member's Projord account is set to be deleted (account.rs `deletion_pending`): nothing is
+/// recorded and nothing goes up, and what's waiting stays on this computer. Membership, the
+/// agreement and the person's own pause are left as they are, so keeping the account picks up
+/// exactly where it was, with nothing to agree to again (owner, Dec 25, 2026).
+pub fn account_held() -> bool {
+    crate::account::deletion_pending()
+}
+
 /// Panoram is asleep (part K): recording holds until it wakes, so nothing is recorded while the
 /// bar is hidden (owner, Dec 21, 2026). Separate from the person's own pause, which waking
 /// doesn't undo.
@@ -1085,7 +1093,8 @@ fn upload_loop() {
         };
         // Nothing goes up under terms the member hasn't agreed to; it waits here until they do.
         // Nor without the token (the credential store can't be read this session).
-        if refused.is_some() || !terms_current() || token.is_empty() {
+        // Nor while the account is set to be deleted: it waits here until the account is kept.
+        if refused.is_some() || !terms_current() || token.is_empty() || account_held() {
             continue;
         }
         let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
@@ -1764,7 +1773,8 @@ mod imp {
             let fg = os::front();
             let key = fg;
             let sleeping = asleep() && test_only().is_none();
-            let paused_now = (paused() || sleeping) && test_only().is_none();
+            let held = account_held();
+            let paused_now = (paused() || sleeping || held) && test_only().is_none();
             if paused_now && open.is_some() {
                 // Pausing finishes the clip, so it shows up right away to look at or delete.
                 close(open.take());
@@ -1775,7 +1785,7 @@ mod imp {
             }
             said::tick(paused_now);
             let t_check = Instant::now();
-            let s = match if paused_now { Err(if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { format!("paused ({}, or ask Pano to go on)", os::PAUSE_KEYS) }) } else { watch.check(fg, true) } {
+            let s = match if paused_now { Err(if held && !paused() { "paused while the Projord account is set to be deleted".to_string() } else if sleeping && !paused() { "paused while Panoram is asleep or off".to_string() } else { format!("paused ({}, or ask Pano to go on)", os::PAUSE_KEYS) }) } else { watch.check(fg, true) } {
                 Ok(s) => s,
                 Err(why) => {
                     shown = None;

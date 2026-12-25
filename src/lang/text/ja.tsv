@@ -409,3 +409,21 @@ Forgotten. The file is in the trash.	忘れました。ファイルはゴミ箱�
 Forgotten.	忘れました。
 I couldn't forget them: {}. Nothing was deleted.	忘れられませんでした：{}。何も削除していません。
 Let's finish setting up first.	まずセットアップを終わらせましょう。
+Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	Projord アカウントは今すぐ停止され、30日後に設定、接続、利用状況、プランなど中身ごと削除されます。
+Your Training Program recording pauses until then.	それまでトレーニングプログラムの録画は一時停止します。
+You can ask me to keep it before then. Should I delete your account?	それまでなら、残すように言ってもらえれば元に戻せます。アカウントを削除しますか？
+Your account stays as it is.	アカウントはそのままです。
+This computer isn't signed in to a Projord account, so there's nothing to delete.	このパソコンは Projord アカウントにサインインしていないので、削除するものはありません。
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	Projord アカウントはメールでサインインするので、accounts.projord.com で削除します。ページを開きました。
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	Projord アカウントはメールでサインインするので、accounts.projord.com のアカウント削除ページで削除します。
+Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	Projord アカウントはすでに削除予定です。戻したいときは、残すように言ってください。
+Your Projord account isn't set to be deleted, so there's nothing to undo.	Projord アカウントは削除予定ではないので、取り消すものはありません。
+Kept. Your Projord account is back, just as it was.	残しました。Projord アカウントは元どおりです。
+Your Training Program recording picks up again too.	トレーニングプログラムの録画も再開します。
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	完了しました。Projord アカウントは停止され、このパソコンはサインアウトしました。{} に削除されます。残すように言ってもらえれば取り消せます。
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	完了しました。Projord アカウントは停止され、このパソコンはサインアウトしました。30日後に削除されます。残すように言ってもらえれば取り消せます。
+I couldn't delete your account just now: {} Nothing changed.	今はアカウントを削除できませんでした：{} 何も変わっていません。
+Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	Projord アカウントはすでに {} に削除予定です。戻したいときは、残すように言ってください。
+I couldn't keep your account just now: {}	今はアカウントを残せませんでした：{}
+Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	Projord アカウントは削除予定なので、それはできません。戻したいときは、残すように言ってください。
+Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	Projord アカウントは削除予定なので、しばらくはアカウントなしで動きます。戻したいときは、残すように言ってください。

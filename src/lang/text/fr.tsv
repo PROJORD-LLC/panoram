@@ -409,3 +409,21 @@ Forgotten. The file is in the trash.	Oublié. Le fichier est dans la corbeille.
 Forgotten.	Oublié.
 I couldn't forget them: {}. Nothing was deleted.	Je n'ai pas pu les oublier : {}. Rien n'a été supprimé.
 Let's finish setting up first.	Terminons d'abord la configuration.
+Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	Votre compte Projord est désactivé dès maintenant, et dans 30 jours il est supprimé avec tout ce qu'il contient : réglages, connexions, utilisation et forfaits.
+Your Training Program recording pauses until then.	L'enregistrement du Programme d'entraînement est en pause jusque-là.
+You can ask me to keep it before then. Should I delete your account?	Vous pouvez me demander de le garder d'ici là. Je supprime votre compte ?
+Your account stays as it is.	Votre compte reste tel quel.
+This computer isn't signed in to a Projord account, so there's nothing to delete.	Cet ordinateur n'est connecté à aucun compte Projord, il n'y a donc rien à supprimer.
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	Votre compte Projord se connecte avec votre e-mail, il se supprime donc sur accounts.projord.com. J'ai ouvert la page.
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	Votre compte Projord se connecte avec votre e-mail, il se supprime donc sur accounts.projord.com, à la page Supprimer le compte.
+Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	Votre compte Projord doit déjà être supprimé. Si vous voulez le récupérer, demandez-moi simplement de le garder.
+Your Projord account isn't set to be deleted, so there's nothing to undo.	Votre compte Projord n'est pas prévu pour être supprimé, il n'y a donc rien à annuler.
+Kept. Your Projord account is back, just as it was.	C'est fait. Votre compte Projord est de retour, tel qu'il était.
+Your Training Program recording picks up again too.	L'enregistrement du Programme d'entraînement reprend aussi.
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	C'est fait. Votre compte Projord est désactivé et cet ordinateur est déconnecté. Il sera supprimé le {}, sauf si vous me demandez de le garder.
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	C'est fait. Votre compte Projord est désactivé et cet ordinateur est déconnecté. Il sera supprimé dans 30 jours, sauf si vous me demandez de le garder.
+I couldn't delete your account just now: {} Nothing changed.	Je n'ai pas pu supprimer votre compte pour l'instant : {} Rien n'a changé.
+Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	Votre compte Projord doit déjà être supprimé le {}. Si vous voulez le récupérer, demandez-moi simplement de le garder.
+I couldn't keep your account just now: {}	Je n'ai pas pu garder votre compte pour l'instant : {}
+Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	Votre compte Projord doit être supprimé, je ne peux donc pas faire ça. Si vous voulez le récupérer, demandez-moi simplement de le garder.
+Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	Votre compte Projord doit être supprimé, je vais donc fonctionner sans lui pour l'instant. Si vous voulez le récupérer, demandez-moi simplement de le garder.

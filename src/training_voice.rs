@@ -169,6 +169,8 @@ pub fn status() -> String {
     let live = tester::live();
     lines.push(if !tester::terms_current() {
         "\u{2022} The Training Terms changed: nothing records until you agree to them. Ask me to start training to hear what changed.".to_string()
+    } else if tester::account_held() {
+        "\u{2022} Recording is paused while your Projord account is set to be deleted.".to_string()
     } else if tester::paused() {
         "\u{2022} Recording is paused until you tell me to go on.".to_string()
     } else {

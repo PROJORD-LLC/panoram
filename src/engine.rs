@@ -1331,6 +1331,7 @@ fn account_by_voice(ui: &UiHandle, say: &dyn Fn(&str)) {
         Ready::Offline => connect::ACCOUNT_LATER,
         Ready::TooMany => connect::ACCOUNT_LIMIT,
         Ready::Failed(_) => connect::ACCOUNT_TRY_LATER,
+        Ready::Deleting => connect::ACCOUNT_SET_TO_DELETE,
     };
     if own_removed && crate::account::is_signed_in() {
         crate::keys::told();
@@ -2284,6 +2285,34 @@ fn controller(
                 },
                 // On Projord's AI nothing is spent: what's left of Projord usage instead.
                 Ask::Spending => crate::projord::usage_answer(),
+                // Deleting the Projord account: the door asks, on a thread of its own so the answer
+                // can be heard here, and the account is deleted only on the spoken yes.
+                Ask::DeleteAccount => {
+                    telemetry::utterance(&raw, "care", None);
+                    push_transcript(&mut transcript, raw);
+                    let (ui, speak) = (ui.clone(), speak.clone());
+                    let _ = std::thread::Builder::new().name("delete-account".into()).spawn(move || {
+                        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let said = crate::care::delete_account(&ui, &speak, &cancel);
+                        ui.message(said.clone());
+                        let _ = speak.send(said);
+                    });
+                    continue;
+                }
+                Ask::KeepAccount => {
+                    telemetry::utterance(&raw, "care", None);
+                    push_transcript(&mut transcript, raw);
+                    let (ui, speak) = (ui.clone(), speak.clone());
+                    let _ = std::thread::Builder::new().name("keep-account".into()).spawn(move || {
+                        let said = {
+                            let _busy = ui.busy();
+                            crate::care::keep_account()
+                        };
+                        ui.message(said.clone());
+                        let _ = speak.send(said);
+                    });
+                    continue;
+                }
             };
             ui.message(said.clone());
             if asked == Ask::DeleteData {
@@ -2780,7 +2809,13 @@ fn controller(
             telemetry::utterance(&raw, "no_account", None);
             if said_no_account.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
                 said_no_account = Some(Instant::now());
-                let line = if crate::account::signed_out_by_choice() { crate::connect::ACCOUNT_SIGNED_OUT } else { crate::connect::ACCOUNT_NOT_READY };
+                let line = if crate::account::deletion_pending() {
+                    crate::connect::ACCOUNT_DELETING
+                } else if crate::account::signed_out_by_choice() {
+                    crate::connect::ACCOUNT_SIGNED_OUT
+                } else {
+                    crate::connect::ACCOUNT_NOT_READY
+                };
                 ui.message(line);
                 let _ = speak.send(line.to_string());
             }

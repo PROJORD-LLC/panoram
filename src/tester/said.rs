@@ -244,7 +244,7 @@ pub fn forget_routed() {
 
 /// Whether sentences are kept now, and what's in front if so.
 fn keeping() -> Option<Front> {
-    if super::test_only().is_some() || !super::joined() || !super::terms_current() || super::paused() || super::asleep() || !lock::ready() {
+    if super::test_only().is_some() || !super::joined() || !super::terms_current() || super::paused() || super::account_held() || super::asleep() || !lock::ready() {
         return None;
     }
     if super::with(false, |s| s.as_ref().is_none_or(|s| s.refused.is_some() || s.said >= MAX_DAY)) {

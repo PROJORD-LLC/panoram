@@ -1,7 +1,8 @@
 //! The rest of what the window did, by voice (plan part M): sending this session's log when
 //! something went wrong, deleting your data (after a spoken yes), showing what it learned from corrections,
 //! and what this session has cost. The window carries out sending and deleting (main.rs), since
-//! it holds the settings.
+//! it holds the settings. Deleting the Projord account itself, and keeping it again, are here too
+//! ([`delete_account`], [`keep_account`]): the account is deleted only after the door's spoken yes.
 
 use std::sync::Mutex;
 
@@ -48,6 +49,10 @@ pub enum Ask {
     /// "Forget that": forgets the lesson learned last, at once (it's one, and the user named it).
     ForgetLast,
     Spending,
+    /// "Delete my account": the Projord account, after the door's spoken yes (door.rs).
+    DeleteAccount,
+    /// "Keep my account": undoes deleting it, within its 30 days.
+    KeepAccount,
 }
 
 pub fn ask(text: &str) -> Option<Ask> {
@@ -67,6 +72,28 @@ pub fn ask(text: &str) -> Option<Ask> {
             | "delete my usage data" | "delete everything you sent" | "forget everything you sent"
     ) {
         return Some(Ask::DeleteData);
+    }
+    if matches!(
+        p,
+        "delete my account" | "delete account" | "delete my projord account" | "delete projord account"
+            | "delete my whole account" | "delete my account for good" | "delete my account completely"
+            | "erase my account" | "erase my projord account" | "remove my account" | "remove my projord account"
+            | "close my account" | "close my projord account" | "get rid of my account" | "get rid of my projord account"
+            | "deactivate my account" | "deactivate my projord account" | "i want to delete my account" | "i want to delete my projord account"
+            | "i'd like to delete my account" | "how do i delete my account" | "how can i delete my account"
+    ) {
+        return Some(Ask::DeleteAccount);
+    }
+    if matches!(
+        p,
+        "keep my account" | "keep account" | "keep my projord account" | "i want to keep my account"
+            | "i'd like to keep my account" | "don't delete my account" | "do not delete my account"
+            | "undo deleting my account" | "undo account deletion" | "undo deleting account" | "cancel account deletion"
+            | "cancel deleting my account" | "cancel my account deletion" | "restore my account" | "restore my projord account"
+            | "bring back my account" | "bring my account back" | "reactivate my account" | "reactivate my projord account"
+            | "i changed my mind keep my account" | "stop deleting my account"
+    ) {
+        return Some(Ask::KeepAccount);
     }
     if matches!(
         p,
@@ -173,6 +200,79 @@ pub fn confirms_delete(text: &str) -> bool {
     )
 }
 
+// --- The Projord account: deleting it and keeping it ---------------------------------------------
+
+/// The question before deleting the account, asked by the door. Says what happens and how to undo
+/// it; a member hears that the Training Program pauses meanwhile.
+pub fn delete_account_question(member: bool) -> String {
+    let mut q = vec![crate::lang::tr(DELETE_ACCOUNT_WHAT).into_owned()];
+    if member {
+        q.push(crate::lang::tr(DELETE_ACCOUNT_TRAINING).into_owned());
+    }
+    q.push(crate::lang::tr(DELETE_ACCOUNT_ASK).into_owned());
+    q.join(" ")
+}
+pub const DELETE_ACCOUNT_WHAT: &str = "Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.";
+pub const DELETE_ACCOUNT_TRAINING: &str = "Your Training Program recording pauses until then.";
+pub const DELETE_ACCOUNT_ASK: &str = "You can ask me to keep it before then. Should I delete your account?";
+/// After a no, silence or stop (the door has said its own "Okay, I won't.").
+pub const DELETE_ACCOUNT_CANCELLED: &str = "Your account stays as it is.";
+pub const NO_ACCOUNT_TO_DELETE: &str = "This computer isn't signed in to a Projord account, so there's nothing to delete.";
+pub const DELETE_ON_WEB: &str = "Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.";
+pub const DELETE_ON_WEB_NO_BROWSER: &str = "Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.";
+pub const ALREADY_DELETING: &str = "Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.";
+pub const NOTHING_TO_KEEP: &str = "Your Projord account isn't set to be deleted, so there's nothing to undo.";
+pub const KEPT: &str = "Kept. Your Projord account is back, just as it was.";
+pub const KEPT_TRAINING: &str = "Your Training Program recording picks up again too.";
+
+/// "Delete my account", carried out on a thread of its own (the door's question waits for the
+/// answer the engine hears). An account this computer made is deleted with its key after the
+/// person's spoken yes through the door; one with an email is deleted on accounts.projord.com,
+/// which opens. Returns what Pano says.
+pub fn delete_account(ui: &crate::ui_state::UiHandle, speak: &crate::voice::Speak, cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+    use crate::account::{self, Deletes};
+    match account::deletes() {
+        Deletes::NoAccount if account::deletion_pending() => return already_deleting(),
+        Deletes::NoAccount => return NO_ACCOUNT_TO_DELETE.to_string(),
+        Deletes::OnTheWeb => {
+            let opened = crate::connect::open_page(account::DELETE_PAGE); // gate: the browser opens it; Panoram sends nothing
+            return if opened { DELETE_ON_WEB } else { DELETE_ON_WEB_NO_BROWSER }.to_string();
+        }
+        Deletes::ByVoice => {}
+    }
+    let question = delete_account_question(crate::tester::joined());
+    if crate::door::ask_for_background(ui, speak, cancel, &question, "delete your Projord account", crate::door::ASK_TIMEOUT).is_err() {
+        return DELETE_ACCOUNT_CANCELLED.to_string();
+    }
+    match account::delete_computer_account() {
+        Ok(Some(day)) => format!("Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {day}, unless you ask me to keep it."),
+        Ok(None) => "Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.".to_string(),
+        Err(e) => format!("I couldn't delete your account just now: {e} Nothing changed."),
+    }
+}
+
+fn already_deleting() -> String {
+    match crate::account::deletion_day() {
+        Some(day) => format!("Your Projord account is already set to be deleted on {day}. If you'd like it back, just ask me to keep it."),
+        None => ALREADY_DELETING.to_string(),
+    }
+}
+
+/// "Keep my account": undoes deleting it, with no question (it takes nothing away). The Training
+/// Program picks up where it was, with nothing to agree to again.
+pub fn keep_account() -> String {
+    use crate::account;
+    // A deletion started from another computer shows here once signing in answers so (account.rs).
+    if !account::deletion_pending() {
+        return NOTHING_TO_KEEP.to_string();
+    }
+    match account::keep_computer_account() {
+        Ok(_) if crate::tester::joined() => format!("{} {}", crate::lang::tr(KEPT), crate::lang::tr(KEPT_TRAINING)),
+        Ok(_) => KEPT.to_string(),
+        Err(e) => format!("I couldn't keep your account just now: {e}"),
+    }
+}
+
 /// Shows the store of corrections (corrections.rs): names misheard and lessons, in one file.
 pub fn open_lessons() -> String {
     crate::corrections::show();
@@ -206,4 +306,77 @@ mod tests {
         assert!(!confirms_delete("No."));
         assert!(!confirms_delete("Wait, what does that delete?"));
     }
+
+    /// Answers the door's question with `answer` once it's up, and returns the question.
+    fn answer_when_asked(answer: &'static str) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            loop {
+                if let Some(q) = crate::screen_guard::question_up() {
+                    crate::screen_guard::hear(answer, true);
+                    return q;
+                }
+                assert!(t.elapsed() < std::time::Duration::from_secs(10), "no question was asked");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        })
+    }
+
+    /// "Delete my account": asked through the door; a no deletes nothing; a yes deletes it with
+    /// this computer's key, signs out and says the day; "keep my account" brings it back.
+    #[test]
+    fn deletes_the_account_only_on_a_spoken_yes() {
+        use crate::account::{self, fake};
+        let _q = crate::screen_guard::TEST_QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = account::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(ask("Pano, delete my account."), Some(Ask::DeleteAccount));
+        assert_eq!(ask("I want to delete my Projord account"), Some(Ask::DeleteAccount));
+        assert_eq!(ask("Delete my Projord account"), Some(Ask::DeleteAccount));
+        assert_eq!(ask("Keep my account, please"), Some(Ask::KeepAccount));
+        assert_eq!(ask("Don't delete my account"), Some(Ask::KeepAccount));
+        assert_eq!(ask("delete my data"), Some(Ask::DeleteData), "deleting data stays its own");
+        assert!(!crate::router::is_stop_phrase("stop deleting my account"));
+
+        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+        let (speak, _said) = crate::voice::test_channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        fake::set(|path, _| match path {
+            "/api/computer/delete" => Ok((200, serde_json::json!({ "ok": true, "delete_on": "2027-01-24T05:00:00.000Z" }))),
+            "/api/computer/keep" => Ok((200, fake::session("a1"))),
+            other => panic!("unexpected call {other}"),
+        });
+        // Signed in to this computer's own account, with no email.
+        account::test_sign_in(&fake::session("a1"));
+        assert_eq!(keep_account(), NOTHING_TO_KEEP);
+
+        let asked = answer_when_asked("no");
+        assert_eq!(delete_account(&ui, &speak, &cancel), DELETE_ACCOUNT_CANCELLED);
+        let q = asked.join().unwrap();
+        assert_eq!(q, delete_account_question(false));
+        assert!(q.contains("30 days") && q.contains("keep it") && q.ends_with("Should I delete your account?"), "{q}");
+        assert!(account::is_signed_in() && !account::deletion_pending(), "a no deletes nothing");
+        assert!(!fake::calls().contains(&"/api/computer/delete".to_string()));
+
+        let asked = answer_when_asked("yes");
+        let said = delete_account(&ui, &speak, &cancel);
+        asked.join().unwrap();
+        assert_eq!(said, "Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on January 24, 2027, unless you ask me to keep it.");
+        assert!(!account::is_signed_in() && account::deletion_pending());
+        assert!(crate::tester::account_held());
+        // Asked again: nothing to ask, it's already set.
+        assert_eq!(delete_account(&ui, &speak, &cancel), "Your Projord account is already set to be deleted on January 24, 2027. If you'd like it back, just ask me to keep it.");
+
+        assert_eq!(keep_account(), KEPT);
+        assert!(account::is_signed_in() && !account::deletion_pending() && !crate::tester::account_held());
+        account::test_sign_out();
+        fake::clear();
+    }
+
+    #[test]
+    fn a_member_hears_training_pauses() {
+        let q = delete_account_question(true);
+        assert!(q.contains(DELETE_ACCOUNT_TRAINING) && q.ends_with(DELETE_ACCOUNT_ASK), "{q}");
+        assert!(!q.contains('\u{2014}'), "no em dashes");
+    }
+
 }

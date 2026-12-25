@@ -91,6 +91,8 @@ pub struct ApiError {
     pub status: u16,
     pub code: String,
     pub message: String,
+    /// The day an account set to be deleted will be (`deletion_scheduled`), as the service gave it.
+    pub delete_on: Option<String>,
 }
 
 impl std::fmt::Display for ApiError {
@@ -141,11 +143,16 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
             .as_str()
             .unwrap_or("Couldn't reach Projord's sign-in service. Try again in a moment.")
             .to_string(),
+        delete_on: err["delete_on"].as_str().map(str::to_string),
     }
     .into())
 }
 
 fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+    #[cfg(test)]
+    if let Some(answer) = fake::answer(path, &body) {
+        return answer;
+    }
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
     body["product"] = PRODUCT.into();
@@ -191,6 +198,8 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
     let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| now_s() + session["expires_in"].as_i64().unwrap_or(0));
     store(&Stored { refresh_token, user: user.clone() })?;
     set_signed_in(true);
+    // Signed in to an active account: nothing waits to be deleted here any more.
+    set_deleting(None);
     match session.get("agreement_needed").filter(|a| a.is_object()) {
         Some(a) => note_agreement(a),
         None => set_agreement(None),
@@ -483,10 +492,14 @@ pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
 /// ([`computer_account`]), unless the person signed out: so an account set up offline is made on
 /// the first request after the connection is back, and a session that ended opens again.
 pub fn access_token() -> Result<Option<String>> {
+    #[cfg(test)]
+    if let Some(t) = TEST_TOKEN.with(|t| t.borrow().clone()) {
+        return Ok(Some(t));
+    }
     if let Some(token) = session_token()? {
         return Ok(Some(token));
     }
-    if signed_out_by_choice() || !may_try_computer() {
+    if signed_out_by_choice() || deletion_pending() || !may_try_computer() {
         return Ok(None);
     }
     match computer_account() {
@@ -541,6 +554,9 @@ pub enum Ready {
     TooMany,
     /// The terms aren't agreed to on this computer yet.
     NotAgreed,
+    /// This computer's account is set to be deleted ([`deletion_pending`]): no new account is made
+    /// until the person keeps it ([`keep_computer_account`]) or its 30 days are over.
+    Deleting,
     Failed(anyhow::Error),
 }
 
@@ -557,6 +573,14 @@ fn may_try_computer() -> bool {
 fn signed(mut body: serde_json::Value) -> Result<serde_json::Value> {
     let (_, c) = post("/api/computer/challenge", serde_json::json!({}))?;
     let challenge = c["challenge"].as_str().filter(|c| !c.is_empty()).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))?;
+    // Tests don't touch this computer's real key (the TPM on Windows).
+    #[cfg(test)]
+    if fake::on() {
+        body["public_key"] = "test-key".into();
+        body["signature"] = format!("signed:{challenge}").into();
+        body["challenge"] = challenge.into();
+        return Ok(body);
+    }
     body["public_key"] = crate::computer_key::public_key()?.into();
     body["signature"] = crate::computer_key::sign(challenge)?.into();
     body["challenge"] = challenge.into();
@@ -591,6 +615,9 @@ pub fn computer_account() -> Ready {
     if signed_in().is_some() {
         return Ready::SignedIn;
     }
+    if deletion_pending() {
+        return Ready::Deleting;
+    }
     if !crate::config::Config::load().terms_accepted() {
         return Ready::NotAgreed;
     }
@@ -613,6 +640,7 @@ pub fn computer_account() -> Ready {
             crate::logs::append("account", &format!("this computer's account: {e}"));
         }
         Ready::NotAgreed => {}
+        Ready::Deleting => WAITING.set(false),
     }
     ready
 }
@@ -629,12 +657,18 @@ fn computer_account_now() -> Ready {
     if let Err(crate::agreement::Outcome::Offline | crate::agreement::Outcome::ProjordDown) = crate::agreement::confirm_first() {
         return Ready::Offline;
     }
-    if crate::computer_key::exists() {
+    if key_exists() {
         let mut body = serde_json::json!({});
         agreement_ids(&mut body);
         match signed(body).and_then(|b| post("/api/computer/signin", b)) {
             Ok((_, body)) => return keep(&body, &mut lock()).map(|_| Ready::SignedIn).unwrap_or_else(Ready::Failed),
             Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 404) => crate::computer_key::delete(),
+            // Set to be deleted (by voice here, or from another of its computers): kept that way,
+            // with no new account in its place, until the person keeps it.
+            Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.code == "deletion_scheduled") => {
+                set_deleting(Some(e.downcast_ref::<ApiError>().and_then(|a| a.delete_on.clone()).unwrap_or_default().as_str()));
+                return Ready::Deleting;
+            }
             Err(e) => return fail(e),
         }
     }
@@ -741,10 +775,132 @@ pub fn waiting() -> bool {
     !is_signed_in() && WAITING.get()
 }
 
-/// Holds an access token for tests, as if just signed in, without the credential store.
+/// Whether this computer has its key (computer_key.rs); in tests with the service faked, always.
+fn key_exists() -> bool {
+    #[cfg(test)]
+    if fake::on() {
+        return true;
+    }
+    crate::computer_key::exists()
+}
+
+// --- Deleting the account by voice -----------------------------------------------------------------
+//
+// An account this computer made has no email or password, so it can't sign in to
+// accounts.projord.com to delete it there. Its key deletes it instead (`POST /api/computer/delete`,
+// signed like a sign-in): the service switches it off at once, ends every session, and deletes it
+// after 30 days unless it's kept (`POST /api/computer/keep`). Asked by voice after a spoken yes
+// (care.rs). The agreement to the terms stays on this computer (agreement.rs): the law needs it.
+
+/// The account is set to be deleted: this computer is signed out and makes no new account until
+/// the person keeps it. Holds the day it will be deleted, as the service gave it.
+static DELETING: Marker = Marker::new("account-deleting");
+
+/// This computer's account is set to be deleted. Cheap after the first call.
+pub fn deletion_pending() -> bool {
+    DELETING.get()
+}
+
+/// The day the account will be deleted, as "January 24, 2027", when the service said.
+pub fn deletion_day() -> Option<String> {
+    if !deletion_pending() {
+        return None;
+    }
+    let text = std::fs::read_to_string(crate::config::app_dir().join(DELETING.file)).ok()?;
+    spoken_day(text.trim())
+}
+
+/// "2027-01-24T05:00:00.000Z" (or "2027-01-24") as "January 24, 2027".
+fn spoken_day(iso: &str) -> Option<String> {
+    let day = chrono::NaiveDate::parse_from_str(iso.get(..10)?, "%Y-%m-%d").ok()?;
+    Some(day.format("%B %-d, %Y").to_string())
+}
+
+fn set_deleting(delete_on: Option<&str>) {
+    if delete_on.is_some() {
+        let _ = std::fs::create_dir_all(crate::config::app_dir());
+    }
+    DELETING.set(delete_on.is_some());
+    if let Some(day) = delete_on {
+        let _ = std::fs::write(crate::config::app_dir().join(DELETING.file), day);
+    }
+}
+
+/// How this computer is signed in, for deleting the account.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Deletes {
+    /// An account this computer made, with no email: deleted by voice, with this computer's key.
+    ByVoice,
+    /// An account with an email (signed in by email or browser, or linked to this computer): it
+    /// signs in to accounts.projord.com, where it's deleted.
+    OnTheWeb,
+    /// Nobody is signed in.
+    NoAccount,
+}
+
+pub fn deletes() -> Deletes {
+    match signed_in() {
+        None => Deletes::NoAccount,
+        Some(u) if u.email.is_empty() && key_exists() => Deletes::ByVoice,
+        Some(_) => Deletes::OnTheWeb,
+    }
+}
+
+/// Where an account with an email is deleted.
+pub const DELETE_PAGE: &str = "https://accounts.projord.com/account/delete";
+
+/// Starts deleting this computer's account, after the person's spoken yes: `POST
+/// /api/computer/delete`, signed with this computer's key. On success this computer is signed out
+/// (the service has ended every session) and remembers the deletion is pending; returns the day it
+/// will be deleted ("January 24, 2027"), or None when the service didn't say.
+pub fn delete_computer_account() -> Result<Option<String>> {
+    let mut access = lock();
+    let (_, body) = post("/api/computer/delete", signed(serde_json::json!({}))?)?;
+    if body["ok"].as_bool() != Some(true) {
+        return Err(anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."));
+    }
+    let day = body["delete_on"].as_str().unwrap_or_default().to_string();
+    forget();
+    *access = None;
+    set_deleting(Some(&day));
+    crate::logs::append("account", "set to be deleted, by voice; signed out on this computer");
+    Ok(spoken_day(&day))
+}
+
+/// Keeps an account set to be deleted: `POST /api/computer/keep`, signed with this computer's key.
+/// The account is active again and this computer is signed in to it, as before. When the service
+/// no longer has it (its deletion has started), the pending deletion is forgotten here, so a new
+/// account can be made.
+pub fn keep_computer_account() -> Result<User> {
+    let mut access = lock();
+    match signed(serde_json::json!({})).and_then(|b| post("/api/computer/keep", b)) {
+        Ok((_, body)) => {
+            let user = keep(&body, &mut access)?;
+            set_deleting(None);
+            set_signed_out_by_choice(false);
+            WAITING.set(false);
+            crate::logs::append("account", "kept, by voice; signed in again");
+            Ok(user)
+        }
+        Err(e) => {
+            if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 404) {
+                set_deleting(None);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Holds an access token for tests on this thread, as if just signed in, without the credential
+/// store (on this thread only, so tests that sign in and out elsewhere don't take it away).
 #[cfg(test)]
 pub fn set_test_access_token(token: &str) {
-    *lock() = Some(Access { token: token.to_string(), expires_at: now_s() + 3600 });
+    TEST_TOKEN.with(|t| *t.borrow_mut() = Some(token.to_string()));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Drops the access token in memory, so the next [`access_token`] refreshes it: for a service
@@ -922,6 +1078,78 @@ pub fn check() -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The account service, faked for tests on the thread that sets it: each call's path is kept, a
+/// challenge is answered by itself, and the rest by the test's function.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::ApiError;
+    use serde_json::Value;
+    use std::cell::RefCell;
+
+    type Service = Box<dyn Fn(&str, &Value) -> anyhow::Result<(u16, Value)>>;
+    thread_local! {
+        static SERVICE: RefCell<Option<Service>> = RefCell::new(None);
+        static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn set(f: impl Fn(&str, &Value) -> anyhow::Result<(u16, Value)> + 'static) {
+        SERVICE.with(|s| *s.borrow_mut() = Some(Box::new(f)));
+        CALLS.with(|c| c.borrow_mut().clear());
+    }
+
+    pub fn clear() {
+        SERVICE.with(|s| *s.borrow_mut() = None);
+    }
+
+    pub fn on() -> bool {
+        SERVICE.with(|s| s.borrow().is_some())
+    }
+
+    /// The paths called since [`set`], challenges left out.
+    pub fn calls() -> Vec<String> {
+        CALLS.with(|c| c.borrow().clone())
+    }
+
+    pub(super) fn answer(path: &str, body: &Value) -> Option<anyhow::Result<(u16, Value)>> {
+        if !on() {
+            return None;
+        }
+        if path == "/api/computer/challenge" {
+            return Some(Ok((200, serde_json::json!({ "challenge": "c-1" }))));
+        }
+        CALLS.with(|c| c.borrow_mut().push(path.to_string()));
+        SERVICE.with(|s| s.borrow().as_ref().map(|f| f(path, body)))
+    }
+
+    /// An error as the service sends it.
+    pub fn error(status: u16, code: &str, message: &str, delete_on: Option<&str>) -> anyhow::Error {
+        ApiError { status, code: code.into(), message: message.into(), delete_on: delete_on.map(str::to_string) }.into()
+    }
+
+    /// A session as sign-in, refresh and keep send it, for an account with no email.
+    pub fn session(id: &str) -> Value {
+        serde_json::json!({ "user": { "id": id, "email": null }, "access_token": "at-1", "refresh_token": "rt-1", "expires_in": 900 })
+    }
+}
+
+/// Signs in as the service's `session` says, for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn test_sign_in(session: &serde_json::Value) {
+    keep(session, &mut lock()).expect("a session");
+}
+
+/// Signs out here, for tests elsewhere, with nothing sent.
+#[cfg(test)]
+pub(crate) fn test_sign_out() {
+    forget();
+    *lock() = None;
+    set_deleting(None);
+}
+
+/// Tests that sign in, delete or keep take turns: the credential store and markers are shared.
+#[cfg(test)]
+pub(crate) static TEST_TURN: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,4 +1232,78 @@ mod tests {
         short["device_code"] = "short".into();
         assert!(parse_device_start(&short).is_none());
     }
+
+    /// Deleting by voice signs this computer out and remembers the deletion; while it's pending no
+    /// request makes a new account; keeping it signs in again and forgets it.
+    #[test]
+    fn delete_then_keep_with_the_computers_key() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        fake::set(|path, body| {
+            assert_eq!(body["signature"], "signed:c-1", "{path} is signed");
+            match path {
+                "/api/computer/delete" => Ok((200, serde_json::json!({ "ok": true, "delete_on": "2027-01-24T05:00:00.000Z" }))),
+                "/api/computer/keep" => Ok((200, fake::session("a1"))),
+                other => panic!("unexpected call {other}"),
+            }
+        });
+        keep(&fake::session("a1"), &mut lock()).unwrap();
+        assert_eq!(deletes(), Deletes::ByVoice);
+        assert_eq!(delete_computer_account().unwrap().as_deref(), Some("January 24, 2027"));
+        assert!(signed_in().is_none() && !is_signed_in(), "signed out here");
+        assert!(lock().is_none(), "no token in memory");
+        assert!(deletion_pending());
+        assert_eq!(deletion_day().as_deref(), Some("January 24, 2027"));
+        assert!(!signed_out_by_choice(), "kept apart from signing out");
+        assert!(crate::tester::account_held(), "the Training Program pauses");
+        // Nothing makes a new account while it's pending.
+        assert!(matches!(computer_account(), Ready::Deleting));
+        assert_eq!(access_token().unwrap(), None);
+        assert_eq!(fake::calls(), ["/api/computer/delete"]);
+
+        let user = keep_computer_account().unwrap();
+        assert_eq!(user.id, "a1");
+        assert!(is_signed_in() && !deletion_pending() && deletion_day().is_none());
+        assert!(!crate::tester::account_held(), "the Training Program goes on as before");
+        assert_eq!(fake::calls(), ["/api/computer/delete", "/api/computer/keep"]);
+        forget();
+        *lock() = None;
+        fake::clear();
+    }
+
+    /// An account with an email is deleted on accounts.projord.com, not by voice.
+    #[test]
+    fn accounts_with_an_email_delete_on_the_web() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        fake::set(|p, _| panic!("unexpected call {p}"));
+        forget();
+        assert_eq!(deletes(), Deletes::NoAccount);
+        keep(&serde_json::json!({ "user": { "id": "a2", "email": "sam@example.com" }, "access_token": "t", "refresh_token": "r", "expires_in": 900 }), &mut lock()).unwrap();
+        assert_eq!(deletes(), Deletes::OnTheWeb);
+        forget();
+        *lock() = None;
+        fake::clear();
+    }
+
+    /// Sign-in answering that the account is set to be deleted (from another computer, or before a
+    /// restart): remembered, and no new account is made in its place.
+    #[test]
+    fn deletion_scheduled_makes_no_new_account() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        set_deleting(None);
+        fake::set(|path, _| match path {
+            "/api/computer/signin" => Err(fake::error(403, "deletion_scheduled", "Your account is set to be deleted on January 24, 2027.", Some("2027-01-24T05:00:00.000Z"))),
+            other => panic!("unexpected call {other}: no new account while it's pending"),
+        });
+        assert!(matches!(computer_account_now(), Ready::Deleting));
+        assert!(deletion_pending() && crate::tester::account_held());
+        assert_eq!(deletion_day().as_deref(), Some("January 24, 2027"));
+        assert_eq!(fake::calls(), ["/api/computer/signin"]);
+        // Kept from elsewhere and gone here: a 404 forgets the pending deletion.
+        fake::set(|_, _| Err(fake::error(404, "unknown_key", "This computer isn\u{2019}t on a Projord account.", None)));
+        assert!(keep_computer_account().is_err());
+        assert!(!deletion_pending());
+        fake::clear();
+    }
+
 }
