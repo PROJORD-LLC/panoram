@@ -198,9 +198,9 @@ pub const ACCOUNT_LIMIT: &str = "Projord can't make another account from this co
 /// Said when this computer now uses the account the person already had.
 pub const ACCOUNT_SWITCHED: &str = "Done. This computer now uses your Projord account.";
 /// Said when a request needs Projord's AI and the account is set to be deleted (care.rs).
-pub const ACCOUNT_DELETING: &str = "Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.";
+pub const ACCOUNT_DELETING: &str = "I can't do that while your account's set to be deleted.";
 /// Said at start-up when the account is set to be deleted: Panoram goes on without it.
-pub const ACCOUNT_SET_TO_DELETE: &str = "Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.";
+pub const ACCOUNT_SET_TO_DELETE: &str = "Your account's set to be deleted, so I'm working without it.";
 /// Said by anything that needs Projord's AI while the account isn't ready yet.
 pub const ACCOUNT_NOT_READY: &str = "I need your Projord account for that, and it isn't ready yet. I'll make it as soon as this computer is online.";
 

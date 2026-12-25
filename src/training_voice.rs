@@ -170,7 +170,7 @@ pub fn status() -> String {
     lines.push(if !tester::terms_current() {
         "\u{2022} The Training Terms changed: nothing records until you agree to them. Ask me to start training to hear what changed.".to_string()
     } else if tester::account_held() {
-        "\u{2022} Recording is paused while your Projord account is set to be deleted.".to_string()
+        "\u{2022} Recording paused: account set to be deleted.".to_string()
     } else if tester::paused() {
         "\u{2022} Recording is paused until you tell me to go on.".to_string()
     } else {
@@ -197,7 +197,7 @@ pub fn status() -> String {
     format!("You're helping train me:\n{}", lines.join("\n"))
 }
 
-pub const LEAVE_QUESTION: &str = "If I stop, I'll also delete every recording you've sent, and the ones still waiting here. Should I stop?";
+pub const LEAVE_QUESTION: &str = "Leave the Training Program and delete all your recordings?";
 pub const LEAVE_CANCELLED: &str = "Okay, I'll keep learning.";
 pub const NOT_JOINED: &str = "You're not helping train me right now. If you'd like to, just let me know.";
 

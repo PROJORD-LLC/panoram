@@ -2294,8 +2294,10 @@ fn controller(
                     let _ = std::thread::Builder::new().name("delete-account".into()).spawn(move || {
                         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
                         let said = crate::care::delete_account(&ui, &speak, &cancel);
-                        ui.message(said.clone());
-                        let _ = speak.send(said);
+                        if !said.is_empty() {
+                            ui.message(said.clone());
+                            let _ = speak.send(said);
+                        }
                     });
                     continue;
                 }
