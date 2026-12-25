@@ -16,6 +16,14 @@ use std::sync::Once;
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static WATCH: Once = Once::new();
+/// Told of every change (main.rs: the updater checks again).
+static ON_CHANGE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Calls `f` each time the computer is locked or unlocked, and starts watching.
+pub fn on_change(f: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_CHANGE.set(Box::new(f));
+    locked();
+}
 
 /// Whether the computer is locked now.
 pub fn locked() -> bool {
@@ -29,6 +37,9 @@ pub fn locked() -> bool {
 fn set(now: bool) {
     if LOCKED.swap(now, Ordering::Relaxed) != now {
         crate::logs::append("event", if now { "computer locked: not listening" } else { "computer unlocked: listening" });
+        if let Some(f) = ON_CHANGE.get() {
+            f();
+        }
     }
 }
 

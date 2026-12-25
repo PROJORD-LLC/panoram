@@ -1,9 +1,11 @@
-//! Silent auto-update, like Discord's: every start asks Projord's download server
-//! (builds.projord.com) for the latest release, or GitHub when that can't be reached. If it's
-//! newer, Panoram downloads it, checks it, and swaps it in place of the running copy, which keeps
-//! running: the new version starts the next time Panoram opens. No prompts, and Panoram never
-//! closes itself to update. If anything fails, the current version just keeps running and the
-//! next start tries again.
+//! Silent auto-update, like Discord's: Panoram asks Projord's download server
+//! (builds.projord.com) for the latest release, or GitHub when that can't be reached, when it
+//! starts, when Pano goes to sleep, and when the computer is locked or unlocked (at most once an
+//! hour after the first). If it's newer, Panoram downloads it, checks it, and swaps it in place of
+//! the running copy, which keeps running. The new version starts the next time Panoram opens, or
+//! sooner while Pano is asleep: then the running copy starts the new one, asleep, and closes
+//! ([`restart`]), so an update never cuts into a conversation. No prompts. If anything fails, the
+//! current version keeps running and the next check tries again.
 //!
 //! What's checked, on both paths alike:
 //! - The release list (`panoram-release.json`: tag, each file's name, size and SHA-256) carries an
@@ -25,8 +27,22 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Started by an older copy after it installed this version ([`restart`]): this copy closes that
+/// one, then starts asleep.
+pub const UPDATED: &str = "--updated";
+/// The least time between checks after the first, however often the events that ask come.
+const RECHECK: Duration = Duration::from_secs(60 * 60);
+/// A check is running.
+static CHECKING: AtomicBool = AtomicBool::new(false);
+/// When the last check started.
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+/// Where the new version was put: the program (Windows, Linux) or Panoram.app (macOS), read
+/// before the running copy was moved aside.
+static INSTALLED_AT: OnceLock<PathBuf> = OnceLock::new();
 
 /// The latest release on Projord's download server: { "tag", "release", "signature", "files",
 /// "downloads" }, written by the release workflow after the files it lists. `release` is the
@@ -223,18 +239,44 @@ pub enum State {
 #[derive(Clone)]
 pub struct Updater {
     state: Arc<Mutex<State>>,
+    ctx: eframe::egui::Context,
 }
 
 impl Updater {
-    /// Starts the check in the background; the window opens straight away.
+    /// Starts the first check in the background; the window opens straight away.
     pub fn spawn(ctx: eframe::egui::Context) -> Updater {
-        let state = Arc::new(Mutex::new(State::Idle));
-        let u = Updater { state: state.clone() };
-        let _ = std::thread::Builder::new().name("updater".into()).spawn(move || {
-            remove_leftovers();
-            if cfg!(debug_assertions) || std::env::var_os("PANORAM_NO_UPDATE").is_some_and(|v| v == "1") {
+        let u = Updater { state: Arc::new(Mutex::new(State::Idle)), ctx };
+        let _ = std::thread::Builder::new().name("update leftovers".into()).spawn(remove_leftovers);
+        u.check(true);
+        u
+    }
+
+    /// Checks again, on an event that suits it (Pano went to sleep, the computer was locked or
+    /// unlocked): skipped while a check runs, once a version is installed, and within [`RECHECK`]
+    /// of the last one.
+    pub fn check_again(&self) {
+        self.check(false);
+    }
+
+    fn check(&self, first: bool) {
+        if cfg!(debug_assertions) || std::env::var_os("PANORAM_NO_UPDATE").is_some_and(|v| v == "1") {
+            return;
+        }
+        if matches!(self.state(), State::Ready(_)) {
+            return;
+        }
+        {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if !first && last.is_some_and(|t| t.elapsed() < RECHECK) {
                 return;
             }
+            if CHECKING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+        let (state, ctx) = (self.state.clone(), self.ctx.clone());
+        let started = std::thread::Builder::new().name("updater".into()).spawn(move || {
             let set = |s: State| {
                 if let Ok(mut g) = state.lock() {
                     *g = s;
@@ -253,13 +295,35 @@ impl Updater {
                     set(State::Idle);
                 }
             }
+            CHECKING.store(false, Ordering::SeqCst);
         });
-        u
+        if started.is_err() {
+            CHECKING.store(false, Ordering::SeqCst);
+        }
     }
 
     pub fn state(&self) -> State {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
+}
+
+/// Starts the installed version, asleep, which then closes this copy (`--quit`, link.rs).
+/// Started at sign-in, the new copy is told so too, so it shows the same way. Only after an
+/// install: Err otherwise, and when it can't be started.
+pub fn restart() -> Result<()> {
+    let at = INSTALLED_AT.get().ok_or_else(|| anyhow!("no version installed"))?;
+    let mut args = vec![UPDATED.to_string()];
+    if std::env::args().any(|a| a == crate::autostart::AT_SIGN_IN) {
+        args.push(crate::autostart::AT_SIGN_IN.to_string());
+    }
+    // A Mac app is started through `open`, as Finder does (-n: this copy is still running).
+    #[cfg(target_os = "macos")]
+    let started = std::process::Command::new("/usr/bin/open").arg("-n").arg("-a").arg(at).arg("--args").args(&args).spawn();
+    #[cfg(not(target_os = "macos"))]
+    let started = std::process::Command::new(at).args(&args).spawn();
+    started.with_context(|| format!("starting {}", at.display()))?;
+    log("restarting into the installed version while asleep");
+    Ok(())
 }
 
 /// Checks, downloads and installs. Returns the version installed, or None if already up to date.
@@ -357,6 +421,7 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result
 #[cfg(windows)]
 fn install(download: &Path, _dir: &Path) -> Result<()> {
     let exe = std::env::current_exe()?;
+    let _ = INSTALLED_AT.set(exe.clone());
     let old = exe.with_extension("exe.old");
     let _ = std::fs::remove_file(&old);
     // Windows won't overwrite a running .exe, but it will rename one.
@@ -378,6 +443,7 @@ fn install(download: &Path, dir: &Path) -> Result<()> {
         bail!("the download has no Panoram.app");
     }
     check_signature(&new)?;
+    let _ = INSTALLED_AT.set(bundle.clone());
     let old = old_bundle(&bundle);
     let _ = std::fs::remove_dir_all(&old);
     std::fs::rename(&bundle, &old).context("moving the running copy aside")?;
@@ -406,6 +472,7 @@ fn install(download: &Path, dir: &Path) -> Result<()> {
     std::fs::copy(&new, &staged).context("copying the new version in")?;
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(&staged, &exe).context("replacing the program")?;
+    let _ = INSTALLED_AT.set(exe);
     Ok(())
 }
 

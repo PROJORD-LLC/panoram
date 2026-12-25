@@ -636,6 +636,12 @@ fn taskbar_button_wanted() -> bool {
 /// eframe runs the program around a hidden window, which carries the taskbar button and wakes
 /// the tray, links, the updater and sleep through its `egui::Context`.
 fn gui() -> eframe::Result {
+    // Started by the copy before an update (updater::restart): that copy closes first.
+    if std::env::args().any(|a| a == updater::UPDATED) {
+        if let Err(e) = link::quit_running(std::time::Duration::from_secs(20)) {
+            crate::logs::append("event", &format!("after an update, the old copy didn't close: {e:#}"));
+        }
+    }
     if !link::claim() {
         return Ok(());
     }
@@ -673,6 +679,8 @@ struct App {
     updater: updater::Updater,
     /// The bar said an update is installed (once).
     update_said: bool,
+    /// The installed version was started to take over (updater::restart).
+    update_restarted: bool,
     /// While an update downloads and installs: the orb split into six (which keeps the bar up)
     /// and the last percent shown.
     update_shown: Option<(orb::Activity, u64)>,
@@ -764,10 +772,11 @@ impl App {
         let ui_handle = UiHandle::new(cc.egui_ctx.clone());
         // Started by the computer at sign-in (autostart.rs), with setup done and the user told it
         // would: it starts asleep, silent and with nothing on screen (part K).
-        let start_asleep = std::env::args().any(|a| a == autostart::AT_SIGN_IN)
+        // Restarted into a new version while asleep (updater.rs): it stays asleep.
+        let start_asleep = (std::env::args().any(|a| a == updater::UPDATED)
+            || std::env::args().any(|a| a == autostart::AT_SIGN_IN) && cfg.start_told)
             && agreed
-            && cfg.connected()
-            && cfg.start_told;
+            && cfg.connected();
         // Panoram opens with a sound and the bar big in the middle of the screen: the intro the
         // first time (held until it ends, and kept as played only then), the start chime after
         // (straight to its spot, then a hello). Asleep, the same opening comes on waking.
@@ -801,11 +810,18 @@ impl App {
             .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), cfg.connected()));
         Self {
             agreeing,
-            updater: updater::Updater::spawn(cc.egui_ctx.clone()),
+            updater: {
+                // Checked again when the computer is locked or unlocked (screen_lock.rs).
+                let u = updater::Updater::spawn(cc.egui_ctx.clone());
+                let again = u.clone();
+                screen_lock::on_change(move || again.check_again());
+                u
+            },
             cfg,
             ui: ui_handle,
             engine: None,
             update_said: false,
+            update_restarted: false,
             update_shown: None,
             turned_on_at_start: false,
             start_asleep,
@@ -1005,6 +1021,9 @@ impl App {
         }
         tester::set_asleep(true);
         self.ui.status("Asleep");
+        self.updater.check_again();
+        // A version already installed takes over on the next frame (see update()).
+        ctx.request_repaint();
     }
 
     /// Pano is on and listening (not asleep, not off): what the tray icon shows as awake.
@@ -1185,9 +1204,10 @@ impl eframe::App for App {
                 care::Request::DeleteData => self.delete_data(ctx),
             }
         }
-        // An update on its way: the bar stays up with the six orbs and how far it is.
+        // An update on its way: the bar stays up with the six orbs and how far it is. Asleep,
+        // nothing shows: it installs quietly.
         match self.updater.state() {
-            updater::State::Installing(v) => {
+            updater::State::Installing(v) if self.sleeper.is_none() => {
                 let n = updater::percent() / 10 * 10;
                 if self.update_shown.as_ref().is_none_or(|(_, shown)| *shown != n) {
                     let guard = self.update_shown.take().map(|(g, _)| g).unwrap_or_else(orb::transfer);
@@ -1199,11 +1219,17 @@ impl eframe::App for App {
             _ if self.update_shown.take().is_some() => self.ui.clear_caption(),
             _ => {}
         }
-        // An update installed: said once, in green.
+        // An update installed: while Pano is asleep, the new version takes over at once (asleep
+        // too); while it's on, it's said once, in green, and waits for sleep.
         if let updater::State::Ready(v) = self.updater.state() {
-            if !self.update_said {
+            if self.sleeper.is_some() && !self.update_restarted {
+                self.update_restarted = true;
+                if let Err(e) = updater::restart() {
+                    self.ui.log(format!("Couldn't start Panoram {v}: {e:#}"));
+                }
+            } else if self.sleeper.is_none() && !self.update_said {
                 self.update_said = true;
-                self.ui.success(format!("Panoram {v} is installed. It starts the next time Panoram starts."));
+                self.ui.success(format!("Panoram {v} is installed. It starts the next time Pano goes to sleep."));
             }
         }
         if self.taskbar_button {
