@@ -263,6 +263,78 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   assert.ok(![...store.keys()].some((k) => k === `receipts/${first.record_id}.json` || k === `receipts/${renew.record_id}.json` || k === `installs/${first.install_id}.json`), "nothing about the member stays");
   assert.equal((await join(receipt(), "5.5.5.5")).status, 200);
 
+  // Projord's accounts service: a member whose Projord account is set to be deleted is paused
+  // (uploads refused with 423, so Panoram keeps them; "paused" in the record's metadata for the
+  // trainer), resumed exactly as before when the account is kept, and leaves when it's deleted.
+  {
+    globalThis.FixedLengthStream ??= class { constructor() { const t = new TransformStream(); this.readable = t.readable; this.writable = t.writable; } };
+    const { timingSafeEqual } = await import("node:crypto");
+    crypto.subtle.timingSafeEqual ??= (a, b) => timingSafeEqual(Buffer.from(a), Buffer.from(b));
+    env.PROJORD_TESTER_DELETION_KEY = "d".repeat(40);
+    const account = (body, key = env.PROJORD_TESTER_DELETION_KEY) =>
+      worker.fetch(new Request("https://x/v1/account", { method: "POST", body: JSON.stringify(body), headers: { authorization: `Bearer ${key}` } }), env);
+    const joined = receipt({ install_id: "00000000-0000-4000-8000-0000000000e1" });
+    const { token: tp, tester: mp } = await (await join(joined, "8.8.8.1")).json();
+    const renewed = receipt({ install_id: "00000000-0000-4000-8000-0000000000e1" });
+    assert.equal((await req("/v1/terms", "POST", { terms: TERMS_VERSION, agreement: renewed }, tp)).status, 200);
+    assert.equal(JSON.parse(store.get(`receipts/${renewed.record_id}.json`).body).member, mp, "the mark names the member");
+    const other = receipt({ install_id: "00000000-0000-4000-8000-0000000000e2" });
+    const { token: to, tester: mo } = await (await join(other, "8.8.8.2")).json();
+    const upTo = async (session, file, plain, token) => {
+      const bytes = await seal(plain);
+      return worker.fetch(Object.assign(new Request(`https://x/v1/upload/${session}/${file}`, { method: "PUT", body: bytes, headers: { authorization: `Bearer ${token}`, "content-length": String(bytes.length) }, duplex: "half" }), { cf: { country: "US" } }), env);
+    };
+    const sent = "20270104-090000-paint";
+    assert.equal((await upTo(sent, "video.h264", new Uint8Array(3000).fill(5), tp)).status, 200);
+    const reqA = "00000000-0000-4000-8000-00000000aaa1";
+    const reqB = "00000000-0000-4000-8000-00000000bbb1";
+
+    assert.equal((await account({ action: "pause", request_id: reqA, agreements: [joined.record_id] }, "x".repeat(40))).status, 404, "another key");
+    assert.equal((await account({ action: "stop", request_id: reqA, agreements: [] })).status, 400);
+    assert.equal((await account({ action: "pause", request_id: reqA, agreements: ["nope"] })).status, 400);
+    // An old mark, from before marks named the member, is found through the member records.
+    store.set(`receipts/${joined.record_id}.json`, { body: JSON.stringify({ at: "2026-12-24T00:00:00Z" }) });
+    let r = await account({ action: "pause", request_id: reqA, agreements: [joined.record_id, renewed.record_id, "00000000-0000-4000-8000-0000000000ff"] });
+    assert.deepEqual(await r.json(), { done: true, members: 1 });
+    assert.equal(JSON.parse(store.get(`receipts/${joined.record_id}.json`).body).member, mp, "and then names it");
+    assert.equal(store.get(`testers/${mp}.json`).meta.paused, "1");
+    assert.equal(store.get(`testers/${mo}.json`).meta.paused, undefined, "other members aren't touched");
+    r = await upTo("20270104-100000-paint", "video.h264", new Uint8Array(3000).fill(6), tp);
+    assert.equal(r.status, 423, "paused: not taken, so Panoram keeps it and tries later");
+    assert.equal((await r.json()).paused, true);
+    assert.ok(![...store.keys()].some((k) => k.includes("20270104-100000-paint")));
+    assert.equal((await (await req("/v1/me", "GET", null, tp)).json()).paused, true);
+    assert.equal((await (await req("/v1/me", "GET", null, to)).json()).paused, false);
+    assert.equal((await upTo("20270104-100000-paint", "video.h264", new Uint8Array(3000).fill(6), to)).status, 200, "other members send as before");
+    // What was sent stays while paused; agreeing again keeps the pause.
+    assert.ok(store.has(`recordings/${mp}/${sent}/video.h264`));
+    assert.equal((await req("/v1/terms", "POST", { terms: TERMS_VERSION, agreement: receipt({ install_id: "00000000-0000-4000-8000-0000000000e1" }) }, tp)).status, 200);
+    assert.equal(store.get(`testers/${mp}.json`).meta.paused, "1");
+    // Repeating is harmless; a resume by another request leaves this pause.
+    assert.deepEqual(await (await account({ action: "pause", request_id: reqA, agreements: [joined.record_id] })).json(), { done: true, members: 1 });
+    await account({ action: "resume", request_id: reqB, agreements: [joined.record_id] });
+    assert.equal(store.get(`testers/${mp}.json`).meta.paused, "1", "only the request that paused resumes");
+    // Kept: exactly as before, no new agreement.
+    const before = JSON.parse(store.get(`testers/${mp}.json`).body);
+    assert.deepEqual(await (await account({ action: "resume", request_id: reqA, agreements: [joined.record_id] })).json(), { done: true, members: 1 });
+    const after = JSON.parse(store.get(`testers/${mp}.json`).body);
+    assert.equal(store.get(`testers/${mp}.json`).meta.paused, undefined);
+    assert.equal(after.paused, undefined);
+    assert.deepEqual({ ...after }, (({ paused, ...rest }) => rest)(before));
+    assert.equal((await upTo("20270104-100000-paint", "video.h264", new Uint8Array(3000).fill(6), tp)).status, 200, "sending goes on");
+    // Deleted: the member leaves, as with DELETE /v1/me.
+    await account({ action: "pause", request_id: reqB, agreements: [renewed.record_id] });
+    r = await account({ action: "end", request_id: reqB, agreements: [renewed.record_id] });
+    assert.deepEqual(await r.json(), { done: true, members: 1 });
+    assert.ok(![...store.keys()].some((k) => k.includes(mp)), "every recording and record goes");
+    assert.ok(!store.has(`receipts/${joined.record_id}.json`) && !store.has("installs/00000000-0000-4000-8000-0000000000e1.json"));
+    assert.equal((await req("/v1/me", "GET", null, tp)).status, 401);
+    assert.deepEqual(await (await account({ action: "end", request_id: reqB, agreements: [renewed.record_id] })).json(), { done: true, members: 0 }, "again: nothing left, done");
+    assert.ok(store.has(`testers/${mo}.json`));
+    delete env.PROJORD_TESTER_DELETION_KEY;
+    assert.equal((await account({ action: "pause", request_id: reqA, agreements: [other.record_id] }, "")).status, 404, "unset: refused");
+  }
+
   // Several versions at once: copies showing version 4 (released before version 5) join, agree and
   // send screen recordings as before; conversation recordings come only from members on version 5
   // or later (version 6 adds launch events, which are in meta.json and need nothing here; version 7 changes no recording).

@@ -18,6 +18,16 @@ import { testerCheck } from "../../shared/health-checks.js";
 //   GET    /v1/skills/<program>          a trained skill, when there is one (HEAD to check for updates),
 //                                         with Projord's offline signature in x-panoram-skill-signature
 //
+// Projord's accounts service only (accountRoute), with PROJORD_TESTER_DELETION_KEY as bearer token:
+//   POST   /v1/account                   { action, request_id, agreements: [record_id, ...] }
+//     action "pause":  the Projord account is set to be deleted (30 days): each member who joined or
+//                      agreed with one of these Training Program agreements stays a member, but
+//                      uploads are refused (423) and the trainer leaves their recordings out
+//                      (the member record's "paused" metadata), until "resume" or "end";
+//     action "resume": the account was kept: the pause by that request_id ends, nothing else changes;
+//     action "end":    the account was deleted: each member leaves (as DELETE /v1/me).
+//   -> 200 { done: true, members: <how many members it found> }; repeating a call is harmless.
+//
 // Joining needs the agreement service's signed receipt for joining (kind "training"), made in the
 // last day. Each receipt joins one member once (receipts/<record_id>.json), and each copy of
 // Panoram (the receipt's install_id) is one member at a time (installs/<install_id>.json, deleted
@@ -148,13 +158,14 @@ export async function joiningReceiptOk(r, now = Date.now(), keys = RECEIPT_KEYS)
   }
 }
 
-/** Marks a receipt used; false if it was used already. (R2 has no compare-and-set:
+/** Marks a receipt used by `member`; false if it was used already. (R2 has no compare-and-set:
  * two joins with one receipt in the same instant could both pass; the join rate limit and the
- * one-member-per-copy check below keep that to a copy's own retry.) */
-async function useReceipt(env, r) {
+ * one-member-per-copy check below keep that to a copy's own retry.) The member is kept in the mark,
+ * so Projord's accounts service can find the member by the agreement's record id (accountRoute). */
+async function useReceipt(env, r, member) {
   const key = `receipts/${r.record_id}.json`;
   if (await env.BUCKET.head(key)) return false;
-  await env.BUCKET.put(key, JSON.stringify({ at: new Date().toISOString() }));
+  await env.BUCKET.put(key, JSON.stringify({ at: new Date().toISOString(), member }));
   return true;
 }
 
@@ -202,15 +213,16 @@ async function tester(request, env) {
   if (!ok) return null;
   // Someone who left has no record any more: their old token is dead too.
   const rec = await env.BUCKET.head(`testers/${m[1]}.json`);
-  return rec ? { id: m[1], terms: Number(rec.customMetadata?.terms) || 0 } : null;
+  return rec ? { id: m[1], terms: Number(rec.customMetadata?.terms) || 0, paused: rec.customMetadata?.paused === "1" } : null;
 }
 
-/** Writes a member's record, with the terms version they agreed to in its metadata (so the purge
- * and the trainer can list it without reading every record). */
+/** Writes a member's record, with the terms version they agreed to in its metadata, and "paused"
+ * while their Projord account waits to be deleted (so the purge and the trainer can list them
+ * without reading every record). */
 const putMember = (env, id, record) =>
   env.BUCKET.put(`testers/${id}.json`, JSON.stringify(record), {
     httpMetadata: { contentType: "application/json" },
-    customMetadata: { terms: String(record.terms) },
+    customMetadata: { terms: String(record.terms), ...(record.paused ? { paused: "1" } : {}) },
   });
 
 const country = (request) => (request.cf && request.cf.country) || "XX";
@@ -229,6 +241,91 @@ async function deletePrefix(env, prefix) {
     if (keys.length) await env.BUCKET.delete(keys);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
+}
+
+/** A member leaves: their record, every recording they sent, their inbox entries, usage and
+ * used-receipt marks are deleted, and their copy of Panoram may join again later. */
+async function leave(env, id) {
+  const o = await env.BUCKET.get(`testers/${id}.json`);
+  const rec = o ? await o.json() : {};
+  const install = rec.agreement?.install_id;
+  // Nothing about the member stays: the used-receipt marks go too (a receipt is good for a
+  // day only, so it can't be reused to make more members).
+  const used = (rec.receipts || []).filter((x) => UUID.test(String(x))).map((x) => `receipts/${x}.json`);
+  if (used.length) await env.BUCKET.delete(used);
+  await deletePrefix(env, `recordings/${id}/`);
+  await deletePrefix(env, `inbox/${id}/`);
+  await deletePrefix(env, `usage/${id}/`);
+  await env.BUCKET.delete(`testers/${id}.json`);
+  // The copy can join again later, with a new agreement (a used receipt stays used).
+  if (install && UUID.test(install)) await env.BUCKET.delete(`installs/${install}.json`);
+}
+
+/** The member who joined or agreed with the Training Program agreement `recordId`, or null (it
+ * was never used here, or the member left). Marks made before they named the member are found by
+ * reading the member records once, and then name it. */
+export async function memberOfAgreement(env, recordId) {
+  const mark = await env.BUCKET.get(`receipts/${recordId}.json`);
+  if (!mark) return null;
+  const used = await mark.json().catch(() => ({}));
+  if (used.member && UUID.test(String(used.member))) {
+    return (await env.BUCKET.head(`testers/${used.member}.json`)) ? used.member : null;
+  }
+  let cursor;
+  do {
+    const page = await env.BUCKET.list({ prefix: "testers/", cursor });
+    for (const o of page.objects) {
+      const id = o.key.slice("testers/".length, -".json".length);
+      const rec = await env.BUCKET.get(o.key);
+      if (rec && ((await rec.json()).receipts || []).includes(recordId)) {
+        await env.BUCKET.put(`receipts/${recordId}.json`, JSON.stringify({ ...used, member: id }));
+        return id;
+      }
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return null;
+}
+
+/** Projord's accounts service pauses, resumes or ends the members linked to a Projord account
+ * (POST /v1/account, described at the top). */
+export async function accountRoute(request, env, later) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail(400, "bad request");
+  }
+  const action = body?.action;
+  const requestId = String(body?.request_id || "");
+  const agreements = Array.isArray(body?.agreements) ? body.agreements.map((x) => String(x).toLowerCase()) : null;
+  if (!["pause", "resume", "end"].includes(action) || !UUID.test(requestId) || !agreements || agreements.length > 50 || !agreements.every((x) => UUID.test(x)))
+    return fail(400, "bad request");
+  const found = new Set();
+  for (const a of agreements) {
+    const id = await memberOfAgreement(env, a);
+    if (id) found.add(id);
+  }
+  for (const id of found) {
+    if (action === "end") {
+      await leave(env, id);
+      continue;
+    }
+    const o = await env.BUCKET.get(`testers/${id}.json`);
+    if (!o) continue;
+    const record = await o.json();
+    if (action === "pause") {
+      record.paused = { at: new Date().toISOString(), request_id: requestId };
+    } else {
+      // Only the pause this request made: a later deletion's pause stays.
+      if (!record.paused || (record.paused.request_id && record.paused.request_id !== requestId)) continue;
+      delete record.paused;
+    }
+    await putMember(env, id, record);
+  }
+  // What Projord AI's earlier rounds kept of their recordings goes too.
+  if (action === "end" && found.size) await later(deletedForTrainer(env));
+  return json({ done: true, members: found.size });
 }
 
 /** A folder- and URL-safe name, the same as Panoram's. */
@@ -478,6 +575,11 @@ export default {
     if (parts[0] !== "v1") return fail(404, "not found");
     const where = country(request);
 
+    if (parts[1] === "account" && parts.length === 2 && request.method === "POST") {
+      if (!(await bearerIs(request, env.PROJORD_TESTER_DELETION_KEY))) return fail(404, "not found");
+      return accountRoute(request, env, later);
+    }
+
     if (parts[1] === "admin" && parts.length === 3) {
       if (!(await trainerAccess(request, env))) return fail(404, "not found");
       return adminRoute(request, env, url, parts[2]);
@@ -508,7 +610,7 @@ export default {
         const was = (await bound.json()).member;
         const o = await env.BUCKET.get(`testers/${was}.json`);
         if (o) {
-          if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used to join.");
+          if (!(await useReceipt(env, r, was))) return fail(409, "That agreement was already used to join.");
           const record = await o.json();
           record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
           record.agreed = [...(record.agreed || []), { terms: body.terms, at: new Date().toISOString(), country: where }];
@@ -519,7 +621,7 @@ export default {
         }
       }
       const id = crypto.randomUUID();
-      if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used to join.");
+      if (!(await useReceipt(env, r, id))) return fail(409, "That agreement was already used to join.");
       const record = {
         joined: new Date().toISOString(),
         country: where,
@@ -568,7 +670,7 @@ export default {
       // The same copy that joined.
       if (record.agreement && record.agreement.install_id !== r.install_id)
         return fail(403, "Projord couldn't confirm your agreement to the Training Program Terms.");
-      if (!(await useReceipt(env, r))) return fail(409, "That agreement was already used.");
+      if (!(await useReceipt(env, r, id))) return fail(409, "That agreement was already used.");
       record.receipts = [...(record.receipts || []), r.record_id].slice(-50);
       const now = new Date().toISOString();
       record.agreed = [...(record.agreed || []), { terms: body.terms, at: now, country: where }];
@@ -581,21 +683,9 @@ export default {
 
     if (parts[1] === "me" && parts.length === 2) {
       if (request.method === "GET")
-        return json({ allowed_here: !BLOCKED.has(where), sent_today: await sentToday(env, id), max_day: MAX_DAY });
+        return json({ allowed_here: !BLOCKED.has(where), sent_today: await sentToday(env, id), max_day: MAX_DAY, paused: member.paused });
       if (request.method === "DELETE") {
-        const o = await env.BUCKET.get(`testers/${id}.json`);
-        const rec = o ? await o.json() : {};
-        const install = rec.agreement?.install_id;
-        // Nothing about the member stays: the used-receipt marks go too (a receipt is good for a
-        // day only, so it can't be reused to make more members).
-        const used = (rec.receipts || []).filter((x) => UUID.test(String(x))).map((x) => `receipts/${x}.json`);
-        if (used.length) await env.BUCKET.delete(used);
-        await deletePrefix(env, `recordings/${id}/`);
-        await deletePrefix(env, `inbox/${id}/`);
-        await deletePrefix(env, `usage/${id}/`);
-        await env.BUCKET.delete(`testers/${id}.json`);
-        // The copy can join again later, with a new agreement (a used receipt stays used).
-        if (install && UUID.test(install)) await env.BUCKET.delete(`installs/${install}.json`);
+        await leave(env, id);
         // What Projord AI's earlier rounds kept of their recordings goes too.
         await later(deletedForTrainer(env));
         return json({ deleted: true });
@@ -616,6 +706,9 @@ export default {
       if (!SESSION.test(session) || !FILES.has(file)) return fail(400, "bad name");
       if (BLOCKED.has(where)) return fail(451, "Uploads aren't accepted from the EU, UK or Switzerland.");
       if (member.terms < KEEP_FROM) return fail(409, "The Training Terms changed: agree to the new ones to send recordings.");
+      // The member's Projord account is set to be deleted: nothing is taken until it's kept. 423
+      // isn't 401, 451 or a 2xx, so every Panoram keeps the recording and tries again later.
+      if (member.paused) return json({ error: "Your Projord account is set to be deleted, so the Training Program is paused.", paused: true }, 423);
       const size = Number(request.headers.get("content-length"));
       if (!Number.isFinite(size) || size <= 0) return fail(411, "size needed");
       if (size > MAX_FILE) return fail(413, "file too large");
