@@ -3799,7 +3799,7 @@ mod tests {
     #[test]
     fn moves_off_what_matters_unless_the_user_has_it() {
         let mut bar = Bar::new(1.0, AREA);
-        let m = shown(1, "Sign in, and if it shows this code, press Approve.", true, Tone::Normal);
+        let m = shown(1, "I've opened the sign-in page. Sign in there, and I'll carry on.", true, Tone::Normal);
         run(&mut bar, 1.5, QUIET, false, &m);
         let here = |b: &Bar| [b.x.p, b.y.p, b.x.p + b.w.p, b.y.p + b.h.p];
         let covered = here(&bar);

@@ -233,7 +233,7 @@ pub fn says_signed_in(heard: &str) -> bool {
 
 /// They said they'd finished signing in, but Projord hasn't heard yet.
 pub fn sign_in_not_yet(code: &str) -> (String, String) {
-    let line = "Not yet. Sign in, and if it shows this code, press Approve.";
+    let line = "Not yet. Sign in on the page, and I'll carry on.";
     with_code(line.to_string(), line.to_string(), code)
 }
 
@@ -493,7 +493,7 @@ pub fn connected_line(c: &Connection) -> String {
 
 /// Said once the sign-in page is open. `code` as shown, `spoken` as said.
 pub fn sign_in_page_line(code: &str) -> (String, String) {
-    let line = "I've opened the sign-in page. Sign in, and if it shows this code, press Approve.";
+    let line = "I've opened the sign-in page. Sign in there, and I'll carry on.";
     with_code(line.to_string(), line.to_string(), code)
 }
 

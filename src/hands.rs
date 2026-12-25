@@ -475,8 +475,17 @@ const SLOW_TEXT_BOXES: &[&str] = &["RichEditD2DPT"];
 /// Pause between characters in those: 15 ms was exact in testing; 5 ms still dropped a letter.
 const SLOW_TYPE_GAP_MS: u64 = 15;
 
+/// Why a click or key press can't happen: the system hasn't let Panoram use the keyboard and mouse.
+pub const NO_INPUT: &str = if cfg!(target_os = "macos") {
+    "Panoram isn't allowed to use the keyboard and mouse yet. Turn on Panoram in System Settings, Privacy & Security, Accessibility."
+} else {
+    "Panoram can't use the keyboard and mouse right now."
+};
+
 pub struct Hands {
-    enigo: Enigo,
+    /// The keyboard and mouse, once the system lets Panoram use them (on macOS, Accessibility):
+    /// without them a task still looks and answers; a step that clicks or types says what's missing.
+    enigo: Option<Enigo>,
     pointer: Option<std::sync::Arc<crate::pointer::Pointer>>,
     /// Panoram's own virtual touch device: plain clicks go through it and leave your mouse alone.
     touch: Option<crate::touch::Touch>,
@@ -498,7 +507,9 @@ impl Drop for Hands {
     /// A task that ends (or is stopped) with the left button down doesn't leave it pressed.
     fn drop(&mut self) {
         if self.mouse_down {
-            let _ = self.enigo.button(Button::Left, Direction::Release);
+            if let Some(e) = self.enigo.as_mut() {
+                let _ = e.button(Button::Left, Direction::Release);
+            }
         }
     }
 }
@@ -510,7 +521,8 @@ impl Hands {
         }
         crate::userinput::start();
         // Every event carries Panoram's stamp, so recordings can tell it from the person's (actor.rs).
-        let enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("input init: {e}"))?;
+        // Without the permission, the task goes on: only clicking and typing wait for it (`input`).
+        let enigo = Enigo::new(&enigo::Settings { open_prompt_to_get_permissions: false, ..crate::actor::enigo_settings() }).ok();
         let touch = if std::env::var_os("PANORAM_REAL_MOUSE").is_some() {
             None
         } else {
@@ -593,14 +605,25 @@ impl Hands {
         }
     }
 
+    /// The keyboard and mouse, tried again if the system refused them when the task started (the
+    /// person may have turned the permission on since); without the system prompt again.
+    fn input(&mut self) -> Result<&mut Enigo> {
+        input_of(&mut self.enigo)
+    }
+
+    /// Where the mouse is, when Panoram may use it.
+    fn location(&self) -> Option<(i32, i32)> {
+        self.enigo.as_ref().and_then(|e| e.location().ok())
+    }
+
     /// Run `f` with the real mouse, then put your cursor back where it was.
     fn borrow_mouse(&mut self, f: impl FnOnce(&mut Enigo) -> Result<()>) -> Result<()> {
-        let saved = self.enigo.location().ok();
-        let r = f(&mut self.enigo);
+        let saved = self.location();
+        let r = f(self.input()?);
         // Let the target window receive the input before the cursor leaves it.
         sleep(Duration::from_millis(30));
-        if let Some(p) = saved {
-            let _ = self.enigo.move_mouse(p.0, p.1, Coordinate::Abs);
+        if let (Some(p), Some(e)) = (saved, self.enigo.as_mut()) {
+            let _ = e.move_mouse(p.0, p.1, Coordinate::Abs);
         }
         r
     }
@@ -615,7 +638,7 @@ impl Hands {
     pub fn cursor(&self, scale: f64) -> Result<(i64, i64)> {
         let (x, y) = match self.last_at {
             Some(p) => p,
-            None => self.enigo.location().map_err(|e| anyhow!("{e}"))?,
+            None => self.location().ok_or_else(|| anyhow!("{NO_INPUT}"))?,
         };
         let k = scale / self.ipp;
         Ok(((x as f64 * k).round() as i64, (y as f64 * k).round() as i64))
@@ -634,7 +657,7 @@ impl Hands {
         // (screen_guard.rs). Below the AI, so no prompt or model changes it.
         let k = self.ipp / scale;
         let to_input = |(x, y): (i64, i64)| (((x as f64) * k).round() as i32, ((y as f64) * k).round() as i32);
-        let here = self.last_at.or_else(|| self.enigo.location().ok()).unwrap_or((0, 0));
+        let here = self.last_at.or_else(|| self.location()).unwrap_or((0, 0));
         // Safeguard: a security warning on screen (a dangerous site, a scam page, an unknown
         // program, an administrator prompt, an antivirus alert, a lookalike sign-in page) stops
         // the keyboard and mouse until the user's spoken yes (stop_signs.rs).
@@ -684,7 +707,7 @@ impl Hands {
         // Panoram's own cursor position: where it last acted, else where your mouse is.
         let here = self
             .last_at
-            .or_else(|| self.enigo.location().ok())
+            .or_else(|| self.location())
             .unwrap_or((0, 0));
         match action {
             Action::Click {
@@ -707,9 +730,9 @@ impl Hands {
                 let tapped = match (self.touch.as_ref(), *button) {
                     (Some(t), Button::Left) if *count == 1 && mods.is_empty() => t.tap(target.0, target.1),
                     (Some(t), Button::Left | Button::Right) if t.has_pen() => {
-                        press_all(&mut self.enigo, mods, Direction::Press)?;
+                        press_all(input_of(&mut self.enigo)?, mods, Direction::Press)?;
                         let ok = t.pen_taps(target.0, target.1, *count as u32, *button == Button::Right);
-                        press_all(&mut self.enigo, mods, Direction::Release)?;
+                        press_all(input_of(&mut self.enigo)?, mods, Direction::Release)?;
                         ok
                     }
                     _ => false,
@@ -745,9 +768,9 @@ impl Hands {
                     })
                     .collect();
                 if let Some(t) = self.touch.as_ref().filter(|t| t.has_pen()) {
-                    press_all(&mut self.enigo, mods, Direction::Press)?;
+                    press_all(input_of(&mut self.enigo)?, mods, Direction::Press)?;
                     let ok = t.pen_stroke(&path, 25);
-                    press_all(&mut self.enigo, mods, Direction::Release)?;
+                    press_all(input_of(&mut self.enigo)?, mods, Direction::Release)?;
                     if ok {
                         return Ok(());
                     }
@@ -773,14 +796,14 @@ impl Hands {
             Action::MouseMove(p) => {
                 let (x, y) = to_phys(*p);
                 self.last_at = Some((x, y));
-                self.enigo.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
+                self.input()?.move_mouse(x, y, Coordinate::Abs).map_err(err)?;
             }
             Action::MouseDown => {
-                self.enigo.button(Button::Left, Direction::Press).map_err(err)?;
+                self.input()?.button(Button::Left, Direction::Press).map_err(err)?;
                 self.mouse_down = true;
             }
             Action::MouseUp => {
-                self.enigo.button(Button::Left, Direction::Release).map_err(err)?;
+                self.input()?.button(Button::Left, Direction::Release).map_err(err)?;
                 self.mouse_down = false;
             }
             Action::Scroll {
@@ -845,7 +868,7 @@ impl Hands {
                         vec![chunk.iter().collect()]
                     };
                     for s in pieces {
-                        let r = self.enigo.text(&s).map_err(err);
+                        let r = self.input().and_then(|e| e.text(&s).map_err(err));
                         if r.is_err() {
                             self.give_back(yours);
                         }
@@ -863,7 +886,7 @@ impl Hands {
                     if self.stopped() {
                         break;
                     }
-                    r = tap_combo(&mut self.enigo, combo);
+                    r = self.input().and_then(|e| tap_combo(e, combo));
                     if r.is_err() {
                         break;
                     }
@@ -875,7 +898,7 @@ impl Hands {
             Action::HoldKey { combo, secs } => {
                 self.wait_for_your_typing();
                 let yours = self.focus_for_keys();
-                let r = press_all(&mut self.enigo, combo, Direction::Press);
+                let r = self.input().and_then(|e| press_all(e, combo, Direction::Press));
                 if r.is_ok() {
                     // In small steps, so a stopped task lets go at once.
                     let until = std::time::Instant::now() + Duration::from_secs_f64(*secs);
@@ -883,7 +906,7 @@ impl Hands {
                         sleep(Duration::from_millis(25).min(until.saturating_duration_since(std::time::Instant::now())));
                     }
                 }
-                let r2 = press_all(&mut self.enigo, combo, Direction::Release);
+                let r2 = self.input().and_then(|e| press_all(e, combo, Direction::Release));
                 self.give_back(yours);
                 r?;
                 r2?;
@@ -949,6 +972,22 @@ impl Hands {
         }
         Ok(())
     }
+}
+
+/// [`Hands::input`] on the field alone, so it can be borrowed beside the others.
+fn input_of(slot: &mut Option<Enigo>) -> Result<&mut Enigo> {
+    if slot.is_none() {
+        if !crate::input_gate::allowed() {
+            return Err(anyhow!("the keyboard and mouse aren't used under tests"));
+        }
+        // The system's own question (macOS: Accessibility) comes the first time a step needs the
+        // keyboard or mouse in a run, not before; after that the step only says what's missing.
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let ask = !ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let settings = enigo::Settings { open_prompt_to_get_permissions: ask, ..crate::actor::enigo_settings() };
+        *slot = Some(Enigo::new(&settings).map_err(|e| anyhow!("{NO_INPUT} ({e})"))?);
+    }
+    Ok(slot.as_mut().expect("set above"))
 }
 
 fn press_all(e: &mut Enigo, keys: &[Key], dir: Direction) -> Result<()> {

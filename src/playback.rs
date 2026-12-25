@@ -49,6 +49,22 @@ impl Playback {
     /// Records the speakers in use now into this, for as long as the stream is kept. Err where
     /// that isn't possible.
     pub(crate) fn open(&self, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
+        // macOS asks for "Screen & System Audio Recording" the moment the speakers are recorded.
+        // That's asked only when something needs it (a task's first look at the screen), so until
+        // it's on this records nothing, and opens once it is: the streams are opened again then.
+        #[cfg(target_os = "macos")]
+        if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+            let lost = lost.clone();
+            let _ = std::thread::Builder::new().name("playback permission".into()).spawn(move || {
+                while !lost.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_secs(30));
+                    if objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+                        lost.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
+            return Err("waits for Screen & System Audio Recording".into());
+        }
         let (device, config) = if cfg!(any(windows, target_os = "macos")) {
             // Opening the speakers as an input records what they play.
             let d = crate::audio_devices::output().ok_or("no speakers")?;
