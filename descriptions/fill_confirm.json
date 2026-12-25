@@ -37,59 +37,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "This tool handles data entry workflows by allowing users to confirm and apply fill operations, undo recent changes, save reusable jobs, and execute those saved jobs against specific files.",
+  "fact": "This tool manages the lifecycle of data filling operations by confirming writes to files, enabling undo functionality, saving jobs for future reuse, and executing saved jobs with automatic file matching.",
   "fact_code_sha256": "453f4be3d501cff693ab5175f43a28e2f664ec3a91b94f52a88b44cce0e05887",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "fact_score": {
-    "judge": [
-      "local",
-      "qwen3.5-9b"
-    ],
-    "tasks": [
-      "check-fill_confirm-0"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 3,
-    "failed": {
-      "check-fill_confirm-0": [
-        "Pano can read data files, fill Excel sheets with previews, and save those steps as reusable jobs. It also moves data between files and spreadsheets without needing AI.",
-        "I can move data between files and spreadsheets by finding, previewing, and filling Excel sheets from other sources, and I can save those steps as jobs to run later."
-      ]
-    },
-    "answers": [
-      {
-        "question": "How does this tool handle data entry workflows?",
-        "said": [
-          {
-            "right": false,
-            "answer": "Pano can read data files, fill Excel sheets with previews, and save those steps as reusable jobs. It also moves data between files and spreadsheets without needing AI."
-          },
-          {
-            "right": false,
-            "answer": "I can move data between files and spreadsheets by finding, previewing, and filling Excel sheets from other sources, and I can save those steps as jobs to run later."
-          },
-          {
-            "right": true,
-            "answer": "I can help you find and read data files, then fill spreadsheets from them after showing a preview. You can undo the last fill or save it as a job to run again on newer files."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "How does this tool handle data entry workflows?",
-        "answer_has": [
-          "confirm",
-          "undo",
-          "save_job"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
 }

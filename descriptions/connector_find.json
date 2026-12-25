@@ -35,5 +35,47 @@
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-connector_find-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, can you find a service to connect my device to the internet?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can help you connect to your existing internet service or set up a local network, but I cannot create a service that gives you internet access from scratch. I can also control devices that are alrea"
+          },
+          {
+            "right": true,
+            "answer": "I can help you connect your smart devices like lights or speakers to the internet, but I can't directly set up an internet connection for your computer or phone itself. You'd need to connect those thr"
+          },
+          {
+            "right": true,
+            "answer": "I can help you connect to services like Philips Hue or Sonos, but I cannot set up a general internet connection for your device."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you find a service to connect my device to the internet?",
+        "answer_has": [
+          "connector_find"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

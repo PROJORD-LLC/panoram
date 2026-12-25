@@ -21,10 +21,10 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The tool validates a requested window ID against a known list to ensure context alignment before attempting to focus the specified application window.",
+  "fact": "The tool validates window IDs against the target application context before attempting to focus, ensuring the correct window is selected even if multiple windows exist or the requested app isn't currently running.",
   "fact_code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "7c8562c7a7e945efe308609fc940f00a32f43ff983bb55f7831e2d0a8306869e"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
 }
