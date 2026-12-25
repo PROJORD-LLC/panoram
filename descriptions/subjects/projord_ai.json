@@ -1,0 +1,54 @@
+{
+  "subject": "projord_ai",
+  "sources": [
+    {
+      "file": "src/projord.rs",
+      "start": "pub const ROUTES:"
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub const LUNA:"
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub const SONNET:"
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub const OWN_MODEL:"
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "fn own_model_place("
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub fn routes_with("
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub fn pick("
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub fn chain_with("
+    },
+    {
+      "file": "src/projord.rs",
+      "start": "pub fn question_chain_with("
+    },
+    {
+      "file": "src/agent.rs",
+      "start": "let mut chain = if exploring {"
+    }
+  ],
+  "code_sha256": "f29807cc598b4a105e7c6c2dd7e015d8647e0bb5983dafdc33ab979ed0a87840",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "made": "2026-12-24",
+  "fact": "This component configures and manages a dynamic chain of AI service providers, selecting specific models based on difficulty levels and user preferences while integrating local or remote options.",
+  "fact_code_sha256": "f29807cc598b4a105e7c6c2dd7e015d8647e0bb5983dafdc33ab979ed0a87840",
+  "fact_examples_sha256": "f44823e5667c518f8d6112e0b9adec23d61af503f226f95ba3ebb78d399c4545",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "d0c241642fd9449e1c58b2ac3b60caac913ebea97065c532069a231b36bac6ca"
+}
