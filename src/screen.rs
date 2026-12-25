@@ -154,6 +154,7 @@ pub fn capture() -> Result<Shot> {
         (full, boxes.join().unwrap_or_default())
     });
     let mut full = full?;
+    crate::playback::screen_allowed();
     let origin = primary_monitor().ok().map(|m| (m.x().unwrap_or(0), m.y().unwrap_or(0))).unwrap_or((0, 0));
     crate::redact::picture_with(&mut full, origin, 1.0, boxes);
     let scale = scale_for(full.width(), full.height());

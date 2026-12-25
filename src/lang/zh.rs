@@ -37,7 +37,5 @@ pub static LANG: Language = Language {
     verbs: &["打开", "关闭", "关掉", "点击", "按", "输入", "搜索", "滚动", "播放", "暂停", "复制", "粘贴", "保存", "发送", "切换到", "最小化", "选择", "刷新"],
     offer_yes: &["shi", "shir", "dui", "duh way", "hao", "hao de", "ke yi", "hang"],
     verbs_last: false,
-    topic_stops: &["给", "和", "然后", "在", "的", "到", "跟", "关于", "吧", "吗"],
-    rude: &["操", "肏", "他妈", "妈的", "傻逼", "屌", "婊子", "色情", "性爱", "裸", "杀", "毒品", "鸡巴"],
     text: include_str!("text/zh.tsv"),
 };

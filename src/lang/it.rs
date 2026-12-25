@@ -37,7 +37,5 @@ pub static LANG: Language = Language {
     verbs: &["apri", "chiudi", "clicca", "premi", "scrivi", "cerca", "scorri", "metti", "avvia", "riproduci", "copia", "incolla", "salva", "invia", "manda", "vai", "riduci", "seleziona", "ricarica"],
     offer_yes: &["si", "see", "sea", "certo", "va bene", "chair to"],
     verbs_last: false,
-    topic_stops: &["di", "del", "della", "a", "al", "alla", "per", "con", "su", "sul", "in", "nel", "da", "dal", "e", "o", "che", "ora", "adesso", "oggi", "domani"],
-    rude: &["cazzo", "merda", "stronz", "puttan", "troia", "vaffan", "coglion", "figa", "porno", "sesso", "nud", "uccid", "droga"],
     text: include_str!("text/it.tsv"),
 };

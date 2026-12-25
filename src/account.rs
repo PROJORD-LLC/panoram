@@ -443,15 +443,6 @@ pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
     }
 }
 
-/// The short code as Pano says it: "W D J B, M J H T".
-pub fn spoken_code(code: &str) -> String {
-    code.split(['-', ' '])
-        .filter(|p| !p.is_empty())
-        .map(|p| p.chars().map(String::from).collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// A current access token for Projord's services, refreshing it when it's about to run out.
 /// Ok(None) when nobody is signed in, or the session ended (signed out elsewhere, password
 /// changed, or 60 days unused); the sign-in on this computer is then forgotten.
@@ -713,6 +704,5 @@ mod tests {
         let mut short = ok.clone();
         short["device_code"] = "short".into();
         assert!(parse_device_start(&short).is_none());
-        assert_eq!(spoken_code("WDJB-MJHT"), "W D J B, M J H T");
     }
 }

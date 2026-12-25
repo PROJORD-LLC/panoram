@@ -13,6 +13,19 @@ use std::time::{Duration, Instant};
 /// How much recent playback to keep.
 const KEEP: Duration = Duration::from_secs(30);
 
+/// macOS: the streams waiting for Screen & System Audio Recording, opened again by [`screen_allowed`].
+#[cfg(target_os = "macos")]
+static WAITING: Mutex<Option<crate::audio_devices::Lost>> = Mutex::new(None);
+
+/// A picture of the screen was just taken, so the permission is on: on macOS, the speakers start
+/// being recorded if they were waiting for it. Nothing elsewhere.
+pub fn screen_allowed() {
+    #[cfg(target_os = "macos")]
+    if let Some(lost) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        lost.store(true, Ordering::SeqCst);
+    }
+}
+
 /// What the speakers play, kept whichever speakers are in use: it's recorded again from new ones
 /// as they're picked (audio_devices.rs `hold`). A clone shares the same recording.
 #[derive(Clone)]
@@ -51,18 +64,12 @@ impl Playback {
     pub(crate) fn open(&self, lost: &crate::audio_devices::Lost) -> Result<cpal::Stream, String> {
         // macOS asks for "Screen & System Audio Recording" the moment the speakers are recorded.
         // That's asked only when something needs it (a task's first look at the screen), so until
-        // it's on this records nothing, and opens once it is: the streams are opened again then.
+        // it's on this records nothing. macOS gives no notice when it's turned on, so the streams
+        // are opened again on the next event that shows it is: a picture of the screen taken
+        // (screen.rs calls [`screen_allowed`]).
         #[cfg(target_os = "macos")]
         if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
-            let lost = lost.clone();
-            let _ = std::thread::Builder::new().name("playback permission".into()).spawn(move || {
-                while !lost.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_secs(30));
-                    if objc2_core_graphics::CGPreflightScreenCaptureAccess() {
-                        lost.store(true, Ordering::SeqCst);
-                    }
-                }
-            });
+            *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(lost.clone());
             return Err("waits for Screen & System Audio Recording".into());
         }
         let (device, config) = if cfg!(any(windows, target_os = "macos")) {
