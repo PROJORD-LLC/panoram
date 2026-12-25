@@ -410,10 +410,21 @@ fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
     })
 }
 
-/// Starts a browser sign-in: `POST /api/device/start`.
+/// Starts a browser sign-in: `POST /api/device/start`, saying which system this is, so the
+/// sign-in page opened on this computer approves it without asking to compare codes (the
+/// accounts service's worker/device-place.js). The same on every system.
 pub fn device_start() -> Result<DeviceSignIn> {
-    let (_, body) = post("/api/device/start", serde_json::json!({}))?;
+    let (_, body) = post("/api/device/start", serde_json::json!({ "platform": platform() }))?;
     parse_device_start(&body).ok_or_else(|| anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."))
+}
+
+/// This system as the accounts service names it.
+fn platform() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        _ => "linux",
+    }
 }
 
 /// Asks whether the browser sign-in was approved: `POST /api/device/token`. When it was, the
