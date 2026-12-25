@@ -17,7 +17,7 @@
   "fact": "The tool enables an ongoing mode that removes step limits, allowing the AI to continue acting indefinitely until the user explicitly commands it to stop.",
   "fact_code_sha256": "5dc7b2fd6f81a9305f4597bdcd52a20d1592ee43562b52f989c2439bf18f22d6",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
@@ -62,5 +62,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }

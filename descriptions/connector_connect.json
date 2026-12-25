@@ -97,5 +97,8 @@
     ]
   },
   "fact_use": true,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-25"
 }
