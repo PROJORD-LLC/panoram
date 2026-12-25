@@ -26,5 +26,55 @@
   "fact_examples_sha256": "f44823e5667c518f8d6112e0b9adec23d61af503f226f95ba3ebb78d399c4545",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "d0c241642fd9449e1c58b2ac3b60caac913ebea97065c532069a231b36bac6ca"
+  "fact_instruction_sha256": "d0c241642fd9449e1c58b2ac3b60caac913ebea97065c532069a231b36bac6ca",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-languages-0"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "check-languages-0": [
+        "I support eight languages, but I can only agree to terms in English.",
+        "I support eight languages in total, including English with four different voices. Let me know if you'd like to hear a sample or switch to another one!",
+        "I can work in eight languages and four English voices. Just ask if you'd like to hear a sample of any one."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, what languages do you support?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I support eight languages, but I can only agree to terms in English."
+          },
+          {
+            "right": false,
+            "answer": "I support eight languages in total, including English with four different voices. Let me know if you'd like to hear a sample or switch to another one!"
+          },
+          {
+            "right": false,
+            "answer": "I can work in eight languages and four English voices. Just ask if you'd like to hear a sample of any one."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, what languages do you support?",
+        "answer_has": [
+          "Spanish",
+          "French",
+          "Japanese"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
