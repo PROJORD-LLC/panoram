@@ -95,8 +95,9 @@
     "examples_sha256": "85cfb4b769772a118b34f7ff2ca43d7fd3d72ee996c94d126b24cf6dbf68a3a2",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-24",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-24"
   },
   "Stopped": {
     "sound": "Stopped",
@@ -171,8 +172,9 @@
     "examples_sha256": "c79478d839fda59c1d1212e1065d69d0769ae4733071ad4293544a4326034038",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-24",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-24"
   },
   "TaskFinished": {
     "sound": "TaskFinished",
