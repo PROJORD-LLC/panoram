@@ -42,7 +42,9 @@ pub fn ask_for_call(question: &str, doing: &str) -> anyhow::Result<()> {
     crate::screen_guard::ask_spoken(question, doing)
 }
 
-/// The same outside a task (connecting a service the user named, connectors/mod.rs).
+/// The same outside a task, for something the user asked for by voice that's hard to take back:
+/// connecting a service the user named (connectors/mod.rs), deleting their Projord account
+/// (care.rs, a delete: the account switches off at once and is deleted in 30 days).
 pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
 }

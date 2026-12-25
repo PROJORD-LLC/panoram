@@ -226,7 +226,7 @@ fn parse_explore(v: &Value) -> [f32; 3] {
 /// the task goes on with the usual models.
 pub fn explores(level: Level) -> bool {
     let share = EXPLORE.lock().map(|e| e[level_index(level)]).unwrap_or(0.0);
-    explores_with(share, OWN_MODEL_ON.load(Ordering::Relaxed), crate::tester::joined() && !crate::tester::paused(), draw())
+    explores_with(share, OWN_MODEL_ON.load(Ordering::Relaxed), crate::tester::joined() && !crate::tester::paused() && !crate::tester::account_held(), draw())
 }
 
 fn explores_with(share: f32, own: bool, member: bool, draw: f32) -> bool {

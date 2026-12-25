@@ -224,10 +224,11 @@ impl Config {
     }
 
     /// Setup is finished: the terms agreed, and the Projord account signed in, or waiting to be
-    /// made when the connection is back (account.rs), or signed out on purpose. Cheap: called
-    /// every frame.
+    /// made when the connection is back (account.rs), or signed out on purpose, or set to be
+    /// deleted (no new account is made meanwhile). Cheap: called every frame.
     pub fn set_up(&self) -> bool {
-        self.terms_accepted() && (self.connected() || crate::account::waiting() || crate::account::signed_out_by_choice())
+        self.terms_accepted()
+            && (self.connected() || crate::account::waiting() || crate::account::signed_out_by_choice() || crate::account::deletion_pending())
     }
 }
 

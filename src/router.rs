@@ -66,7 +66,7 @@ pub const CONTROLS: &[&str] = &[
     "turn on taking over", "turn off share usage data", "turn on share usage data", "start with my computer",
     "don't start with my computer", "what models are there", "sign in to projord", "show the chat",
     "how much usage do i have left", "what plans are there", "how much is PLAN", "credit packs", "show me the plans",
-    "how much have i spent", "send my log", "delete my data", "show my lessons", "forget what you've learned", "what's my name", "forget my name",
+    "how much have i spent", "send my log", "delete my data", "delete my account", "keep my account", "show my lessons", "forget what you've learned", "what's my name", "forget my name",
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
@@ -352,6 +352,9 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "make yourself sound like a robot", None, "pano"),
     (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
     (&[], &[], "what kind of plans do you guys have", None, "pano"),
+    // The Projord account by voice (Dec 25, 2026): deleting it asks first; keeping it undoes that.
+    (&[], &[], "I want to get rid of my Projord account entirely", None, "pano"),
+    (&[], &[], "actually I changed my mind, don't delete my Projord account after all", None, "pano"),
     // Ad Skipper, Projord's own connector (Dec 23, 2026): on until told otherwise. One ad is a task.
     (&[], &[], "from now on just hit skip on the youtube ads for me", None, "pano"),
     (&[], &[], "I don't want you skipping ads anymore", None, "pano"),

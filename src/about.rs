@@ -462,7 +462,7 @@ fn recording_answer() -> String {
             )
         };
     }
-    let training = crate::tester::joined() && crate::tester::terms_current() && !crate::tester::paused();
+    let training = crate::tester::joined() && crate::tester::terms_current() && !crate::tester::paused() && !crate::tester::account_held();
     if training {
         if let Some(p) = crate::tester::live().recording {
             return format!("Yes, I'm recording {p} to help train me. You can pause me anytime.");

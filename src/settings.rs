@@ -130,7 +130,7 @@ pub fn list() -> String {
     let v = view();
     let training = if !crate::tester::joined() {
         "not joined"
-    } else if crate::tester::paused() {
+    } else if crate::tester::paused() || crate::tester::account_held() {
         "joined, paused"
     } else {
         "joined"

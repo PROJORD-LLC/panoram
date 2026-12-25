@@ -409,3 +409,21 @@ Forgotten. The file is in the trash.	已忘掉。文件在回收站里。
 Forgotten.	已忘掉。
 I couldn't forget them: {}. Nothing was deleted.	我没能忘掉它们：{}。没有删除任何东西。
 Let's finish setting up first.	我们先完成设置吧。
+Your Projord account switches off now, and in 30 days it's deleted with everything in it: settings, connections, usage and plans.	你的 Projord 账户现在就会停用，30 天后连同其中的一切被删除：设置、连接、用量和套餐。
+Your Training Program recording pauses until then.	在那之前，你的训练计划录制会暂停。
+You can ask me to keep it before then. Should I delete your account?	在那之前，你可以让我保留它。要删除你的账户吗？
+Your account stays as it is.	你的账户保持不变。
+This computer isn't signed in to a Projord account, so there's nothing to delete.	这台电脑没有登录 Projord 账户，所以没有可删除的内容。
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com. I've opened the page.	你的 Projord 账户用邮箱登录，所以要在 accounts.projord.com 上删除。我已经打开了页面。
+Your Projord account signs in with your email, so it's deleted on accounts.projord.com, on the Delete account page.	你的 Projord 账户用邮箱登录，所以要在 accounts.projord.com 的删除账户页面上删除。
+Your Projord account is already set to be deleted. If you'd like it back, just ask me to keep it.	你的 Projord 账户已经安排删除。如果想要回来，告诉我保留它就行。
+Your Projord account isn't set to be deleted, so there's nothing to undo.	你的 Projord 账户没有安排删除，所以没有什么要撤销的。
+Kept. Your Projord account is back, just as it was.	已保留。你的 Projord 账户回来了，和原来一样。
+Your Training Program recording picks up again too.	你的训练计划录制也恢复了。
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted on {}, unless you ask me to keep it.	好了。你的 Projord 账户已停用，这台电脑也已退出登录。它将在 {} 被删除，除非你让我保留它。
+Done. Your Projord account is switched off, and this computer is signed out. It will be deleted in 30 days, unless you ask me to keep it.	好了。你的 Projord 账户已停用，这台电脑也已退出登录。它将在 30 天后被删除，除非你让我保留它。
+I couldn't delete your account just now: {} Nothing changed.	我现在没能删除你的账户：{} 什么都没有改变。
+Your Projord account is already set to be deleted on {}. If you'd like it back, just ask me to keep it.	你的 Projord 账户已经安排在 {} 删除。如果想要回来，告诉我保留它就行。
+I couldn't keep your account just now: {}	我现在没能保留你的账户：{}
+Your Projord account is set to be deleted, so I can't do that. If you'd like it back, just ask me to keep it.	你的 Projord 账户已安排删除，所以我做不了这件事。如果想要回来，告诉我保留它就行。
+Your Projord account is set to be deleted, so I'll work without it for now. If you'd like it back, just ask me to keep it.	你的 Projord 账户已安排删除，所以我暂时不用它工作。如果想要回来，告诉我保留它就行。
