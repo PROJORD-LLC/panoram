@@ -7,7 +7,7 @@
 //! none, and the drift check ([`CHECKED_TOOLS`]) fails when a tool's description changes until
 //! someone has re-read those sentences.
 
-use crate::config::{Config, Provider};
+use crate::config::Config;
 use std::sync::Mutex;
 
 /// What each of the action model's tools (brain.rs `tool_list`) lets Pano do, one sentence for one
@@ -73,10 +73,6 @@ const CAPABILITIES: &[(&[&str], &str)] = &[
         "Move data between files and spreadsheets: find and read data files (CSV, Excel and others), fill an Excel sheet or file from another file after showing a preview, undo the last fill, and save a fill as a job to run again on a newer file.",
     ),
     (
-        &["claude_code", "claude_code_stop"],
-        "Hand coding work to Claude Code on this computer (when it's installed and an Anthropic API key is connected): it works in the background in a project folder and Pano says when it's done. Before anything destructive or risky (deleting, running a program or a script it just wrote, sending data out, opening a page outside the project's own sites, changing files that run on their own), Pano asks out loud and Claude Code goes ahead only on the user's own spoken yes. A project's own Claude Code settings can't turn that check off.",
-    ),
-    (
         &["connector_tools", "connector_call", "connector_connect", "connector_disconnect", "connector_find"],
         "Use services connected to Panoram (connectors), such as Projord's own plans and usage, Stripe, Notion or Todoist: connect or disconnect one when the user asks, with the service's own sign-in in the browser, find ones that fit what the user wants, and read from or act in it. Before anything in a service that would delete, send, post, pay, refund, move money or give access, Panoram asks out loud and goes ahead only on the user's yes; a service's own connection from the public catalog of MCP servers connects at once, and one made by someone else, or given by its web address, gets a spoken warning first. Home, built in the same way, finds devices on the user's network when asked (Philips Hue, LIFX, WiZ, Shelly, Elgato, Nanoleaf, WLED, Roku and Sonos) and controls the ones the user connects: lights on, off, dimmed, coloured or warmer, switches, covers, a Sonos speaker's playback and volume, a Roku's remote buttons. A Hue bridge pairs with its button and Nanoleaf with its power button held. Anything named as a lock, door, garage, gate or alarm gets a spoken yes before every change. Google Cast, Apple Home accessories, Matter devices, Home Assistant, Android TV and printers are found but can't be controlled yet.",
     ),
@@ -99,7 +95,6 @@ const VOICE: &[(&str, &str)] = &[
     ("Pano hides its message when asked, and moves it, to a corner or out of the way: away from the window in front and the pointer, or it asks where when it can't tell.", "pano clear"),
     ("Asked what it just did, or why something closed, Pano says the steps of its last task and which windows closed, and offers to open them again (Chrome, Edge and Brave come back with their tabs).", "what did you just do"),
     ("Pano reads out its settings and changes any of them when asked.", "settings"),
-    ("Pano connects another AI service when asked.", "connect another ai service"),
     ("Panoram starts with the computer, asleep, unless asked not to, and Pano changes that whenever asked.", "don't start with my computer"),
     ("Pano shows the chat so far in its bar, and goes further back when asked.", "show the chat"),
     ("Pano records a game being played when asked, and stops when told; those recordings stay on this computer. The Training Program's recordings, from members, go to Projord and teach its own models, game-playing ones included: what they learn reaches Pano in later updates, not while it watches.", "stop recording"),
@@ -232,46 +227,13 @@ pub fn facts() -> String {
     ));
     if cfg.connected() {
         let s = cfg.run_settings();
-        let model = |m: &str| if m.is_empty() { "the model the local server has loaded".to_string() } else { m.to_string() };
-        let mut ai = if s.projord {
-            projord_ai_fact(crate::descriptions::subject_fact(PROJORD_AI))
-        } else {
-            format!("AI service: {}. ", cfg.provider.label())
-        };
-        let task_key = cfg.task_key();
-        match (&s.fast_model, &task_key) {
-            (_, Some(k)) => ai.push_str(&format!(
-                "Models: {} to understand what was said and answer questions, {} for tasks.",
-                model(&s.router_model),
-                model(&k.agent_model)
-            )),
-            (Some(fast), _) => ai.push_str(&format!(
+        let mut ai = projord_ai_fact(crate::descriptions::subject_fact(PROJORD_AI));
+        match &s.fast_model {
+            Some(fast) => ai.push_str(&format!(
                 "Models: {} for quick commands, {} for longer tasks, {} to understand what was said.",
-                model(fast),
-                model(&s.agent_model),
-                model(&s.router_model)
+                fast, s.agent_model, s.router_model
             )),
-            (None, _) => ai.push_str(&format!(
-                "Models: {} for commands, {} to understand what was said.",
-                model(&s.agent_model),
-                model(&s.router_model)
-            )),
-        }
-        let behind = !s.projord && crate::account::is_signed_in();
-        let key = task_key.map(|k| k.provider);
-        if cfg.free_model_chosen() {
-            ai.push(' ');
-            ai.push_str(&free_split_fact(key, behind));
-        }
-        if cfg.provider == Provider::Local && !behind && key.is_none() {
-            ai.push_str(" Everything sent to the AI stays on this computer.");
-        }
-        if behind {
-            ai.push_str(&format!(
-                " Requests go to {} first. If it's out of credit or not answering, Projord's AI takes over through the user's Projord account, counted against its daily usage, until {} works again or Panoram restarts.",
-                if cfg.provider == Provider::Local { "the model on this computer".to_string() } else { cfg.provider.label().to_string() },
-                if cfg.provider == Provider::Local { "it" } else { "the key" },
-            ));
+            None => ai.push_str(&format!("Models: {} for commands, {} to understand what was said.", s.agent_model, s.router_model)),
         }
         line(ai);
     } else {
@@ -335,30 +297,14 @@ const PROJORD_AI: &str = "projord_ai";
 fn projord_ai_fact(fact: Option<String>) -> String {
     match fact {
         Some(f) => format!("{f} "),
-        None => "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: the model on this computer for simple ones when one is installed, otherwise a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left. The user's own AI key or a chosen model on this computer would be used instead.".to_string(),
+        None => "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left.".to_string(),
     }
 }
 
-/// Which model does what with the free model chosen (free_split.rs): `key` is the service of the
-/// person's own AI key, if they saved one.
-fn free_split_fact(key: Option<Provider>, signed_in: bool) -> String {
-    let free = "The free model on this computer understands what was said, answers questions, and does one-step commands such as opening an app, scrolling, pressing keys or pausing a video; from a connected service it only reads, once a request.";
-    let rest = match (key, signed_in) {
-        (Some(p), _) => format!(
-            "Every task on the computer, one-step commands included, goes to {} with the user's own key, so screenshots for tasks go there; questions stay on the free model.",
-            p.label()
-        ),
-        (None, true) => "Longer tasks on the computer, and changes in a connected service, go to Projord's AI through the user's Projord account, counted against its daily usage; so does a one-step command the free model doesn't finish.".to_string(),
-        (None, false) => "Longer tasks on the computer, and changes in a connected service, need the user's own AI key or a Projord account: Pano says so instead of trying them on the free model.".to_string(),
-    };
-    format!("{free} {rest}")
-}
-
-/// Whether one of the phrases engine.rs checks before the router takes this, with `models` as
-/// the service's models. For tests: the voice commands above and the router's controls
+/// Whether one of the phrases engine.rs checks before the router takes this. For tests: the voice commands above and the router's controls
 /// (router.rs `CONTROLS`) must all be handled here.
 #[cfg(test)]
-pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
+pub(crate) fn handled_here(p: &str) -> bool {
     crate::router::is_stop_phrase(p)
         || crate::sleep::asks_sleep(p)
         || crate::router::is_turn_off(p)
@@ -378,10 +324,8 @@ pub(crate) fn handled_here(p: &str, models: &[String]) -> bool {
         || crate::settings::wants_list(p)
         || crate::settings::wants_advanced(p)
         || crate::connect::wants_projord_sign_in(p)
-        || crate::settings::wants_connect(p).is_some()
         || crate::settings::wants_models(p)
         || crate::settings::change(p).is_some()
-        || crate::settings::model_change(p, Some(models)).is_some()
         || crate::recorder::voice(p, &[]).is_some()
         || crate::screen_guard::answer(p).is_some()
         || crate::connectors::ask(p).is_some()
@@ -532,22 +476,6 @@ fn recording_answer() -> String {
 mod tests {
     use super::*;
 
-    /// Which model does what, with the free model chosen, for each way it can be set up.
-    #[test]
-    fn free_model_facts() {
-        let key = free_split_fact(Some(Provider::Anthropic), true);
-        assert!(key.contains("Anthropic (Claude) with the user's own key") && key.contains("questions stay on the free model"), "{key}");
-        let projord = free_split_fact(None, true);
-        assert!(projord.contains("Projord's AI") && projord.contains("daily usage"), "{projord}");
-        let alone = free_split_fact(None, false);
-        assert!(alone.contains("instead of trying them"), "{alone}");
-        for f in [key, projord, alone] {
-            assert!(f.starts_with("The free model on this computer understands"), "{f}");
-        }
-        // Pano's line for it says what's possible, never words to say.
-        assert!(!crate::free_split::NOT_ON_FREE.contains(['"', '\u{201c}']));
-    }
-
     /// The open model's sentence about Projord's AI replaces the built-in one only when it's given.
     #[test]
     fn projord_ai_fact_in_use_replaces_the_built_in_one() {
@@ -613,7 +541,7 @@ mod tests {
                 assert!(!crate::router::is_stop_phrase(q) && !crate::router::is_turn_off(q), "stop takes \u{201c}{q}\u{201d}");
                 assert!(crate::router::voice_toggle(q).is_none(), "voice toggle takes \u{201c}{q}\u{201d}");
                 assert!(crate::router::bar_command(q, true).is_none(), "the bar takes \u{201c}{q}\u{201d}");
-                assert!(!crate::settings::wants_list(q) && crate::settings::wants_connect(q).is_none(), "settings take \u{201c}{q}\u{201d}");
+                assert!(!crate::settings::wants_list(q), "settings take \u{201c}{q}\u{201d}");
             }
         }
     }
@@ -659,7 +587,7 @@ mod tests {
 
     #[test]
     fn voice_commands_are_real() {
-        let recognised = |p: &str| handled_here(p, &[]);
+        let recognised = |p: &str| handled_here(p);
         for (sentence, example) in VOICE {
             assert!(recognised(example), "\u{201c}{example}\u{201d} isn't recognised any more; fix: {sentence}");
         }
@@ -754,8 +682,8 @@ mod tests {
         assert_eq!(
             now, CHECKED_TOOLS,
             "\nThe AI's tools changed since Pano's fact sheet was last checked.\n\
-             Re-read CAPABILITIES in src/about.rs against the tool descriptions (brain.rs, sheets.rs,\n\
-             claude_code.rs) so every sentence is still true, then set CHECKED_TOOLS to \"{now}\".\n"
+             Re-read CAPABILITIES in src/about.rs against the tool descriptions (brain.rs, sheets.rs)\n\
+             so every sentence is still true, then set CHECKED_TOOLS to \"{now}\".\n"
         );
     }
 }

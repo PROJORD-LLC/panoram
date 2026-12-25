@@ -17,7 +17,7 @@
 //!   one. A service's tools are sent only when a request needs them (when the request names it,
 //!   or the AI asks), since every tool's description adds to the size of each AI request.
 //! - **Asking first.** Before a connector's tool that would delete, send, post, pay, refund, move
-//!   money or give access (guard.rs `needs_yes`, the same words as for Claude Code's MCP tools),
+//!   money or give access (guard.rs `needs_yes`),
 //!   or one the service itself marks destructive, Pano asks out loud and waits for the person's
 //!   own spoken yes (screen_guard.rs). For a service Projord hasn't checked, it asks before every
 //!   tool that doesn't say it only reads.
@@ -919,49 +919,6 @@ pub(crate) fn request_note_with(request: &str, on: &[Saved]) -> String {
     s
 }
 
-/// Whether the request names Projord or a connected service, by name or as it's often heard.
-pub fn names_service(request: &str) -> bool {
-    let lower = format!(" {} ", norm(request));
-    let says = |name: &str, id: &str| {
-        lower.contains(&format!(" {} ", name.to_lowercase())) || known(id).is_some_and(|k| k.heard.iter().any(|h| lower.contains(&format!(" {h} "))))
-    };
-    says("projord", "projord")
-        || connected().iter().any(|c| says(&c.name, &c.id))
-        || MADE.iter().filter(|m| made_is_on(m.id)).filter_map(|m| known(m.id)).any(|k| says(k.name, k.id))
-        || always_on_with_tools().any(|(k, _)| says(k.name, k.id))
-}
-
-/// Whether a connector_call only reads (free_split.rs): Projord's own read tools, or a connected
-/// service's tool that says it only reads, or whose name says so and which the service doesn't
-/// call destructive. Anything that would need the person's yes doesn't count.
-pub fn call_only_reads(input: &Value) -> bool {
-    let service = input["service"].as_str().unwrap_or("").trim();
-    let tool = input["tool"].as_str().unwrap_or("").trim();
-    let args = input.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    match find(service) {
-        Some(Err(k)) => own(k.id).is_some_and(|(tools, _)| tools.iter().any(|t| t.name == tool && t.read_only == Some(true))),
-        Some(Ok(s)) => {
-            let Ok(tools) = tools_of(&s) else { return false };
-            let t = tools.iter().find(|t| t.name == tool);
-            t.is_some_and(|t| reads_only(t)) && needs_yes(&s, t, tool, &args).is_none()
-        }
-        _ => false,
-    }
-}
-
-/// A tool that only reads: it says so, or its name starts with a reading word and it doesn't
-/// say it's destructive or that it writes.
-fn reads_only(t: &mcp::Tool) -> bool {
-    const READ: &[&str] = &["get", "list", "search", "read", "fetch", "find", "retrieve", "query", "show", "describe", "lookup", "count", "view"];
-    match t.read_only {
-        Some(r) => r,
-        None => {
-            let first = t.name.to_lowercase().split(['_', '-', '.']).next().unwrap_or("").to_string();
-            t.destructive != Some(true) && READ.contains(&first.as_str())
-        }
-    }
-}
-
 /// Tools as the AI reads them: one line each, then its inputs.
 fn describe(tools: &[mcp::Tool]) -> String {
     let mut s = String::new();
@@ -1125,9 +1082,9 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
 }
 
 /// What needs the person's yes before a service's tool runs, in a few words, or None.
-pub fn needs_yes(s: &Saved, t: Option<&mcp::Tool>, tool: &str, args: &Value) -> Option<String> {
-    // The same check as any MCP tool Claude Code uses (guard.rs), by the tool's name.
-    if let Some(why) = crate::door::command_needs_yes(&format!("mcp__{}__{tool}", s.id), args, &Default::default()) {
+pub fn needs_yes(s: &Saved, t: Option<&mcp::Tool>, tool: &str, _args: &Value) -> Option<String> {
+    // The check for any MCP tool (guard.rs), by the tool's name.
+    if let Some(why) = crate::door::command_needs_yes(&format!("mcp__{}__{tool}", s.id)) {
         return Some(why);
     }
     if known(&s.id).is_some_and(|k| k.ask_always.contains(&tool)) {
@@ -1276,7 +1233,6 @@ mod tests {
         let connected = note.split(".\nNot connected").next().unwrap();
         assert!(connected.contains("Sound Search (made by Projord") && connected.contains(crate::found_sounds::FIND_TOOL), "{note}");
         assert!(connected.contains("Reactive Metronome (made by Projord") && connected.contains("metronome_start"), "{note}");
-        assert!(names_service("find me a sound with sound search"));
         for said in ["Can you play a fart sound?", "Play a fart noise", "connect sound search", "disconnect sound search", "turn off sound search"] {
             assert_eq!(ask(said), None, "{said}");
         }

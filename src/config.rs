@@ -1,148 +1,58 @@
-//! Persistent settings: chosen provider, one API key per provider, optional model overrides.
+//! Persistent settings: everything Panoram keeps in config.json.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// Who answers a request: a company whose models Projord's relay carries (projord.rs `ROUTES`),
+/// each in its own request format, or Projord's own model. Panoram reaches every one of them only
+/// through the relay, with the Projord sign-in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Debug, Default)]
 pub enum Provider {
     #[default]
     Anthropic,
     OpenAI,
     Gemini,
-    /// OpenRouter: one key for models from many companies, through its OpenAI-compatible API.
-    OpenRouter,
-    /// A model running on this computer behind an OpenAI-compatible server (Ollama, LM Studio,
-    /// llama.cpp). No key, no charges; nothing leaves the computer.
-    Local,
-    /// Projord's own model, hosted by Projord and reached only through Projord's relay
-    /// (projord.rs), in the OpenAI Chat Completions format. Never picked in the settings (not in
-    /// [`Provider::ALL`]); on unless `Config::projord_model_off` is set.
+    /// Projord's own model, hosted by Projord and reached through Projord's relay (projord.rs), in
+    /// the OpenAI Chat Completions format. On unless `Config::projord_model_off` is set.
     Projord,
 }
 
-/// OpenRouter's OpenAI-compatible API.
-pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
-
 impl Provider {
-    pub const ALL: [Provider; 5] =
-        [Provider::Anthropic, Provider::OpenAI, Provider::Gemini, Provider::OpenRouter, Provider::Local];
-
     pub fn label(self) -> &'static str {
         match self {
             Provider::Anthropic => "Anthropic (Claude)",
             Provider::OpenAI => "OpenAI",
             Provider::Gemini => "Google Gemini",
-            Provider::OpenRouter => "OpenRouter",
-            Provider::Local => "On this computer (free)",
             Provider::Projord => "Projord's own model",
         }
     }
 
-    /// Speaks the OpenAI Chat Completions format at an address (OpenRouter, local servers).
+    /// Speaks the OpenAI Chat Completions format (Projord's own model).
     pub fn is_compatible(self) -> bool {
-        matches!(self, Provider::OpenRouter | Provider::Local | Provider::Projord)
-    }
-
-    /// Whether this service needs an API key. A local server doesn't, and Projord's own model
-    /// uses the Projord sign-in.
-    pub fn needs_key(self) -> bool {
-        !matches!(self, Provider::Local | Provider::Projord)
-    }
-
-    /// The page where the user creates an API key for this service (for Local: where to get a
-    /// program that runs models).
-    pub fn key_url(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "https://platform.claude.com/settings/keys",
-            Provider::OpenAI => "https://platform.openai.com/api-keys",
-            Provider::Gemini => "https://aistudio.google.com/apikey",
-            Provider::OpenRouter => "https://openrouter.ai/settings/keys",
-            Provider::Local => "https://ollama.com/download",
-            Provider::Projord => "",
-        }
-    }
-
-    /// The address of a service that speaks the OpenAI format; empty for the others. Local's
-    /// address is the user's, from [`Config::local_url`].
-    pub fn fixed_url(self) -> &'static str {
-        match self {
-            Provider::OpenRouter => OPENROUTER_URL,
-            _ => "",
-        }
-    }
-
-    /// Tier 3, strong: the vision-action model that sees the screen and drives the mouse and
-    /// keyboard. Auto gives it commands that take several steps or judgement, and anything the
-    /// fast model gets stuck on.
-    pub fn default_agent_model(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "claude-opus-5-5",
-            Provider::OpenAI => "gpt-6.3-astra",
-            Provider::Gemini => "gemini-4-carbon",
-            Provider::OpenRouter => "anthropic/claude-opus-5.5",
-            // Whatever model the local server has loaded (picked when Panoram starts).
-            Provider::Local => "",
-            Provider::Projord => crate::projord::OWN_MODEL,
-        }
-    }
-
-    /// Tier 3, fast: what Auto uses for quick commands ("open Chrome", "scroll down", "click
-    /// Reply"). Each is the service's quicker model that still sees the screen and calls tools
-    /// reliably: OpenAI describes GPT-6.1 Terra as "fast, efficient ... precise computer use", and
-    /// Google recommends Gemini 3.8 Flash for computer use.
-    pub fn fast_agent_model(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "claude-sonnet-5-5",
-            Provider::OpenAI => "gpt-6.1-terra",
-            Provider::Gemini => "gemini-3.8-flash",
-            Provider::OpenRouter => "anthropic/claude-sonnet-5.5",
-            Provider::Local => "",
-            Provider::Projord => crate::projord::OWN_MODEL,
-        }
-    }
-
-    /// Tier 2: a small, cheap, text-only model that routes transcribed speech.
-    pub fn default_router_model(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "claude-haiku-5-5",
-            Provider::OpenAI => "gpt-6-luna",
-            Provider::Gemini => "gemini-3.5-flash-lite",
-            Provider::OpenRouter => "anthropic/claude-haiku-5.5",
-            Provider::Local => "",
-            Provider::Projord => crate::projord::OWN_MODEL,
-        }
+        matches!(self, Provider::Projord)
     }
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Config {
-    #[serde(default)]
-    pub provider: Provider,
-    /// The person's own AI keys, in memory. On disk they're in the credential store (keys.rs);
-    /// config.json has them only where there's no store.
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub keys: HashMap<Provider, String>,
-    /// Which services' keys are in the credential store (keys.rs).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stored_keys: Vec<Provider>,
-    #[serde(default)]
-    pub agent_models: HashMap<Provider, String>,
-    #[serde(default)]
-    pub router_models: HashMap<Provider, String>,
-    /// The local server's OpenAI-compatible address, e.g. http://localhost:11434/v1. Filled in
-    /// when Panoram finds one running; empty until then.
-    #[serde(default)]
-    pub local_url: String,
-    /// Panoram runs the model on this computer itself: it starts it when it opens and stops it
-    /// when it quits. Its own free model (free_model.rs), or what [`Config::local_start`] names.
-    #[serde(default)]
-    pub free_model: bool,
-    /// What Panoram starts for the model on this computer when it isn't the free model: a model
-    /// file it found, run by its own llama-server, or Ollama or LM Studio it found installed
-    /// (local.rs). None: the free model, or a server someone else runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local_start: Option<LocalStart>,
+    /// Own AI keys earlier versions kept in config.json where there was no credential store. Read
+    /// only to delete them (keys.rs), never written.
+    #[serde(default, rename = "keys", skip_serializing)]
+    pub old_keys: std::collections::HashMap<String, String>,
+    /// Which own AI keys earlier versions kept in the credential store, until they're deleted from
+    /// it (keys.rs).
+    #[serde(default, rename = "stored_keys", skip_serializing_if = "Vec::is_empty")]
+    pub old_stored_keys: Vec<String>,
+    /// The free model on this computer earlier versions ran (`free_model`, `local_start`): read only
+    /// to stop and remove it (keys.rs), never written.
+    #[serde(default, rename = "free_model", skip_serializing)]
+    pub old_free_model: bool,
+    #[serde(default, rename = "local_start", skip_serializing)]
+    pub old_local_start: Option<serde_json::Value>,
+    /// Pano still has to say that Panoram now works only through Projord's AI, to someone whose
+    /// own AI key or model on this computer was removed (keys.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old_ai_notice: bool,
     /// Speak replies aloud in Pano's own voice (on by default; captions always show the words
     /// too). Also turned on and off by voice. Stored under a new name: the old setting was off
     /// by default for Windows' voice, and Pano's own voice starts on for everyone.
@@ -193,10 +103,6 @@ pub struct Config {
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,
-    /// Picked a way to start on the first screen (on this computer, or an API key): until then,
-    /// and while nothing is connected, the first screen shows instead of the AI service settings.
-    #[serde(default)]
-    pub chose_start: bool,
     /// For a developer's own copy only, set by hand in config.json (no setting in the window):
     /// upload this copy's logs as they're written (see logs.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -206,23 +112,6 @@ pub struct Config {
     /// way to switch it off by hand in config.json, with no setting in the window.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub projord_model_off: bool,
-}
-
-/// What Panoram starts for a model on this computer it found (local.rs), kept so it starts again
-/// each time Panoram opens.
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LocalStart {
-    /// A model file, run by Panoram's own llama-server, with its image part if it has one.
-    File {
-        model: PathBuf,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mmproj: Option<PathBuf>,
-    },
-    /// Ollama, started with `ollama serve`.
-    Ollama { program: PathBuf },
-    /// LM Studio's server, started with `lms server start`.
-    LmStudio { lms: PathBuf },
 }
 
 /// The address of one of Panoram's legal pages on projord.com: `legal_page!("terms")` is the plain
@@ -275,22 +164,15 @@ impl Config {
 #[derive(Clone)]
 pub struct RunSettings {
     pub provider: Provider,
-    pub api_key: String,
-    /// For services that speak the OpenAI format: the API's address, without a trailing slash
-    /// (`.../v1`). Empty for the others.
-    pub base_url: String,
     /// The strong action model, or the one the user picked.
     pub agent_model: String,
     /// Auto: the fast action model for quick commands (`agent_model` takes the rest). None when
     /// the user picked an action model.
     pub fast_model: Option<String>,
     pub router_model: String,
-    /// Projord's AI: `provider` through Projord's relay (projord.rs), with the Projord sign-in in
-    /// place of a key, counted against the account's usage.
+    /// Projord's AI: `provider` through Projord's relay (projord.rs), with the Projord sign-in,
+    /// counted against the account's usage. True for every request Panoram makes to an AI.
     pub projord: bool,
-    /// Projord's AI only: the model on this computer, for simple requests (understanding what was
-    /// said), when one is installed. Never counted; a failure steps up to the relay.
-    pub simple_local: Option<Box<RunSettings>>,
 }
 
 impl Config {
@@ -303,7 +185,7 @@ impl Config {
         if !cfg!(test) {
             keep_folder_private();
         }
-        // AI keys come from the credential store; any still in the file move there.
+        // Own AI keys and the free model from earlier versions are removed (keys.rs).
         if crate::keys::after_load(&mut cfg) && !cfg!(test) {
             cfg.write();
         }
@@ -316,172 +198,36 @@ impl Config {
         crate::settings::publish(self);
     }
 
-    /// Writes config.json, with AI keys in the credential store instead (keys.rs). Tests never
-    /// touch the real store, so they write the file as it was.
+    /// Writes config.json.
     fn write(&self) {
         let path = config_path();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let on_disk = if cfg!(test) { self.clone() } else { crate::keys::for_file(self) };
-        if let Ok(s) = serde_json::to_string_pretty(&on_disk) {
+        if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, s);
         }
     }
 
     pub fn run_settings(&self) -> RunSettings {
-        if self.uses_projord() {
-            // Projord's AI picks the model for each request by level (projord.rs `chain`). These
-            // name one model at one company, the everyday level's first, so anything that uses
-            // them directly sends a request the relay understands. The model on this computer
-            // for simple requests is added when the engine starts, if one is installed
-            // (`simple_local`).
-            use crate::projord::{route, settings_for, Level};
-            return settings_for(route(Level::Everyday));
-        }
-        let p = self.provider;
-        let pick = |m: &HashMap<Provider, String>, d: &str| {
-            m.get(&p)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| d.to_string())
-        };
-        let agent_model = pick(&self.agent_models, p.default_agent_model());
-        RunSettings {
-            provider: p,
-            api_key: self.keys.get(&p).cloned().unwrap_or_default().trim().to_string(),
-            base_url: self.base_url(),
-            // A local server runs one model at a time: Auto has no fast model to switch to.
-            fast_model: (p != Provider::Local
-                && self.agent_models.get(&p).is_none_or(|m| m.trim().is_empty()))
-            .then(|| p.fast_agent_model().to_string()),
-            // Locally, the router uses the action model unless another is picked, so only one
-            // model has to be loaded.
-            router_model: match self.router_models.get(&p).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                Some(m) => m.to_string(),
-                None if p == Provider::Local => agent_model.clone(),
-                None => p.default_router_model().to_string(),
-            },
-            agent_model,
-            projord: false,
-            simple_local: None,
-        }
+        // Projord's AI picks the model for each request by level (projord.rs `chain`). These name
+        // one model at one company, the everyday level's first, so anything that uses them
+        // directly sends a request the relay understands.
+        use crate::projord::{route, settings_for, Level};
+        settings_for(route(Level::Everyday))
     }
 
-    /// The chosen service's OpenAI-compatible address, if it has one.
-    pub fn base_url(&self) -> String {
-        match self.provider {
-            Provider::Local => self.local_url.trim().trim_end_matches('/').to_string(),
-            p => p.fixed_url().to_string(),
-        }
-    }
-
-    /// Whether there's enough to start: a key, for Local an address, or Projord's AI.
+    /// Whether there's an AI to start with: Projord's AI, for someone signed in to a Projord
+    /// account. Cheap: called every frame.
     pub fn connected(&self) -> bool {
-        self.own_connected() || self.uses_projord()
+        crate::account::is_signed_in()
     }
 
-    /// The chosen service is the person's own: a key, or for Local an address.
-    pub fn own_connected(&self) -> bool {
-        match self.provider {
-            Provider::Local => !self.local_url.trim().is_empty(),
-            p => self.keys.get(&p).is_some_and(|k| !k.trim().is_empty()),
-        }
-    }
-
-    /// Whether any AI of the person's own is set up: a saved key for any service, or a model on
-    /// this computer that was chosen.
-    pub fn has_own_ai(&self) -> bool {
-        self.own_connected() || self.keys.values().any(|k| !k.trim().is_empty())
-    }
-
-    /// Panoram's own free model is the AI chosen (free_model.rs), which does only questions and
-    /// one-step commands (free_split.rs).
-    pub fn free_model_chosen(&self) -> bool {
-        self.provider == Provider::Local && self.free_model && self.local_start.is_none()
-    }
-
-    /// With the free model chosen: the person's own AI key's settings, for tasks on the computer
-    /// (free_split.rs). The first saved key, in the order the services are offered.
-    pub fn task_key(&self) -> Option<RunSettings> {
-        if !self.free_model_chosen() {
-            return None;
-        }
-        let p = Provider::ALL.into_iter().find(|p| *p != Provider::Local && self.keys.get(p).is_some_and(|k| !k.trim().is_empty()))?;
-        let mut c = self.clone();
-        c.provider = p;
-        Some(c.run_settings())
-    }
-
-    /// Projord's AI is used: there's no AI key or local model of their own (their own always
-    /// wins, and is never counted) and [`without_own_ai`] picks it. Cheap: called every frame.
-    pub fn uses_projord(&self) -> bool {
-        !self.has_own_ai() && without_own_ai(crate::account::is_signed_in()) == NoOwnAi::Projord
-    }
-}
-
-/// What a person with no AI key or local model of their own gets.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum NoOwnAi {
-    /// Setup by voice: connect an AI service or a model on this computer (connect.rs).
-    Connect,
-    /// Projord's AI, counted against their Projord usage (projord.rs).
-    Projord,
-}
-
-/// The one place that decides what a person with nothing of their own connected gets.
-///
-/// Decided by the owner (Dec 20, 2026): Projord's AI for anyone signed in, which itself uses the
-/// model on this computer for simple requests when one is installed (projord.rs `pick`). Without
-/// an account, setup by voice, as before.
-pub fn without_own_ai(signed_in: bool) -> NoOwnAi {
-    if signed_in {
-        NoOwnAi::Projord
-    } else {
-        NoOwnAi::Connect
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The free model chosen with a key saved: tasks go to the key's service (free_split.rs).
-    #[test]
-    fn tasks_go_to_a_saved_key() {
-        let mut cfg = Config::default();
-        cfg.provider = Provider::Local;
-        cfg.local_url = "http://127.0.0.1:41780/v1".into();
-        assert!(cfg.task_key().is_none(), "not the free model");
-        cfg.free_model = true;
-        assert!(cfg.free_model_chosen() && cfg.task_key().is_none(), "no key saved");
-        cfg.keys.insert(Provider::Gemini, " AIza-test ".into());
-        cfg.keys.insert(Provider::OpenRouter, String::new());
-        let k = cfg.task_key().expect("the Gemini key");
-        assert_eq!((k.provider, k.api_key.as_str(), k.projord), (Provider::Gemini, "AIza-test", false));
-        assert!(k.fast_model.is_some(), "Auto: quick commands on the key's fast model");
-        cfg.provider = Provider::Gemini;
-        assert!(cfg.task_key().is_none(), "a key chosen does everything, as before");
-    }
-
-    #[test]
-    fn own_ai_always_wins() {
-        let mut cfg = Config::default();
-        cfg.keys.insert(Provider::Gemini, "AIza-test".into());
-        assert!(cfg.has_own_ai() && !cfg.uses_projord(), "a saved key is never replaced by Projord's AI");
-        cfg.keys.clear();
-        cfg.provider = Provider::Local;
-        cfg.local_url = "http://localhost:11434/v1".into();
-        assert!(cfg.has_own_ai() && !cfg.uses_projord(), "nor a chosen local model");
-        // A model file Panoram found and runs is the person's own, with no free-model limits.
-        cfg.free_model = true;
-        assert!(cfg.free_model_chosen());
-        cfg.local_start = Some(LocalStart::File { model: "C:/m/llama.gguf".into(), mmproj: None });
-        assert!(!cfg.free_model_chosen());
-        let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(back.local_start, cfg.local_start, "kept across restarts");
-        assert_eq!(without_own_ai(false), NoOwnAi::Connect, "no account, no Projord AI");
-        assert_eq!(without_own_ai(true), NoOwnAi::Projord);
+    /// Setup is finished: the terms agreed, and the Projord account signed in, or waiting to be
+    /// made when the connection is back (account.rs), or signed out on purpose. Cheap: called
+    /// every frame.
+    pub fn set_up(&self) -> bool {
+        self.terms_accepted() && (self.connected() || crate::account::waiting() || crate::account::signed_out_by_choice())
     }
 }
 

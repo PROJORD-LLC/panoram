@@ -1,5 +1,5 @@
 //! `Panoram --voice-check <folder>`: real recordings through the real speech model and the same
-//! code each step uses (terms, name, AI setup, training, commands). Each clip is named for what
+//! code each step uses (terms, name, training, commands). Each clip is named for what
 //! was said ("call-me-jordan-2.wav"); the check says, for the step it belongs to, what Panoram
 //! would do with it, and marks the ones it got wrong. Clips must be 16 kHz mono 16-bit WAVs.
 //! The recordings stay on this computer, outside the repo.
@@ -21,14 +21,6 @@ fn expected(phrase: &str) -> Option<(&'static str, &'static str)> {
         "change-my-last-name-to-lee" => ("any time", "Set(Lee, Last)"),
         "could-you-start-calling-me-sam" => ("any time", "Set(Sam, First)"),
         "whats-my-name" => ("any time", "What"),
-        "this-computer" => ("AI setup", "local"),
-        "my-own-key" => ("AI setup", "own_ai"),
-        "openai" => ("AI setup", "openai"),
-        "actually-i-want-a-different-one" => ("AI setup", "other"),
-        // At the key step, "done" means the key is copied.
-        "ive-copied-my-key" => ("AI setup", "copied"),
-        "done" => ("AI setup", "done"),
-        "nevermind" => ("AI setup", "cancel"),
         "nah-not-now" | "sure" => ("training", if phrase == "sure" { "Unclear" } else { "No" }),
         "stop-learning-from-me" => ("any time", "training leave"),
         "turn-off" => ("any time", "turn off"),
@@ -41,7 +33,7 @@ fn expected(phrase: &str) -> Option<(&'static str, &'static str)> {
 
 /// What Panoram does with `text` at `step`.
 fn outcome(step: &str, text: &str) -> String {
-    use crate::{agreement, connect, profile, router, training_voice};
+    use crate::{agreement, profile, router, training_voice};
     match step {
         "terms" => {
             if agreement::is_clear_agreement(text) {
@@ -66,7 +58,6 @@ fn outcome(step: &str, text: &str) -> String {
             Some(c) => format!("{c:?}"),
             None => "skip".into(),
         },
-        "AI setup" => connect::meant(text).unwrap_or("unclear").into(),
         "training" => match training_voice::answer(text) {
             training_voice::Answer::Unclear => match crate::understand::meant(crate::understand::Step::Training, text, None) {
                 Some("decline") => "No".into(),
@@ -164,7 +155,6 @@ pub fn run(folder: &str) -> Result<String> {
                     "terms" => Some(crate::whisper::hint(crate::agreement::HEAR)),
                     "name" => Some(crate::whisper::hint(crate::profile::hear(false))),
                     "name check" => Some(crate::whisper::hint(crate::profile::hear(true))),
-                    "AI setup" => Some(crate::whisper::hint(crate::connect::HEAR)),
                     "training" => Some(crate::whisper::hint(crate::training_voice::HEAR)),
                     _ => None,
                 };

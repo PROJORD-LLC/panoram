@@ -1,10 +1,10 @@
 //! Connections kept in the Projord account (projord-accounts repo, worker/connections.js), so a
-//! service or AI key connected on one computer works on every computer signed in to the same
-//! account, and the account's Connections page lists it and can disconnect it.
+//! service connected on one computer works on every computer signed in to the same account, and
+//! the account's Connections page lists it and can disconnect it.
 //!
-//! - **Sealed end to end** (e2e.rs): a service's sign-in and an AI key go to the account sealed
-//!   with the account's key, which only the person's devices hold (records `connection.<id>` and
-//!   `ai_key.<id>`). Projord keeps the sealed text and can't open it.
+//! - **Sealed end to end** (e2e.rs): a service's sign-in goes to the account sealed with the
+//!   account's key, which only the person's devices hold (records `connection.<id>`). Projord
+//!   keeps the sealed text and can't open it.
 //! - **Signed in to Projord, with the key here:** a new sign-in is moved into the account right
 //!   after connecting, and the copy in this computer's credential store is deleted. When the
 //!   account has no key yet, it's made here ([`crate::e2e::ensure_key`]).
@@ -20,13 +20,14 @@
 //!   was connected here into the account.
 //! - **Keeping in step** ([`sync`]): at start, when someone signs in, and every 5 minutes, the
 //!   account's list is read. A connection made on another computer is added here; one
-//!   disconnected on the website is dropped here (a Projord add-on is turned off, an AI key is
-//!   removed); one disconnected here is removed from the account. `connections-in-account.json`
-//!   remembers which ones the account held at the last read (and each AI key's version and a
-//!   fingerprint), which is how "new elsewhere" and "removed elsewhere" are told apart.
+//!   disconnected on the website is dropped here (a Projord add-on is turned off); one
+//!   disconnected here is removed from the account. `connections-in-account.json` remembers which
+//!   ones the account held at the last read, which is how "new elsewhere" and "removed elsewhere"
+//!   are told apart.
+//! - **AI keys earlier versions kept there** (`ai_key` records, from when Panoram took people's
+//!   own AI keys): removed from the account at the next read.
 
 use super::{oauth, Saved};
-use crate::config::Provider;
 use crate::e2e::AccountKey;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -123,9 +124,6 @@ pub struct Remote {
     pub url: Option<String>,
     #[serde(default)]
     pub checked: bool,
-    /// For an AI key: its last 4 characters.
-    #[serde(default)]
-    pub hint: Option<String>,
     /// The version of its sealed sign-in or key (None: it has none).
     #[serde(default)]
     pub sealed_version: Option<i64>,
@@ -141,11 +139,6 @@ fn sign_in_kind(id: &str) -> String {
     format!("connection.{id}")
 }
 
-/// The record kind an AI key is kept under.
-fn ai_key_kind(id: &str) -> String {
-    format!("ai_key.{id}")
-}
-
 /// The sealed form the account takes: `{ ciphertext, key_id }`.
 fn sealed(key: &[u8; 32], account: &str, kind: &str, value: &Value) -> Result<Value> {
     Ok(json!({ "ciphertext": crate::e2e::seal_record(key, account, kind, value)?, "key_id": crate::e2e::key_id(key) }))
@@ -153,23 +146,11 @@ fn sealed(key: &[u8; 32], account: &str, kind: &str, value: &Value) -> Result<Va
 
 // ───────────────────────────── What the account held at the last read ─────────────────────────────
 
-/// An AI key as the account held it at the last read.
-#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
-struct AiKept {
-    /// Its sealed record's version.
-    version: i64,
-    /// A fingerprint of the key (not the key): tells whether it changed here since.
-    fp: String,
-}
-
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
 struct Kept {
     /// The account they're in: another account signing in starts again.
     account: String,
     ids: Vec<String>,
-    /// AI keys: service id (`anthropic`) → what the account held.
-    #[serde(default)]
-    ai: HashMap<String, AiKept>,
 }
 
 fn kept_path() -> std::path::PathBuf {
@@ -443,139 +424,6 @@ fn drop_here(id: &str) {
     }
 }
 
-// ───────────────────────────── AI keys ─────────────────────────────
-
-/// The AI services whose keys are kept in the account, with the account's id for each.
-const AI: [(Provider, &str); 4] =
-    [(Provider::Anthropic, "anthropic"), (Provider::OpenAI, "openai"), (Provider::Gemini, "gemini"), (Provider::OpenRouter, "openrouter")];
-
-/// Keys from the account for the window to keep (None: removed in the account).
-static AI_CHANGES: Mutex<Vec<(Provider, Option<String>)>> = Mutex::new(Vec::new());
-/// Taken by the window and not saved yet: the next read waits, so it doesn't see a key as
-/// removed here that's only on its way.
-static AI_SAVING: AtomicBool = AtomicBool::new(false);
-
-/// Keys that came from the account (or went from it) since the last call: the window puts them in
-/// its settings and saves, then calls [`ai_keys_saved`].
-pub fn take_ai_keys() -> Vec<(Provider, Option<String>)> {
-    let changes = AI_CHANGES.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default();
-    if !changes.is_empty() {
-        AI_SAVING.store(true, Ordering::SeqCst);
-    }
-    changes
-}
-
-/// The window saved the keys [`take_ai_keys`] gave it.
-pub fn ai_keys_saved() {
-    AI_SAVING.store(false, Ordering::SeqCst);
-}
-
-/// A key's fingerprint: the first 8 bytes of its SHA-256, so a change shows without keeping it.
-fn fingerprint(key: &str) -> String {
-    ring::digest::digest(&ring::digest::SHA256, key.as_bytes()).as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// What to do with one AI key, from this computer's key, the account's (its version) and what
-/// the account held at the last read.
-#[derive(Debug, PartialEq)]
-enum AiStep {
-    Nothing,
-    /// This computer's key goes to the account.
-    Upload,
-    /// The account's key comes here.
-    Fetch,
-    /// Removed in the account: removed here.
-    RemoveHere,
-    /// Removed here: removed from the account.
-    RemoveThere,
-    /// Gone from both: forget it.
-    Forget,
-}
-
-fn ai_step(here: Option<&str>, there: Option<i64>, was: Option<&AiKept>) -> AiStep {
-    match (here, there, was) {
-        (Some(k), Some(v), Some(w)) => {
-            if fingerprint(k) != w.fp {
-                AiStep::Upload
-            } else if v != w.version {
-                AiStep::Fetch
-            } else {
-                AiStep::Nothing
-            }
-        }
-        // Both have one, never compared: this computer's wins (it's the one in use here).
-        (Some(_), Some(_), None) => AiStep::Upload,
-        (Some(_), None, Some(_)) => AiStep::RemoveHere,
-        (Some(_), None, None) => AiStep::Upload,
-        (None, Some(_), Some(_)) => AiStep::RemoveThere,
-        (None, Some(_), None) => AiStep::Fetch,
-        (None, None, Some(_)) => AiStep::Forget,
-        (None, None, None) => AiStep::Nothing,
-    }
-}
-
-/// Brings AI keys in step: this computer's settings, the account's list, and the last read.
-fn sync_ai_keys(account: &str, remote: &[Remote], key: &[u8; 32], kept: &mut Kept) {
-    if AI_SAVING.load(Ordering::SeqCst) || AI_CHANGES.lock().map(|c| !c.is_empty()).unwrap_or(true) {
-        return;
-    }
-    let cfg = crate::config::Config::load();
-    for (p, id) in AI {
-        let here = cfg.keys.get(&p).map(|k| k.trim()).filter(|k| !k.is_empty());
-        let there = remote.iter().find(|r| r.kind == "ai_key" && r.id == id);
-        let step = ai_step(here, there.map(|r| r.sealed_version.unwrap_or(0)), kept.ai.get(id));
-        let done = match step {
-            AiStep::Nothing => Ok(()),
-            AiStep::Upload => upload_ai_key(account, id, here.unwrap_or_default(), key).map(|v| {
-                kept.ai.insert(id.into(), AiKept { version: v, fp: fingerprint(here.unwrap_or_default()) });
-            }),
-            AiStep::Fetch => fetch_ai_key(account, id, key).map(|(k, v)| {
-                kept.ai.insert(id.into(), AiKept { version: v, fp: fingerprint(&k) });
-                if let Ok(mut c) = AI_CHANGES.lock() {
-                    c.push((p, Some(k)));
-                }
-                crate::logs::append("connectors", &format!("{} key added from the Projord account", p.label()));
-            }),
-            AiStep::RemoveHere => {
-                kept.ai.remove(id);
-                if let Ok(mut c) = AI_CHANGES.lock() {
-                    c.push((p, None));
-                }
-                crate::logs::append("connectors", &format!("{} key was removed in the Projord account", p.label()));
-                Ok(())
-            }
-            AiStep::RemoveThere => call("/api/connections/remove", Some(json!({ "id": id }))).map(|_| {
-                kept.ai.remove(id);
-            }),
-            AiStep::Forget => {
-                kept.ai.remove(id);
-                Ok(())
-            }
-        };
-        if let Err(e) = done {
-            crate::logs::append("connectors", &format!("{} key and the Projord account: {e:#}", p.label()));
-        }
-    }
-}
-
-/// Sends a key sealed: its version in the account.
-fn upload_ai_key(account: &str, id: &str, k: &str, key: &[u8; 32]) -> Result<i64> {
-    let hint: String = k.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
-    let body = json!({ "kind": "ai_key", "id": id, "hint": hint, "sealed": sealed(key, account, &ai_key_kind(id), &json!({ "key": k }))? });
-    let v = call("/api/connections/save", Some(body))?.ok_or_else(|| anyhow!("signed out"))?;
-    v["connection"]["sealed_version"].as_i64().ok_or_else(|| anyhow!("the account didn't keep it"))
-}
-
-/// The account's key for a service, opened here, with its version.
-fn fetch_ai_key(account: &str, id: &str, key: &[u8; 32]) -> Result<(String, i64)> {
-    let v = call("/api/connections/sealed", Some(json!({ "id": id })))?.ok_or_else(|| anyhow!("signed out"))?;
-    let s = &v["sealed"];
-    let c = s["ciphertext"].as_str().ok_or_else(|| anyhow!("nothing sealed"))?;
-    let opened = crate::e2e::open_record(key, account, &ai_key_kind(id), c)?;
-    let k = opened["key"].as_str().filter(|k| !k.trim().is_empty()).ok_or_else(|| anyhow!("no key in it"))?;
-    Ok((k.to_string(), s["version"].as_i64().unwrap_or(0)))
-}
-
 // ───────────────────────────── Keeping in step ─────────────────────────────
 
 /// What a read of the account's list means for this computer.
@@ -611,7 +459,6 @@ pub fn plan(remote: &[String], here: &[String], was: &[String]) -> Plan {
                 name: String::new(),
                 url: None,
                 checked: false,
-                hint: None,
                 sealed_version: None,
             });
         }
@@ -640,7 +487,7 @@ pub fn sync() -> Result<()> {
         let mut list = super::connected();
         list.retain(|s| !kept.ids.contains(&s.id));
         let _ = super::save_list(&list);
-        kept = Kept { account: user.id.clone(), ids: vec![], ai: HashMap::new() };
+        kept = Kept { account: user.id.clone(), ids: vec![] };
     }
 
     // Services.
@@ -719,23 +566,16 @@ pub fn sync() -> Result<()> {
         }
     }
 
-    // AI keys: only with the account's key here (made here when the account has none and there's
-    // a key to keep).
-    let cfg = crate::config::Config::load();
-    let has_local = AI.iter().any(|(p, _)| cfg.keys.get(p).is_some_and(|k| !k.trim().is_empty()));
-    let has_remote = remote.iter().any(|r| r.kind == "ai_key");
-    if has_local || has_remote || !kept.ai.is_empty() {
-        let key = if has_local { crate::e2e::ensure_key(&user.id) } else { key_here(&user.id) };
-        match key {
-            Ok(Some(k)) => sync_ai_keys(&user.id, &remote, &k, &mut kept),
-            Ok(None) => {}
-            Err(e) => crate::logs::append("connectors", &format!("AI keys stay on this computer for now: {e:#}")),
+    // AI keys earlier versions kept in the account: Panoram no longer uses them.
+    for r in remote.iter().filter(|r| r.kind == "ai_key") {
+        if let Err(e) = call("/api/connections/remove", Some(json!({ "id": r.id }))) {
+            crate::logs::append("connectors", &format!("an old AI key stays in the account for now: {e:#}"));
         }
     }
 
     now_kept.sort();
     now_kept.dedup();
-    save_kept(&Kept { account: user.id, ids: now_kept, ai: kept.ai });
+    save_kept(&Kept { account: user.id, ids: now_kept });
     Ok(())
 }
 
@@ -808,26 +648,6 @@ mod tests {
         assert_eq!(r[1].kind, "made");
         assert_eq!(r[1].url, None);
         assert_eq!(r[1].sealed_version, None);
-    }
-
-    #[test]
-    fn ai_keys_follow_the_newer_side() {
-        let was = AiKept { version: 2, fp: fingerprint("sk-one") };
-        // Unchanged on both sides.
-        assert_eq!(ai_step(Some("sk-one"), Some(2), Some(&was)), AiStep::Nothing);
-        // Changed here: goes up. Changed in the account: comes here.
-        assert_eq!(ai_step(Some("sk-two"), Some(2), Some(&was)), AiStep::Upload);
-        assert_eq!(ai_step(Some("sk-one"), Some(3), Some(&was)), AiStep::Fetch);
-        // Removed on the website: removed here. Removed here: removed from the account.
-        assert_eq!(ai_step(Some("sk-one"), None, Some(&was)), AiStep::RemoveHere);
-        assert_eq!(ai_step(None, Some(2), Some(&was)), AiStep::RemoveThere);
-        // New on one side.
-        assert_eq!(ai_step(Some("sk-one"), None, None), AiStep::Upload);
-        assert_eq!(ai_step(None, Some(1), None), AiStep::Fetch);
-        assert_eq!(ai_step(None, None, Some(&was)), AiStep::Forget);
-        // The fingerprint isn't the key.
-        assert!(!fingerprint("sk-one").contains("sk-one"));
-        assert_eq!(fingerprint("sk-one").len(), 16);
     }
 
     #[test]

@@ -298,8 +298,6 @@ struct Session {
     provider: String,
     agent_model: String,
     router_model: String,
-    /// Removed from anything sent, in case an error message ever echoes it.
-    api_key: String,
 }
 
 /// Turns sending on or off (the window's checkbox). Takes effect immediately.
@@ -319,7 +317,6 @@ pub fn start_session(s: &RunSettings, install_id: &str) {
         provider: format!("{:?}", s.provider),
         agent_model: s.agent_model.clone(),
         router_model: s.router_model.clone(),
-        api_key: s.api_key.clone(),
     };
     if let Ok(mut g) = SESSION.lock() {
         *g = Some(session);
@@ -372,8 +369,8 @@ fn send(kind: &str, fields: Value) {
     if let (Some(row), Value::Object(f)) = (row.as_object_mut(), fields) {
         for (k, v) in f {
             let v = match (k.as_str(), v) {
-                ("text", Value::String(t)) => Value::String(clip(&redact(&t, &s.api_key), 2000)),
-                ("detail", Value::String(t)) => Value::String(clip(&redact(&t, &s.api_key), 4000)),
+                ("text", Value::String(t)) => Value::String(clip(&crate::redact::text(&t), 2000)),
+                ("detail", Value::String(t)) => Value::String(clip(&crate::redact::text(&t), 4000)),
                 ("route" | "outcome", Value::String(t)) => Value::String(clip(&t, 32)),
                 (_, v) => v,
             };
@@ -381,13 +378,6 @@ fn send(kind: &str, fields: Value) {
         }
     }
     let _ = sender().send(row);
-}
-
-/// `text` without the AI key in use, or anything shaped like a key or a service's sign-in
-/// (logs.rs `scrub`).
-fn redact(text: &str, key: &str) -> String {
-    let text = if key.len() >= 8 { text.replace(key, "[api key]") } else { text.to_string() };
-    crate::redact::text(&text)
 }
 
 /// At most `max` characters, cut on a character boundary.
@@ -441,8 +431,7 @@ fn uploader(rx: Receiver<Value>) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn redacts_and_clips() {
-        assert_eq!(super::redact("bad key sk-ant-12345678 here", "sk-ant-12345678"), "bad key [api key] here");
+    fn clips() {
         assert_eq!(super::clip("héllo", 2), "hé");
     }
 }

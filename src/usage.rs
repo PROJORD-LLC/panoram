@@ -119,15 +119,6 @@ fn cost_usd(v: &Value) -> Option<f64> {
     )
 }
 
-/// "$0.087", "$1.24": three decimals under ten cents so small sessions still show movement.
-pub fn dollars(usd: f64) -> String {
-    if usd < 0.10 {
-        format!("${usd:.3}")
-    } else {
-        format!("${usd:.2}")
-    }
-}
-
 fn n(v: &Value, path: &[&str]) -> u64 {
     path.iter().try_fold(v, |v, k| v.get(*k)).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -206,7 +197,5 @@ mod tests {
         assert_eq!(price("claude-opus-5-5").unwrap().0, 4.0);
         assert_eq!(price("claude-opus-5").unwrap().0, 5.0);
         assert!(price("gpt-6.3-astra").is_none());
-        assert_eq!(dollars(0.0873), "$0.087");
-        assert_eq!(dollars(1.236), "$1.24");
     }
 }

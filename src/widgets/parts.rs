@@ -58,17 +58,6 @@ pub fn ready(kind: Kind) -> Ready {
     ready_from(kind.name(), kind.parts(), &dir, &[format!("{SOURCE}/{}", kind.name())]) // gate: an address; fetch::get checks each file
 }
 
-/// [`ready`] for a widget that has several packs by name (the games: one per game). Its parts
-/// are an item of their own (items.rs), recorded before anything is written.
-pub fn ready_named(name: &str, parts: &[Part]) -> Ready {
-    if parts.is_empty() {
-        return Ready::Yes;
-    }
-    let id = format!("pack:{name}");
-    let Ok(dir) = crate::items::path(&id, crate::items::Kind::Pack, &format!("{name}'s sounds"), &format!("widgets/{name}")) else { return Ready::Failed };
-    ready_from(name, parts, &dir, &[format!("{SOURCE}/{name}")]) // gate: an address; fetch::get checks each file
-}
-
 /// The widgets whose parts are downloading now, and those whose last download failed.
 static GETTING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());

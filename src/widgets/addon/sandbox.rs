@@ -555,7 +555,7 @@ pub(crate) mod tests {
             let Some(wasmi::Extern::Global(g)) = s.instance.get_export(&s.store, "got") else { panic!() };
             g.get(&s.store).i32().unwrap()
         };
-        let assets = vec![b"paper".to_vec(), b"tap".to_vec()];
+        let assets = vec![b"leaf".to_vec(), b"click".to_vec()];
         let mut s = Sandbox::new(&wasm(w), declared(&[]), &assets, Some(b"saved")).unwrap();
         s.voice("hello").unwrap();
         s.pointer(0, 1.0, 1.0).unwrap();

@@ -1,95 +1,110 @@
-//! The person's own AI keys (Anthropic, OpenAI, Google, OpenRouter) are kept in the system's
-//! credential store (vault.rs), one entry per service, not in config.json. config.json lists only
-//! which services have one (`stored_keys`). In memory, [`Config::keys`] holds them as before, so
-//! everything that reads `cfg.keys` works unchanged.
+//! Panoram works only through Projord's AI (owner, Dec 25, 2026). Earlier versions could also use
+//! a person's own AI key (Anthropic, OpenAI, Google Gemini or OpenRouter), kept in the system's
+//! credential store (vault.rs, one entry per service) or, with no store, in config.json, and a
+//! model on this computer (the free model Panoram downloaded, or one it found).
 //!
-//! Keys saved in config.json by earlier versions move to the store the first time this version
-//! reads the file: each is written, read back and compared, and only then left out of the file.
-//!
-//! Where there's no credential store (some Linux setups have no Secret Service running), keys stay
-//! in config.json as they always were, and the log says so once.
+//! The first time this version reads config.json, everything of that is removed: each stored key
+//! is deleted from the credential store, any key in the file is left out when the file is written
+//! again, and the settings for the model on this computer go (items.rs removes its files). Pano
+//! then says once that Panoram now works through a free Projord account ([`set_voice`]).
 
-use crate::config::{Config, Provider};
-use crate::vault;
+use crate::config::Config;
+use crate::ui_state::{Tone, UiHandle};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
-/// The credential store entry for a service's key.
-pub fn entry_name(p: Provider) -> &'static str {
-    match p {
-        Provider::Anthropic => "api-key-anthropic",
-        Provider::OpenAI => "api-key-openai",
-        Provider::Gemini => "api-key-gemini",
-        Provider::OpenRouter => "api-key-openrouter",
-        Provider::Local => "api-key-local",
-        // Projord's own model goes through the Projord sign-in, never a key of its own.
-        Provider::Projord => "api-key-projord",
-    }
+/// The credential store entry an earlier version kept a service's key under, by the name
+/// config.json listed it with (`stored_keys`).
+fn entry_name(service: &str) -> Option<&'static str> {
+    Some(match service {
+        "Anthropic" => "api-key-anthropic",
+        "OpenAI" => "api-key-openai",
+        "Gemini" => "api-key-gemini",
+        "OpenRouter" => "api-key-openrouter",
+        _ => return None,
+    })
 }
 
-fn set(k: Option<&String>) -> Option<&String> {
-    k.filter(|k| !k.trim().is_empty())
-}
-
-/// Right after config.json is read: fills in the keys the store holds, and moves any key still
-/// in the file into the store. True when the file should be written again without them.
+/// What earlier versions kept that this one removes: true when there was any, and config.json is
+/// written again without it. A store that can't be reached this session keeps its listing, so
+/// the key is deleted the next time.
 pub fn after_load(cfg: &mut Config) -> bool {
-    let in_file: Vec<(Provider, String)> = cfg.keys.iter().filter(|(_, k)| !k.trim().is_empty()).map(|(p, k)| (*p, k.clone())).collect();
-    let mut rewrite = false;
-    for p in cfg.stored_keys.clone() {
-        if cfg.keys.contains_key(&p) {
-            // Also in the file (written while the store was away): the file's is newer.
-            continue;
-        }
-        match vault::get(entry_name(p)) {
-            Ok(Some(k)) => {
-                cfg.keys.insert(p, k);
-            }
-            // Gone from the store (deleted outside Panoram): not set any more.
-            Ok(None) => {
-                cfg.stored_keys.retain(|q| *q != p);
-                rewrite = true;
-            }
-            // The store can't be reached this session: the key is missing until it can.
-            Err(_) => {}
-        }
+    let had_key = cfg.old_keys.values().any(|k| !k.trim().is_empty()) || !cfg.old_stored_keys.is_empty();
+    let had_local = cfg.old_free_model || cfg.old_local_start.is_some();
+    if !had_key && !had_local {
+        return false;
     }
-    for (p, k) in in_file {
-        if p.needs_key() && vault::set(entry_name(p), &k).is_ok() {
-            if !cfg.stored_keys.contains(&p) {
-                cfg.stored_keys.push(p);
-            }
-            rewrite = true;
-        }
+    for k in cfg.old_keys.values() {
+        crate::logs::hide(k);
     }
-    rewrite
+    cfg.old_keys.clear();
+    cfg.old_stored_keys.retain(|s| match entry_name(s) {
+        Some(name) => crate::vault::delete(name).is_err(),
+        None => false,
+    });
+    cfg.old_free_model = false;
+    cfg.old_local_start = None;
+    if cfg.old_stored_keys.is_empty() {
+        cfg.old_ai_notice = true;
+        crate::logs::append("keys", "removed the own AI key or model on this computer earlier versions used");
+    }
+    true
 }
 
-/// The copy of `cfg` that's written to config.json: keys the store took are left out and listed
-/// in `stored_keys`; a key the store couldn't take stays in the file, as before.
-pub fn for_file(cfg: &Config) -> Config {
-    let mut out = cfg.clone();
-    out.keys.clear();
-    let mut stored = vec![];
-    for p in Provider::ALL.into_iter().filter(|p| p.needs_key()) {
-        match set(cfg.keys.get(&p)) {
-            Some(k) => match vault::set(entry_name(p), k) {
-                Ok(()) => stored.push(p),
-                Err(_) => {
-                    out.keys.insert(p, k.clone());
-                }
-            },
-            // Removed: deleted from the store too. Only touched when the file says it's there, so
-            // someone who never saved a key never has the store asked.
-            None if cfg.stored_keys.contains(&p) => {
-                if vault::delete(entry_name(p)).is_err() {
-                    // Can't tell this session; asked again next time.
-                    stored.push(p);
-                }
-            }
-            None => {}
-        }
+/// Said once to someone whose own AI was removed, signed in to Projord already.
+pub const SIGNED_IN: &str = "Panoram now works only with Projord's AI, so I've removed your own AI from this computer. Your Projord account carries on as before.";
+/// Said once with the account made for them (engine.rs `account_by_voice`).
+pub const MADE: &str = "Panoram now works only with Projord's AI, so I've removed your own AI from this computer and made you a free Projord account. If you already have one, I can use that one instead.";
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+static TOLD: AtomicBool = AtomicBool::new(false);
+static TO_MARK: AtomicBool = AtomicBool::new(false);
+static VOICE: Mutex<Option<(UiHandle, crate::voice::Speak)>> = Mutex::new(None);
+
+/// Called with the engine's voice (engine.rs, at start): said at the first quiet moment, if due.
+pub fn set_voice(ui: &UiHandle, speak: &crate::voice::Speak) {
+    if TOLD.load(Ordering::SeqCst) {
+        return;
     }
-    out.stored_keys = stored;
-    out
+    if let Ok(mut v) = VOICE.lock() {
+        *v = Some((ui.clone(), speak.clone()));
+    }
+    if !STARTED.swap(true, Ordering::SeqCst) {
+        if !crate::config::Config::load().old_ai_notice {
+            TOLD.store(true, Ordering::SeqCst);
+            return;
+        }
+        crate::moments::on_quiet(say);
+    }
+}
+
+fn say() {
+    if TOLD.load(Ordering::SeqCst) || crate::voice::speaking_now() {
+        return;
+    }
+    // Without the account, setup's account step says it (engine.rs `account_by_voice`).
+    if !crate::account::is_signed_in() {
+        return;
+    }
+    let Some((ui, speak)) = VOICE.lock().ok().and_then(|v| v.clone()) else { return };
+    let shown = ui.captions().get_full();
+    if ui.captions().is_busy() || shown.pinned || shown.tone == Tone::Confirm || TOLD.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    ui.message(SIGNED_IN);
+    let _ = speak.send(SIGNED_IN.to_string());
+    TO_MARK.store(true, Ordering::SeqCst);
+}
+
+/// Said some other way (with the account made, engine.rs): not said again.
+pub fn told() {
+    TOLD.store(true, Ordering::SeqCst);
+    TO_MARK.store(true, Ordering::SeqCst);
+}
+
+/// Whether it was just said: the window clears `old_ai_notice` and saves (once).
+pub fn take_told() -> bool {
+    TO_MARK.swap(false, Ordering::SeqCst)
 }
 
 #[cfg(test)]
@@ -97,99 +112,46 @@ mod tests {
     use super::*;
     use crate::vault::store;
 
-    fn file(cfg: &Config) -> serde_json::Value {
-        serde_json::to_value(for_file(cfg)).unwrap()
-    }
-
-    /// A file from before: its keys move to the store, read back the same, and leave the file.
+    /// Keys from before go from the store and the file, and the settings load with nothing else
+    /// lost; Pano then has one thing to say.
     #[test]
-    fn migrates_keys_from_the_file() {
+    fn removes_what_earlier_versions_kept() {
         store::set_available(true);
-        let old = r#"{"provider":"Gemini","keys":{"Gemini":"AIza-test-123","OpenAI":"sk-test-456","Anthropic":"  "}}"#;
+        crate::vault::set("api-key-gemini", "AIza-test-123").unwrap();
+        crate::vault::set("api-key-openrouter", "sk-or-test").unwrap();
+        let old = r#"{"provider":"OpenRouter","keys":{"OpenAI":"sk-test-456"},"stored_keys":["Gemini","OpenRouter"],"agent_models":{"OpenRouter":"a/b"},"free_model":true,"local_url":"http://127.0.0.1:41780/v1","accepted_terms":5}"#;
         let mut cfg: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.accepted_terms, 5);
         assert!(after_load(&mut cfg), "the file is written again");
-        assert_eq!(store::peek("api-key-gemini").as_deref(), Some("AIza-test-123"));
-        assert_eq!(store::peek("api-key-openai").as_deref(), Some("sk-test-456"));
-        assert_eq!(store::peek("api-key-anthropic"), None, "a blank key isn't stored");
-        assert!(cfg.own_connected(), "still connected after the move");
-        assert_eq!(cfg.run_settings().api_key, "AIza-test-123");
-
-        // What's written: no key, only which are set.
-        let written = file(&cfg);
-        let text = written.to_string();
-        assert!(!text.contains("AIza-test-123") && !text.contains("sk-test-456"), "{text}");
-        assert!(written.get("keys").is_none_or(|k| k.as_object().is_some_and(|o| o.is_empty())), "{text}");
-        let mut listed: Vec<String> = serde_json::from_value(written["stored_keys"].clone()).unwrap();
-        listed.sort();
-        assert_eq!(listed, ["Gemini", "OpenAI"]);
-
-        // The next session reads them from the store.
-        crate::vault::reset_session();
-        let mut next: Config = serde_json::from_value(written).unwrap();
-        assert!(!after_load(&mut next), "nothing more to move");
-        assert_eq!(next.keys.get(&Provider::Gemini).map(String::as_str), Some("AIza-test-123"));
-        assert_eq!(next.keys.get(&Provider::OpenAI).map(String::as_str), Some("sk-test-456"));
-        assert!(next.own_connected());
+        assert_eq!(store::peek("api-key-gemini"), None);
+        assert_eq!(store::peek("api-key-openrouter"), None);
+        assert!(cfg.old_ai_notice);
+        let text = serde_json::to_string(&cfg).unwrap();
+        for gone in ["sk-test-456", "stored_keys", "\"keys\"", "free_model", "OpenRouter"] {
+            assert!(!text.contains(gone), "{gone} in {text}");
+        }
+        let mut next: Config = serde_json::from_str(&text).unwrap();
+        assert!(!after_load(&mut next), "nothing more to do");
+        assert!(next.old_ai_notice, "still to be said");
     }
 
-    /// No credential store (a Linux setup without the Secret Service): keys stay in the file, as
-    /// before, nothing fails, and they move once the store is back.
-    #[test]
-    fn no_store_keeps_the_file() {
-        store::set_available(false);
-        let old = r#"{"provider":"OpenRouter","keys":{"OpenRouter":"sk-or-test"}}"#;
-        let mut cfg: Config = serde_json::from_str(old).unwrap();
-        assert!(!after_load(&mut cfg), "nothing moved");
-        assert!(cfg.own_connected());
-        let written = file(&cfg);
-        assert_eq!(written["keys"]["OpenRouter"], "sk-or-test", "kept in the file");
-        assert!(written.get("stored_keys").is_none());
-
-        store::set_available(true);
-        let mut later: Config = serde_json::from_value(written).unwrap();
-        assert!(after_load(&mut later));
-        assert_eq!(store::peek("api-key-openrouter").as_deref(), Some("sk-or-test"));
-        assert!(!file(&later).to_string().contains("sk-or-test"));
-    }
-
-    /// The file lists a key but the store can't be reached this session: the key is missing for
-    /// now, and the listing stays so it comes back when the store does.
+    /// The store can't be reached this session: the listing stays, so the key goes next time.
     #[test]
     fn store_away_for_a_session() {
-        store::set_available(true);
-        let mut cfg = Config::default();
-        cfg.provider = Provider::Anthropic;
-        cfg.keys.insert(Provider::Anthropic, "sk-ant-test".into());
-        let written = file(&cfg);
-
         store::set_available(false);
-        let mut away: Config = serde_json::from_value(written.clone()).unwrap();
-        after_load(&mut away);
-        assert!(!away.own_connected(), "no key this session");
-        assert_eq!(file(&away)["stored_keys"], serde_json::json!(["Anthropic"]), "still listed");
-
+        let mut cfg: Config = serde_json::from_str(r#"{"stored_keys":["Anthropic"]}"#).unwrap();
+        assert!(after_load(&mut cfg));
+        assert_eq!(cfg.old_stored_keys, ["Anthropic"]);
+        assert!(!cfg.old_ai_notice, "not said until it's gone");
         store::set_available(true);
-        let mut back: Config = serde_json::from_value(written).unwrap();
-        after_load(&mut back);
-        assert!(back.own_connected());
+        assert!(after_load(&mut cfg));
+        assert!(cfg.old_stored_keys.is_empty() && cfg.old_ai_notice);
     }
 
-    /// Clearing a key deletes it from the store; changing one replaces it.
+    /// Someone who never had their own AI: nothing happens, nothing is said.
     #[test]
-    fn change_and_remove() {
-        store::set_available(true);
-        let mut cfg = Config::default();
-        cfg.keys.insert(Provider::OpenAI, "sk-one".into());
-        cfg = serde_json::from_value(file(&cfg)).unwrap();
-        after_load(&mut cfg);
-        cfg.keys.insert(Provider::OpenAI, "sk-two".into());
-        cfg = serde_json::from_value(file(&cfg)).unwrap();
-        crate::vault::reset_session();
-        after_load(&mut cfg);
-        assert_eq!(store::peek("api-key-openai").as_deref(), Some("sk-two"));
-        cfg.keys.insert(Provider::OpenAI, String::new());
-        let written = file(&cfg);
-        assert_eq!(store::peek("api-key-openai"), None, "deleted from the store");
-        assert!(written.get("stored_keys").is_none());
+    fn nothing_for_everyone_else() {
+        let mut cfg: Config = serde_json::from_str(r#"{"accepted_terms":5}"#).unwrap();
+        assert!(!after_load(&mut cfg) && !cfg.old_ai_notice);
     }
 }

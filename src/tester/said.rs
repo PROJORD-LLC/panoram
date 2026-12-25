@@ -242,14 +242,6 @@ pub fn forget_routed() {
     }
 }
 
-/// Whose model answers a question with these settings, when Panoram can be sure: only the model
-/// on this computer, with nothing to fall back to. Projord's AI and its relay pick among several
-/// models per request, so which one wrote an answer isn't known here.
-pub fn sure_answerer(s: &crate::config::RunSettings) -> Option<String> {
-    let here = s.provider == crate::config::Provider::Local && !s.projord && s.simple_local.is_none();
-    (here && !crate::projord::falling_back(s)).then(|| crate::actor::for_settings(s))
-}
-
 /// Whether sentences are kept now, and what's in front if so.
 fn keeping() -> Option<Front> {
     if super::test_only().is_some() || !super::joined() || !super::terms_current() || super::paused() || super::asleep() || !lock::ready() {

@@ -350,7 +350,7 @@ impl Reader {
                 "error" => out.push(Piece::Failed(anyhow!("the AI service stopped: {}", v["message"].as_str().unwrap_or("an error")))),
                 _ => {}
             },
-            Provider::OpenRouter | Provider::Local | Provider::Projord => {
+            Provider::Projord => {
                 // Chat Completions: each chunk's choices carry a piece of the reply in `delta`; the
                 // usage comes in a last chunk of its own, after the one with finish_reason.
                 if v.get("error").is_some() {
@@ -442,7 +442,6 @@ pub fn start(provider: Provider, url: String, headers: Vec<(String, String)>, bo
 
 fn stream_into(provider: Provider, url: &str, headers: &[(String, String)], mut body: Value, tx: &Sender<Piece>, stop: &AtomicBool) -> Result<()> {
     crate::agreement::require()?;
-    crate::local_trust::require(url)?;
     for _ in 0..4 {
         let mut req = crate::llm::agent().post(url);
         for (k, v) in headers {
@@ -658,13 +657,13 @@ data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ny.\"}]},\"finishRea
         assert_eq!(crate::llm::gemini_text(&done), "Sunny.");
         assert_eq!(done["usageMetadata"]["totalTokenCount"], 5);
 
-        // Chat Completions (Projord's own model, OpenRouter, a model on this computer): usage in a
+        // Chat Completions (Projord's own model): usage in a
         // chunk of its own after the finish, then [DONE].
         let chat = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Rain \"}}]}\n\n\
 data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"later.\"},\"finish_reason\":\"stop\"}]}\n\n\
 data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n\
 data: [DONE]\n\n";
-        for p in [Provider::Projord, Provider::OpenRouter, Provider::Local] {
+        for p in [Provider::Projord] {
             let (text, done, failed) = feed_all(p, chat);
             let done = done.unwrap();
             assert_eq!((text.as_str(), failed), ("Rain later.", false));

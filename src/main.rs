@@ -3,6 +3,7 @@
 #![cfg_attr(any(not(debug_assertions), feature = "local-servers"), windows_subsystem = "windows")]
 
 mod about;
+mod computer_key;
 mod answering;
 mod actor;
 #[cfg(test)]
@@ -31,7 +32,6 @@ mod chime;
 mod ripple;
 mod clip;
 mod fade;
-mod claude_code;
 mod config;
 mod connect;
 mod connectors;
@@ -76,15 +76,12 @@ mod keys;
 mod link;
 mod llm;
 mod lessons;
-mod local;
-mod local_trust;
 mod lock;
 mod logs;
 mod looks;
 mod media;
 mod meter;
 mod model_stops;
-mod models;
 mod name;
 mod input_gate;
 mod other_apps;
@@ -149,11 +146,9 @@ mod wake;
 mod fetch;
 mod fonts;
 mod bundle;
-mod free_model;
-mod free_split;
 mod widgets;
 
-use config::{Config, Provider};
+use config::Config;
 use eframe::egui;
 use engine::Engine;
 use ui_state::UiHandle;
@@ -180,17 +175,6 @@ fn main() -> eframe::Result {
                 std::process::exit(1);
             }
         }
-    }
-    // Claude Code's permission hook (claude_code.rs): decide one tool call and exit, before
-    // anything else starts.
-    if std::env::args().nth(1).as_deref() == Some("--claude-code-hook") {
-        claude_code::hook_main();
-        return Ok(());
-    }
-    // Claude Code's key helper (claude_code.rs): print the Anthropic key from the credential
-    // store and exit.
-    if std::env::args().nth(1).as_deref() == Some("--key-helper") {
-        std::process::exit(claude_code::key_helper_main());
     }
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--self-test") {
@@ -400,6 +384,13 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--computer-key-check") {
+        match computer_key::check() {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => println!("computer key check failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--check-bench") {
         for line in tester::check_bench() {
             println!("{line}");
@@ -527,7 +518,7 @@ fn main() -> eframe::Result {
     }
     if std::env::args().nth(1).as_deref() == Some("--router-check") {
         let rounds = std::env::args().nth(2).and_then(|v| v.parse().ok()).unwrap_or(1);
-        match router::check(rounds, std::env::args().nth(3).as_deref().unwrap_or("")) {
+        match router::check(rounds) {
             Ok(s) => println!("{s}"),
             Err(e) => println!("router check failed: {e:#}"),
         }
@@ -543,7 +534,6 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--follow-up-check") {
         let rounds = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1);
         let r = ask::follow_up_check(rounds);
-        free_model::stop();
         match r {
             Ok(s) => println!("{s}"),
             Err(e) => println!("follow-up check failed: {e:#}"),
@@ -700,10 +690,6 @@ struct App {
     quiet_quit: bool,
 }
 
-/// Said in the bar when the free model on this computer can't start.
-const FREE_MODEL_FAILED: &str =
-    "The free AI couldn't start. Close a few programs to free up memory, then turn me on again.";
-
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // A later start or a panoram:// link can now wake the window.
@@ -743,7 +729,7 @@ impl App {
                 cfg.install_id = uuid::Uuid::new_v4().to_string();
                 cfg.save();
             }
-            logs::start_dev_upload(cfg.install_id.clone(), cfg.keys.values().cloned().collect());
+            logs::start_dev_upload(cfg.install_id.clone(), Vec::new());
         }
         telemetry::start_counting(cfg.dev_upload_logs);
         // A "Delete my data" that didn't go through last time is tried again.
@@ -773,7 +759,7 @@ impl App {
         let start_asleep = (std::env::args().any(|a| a == updater::UPDATED)
             || std::env::args().any(|a| a == autostart::AT_SIGN_IN) && cfg.start_told)
             && agreed
-            && cfg.connected();
+            && cfg.set_up();
         // Panoram opens with a sound and the bar big in the middle of the screen: the intro the
         // first time (held until it ends, and kept as played only then), the start chime after
         // (straight to its spot, then a hello). Asleep, the same opening comes on waking.
@@ -791,19 +777,8 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             fetch::on_change(move || ctx.request_repaint());
         }
-        // The free model on this computer: its server starts with Panoram (free_model.rs).
-        if cfg.provider == Provider::Local && cfg.free_model {
-            let want = cfg.local_url.clone();
-            let log = ui_handle.clone();
-            std::thread::spawn(move || match free_model::start() {
-                // Another program took its port: the new address is kept.
-                Ok(url) if url != want => connect::deliver(connect::Connection::Local(url)),
-                Ok(_) => {}
-                Err(e) => log.log(format!("Couldn't start the free model: {e:#}")),
-            });
-        }
-        // Not agreed yet, or no AI service yet: Pano asks by voice, in the bar.
-        let agreeing = (!agreed || !cfg.connected())
+        // Not agreed yet, or no Projord account yet: Pano asks by voice, in the bar.
+        let agreeing = (!agreed || !cfg.set_up())
             .then(|| Engine::start_agreement(cfg.install_id.clone(), ui_handle.clone(), cfg.connected()));
         Self {
             agreeing,
@@ -847,68 +822,12 @@ impl App {
         greeting: Option<String>,
         first: Option<ears::Heard>,
     ) {
-        // Nothing but setup until the terms are agreed and an AI is connected (setup_ai.rs).
+        // Nothing but setup until it's finished: the terms agreed and the account made (setup_ai.rs).
         if !setup_ai::ai_ready(&self.cfg) {
-            self.ui.log("Finish setting up first: agree to the terms and connect an AI.");
+            self.ui.log("Finish setting up first: agree to the terms.");
             return;
         }
-        let mut s = self.cfg.run_settings();
-        if s.provider.needs_key() && s.api_key.is_empty() && !s.projord {
-            self.ui.log("Enter an API key first.");
-            return;
-        }
-        if s.provider == Provider::Local {
-            if s.base_url.is_empty() {
-                self.ui.log("Start a model server on this computer (Ollama, LM Studio or llama.cpp) first.");
-                return;
-            }
-            // Auto: the model the server has (the first it lists).
-            if s.agent_model.is_empty() {
-                match models::first_local(&s.base_url) {
-                    Some(m) => {
-                        if s.router_model.is_empty() {
-                            s.router_model = m.clone();
-                        }
-                        s.agent_model = m;
-                    }
-                    // Panoram's own free model, not started yet or still loading: start it, and
-                    // turn on when it answers (the update loop watches for that). Said in the bar,
-                    // so Pano isn't silent while it waits.
-                    None if self.cfg.free_model => {
-                        self.ui.status("Starting the free AI on this computer");
-                        let ui = self.ui.clone();
-                        free_model::start_for_pano(move |e| {
-                            ui.error(FREE_MODEL_FAILED);
-                            ui.log(format!("Couldn't start the free model: {e}"));
-                            ui.status("Off");
-                        });
-                        return;
-                    }
-                    None => {
-                        self.ui.log(format!("No model is loaded at {}.", s.base_url));
-                        self.ui.error(format!("No model is loaded at {}. Load one in your model server, then turn me on again.", s.base_url));
-                        return;
-                    }
-                }
-            }
-        }
-        // Projord's AI: simple requests on the model on this computer, when one is installed and
-        // has a model loaded (projord.rs `pick`).
-        if s.projord && crate::projord::pick(crate::projord::Level::Simple, !self.cfg.local_url.trim().is_empty()) == crate::projord::Pick::Local {
-            let url = self.cfg.local_url.trim().trim_end_matches('/').to_string();
-            if let Some(m) = models::first_local(&url) {
-                s.simple_local = Some(Box::new(config::RunSettings {
-                    provider: Provider::Local,
-                    api_key: String::new(),
-                    base_url: url,
-                    agent_model: m.clone(),
-                    fast_model: None,
-                    router_model: m,
-                    projord: false,
-                    simple_local: None,
-                }));
-            }
-        }
+        let s = self.cfg.run_settings();
         if self.cfg.install_id.is_empty() {
             self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         }
@@ -1006,7 +925,7 @@ impl App {
         // Before the terms, only when asked (turned off by voice while they waited): sleeping
         // listens for its name on this computer, as waiting for "I agree" does, and waking asks
         // for the terms again. Started asleep by the computer before them, it stays off.
-        if !(self.cfg.terms_accepted() && self.cfg.connected()) && !sound {
+        if !self.cfg.set_up() && !sound {
             self.ui.status("Off");
             return;
         }
@@ -1087,7 +1006,7 @@ impl App {
         if woken {
             overlay::opening();
         }
-        if self.cfg.terms_accepted() && self.cfg.connected() {
+        if self.cfg.set_up() {
             self.start();
         } else {
             self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
@@ -1099,7 +1018,7 @@ impl App {
         let ctx = ctx.clone();
         let bar = self.ui.clone();
         let id = self.cfg.install_id.clone();
-        let keys: Vec<String> = self.cfg.keys.values().cloned().collect();
+        let keys: Vec<String> = Vec::new();
         std::thread::spawn(move || {
             bar.message(match logs::send_current(&id, &keys) {
                 Ok(()) => "Log sent. Thank you!".to_string(),
@@ -1295,10 +1214,6 @@ impl eframe::App for App {
                 self.turn_on();
             }
         }
-        // The free model finished starting for a Pano that was waiting on it.
-        if free_model::take_ready_for_pano() && self.engine.is_none() {
-            self.turn_on();
-        }
         // Without the window, starting Panoram again (or a panoram:// link) turns it on.
         if link::take_show() {
             self.turn_on();
@@ -1334,46 +1249,16 @@ impl eframe::App for App {
                 self.cfg.save();
             }
         }
-        // AI keys from the Projord account (connectors/in_account.rs): added, changed or removed
-        // on another computer or the website. Pano starts again when the one in use changed.
-        let from_account = connectors::in_account::take_ai_keys();
-        if !from_account.is_empty() {
-            let in_use = from_account.iter().any(|(p, _)| *p == self.cfg.provider);
-            for (p, key) in from_account {
-                match key {
-                    Some(k) => {
-                        self.cfg.keys.insert(p, k);
-                    }
-                    None => {
-                        self.cfg.keys.remove(&p);
-                    }
-                }
-            }
+        // Pano told someone whose own AI was removed (keys.rs): not said again.
+        if keys::take_told() {
+            self.cfg.old_ai_notice = false;
             self.cfg.save();
-            connectors::in_account::ai_keys_saved();
-            if in_use {
-                if let Some(engine) = self.engine.take() {
-                    self.start_with(Some(engine.hand_over()), None);
-                }
-            }
-        }
-        // An AI service connected by voice: keep it.
-        if let Some(c) = connect::take_delivered() {
-            let before = self.cfg.provider;
-            connect::apply(&mut self.cfg, &c);
-            self.cfg.save();
-            // Connected from settings while running: start again on it, in the same bar.
-            let p = self.cfg.provider;
-            if let Some(engine) = self.engine.take() {
-                let line = (p != before).then(|| settings::switched_line(p));
-                self.start_with(Some(engine.hand_over()), line);
-            }
         }
         if self.agreeing.as_ref().is_some_and(|e| !e.is_running()) {
             let done = self.agreeing.take().expect("checked above");
-            // Agreed, with an AI service ready: Pano starts at once in the same bar and asks what
-            // to do. Otherwise the bar closes (turned off by voice or from the tray icon).
-            if self.cfg.terms_accepted() && self.cfg.connected() && self.engine.is_none() {
+            // Set up: Pano starts at once in the same bar and asks what to do. Otherwise the bar
+            // closes (turned off by voice or from the tray icon).
+            if self.cfg.set_up() && self.engine.is_none() {
                 // Projord accounts don't have a name yet: "Thanks!" until they do.
                 self.start_with(Some(done.hand_over()), Some(agreement::ready_line(None)));
             } else if done.went_to_sleep() {
@@ -1430,8 +1315,6 @@ impl eframe::App for App {
         }
         // The tester clip being recorded is finished, so it isn't lost.
         tester::shutdown();
-        // The free model's server, if Panoram started it (and only that one).
-        free_model::stop();
         // Closing normally ends on the quit chime (skipped if it can't play), unless it already
         // played while the bar closed.
         if self.leaving.is_none() && !self.quiet_quit {

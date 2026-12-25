@@ -2096,11 +2096,11 @@ pub fn ask_spoken(question: &str, doing: &str) -> anyhow::Result<()> {
     ask_with(question.to_string(), doing, "a connected service's tool")
 }
 
-/// The same question and wait outside a task: for Claude Code working in the background
-/// (claude_code.rs), which asks through Panoram's window and voice. `cancel` gives up (a no);
-/// `timeout` is how long silence waits before it counts as no.
+/// The same question and wait outside a task (connecting a service the user named), asked through
+/// Panoram's window and voice. `cancel` gives up (a no); `timeout` is how long silence waits before
+/// it counts as no.
 pub fn ask_spoken_from(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
-    ask_on(ui, speak, cancel, question.to_string(), doing, "Claude Code's tool", timeout)
+    ask_on(ui, speak, cancel, question.to_string(), doing, "a connected service", timeout)
 }
 
 /// Questions take turns: one is up at a time, and the next waits until it's answered.
@@ -3188,7 +3188,7 @@ mod tests {
         if cfg!(target_os = "macos") { vec![Key::Meta, Key::Shift, Key::Unicode('w')] } else { vec![Key::Alt, Key::F4] }
     }
 
-    /// The tests that put up a question take turns (claude_code.rs's too).
+    /// The tests that put up a question take turns.
     pub(crate) use super::TEST_QUESTIONS as QUESTIONS;
 
     /// Items 8 and 11: the question says where it is and what the window shows; at the press the
