@@ -67,5 +67,8 @@
   "fact_use": true,
   "fact_approved": true,
   "fact_approved_on": "2026-12-25",
-  "fact_rejected": false
+  "fact_rejected": false,
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-25"
 }

@@ -24,7 +24,7 @@
   "fact": "This component manages language switching by validating user requests, downloading necessary voice packs, and updating system settings while providing real-time progress feedback and error handling for connectivity issues.",
   "fact_code_sha256": "bae0688cb135b80bd9d11d55b6f69ade86e4e98ce7ef24305765f3e1c4efc6a3",
   "fact_examples_sha256": "f44823e5667c518f8d6112e0b9adec23d61af503f226f95ba3ebb78d399c4545",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "d0c241642fd9449e1c58b2ac3b60caac913ebea97065c532069a231b36bac6ca",
   "fact_score": {
@@ -70,5 +70,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }
