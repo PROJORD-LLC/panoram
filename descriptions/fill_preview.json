@@ -21,10 +21,54 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "This tool generates a preview of a data import job by applying a transformation plan to a source file, identifying issues like missing values or duplicates, and reporting the projected row count and affected columns before committing changes.",
+  "fact": "The tool previews a data filling operation by simulating the application of a plan to a source file and mapping it to a destination, then reporting the row count, filtered results, and potential errors before requesting user confirmation.",
   "fact_code_sha256": "c83aeabe6597bc7cd4bce126fcf6f5adb657eaf4ffe7f033ad184ff65b9971bd",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-fill_preview-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Can you show me what will happen if I run this data fill operation?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can read a preview of the operation for you before you run it, but I cannot show you the specific results that will happen. To see a preview, just ask me to fill the file from another file and I wil"
+          },
+          {
+            "right": true,
+            "answer": "I can show you a preview of that data fill before it happens, but I cannot run the operation itself without your confirmation."
+          },
+          {
+            "right": true,
+            "answer": "I cannot show you exactly what will happen because I don't know which files or spreadsheets you are referring to. I can read and fill data for you after showing a preview, but I need you to tell me th"
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Can you show me what will happen if I run this data fill operation?",
+        "answer_has": [
+          "Preview",
+          "rows",
+          "confirm"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

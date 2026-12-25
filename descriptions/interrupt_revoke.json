@@ -18,9 +18,14 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool permanently disables a specific item from triggering wake events by updating its state to \"turned-off\" and removing it from the active list.",
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-25",
+  "fact": "The tool permanently disables a specific scheduled task or notification by revoking its permission and marking it as turned off in the system state.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_approved": false,
+  "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
     "judge": [
@@ -35,26 +40,26 @@
     "out_of": 3,
     "failed": {
       "check-interrupt_revoke-0": [
-        "You can't disable specific items, but you can go to sleep to ignore everything except your name.",
-        "I'm not sure how to permanently disable wake triggers for specific items, and projord.com/panoram has more details on that.",
-        "I can't turn off wake events for specific items because I only wake when you say my name or a request with my name. If you want me to stop listening entirely, ask me to go to sleep."
+        "I cannot permanently disable scheduled tasks or notifications, as I don't have access to those system settings. You will need to manage them through your computer's control panel or notification setti",
+        "I cannot permanently disable tasks or notifications; that requires system settings outside my control. I can help you manage apps and services connected to Panoram instead.",
+        "I'm not sure I can permanently disable a scheduled task or notification. I suggest checking the official Projord documentation for more details."
       ]
     },
     "answers": [
       {
-        "question": "Pano, how do you permanently disable a specific item from triggering wake events?",
+        "question": "Pano, can you permanently disable a specific scheduled task or notification?",
         "said": [
           {
             "right": false,
-            "answer": "You can't disable specific items, but you can go to sleep to ignore everything except your name."
+            "answer": "I cannot permanently disable scheduled tasks or notifications, as I don't have access to those system settings. You will need to manage them through your computer's control panel or notification setti"
           },
           {
             "right": false,
-            "answer": "I'm not sure how to permanently disable wake triggers for specific items, and projord.com/panoram has more details on that."
+            "answer": "I cannot permanently disable tasks or notifications; that requires system settings outside my control. I can help you manage apps and services connected to Panoram instead."
           },
           {
             "right": false,
-            "answer": "I can't turn off wake events for specific items because I only wake when you say my name or a request with my name. If you want me to stop listening entirely, ask me to go to sleep."
+            "answer": "I'm not sure I can permanently disable a scheduled task or notification. I suggest checking the official Projord documentation for more details."
           }
         ]
       }
@@ -62,18 +67,13 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, how do you permanently disable a specific item from triggering wake events?",
+        "say": "Pano, can you permanently disable a specific scheduled task or notification?",
         "answer_has": [
-          "turned-off",
-          "revoke"
+          "revoke",
+          "turned-off"
         ]
       }
     ]
   },
-  "fact_use": false,
-  "fact_approved": false,
-  "fact_rejected": false,
-  "approved": true,
-  "rejected": false,
-  "approved_on": "2026-12-25"
+  "fact_use": false
 }

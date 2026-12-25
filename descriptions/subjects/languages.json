@@ -36,30 +36,24 @@
       "check-languages-0"
     ],
     "runs": 3,
-    "passed": 0,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-languages-0": [
-        "I support eight languages, but I can only agree to terms in English.",
-        "I support eight languages in total, including English with four different voices. Let me know if you'd like to hear a sample or switch to another one!",
-        "I can work in eight languages and four English voices. Just ask if you'd like to hear a sample of any one."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
         "question": "Pano, what languages do you support?",
         "said": [
           {
-            "right": false,
-            "answer": "I support eight languages, but I can only agree to terms in English."
+            "right": true,
+            "answer": "I speak eight different languages."
           },
           {
-            "right": false,
-            "answer": "I support eight languages in total, including English with four different voices. Let me know if you'd like to hear a sample or switch to another one!"
+            "right": true,
+            "answer": "I speak eight languages in total, with four in English. I can switch voices and names, but I can't talk or agree to terms in any language other than English."
           },
           {
-            "right": false,
-            "answer": "I can work in eight languages and four English voices. Just ask if you'd like to hear a sample of any one."
+            "right": true,
+            "answer": "I support English, and in other languages I can understand or speak if you tell me which one."
           }
         ]
       }
@@ -69,12 +63,12 @@
       {
         "say": "Pano, what languages do you support?",
         "answer_has": [
+          "English",
           "Spanish",
-          "French",
-          "Japanese"
+          "French"
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true
 }

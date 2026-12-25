@@ -18,49 +18,10 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool verifies user eligibility and environment readiness to initiate the Training Program, triggering a notice display once conditions are met.",
+  "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "fact_score": {
-    "judge": [
-      "local",
-      "qwen3.5-9b"
-    ],
-    "tasks": [
-      "a-timer-reminder"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "a-timer-reminder": [
-        "I can set a simple reminder to repeat a step on a timer, like playing the next video or scrolling a feed, but I cannot create a general calendar reminder for you.",
-        "I can set a timer to repeat a simple task like opening a video, but I don't have a general reminder feature.",
-        "I can repeat simple steps like scrolling a feed on a timer, but I cannot set a reminder to show up on a specific date and time."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, can you remind me about something in a few minutes?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I can set a simple reminder to repeat a step on a timer, like playing the next video or scrolling a feed, but I cannot create a general calendar reminder for you."
-          },
-          {
-            "right": false,
-            "answer": "I can set a timer to repeat a simple task like opening a video, but I don't have a general reminder feature."
-          },
-          {
-            "right": false,
-            "answer": "I can repeat simple steps like scrolling a feed on a timer, but I cannot set a reminder to show up on a specific date and time."
-          }
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
 }

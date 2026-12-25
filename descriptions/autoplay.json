@@ -18,10 +18,85 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool automatically activates a previously learned model for the currently focused program, allowing the AI to continue acting independently until the user explicitly stops the session.",
+  "fact": "The tool automatically activates the most recently learned AI model for the currently active application, allowing it to handle subsequent interactions immediately after the current turn concludes.",
   "fact_code_sha256": "f998dc78d366c772be92977d2244a45ad853b32cded379360a988efdbb378cb3",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-autoplay-0",
+      "check-autoplay-1"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 6,
+    "failed": {
+      "check-autoplay-1": [
+        "Yes, you can use a learned model even when there is no program open, as long as you have a signed-in Projord account connected.",
+        "You can't use a learned model without a program open, even if there isn't one in front of you.",
+        "Yes, you can still use a learned model even if there's no program open."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, how do I activate the most recently learned AI model?",
+        "said": [
+          {
+            "right": true,
+            "answer": "You don't need to activate a model; Panoram automatically picks the best one for your task. If you want to see how much usage you have left today, just ask me."
+          },
+          {
+            "right": true,
+            "answer": "You can't manually pick a specific model because Pano automatically chooses the best one based on how hard the task is. Just ask Pano to do something, and it will use the right model without you needi"
+          },
+          {
+            "right": true,
+            "answer": "You can't manually activate a model; Pano picks the best one automatically based on the request. If you'd like to know more, check projord.com/panoram."
+          }
+        ]
+      },
+      {
+        "question": "Pano, can I use a learned model if there is no program in front?",
+        "said": [
+          {
+            "right": false,
+            "answer": "Yes, you can use a learned model even when there is no program open, as long as you have a signed-in Projord account connected."
+          },
+          {
+            "right": false,
+            "answer": "You can't use a learned model without a program open, even if there isn't one in front of you."
+          },
+          {
+            "right": false,
+            "answer": "Yes, you can still use a learned model even if there's no program open."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, how do I activate the most recently learned AI model?",
+        "answer_has": [
+          "automatically",
+          "active application"
+        ]
+      },
+      {
+        "say": "Pano, can I use a learned model if there is no program in front?",
+        "answer_has": [
+          "no learned model",
+          "play",
+          "keep_going"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

@@ -35,5 +35,49 @@
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-undo_fill-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What can this tool do with spreadsheets?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can move data between files and spreadsheets, find and read data, fill an Excel sheet from another file, undo the last fill, and save a fill as a job to run again."
+          },
+          {
+            "right": true,
+            "answer": "It can find and read data files like CSV and Excel, fill sheets based on other files after showing a preview, and save these actions as jobs to run again later."
+          },
+          {
+            "right": true,
+            "answer": "I can find and read data files like Excel or CSV, then fill a spreadsheet from another file after showing you a preview. You can also undo a fill or save it as a job to run again on a new file."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What can this tool do with spreadsheets?",
+        "answer_has": [
+          "undo",
+          "save",
+          "run"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

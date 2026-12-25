@@ -22,10 +22,89 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool retrieves spreadsheet metadata and previews data transformations by reading source tables, applying a specified plan, and generating a summary of rows, dropped items, and potential issues before committing changes.",
+  "fact": "The tool inspects open or specified spreadsheet files to report their structure and previews data transformations by applying plans to source tables, estimating the resulting row counts and highlighting any filtered or dropped records before execution.",
   "fact_code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-inspect_sheet-0",
+      "check-inspect_sheet-1"
+    ],
+    "runs": 3,
+    "passed": 2,
+    "out_of": 6,
+    "failed": {
+      "check-inspect_sheet-0": [
+        "Pano can move data between files and spreadsheets, find and read CSVs or Excel sheets, fill sheets from previews, undo fills, and save them as jobs."
+      ],
+      "check-inspect_sheet-1": [
+        "Pano shows a preview of the data before filling a spreadsheet from another file.",
+        "I don't have details on exactly what the preview includes, so I'm not sure. Please check the app's documentation or contact support for more information.",
+        "The preview shows a quick look at the data before it gets filled into your spreadsheet."
+      ]
+    },
+    "answers": [
+      {
+        "question": "How does the tool handle data transformations?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can move data between files and spreadsheets by filling Excel sheets from other files after showing a preview. It also lets you save these actions as a job to run again on newer files."
+          },
+          {
+            "right": false,
+            "answer": "Pano can move data between files and spreadsheets, find and read CSVs or Excel sheets, fill sheets from previews, undo fills, and save them as jobs."
+          },
+          {
+            "right": true,
+            "answer": "Pano moves data between files and spreadsheets by reading CSV or Excel files, showing you a preview, filling a sheet from another file, and saving those changes as a job you can run later."
+          }
+        ]
+      },
+      {
+        "question": "What information does the preview include?",
+        "said": [
+          {
+            "right": false,
+            "answer": "Pano shows a preview of the data before filling a spreadsheet from another file."
+          },
+          {
+            "right": false,
+            "answer": "I don't have details on exactly what the preview includes, so I'm not sure. Please check the app's documentation or contact support for more information."
+          },
+          {
+            "right": false,
+            "answer": "The preview shows a quick look at the data before it gets filled into your spreadsheet."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does the tool handle data transformations?",
+        "answer_has": [
+          "plan",
+          "source",
+          "target"
+        ]
+      },
+      {
+        "say": "What information does the preview include?",
+        "answer_has": [
+          "filtered",
+          "dropped",
+          "rows"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

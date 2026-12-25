@@ -1,6 +1,6 @@
 {
   "tool": "set_tone",
-  "description": "This function parses a tone tag and words from input, sets the tone as the current context, and returns the corresponding value string.",
+  "description": "This function processes a tone request by parsing input to set the current tone, updating system state, and returning the resulting tone value or an error.",
   "use": false,
   "sources": [
     {
@@ -13,7 +13,7 @@
     }
   ],
   "code_sha256": "cf6e7a91e24c4ad97fd5932e2a1d73ddafb32d0312677dc2c2720d9944c4f2eb",
-  "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
+  "examples_sha256": "35007af26a28ddb91411e80f079722c94be101621afb08bf02e1cf9d326970a3",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
@@ -66,6 +66,6 @@
   },
   "fact_use": true,
   "fact_approved": true,
-  "fact_rejected": false,
-  "fact_approved_on": "2026-12-25"
+  "fact_approved_on": "2026-12-25",
+  "fact_rejected": false
 }

@@ -37,10 +37,106 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-23",
-  "fact": "This tool manages the lifecycle of data filling operations by confirming writes to files, enabling undo functionality, saving jobs for future reuse, and executing saved jobs with automatic file matching.",
+  "fact": "This tool manages spreadsheet operations by previewing, confirming, and undoing data fills, while also enabling users to save and re-execute automation jobs based on file patterns.",
   "fact_code_sha256": "453f4be3d501cff693ab5175f43a28e2f664ec3a91b94f52a88b44cce0e05887",
   "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-fill_confirm-0",
+      "check-fill_confirm-1",
+      "check-fill_confirm-2"
+    ],
+    "runs": 3,
+    "passed": 7,
+    "out_of": 9,
+    "failed": {
+      "check-fill_confirm-2": [
+        "I'm not sure about that specific job name yet.",
+        "I'm sorry, I don't have access to your saved job files or the name 'monthly_report'. Please check your Panoram settings or files to find that job and tell me more about what it should do."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you help me fill in some data in my spreadsheet?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Yes, I can help you move data between files and fill in your spreadsheet. Just tell me where the data is coming from and where you want it to go."
+          },
+          {
+            "right": true,
+            "answer": "I can read data from your files to fill an Excel sheet or file and save that as a job. Tell me what data file you want to start with."
+          },
+          {
+            "right": true,
+            "answer": "I can find and read your data files to fill in an Excel sheet for you. I'll show you a preview before making any changes, and you can confirm or undo the work afterward. Just tell me what file to use "
+          }
+        ]
+      },
+      {
+        "question": "Pano, save this fill operation as a job so I can run it later.",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can save fill operations as a job to run on newer files, but I need to see the data first. Please tell me where the source file is so I can show you a preview and then save it for you."
+          },
+          {
+            "right": true,
+            "answer": "I can save the fill as a job to run on newer files, but I don't see the fill you want to save right now. Tell me what you'd like to fill from which file, and I'll handle it."
+          },
+          {
+            "right": true,
+            "answer": "I can save the fill as a job to run later, but first I need to see the preview of the data you want to fill."
+          }
+        ]
+      },
+      {
+        "question": "Pano, run the job I saved earlier named 'monthly_report'.",
+        "said": [
+          {
+            "right": true,
+            "answer": "I can't run that job yet because I need to be connected to your Projord account to access your saved data. Please sign in first, and then I'll be able to find and run your report."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific job name yet."
+          },
+          {
+            "right": false,
+            "answer": "I'm sorry, I don't have access to your saved job files or the name 'monthly_report'. Please check your Panoram settings or files to find that job and tell me more about what it should do."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, can you help me fill in some data in my spreadsheet?",
+        "answer_has": [
+          "fill_preview",
+          "confirm"
+        ]
+      },
+      {
+        "say": "Pano, save this fill operation as a job so I can run it later.",
+        "answer_has": [
+          "save_job"
+        ]
+      },
+      {
+        "say": "Pano, run the job I saved earlier named 'monthly_report'.",
+        "answer_has": [
+          "run_job"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

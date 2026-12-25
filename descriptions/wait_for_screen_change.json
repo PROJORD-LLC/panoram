@@ -34,22 +34,23 @@
       "check-wait_for_screen_change-2"
     ],
     "runs": 3,
-    "passed": 1,
+    "passed": 0,
     "out_of": 9,
     "failed": {
       "check-wait_for_screen_change-0": [
-        "Pano helps you control your computer by voice, opening apps, managing files, and handling tasks like answering questions or managing connected services. You can also ask it to play music, skip ads, or",
-        "I help you by using apps on your computer, answering questions, and controlling smart home devices."
+        "I help you control your computer by looking at the screen, clicking, typing, and managing files or games. I can also handle tasks like moving data between spreadsheets, playing music, and skipping ads",
+        "I help you control your apps, manage files, answer questions, and even play games or control smart home devices by listening to your voice.",
+        "I am Pano, your voice assistant on this computer. I help you control apps, use AI services, and manage tasks by listening to what you say."
       ],
       "check-wait_for_screen_change-1": [
-        "I'm not sure about that specific detail. You can find more information on projord.com/panoram.",
-        "I'm not sure about that specific detail and don't have information on it in my settings. You might find more details on the Projord website.",
-        "I'm not sure about that, as those facts aren't covered here. You can check projord.com/panoram for more details."
+        "I'm not sure about validating stroke data specifically. Check projord.com/panoram for more details.",
+        "I'm not sure about validating stroke data specifically, as the available information doesn't cover that detail. You can find more details at projord.com/panoram.",
+        "I'm not sure about how it validates stroke data. You should check projord.com/panoram for more details."
       ],
       "check-wait_for_screen_change-2": [
-        "If you go over your daily AI usage limit, Pano stops using remote models until it resets tomorrow. You can still use local commands and sleep features until then.",
-        "I don't know what you mean by stroke count, and I'm not sure if I can help with that.",
-        "I am not sure what you mean by stroke count, and the facts don't cover that, so I can't answer."
+        "I'm not sure what you mean by stroke count, and it's not covered here. You can check projord.com/panoram for more details.",
+        "I don't know what you mean by a stroke count limit. You can ask me to repeat simple steps like scrolling or changing videos, and I can keep going as long as you want, but I don't track a specific step",
+        "I don't know what that means for Panoram."
       ]
     },
     "answers": [
@@ -58,15 +59,15 @@
         "said": [
           {
             "right": false,
-            "answer": "Pano helps you control your computer by voice, opening apps, managing files, and handling tasks like answering questions or managing connected services. You can also ask it to play music, skip ads, or"
+            "answer": "I help you control your computer by looking at the screen, clicking, typing, and managing files or games. I can also handle tasks like moving data between spreadsheets, playing music, and skipping ads"
           },
           {
             "right": false,
-            "answer": "I help you by using apps on your computer, answering questions, and controlling smart home devices."
+            "answer": "I help you control your apps, manage files, answer questions, and even play games or control smart home devices by listening to your voice."
           },
           {
-            "right": true,
-            "answer": "I help you use your computer by listening to your voice and controlling apps, opening pages, drawing, or answering questions. I can also search the web for news, manage connected services like smart l"
+            "right": false,
+            "answer": "I am Pano, your voice assistant on this computer. I help you control apps, use AI services, and manage tasks by listening to what you say."
           }
         ]
       },
@@ -75,15 +76,15 @@
         "said": [
           {
             "right": false,
-            "answer": "I'm not sure about that specific detail. You can find more information on projord.com/panoram."
+            "answer": "I'm not sure about validating stroke data specifically. Check projord.com/panoram for more details."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific detail and don't have information on it in my settings. You might find more details on the Projord website."
+            "answer": "I'm not sure about validating stroke data specifically, as the available information doesn't cover that detail. You can find more details at projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that, as those facts aren't covered here. You can check projord.com/panoram for more details."
+            "answer": "I'm not sure about how it validates stroke data. You should check projord.com/panoram for more details."
           }
         ]
       },
@@ -92,15 +93,15 @@
         "said": [
           {
             "right": false,
-            "answer": "If you go over your daily AI usage limit, Pano stops using remote models until it resets tomorrow. You can still use local commands and sleep features until then."
+            "answer": "I'm not sure what you mean by stroke count, and it's not covered here. You can check projord.com/panoram for more details."
           },
           {
             "right": false,
-            "answer": "I don't know what you mean by stroke count, and I'm not sure if I can help with that."
+            "answer": "I don't know what you mean by a stroke count limit. You can ask me to repeat simple steps like scrolling or changing videos, and I can keep going as long as you want, but I don't track a specific step"
           },
           {
             "right": false,
-            "answer": "I am not sure what you mean by stroke count, and the facts don't cover that, so I can't answer."
+            "answer": "I don't know what that means for Panoram."
           }
         ]
       }

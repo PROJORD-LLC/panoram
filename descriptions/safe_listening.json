@@ -18,9 +18,9 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool initiates the Safe Listening Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
+  "fact": "The tool initiates the Safe Listening Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
@@ -37,9 +37,9 @@
     "out_of": 3,
     "failed": {
       "a-safe-listening": [
-        "I can turn down music or videos smoothly when you are talking, but I cannot lower all loud sounds to protect your hearing.",
-        "I can turn down loud sounds smoothly when you speak, but I can't block them completely. If you want to block all sound, you'll need to use your computer's system settings.",
-        "I can lower the volume of music and videos when I hear you speaking, but I cannot change how loud other sounds are on your computer."
+        "I can lower the volume of music and video apps while someone is talking, but I cannot permanently block loud noises or adjust system-wide sound levels.",
+        "I can turn down loud sounds smoothly when someone is talking, but I cannot lower all audio to protect your ears. I'm not sure if that's possible in this version, and projord.com/panoram has more.",
+        "I can lower the volume of music or videos when you speak, but I can't permanently block loud sounds. For that, try using your computer's system settings or noise-canceling headphones."
       ]
     },
     "answers": [
@@ -48,15 +48,15 @@
         "said": [
           {
             "right": false,
-            "answer": "I can turn down music or videos smoothly when you are talking, but I cannot lower all loud sounds to protect your hearing."
+            "answer": "I can lower the volume of music and video apps while someone is talking, but I cannot permanently block loud noises or adjust system-wide sound levels."
           },
           {
             "right": false,
-            "answer": "I can turn down loud sounds smoothly when you speak, but I can't block them completely. If you want to block all sound, you'll need to use your computer's system settings."
+            "answer": "I can turn down loud sounds smoothly when someone is talking, but I cannot lower all audio to protect your ears. I'm not sure if that's possible in this version, and projord.com/panoram has more."
           },
           {
             "right": false,
-            "answer": "I can lower the volume of music and videos when I hear you speaking, but I cannot change how loud other sounds are on your computer."
+            "answer": "I can lower the volume of music or videos when you speak, but I can't permanently block loud sounds. For that, try using your computer's system settings or noise-canceling headphones."
           }
         ]
       }

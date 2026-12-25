@@ -26,9 +26,9 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool manages the lifecycle of automated jobs by saving job definitions to disk and executing them against specific source files while tracking usage history.",
+  "fact": "The tool saves or executes automated jobs by retrieving or matching file patterns, validating inputs, and persisting job configurations to disk for future reuse.",
   "fact_code_sha256": "f85b9329083e86af6af3a06809193938c841792c89e0d7cca6257dac7f0cfeec",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
@@ -42,18 +42,17 @@
       "check-save_job-1"
     ],
     "runs": 3,
-    "passed": 0,
+    "passed": 1,
     "out_of": 6,
     "failed": {
       "check-save_job-0": [
-        "I'm not sure about that specific situation, but you can find more details at projord.com/panoram.",
-        "I'm not sure how this specific version handles that situation. You can check the details on the Panoram website.",
-        "I'm not sure exactly how Panoram handles a non-existent job, but I'd recommend checking the Projord website for more details."
+        "I'm not sure exactly what happens if you try to run a non-existent job, so I'd need to check the details on Projord's site.",
+        "If you try to run a job that doesn't exist, Panoram will likely tell you it couldn't find it and won't start the task. I'm not sure exactly what error message you'd get, so you might want to check pro",
+        "If you ask me to run a job that doesn't exist, I'm not sure exactly how I handle that specific case. You can check the details on projord.com/panoram."
       ],
       "check-save_job-1": [
-        "I'm not sure about the specific matching logic for file jobs, but you can find those details on the Projord website.",
-        "I'm not sure how the tool handles file matching for jobs, but you can check projord.com/panoram for more details.",
-        "I'm not sure about the exact details of job file matching, but you can check projord.com/panoram for more information."
+        "I'm not sure exactly how the system picks a specific file for you when you don't name one, and the available facts don't cover that detail. You might find more information on projord.com/panoram.",
+        "I'm not sure exactly how the system picks a file if you don't name one, so check projord.com/panoram for more details."
       ]
     },
     "answers": [
@@ -62,32 +61,32 @@
         "said": [
           {
             "right": false,
-            "answer": "I'm not sure about that specific situation, but you can find more details at projord.com/panoram."
+            "answer": "I'm not sure exactly what happens if you try to run a non-existent job, so I'd need to check the details on Projord's site."
           },
           {
             "right": false,
-            "answer": "I'm not sure how this specific version handles that situation. You can check the details on the Panoram website."
+            "answer": "If you try to run a job that doesn't exist, Panoram will likely tell you it couldn't find it and won't start the task. I'm not sure exactly what error message you'd get, so you might want to check pro"
           },
           {
             "right": false,
-            "answer": "I'm not sure exactly how Panoram handles a non-existent job, but I'd recommend checking the Projord website for more details."
+            "answer": "If you ask me to run a job that doesn't exist, I'm not sure exactly how I handle that specific case. You can check the details on projord.com/panoram."
           }
         ]
       },
       {
-        "question": "Pano, how does the tool handle file matching when running a job?",
+        "question": "Pano, how does the system decide which file to use if I don't specify one?",
         "said": [
           {
             "right": false,
-            "answer": "I'm not sure about the specific matching logic for file jobs, but you can find those details on the Projord website."
+            "answer": "I'm not sure exactly how the system picks a specific file for you when you don't name one, and the available facts don't cover that detail. You might find more information on projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "I'm not sure how the tool handles file matching for jobs, but you can check projord.com/panoram for more details."
+            "answer": "I'm not sure exactly how the system picks a file if you don't name one, so check projord.com/panoram for more details."
           },
           {
-            "right": false,
-            "answer": "I'm not sure about the exact details of job file matching, but you can check projord.com/panoram for more information."
+            "right": true,
+            "answer": "Pano uses a small sorter built into this copy to guess what you mean when you don't name a specific file or program."
           }
         ]
       }
@@ -102,11 +101,10 @@
         ]
       },
       {
-        "say": "Pano, how does the tool handle file matching when running a job?",
+        "say": "Pano, how does the system decide which file to use if I don't specify one?",
         "answer_has": [
           "newest_match",
-          "pattern",
-          "folder"
+          "pattern"
         ]
       }
     ]

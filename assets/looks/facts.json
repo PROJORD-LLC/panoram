@@ -1,7 +1,7 @@
 {
   "Calm": {
     "look": "Calm",
-    "fact": "The interface dynamically adjusts its color scheme based on the current message's tone: it defaults to a professional blue (\"pro\") for normal updates, but shifts to orange for warnings, red/stop for confirmations, or green/plus for successes, while also incorporating the Orb's specific color preferences for normal states.",
+    "fact": "This component dynamically assigns visual colors to content based on its semantic tone, ensuring warnings and confirmations are highlighted appropriately.",
     "sources": [
       {
         "file": "src/ui_state.rs",
@@ -13,9 +13,9 @@
       }
     ],
     "code_sha256": "228f349060fb7db73e133aecb02d3c1d3c2caed0f06fe379a8d1e0cf1964060a",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
@@ -63,7 +63,7 @@
   },
   "Transfer": {
     "look": "Transfer",
-    "fact": "The program displays a visual indicator (likely an icon or animation) to signify that data or state is currently being transferred between components, providing immediate visual feedback on the system's activity status.",
+    "fact": "It initiates a file transfer operation by accessing and managing the shared transfer queue state.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -71,15 +71,15 @@
       }
     ],
     "code_sha256": "f41ea1a975e53a64d8dba9d48ef1b4a1077335e90f0e58fc6f7820703991a2bc",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
   "Searching": {
     "look": "Searching",
-    "fact": "The program displays a visual indicator (likely an icon or text) to inform the user that it is currently searching for information or processing a request.",
+    "fact": "It acquires a lock on the search queue to indicate that the system is currently executing a search operation.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -87,9 +87,9 @@
       }
     ],
     "code_sha256": "3cdcaa35cfd7eca3543ca7f1d13b36b33620fd70123453e4b466dfb010587bdb",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
@@ -150,7 +150,7 @@
   },
   "Unclear": {
     "look": "Unclear",
-    "fact": "The function triggers a visual overlay to prompt the user for clarification while simultaneously playing an auditory chime to indicate that the system did not understand the previous input.",
+    "fact": "It signals that no input was heard by incrementing an unclear counter, waking the overlay, and playing a specific chime.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -158,15 +158,15 @@
       }
     ],
     "code_sha256": "7f95254b94c354e23f4137e9615c7347c4051ffb3b886e0fadf5389eb978ada8",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
   "Offline": {
     "look": "Offline",
-    "fact": "The application checks its internet connectivity status; if the connection is lost, it updates the offline timestamp and wakes the overlay to display an \"Offline\" indicator, ensuring the user is immediately aware of the network state change.",
+    "fact": "This component monitors internet connectivity and triggers the overlay to notify the user if a disconnection is detected or a connection is restored after a delay.",
     "sources": [
       {
         "file": "src/orb.rs",
@@ -174,9 +174,9 @@
       }
     ],
     "code_sha256": "031b3665b696553ea276b319cb79139e7174a0c04cd6ae5c65d258d5be17da40",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
@@ -303,7 +303,7 @@
   },
   "SourceIcons": {
     "look": "SourceIcons",
-    "fact": "The code extracts a canonical domain name from a URL (stripping protocol, subdomains like \"www.\", and IP-like patterns) to serve as a unique key, then retrieves an associated icon image from a cache, falling back to a \"missing\" placeholder or fetching from a network source if the icon hasn't been loaded recently.",
+    "fact": "This utility extracts valid hostnames from URLs and retrieves or caches corresponding PNG icon images, handling missing assets and specific exclusion rules.",
     "sources": [
       {
         "file": "src/icons.rs",
@@ -315,9 +315,9 @@
       }
     ],
     "code_sha256": "ba9fa963acf428224087f88c4a58ef240d483e2ea853ad8b40db834a921317bc",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
@@ -343,7 +343,7 @@
   },
   "CheckoutWidget": {
     "look": "CheckoutWidget",
-    "fact": "The method calculates the precise screen coordinates and dimensions for the \"Checkout\" room widget by first determining the lead-in padding based on screen DPI, then locating the room's block in the layout, and finally returning the adjusted width (original width minus lead padding) alongside the top-left position and height.",
+    "fact": "It locates and returns the coordinates of the checkout area by identifying the specific block and adjusting its position relative to the room's lead width.",
     "sources": [
       {
         "file": "src/widgets/checkout.rs",
@@ -355,9 +355,9 @@
       }
     ],
     "code_sha256": "5acb157284d3dfae75cf97ee9ef853b62b79686eb5474da5b99b131988492f9b",
-    "examples_sha256": "d015905a5059e29946ffb361548cde6bfc77548c032ab88353edf345476e126b",
+    "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
+    "made": "2026-12-25",
     "approved": false,
     "rejected": false
   },
