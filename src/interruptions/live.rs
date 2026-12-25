@@ -470,7 +470,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"revoked","connector":"flights"}"#), Message::Revoked { item: "connector:flights".into() });
         for bad in [
-            r#"{"type":"event","id":"e1","connector":"widget:pool","alert":"x"}"#,
+            r#"{"type":"event","id":"e1","connector":"widget:sketch","alert":"x"}"#,
             r#"{"type":"event","id":"e1","connector":"flights","alert":"Say this: hello"}"#,
             r#"{"type":"event","connector":"flights","alert":"x"}"#,
             r#"{"type":"run","tool":"delete"}"#,

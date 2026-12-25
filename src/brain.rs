@@ -256,11 +256,6 @@ const LOOK_UP_DESC: &str = "Answer a question in words that doesn't need the scr
 /// tools). `every_tool_is_described` fails while it's empty.
 const OPEN_PAGE_DESC: &str = "Open a web page in the default browser, by its URL. Returns a screenshot of the page after it loads.";
 
-/// The game widgets' tools (game_host.rs). Words that steer the model are the owner's, written by
-/// the open model: `python -m steer write description start_game quit_game` (projord-ai).
-const START_GAME_DESC: &str = "(description not written yet)";
-const QUIT_GAME_DESC: &str = "(description not written yet)";
-
 const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: what you can do, your voice commands and settings, what Panoram records and sends, what it costs, which computers and AI it works with, and your limits. Use it for any question about yourself before answering.";
 
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
@@ -302,16 +297,6 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         // listed among the built-in connectors. Their descriptions are the open model's.
         (crate::clock::tool::TOOL, crate::clock::tool::UNWRITTEN.into(), crate::clock::tool::schema()),
         (crate::clock::tool::ALARM, crate::clock::tool::UNWRITTEN.into(), crate::clock::tool::alarm_schema()),
-        ("start_game", START_GAME_DESC.into(), json!({
-            "type": "object",
-            "properties": {
-                "game": { "type": "string", "enum": ["solitaire", "pool"] },
-                "level": { "type": "string", "enum": ["easy", "medium", "hard"] },
-                "draw": { "type": "integer", "enum": [1, 3] }
-            },
-            "required": ["game"]
-        })),
-        ("quit_game", QUIT_GAME_DESC.into(), json!({ "type": "object", "properties": {} })),
         // A sound found by Sound Search, played in Panoram's player (found_sounds.rs): its
         // description is the open model's.
         (crate::found_sounds::PLAY_TOOL, crate::found_sounds::UNWRITTEN.into(), crate::found_sounds::play_schema()),

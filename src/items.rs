@@ -53,7 +53,7 @@ impl Kind {
 /// One item and everything it has.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
-    /// `<kind>:<name>`, such as `widget:pool` or `connector:notion`.
+    /// `<kind>:<name>`, such as `widget:sketch` or `connector:notion`.
     pub id: String,
     pub kind: Kind,
     /// Its name as Pano says it.
@@ -707,11 +707,11 @@ pub(crate) mod tests {
         save(&root, &[]).unwrap();
         let before = snapshot(&root);
         let kinds = [
-            ("widget:pool", Kind::Widget, "pool", "widgets/pool", vec!["1.0.0/w.wasm", "saved.bin"]),
+            ("widget:sketch", Kind::Widget, "sketch", "widgets/sketch", vec!["1.0.0/w.wasm", "saved.bin"]),
             ("connector:notion", Kind::Connector, "Notion", "icons/notion.png", vec![""]),
             ("model:free", Kind::Model, "the free model", "models/qwen3.5-4b", vec!["model.gguf"]),
             ("language:es", Kind::Language, "es", "models/voice/es", vec!["voices.safetensors"]),
-            ("pack:list", Kind::Pack, "list", "widgets/list", vec!["felt.png"]),
+            ("pack:list", Kind::Pack, "list", "widgets/list", vec!["paper.png"]),
         ];
         for (id, kind, name, at, files) in &kinds {
             let base = path_in(&root, id, *kind, name, at).unwrap();
@@ -734,16 +734,16 @@ pub(crate) mod tests {
     #[test]
     fn a_folder_takes_everything_in_it() {
         let root = folder();
-        let d = path_in(&root, "widget:pool", Kind::Widget, "pool", "widgets/pool").unwrap();
+        let d = path_in(&root, "widget:sketch", Kind::Widget, "sketch", "widgets/sketch").unwrap();
         std::fs::create_dir_all(d.join("1.0.0")).unwrap();
         std::fs::write(d.join("1.0.0/w.wasm"), b"x").unwrap();
         std::fs::write(d.join("saved.bin"), b"state").unwrap();
-        path_in(&root, "widget:pool", Kind::Widget, "pool", "widgets/pool/saved.bin").unwrap();
-        assert_eq!(load(&root).unwrap()[0].paths, vec!["widgets/pool".to_string()], "already inside its folder");
-        remove_in(&root, "widget:pool", &nothing).unwrap();
+        path_in(&root, "widget:sketch", Kind::Widget, "sketch", "widgets/sketch/saved.bin").unwrap();
+        assert_eq!(load(&root).unwrap()[0].paths, vec!["widgets/sketch".to_string()], "already inside its folder");
+        remove_in(&root, "widget:sketch", &nothing).unwrap();
         assert!(!d.exists());
-        assert!(path_in(&root, "widget:pool", Kind::Widget, "pool", "../escape").is_err());
-        assert!(path_in(&root, "widget:pool", Kind::Widget, "pool", "C:/Windows").is_err());
+        assert!(path_in(&root, "widget:sketch", Kind::Widget, "sketch", "../escape").is_err());
+        assert!(path_in(&root, "widget:sketch", Kind::Widget, "sketch", "C:/Windows").is_err());
     }
 
     /// A removal cut short (the undo failing, Panoram ended) stays marked and finishes at the
@@ -795,12 +795,12 @@ pub(crate) mod tests {
     fn built_ins_are_part_of_panoram() {
         let mut hearing = Item::new("model:hearing", Kind::Model, "Pano's hearing");
         hearing.part_of_panoram = true;
-        let items = vec![(Item::new("widget:pool", Kind::Widget, "pool"), 10), (hearing, 10)];
+        let items = vec![(Item::new("widget:sketch", Kind::Widget, "sketch"), 10), (hearing, 10)];
         for said in ["the plans list", "Wallet card", "the flight card", "Pano's hearing"] {
             assert!(pick(&items, said).unwrap_err().contains("part of Panoram"), "{said}");
         }
-        assert_eq!(pick(&items, "the pool game").unwrap().id, "widget:pool");
-        assert!(pick(&items, "solitaire").unwrap_err().contains("Nothing called"));
+        assert_eq!(pick(&items, "the sketch widget").unwrap().id, "widget:sketch");
+        assert!(pick(&items, "other").unwrap_err().contains("Nothing called"));
     }
 
     #[test]
@@ -828,16 +828,16 @@ pub(crate) mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"k").unwrap();
         }
-        let owned = path_in(&root, "widget:pool", Kind::Widget, "pool", "widgets/pool").unwrap();
+        let owned = path_in(&root, "widget:sketch", Kind::Widget, "sketch", "widgets/sketch").unwrap();
         std::fs::create_dir_all(&owned).unwrap();
         std::fs::write(owned.join("w.wasm"), b"w").unwrap();
         std::fs::write(root.join("left-behind.json"), b"x").unwrap();
-        std::fs::create_dir_all(root.join("widgets/solitaire")).unwrap();
+        std::fs::create_dir_all(root.join("widgets/other")).unwrap();
         std::fs::create_dir_all(root.join("old-cache")).unwrap();
         let mut gone = sweep_in(&root);
         gone.sort();
-        assert_eq!(gone, vec!["left-behind.json", "old-cache", "widgets/solitaire"]);
-        for keep in ["models/qwen3.5-4b/x.gguf", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json", "widgets/pool/w.wasm", "items.json"] {
+        assert_eq!(gone, vec!["left-behind.json", "old-cache", "widgets/other"]);
+        for keep in ["models/qwen3.5-4b/x.gguf", "models/stray.bin", "onnxruntime/ort.dll", "logs/panoram.log", "tester.json", "training/clip.wav", "config.json", "widgets/versions.json", "widgets/sketch/w.wasm", "items.json"] {
             assert!(root.join(keep).exists(), "{keep} was swept");
         }
     }
@@ -893,8 +893,8 @@ pub(crate) mod tests {
             ("onnxruntime/onnxruntime.dll", b"x"),
             ("test-wake/a.wav", b"x"),
             ("training/clip.wav", b"x"),
-            ("widgets/pool/1.0.0/w.wasm", b"x"),
-            ("widgets/pool/saved.bin", b"x"),
+            ("widgets/sketch/1.0.0/w.wasm", b"x"),
+            ("widgets/sketch/saved.bin", b"x"),
             ("widgets/versions.json", b"{}"),
         ];
         for (f, b) in files {
@@ -907,7 +907,7 @@ pub(crate) mod tests {
         ids.sort();
         assert_eq!(
             ids,
-            vec!["connector:adskipper", "connector:home/hue-1", "connector:notion", "language:es", "model:engine", "model:free", "model:hearing", "model:voice", "widget:pool"]
+            vec!["connector:adskipper", "connector:home/hue-1", "connector:notion", "language:es", "model:engine", "model:free", "model:hearing", "model:voice", "widget:sketch"]
         );
         let notion = load(&root).unwrap().into_iter().find(|i| i.id == "connector:notion").unwrap();
         assert_eq!(notion.account, vec!["connection:notion".to_string()]);

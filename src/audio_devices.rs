@@ -3,8 +3,7 @@
 //!
 //! Under `cargo test` there are none: each call returns no device, as on a computer without
 //! speakers or a microphone, so no test plays a sound or listens (Dec 23, 2026: a test run played
-//! solitaire's card cascade on the owner's speakers with Panoram closed). Tests of audio work on
-//! samples in memory.
+//! sounds on the owner's speakers with Panoram closed). Tests of audio work on samples in memory.
 
 #[cfg(not(test))]
 use cpal::traits::HostTrait;

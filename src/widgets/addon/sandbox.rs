@@ -385,7 +385,7 @@ pub(crate) mod tests {
         Declared {
             inputs: d.iter().filter(|c| inputs.contains(c)).map(|c| c.to_string()).collect(),
             outputs: d.iter().filter(|c| !inputs.contains(c)).map(|c| c.to_string()).collect(),
-            assets: vec!["felt.bin".into(), "clack.wav".into()],
+            assets: vec!["paper.bin".into(), "tap.wav".into()],
             alerts: vec!["your-turn".into()],
         }
     }
@@ -474,7 +474,7 @@ pub(crate) mod tests {
             assert!(e.contains("can't start"), "{name}: {e}");
         }
         // Output kinds that would be actions: refused even when a (forged) list names them.
-        let tries = [("tool", "open_page https://example.com"), ("open_page", "https://example.com"), ("widget", "solitaire"), ("run", "calc.exe")];
+        let tries = [("tool", "open_page https://example.com"), ("open_page", "https://example.com"), ("widget", "other"), ("run", "calc.exe")];
         let mut s = Sandbox::new(&emits(&tries), declared(&["tool", "open_page", "widget", "run"]), &[], None).unwrap();
         s.frame(0.0).unwrap();
         assert!(s.take_outputs().is_empty());
@@ -486,12 +486,12 @@ pub(crate) mod tests {
     #[test]
     fn an_output_naming_another_widgets_assets_is_refused() {
         let tries = [
-            ("sound", "clack.wav"),
-            ("sound", "../solitaire/flip.wav"),
-            ("sound", "solitaire/flip.wav"),
+            ("sound", "tap.wav"),
+            ("sound", "../other/flip.wav"),
+            ("sound", "other/flip.wav"),
             ("sound", "flip.wav"),
             ("sound", "C:/Windows/Media/chord.wav"),
-            ("sound", "/pool/clack.wav"),
+            ("sound", "/sketch/tap.wav"),
         ];
         let mut s = Sandbox::new(&emits(&tries), declared(&["sound"]), &[], None).unwrap();
         s.frame(0.0).unwrap();
@@ -555,7 +555,7 @@ pub(crate) mod tests {
             let Some(wasmi::Extern::Global(g)) = s.instance.get_export(&s.store, "got") else { panic!() };
             g.get(&s.store).i32().unwrap()
         };
-        let assets = vec![b"felt".to_vec(), b"clack".to_vec()];
+        let assets = vec![b"paper".to_vec(), b"tap".to_vec()];
         let mut s = Sandbox::new(&wasm(w), declared(&[]), &assets, Some(b"saved")).unwrap();
         s.voice("hello").unwrap();
         s.pointer(0, 1.0, 1.0).unwrap();

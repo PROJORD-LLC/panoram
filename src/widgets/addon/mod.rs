@@ -1,7 +1,6 @@
 //! Downloaded widgets (owner, Dec 23, 2026): a widget whose code isn't in the app. It installs the
 //! first time it's used, as a connector does, signed by Projord and run in a sandbox, so Panoram
-//! stays small and a widget can't reach anything Panoram doesn't hand it. Games (solitaire, pool)
-//! are the first.
+//! stays small and a widget can't reach anything Panoram doesn't hand it.
 //!
 //! - [`manifest`]: what's trusted. Projord's signature over the manifest, every file's SHA-256,
 //!   expiry, minimum Panoram version, no rollback, the revocation list.
@@ -617,8 +616,8 @@ mod tests {
             serde_json::to_vec(&Revoked { issued, widgets: names.iter().map(|n| manifest::RevokedWidget { name: n.to_string(), version: String::new() }).collect(), keys: vec![] }).unwrap()
         };
         let other = Signer::new("w1");
-        assert!(!take_revoked(&list(10, &["pool"]), &other.sign(&list(10, &["pool"])), &keys), "unsigned by Projord");
-        assert!(take_revoked(&list(10, &["pool"]), &s.sign(&list(10, &["pool"])), &keys));
+        assert!(!take_revoked(&list(10, &["sketch"]), &other.sign(&list(10, &["sketch"])), &keys), "unsigned by Projord");
+        assert!(take_revoked(&list(10, &["sketch"]), &s.sign(&list(10, &["sketch"])), &keys));
         assert!(!take_revoked(&list(9, &[]), &s.sign(&list(9, &[])), &keys), "older");
         w.step(1.0);
         assert!(!w.running());
@@ -636,22 +635,22 @@ mod tests {
         let keys = [(s.id, s.public)];
         let src = folder(&s, &wasm(DRAWS), "1.0.0", &["draw"]);
         let file = |n: &str| std::fs::read(src.join(n)).unwrap();
-        let mut served: HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "felt.bin"].iter().map(|n| (format!("/pool/{n}"), file(n))).collect();
+        let mut served: HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "paper.bin"].iter().map(|n| (format!("/sketch/{n}"), file(n))).collect();
         let server = crate::fetch::tests::serve(served.clone());
         let root = crate::fetch::tests::temp();
-        let dir = install_from(&server.url, &root, "pool", &keys).unwrap();
+        let dir = install_from(&server.url, &root, "sketch", &keys).unwrap();
         assert!(AddOn::load(&dir, &trust(&keys, &Revoked::default()) , 1.0, 600.0).is_ok());
         // Signed by someone else: nothing past the manifest is fetched.
         let other = Signer::new("w1");
-        served.insert("/pool/manifest.sig".into(), other.sign(&file("manifest.json")));
+        served.insert("/sketch/manifest.sig".into(), other.sign(&file("manifest.json")));
         let server = crate::fetch::tests::serve(served.clone());
-        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "pool", &keys).is_err());
+        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "sketch", &keys).is_err());
         assert!(!server.hits.lock().unwrap().iter().any(|h| h.ends_with("w.wasm")));
         // A module swapped on the server: refused by its SHA-256.
-        served.insert("/pool/manifest.sig".into(), file("manifest.sig"));
-        served.insert("/pool/w.wasm".into(), b"\0asm\x01\0\0\0".to_vec());
+        served.insert("/sketch/manifest.sig".into(), file("manifest.sig"));
+        served.insert("/sketch/w.wasm".into(), b"\0asm\x01\0\0\0".to_vec());
         let server = crate::fetch::tests::serve(served);
-        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "pool", &keys).is_err());
+        assert!(install_from(&server.url, &crate::fetch::tests::temp(), "sketch", &keys).is_err());
     }
 
     /// Panoram decides on each output: a line said at most every few seconds, an event kept as
@@ -694,26 +693,26 @@ mod tests {
         let keys = [(s.id, s.public)];
         let src = folder(&s, &wasm(DRAWS), "1.0.0", &["draw", "save"]);
         let file = |n: &str| std::fs::read(src.join(n)).unwrap();
-        let served: std::collections::HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "felt.bin"].iter().map(|n| (format!("/pool/{n}"), file(n))).collect();
+        let served: std::collections::HashMap<String, Vec<u8>> = ["manifest.json", "manifest.sig", "w.wasm", "paper.bin"].iter().map(|n| (format!("/sketch/{n}"), file(n))).collect();
         let server = crate::fetch::tests::serve(served);
         let data = items::tests::folder();
         let install = || {
-            items::path_in(&data, "widget:pool", ItemKind::Widget, "pool", "widgets/pool").unwrap();
-            install_from(&server.url, &data.join("widgets"), "pool", &keys).unwrap()
+            items::path_in(&data, "widget:sketch", ItemKind::Widget, "sketch", "widgets/sketch").unwrap();
+            install_from(&server.url, &data.join("widgets"), "sketch", &keys).unwrap()
         };
         let dir = install();
         std::fs::write(dir.parent().unwrap().join("saved.bin"), b"a game in progress").unwrap();
         let w = AddOn::load(&dir, &trust(&keys, &Revoked::default()), 1.0, 600.0).unwrap();
         show(w);
-        assert!(showing("pool"));
+        assert!(showing("sketch"));
         let undo = |i: &items::Item| -> Result<()> {
             close_named(i.id.trim_start_matches("widget:"));
             Ok(())
         };
-        items::remove_in(&data, "widget:pool", &undo).unwrap();
-        assert!(!showing("pool"), "closed first");
+        items::remove_in(&data, "widget:sketch", &undo).unwrap();
+        assert!(!showing("sketch"), "closed first");
         assert!(take().0.is_none(), "not handed to the bar after");
-        assert!(!data.join("widgets/pool").exists(), "its files and saved state are gone");
+        assert!(!data.join("widgets/sketch").exists(), "its files and saved state are gone");
         assert!(items::list_in(&data).is_empty());
         let hits = server.hits.lock().unwrap().iter().filter(|h| h.ends_with("w.wasm")).count();
         let dir = install();
@@ -726,7 +725,7 @@ mod tests {
     fn versions_only_go_up() {
         let root = crate::fetch::tests::temp();
         let m = |v: &str| Manifest {
-            name: "pool".into(),
+            name: "sketch".into(),
             version: v.into(),
             min_panoram: "0.1.0".into(),
             expires: 1,
@@ -739,6 +738,6 @@ mod tests {
         };
         remember(&root, &m("1.2.0"));
         remember(&root, &m("1.1.0"));
-        assert_eq!(highest(&root, "pool").as_deref(), Some("1.2.0"));
+        assert_eq!(highest(&root, "sketch").as_deref(), Some("1.2.0"));
     }
 }

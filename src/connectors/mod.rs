@@ -586,31 +586,6 @@ fn use_reviewed(k: &'static Known, ui: &UiHandle, speak: &crate::voice::Speak) -
     Ok(load_reviewed(k, ui, speak))
 }
 
-/// A game widget Projord made, when the words name it and nothing else ("pool", "a solitaire
-/// widget", "the pool connector"), so "pool cleaning" or "credit cards" never start a game.
-fn game_named(said: &str) -> Option<&'static str> {
-    const FILLER: &[&str] = &["a", "an", "the", "game", "games", "widget", "widgets", "connector", "connectors", "for", "play", "playing", "of"];
-    let game = crate::game_host::kind(said)?;
-    let n = format!(" {} ", norm(said));
-    let names: &[&str] = if game == "pool" { &["pool", "billiards", "8 ball", "eight ball", "8-ball"] } else { &["solitaire", "klondike", "patience"] };
-    let name = names.iter().find(|w| n.contains(&format!(" {w} ")))?;
-    let rest = n.replacen(&format!(" {name} "), " ", 1);
-    rest.split_whitespace().all(|w| FILLER.contains(&w)).then_some(game)
-}
-
-/// Shows a game widget, as the `start_game` tool does.
-fn show_game(game: &str) -> Result<Out> {
-    match crate::game_host::show(game, None, None) {
-        Ok(note) => ok(note),
-        Err(why) => Ok(Out { text: why, is_error: true }),
-    }
-}
-
-fn title_case(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-}
-
 /// What Pano says before adding a server Projord hasn't checked. Spoken; the person's yes adds it.
 pub fn unchecked_warning(host: &str) -> String {
     format!(
@@ -1050,8 +1025,6 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
             }
             let t = match target(service) {
                 Some(t) => t,
-                // A widget Projord made, asked for as a connector: the same to the user.
-                None if game_named(service).is_some() => return show_game(game_named(service).expect("named")),
                 None => {
                     let found = registry::lookup(service)?;
                     match found.own {
@@ -1098,13 +1071,9 @@ pub fn run_tool(name: &str, input: &Value, ui: &UiHandle, speak: &crate::voice::
                     return use_reviewed(k, ui, speak);
                 }
             }
-            if let Some(game) = game_named(query) {
-                return show_game(game);
-            }
             let checked: Vec<String> = CHECKED
                 .iter()
                 .map(|k| format!("- {} ({}): {}", k.name, if k.url.is_empty() { "made by Projord" } else { "Projord checked" }, k.about))
-                .chain(crate::widgets::game::PACKS.iter().map(|(g, _)| format!("- {} (widget, made by Projord)", title_case(g))))
                 .collect();
             let found = registry::search(query).unwrap_or_default();
             let listed: Vec<String> = found.iter().map(|l| format!("- {} (made by {}): {}", l.title, l.maker, l.about)).collect();
@@ -1263,17 +1232,11 @@ mod tests {
     use super::*;
 
     /// Connector or widget, it's the thing the person wants (owner, Dec 24, 2026): "a flight
-    /// widget" finds flight status, and "a pool connector" finds the pool game.
+    /// widget" finds flight status.
     #[test]
     fn connector_and_widget_are_one_word() {
         for said in ["flight widget", "a flight connector", "flight status widgets"] {
             assert_eq!(target(said), Some(Target::Checked(crate::flights::ID)), "{said}");
-        }
-        for said in ["pool", "a pool widget", "the pool connector", "pool game", "play solitaire", "eight ball"] {
-            assert!(game_named(said).is_some(), "{said}");
-        }
-        for said in ["pool cleaning", "credit cards", "carpool", "card game", "swimming pool tracker"] {
-            assert_eq!(game_named(said), None, "{said}");
         }
     }
 

@@ -442,26 +442,6 @@
     "approved": false,
     "rejected": false
   },
-  "GameWidget": {
-    "look": "GameWidget",
-    "fact": "This widget synchronizes game state, updates rendering, and calculates dimensions to maintain a consistent visual representation.",
-    "sources": [
-      {
-        "file": "src/widgets/game.rs",
-        "start": "pub fn sync("
-      },
-      {
-        "file": "src/game_host.rs",
-        "start": "pub fn paint_into("
-      }
-    ],
-    "code_sha256": "e870e74c83ceb0bb4727f1ad1a1b60d3ee7b37903308eca3a845b5bb619aba3c",
-    "examples_sha256": "1858476deadf53cb2df6107d3f85b4a0bd4278f92161c1990b5f06235a1de33b",
-    "model": "Qwen3.5-9B-Q4_K_M.gguf",
-    "made": "2026-12-23",
-    "approved": false,
-    "rejected": false
-  },
   "AddOnWidget": {
     "look": "AddOnWidget",
     "fact": "This widget processes sandbox-generated shapes to render rectangles, circles, text, and images while validating revocation status and handling rendering errors.",

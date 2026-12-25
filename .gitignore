@@ -17,9 +17,6 @@ supabase/.temp
 # eval_served.py results and saved requests (projord-ai repo, cloud/projord-model/COST.md)
 /eval/
 
-# The games built alone for WebAssembly (scripts/games-wasm-check.sh)
-/games-wasm/target
-
 # Private: Panoram's docs and agents' guide live in PROJORD-LLC/panoram-docs, cloned at docs/.
 /docs/
 /CLAUDE.md

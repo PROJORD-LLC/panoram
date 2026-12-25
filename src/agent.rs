@@ -1207,23 +1207,6 @@ fn execute_batch(
                     Err(e) => Ok(ToolOut { text: format!("Couldn't check the flight: {e:#}"), images: vec![], is_error: true }),
                 }
             }
-            // The game widgets (game_host.rs): the game says its own first line.
-            "start_game" => match crate::game_host::show(call.input["game"].as_str().unwrap_or(""), call.input["level"].as_str(), call.input["draw"].as_u64()) {
-                Ok(said) => {
-                    stats.actions += 1;
-                    Ok(note(&said))
-                }
-                Err(why) => Ok(ToolOut { text: why, images: vec![], is_error: true }),
-            },
-            "quit_game" => {
-                let name = crate::game_host::showing();
-                if crate::game_host::quit() {
-                    stats.actions += 1;
-                    Ok(note(&format!("The {} game is closed.", name.unwrap_or("game"))))
-                } else {
-                    Ok(note("No game was showing."))
-                }
-            }
             // The AI asks for one action that needs the user's yes; a no or silence comes back
             // as NotDone and is handled below like a refused click.
             crate::door::REQUEST_TOOL => {

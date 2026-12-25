@@ -678,7 +678,7 @@ pub(crate) mod tests {
     #[test]
     fn only_reviewed_items_can_interrupt() {
         assert_eq!(eligible(clock()), Some(vec!["alarm".to_string(), "timer".to_string()]));
-        for other in ["connector:notion", "connector:my-server", "widget:pool", "connector:https://example.com/mcp", "pack:x"] {
+        for other in ["connector:notion", "connector:my-server", "widget:sketch", "connector:https://example.com/mcp", "pack:x"] {
             assert_eq!(eligible(other), None, "{other}");
         }
         let root = crate::items::tests::folder();

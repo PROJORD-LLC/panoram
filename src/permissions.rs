@@ -41,7 +41,7 @@ pub struct Alert {
 
 /// An item Projord reviewed and approved, with what it may do.
 pub struct ItemPermission {
-    /// Its id among the installed items (`connector:clock`, `widget:pool`).
+    /// Its id among the installed items (`connector:clock`, `widget:sketch`).
     pub item: &'static str,
     pub name: &'static str,
     /// Made by Projord.

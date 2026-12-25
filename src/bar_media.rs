@@ -19,7 +19,6 @@ use crate::widgets::flight::FlightCard;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
 use crate::widgets::timer::Timer;
-use crate::widgets::game::Game;
 use crate::widgets::wallet_card::Shown as WalletCard;
 use crate::widgets::{At, Input, Kind, Leaves, Widget};
 use crate::bar_style::{CIRCLE, CONTENT_X, GAP, LINE, PAD};
@@ -86,8 +85,6 @@ pub(crate) struct Media {
     player_version: u64,
     /// The next timer to end (exact/timer.rs).
     timer: Option<Timer>,
-    /// The game showing (game_host.rs), drawn from its own picture.
-    game: Option<Game>,
     /// A downloaded widget (widgets/addon/), and when it came (its clock).
     addon: Option<(AddOn, std::time::Instant)>,
     checkout: Option<Room>,
@@ -164,9 +161,6 @@ impl Media {
         let (timer, resized) = Timer::sync(self.timer.take(), dpi, max_w);
         self.timer = timer;
         changed |= resized;
-        let (game, resized) = Game::sync(self.game.take(), dpi, max_w, self.reduce);
-        self.game = game;
-        changed |= resized;
         // A downloaded widget: taken in, closed, or run for this frame; Pano says its lines.
         let (new, close) = crate::widgets::addon::take();
         if close && self.addon.take().is_some() {
@@ -202,13 +196,12 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 8] = [
+        let all: [Option<&dyn Widget>; 7] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.flight.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
             self.timer.as_ref().map(|w| w as &dyn Widget),
-            self.game.as_ref().map(|w| w as &dyn Widget),
             self.addon.as_ref().map(|(w, _)| w as &dyn Widget),
             self.checkout.as_ref().map(|w| w as &dyn Widget),
         ];
@@ -291,23 +284,6 @@ impl Media {
     pub fn in_checkout(&self, x: f32, y: f32) -> bool {
         self.blocks().any(|(w, _, _, _)| w.kind().input() == Input::Page)
             && self.checkout_room().is_some_and(|(rx, ry, rw, rh)| x >= rx && y >= ry && x < rx + rw && y < ry + rh)
-    }
-
-    /// The game's block: its top from the media area's top, and its size.
-    fn game_block(&self) -> Option<(&Game, f32, f32, f32)> {
-        let top = self.blocks().find(|b| b.0.kind() == Kind::Game).map(|(_, y, w, h)| (y, w, h))?;
-        self.game.as_ref().map(|g| (g, top.0, top.1, top.2))
-    }
-
-    /// Whether a press at a point (from the media area's top left) is the game's: then it goes
-    /// to the game, not to dragging the bubble.
-    pub fn game_hit(&self, x: f32, y: f32) -> bool {
-        self.game_block().is_some_and(|(g, top, w, h)| x >= 0.0 && x < w && y >= top && y < top + h && g.hit(x, y - top))
-    }
-
-    /// Hands the game a mouse or touch event at a point (from the media area's top left).
-    pub fn game_pointer(&self, ev: crate::games::Ev, x: f32, y: f32) -> bool {
-        self.game_block().is_some_and(|(g, top, ..)| g.pointer(ev, x, y - top))
     }
 
     /// The payment card's colour at the point (from the media area's top left) where it hides
@@ -447,13 +423,6 @@ mod tests {
         let sign = crate::clock::timer::Sign { left: std::time::Duration::from_secs(300), total: std::time::Duration::from_secs(600), more: 2, lang: "en", label: Some(long.clone()) };
         let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
         let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
-        let game = {
-            let _one = crate::game_host::tests::SLOT.lock().unwrap_or_else(|e| e.into_inner());
-            crate::game_host::start("pool", None, None).unwrap();
-            let (game, _) = Game::sync(None, dpi, room, true);
-            crate::game_host::quit();
-            game.expect("the game shows")
-        };
         let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
         Media {
             dpi,
@@ -462,7 +431,6 @@ mod tests {
             flight: Some(flight),
             player: Some(player),
             timer: Some(timer),
-            game: Some(game),
             addon: Some((addon, std::time::Instant::now())),
             checkout: Some(Room { dpi }),
             reduce: true,
@@ -491,12 +459,9 @@ mod tests {
             swap(&mut a.timer, &mut b.timer);
         }
         if on(5) {
-            swap(&mut a.game, &mut b.game);
-        }
-        if on(6) {
             swap(&mut a.addon, &mut b.addon);
         }
-        if on(7) {
+        if on(6) {
             swap(&mut a.checkout, &mut b.checkout);
         }
     }
