@@ -225,6 +225,10 @@ The speech detector (`src/speaking.rs`, `assets/speaking.bin`) runs the 16 kHz h
 [Silero VAD](https://github.com/snakers4/silero-vad) by the Silero Team (MIT, see
 [src/LICENSE-silero-vad](src/LICENSE-silero-vad)), stored at half precision by PROJORD
 (`projord-ai/training/speaking/export.py`).
+The end-of-turn model (`src/turn_end.rs`, `assets/turn-end.bin`) is
+[Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) by Daily (BSD 2-Clause, see
+[src/LICENSE-turn-end](src/LICENSE-turn-end)), stored in Panoram's format by PROJORD
+(`projord-ai/training/turn_end/export.py`).
 Pronunciation (`src/pronounce`) is a fork of misaki-rs by Michele Yin (MIT, see
 [src/pronounce/LICENSE-misaki-rs](src/pronounce/LICENSE-misaki-rs)), with misaki's dictionaries by
 hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).

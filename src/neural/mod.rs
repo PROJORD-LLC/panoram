@@ -5,7 +5,7 @@
 //! network against ONNX Runtime in a developer build (`Panoram --skill-compare <model>`).
 
 pub mod awake;
-mod cpu;
+pub(crate) mod cpu;
 mod gpu;
 mod graph;
 pub(crate) mod onnx;

@@ -127,6 +127,7 @@ mod voice;
 mod voices;
 mod speaker;
 mod speaking;
+mod turn_end;
 mod spoken;
 mod daisy;
 mod uncover;
