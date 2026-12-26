@@ -28,6 +28,16 @@ pub(super) fn events_agreed() -> bool {
     test_only().is_some() || with(false, |s| s.as_ref().is_some_and(|s| s.terms >= EVENTS_TERMS))
 }
 
+/// The first Training Terms version that lists a sentence's signals (said.rs `Signals`): they're
+/// kept only for members who agreed to it. Above [`TERMS_VERSION`] until that version's page is
+/// published and the version raised, so until then no member has agreed to it and none are kept.
+pub const SIGNALS_TERMS: u32 = 8;
+
+/// The member agreed to Training Terms that list the signals.
+pub(super) fn signals_agreed() -> bool {
+    with(false, |s| s.as_ref().is_some_and(|s| s.terms >= SIGNALS_TERMS))
+}
+
 /// A member agrees to the current Training Terms (they changed since joining). The service is
 /// told first: until it knows, the member's recordings aren't trained on, and from version 4 they
 /// are deleted if the member doesn't agree in time (cloud/tester). `agreement` is Projord's
