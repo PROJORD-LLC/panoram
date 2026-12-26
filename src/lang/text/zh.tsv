@@ -34,9 +34,6 @@ Okay, nothing was deleted.	好的，什么都没删。
 Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
 Payment done. Thank you! It can take a minute to show on your account.	付款完成。谢谢！可能要一分钟左右才会显示在你的账户里。
 Okay, the checkout's closed and nothing was bought.	好的，结账页面已关闭，没有购买任何东西。
-Claude Code wants to {why}. Should it?	Claude Code 想要：{why}。允许吗？
-Claude Code wants to {why}: {detail}. Should it?	Claude Code 想要：{why}（{detail}）。允许吗？
-Claude Code stopped working in {name}.	Claude Code 已停止在 {name} 中工作。
 Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	在这台电脑上运行模型：免费，数据不会离开这台电脑。\n1. 安装 Ollama、LM Studio 或 llama.cpp。\n2. 加载一个能看图、能用工具的模型，比如 Qwen3.5 9B。\n3. Panoram 会自己找到它，或者把它的地址粘贴到这里。\n\n需要约 8 GB 显存的显卡；比在线服务慢，也没那么准确。
 A key is like a password that lets me use an AI service on your account. You make one on the service's website, and you pay them for what I use, usually a few cents at a time. Google Gemini has a free tier to start with. Your key is kept on this computer and only sent to that service.	密钥就像一个密码，让我能用你的账户使用 AI 服务。你在服务的网站上创建它，我用了多少就付给他们多少，通常每次几美分。Google Gemini 有免费额度可以先用。你的密钥保存在这台电脑上，只会发给那个服务。
 The free option runs a model right on your computer, so nothing you say or show leaves it. I can download it for you, or use one you already run in Ollama or LM Studio. It's slower and makes more mistakes than the online services, and it works best on a strong computer with a graphics card.	免费方案直接在你的电脑上运行模型，所以你说的话和屏幕内容都不会离开这台电脑。我可以帮你下载，也可以用你已经在 Ollama 或 LM Studio 里运行的模型。它比在线服务慢，出错也更多，在有显卡的高性能电脑上效果最好。
