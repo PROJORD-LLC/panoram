@@ -1305,22 +1305,43 @@ fn sleep_cancellable(ctx: &AgentCtx, secs: f64) {
 }
 
 /// Keep what gets read aloud short.
+/// The reply as the bubble shows it and the voice says it: the whole of it, without markdown's
+/// marks. A list's lines keep their own lines, each a bullet point ("• ", which the bubble lines
+/// up and the voice doesn't say). Before, a reply was cut at its last sentence end in the first
+/// 300 characters, so a long answer that opened with a short line ("Checking the current
+/// screenshot to see what specific data you're asking about...") was shown and said as that line
+/// alone (owner, Dec 25, 2026).
 fn spoken(s: &str) -> String {
-    let clean: String = s.chars().filter(|c| !matches!(c, '*' | '#' | '`' | '_')).collect();
-    if clean.chars().count() <= 300 {
-        return clean;
-    }
-    let cut: String = clean.chars().take(300).collect();
-    match cut.rfind(['.', '!', '?']) {
-        Some(i) => cut[..=i].to_string(),
-        None => format!("{cut}…"),
-    }
+    s.lines()
+        .map(|line| {
+            let clean: String = line.chars().filter(|c| !matches!(c, '*' | '#' | '`' | '_')).collect();
+            let t = clean.trim();
+            match t.strip_prefix("- ").or_else(|| t.strip_prefix("• ")) {
+                Some(item) => format!("\u{2022} {}", item.trim()),
+                None => t.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
 mod tests {
     use super::{parse_repeat, web_address};
     use serde_json::json;
+
+    /// The owner's "What does this data mean?" (Dec 25, 2026): the reply opened with a short line
+    /// and went on with the answer; only the first line was shown and said. The whole reply is.
+    #[test]
+    fn a_whole_reply_is_shown_and_said() {
+        let reply = "Checking the current screenshot to see what specific data you're asking about...\n\nLooking at the screen, I see this is your Projord Gate dashboard showing system operation:\n\nThe statistics are:\n- **13%** - likely your GPU utilization or AI processing load\n- **$14.55** - Modal charge for this month ($0.80/hour rate)\n- **0 running, 10 waiting** - Operations queue: no operations actively running, 10 waiting\n\nWhich specific data point would you like me to explain in more detail?";
+        let said = super::spoken(reply);
+        assert!(said.starts_with("Checking the current screenshot"));
+        assert!(said.contains("\u{2022} 13% - likely your GPU utilization"), "{said}");
+        assert!(said.contains("\u{2022} $14.55 - Modal charge for this month ($0.80/hour rate)"), "{said}");
+        assert!(said.ends_with("Which specific data point would you like me to explain in more detail?"), "{said}");
+        assert!(!said.contains("**"));
+    }
 
     /// The owner's log: asked to open Chrome (not running), the AI focused File Explorer, then
     /// Docker Desktop, then ids it made up. Each is refused with the reason.
