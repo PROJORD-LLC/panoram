@@ -12,6 +12,7 @@ for line in $(printf '%s\n' "$refs" | tr ' ' ','); do
   local_ref=$(echo "$line" | cut -d, -f1); local_sha=$(echo "$line" | cut -d, -f2); remote_sha=$(echo "$line" | cut -d, -f4)
   [ "$local_sha" = "$zero" ] && continue
   case "$local_ref" in refs/tags/v*) release=1 ;; esac
+  pushed=$local_sha
   if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes=origin"; else range="$remote_sha..$local_sha"; fi
   # The repo is public: private paths live in PROJORD-LLC/panoram-docs.
   hits=$(git log --format= --name-only $range | grep -E '^(docs/|CLAUDE\.md$|CLAUDE\.local\.md$|training/|modal_app\.py$|\.claude/|cloud/notes/|cloud/sounds/|supabase/)' | sort -u)
@@ -41,7 +42,7 @@ if ! (cd "$top" && "$py" scripts/private-names.py "$names" "$main/docs/private-n
 fi
 
 # projord.com's posts about Panoram stay true (scripts/posts-check.sh).
-if ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/posts-check.sh" ${release:+--release}; then
+if ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/posts-check.sh" --sha "$pushed" ${release:+--release}; then
   echo "Push refused: projord.com's posts first." >&2
   exit 1
 fi
