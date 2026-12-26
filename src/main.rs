@@ -64,6 +64,7 @@ mod exact;
 mod flights;
 mod found_sounds;
 mod game;
+mod game_remote;
 mod gate;
 mod greet;
 mod neural;

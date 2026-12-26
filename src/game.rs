@@ -12,7 +12,11 @@
 //! numbers once per instruction ([`instruction`]). It isn't in Panoram's download: it arrives the
 //! first time someone asks Pano to play, through the signed model updates (model_update.rs
 //! `PROJORD_GAME`), and a newer version goes into use only when play next starts. Nothing here waits on
-//! the network or a signature while it plays.
+//! a download or a signature while it plays.
+//!
+//! When a step with the model here takes too long (measured while the game runs, [`fast_enough`]),
+//! it plays from Projord's servers instead (game_remote.rs): frames go out, the model's outputs come
+//! back, and the keys, mouse, gap filler and hand-backs stay here, through the same door checks.
 //!
 //! A game that anti-cheat watches is played only after the person's spoken yes
 //! (door::ask_to_play_watched), once per game per task; a no holds for the task.
@@ -43,8 +47,18 @@ const LOADING: Duration = Duration::from_secs(30);
 const AWAY: Duration = Duration::from_secs(10);
 /// The longest one autoplay call plays.
 pub const MAX_SECONDS: f64 = 600.0;
+/// Playing from Projord's servers: with no new answer for this many steps the mouse stops, and
+/// for this many everything is let go.
+const GAP_MOVE: u32 = 3;
+const GAP_RELEASE: u32 = 5;
+/// No answer from Projord's servers for this long while frames go out: the connection is broken.
+const LOST: Duration = Duration::from_secs(5);
+/// A step here may take this share of the step time; slower, and play goes to Projord's servers.
+const HERE_SHARE: f64 = 0.6;
+/// Steps timed to measure this computer (after the first, which fills the earlier frames).
+const TIMED_STEPS: usize = 12;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Manifest {
     pub arch: u32,
     pub version: u32,
@@ -74,6 +88,18 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Whether this Panoram can run a model with this manifest (here, or from Projord's servers).
+    pub fn check(&self) -> Result<()> {
+        if self.arch != ARCH {
+            bail!("made for another version of Panoram");
+        }
+        let sizes = [self.keys.len(), self.buttons.len(), self.x_values.len(), self.y_values.len()];
+        if self.chunk == 0 || self.width == 0 || self.height == 0 || sizes.contains(&0) || sizes.iter().sum::<usize>() != LAST_DIM {
+            bail!("the game model's manifest doesn't fit this Panoram");
+        }
+        Ok(())
+    }
+
     fn scale(&self) -> f32 {
         self.move_scale.get("default").and_then(|v| v.as_f64()).filter(|v| *v > 0.0).map_or(1.0, |v| v as f32)
     }
@@ -85,13 +111,7 @@ fn split(bytes: &[u8]) -> Result<(Manifest, &[u8])> {
     let rest = bytes.strip_prefix(MAGIC).ok_or_else(bad)?;
     let n = u32::from_le_bytes(rest.get(..4).ok_or_else(bad)?.try_into()?) as usize;
     let m: Manifest = serde_json::from_slice(rest.get(4..4 + n).ok_or_else(bad)?)?;
-    if m.arch != ARCH {
-        bail!("made for another version of Panoram");
-    }
-    let sizes = [m.keys.len(), m.buttons.len(), m.x_values.len(), m.y_values.len()];
-    if m.chunk == 0 || m.width == 0 || m.height == 0 || sizes.contains(&0) || sizes.iter().sum::<usize>() != LAST_DIM {
-        bail!("the game model's manifest doesn't fit this Panoram");
-    }
+    m.check()?;
     Ok((m, &rest[4 + n..]))
 }
 
@@ -142,6 +162,25 @@ pub struct Decision {
 
 /// A small, fast random source for sampling the mouse bins.
 struct Rng(u64);
+
+impl Rng {
+    fn seeded() -> Rng {
+        Rng(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1)
+    }
+}
+
+/// Turns outputs from Projord's servers into decisions, as [`Net`] does for the model run here.
+pub struct Picker(Rng);
+
+impl Picker {
+    pub fn new() -> Picker {
+        Picker(Rng::seeded())
+    }
+
+    pub fn decide(&mut self, m: &Manifest, out: &HashMap<String, Vec<f32>>) -> Result<Decision> {
+        decide(m, out, &mut self.0).map(|(d, _)| d)
+    }
+}
 
 impl Rng {
     fn unit(&mut self) -> f32 {
@@ -235,8 +274,7 @@ impl Net {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (manifest, graph) = split(&bytes)?;
         let engine = crate::neural::Engine::load(graph)?;
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
-        Ok(Net { manifest, engine, history: vec![], last: vec![0.0; LAST_DIM], said: None, text: vec![0.0; TEXT_DIM], rng: Rng(seed) })
+        Ok(Net { manifest, engine, history: vec![], last: vec![0.0; LAST_DIM], said: None, text: vec![0.0; TEXT_DIM], rng: Rng::seeded() })
     }
 
     pub fn describe(&self) -> String {
@@ -424,6 +462,8 @@ pub struct HandBack {
     pub steps: u64,
     /// Steps that took longer than the step time.
     pub slow: u64,
+    /// Where it played, when that's worth saying (Projord's servers, or here although slow).
+    pub place: String,
 }
 
 impl HandBack {
@@ -438,7 +478,8 @@ impl HandBack {
             Why::TookOver => "the user took over the keyboard or mouse".to_string(),
             Why::Failed(e) => format!("it failed: {e}"),
         };
-        format!("projord-game played for {:.1} s and handed back: {why}.", self.played.as_secs_f64())
+        let place = if self.place.is_empty() { String::new() } else { format!(" {}", self.place) };
+        format!("projord-game played for {:.1} s and handed back: {why}.{place}", self.played.as_secs_f64())
     }
 }
 
@@ -482,8 +523,54 @@ pub fn may_play(t: &Target) -> Result<()> {
     asked
 }
 
+/// A step's time with the model here, measured once per model version and engine while a game
+/// runs (the game shares the card), and measured again after play here ran slow.
+static MEASURED: Mutex<Option<(u32, String, Duration)>> = Mutex::new(None);
+
+/// Whether a step that takes `took` is quick enough to play here: within [`HERE_SHARE`] of the
+/// step, leaving the rest for taking the frame and pressing.
+pub fn fast_enough(took: Duration, step_ms: u64) -> bool {
+    took.as_secs_f64() * 1000.0 <= HERE_SHARE * step_ms as f64
+}
+
+/// The middle of [`TIMED_STEPS`] step times with the model here, on a made-up frame.
+fn time_steps(net: &mut Net) -> Result<Duration> {
+    let (w, h) = (net.manifest.width as usize, net.manifest.height as usize);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| ((i * 31) % 251) as u8).collect();
+    net.reset();
+    net.step(&rgb)?;
+    let mut took = Vec::with_capacity(TIMED_STEPS);
+    for _ in 0..TIMED_STEPS {
+        let t = Instant::now();
+        net.step(&rgb)?;
+        took.push(t.elapsed());
+    }
+    net.reset();
+    took.sort();
+    Ok(took[took.len() / 2])
+}
+
+/// This computer's step time for `net`, from the last measurement when it still applies.
+fn step_time(net: &mut Net, ui: &crate::ui_state::UiHandle) -> Option<Duration> {
+    let engine = net.describe();
+    let mut slot = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((v, e, took)) = slot.as_ref() {
+        if *v == net.manifest.version && *e == engine {
+            return Some(*took);
+        }
+    }
+    let took = time_steps(net).ok()?;
+    ui.log(format!("projord-game: a step takes {:.1} ms on the {engine} (the step is {} ms)", took.as_secs_f64() * 1000.0, net.manifest.step_ms));
+    *slot = Some((net.manifest.version, engine, took));
+    Some(took)
+}
+
 /// Plays the game `t` with projord-game following `instruction` for up to `secs` seconds, until a
 /// hand-back event. Keys and buttons are let go whenever it pauses and when it ends.
+///
+/// Where it plays comes from a measurement: when a step with the model here takes too long, it
+/// plays from Projord's servers (game_remote.rs) with a signed-in account and a paid plan or
+/// credits; when they can't be used, it plays here anyway and says why.
 pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
     if !crate::input_gate::allowed() {
         bail!("the keyboard and mouse aren't used under tests");
@@ -520,7 +607,43 @@ pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &Atom
     if let Some(task) = crate::actor::running_task() {
         crate::actor::note_task_actor(task, &actor);
     }
-    let out = imp::run(net, gap.as_mut().map(|(_, f)| f), secs.clamp(1.0, MAX_SECONDS), t, cancel, ui);
+    let secs = secs.clamp(1.0, MAX_SECONDS);
+    let took = step_time(net, ui);
+    let mut place = String::new();
+    let remote = match took {
+        Some(took) if !fast_enough(took, net.manifest.step_ms) => match crate::game_remote::Remote::open(instruction) {
+            Ok(r) => {
+                ui.log(format!("projord-game plays from Projord's servers ({}), v{}", r.cloud(), r.manifest.version));
+                Some(r)
+            }
+            Err(e) => {
+                ui.log(format!("projord-game can't play from Projord's servers: {e:#}"));
+                place = format!(
+                    "It played on this computer, where a step takes {:.0} ms of the {} ms it has, because it couldn't play from Projord's servers: {e:#}.",
+                    took.as_secs_f64() * 1000.0,
+                    net.manifest.step_ms
+                );
+                None
+            }
+        },
+        _ => None,
+    };
+    let out = match remote {
+        Some(mut r) => {
+            let out = imp::run_remote(&mut r, gap.as_mut().map(|(_, f)| f), secs, t, cancel, ui);
+            r.finish();
+            out.map(|b| HandBack { place: "It played from Projord's servers, since this computer's graphics card is too slow for it.".into(), ..b })
+        }
+        None => {
+            let out = imp::run(net, gap.as_mut().map(|(_, f)| f), secs, t, cancel, ui);
+            // Play here ran slow (the game took more of the card than when measured): measured
+            // again next time.
+            if out.as_ref().is_ok_and(|b| b.steps >= 20 && b.slow * 4 > b.steps) {
+                *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            out.map(|b| HandBack { place, ..b })
+        }
+    };
     drop(acting);
     out
 }
@@ -636,6 +759,107 @@ mod imp {
         !cancel.load(Ordering::Relaxed)
     }
 
+    /// What both ways of playing watch the same way: the game's window, the screen changing, and
+    /// the model's game-state check.
+    struct Watch {
+        /// The window's title as last judged, and whether it reads as a checkout, payment, mail or
+        /// chat window (a browser game's tab can turn into one). Judged again only when it changes.
+        judged: Option<(String, bool)>,
+        seen: Option<Vec<u8>>,
+        changed_at: Instant,
+        off_play: Option<(usize, Instant)>,
+        away: Option<Instant>,
+    }
+
+    /// What one decision's game-state check means for play.
+    enum Screen {
+        Play,
+        /// A menu or loading screen not yet long enough to hand back: keys let go, play waits.
+        Wait,
+        Back(Why),
+    }
+
+    impl Watch {
+        fn new() -> Watch {
+            Watch { judged: None, seen: None, changed_at: Instant::now(), off_play: None, away: None }
+        }
+
+        /// The game's picture area when it's in front and its window can't buy or send; else None
+        /// and whether that's because the window reads as one that could.
+        fn rect(&mut self, t: &Target) -> (Option<os::Rect>, bool) {
+            let front = os::front() == t.window;
+            let careful = front && {
+                let title = os::title(t.window);
+                if self.judged.as_ref().is_none_or(|(was, _)| *was != title) {
+                    let window = format!("{} \u{2014} {title}", t.name);
+                    self.judged = Some((title, crate::screen_guard::player_blocked(&window).is_some()));
+                }
+                self.judged.as_ref().is_some_and(|(_, b)| *b)
+            };
+            (if front && !careful { os::client_rect(t.window) } else { None }, careful)
+        }
+
+        /// Paused (the game isn't in front, or its window reads as a checkout or a chat): hands
+        /// back once that has lasted [`AWAY`].
+        fn paused(&mut self, careful: bool, ui: &crate::ui_state::UiHandle) -> Option<Why> {
+            let since = *self.away.get_or_insert_with(|| {
+                ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
+                Instant::now()
+            });
+            (since.elapsed() >= AWAY).then_some(Why::NotInFront)
+        }
+
+        fn playing(&mut self, ui: &crate::ui_state::UiHandle) {
+            if self.away.take().is_some() {
+                ui.status("Playing · stop me anytime");
+                self.changed_at = Instant::now();
+            }
+        }
+
+        /// A new frame: hands back once the screen hasn't changed for [`UNCHANGED`].
+        fn frame(&mut self, rgb: &[u8]) -> Option<Why> {
+            match &self.seen {
+                Some(p) if crate::recorder::change(p, rgb) < 1.5 => (self.changed_at.elapsed() >= UNCHANGED).then_some(Why::Unchanged),
+                _ => {
+                    self.changed_at = Instant::now();
+                    self.seen = Some(rgb.to_vec());
+                    None
+                }
+            }
+        }
+
+        /// The game-state check: menus and the like hand back; loading is waited through.
+        fn screen(&mut self, d: &Decision, m: &Manifest) -> Screen {
+            let Some(s) = d.state.filter(|s| m.states.get(*s).is_some_and(|n| n != "play")) else {
+                self.off_play = None;
+                return Screen::Play;
+            };
+            let since = match self.off_play {
+                Some((was, at)) if was == s => at,
+                _ => {
+                    let now = Instant::now();
+                    self.off_play = Some((s, now));
+                    now
+                }
+            };
+            let name = &m.states[s];
+            if (name != "loading" && since.elapsed() >= OFF_PLAY) || since.elapsed() >= LOADING {
+                Screen::Back(Why::Screen(name.clone()))
+            } else {
+                Screen::Wait
+            }
+        }
+    }
+
+    /// Why play stopped when asked to or taken over.
+    fn stopped() -> Why {
+        if crate::takeover::taking_over() {
+            Why::TookOver
+        } else {
+            Why::Stopped
+        }
+    }
+
     pub fn run(net: &mut Net, mut filler: Option<&mut Filler>, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
         if !crate::input_gate::allowed() {
             bail!("the keyboard and mouse aren't used under tests");
@@ -650,42 +874,22 @@ mod imp {
         let end = started + Duration::from_secs_f64(secs);
         let (mut steps, mut slow) = (0u64, 0u64);
         let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
-        let mut seen: Option<Vec<u8>> = None;
-        let mut changed_at = Instant::now();
-        let mut off_play: Option<(usize, Instant)> = None;
-        let mut away: Option<Instant> = None;
+        let mut watch = Watch::new();
         let mut next = Instant::now();
-        // The window's title as last judged, and whether it reads as a checkout, payment, mail or
-        // chat window (a browser game's tab can turn into one). Judged again only when it changes.
-        let mut judged: Option<(String, bool)> = None;
         ui.status("Playing · stop me anytime");
         let why = loop {
             if cancel.load(Ordering::Relaxed) {
-                break if crate::takeover::taking_over() { Why::TookOver } else { Why::Stopped };
+                break stopped();
             }
             if Instant::now() >= end {
                 break Why::TimeUp;
             }
-            let front = os::front() == t.window;
-            let careful = front && {
-                let title = os::title(t.window);
-                if judged.as_ref().is_none_or(|(was, _)| *was != title) {
-                    let window = format!("{} \u{2014} {title}", t.name);
-                    judged = Some((title, crate::screen_guard::player_blocked(&window).is_some()));
-                }
-                judged.as_ref().is_some_and(|(_, b)| *b)
-            };
-            let rect = if front && !careful { os::client_rect(t.window) } else { None };
+            let (rect, careful) = watch.rect(t);
             let Some(rect) = rect else {
-                // The game isn't in front, or its window now reads as a checkout or a chat: let go
-                // of everything and wait.
+                // Let go of everything and wait.
                 held.release(&mut enigo);
-                let since = *away.get_or_insert_with(|| {
-                    ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
-                    Instant::now()
-                });
-                if since.elapsed() >= AWAY {
-                    break Why::NotInFront;
+                if let Some(why) = watch.paused(careful, ui) {
+                    break why;
                 }
                 // Woken by the screen's next picture, or a fifth of a second.
                 if !grabber.wait(Duration::from_millis(200)) {
@@ -695,54 +899,31 @@ mod imp {
                 next = Instant::now();
                 continue;
             };
-            if away.take().is_some() {
-                ui.status("Playing · stop me anytime");
-                changed_at = Instant::now();
-            }
+            watch.playing(ui);
             let Some((rgb, _)) = grabber.grab(rect, m.width, m.height) else {
                 if !grabber.wait(step) {
                     std::thread::sleep(sub);
                 }
                 continue;
             };
-            match &seen {
-                Some(p) if crate::recorder::change(p, &rgb) < 1.5 => {
-                    if changed_at.elapsed() >= UNCHANGED {
-                        break Why::Unchanged;
-                    }
-                }
-                _ => {
-                    changed_at = Instant::now();
-                    seen = Some(rgb.clone());
-                }
+            if let Some(why) = watch.frame(&rgb) {
+                break why;
             }
             let d = match net.step(&rgb) {
                 Ok(d) => d,
                 Err(e) => break Why::Failed(format!("{e:#}")),
             };
             steps += 1;
-            // The game-state check: menus and the like hand back; loading is waited through.
-            if let Some(s) = d.state.filter(|s| m.states.get(*s).is_some_and(|n| n != "play")) {
-                let since = match off_play {
-                    Some((was, at)) if was == s => at,
-                    _ => {
-                        let now = Instant::now();
-                        off_play = Some((s, now));
-                        now
-                    }
-                };
-                held.release(&mut enigo);
-                let name = &m.states[s];
-                if (name != "loading" && since.elapsed() >= OFF_PLAY) || since.elapsed() >= LOADING {
-                    break Why::Screen(name.clone());
+            match watch.screen(&d, &m) {
+                Screen::Back(why) => break why,
+                Screen::Wait => {
+                    held.release(&mut enigo);
+                    next = (next + step).max(Instant::now());
+                    until(next, cancel);
+                    continue;
                 }
-                next = (next + step).max(Instant::now());
-                until(next, cancel);
-                continue;
+                Screen::Play => {}
             }
-            off_play = None;
-            // The mouse moves evenly across the step: recordings log movement about once per video
-            // frame, so the model's sub-steps come in bursts that would look jerky if sent as is.
             // The chunk's movement as pixels a millisecond. Without the gap filler the mouse moves
             // at the chunk's even speed: recordings log movement about once per video frame, so the
             // sub-steps come in bursts that would look jerky if sent as they are.
@@ -787,8 +968,185 @@ mod imp {
             }
         };
         held.release(&mut enigo);
-        let back = HandBack { why, played: started.elapsed(), steps, slow };
+        let back = HandBack { why, played: started.elapsed(), steps, slow, place: String::new() };
         ui.log(format!("projord-game: {} ({} steps, {} slower than {} ms)", back.words(), back.steps, back.slow, step.as_millis()));
+        Ok(back)
+    }
+
+    /// The chunk being played from an answer of Projord's servers.
+    struct Chunk {
+        d: Decision,
+        plan: Vec<(f32, f32)>,
+        even: (f32, f32),
+        began: Instant,
+        /// The next sub-step to play.
+        j: usize,
+    }
+
+    /// Plays from Projord's servers. A frame goes out every step without waiting for the answer
+    /// to the one before (the round trip is longer than a step), and each answer's sub-steps play
+    /// from the moment it arrives, the newest answer replacing any older one. Between answers the
+    /// last keys stay held and the gap filler carries the mouse on for up to [`GAP_MOVE`] steps;
+    /// with no answer for [`GAP_RELEASE`] steps everything is let go. A broken connection is
+    /// opened again once; then play hands back.
+    pub fn run_remote(remote: &mut crate::game_remote::Remote, mut filler: Option<&mut Filler>, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+        if !crate::input_gate::allowed() {
+            bail!("the keyboard and mouse aren't used under tests");
+        }
+        let mut enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
+        let mut held = Held::default();
+        let mut grabber = crate::recorder::Grabber::at(120);
+        let started = Instant::now();
+        let end = started + Duration::from_secs_f64(secs);
+        let (mut steps, mut slow) = (0u64, 0u64);
+        let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
+        let mut watch = Watch::new();
+        let mut send_at = Instant::now();
+        let mut chunk: Option<Chunk> = None;
+        let mut answered = Instant::now();
+        let mut reconnected = false;
+        ui.status("Playing · stop me anytime");
+        let mut m = remote.manifest.clone();
+        let why = 'play: loop {
+            // A server reached again may run another version.
+            if remote.manifest.version != m.version {
+                m = remote.manifest.clone();
+            }
+            let step = Duration::from_millis(m.step_ms.clamp(10, 250));
+            let sub = Duration::from_millis(m.chunk_ms.clamp(1, 250));
+            let ms = m.chunk_ms.max(1) as f32;
+            if cancel.load(Ordering::Relaxed) {
+                break stopped();
+            }
+            if Instant::now() >= end {
+                break Why::TimeUp;
+            }
+            let mut failed: Option<anyhow::Error> = None;
+            if Instant::now() >= send_at {
+                let (rect, careful) = watch.rect(t);
+                let Some(rect) = rect else {
+                    held.release(&mut enigo);
+                    chunk = None;
+                    if let Some(why) = watch.paused(careful, ui) {
+                        break why;
+                    }
+                    if !grabber.wait(Duration::from_millis(200)) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    remote.reset();
+                    send_at = Instant::now();
+                    answered = Instant::now();
+                    continue;
+                };
+                watch.playing(ui);
+                let Some((rgb, _)) = grabber.grab(rect, m.width, m.height) else {
+                    if !grabber.wait(step) {
+                        std::thread::sleep(sub);
+                    }
+                    continue;
+                };
+                if let Some(why) = watch.frame(&rgb) {
+                    break why;
+                }
+                if let Err(e) = remote.send(&rgb) {
+                    failed = Some(e);
+                }
+                send_at += step;
+                if Instant::now() > send_at {
+                    slow += 1;
+                    send_at = Instant::now() + step;
+                }
+            }
+            // Waits on the connection until the next thing to do: the chunk's next sub-step, the
+            // gap's next move, or the next frame.
+            let tick = match &chunk {
+                Some(c) if c.j < c.d.steps.len() => c.began + sub * c.j as u32,
+                Some(_) => mover.at + sub,
+                None => send_at,
+            };
+            if failed.is_none() {
+                match remote.wait(send_at.min(tick)) {
+                    Ok(Some(d)) => {
+                        steps += 1;
+                        answered = Instant::now();
+                        match watch.screen(&d, &m) {
+                            Screen::Back(why) => break why,
+                            Screen::Wait => {
+                                held.release(&mut enigo);
+                                chunk = None;
+                            }
+                            Screen::Play => {
+                                let plan: Vec<(f32, f32)> = d.steps.iter().map(|s| (s.dx / ms, s.dy / ms)).collect();
+                                let n = plan.len().max(1) as f32;
+                                let even = (plan.iter().map(|p| p.0).sum::<f32>() / n, plan.iter().map(|p| p.1).sum::<f32>() / n);
+                                chunk = Some(Chunk { d, plan, even, began: Instant::now(), j: 0 });
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => failed = Some(e),
+                }
+            }
+            // No answer for this long while frames go out: the connection is as good as broken.
+            if failed.is_none() && answered.elapsed() >= LOST {
+                failed = Some(anyhow!("Projord's game server stopped answering"));
+            }
+            if let Some(e) = failed {
+                held.release(&mut enigo);
+                chunk = None;
+                if reconnected || cancel.load(Ordering::Relaxed) {
+                    break Why::Failed(format!("{e:#}"));
+                }
+                reconnected = true;
+                ui.log(format!("projord-game: {e:#}; connecting again"));
+                if let Err(e2) = remote.reconnect() {
+                    break 'play Why::Failed(format!("{e:#}, and connecting again failed: {e2:#}"));
+                }
+                send_at = Instant::now();
+                answered = Instant::now();
+                continue;
+            }
+            // The chunk's sub-steps that are due, each at its own tick.
+            let now = Instant::now();
+            let active = chunk.as_ref().is_some_and(|c| c.j < c.d.steps.len());
+            if let (true, Some(c)) = (active, chunk.as_mut()) {
+                while c.j < c.d.steps.len() && c.began + sub * c.j as u32 <= now {
+                    let s = &c.d.steps[c.j];
+                    held.apply(&mut enigo, &s.keys, &s.buttons);
+                    let speed = match filler.as_deref_mut() {
+                        Some(f) => f.speed(&c.plan, c.began.elapsed().as_secs_f32() * 1000.0, 0.0, &mover.recent, &[]).unwrap_or(c.even),
+                        None => c.even,
+                    };
+                    mover.go(speed, ms * 2.0, &mut enigo);
+                    c.j += 1;
+                }
+            } else if let (Some(c), true) = (chunk.as_ref(), now >= tick) {
+                // Between answers: the last keys stay held and the gap filler carries the mouse on
+                // for a little; after longer, everything is let go.
+                let gap = now.duration_since(answered);
+                if gap >= step * GAP_RELEASE {
+                    held.release(&mut enigo);
+                    chunk = None;
+                } else {
+                    let speed = match filler.as_deref_mut() {
+                        Some(f) if gap < step * GAP_MOVE => f
+                            .speed(&c.plan, c.began.elapsed().as_secs_f32() * 1000.0, mover.at.elapsed().as_secs_f32() * 1000.0, &mover.recent, &[])
+                            .unwrap_or((0.0, 0.0)),
+                        _ => (0.0, 0.0),
+                    };
+                    mover.go(speed, ms * 2.0, &mut enigo);
+                }
+            }
+        };
+        held.release(&mut enigo);
+        let back = HandBack { why, played: started.elapsed(), steps, slow, place: String::new() };
+        ui.log(format!(
+            "projord-game on Projord's servers ({}): {} ({} answers, {} frames sent late)",
+            remote.cloud(),
+            back.words(),
+            back.steps,
+            back.slow
+        ));
         Ok(back)
     }
 }
@@ -917,6 +1275,25 @@ mod tests {
         }
         us.sort_by(|a, b| a.partial_cmp(b).unwrap());
         println!("{} | median {:.1} us, p95 {:.1} us, max {:.1} us over 2000 calls", f.describe(), us[1000], us[1900], us[1999]);
+    }
+
+    /// Where play goes comes from the measured step time against the model's own step, not a
+    /// list of cards.
+    #[test]
+    fn a_slow_step_plays_from_projords_servers() {
+        assert!(fast_enough(Duration::from_millis(10), 50));
+        assert!(fast_enough(Duration::from_millis(30), 50));
+        assert!(!fast_enough(Duration::from_millis(31), 50));
+        assert!(!fast_enough(Duration::from_millis(45), 50));
+        assert!(fast_enough(Duration::from_millis(45), 100));
+    }
+
+    #[test]
+    fn a_hand_back_says_where_it_played() {
+        let back = HandBack { why: Why::TimeUp, played: Duration::from_secs(3), steps: 60, slow: 0, place: String::new() };
+        assert!(back.words().ends_with("the time you gave is up."));
+        let back = HandBack { place: "It played from Projord's servers.".into(), ..back };
+        assert!(back.words().ends_with("up. It played from Projord's servers."));
     }
 
     #[test]
