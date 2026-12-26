@@ -1,0 +1,142 @@
+Windows: user-mode locks in place of kernel mutexes and semaphores.
+
+SVT-AV1 takes and gives a mutex or semaphore at every step of its pipeline, even with one thread
+(lp 1, as Panoram runs it). On Windows each was a kernel object, so each step was a call into the
+kernel (about 11% of the encoder's time on Panoram's 256x144 recordings). A slim reader/writer
+lock, and a semaphore made of one with a condition variable, only call the kernel when a thread
+has to wait. The output is unchanged, bit for bit. macOS and Linux already use user-mode locks.
+
+
+diff --git a/Source/Lib/Codec/svt_threads.c b/Source/Lib/Codec/svt_threads.c
+index cf86842f2..56ea54511 100644
+--- a/Source/Lib/Codec/svt_threads.c
++++ b/Source/Lib/Codec/svt_threads.c
+@@ -54,6 +54,13 @@
+ #ifdef __APPLE__
+ #include <dispatch/dispatch.h>
+ #endif
++#ifdef _WIN32
++typedef struct WinSemaphore {
++    SRWLOCK            lock;
++    CONDITION_VARIABLE cv;
++    uint32_t           count;
++} WinSemaphore;
++#endif
+ #if PRINTF_TIME
+ #include <time.h>
+ #ifdef _WIN32
+@@ -313,10 +320,17 @@ EbHandle svt_create_semaphore(uint32_t initial_count, uint32_t max_count) {
+     EbHandle semaphore_handle;
+ 
+ #if defined(_WIN32)
+-    semaphore_handle = (EbHandle)CreateSemaphore(NULL, // default security attributes
+-                                                 initial_count, // initial semaphore count
+-                                                 max_count, // maximum semaphore count
+-                                                 NULL); // semaphore is not named
++    // A user-mode semaphore (a slim lock, a condition variable and the count): taking and giving
++    // a count that's there needs no call into the kernel, unlike a kernel semaphore. With one
++    // thread (lp 1) every count is there. max_count is not enforced, as on the other platforms.
++    UNUSED(max_count);
++    WinSemaphore* sem = (WinSemaphore*)malloc(sizeof(WinSemaphore));
++    if (sem != NULL) {
++        InitializeSRWLock(&sem->lock);
++        InitializeConditionVariable(&sem->cv);
++        sem->count = initial_count;
++    }
++    semaphore_handle = (EbHandle)sem;
+ #elif defined(__APPLE__)
+     UNUSED(max_count);
+     // libdispatch traps when a semaphore is freed with a lower count than it was
+@@ -348,11 +362,12 @@ EbErrorType svt_post_semaphore(EbHandle semaphore_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = !ReleaseSemaphore(semaphore_handle, // semaphore handle
+-                                     1, // amount to increment the semaphore
+-                                     NULL) // pointer to previous count (optional)
+-        ? EB_ErrorSemaphoreUnresponsive
+-        : EB_ErrorNone;
++    WinSemaphore* sem = (WinSemaphore*)semaphore_handle;
++    AcquireSRWLockExclusive(&sem->lock);
++    sem->count++;
++    ReleaseSRWLockExclusive(&sem->lock);
++    WakeConditionVariable(&sem->cv);
++    return_error = EB_ErrorNone;
+ #elif defined(__APPLE__)
+     dispatch_semaphore_signal((dispatch_semaphore_t)semaphore_handle);
+     return_error = EB_ErrorNone;
+@@ -370,8 +385,14 @@ EbErrorType svt_block_on_semaphore(EbHandle semaphore_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = WaitForSingleObject((HANDLE)semaphore_handle, INFINITE) ? EB_ErrorSemaphoreUnresponsive
+-                                                                           : EB_ErrorNone;
++    WinSemaphore* sem = (WinSemaphore*)semaphore_handle;
++    AcquireSRWLockExclusive(&sem->lock);
++    while (sem->count == 0) {
++        SleepConditionVariableSRW(&sem->cv, &sem->lock, INFINITE, 0);
++    }
++    sem->count--;
++    ReleaseSRWLockExclusive(&sem->lock);
++    return_error = EB_ErrorNone;
+ #elif defined(__APPLE__)
+     return_error = dispatch_semaphore_wait((dispatch_semaphore_t)semaphore_handle, DISPATCH_TIME_FOREVER)
+         ? EB_ErrorSemaphoreUnresponsive
+@@ -394,7 +415,8 @@ EbErrorType svt_destroy_semaphore(EbHandle semaphore_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = !CloseHandle((HANDLE)semaphore_handle) ? EB_ErrorDestroySemaphoreFailed : EB_ErrorNone;
++    free(semaphore_handle);
++    return_error = EB_ErrorNone;
+ #elif defined(__APPLE__)
+     dispatch_release((dispatch_semaphore_t)semaphore_handle);
+     return_error = EB_ErrorNone;
+@@ -413,10 +435,13 @@ EbHandle svt_create_mutex(void) {
+     EbHandle mutex_handle;
+ 
+ #ifdef _WIN32
+-    mutex_handle = (EbHandle)CreateMutex(NULL, // default security attributes
+-                                         false, // false := not initially owned
+-                                         NULL); // mutex is not named
+-
++    // A slim reader/writer lock taken exclusively: no call into the kernel unless another thread
++    // holds it (a kernel mutex costs one each time). Not recursive, like the pthread mutex used
++    // on the other platforms.
++    mutex_handle = (EbHandle)malloc(sizeof(SRWLOCK));
++    if (mutex_handle != NULL) {
++        InitializeSRWLock((SRWLOCK*)mutex_handle);
++    }
+ #else
+ 
+     mutex_handle = (EbHandle)malloc(sizeof(pthread_mutex_t));
+@@ -437,7 +462,8 @@ EbErrorType svt_release_mutex(EbHandle mutex_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = !ReleaseMutex((HANDLE)mutex_handle) ? EB_ErrorMutexUnresponsive : EB_ErrorNone;
++    ReleaseSRWLockExclusive((SRWLOCK*)mutex_handle);
++    return_error = EB_ErrorNone;
+ #else
+     return_error = pthread_mutex_unlock((pthread_mutex_t*)mutex_handle) ? EB_ErrorMutexUnresponsive : EB_ErrorNone;
+ #endif
+@@ -452,7 +478,8 @@ EbErrorType svt_block_on_mutex(EbHandle mutex_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = WaitForSingleObject((HANDLE)mutex_handle, INFINITE) ? EB_ErrorMutexUnresponsive : EB_ErrorNone;
++    AcquireSRWLockExclusive((SRWLOCK*)mutex_handle);
++    return_error = EB_ErrorNone;
+ #else
+     return_error = pthread_mutex_lock((pthread_mutex_t*)mutex_handle) ? EB_ErrorMutexUnresponsive : EB_ErrorNone;
+ #endif
+@@ -467,7 +494,8 @@ EbErrorType svt_destroy_mutex(EbHandle mutex_handle) {
+     EbErrorType return_error;
+ 
+ #ifdef _WIN32
+-    return_error = !CloseHandle((HANDLE)mutex_handle) ? EB_ErrorDestroyMutexFailed : EB_ErrorNone;
++    free(mutex_handle);
++    return_error = EB_ErrorNone;
+ #else
+     return_error = pthread_mutex_destroy((pthread_mutex_t*)mutex_handle) ? EB_ErrorDestroyMutexFailed : EB_ErrorNone;
+     free(mutex_handle);

@@ -859,6 +859,9 @@ mod imp {
         fn create(path: &std::path::Path, to: &crate::lock::To, w: u32, h: u32, q: Quality) -> Result<VideoOut> {
             let settings = panoram_av1::Settings { width: w, height: h, crf: q.crf, max_kbps: q.max_kbps };
             let encoder = panoram_av1::Encoder::new(&settings).map_err(|e| anyhow!("video encoder: {e}"))?;
+            if !encoder.kind().starts_with("SVT-AV1") {
+                crate::logs::append("train", &format!("{w}x{h} video on {}", encoder.kind()));
+            }
             let mut file = FileOut::create(path, to)?;
             file.write_all(&panoram_av1::ivf::header(w, h))?;
             Ok(VideoOut { encoder, file, ready: VecDeque::new(), size: (w, h), times: VecDeque::new() })
