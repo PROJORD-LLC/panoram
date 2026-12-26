@@ -28,6 +28,7 @@
 //!   own AI keys): removed from the account at the next read.
 
 use super::{oauth, Saved};
+use crate::account::ApiError;
 use crate::e2e::AccountKey;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -49,65 +50,20 @@ const NO_KEY_HERE: &str = "this connection is kept in the user's Projord account
 
 // ───────────────────────────── Talking to the account ─────────────────────────────
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into()
-    })
-}
-
-/// The account's refusal, with its code (`not_connected`, `renewing`, `key_changed`...).
-#[derive(Debug)]
-pub struct Refused {
-    pub code: String,
-    pub message: String,
-    /// Seconds to wait (`renewing`).
-    pub retry_after: Option<u64>,
-}
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for Refused {}
-
-/// One call to the account's connections API. Ok(None) when nobody is signed in.
+/// One call to the account's connections API: a POST with `body`, else a GET. Ok(None) when
+/// nobody is signed in. The account's refusal is an [`ApiError`] with its code (`not_connected`,
+/// `renewing`, `key_changed`...).
 fn call(path: &str, body: Option<Value>) -> Result<Option<Value>> {
-    let url = format!("{}{path}", crate::account::ACCOUNTS_URL);
-    crate::gate::check(&url)?;
-    let Some(token) = crate::account::access_token()? else { return Ok(None) };
-    let auth = format!("Bearer {token}");
-    let res = match body {
-        Some(b) => agent().post(&url).header("authorization", &auth).send_json(b),
-        None => agent().get(&url).header("authorization", &auth).call(),
-    };
-    let mut res = res.map_err(|e| anyhow!("couldn't reach your Projord account ({e})"))?;
-    let status = res.status().as_u16();
-    let v: Value = res.body_mut().read_json().unwrap_or_default();
-    if (200..300).contains(&status) {
-        return Ok(Some(v));
-    }
-    if status == 401 {
-        crate::account::drop_access_token();
-    }
-    let e = &v["error"];
-    Err(Refused {
-        code: e["code"].as_str().unwrap_or("server_error").to_string(),
-        message: e["message"].as_str().unwrap_or("Your Projord account didn't answer. Try again in a moment.").to_string(),
-        retry_after: e["retry_after"].as_u64(),
-    }
-    .into())
+    use crate::account::{api, Method};
+    let method = if body.is_some() { Method::Post } else { Method::Get };
+    api(method, path, body.as_ref())
+        .unreachable(|e| anyhow!("couldn't reach your Projord account ({e})"))
+        .no_message("Your Projord account didn't answer. Try again in a moment.")
+        .json()
 }
 
-fn refused(e: &anyhow::Error) -> Option<&Refused> {
-    e.downcast_ref::<Refused>()
+fn refused(e: &anyhow::Error) -> Option<&ApiError> {
+    e.downcast_ref::<ApiError>()
 }
 
 fn refused_as(e: &anyhow::Error, code: &str) -> bool {
@@ -190,7 +146,7 @@ fn set_kept(id: &str, on: bool) {
 static ACCESS: Mutex<Option<HashMap<String, (String, i64, Instant)>>> = Mutex::new(None);
 
 fn cached(id: &str) -> Option<String> {
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::now::secs();
     let guard = ACCESS.lock().ok()?;
     let (token, expires, at) = guard.as_ref()?.get(id)?;
     let fresh = if *expires > 0 { expires - 60 > now } else { at.elapsed() < NO_EXPIRY_KEPT };

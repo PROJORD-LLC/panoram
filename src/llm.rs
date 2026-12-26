@@ -33,13 +33,23 @@ pub fn refs(h: &[(String, String)]) -> Vec<(&str, &str)> {
     h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
 }
 
-/// POSTs a Gemini request (see [`gemini_endpoint`]). Through Projord, a sign-in the relay refuses
-/// (it ran out early, or the session changed) is refreshed and the request sent once more.
-pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> {
+/// Where a one-shot request ([`one_shot`]) for `s`'s service goes, and its headers.
+pub fn endpoint(s: &RunSettings, model: &str) -> Result<(String, Vec<(String, String)>)> {
+    match s.provider {
+        Provider::Projord => compat_endpoint(s),
+        Provider::Anthropic => anthropic_endpoint(s, None),
+        Provider::OpenAI => openai_endpoint(s),
+        Provider::Gemini => gemini_endpoint(model),
+    }
+}
+
+/// POSTs `body` where `endpoint` says, asking it again for each try. Through Projord, a sign-in
+/// the relay refuses (HTTP 401: it ran out early, or the session changed) is refreshed and the
+/// request sent once more. Every request to an AI service goes through here.
+pub fn post(s: &RunSettings, endpoint: impl Fn() -> Result<(String, Vec<(String, String)>)>, body: &Value) -> Result<Value> {
     let send = || -> Result<Value> {
-        let (url, h) = gemini_endpoint(model)?;
-        let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        post_json(&url, &refs, body)
+        let (url, h) = endpoint()?;
+        post_json(&url, &refs(&h), body)
     };
     match send() {
         Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
@@ -50,8 +60,46 @@ pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> 
     }
 }
 
+/// [`post`]. If the service refuses the thinking setting `field` as a bad request (HTTP 400: a
+/// model that doesn't take it, for example after a model change), sends the request again
+/// without it. With `sticky`, the field is left out from then on, so the next requests don't pay
+/// for the refusal. An empty `field` means there's none to leave out.
+pub fn post_thinking(
+    s: &RunSettings,
+    endpoint: impl Fn() -> Result<(String, Vec<(String, String)>)>,
+    body: &mut Value,
+    field: &str,
+    sticky: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Value> {
+    use std::sync::atomic::Ordering;
+    if sticky.is_some_and(|f| f.load(Ordering::Relaxed)) {
+        if let Some(o) = body.as_object_mut() {
+            o.remove(field);
+        }
+    }
+    match post(s, &endpoint, body) {
+        Err(e) if !field.is_empty() && body.get(field).is_some() && e.to_string().starts_with("HTTP 400") => {
+            if let Some(f) = sticky {
+                eprintln!("the service refused the thinking setting {field}; using its default ({e:#})");
+                f.store(true, Ordering::Relaxed);
+            }
+            if let Some(o) = body.as_object_mut() {
+                o.remove(field);
+            }
+            post(s, &endpoint, body)
+        }
+        r => r,
+    }
+}
+
+/// POSTs a Gemini request (see [`gemini_endpoint`]) with [`post`].
+pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> {
+    post(s, || gemini_endpoint(model), body)
+}
+
 /// One shared HTTP client for the whole app. It keeps finished connections open, so later
-/// requests skip the DNS lookup and TLS handshake (~100-300 ms each).
+/// requests skip the DNS lookup and TLS handshake (~100-300 ms each). A status that isn't 2xx is
+/// an answer, not an error; requests that want their own time limit use [`timed`].
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
@@ -59,9 +107,15 @@ pub(crate) fn agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(240)))
             .max_idle_age(Duration::from_secs(120))
+            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
             .build();
         ureq::Agent::new_with_config(cfg)
     })
+}
+
+/// A request on the shared client ([`agent`]) with its own time limit.
+pub(crate) fn timed<B>(req: ureq::RequestBuilder<B>, timeout: Duration) -> ureq::RequestBuilder<B> {
+    req.config().timeout_global(Some(timeout)).build()
 }
 
 /// Open (or refresh) a connection to the provider in the background, so the next real request
@@ -80,10 +134,7 @@ static LAST_WARM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 pub fn warm_up() {
     use std::sync::atomic::Ordering;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = crate::now::secs().max(0) as u64;
     if now.saturating_sub(LAST_WARM.load(Ordering::Relaxed)) < 20 {
         return;
     }
@@ -221,20 +272,9 @@ pub fn compat_endpoint(s: &RunSettings) -> Result<(String, Vec<(String, String)>
     crate::projord::relay(s.provider, &s.agent_model)
 }
 
-/// POST to a service that speaks the OpenAI format (see [`compat_endpoint`]). Through Projord, a
-/// sign-in the relay refuses is refreshed and the request sent once more, as for Gemini.
+/// POST to a service that speaks the OpenAI format (see [`compat_endpoint`]) with [`post`].
 pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
-    let send = || -> Result<Value> {
-        let (url, h) = compat_endpoint(s)?;
-        post_json(&url, &refs(&h), body)
-    };
-    match send() {
-        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
-            crate::account::drop_access_token();
-            send()
-        }
-        r => r,
-    }
+    post(s, || compat_endpoint(s), body)
 }
 
 /// Settings a request to Projord's own model adds: how hard the request is. It answers without
@@ -294,75 +334,25 @@ pub fn complete_text(s: &RunSettings, model: &str, system: &str, user: &str) -> 
 
 /// [`complete_text`], plus the service's token counts (for the router check).
 ///
-/// No thinking before answering: the router's answer is a short label, it runs on everything the
-/// microphone hears, and thinking is billed and makes the wait vary from one sentence to the
-/// next. Claude: thinking off (allowed at low effort). ChatGPT: reasoning "none" (its default is
-/// medium). Gemini: thinking level "minimal", its lowest; it has no off. PANORAM_ROUTER_THINK=1
-/// sends the requests as before, for comparisons.
+/// No thinking before answering ([`Thinking::Least`]): the router's answer is a short label, it
+/// runs on everything the microphone hears, and thinking is billed and makes the wait vary from
+/// one sentence to the next. PANORAM_ROUTER_THINK=1 sends the requests as before, for comparisons.
 pub fn complete_text_usage(s: &RunSettings, model: &str, system: &str, user: &str) -> Result<(String, Value)> {
-    let think = std::env::var_os("PANORAM_ROUTER_THINK").is_some();
-    if s.provider.is_compatible() {
-        let mut body = json!({
-            "model": model,
-            "max_tokens": 1024,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user },
-            ],
-        });
-        local_extras(s, &mut body);
-        let v = post_compat(s, &body)?;
-        return Ok((chat_text(&v), v["usage"].clone()));
-    }
-    match s.provider {
-        Provider::Projord => unreachable!("handled above"),
-        Provider::Anthropic => {
-            let mut body = json!({
-                "model": model,
-                "max_tokens": 1024,
-                "system": system,
-                "output_config": { "effort": "low" },
-                "messages": [{ "role": "user", "content": user }],
-            });
-            if !think {
-                body["thinking"] = json!({ "type": "disabled" });
-            }
-            let (url, h) = anthropic_endpoint(s, None)?;
-            let v = post_lean(&LEAN_REFUSED[0], "thinking", &url, &refs(&h), body)?;
-            Ok((anthropic_text(&v), v["usage"].clone()))
-        }
-        Provider::OpenAI => {
-            let mut body = json!({ "model": model, "instructions": system, "input": user });
-            if !think {
-                body["reasoning"] = json!({ "effort": "none" });
-            }
-            let (url, h) = openai_endpoint(s)?;
-            let v = post_lean(&LEAN_REFUSED[1], "reasoning", &url, &refs(&h), body)?;
-            Ok((openai_text(&v), v["usage"].clone()))
-        }
-        Provider::Gemini => {
-            let mut body = json!({
-                "systemInstruction": { "parts": [{ "text": system }] },
-                "contents": [{ "role": "user", "parts": [{ "text": user }] }],
-            });
-            if !think {
-                body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "minimal" } });
-            }
-            let (url, h) = gemini_endpoint(model)?;
-            let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-            let v = match post_lean(&LEAN_REFUSED[2], "generationConfig", &url, &refs, body.clone()) {
-                // Through Projord, a refused sign-in is refreshed once.
-                Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
-                    crate::account::drop_access_token();
-                    let (url, h) = gemini_endpoint(model)?;
-                    let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-                    post_lean(&LEAN_REFUSED[2], "generationConfig", &url, &refs, body)?
-                }
-                r => r?,
-            };
-            Ok((gemini_text(&v), v["usageMetadata"].clone()))
-        }
-    }
+    let thinking = if std::env::var_os("PANORAM_ROUTER_THINK").is_some() { Thinking::Default } else { Thinking::Least };
+    let (mut body, field) = one_shot(s, model, system, user, 1024, thinking);
+    let sticky = match s.provider {
+        Provider::Anthropic => Some(&LEAN_REFUSED[0]),
+        Provider::OpenAI => Some(&LEAN_REFUSED[1]),
+        Provider::Gemini => Some(&LEAN_REFUSED[2]),
+        Provider::Projord => None,
+    };
+    let v = post_thinking(s, || endpoint(s, model), &mut body, field, sticky)?;
+    Ok(match s.provider {
+        Provider::Projord => (chat_text(&v), v["usage"].clone()),
+        Provider::Anthropic => (anthropic_text(&v), v["usage"].clone()),
+        Provider::OpenAI => (openai_text(&v), v["usage"].clone()),
+        Provider::Gemini => (gemini_text(&v), v["usageMetadata"].clone()),
+    })
 }
 
 /// Set once a service refused the router's no-thinking setting (Claude, ChatGPT, Gemini).
@@ -372,26 +362,74 @@ static LEAN_REFUSED: [std::sync::atomic::AtomicBool; 3] = [
     std::sync::atomic::AtomicBool::new(false),
 ];
 
-/// POSTs the router's request. If the service refuses the no-thinking field (`field`) as a bad
-/// request, for example after a model change, sends it again without that field and leaves it
-/// out from then on, so the router keeps working with the model's own default.
-fn post_lean(refused: &std::sync::atomic::AtomicBool, field: &str, url: &str, headers: &[(&str, &str)], mut body: Value) -> Result<Value> {
-    use std::sync::atomic::Ordering;
-    if refused.load(Ordering::Relaxed) {
-        if let Some(o) = body.as_object_mut() {
-            o.remove(field);
+/// How much a one-shot request thinks before answering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thinking {
+    /// The model's own default: nothing is sent for it.
+    Default,
+    /// The least each service allows. Claude: thinking off (allowed at low effort). ChatGPT:
+    /// reasoning "none" (its default is medium). Gemini: thinking level "minimal", its lowest; it
+    /// has no off.
+    Least,
+    /// Low: effort "low" on Claude and ChatGPT, thinking level "low" on Gemini.
+    Low,
+}
+
+/// A one-shot request (a system text and one user turn) in `s`'s service's format, and the field
+/// holding its thinking setting, for [`post_thinking`] ("" when there's none). `max_tokens` is
+/// Claude's limit; Projord's own model always gets 1024 and decides its thinking itself.
+pub fn one_shot(s: &RunSettings, model: &str, system: &str, user: &str, max_tokens: u32, thinking: Thinking) -> (Value, &'static str) {
+    match s.provider {
+        Provider::Projord => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 1024,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user },
+                ],
+            });
+            local_extras(s, &mut body);
+            (body, "")
         }
-    }
-    match post_json(url, headers, &body) {
-        Err(e) if body.get(field).is_some() && e.to_string().starts_with("HTTP 400") => {
-            eprintln!("router: the service refused its no-thinking setting; using its default ({e:#})");
-            refused.store(true, Ordering::Relaxed);
-            if let Some(o) = body.as_object_mut() {
-                o.remove(field);
+        Provider::Anthropic => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": max_tokens,
+                "system": system,
+                "output_config": { "effort": "low" },
+                "messages": [{ "role": "user", "content": user }],
+            });
+            match thinking {
+                Thinking::Least => {
+                    body["thinking"] = json!({ "type": "disabled" });
+                    (body, "thinking")
+                }
+                Thinking::Low => (body, "output_config"),
+                Thinking::Default => (body, "thinking"),
             }
-            post_json(url, headers, &body)
         }
-        r => r,
+        Provider::OpenAI => {
+            let mut body = json!({ "model": model, "instructions": system, "input": user });
+            match thinking {
+                Thinking::Least => body["reasoning"] = json!({ "effort": "none" }),
+                Thinking::Low => body["reasoning"] = json!({ "effort": "low" }),
+                Thinking::Default => {}
+            }
+            (body, "reasoning")
+        }
+        Provider::Gemini => {
+            let mut body = json!({
+                "systemInstruction": { "parts": [{ "text": system }] },
+                "contents": [{ "role": "user", "parts": [{ "text": user }] }],
+            });
+            match thinking {
+                Thinking::Least => body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "minimal" } }),
+                Thinking::Low => body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "low" } }),
+                Thinking::Default => {}
+            }
+            (body, "generationConfig")
+        }
     }
 }
 

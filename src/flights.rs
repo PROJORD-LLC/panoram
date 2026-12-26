@@ -16,7 +16,6 @@
 //!
 //! The service: projord-accounts repo, worker/flights.js.
 
-use crate::account::ACCOUNTS_URL; // gate: an import
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
@@ -432,39 +431,20 @@ pub fn look_up(args: &Value) -> Result<Reply> {
         bail!("needs a flight number, or the airport it leaves from");
     }
     crate::agreement::require()?;
-    let url = format!("{ACCOUNTS_URL}/api/flights");
-    crate::gate::check(&url)?;
     let t = std::time::Instant::now();
-    for attempt in 0..2 {
-        let token = crate::account::access_token()?
-            .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again to check flights."))?;
-        let res = crate::llm::agent()
-            .post(&url)
-            .config()
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-type", "application/json")
-            .send_json(&body);
-        let mut res = res.map_err(|e| anyhow!("Projord's flight status didn't answer: {e}"))?;
-        let status = res.status().as_u16();
-        let header = |name: &str| res.headers().get(name).and_then(|h| h.to_str().ok()).map(str::to_string);
-        crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
-        let text = res.body_mut().read_to_string().unwrap_or_default();
-        match status {
-            // The sign-in was refused: refreshed once.
-            401 if attempt == 0 => crate::account::drop_access_token(),
-            403 if crate::account::note_agreement_body(&text) => return Err(crate::account::NeedsAgreement.into()),
-            _ => {
-                let r = reply(status, &text)?;
-                if let Reply::Found(f) = &r {
-                    crate::logs::append("flights", &format!("{} flights{} in {} ms", f.flights.len(), if f.cached { " (cached)" } else { "" }, t.elapsed().as_millis()));
-                }
-                return Ok(r);
-            }
-        }
+    let answer = crate::account::api(crate::account::Method::Post, "/api/flights", Some(&body))
+        .timeout(TIMEOUT)
+        .unreachable(|e| anyhow!("Projord's flight status didn't answer: {e}"))
+        .reply()?
+        .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again to check flights."))?;
+    if answer.status == 403 && crate::account::note_agreement_body(&answer.text) {
+        return Err(crate::account::NeedsAgreement.into());
     }
-    bail!("Projord's flight status refused the sign-in")
+    let r = reply(answer.status, &answer.text)?;
+    if let Reply::Found(f) = &r {
+        crate::logs::append("flights", &format!("{} flights{} in {} ms", f.flights.len(), if f.cached { " (cached)" } else { "" }, t.elapsed().as_millis()));
+    }
+    Ok(r)
 }
 
 #[cfg(test)]

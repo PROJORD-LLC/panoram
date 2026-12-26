@@ -46,7 +46,7 @@ pub const RELEASE: Option<Release> = Some(Release {
 });
 
 fn sha256(b: &[u8]) -> String {
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    crate::fetch::hex(&Sha256::digest(b))
 }
 
 /// The built-in version, whether or not it's approved (for measuring it).

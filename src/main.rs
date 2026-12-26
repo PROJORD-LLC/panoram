@@ -84,6 +84,7 @@ mod media;
 mod meter;
 mod model_stops;
 mod name;
+mod now;
 mod input_gate;
 mod other_apps;
 mod audio_devices;

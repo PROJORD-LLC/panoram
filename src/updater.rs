@@ -410,7 +410,7 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path, size: u64) -> Result
         }
     }
     file.sync_all()?;
-    let hex = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let hex = crate::fetch::hex(&hasher.finalize());
     Ok((total, hex))
 }
 

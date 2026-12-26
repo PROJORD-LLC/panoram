@@ -169,16 +169,15 @@ impl Wallet {
 
 /// The Wallet, from Projord. Quick or nothing: buying never waits long on it.
 pub fn fetch() -> Result<Wallet> {
-    let token = crate::account::access_token()?.ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
-    let url = format!("{}/api/wallet", crate::account::ACCOUNTS_URL);
-    crate::gate::check(&url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_millis(2500))).build().into();
-    let mut res = agent.get(&url).header("authorization", format!("Bearer {token}")).call().map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
-    let status = res.status().as_u16();
-    if status != 200 {
-        return Err(anyhow!("Projord's Wallet answered HTTP {status}"));
+    let r = crate::account::api(crate::account::Method::Get, "/api/wallet", None)
+        .timeout(Duration::from_millis(2500))
+        .unreachable(|e| anyhow!("couldn't reach Projord ({e})"))
+        .reply()?
+        .ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
+    if r.status != 200 {
+        return Err(anyhow!("Projord's Wallet answered HTTP {}", r.status));
     }
-    Ok(res.body_mut().read_json()?)
+    Ok(serde_json::from_str(&r.text)?)
 }
 
 /// The question before a checkout opens, with the default card shown and named when Stripe's

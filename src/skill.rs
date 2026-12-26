@@ -109,7 +109,7 @@ const SKILL_KEYS: &[(&str, &str)] = &[("s1", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1
 /// projord-ai/training/sign_skill.mjs is the same.
 fn signed_text(slug: &str, model: &[u8]) -> String {
     use sha2::Digest as _;
-    let hash: String = sha2::Sha256::digest(model).iter().map(|b| format!("{b:02x}")).collect();
+    let hash = crate::fetch::hex(&sha2::Sha256::digest(model));
     format!("panoram-skill-v1|{slug}|{hash}")
 }
 
@@ -156,14 +156,9 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
     let path = dir.join("model.bin");
     let tag_path = dir.join("etag");
     let tag = std::fs::read_to_string(&tag_path).ok().filter(|_| path.exists());
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(300)))
-        .build()
-        .into();
     let url = format!("{}/v1/skills/{slug}", crate::tester::SERVICE);
     crate::gate::check(&url)?;
-    let mut req = agent.get(url);
+    let mut req = crate::llm::timed(crate::llm::agent().get(url), Duration::from_secs(300));
     if let Some(t) = &tag {
         req = req.header("if-none-match", t.trim());
     }
