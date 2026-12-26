@@ -406,8 +406,10 @@ impl Captions {
 
     pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
         let raw = (message && !text.trim().is_empty()).then(|| text.clone());
-        if raw.is_some() {
+        if let Some(r) = &raw {
             self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            log_said(r);
+            crate::conversation::shown(r);
         }
         // The user's name goes in only here and in the voice: the log keeps {name} (profile.rs).
         // Pano's own lines in the current language (lang/mod.rs). Notices with links are the
@@ -476,7 +478,24 @@ pub fn take_shown_here() -> Option<(u64, String)> {
         .map(|(id, text, _)| (id, text))
 }
 
+/// Writes a line Pano showed or said to the log file once: a line that reaches both the chat and
+/// the bubble is written the first time. Before, only a few of Pano's lines were written at all,
+/// so a log showed what was heard but not what Pano answered (owner, Dec 25, 2026).
+pub(crate) fn log_said(text: &str) {
+    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    if let Ok(mut last) = LAST.lock() {
+        if last.as_ref().is_some_and(|(t, at)| t == text && at.elapsed() < std::time::Duration::from_secs(10)) {
+            return;
+        }
+        *last = Some((text.to_string(), std::time::Instant::now()));
+    }
+    crate::logs::append("said", text);
+}
+
 fn append_log_file(kind: Kind, text: &str) {
+    if matches!(kind, Kind::Assistant) {
+        return log_said(text);
+    }
     let tag = match kind {
         Kind::User => "heard",
         Kind::Assistant => "said",

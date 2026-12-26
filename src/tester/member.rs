@@ -157,6 +157,11 @@ pub fn agreement_id() -> Option<String> {
     with(false, |s| s.as_ref().filter(|s| !s.agreement_id.is_empty()).map(|s| s.agreement_id.clone())).filter(|_| joined())
 }
 
+/// The version of the Training Terms the member agreed to, beside [`agreement_id`].
+pub fn agreed_terms() -> Option<u32> {
+    with(false, |s| s.as_ref().filter(|s| !s.agreement_id.is_empty()).map(|s| s.terms)).filter(|_| joined())
+}
+
 pub fn paused() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| s.paused))
 }

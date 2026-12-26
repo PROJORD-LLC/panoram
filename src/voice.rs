@@ -358,7 +358,19 @@ impl Speak {
                 crate::spoken::queued(id);
                 format!("{text}{CAPTION}{id}")
             }
-            None => text,
+            None => {
+                // Said without being shown: still written to the log and kept in the conversation,
+                // like every line Pano shows (ui_state.rs `put_sources`). Pieces of a streamed AI
+                // reply are left out: the engine keeps the whole answer.
+                if !text.starts_with([REPLY, PART]) && will_speak(&text) {
+                    let words = said_words(&text);
+                    if !words.trim().is_empty() {
+                        crate::ui_state::log_said(&words);
+                        crate::conversation::shown(&words);
+                    }
+                }
+                text
+            }
         };
         self.0.send(text)
     }
