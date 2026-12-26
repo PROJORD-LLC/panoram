@@ -103,10 +103,6 @@ pub struct Config {
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,
-    /// For a developer's own copy only, set by hand in config.json (no setting in the window):
-    /// upload this copy's logs as they're written (see logs.rs).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub dev_upload_logs: bool,
     /// Takes Projord's own model out of Projord's AI models (projord.rs `OWN_MODEL`). It's one of
     /// them from launch, picked by the router like the rest (owner, Dec 21, 2026); this is only a
     /// way to switch it off by hand in config.json, with no setting in the window.

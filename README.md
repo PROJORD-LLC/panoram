@@ -142,8 +142,7 @@ Panoram works your real computer, so:
   and audio are never sent. **Delete my data** in settings deletes everything your copy sent.
 - **Logs:** each session's log (what Panoram heard, what it did, how long each step took, and which
   window was in front) is saved in a `logs` folder in Panoram's data folder, and is deleted after 30
-  days, or sooner once all the logs pass 100 MB. If something went wrong, **Send log** in settings
-  sends the current session's log to PROJORD, once, with keys and sign-in tokens taken out.
+  days, or sooner once all the logs pass 100 MB. Logs stay on your computer.
 - **Lessons:** when you correct how Panoram did something ("no, zodiac signs are dots joined by
   lines"), or a step fails and another way works, it saves a one- or two-sentence lesson about that
   app, one file per app, and uses the ones that fit later requests. Lessons are about using the app
@@ -190,8 +189,6 @@ go through `fetch.rs`; the full build's files are in `bundle.rs`.
   written to `update.log` in the data folder.
 - `PANORAM_REAL_MOUSE=1` (Windows) uses the real mouse for everything in place of the virtual touch
   screen and pen.
-- `"dev_upload_logs": true` in `config.json` marks a developer's own copy: it uploads its log as it's
-  written and sends its lessons. There's no setting for it in the window.
 
 ### Build from source
 

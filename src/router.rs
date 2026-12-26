@@ -66,7 +66,7 @@ pub const CONTROLS: &[&str] = &[
     "turn on taking over", "turn off share usage data", "turn on share usage data", "start with my computer",
     "don't start with my computer", "what models are there", "sign in to projord", "show the chat",
     "how much usage do i have left", "what plans are there", "how much is PLAN", "credit packs", "show me the plans",
-    "how much have i spent", "send my log", "delete my data", "delete my account", "keep my account", "show my lessons", "forget what you've learned", "what's my name", "forget my name",
+    "how much have i spent", "delete my data", "delete my account", "keep my account", "show my lessons", "forget what you've learned", "what's my name", "forget my name",
     "pause recording", "resume recording", "record me playing GAME", "stop recording", "don't record PROGRAM",
     "record PROGRAM again", "delete the last recording", "pause the music", "resume the music", "next song",
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
@@ -355,7 +355,6 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "how much have I used up on Projord today?", None, "pano"),
     (&[], &[], "pull up what we were talking about", None, "pano"),
     (&[], &[], "I don't want you sharing my usage stuff anymore", None, "pano"),
-    (&[], &[], "something broke, send your logs over to Projord", None, "pano"),
     (&[], &[], "make yourself sound like a robot", None, "pano"),
     (&[], &[], "Pano, scoot over to the left corner", None, "pano"),
     (&[], &[], "what kind of plans do you guys have", None, "pano"),
@@ -989,7 +988,7 @@ mod tests {
         // Described voices too.
         assert!(crate::voices::asks_switch("switch to the voice British man").is_some_and(|v| v.id == "bm_fable"));
         // Plain commands about Pano's own things wait for the router.
-        for t in ["Switch off your voice", "Send the logs to Projord", "Open my settings", "Play me a song"] {
+        for t in ["Switch off your voice", "Open my settings", "Play me a song"] {
             assert_eq!(obvious_command(t), None, "{t}");
         }
     }
