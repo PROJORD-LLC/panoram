@@ -30,6 +30,7 @@ mod bar_style;
 mod brain;
 mod chime;
 mod ripple;
+mod ease;
 mod clip;
 mod fade;
 mod config;

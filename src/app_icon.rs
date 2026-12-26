@@ -91,7 +91,7 @@ fn render(t: f32, size: u32) -> RgbaImage {
                 let (mut c, mut a) = ([0f32; 3], 0f32);
                 f.paint(centre + ox * k, centre + oy * k, 1.0, &mut c, &mut a);
                 let rho = ox.hypot(oy) / unit;
-                a *= 1.0 - crate::overlay::smoothstep(fade_from, fade_to, rho);
+                a *= 1.0 - crate::ease::smoothstep(fade_from, fade_to, rho);
                 for k in 0..3 {
                     acc[k] += c[k] * a;
                 }
@@ -167,7 +167,7 @@ fn svg(t: f32) -> String {
         d += &format!("{}{}", if i == 0 { "M" } else { "L" }, pt(a, e));
     }
     d += "Z";
-    let smooth = crate::overlay::smoothstep;
+    let smooth = crate::ease::smoothstep;
     let mean = edge.iter().sum::<f32>() / n as f32;
     let (fade_from, fade_to) = (HALF - 3.0, HALF - 0.5);
     let (sx, sy, sr) = (cx - 0.35 * r, cy - 0.4 * r, 0.55 * r);
@@ -202,7 +202,7 @@ fn svg(t: f32) -> String {
     o += r##"</g></mask><mask id="f" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40"><rect width="40" height="40" fill="url(#F)"/></mask></defs>"##;
     o += r##"<g mask="url(#f)"><g mask="url(#m)" shape-rendering="crispEdges">"##;
     for k in 0..n {
-        o += &format!(r##"<use href="#w{k}" fill="{}"/>"##, hex(crate::overlay::mix(col, c0, 0.3 + 0.5 * sweep[k])));
+        o += &format!(r##"<use href="#w{k}" fill="{}"/>"##, hex(crate::ease::mix(col, c0, 0.3 + 0.5 * sweep[k])));
     }
     o += &format!(r##"</g><g clip-path="url(#c)" opacity=".96"><rect width="40" height="40" fill="{}"/><g shape-rendering="crispEdges">"##, hex(col));
     for k in 0..n {

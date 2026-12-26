@@ -574,19 +574,23 @@ mod tests {
     fn nothing_sets_its_own() {
         // (file, functions whose insides are a picture's own drawing, constants that are motion or
         // a picture's own proportions).
+        // The bar (src/overlay/): where the bubble goes and how it's handled (springs at rest,
+        // dragging, a link's reach, snapping to a spot, moving out of the way), not how anything
+        // in it looks.
+        const BAR_HANDLING: &[&str] = &["resting", "drag_to", "link_at", "snap", "spot_size", "away"];
+        const BAR_MOTION: &[&str] = &[
+            "MARGIN", "SPRING_K", "SPRING_Z", "DRAG_K", "DRAG_Z", "MAX_STRETCH", "POP", "INTRO_ZOOM", "WORD_GAP", "WORD_FADE", "STATUS_HOLD",
+            "MESSAGE_HOLD", "AFTER_SPEAKING", "VOICE_WAIT", "LINK_WAIT", "NEXT_MAX", "MESSAGE_PER_WORD", "CONFIRM_HOLD", "PLACED_HOLD",
+            "CODE_SCALE", "BLUR_TINT", "BLUR_PAD", "WIDEN_FROM", "WIDEN_OVER", "FADE_X", "FADE_Y", "FADE_X_OVER", "FADE_Y_OVER", "FADE_BOTTOM",
+            "TALK_FOR", "CLOSED_WITHIN", "HOLE_SOFT", "NO_FROST",
+        ];
         let files: &[(&str, &[&str], &[&str])] = &[
-            (
-                "src/overlay.rs",
-                // Where the bubble goes and how it's handled (springs at rest, dragging, a link's
-                // reach, snapping to a spot, moving out of the way), not how anything in it looks.
-                &["resting", "drag_to", "link_at", "snap", "spot_size", "away"],
-                &[
-                    "MARGIN", "SPRING_K", "SPRING_Z", "DRAG_K", "DRAG_Z", "MAX_STRETCH", "POP", "INTRO_ZOOM", "WORD_GAP", "WORD_FADE", "STATUS_HOLD",
-                    "MESSAGE_HOLD", "AFTER_SPEAKING", "VOICE_WAIT", "LINK_WAIT", "NEXT_MAX", "MESSAGE_PER_WORD", "CONFIRM_HOLD", "PLACED_HOLD",
-                    "CODE_SCALE", "BLUR_TINT", "BLUR_PAD", "WIDEN_FROM", "WIDEN_OVER", "FADE_X", "FADE_Y", "FADE_X_OVER", "FADE_Y_OVER", "FADE_BOTTOM",
-                    "TALK_FOR", "CLOSED_WITHIN", "HOLE_SOFT", "NO_FROST",
-                ],
-            ),
+            ("src/overlay/mod.rs", BAR_HANDLING, BAR_MOTION),
+            ("src/overlay/bar.rs", BAR_HANDLING, BAR_MOTION),
+            ("src/overlay/render.rs", BAR_HANDLING, BAR_MOTION),
+            ("src/overlay/text.rs", BAR_HANDLING, BAR_MOTION),
+            ("src/overlay/windows.rs", BAR_HANDLING, BAR_MOTION),
+            ("src/overlay/other.rs", BAR_HANDLING, BAR_MOTION),
             ("src/bar_media.rs", &[], &[]),
             ("src/widgets/mod.rs", &[], &[]),
             ("src/widgets/list.rs", &["orb_px", "dot", "tokens_px", "paint_pic"], &["NAME_SHARE"]),
@@ -600,7 +604,7 @@ mod tests {
             ("src/widgets/addon/mod.rs", &[], &["SAY_EVERY"]),
             ("src/widgets/addon/sandbox.rs", &[], &[]),
             ("src/icons.rs", &["tile", "letter_mask"], &[]),
-            ("src/widgets/wallet_card.rs", &["new", "paint_box", "lit", "pose", "soft", "ease_out", "ease_in_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
+            ("src/widgets/wallet_card.rs", &["new", "paint_box", "lit", "pose", "soft", "ease_out", "with_axes"], &["MARGIN", "VIEW", "TURN_Y", "TURN_X"]),
             ("src/stop_signs.rs", &[], &[]),
         ];
         let mut found = Vec::new();

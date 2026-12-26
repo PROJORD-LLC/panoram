@@ -30,7 +30,7 @@ fn main() {
 /// (descriptions/messages/<message>.json), included for src/descriptions.rs.
 fn list_descriptions() {
     println!("cargo:rerun-if-changed=descriptions");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("descriptions");
+    let dir = manifest_dir().join("descriptions");
     let mut s = String::new();
     for (name, dir) in [("FILES", dir.clone()), ("SUBJECT_FILES", dir.join("subjects")), ("MESSAGE_FILES", dir.join("messages"))] {
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
@@ -52,6 +52,12 @@ fn list_descriptions() {
     std::fs::write(out.join("descriptions.rs"), s).expect("writing the descriptions list");
 }
 
+/// The crate being built, read when the script runs: a build script compiled for one checkout is
+/// reused by others sharing the target folder, so `env!` would point at the first one.
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+}
+
 fn out_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap())
 }
@@ -60,7 +66,7 @@ fn out_dir() -> std::path::PathBuf {
 /// between values, the shaders without comments and indentation. The program reads the same
 /// values and the graphics card gets the same code; the files in the repo stay as they are.
 fn minify_embedded() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir();
     for (from, to) in [
         ("assets/projord-look.json", "projord-look.json"),
         ("assets/looks/facts.json", "looks-facts.json"),
