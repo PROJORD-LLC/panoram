@@ -259,7 +259,7 @@ pub fn spawn(
         .spawn(move || {
             if let Err(e) = run(&running, &echo, &out, &ui, &voice) {
                 ui.error(format!("Microphone stopped: {e:#}"));
-                ui.status("Microphone/speech error — see log");
+                ui.status("Microphone/speech error: see log");
             }
         })
         .expect("spawn ears thread");
