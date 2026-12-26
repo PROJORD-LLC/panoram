@@ -660,6 +660,17 @@ pub fn router_line() -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Writing rule for every Projord product (no em dashes in text people see): Pano's lines,
+    /// English and every translation, use commas, colons or parentheses instead.
+    #[test]
+    fn no_em_dashes_in_panos_lines() {
+        for lang in super::LANGUAGES {
+            for (n, line) in lang.text.lines().enumerate() {
+                assert!(!line.contains('\u{2014}'), "{} line {}: an em dash in text people see: {line}", lang.code, n + 1);
+            }
+        }
+    }
+
     /// The owner's "tu hablo espanol" said over Pano (Dec 25, 2026): heard as English at 0.64 and
     /// written as "To our blow, I spin you." Detection that unsure, on a sentence long enough to
     /// judge, hears it again in the next likeliest language; sure detection or a short word doesn't.
