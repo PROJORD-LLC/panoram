@@ -115,6 +115,14 @@ impl Echo {
         crate::moments::quiet();
     }
 
+    /// How long since Panoram last spoke: zero while it speaks, None before it first has.
+    pub fn quiet_for(&self) -> Option<Duration> {
+        if self.speaking() {
+            return Some(Duration::ZERO);
+        }
+        self.quiet_since.lock().ok().and_then(|q| *q).map(|q| q.elapsed())
+    }
+
     /// Whether Panoram is speaking right now.
     pub fn speaking(&self) -> bool {
         self.speaking.load(Ordering::Relaxed)
