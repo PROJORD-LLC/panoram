@@ -310,21 +310,17 @@ enum Checkout {
 /// embedded payment form, its key and secret after the `#` (never sent to a server). Someone
 /// already paying by card gets Stripe's own confirm page for the switch instead.
 fn checkout_url(b: &Buy) -> Result<Checkout> {
-    let token = crate::account::access_token()?.ok_or_else(|| anyhow!("The user isn't signed in to a Projord account, which buying needs."))?;
     let body = match b {
         Buy::Plan(plan, period) => json!({ "kind": "plan", "plan": plan, "period": period, "app": true }),
         Buy::Pack(d) => json!({ "kind": "pack", "pack": format!("credits-{d}"), "app": true }),
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
-    let url = format!("{}/api/checkout", crate::account::ACCOUNTS_URL);
-    crate::gate::check(&url)?;
-    let mut res = agent
-        .post(url)
-        .header("authorization", format!("Bearer {token}"))
-        .send_json(&body)
-        .map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
-    let status = res.status().as_u16();
-    let v: Value = res.body_mut().read_json().unwrap_or_default();
+    let r = crate::account::api(crate::account::Method::Post, "/api/checkout", Some(&body))
+        .timeout(std::time::Duration::from_secs(15))
+        .unreachable(|e| anyhow!("couldn't reach Projord ({e})"))
+        .reply()?
+        .ok_or_else(|| anyhow!("The user isn't signed in to a Projord account, which buying needs."))?;
+    let status = r.status;
+    let v: Value = serde_json::from_str(&r.text).unwrap_or_default();
     if let Some(url) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
         return Ok(Checkout::Url(url.to_string()));
     }

@@ -277,15 +277,21 @@ fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn hex(h: Sha256) -> String {
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+/// Bytes as lowercase hex, two digits each: how Panoram writes every fingerprint.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 fn sha_of(path: &Path) -> Result<String> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     std::io::copy(&mut f, &mut h)?;
-    Ok(hex(h))
+    Ok(hex(&h.finalize()))
 }
 
 /// Streams `url` into `to`, returning its size and SHA-256. `counted`: add its size to the total
@@ -328,7 +334,7 @@ fn stream(agent: &ureq::Agent, url: &str, to: &Path, shown: &Shown, counted: boo
         let _ = std::fs::remove_file(to);
         bail!("{url} was cut off ({n_total} of {l} bytes)");
     }
-    Ok((n_total, hex(h)))
+    Ok((n_total, hex(&h.finalize())))
 }
 
 fn tmp_of(to: &Path) -> PathBuf {
@@ -416,7 +422,7 @@ fn in_parts(agent: &ureq::Agent, src: &str, f: &File, e: &Entry, shown: &Shown, 
     }
     out.sync_all()?;
     drop(out);
-    let got = hex(h);
+    let got = hex(&h.finalize());
     if got != f.sha256 {
         // Every part matched the manifest, but together they're the wrong file: the manifest is
         // wrong, so none of them can be trusted.
@@ -550,7 +556,7 @@ pub(crate) mod tests {
     pub(crate) fn sha(b: &[u8]) -> String {
         let mut h = Sha256::new();
         h.update(b);
-        hex(h)
+        hex(&h.finalize())
     }
 
     static N: AtomicUsize = AtomicUsize::new(0);

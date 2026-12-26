@@ -17,7 +17,6 @@
 //!
 //! The service: projord-accounts repo, worker/search.js.
 
-use crate::account::ACCOUNTS_URL; // gate: an import
 use crate::config::RunSettings;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -92,45 +91,25 @@ pub fn used_for(s: &RunSettings) -> bool {
 /// be done (the caller then answers the old way).
 pub fn search(question: &str) -> Result<Found> {
     crate::agreement::require()?;
-    let url = format!("{ACCOUNTS_URL}/api/search");
-    crate::gate::check(&url)?;
     let body = json!({ "query": question.chars().take(400).collect::<String>() });
     let t = std::time::Instant::now();
-    let mut v = None;
-    for attempt in 0..2 {
-        let token = crate::account::access_token()?
-            .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again to search the web."))?;
-        let res = crate::llm::agent()
-            .post(&url)
-            .config()
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .header("authorization", format!("Bearer {token}"))
-            .header("content-type", "application/json")
-            .send_json(&body);
-        let mut res = res.map_err(|e| anyhow!("Projord's search didn't answer: {e}"))?;
-        let status = res.status().as_u16();
-        let header = |name: &str| res.headers().get(name).and_then(|h| h.to_str().ok()).map(str::to_string);
-        crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
-        let text = res.body_mut().read_to_string().unwrap_or_default();
-        match status {
-            200..=299 => {
-                v = Some(serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("Projord's search sent back bad JSON: {e}"))?);
-                break;
+    let r = crate::account::api(crate::account::Method::Post, "/api/search", Some(&body))
+        .timeout(TIMEOUT)
+        .unreachable(|e| anyhow!("Projord's search didn't answer: {e}"))
+        .reply()?
+        .ok_or_else(|| anyhow!("You're no longer signed in to your Projord account. Sign in again to search the web."))?;
+    let (status, text) = (r.status, r.text);
+    let v = match status {
+        200..=299 => serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("Projord's search sent back bad JSON: {e}"))?,
+        403 if crate::account::note_agreement_body(&text) => return Err(crate::account::NeedsAgreement.into()),
+        429 => {
+            if let Some(out) = crate::projord::out_of_usage(&text) {
+                return Err(out.into());
             }
-            // The sign-in was refused: refreshed once.
-            401 if attempt == 0 => crate::account::drop_access_token(),
-            403 if crate::account::note_agreement_body(&text) => return Err(crate::account::NeedsAgreement.into()),
-            429 => {
-                if let Some(out) = crate::projord::out_of_usage(&text) {
-                    return Err(out.into());
-                }
-                bail!("Projord's search is busy (HTTP 429)");
-            }
-            _ => bail!("Projord's search failed (HTTP {status}): {}", text.chars().take(200).collect::<String>()),
+            bail!("Projord's search is busy (HTTP 429)");
         }
-    }
-    let v = v.ok_or_else(|| anyhow!("Projord's search refused the sign-in"))?;
+        _ => bail!("Projord's search failed (HTTP {status}): {}", text.chars().take(200).collect::<String>()),
+    };
     let found = read(&v);
     crate::logs::append(
         "search",

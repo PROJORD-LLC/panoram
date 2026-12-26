@@ -201,18 +201,7 @@ pub struct Client {
     pub icon: Option<String>,
 }
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(60)))
-            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into()
-    })
-}
+
 
 fn client_info() -> Value {
     json!({ "name": "Panoram", "title": "Panoram", "version": env!("CARGO_PKG_VERSION") })
@@ -349,8 +338,13 @@ impl Client {
     }
 
     fn post(&self, body: &Value, method: &str, name: Option<&str>, version: &str, session: Option<&str>, id: Option<u64>) -> Result<Reply> {
-        let mut req = agent()
+        // The shared client (llm.rs), with a connector's own time limits.
+        let mut req = crate::llm::agent()
             .post(&self.url)
+            .config()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
             .header("accept", "application/json, text/event-stream")
             .header("content-type", "application/json")
             .header("mcp-protocol-version", version)

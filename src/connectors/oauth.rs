@@ -30,20 +30,11 @@ const CLIENT_DOCUMENT_PUBLISHED: bool = false;
 /// How long the browser sign-in may take.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into()
-    })
-}
+/// How long a request to a sign-in server may take.
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn get_json(url: &str) -> Option<Value> {
-    let mut res = agent().get(url).header("accept", "application/json").call().ok()?;
+    let mut res = crate::llm::timed(crate::llm::agent().get(url), TIMEOUT).header("accept", "application/json").call().ok()?;
     if !res.status().is_success() {
         return None;
     }
@@ -172,15 +163,12 @@ pub struct Tokens {
     pub scope: Option<String>,
 }
 
-#[cfg(not(feature = "local-servers"))]
-const SERVICE: &str = "Panoram";
-#[cfg(feature = "local-servers")]
-const SERVICE: &str = crate::local_servers::APP_NAME;
 /// Each piece kept under the Windows credential store's size limit (2,560 bytes).
 const PIECE: usize = 1000;
 
-fn entry(id: &str, n: usize) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE, &format!("connector-{id}-{n}"))?)
+/// A piece's name in the credential store (vault.rs): piece 0 holds how many there are.
+fn entry(id: &str, n: usize) -> String {
+    format!("connector-{id}-{n}")
 }
 
 /// Saves a service's tokens, in pieces small enough for every system's credential store.
@@ -189,21 +177,19 @@ pub fn save(id: &str, t: &Tokens) -> Result<()> {
     let chars: Vec<char> = text.chars().collect();
     let pieces: Vec<String> = chars.chunks(PIECE).map(|c| c.iter().collect()).collect();
     let old = load_count(id);
-    let fail = |e: keyring::Error| anyhow!("couldn't save the sign-in in this computer's credential store: {e}");
+    let fail = |e: crate::vault::Unavailable| anyhow!("couldn't save the sign-in in this computer's credential store: {e}");
     for (i, p) in pieces.iter().enumerate() {
-        entry(id, i + 1)?.set_password(p).map_err(fail)?;
+        crate::vault::set(&entry(id, i + 1), p).map_err(fail)?;
     }
-    entry(id, 0)?.set_password(&pieces.len().to_string()).map_err(fail)?;
+    crate::vault::set(&entry(id, 0), &pieces.len().to_string()).map_err(fail)?;
     for i in pieces.len() + 1..=old {
-        if let Ok(e) = entry(id, i) {
-            let _ = e.delete_credential();
-        }
+        let _ = crate::vault::delete(&entry(id, i));
     }
     Ok(())
 }
 
 fn load_count(id: &str) -> usize {
-    entry(id, 0).ok().and_then(|e| e.get_password().ok()).and_then(|n| n.parse().ok()).unwrap_or(0)
+    crate::vault::get(&entry(id, 0)).ok().flatten().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 pub fn load(id: &str) -> Option<Tokens> {
@@ -213,7 +199,7 @@ pub fn load(id: &str) -> Option<Tokens> {
     }
     let mut text = String::new();
     for i in 1..=n {
-        text.push_str(&entry(id, i).ok()?.get_password().ok()?);
+        text.push_str(&crate::vault::get(&entry(id, i)).ok()??);
     }
     serde_json::from_str(&text).ok()
 }
@@ -236,7 +222,7 @@ pub fn revoke(t: &Tokens) {
         if t.refresh.is_some() {
             form.push(("token_type_hint", "refresh_token"));
         }
-        let _ = agent().post(url).send_form(form);
+        let _ = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT).send_form(form);
     }
 }
 
@@ -244,14 +230,8 @@ pub fn revoke(t: &Tokens) {
 /// (the sign-in moved into the Projord account, or was cancelled there).
 pub fn delete_here(id: &str) {
     for i in 0..=load_count(id).max(1) {
-        if let Ok(e) = entry(id, i) {
-            let _ = e.delete_credential();
-        }
+        let _ = crate::vault::delete(&entry(id, i));
     }
-}
-
-fn now_s() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 /// A token that works now: refreshed first if it has run out (or `force`). None: not signed in,
@@ -275,7 +255,7 @@ pub fn access(id: &str, force: bool) -> Result<Option<String>> {
 /// Whether the access token can be used as it is: until a minute before it runs out, or (when
 /// the service didn't say) until the service turns it down.
 pub fn usable(t: &Tokens) -> bool {
-    t.expires_at == 0 || t.expires_at - 60 > now_s()
+    t.expires_at == 0 || t.expires_at - 60 > crate::now::secs()
 }
 
 /// Renews a sign-in at the service, in place. Ok(false): the service refused, or there's no
@@ -314,8 +294,7 @@ impl std::fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 fn token_request(url: &str, form: &[(&str, String)]) -> Result<Value> {
-    let mut res = agent()
-        .post(url)
+    let mut res = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT)
         .header("accept", "application/json")
         .send_form(form.iter().map(|(k, v)| (*k, v.as_str())))
         .map_err(|e| anyhow!("couldn't reach the service's sign-in ({e})"))?;
@@ -333,7 +312,7 @@ fn take_tokens(t: &mut Tokens, v: &Value) -> Result<()> {
     if let Some(r) = v["refresh_token"].as_str() {
         t.refresh = Some(r.to_string());
     }
-    t.expires_at = v["expires_in"].as_i64().map(|s| now_s() + s).unwrap_or(0);
+    t.expires_at = v["expires_in"].as_i64().map(|s| crate::now::secs() + s).unwrap_or(0);
     if let Some(s) = v["scope"].as_str() {
         t.scope = Some(s.to_string());
     }
@@ -438,7 +417,7 @@ fn register(plan: &Plan, redirect: &str) -> Result<(String, Option<String>)> {
         "application_type": "native",
         "scope": plan.scope,
     });
-    let mut res = agent().post(url).header("accept", "application/json").send_json(&body).map_err(|e| anyhow!("couldn't reach the service's sign-in ({e})"))?;
+    let mut res = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT).header("accept", "application/json").send_json(&body).map_err(|e| anyhow!("couldn't reach the service's sign-in ({e})"))?;
     let status = res.status().as_u16();
     let v: Value = res.body_mut().read_json().unwrap_or_default();
     if !(200..300).contains(&status) {

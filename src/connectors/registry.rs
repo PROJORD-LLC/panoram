@@ -36,6 +36,11 @@ pub struct Lookup {
     pub others: Vec<Found>,
 }
 
+/// A GET from the catalog on the shared client (llm.rs), where a status that isn't 2xx is an error.
+fn catalog_get(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    crate::llm::agent().get(url).config().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(true).build()
+}
+
 /// Looks a service up by name in the catalog (at most 8 seconds).
 pub fn lookup(service: &str) -> Result<Lookup> {
     let service = service.trim();
@@ -44,8 +49,7 @@ pub fn lookup(service: &str) -> Result<Lookup> {
     }
     let url = format!("{CATALOG}?search={}&version=latest&limit=100", encode(service));
     crate::gate::check(&url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
-    let mut res = agent.get(&url).call().map_err(|e| anyhow!("couldn't reach the catalog of connections: {e}"))?;
+    let mut res = catalog_get(&url).call().map_err(|e| anyhow!("couldn't reach the catalog of connections: {e}"))?;
     let body: Value = res.body_mut().with_config().limit(4 << 20).read_json()?;
     Ok(pick(service, &body))
 }
@@ -71,16 +75,12 @@ pub fn own_words(url: &str) -> Option<String> {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let age = now_ms().saturating_sub(kept["fetched_ms"].as_u64().unwrap_or(0));
+        let age = (crate::now::millis().max(0) as u64).saturating_sub(kept["fetched_ms"].as_u64().unwrap_or(0));
         if age > OWN_WORDS_AGE_MS {
             refresh_own_words();
         }
         kept["about"][url].as_str().map(str::to_string)
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Fetches the checked services' own descriptions (only their names go to the catalog).
@@ -96,14 +96,13 @@ fn refresh_own_words() {
             if crate::gate::check(&url).is_err() {
                 return;
             }
-            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
-            let Ok(mut res) = agent.get(&url).call() else { return };
+            let Ok(mut res) = catalog_get(&url).call() else { return };
             let Ok(body) = res.body_mut().with_config().limit(4 << 20).read_json::<Value>() else { return };
             if let Some(words) = own_words_in(&body, k.url) {
                 about.insert(k.url.to_string(), Value::String(words));
             }
         }
-        let kept = serde_json::json!({ "fetched_ms": now_ms(), "about": about });
+        let kept = serde_json::json!({ "fetched_ms": (crate::now::millis().max(0) as u64), "about": about });
         let _ = std::fs::write(crate::config::app_dir().join(OWN_WORDS_FILE), kept.to_string());
     });
 }
@@ -134,8 +133,7 @@ pub fn search(query: &str) -> Result<Vec<Listing>> {
     }
     let url = format!("{CATALOG}?search={}&version=latest&limit=100", encode(query.trim()));
     crate::gate::check(&url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
-    let mut res = agent.get(&url).call().map_err(|e| anyhow!("couldn't reach the catalog of connections: {e}"))?;
+    let mut res = catalog_get(&url).call().map_err(|e| anyhow!("couldn't reach the catalog of connections: {e}"))?;
     let body: Value = res.body_mut().with_config().limit(4 << 20).read_json()?;
     Ok(listings(&body))
 }
