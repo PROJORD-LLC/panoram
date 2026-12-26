@@ -259,6 +259,73 @@ impl Row {
     }
 }
 
+/// Tasks side by side (plan AA): each task's status line starts with its own icon, the size of
+/// an icon in the words (bar_style::GLYPH) at the lines' scale, so every line lines up after the
+/// icons. A line with no icon (Panoram's own status under them) keeps the room empty.
+#[derive(Default)]
+pub(crate) struct Column {
+    keys: Vec<String>,
+    tiles: Vec<Option<Tile>>,
+    built: Option<(u64, u32)>,
+    /// The lines' scale (overlay::bar `lane_scale`).
+    fit: f32,
+}
+
+impl Column {
+    /// The lines' icons (empty key: none) at the lines' scale `fit`.
+    pub fn set(&mut self, keys: &[String], fit: f32) {
+        if keys != self.keys.as_slice() || fit != self.fit {
+            self.keys = keys.to_vec();
+            self.fit = fit;
+            self.tiles.clear();
+            self.built = None;
+        }
+    }
+
+    /// Whether any line has an icon.
+    pub fn on(&self) -> bool {
+        self.keys.iter().any(|k| !k.is_empty())
+    }
+
+    /// The room the icons take before the words: the icon and a half-gap, at the lines' scale.
+    pub fn width(&self, dpi: f32) -> f32 {
+        if self.on() { (crate::bar_style::GLYPH + GAP) * self.fit * dpi } else { 0.0 }
+    }
+
+    pub fn step(&mut self, dpi: f32) {
+        if !self.on() {
+            return;
+        }
+        let v = version();
+        let px = (crate::bar_style::GLYPH * self.fit * dpi).round().max(1.0) as u32;
+        if self.built != Some((v, px)) {
+            self.built = Some((v, px));
+            self.tiles = self.keys.iter().map(|k| (!k.is_empty()).then(|| tile(k, px as usize, dpi))).collect();
+        }
+    }
+
+    /// Paints line `i`'s icon (lines `line_h` apart from `top`, the icons' left edge at `x0`) at
+    /// (`bx`, `by`), at `alpha`.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&self, bx: f32, by: f32, x0: f32, top: f32, line_h: f32, alpha: f32, c: &mut [f32; 3], a: &mut f32) {
+        if alpha <= 0.0 || by < top || line_h <= 0.0 {
+            return;
+        }
+        let i = ((by - top) / line_h) as usize;
+        let Some(Some(t)) = self.tiles.get(i) else { return };
+        let (cx, cy) = (x0 + t.n as f32 / 2.0, top + (i as f32 + 0.5) * line_h);
+        let (u, v) = (bx - cx + t.n as f32 / 2.0, by - cy + t.n as f32 / 2.0);
+        if u < 0.0 || v < 0.0 || u >= t.n as f32 || v >= t.n as f32 {
+            return;
+        }
+        let p = t.px[v as usize * t.n + u as usize];
+        if p[3] > 0.0 {
+            crate::overlay::over(c, a, [p[0], p[1], p[2]], p[3] * alpha);
+        }
+    }
+}
+
 /// An icon at `size` pixels in a rounded square, with a rim in the bar's colour: the picture
 /// over white (many site icons expect a light page), or the grey stand-in with the first letter.
 fn tile(key: &str, size: usize, dpi: f32) -> Tile {
@@ -333,6 +400,28 @@ fn letter_mask(key: &str, size: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each task line's icon is drawn at its own row, left of the words; a line with no icon
+    /// keeps the room empty, and no icons take no room.
+    #[test]
+    fn task_line_icons_stand_at_their_rows() {
+        let mut col = Column::default();
+        col.set(&[], 1.0);
+        assert_eq!(col.width(1.0), 0.0);
+        col.set(&["conn-gmail".into(), String::new(), "conn-3".into()], 1.0);
+        col.step(1.0);
+        assert!(col.width(1.0) > crate::bar_style::GLYPH);
+        let line = crate::bar_style::LINE;
+        let half = crate::bar_style::GLYPH / 2.0;
+        let at = |row: usize| {
+            let (mut c, mut a) = ([0.0; 3], 0.0);
+            col.paint(half + 0.5, (row as f32 + 0.5) * line, 0.0, 0.0, line, 1.0, &mut c, &mut a);
+            a
+        };
+        assert!(at(0) > 0.0 && at(2) > 0.0, "the first and third lines have icons");
+        assert_eq!(at(1), 0.0, "Panoram's own line has none");
+        assert_eq!(at(3), 0.0, "nothing past the last line");
+    }
 
     #[test]
     fn site_keys() {

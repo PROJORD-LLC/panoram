@@ -124,6 +124,10 @@ pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
             }
         });
     }
+    if let Some(site) = sites.first() {
+        // The task's bubble line shows the site it found the answer on.
+        crate::lanes::set_icon(site);
+    }
     if !sites.is_empty() {
         LOOKED_UP.with(|g| {
             let (all, l) = g.get_or_insert_with(Default::default);

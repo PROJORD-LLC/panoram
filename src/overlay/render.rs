@@ -63,7 +63,9 @@ impl Bar {
         let gy = ((th - h).abs() / (FADE_Y_OVER * dpi)).min(1.0);
         let (ex, fade_x) = (x + w - PAD * dpi, FADE_X * dpi * gx);
         let (ey, fade_y) = (y + h - FADE_BOTTOM * dpi, FADE_Y * dpi * gy);
-        let (text_x, text_y) = (x + CONTENT_X * dpi + self.sources.width(dpi) * icons_k, y + PAD * dpi);
+        let (text_x, text_y) = (x + CONTENT_X * dpi + self.sources.width(dpi) * icons_k + self.lane_icons.width(dpi), y + PAD * dpi);
+        let lanes_on = self.lane_icons.on();
+        let lane_line = LINE * self.content.as_ref().map_or(1.0, |c| c.fit) * dpi;
         let word_alpha: Vec<f32> = self.content.as_ref().map(|c| c.word_alpha(t)).unwrap_or_default();
 
         let sdf = |lx: f32, ly: f32| {
@@ -159,6 +161,9 @@ impl Bar {
                     orb.paint(bx, by, cover, &mut c, &mut a);
                     if icons_on && widen > 0.0 {
                         self.sources.paint(bx, by, icons_x, y + ORB_C * dpi, dpi, (widen * 1.5).min(1.0) * cover, &mut c, &mut a);
+                    }
+                    if lanes_on && widen > 0.0 {
+                        self.lane_icons.paint(bx, by, icons_x, text_y, lane_line, (widen * 1.5).min(1.0) * cover, &mut c, &mut a);
                     }
                     // The words.
                     if let Some(b) = block {

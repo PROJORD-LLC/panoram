@@ -36,6 +36,7 @@ impl Bar {
             hole: 1.0,
             orb: crate::orb::Orb::default(),
             sources: crate::icons::Row::default(),
+            lane_icons: crate::icons::Column::default(),
             media: crate::bar_media::Media::default(),
             media_top: Spring::at(0.0),
             media_goal: 0.0,
@@ -569,9 +570,13 @@ impl Bar {
                 self.steps.drain(..extra);
             }
             let n = self.steps.len();
+            // A task's line is one row (cut with "…"), so its icon stands at its row.
             let lines: Vec<(&str, bool, usize)> =
-                self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), !lanes && i + 1 < n, 2)).collect();
+                self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), !lanes && i + 1 < n, if lanes { 1 } else { 2 })).collect();
             let fit = lane_scale(n);
+            let line_icons: Vec<String> = if lanes { shown.line_icons.clone() } else { Vec::new() };
+            self.lane_icons.set(&line_icons, fit);
+            let max_w = max_w - self.lane_icons.width(dpi);
             let block = layout(&lines, TEXT_PX * fit * dpi, LINE * fit * dpi, max_w, &[]);
             self.content = Some(Content {
                 word_at: vec![t; block.words],
@@ -584,6 +589,8 @@ impl Bar {
                 links: &[],
                 pinned: false,
                 sources: Vec::new(),
+                line_icons,
+                fit,
                 text: String::new(),
                 voice: None,
                 under: None,
@@ -615,6 +622,8 @@ impl Bar {
             links: shown.links,
             pinned: shown.pinned,
             sources: shown.sources.clone(),
+            line_icons: Vec::new(),
+            fit: 1.0,
             text,
             voice,
             under: None,
@@ -895,7 +904,10 @@ impl Bar {
         let keys: Vec<String> = self.content.as_ref().map(|c| c.sources.clone()).unwrap_or_default();
         self.sources.set(&keys);
         self.sources.step(dt, self.reduce, dpi);
-        let icons_w = self.sources.width(dpi);
+        let (line_icons, fit) = self.content.as_ref().map(|c| (c.line_icons.clone(), c.fit)).unwrap_or_default();
+        self.lane_icons.set(&line_icons, fit);
+        self.lane_icons.step(dpi);
+        let icons_w = self.sources.width(dpi) + self.lane_icons.width(dpi);
         let block = self.block();
         let ready = !self.closing && t >= self.open_at && self.intro_until.is_none();
         // During Panoram's start, only the circle: text in the big bar would look broken, so
