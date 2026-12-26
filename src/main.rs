@@ -965,11 +965,14 @@ impl App {
         self.sleeper.is_none() && (self.engine.is_some() || self.agreeing.as_ref().is_some_and(|e| e.is_running()))
     }
 
-    /// Switches Pano between on and asleep: the taskbar button, or the Dock icon on a Mac.
-    fn toggle(&mut self, ctx: &egui::Context, from: &str) {
+    /// The taskbar button, or the Dock icon on a Mac: turns Pano on, or when it's already on,
+    /// brings the bar up listening. A click never puts Pano to sleep (that's by voice or the tray
+    /// icon): before, a click on a Pano that had gone quiet put it to sleep with the stop sound
+    /// (owner, Dec 25, 2026).
+    fn clicked(&mut self, from: &str) {
         if self.awake() {
-            self.ui.log(format!("{from} clicked: going to sleep."));
-            self.go_to_sleep(ctx, true);
+            self.ui.log(format!("{from} clicked: Pano is on; showing the bar."));
+            self.ui.caption("Listening");
         } else {
             self.ui.log(format!("{from} clicked: turning on."));
             self.turn_on();
@@ -977,8 +980,8 @@ impl App {
     }
 
     /// The taskbar button (see [	askbar_button_wanted]). The window behind it stays minimized and
-    /// off screen: clicking the button restores it, which turns Pano on (or puts it to sleep when
-    /// it's on) and minimizes it again. Closing it quits Panoram.
+    /// off screen: clicking the button restores it, which turns Pano on (or shows the bar when it's
+    /// on) and minimizes it again. Closing it quits Panoram.
     fn taskbar_button(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         // The picture over the button: the bubble, not the empty window (taskbar_thumb.rs).
         #[cfg(windows)]
@@ -1005,7 +1008,7 @@ impl App {
             Some(true) => self.taskbar_armed = true,
             Some(false) => {
                 if std::mem::take(&mut self.taskbar_armed) {
-                    self.toggle(ctx, "Taskbar button");
+                    self.clicked("Taskbar button");
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
@@ -1239,7 +1242,7 @@ impl eframe::App for App {
         // macOS: the Dock icon does what the taskbar button does elsewhere.
         link::listen_for_dock();
         if link::take_toggle() {
-            self.toggle(ctx, "Dock icon");
+            self.clicked("Dock icon");
         }
         tray::set_state(if self.sleeper.is_some() {
             tray::State::Asleep

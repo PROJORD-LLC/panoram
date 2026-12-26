@@ -1729,11 +1729,16 @@ fn controller(
         ui.message(g.clone());
         let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
     } else if crate::greet::take_on_open() {
-        // Panoram just opened: a hello, new each time, once the intro has settled.
+        // Panoram just opened: a hello, new each time, once the intro has settled. The line is
+        // asked for while the intro plays, and the bubble stays up until it's said: before, the
+        // bubble shrank away after the intro and came back a second later with the hello
+        // (owner, Dec 25, 2026).
         let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
         let _ = std::thread::Builder::new().name("greet".into()).spawn(move || {
+            let asked = std::thread::Builder::new().name("greet-line".into()).spawn(move || crate::greet::line(&settings));
             crate::overlay::wait_for_intro();
-            match crate::greet::line(&settings) {
+            let _up = ui.busy();
+            match asked.ok().and_then(|a| a.join().ok()).flatten() {
                 Some(g) => {
                     ui.message(g.clone());
                     let _ = speak.send(format!("{}{}", voice::ALWAYS, g));
