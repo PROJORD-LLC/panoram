@@ -14,8 +14,7 @@ No change seen before the timeout.	時間内に変化はありませんでした
 Nothing on screen changed since the last image you saw.	前回の画像から、画面は何も変わっていません。
 The terms haven't been agreed to yet.	利用規約にまだ同意していません。
 Stopped: out of Projord usage.	停止しました：Projordの利用枠を使い切りました。
-Something went wrong talking to the AI service.	AIサービスとのやり取りで問題が起きました。
-Sorry, something went wrong talking to the AI service.	すみません、AIサービスとのやり取りで問題が起きました。
+Sorry, something went wrong talking to Projord's AI.	すみません、ProjordのAIとのやり取りで問題が起きました。
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nこのタスクは別のモデルが始めたものです。添付のスクリーンショットは今の画面です。すでに済んだことを確認してから、依頼を最後まで終わらせてください。
 I stopped because the task was taking too many steps.	手順が多くなりすぎたので、止めました。
 There's no learned model for the program in front. Use play or keep_going instead.	前面のプログラムには学習済みのモデルがありません。代わりにplayかkeep_goingを使ってください。

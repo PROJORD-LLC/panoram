@@ -14,8 +14,7 @@ No change seen before the timeout.	超时前没有看到变化。
 Nothing on screen changed since the last image you saw.	自你上次看到的图片以来，屏幕没有任何变化。
 The terms haven't been agreed to yet.	还没有同意条款。
 Stopped: out of Projord usage.	已停止：Projord 额度用完了。
-Something went wrong talking to the AI service.	和 AI 服务通信时出了问题。
-Sorry, something went wrong talking to the AI service.	抱歉，和 AI 服务通信时出了问题。
+Sorry, something went wrong talking to Projord's AI.	抱歉，和 Projord 的 AI 通信时出了问题。
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\n这个任务是另一个模型开始的。附上的截图是屏幕现在的样子：先看看哪些已经做完了，再把请求完成。
 I stopped because the task was taking too many steps.	步骤太多了，所以我停了下来。
 There's no learned model for the program in front. Use play or keep_going instead.	最前面的程序没有学过的模型。请改用 play 或 keep_going。

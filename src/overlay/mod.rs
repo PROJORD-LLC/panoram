@@ -705,10 +705,12 @@ fn tick(
     if bar.take_spot_changed() {
         let _ = std::fs::write(spot_path(), bar.saved_spot());
     }
-    // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
-    let over = bar.hit(mx, my);
-    bar.set_hover(over && !busy);
-    bar.dragging() || (over && !busy)
+    // Over the bar: take clicks there and hold what's shown, also while Pano is thinking, so it
+    // can always be dragged (owner, Dec 25, 2026). Only while Panoram itself is moving the mouse
+    // or typing does the bar let the pointer through, so its own clicks reach what's under it.
+    let over = bar.hit(mx, my) && !crate::actor::sent_recently();
+    bar.set_hover(over);
+    bar.dragging() || over
 }
 
 /// The frame's size in pixels for the bar's `rect`, kept within the buffer's `max_w` x `max_h`.

@@ -193,7 +193,7 @@ fn run(voice: &VoiceMeter, captions: &Captions, closed: &AtomicBool) {
         // isn't acting; the others only once the pointer is there, as on Windows.
         let take = match win.mouse() {
             Mouse::WhenOver if hot => bar.frame_rect(),
-            Mouse::OverBar if bar.dragging() || (!busy && bar.clickable()) => {
+            Mouse::OverBar if bar.dragging() || (!crate::actor::sent_recently() && bar.clickable()) => {
                 let (x, y, w, h) = bar.outline();
                 Some((x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32))
             }

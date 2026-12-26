@@ -14,8 +14,7 @@ No change seen before the timeout.	Nessun cambiamento prima dello scadere del te
 Nothing on screen changed since the last image you saw.	Sullo schermo non è cambiato niente dall'ultima immagine che hai visto.
 The terms haven't been agreed to yet.	I termini non sono ancora stati accettati.
 Stopped: out of Projord usage.	Fermato: hai esaurito l'utilizzo di Projord.
-Something went wrong talking to the AI service.	Qualcosa è andato storto con il servizio di IA.
-Sorry, something went wrong talking to the AI service.	Scusa, qualcosa è andato storto con il servizio di IA.
+Sorry, something went wrong talking to Projord's AI.	Scusa, qualcosa è andato storto con l'IA di Projord.
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nUn altro modello ha iniziato questa attività. Lo screenshot allegato è lo schermo com'è adesso: controlla cosa è già stato fatto, poi completa la richiesta.
 I stopped because the task was taking too many steps.	Mi sono fermato perché l'attività richiedeva troppi passaggi.
 There's no learned model for the program in front. Use play or keep_going instead.	Non c'è un modello appreso per il programma in primo piano. Usa invece play o keep_going.
