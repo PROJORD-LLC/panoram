@@ -1051,15 +1051,13 @@ fn execute_batch(
             crate::flights::TOOL => {
                 ctx.ui.caption("Checking the flight");
                 match crate::flights::look_up(&call.input) {
-                    Ok(crate::flights::Reply::Found(found)) => {
+                    Ok(found) => {
                         stats.done.push(crate::truth::Done::Tool(crate::flights::TOOL.into()));
                         // The flight widget goes up with this task's answer (widgets/flight.rs),
                         // kept with the task until then so another task's reply doesn't take it.
                         FLIGHT.with(|f| *f = Some(found.clone()));
                         Ok(note(&crate::flights::for_model(&found)))
                     }
-                    // Free without credits: Projord's line, said as it is.
-                    Ok(crate::flights::Reply::NeedsPlanOrCredits(line)) => Ok(note(&line)),
                     Err(e) => Ok(ToolOut { text: format!("Couldn't check the flight: {e:#}"), images: vec![], is_error: true }),
                 }
             }

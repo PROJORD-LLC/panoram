@@ -5,11 +5,8 @@
 //!
 //! - **Times** come in each airport's own time with its offset, so they're said as local time
 //!   at that airport without a time-zone table here.
-//! - **A paid feature** (projord-accounts docs/USAGE.md, "Paid features"): a paid plan's usage
-//!   or credit packs cover it, never Free's own usage. Free without credits gets Projord's one
-//!   line ("Flight status comes with a paid plan or credits."), which the model says; that
-//!   doesn't mark the person's usage as out. A paid plan with nothing left is out of usage as
-//!   anywhere else.
+//! - **Usage**, on every plan, Free included (projord-accounts docs/USAGE.md, "No paid-only
+//!   features"). With nothing left it's out of usage, as anywhere else.
 //! - **Needs a Projord sign-in**, whatever AI answers: the company's key stays on Projord's server.
 //! - Only the flight number, day and airports leave the computer, and only to Projord, which
 //!   passes them to the company.
@@ -369,32 +366,12 @@ fn group(n: i64) -> String {
     }
 }
 
-/// What a lookup comes back as.
-#[derive(Debug)]
-pub enum Reply {
-    Found(Found),
-    /// Projord's line when neither a paid plan nor credits cover it: said as it is.
-    NeedsPlanOrCredits(String),
-}
-
-/// The line when Projord's own message is missing or unusable.
-const NEEDS_PLAN: &str = "Flight status comes with a paid plan or credits.";
-
-/// Reads Projord's answer. 402 needs_plan_or_credits is a reply, not an error, and leaves the
-/// usage as it is; 429 out_of_usage is [`crate::projord::OutOfUsage`], as for anything else.
-pub fn reply(status: u16, body: &str) -> Result<Reply> {
+/// Reads Projord's answer. 429 out_of_usage is [`crate::projord::OutOfUsage`], as for anything else.
+pub fn reply(status: u16, body: &str) -> Result<Found> {
     match status {
         200..=299 => {
             let v: Value = serde_json::from_str(body).map_err(|e| anyhow!("Projord's flight status sent back bad JSON: {e}"))?;
-            Ok(Reply::Found(read(&v)))
-        }
-        402 => {
-            let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-            if v["error"]["code"] != "needs_plan_or_credits" {
-                bail!("Projord's flight status refused (HTTP 402)");
-            }
-            let m = v["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty() && m.len() <= 200 && !m.contains(['\n', '<']));
-            Ok(Reply::NeedsPlanOrCredits(m.unwrap_or(NEEDS_PLAN).to_string()))
+            Ok(read(&v))
         }
         429 => match crate::projord::out_of_usage(body) {
             Some(out) => Err(out.into()),
@@ -425,7 +402,7 @@ pub fn request_body(args: &Value) -> Value {
 
 /// Looks a flight up through Projord. Errors: signed out, terms to agree to first, out of usage
 /// ([`crate::projord::OutOfUsage`]), or the lookup couldn't be done.
-pub fn look_up(args: &Value) -> Result<Reply> {
+pub fn look_up(args: &Value) -> Result<Found> {
     let body = request_body(args);
     if body.as_object().is_none_or(|b| !b.contains_key("flight") && !b.contains_key("from")) {
         bail!("needs a flight number, or the airport it leaves from");
@@ -440,11 +417,9 @@ pub fn look_up(args: &Value) -> Result<Reply> {
     if answer.status == 403 && crate::account::note_agreement_body(&answer.text) {
         return Err(crate::account::NeedsAgreement.into());
     }
-    let r = reply(answer.status, &answer.text)?;
-    if let Reply::Found(f) = &r {
-        crate::logs::append("flights", &format!("{} flights{} in {} ms", f.flights.len(), if f.cached { " (cached)" } else { "" }, t.elapsed().as_millis()));
-    }
-    Ok(r)
+    let f = reply(answer.status, &answer.text)?;
+    crate::logs::append("flights", &format!("{} flights{} in {} ms", f.flights.len(), if f.cached { " (cached)" } else { "" }, t.elapsed().as_millis()));
+    Ok(f)
 }
 
 #[cfg(test)]
@@ -539,22 +514,8 @@ mod tests {
         assert_eq!(waiting.progress(half), None);
     }
 
-    #[test]
-    fn free_without_credits_gets_projords_line_not_out_of_usage() {
-        let body = r#"{"error":{"code":"needs_plan_or_credits","message":"Flight status comes with a paid plan or credits.","paid_feature":true}}"#;
-        match reply(402, body).unwrap() {
-            Reply::NeedsPlanOrCredits(m) => assert_eq!(m, "Flight status comes with a paid plan or credits."),
-            r => panic!("{r:?}"),
-        }
-        // A message that isn't fit to say is replaced by the built-in one.
-        match reply(402, r#"{"error":{"code":"needs_plan_or_credits","message":"<b>x</b>"}}"#).unwrap() {
-            Reply::NeedsPlanOrCredits(m) => assert_eq!(m, NEEDS_PLAN),
-            r => panic!("{r:?}"),
-        }
-        assert!(reply(402, r#"{"error":{"code":"other"}}"#).is_err());
-    }
 
-    /// A spent paid plan (429 out_of_usage) goes through projord::out_of_usage, as search and the
+    /// Spent usage (429 out_of_usage) goes through projord::out_of_usage, as search and the
     /// relay do; its own test covers that (it changes shared state, so it isn't repeated here).
     #[test]
     fn other_refusals_are_errors_that_say_why() {
@@ -563,7 +524,7 @@ mod tests {
         assert!(format!("{e:#}").contains("didn't answer"), "{e:#}");
         let e = reply(400, r#"{"error":{"code":"body_invalid","message":"Send { \"flight\": \"UA1234\" }"}}"#).unwrap_err();
         assert!(format!("{e:#}").contains("couldn't read"), "{e:#}");
-        assert!(matches!(reply(200, &in_the_air().to_string()).unwrap(), Reply::Found(f) if f.flights.len() == 1));
+        assert!(reply(200, &in_the_air().to_string()).unwrap().flights.len() == 1);
     }
 
     #[test]

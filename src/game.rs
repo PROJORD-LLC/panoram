@@ -569,8 +569,8 @@ fn step_time(net: &mut Net, ui: &crate::ui_state::UiHandle) -> Option<Duration> 
 /// hand-back event. Keys and buttons are let go whenever it pauses and when it ends.
 ///
 /// Where it plays comes from a measurement: when a step with the model here takes too long, it
-/// plays from Projord's servers (game_remote.rs) with a signed-in account and a paid plan or
-/// credits; when they can't be used, it plays here anyway and says why.
+/// plays from Projord's servers (game_remote.rs) with a signed-in account and usage or
+/// credits left; when they can't be used, it plays here anyway and says why.
 pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
     if !crate::input_gate::allowed() {
         bail!("the keyboard and mouse aren't used under tests");

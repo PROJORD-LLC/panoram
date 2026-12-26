@@ -1,8 +1,8 @@
 //! projord-game played from Projord's servers, for a computer whose graphics card can't take a
 //! step in time (game.rs measures it).
 //!
-//! Projord's account service starts a session (`POST /api/game/session`) once the account's paid
-//! plan or credits can cover it, and answers with the server's address and a ticket for it. Play is
+//! Projord's account service starts a session (`POST /api/game/session`) once the account's usage
+//! or credits can cover it, and answers with the server's address and a ticket for it. Play is
 //! billed by use: the server counts the steps it answers and reports them to the account service
 //! itself, and when the credits or the budget run out it says so and closes, and play hands back
 //! with its words. Panoram keeps one WebSocket open to that server: each step it sends the
@@ -383,7 +383,7 @@ mod tests {
         let mut bad = ok.clone();
         bad["url"] = "wss://elsewhere.example/play".into();
         assert!(Grant::read(&bad).is_err());
-        assert!(Grant::read(&json!({"error": "needs_plan_or_credits"})).is_err());
+        assert!(Grant::read(&json!({"error": "out_of_usage"})).is_err());
     }
 
     #[test]
@@ -428,8 +428,8 @@ mod tests {
         v["manifest"]["arch"] = 99.into();
         assert_eq!(said(&v.to_string()), Said::Other);
         assert_eq!(
-            said(r#"{"type":"stopped","code":"needs_plan_or_credits","message":"Playing games from Projord's servers comes with a paid plan or credits."}"#),
-            Said::Stopped { message: "Playing games from Projord's servers comes with a paid plan or credits.".into() }
+            said(r#"{"type":"stopped","code":"out_of_usage","message":"You're out of usage for today."}"#),
+            Said::Stopped { message: "You're out of usage for today.".into() }
         );
         assert_eq!(said(r#"{"type":"stopped","code":"x","message":" "}"#), Said::Stopped { message: "Play from Projord's servers stopped.".into() });
         assert_eq!(said(r#"{"type":"ticket_ok","exp":5}"#), Said::Other);
