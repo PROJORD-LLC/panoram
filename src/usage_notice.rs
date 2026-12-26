@@ -1,5 +1,5 @@
 //! Tells people who shared usage data that it stopped (owner, Dec 23, 2026). Usage data merged
-//! into the Training Program (telemetry.rs `SENDS_EVENTS`), so a copy with `share_usage` on sends
+//! into the Training Program (telemetry.rs), so a copy with `share_usage` on sends
 //! nothing now. Once, after the update that ships the merge, Pano says so at the first quiet
 //! moment after the terms are agreed (moments.rs: Pano stops speaking, work ends, a question is
 //! answered or the bar is cleared): not while busy, speaking or with another question up. The
