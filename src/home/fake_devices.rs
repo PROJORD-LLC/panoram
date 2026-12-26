@@ -257,7 +257,7 @@ fn lifx_and_wiz_answer_over_udp() {
                 break;
             }
             let Some((kind, mac, payload)) = drivers::lifx::read(&buf[..n]) else { continue };
-            ls.lock().unwrap().push(format!("{kind} {}", super::discover::hex(payload)));
+            ls.lock().unwrap().push(format!("{kind} {}", crate::fetch::hex(payload)));
             let reply = match kind {
                 101 | 102 => {
                     let mut p = Vec::new();
