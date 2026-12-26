@@ -144,6 +144,7 @@ mod projord;
 mod voice_check;
 mod voiceprint;
 mod wake;
+mod wav;
 mod fetch;
 mod fonts;
 mod bundle;

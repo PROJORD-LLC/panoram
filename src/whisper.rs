@@ -933,41 +933,19 @@ fn edit_distance(a: &[String], b: &[String]) -> usize {
     prev[b.len()]
 }
 
-/// 16-bit mono WAV samples as numbers from -1 to 1 (the test clips are 16 kHz).
 /// 16 kHz mono 16-bit PCM.
 pub(crate) fn write_wav(path: &Path, pcm: &[f32]) -> Result<()> {
-    let data: Vec<u8> = pcm.iter().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
-    let mut b = Vec::with_capacity(44 + data.len());
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&16000u32.to_le_bytes());
-    b.extend_from_slice(&32000u32.to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    b.extend_from_slice(&data);
-    std::fs::write(path, b)?;
+    std::fs::write(path, crate::wav::mono16(16_000, pcm))?;
     Ok(())
 }
 
+/// 16-bit mono WAV samples as numbers from -1 to 1 (the test clips are 16 kHz).
 pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
     let b = std::fs::read(path)?;
-    let mut at = 12;
-    while at + 8 <= b.len() {
-        let id = &b[at..at + 4];
-        let len = u32::from_le_bytes(b[at + 4..at + 8].try_into().unwrap()) as usize;
-        if id == b"data" {
-            let end = (at + 8 + len).min(b.len());
-            return Ok(b[at + 8..end].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect());
-        }
-        at += 8 + len + (len & 1);
+    match crate::wav::parse(&b) {
+        Ok(w) => Ok(w.samples()),
+        Err(_) => bail!("{}: no audio", path.display()),
     }
-    bail!("{}: no audio", path.display())
 }
 
 /// Panoram --speech-compare <folder of .wav clips>: transcribes every clip (clean, with noise,

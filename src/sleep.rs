@@ -826,20 +826,7 @@ pub fn asleep_bench(seconds: u64) -> Result<String> {
 
 /// A 16 kHz mono 16-bit WAV.
 fn write_wav16(path: &std::path::Path, samples: &[f32]) -> std::io::Result<()> {
-    let data = (samples.len() * 2) as u32;
-    let mut b = Vec::with_capacity(44 + data as usize);
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    for v in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes(), 32_000u32.to_le_bytes(), [2, 0, 16, 0]] {
-        b.extend_from_slice(&v);
-    }
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data.to_le_bytes());
-    for &s in samples {
-        b.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
-    }
-    std::fs::write(path, b)
+    std::fs::write(path, crate::wav::mono16(16_000, samples))
 }
 
 fn threads() -> usize {
