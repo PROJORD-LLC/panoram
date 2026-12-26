@@ -321,7 +321,9 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     let busy = crate::actor::running_task().is_some();
     let now = chrono::Utc::now().timestamp_millis();
     let mut s = make(text, heard, route, routed, &front, busy, now);
-    s.signals = signals.filter(|_| super::signals_agreed());
+    // A sentence kept without its words keeps no signals either: it can't teach the router, and
+    // for one about a name or the voice print the Training Terms keep only that it was said.
+    s.signals = signals.filter(|_| super::signals_agreed() && s.hidden.is_none());
     s.at = Some(Instant::now());
     let speaking = crate::voice::speaking_now();
     let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());

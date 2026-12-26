@@ -408,6 +408,7 @@ export function cleanSaid(meta, terms = 0) {
     if (!(terms >= SIGNALS_FROM)) delete out.signals;
     if (out.reply != null && !replyKept(out.reply_by)) delete out.reply;
     if (out.hidden != null) {
+      delete out.signals;
       delete out.text;
       delete out.heard;
       delete out.reply;

@@ -139,6 +139,7 @@ assert.match(conversation({ program: "Panoram", said: [{ text: "hi", decided_by:
 assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }, SIGNALS_FROM - 1).said, [{ text: "hi" }]);
 assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }).said, [{ text: "hi" }]);
 assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }, SIGNALS_FROM).said, [{ text: "hi", signals }]);
+assert.deepEqual(cleanSaid({ said: [{ hidden: "voiceprint", signals }] }, SIGNALS_FROM).said, [{ hidden: "voiceprint" }]);
 assert.ok(SIGNALS_FROM > CONVERSATIONS_FROM);
 assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}] }), { actor_version: "1", kind: "conversation", said: "2" });
 
