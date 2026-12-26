@@ -146,7 +146,7 @@ fn set_kept(id: &str, on: bool) {
 static ACCESS: Mutex<Option<HashMap<String, (String, i64, Instant)>>> = Mutex::new(None);
 
 fn cached(id: &str) -> Option<String> {
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::now::secs();
     let guard = ACCESS.lock().ok()?;
     let (token, expires, at) = guard.as_ref()?.get(id)?;
     let fresh = if *expires > 0 { expires - 60 > now } else { at.elapsed() < NO_EXPIRY_KEPT };
