@@ -720,7 +720,6 @@ impl App {
         settings::publish(&cfg);
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
-        telemetry::set_enabled(cfg.share_usage);
         projord::set_own_model(!cfg.projord_model_off);
         projord::start_places();
         voice::set_enabled(cfg.speak_replies);
@@ -852,8 +851,6 @@ impl App {
         self.cfg.save();
         self.ui.clear();
         usage::reset();
-        // Sends nothing: usage data is part of the Training Program now (telemetry SENDS_EVENTS).
-        telemetry::start_session(&s, &self.cfg.install_id);
         self.ui.status("Starting…");
         let greeting = self.start_notice(greeting);
         self.engine = Some(match first {
@@ -862,15 +859,15 @@ impl App {
         });
     }
 
-    /// Turns usage sharing on or off and saves. Only "Delete my data" turns it off now: usage data
-    /// is part of the Training Program, and the switch goes with the old path (telemetry.rs).
+    /// Keeps the old usage-sharing setting and saves; it sends nothing now (usage data is part of
+    /// the Training Program) and only decides whether usage_notice.rs tells them so. Only "Delete
+    /// my data" turns it off.
     fn set_share_usage(&mut self, on: bool) {
         self.cfg.share_usage = on;
         self.cfg.usage_asked = true;
         if on && self.cfg.install_id.is_empty() {
             self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         }
-        telemetry::set_enabled(on);
         self.cfg.save();
     }
 

@@ -1,21 +1,16 @@
-//! Opt-in usage data: what was said, how it was routed, and how each command turned out, sent to
-//! PROJORD's Supabase so we can see where commands fail or frustrate people. Off unless the user
-//! ticks "Share usage data" in the window. Never sends screenshots, audio or API keys.
+//! What Panoram sends to its own Supabase project: the anonymous counts of copies and updates,
+//! logs the user sends, and "Delete my data", which deletes what this install sent before.
 //!
-//! Merged into the Training Program (owner, Dec 22 and 23, 2026): its one switch is joining. What
-//! usage data recorded goes in members' conversation recordings (tester/said.rs) under the
-//! Training Terms, and nothing goes to `panoram_events` any more ([`SENDS_EVENTS`]). The old
-//! switch, its rows and their sending stay until the release is confirmed working, then go
-//! (docs/STATUS.md). "Delete my data" still deletes what was sent before.
+//! Usage data (what was said and how commands turned out) merged into the Training Program
+//! (owner, Dec 22 and 23, 2026): members' conversation recordings keep it (tester/said.rs) under
+//! the Training Terms, and nothing goes to `panoram_events` any more. "Delete my data" still
+//! deletes the rows sent there before.
 //!
-//! Rows go to `public.panoram_events` through Supabase's REST API with the project's publishable
-//! key. The table is insert-only for that key: nothing sent can be read back through it.
+//! Rows go through Supabase's REST API with the project's publishable key. Its tables are
+//! insert-only for that key: nothing sent can be read back through it.
 
-use crate::config::RunSettings;
-use crossbeam_channel::{Receiver, Sender};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Panoram's own Supabase project, `panoram` in Projord's paid org (schema: supabase/migrations).
@@ -35,9 +30,7 @@ macro_rules! rest {
     };
 }
 
-/// Rows in one batch carry different fields, so name every column: missing ones are left empty.
-const ENDPOINT: &str = rest!("panoram_events?columns=install_id,session_id,app_version,os,provider,agent_model,router_model,kind,route,outcome,text,detail,duration_ms,actions,failed_actions");
-/// Publishable (client-side) key: it can only insert usage rows, never read anything.
+/// Publishable (client-side) key: it can only insert rows, never read anything.
 const PUBLISHABLE_KEY: &str = "sb_publishable_mgymXF8hfTkeT-sUpI9AJA_Ny8XoPvz";
 
 /// The project Panoram sent to before 2026-12-19 (Projord's free org). Copies older than 0.4.3
@@ -50,13 +43,6 @@ const OLD_FORGET: &str = rest!("rpc/panoram_forget");
 const OLD_KEY: &str = "sb_publishable_LtnaLVqvcNo4bifyzE_16A_hqgFFTVy";
 const UPDATES: &str = rest!("panoram_updates");
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
-
-/// Usage data rows are sent to `panoram_events`. Off since usage data merged into the Training
-/// Program: turning sharing on no longer sends anything, so people who shared usage data and
-/// didn't join stopped sending. Remove with ENABLED, set_enabled, send and the uploader.
-const SENDS_EVENTS: bool = false;
-
 /// Counts one finished self-update, so new downloads can be told apart from updates in GitHub's
 /// download counts. Sent whether or not usage sharing is on, once Projord has confirmed the
 /// agreement to the Privacy Policy that describes it (gate.rs): it carries only the two version
@@ -66,10 +52,7 @@ pub fn count_update(from: &str, to: &str) {
         return;
     }
     let row = json!({ "from_version": from, "to_version": to, "os": std::env::consts::OS });
-    let _ = ureq::post(UPDATES)
-        .header("apikey", PUBLISHABLE_KEY)
-        .header("Prefer", "return=minimal")
-        .send_json(row);
+    let _ = insert(&agent(Duration::from_secs(15)), UPDATES, &row);
 }
 
 const STARTS: &str = rest!("panoram_starts");
@@ -85,11 +68,7 @@ pub fn start_counting(dev_copy: bool) {
         return;
     }
     let _ = std::thread::Builder::new().name("count".into()).spawn(|| {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build()
-            .into();
+        let agent = agent(Duration::from_secs(15));
         let path = crate::config::app_dir().join("counted.json");
         loop {
             if crate::gate::check(STARTS).is_ok() {
@@ -113,12 +92,7 @@ fn count_once(agent: &ureq::Agent, path: &std::path::Path) {
             return false;
         }
         let row = json!({ "kind": kind, "app_version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS });
-        agent
-            .post(STARTS)
-            .header("apikey", PUBLISHABLE_KEY)
-            .header("Prefer", "return=minimal")
-            .send_json(row)
-            .is_ok_and(|r| r.status().is_success())
+        insert(agent, STARTS, &row).is_ok_and(|r| r.status().is_success())
     };
     let mut changed = false;
     if state["install"] != json!(true) && send("install") {
@@ -157,20 +131,9 @@ pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, bod
             row["device"] = device;
         }
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = agent(Duration::from_secs(30));
     crate::gate::check(LOGS)?;
-    let post = |row: &Value| -> anyhow::Result<u16> {
-        let res = agent
-            .post(LOGS)
-            .header("apikey", PUBLISHABLE_KEY)
-            .header("Prefer", "return=minimal")
-            .send_json(row)?;
-        Ok(res.status().as_u16())
-    };
+    let post = |row: &Value| -> anyhow::Result<u16> { Ok(insert(&agent, LOGS, row)?.status().as_u16()) };
     let mut status = post(&row)?;
     // A table without the `device` column yet answers 400: send without it (the body has it).
     if status == 400 && row.get("device").is_some() {
@@ -191,11 +154,7 @@ const FORGET: &str = rest!("rpc/panoram_forget");
 /// in Panoram's project and in the one it used before. Returns how many rows were deleted.
 pub fn forget(install_id: &str) -> anyhow::Result<u64> {
     let id = uuid::Uuid::parse_str(install_id).map_err(|_| anyhow::anyhow!("this copy of Panoram never sent anything"))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = agent(Duration::from_secs(30));
     crate::gate::check(FORGET)?;
     crate::gate::check(OLD_FORGET)?;
     let call = |url: &str, key: &str| -> anyhow::Result<u64> {
@@ -289,143 +248,20 @@ pub fn forget_queued() -> anyhow::Result<u64> {
     }
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-
-#[derive(Clone)]
-struct Session {
-    install_id: String,
-    session_id: String,
-    provider: String,
-    agent_model: String,
-    router_model: String,
-}
-
-/// Turns sending on or off (the window's checkbox). Takes effect immediately.
-pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Relaxed);
-}
-
-fn enabled() -> bool {
-    SENDS_EVENTS && ENABLED.load(Ordering::Relaxed)
-}
-
-/// Called when the user presses Enable: a new session id, and which models are in use.
-pub fn start_session(s: &RunSettings, install_id: &str) {
-    let session = Session {
-        install_id: install_id.to_string(),
-        session_id: uuid::Uuid::new_v4().to_string(),
-        provider: format!("{:?}", s.provider),
-        agent_model: s.agent_model.clone(),
-        router_model: s.router_model.clone(),
-    };
-    if let Ok(mut g) = SESSION.lock() {
-        *g = Some(session);
-    }
-    send("session_start", json!({}));
-}
-
-/// One transcribed utterance and what Panoram decided to do with it. `route` is one of `stop`,
-/// `fast` (a plain command, no router call), `follow_up`, `local` (the router on this computer was sure), `command`, `ignore`, `router_error`.
-pub fn utterance(text: &str, route: &str, detail: Option<&str>) {
-    // The Training Program keeps what members say, as text, with what Panoram did with it
-    // (tester/said.rs): what usage data recorded, now part of the Training Program.
-    crate::tester::said::decided(text, route, detail);
-    send("utterance", json!({ "text": text, "route": route, "detail": detail }));
-}
-
-/// How one command turned out. `outcome` is `done`, `error`, `stopped`, `interrupted` or
-/// `too_many_steps`; `detail` is Panoram's reply or the error.
-pub fn task(request: &str, outcome: &str, detail: &str, duration: Duration, actions: u32, failed_actions: u32) {
-    send(
-        "task",
-        json!({
-            "text": request,
-            "outcome": outcome,
-            "detail": detail,
-            "duration_ms": duration.as_millis().min(86_400_000) as u64,
-            "actions": actions.min(10_000),
-            "failed_actions": failed_actions.min(10_000),
-        }),
-    );
-}
-
-fn send(kind: &str, fields: Value) {
-    if !enabled() {
-        return;
-    }
-    let Some(s) = SESSION.lock().ok().and_then(|g| g.clone()) else {
-        return;
-    };
-    let mut row = json!({
-        "install_id": s.install_id,
-        "session_id": s.session_id,
-        "app_version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
-        "provider": s.provider,
-        "agent_model": clip(&s.agent_model, 100),
-        "router_model": clip(&s.router_model, 100),
-        "kind": kind,
-    });
-    if let (Some(row), Value::Object(f)) = (row.as_object_mut(), fields) {
-        for (k, v) in f {
-            let v = match (k.as_str(), v) {
-                ("text", Value::String(t)) => Value::String(clip(&crate::redact::text(&t), 2000)),
-                ("detail", Value::String(t)) => Value::String(clip(&crate::redact::text(&t), 4000)),
-                ("route" | "outcome", Value::String(t)) => Value::String(clip(&t, 32)),
-                (_, v) => v,
-            };
-            row.insert(k, v);
-        }
-    }
-    let _ = sender().send(row);
-}
-
 /// At most `max` characters, cut on a character boundary.
 fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// The queue to the background uploader, started on first use.
-fn sender() -> &'static Sender<Value> {
-    static TX: OnceLock<Sender<Value>> = OnceLock::new();
-    TX.get_or_init(|| {
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let _ = std::thread::Builder::new()
-            .name("telemetry".into())
-            .spawn(move || uploader(rx));
-        tx
-    })
+/// A client that answers with the server's status rather than an error, and gives up after
+/// `timeout`.
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(timeout)).build().into()
 }
 
-/// Sends rows in small batches, off the hot path. Failures are dropped: usage data is never worth
-/// slowing Panoram down or retrying forever.
-fn uploader(rx: Receiver<Value>) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .into();
-    while let Ok(first) = rx.recv() {
-        let mut batch = vec![first];
-        // Gather whatever arrives in the next moment, so a burst becomes one request.
-        let until = std::time::Instant::now() + Duration::from_secs(2);
-        while batch.len() < 50 {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            match rx.recv_timeout(left) {
-                Ok(v) => batch.push(v),
-                Err(_) => break,
-            }
-        }
-        // Until Projord confirms the agreement, rows are dropped, never held to send later.
-        if !enabled() || crate::gate::check(ENDPOINT).is_err() {
-            continue;
-        }
-        let _ = agent
-            .post(ENDPOINT)
-            .header("apikey", PUBLISHABLE_KEY)
-            .header("Prefer", "return=minimal, missing=default")
-            .send_json(Value::Array(batch));
-    }
+/// Inserts `row` into the table at `url` with the publishable key, asking for nothing back.
+fn insert(agent: &ureq::Agent, url: &str, row: &Value) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    agent.post(url).header("apikey", PUBLISHABLE_KEY).header("Prefer", "return=minimal").send_json(row)
 }
 
 #[cfg(test)]

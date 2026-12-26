@@ -118,7 +118,7 @@ pub struct Said {
     pub clip: Option<String>,
     /// A task was running.
     pub busy: bool,
-    /// What Panoram did with it, as its usage data names it (telemetry::utterance's route).
+    /// What Panoram did with it (the route engine.rs gives [`decided`]).
     pub route: String,
     /// Who decided what it was (crate::actor).
     pub decided_by: String,
@@ -256,7 +256,7 @@ fn keeping() -> Option<Front> {
     }
 }
 
-/// What was heard was handled (telemetry::utterance, called once for each): kept if the member's
+/// What was heard was handled (engine.rs, called once for each): kept if the member's
 /// sentences are being kept now. `route` says what Panoram did; `detail` is the request a task
 /// was started with. Returns the sentence's id.
 pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
