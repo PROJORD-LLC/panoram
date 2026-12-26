@@ -55,12 +55,25 @@ pub const RELEASE: Option<Release> = None;
 pub const DIR: &str = "router-small";
 const FILE: &str = "model.gguf";
 
-/// The released file, in `models`.
+/// The licence the model is used under, and Projord's notice of what it changed: served beside
+/// model.gguf and downloaded with it, pinned to these texts, so the model never arrives without them.
+pub const LICENSE: &[u8] = include_bytes!("LICENSE");
+pub const NOTICE: &[u8] = include_bytes!("NOTICE");
+
+/// The released files, in `models`: the model, then its licence and notice.
 pub fn files(models: &Path) -> Vec<crate::fetch::File> {
-    match RELEASE {
-        Some(r) => vec![crate::fetch::File::new(FILE, models.join(DIR).join(FILE), r.sha256)],
-        None => vec![],
+    RELEASE.map(|r| release_files(&r, models)).unwrap_or_default()
+}
+
+/// A release's files: model.gguf and, beside it, LICENSE and NOTICE.
+fn release_files(r: &Release, models: &Path) -> Vec<crate::fetch::File> {
+    use sha2::{Digest, Sha256};
+    let dir = models.join(DIR);
+    let mut out = vec![crate::fetch::File::new(FILE, dir.join(FILE), r.sha256)];
+    for (name, text) in [("LICENSE", LICENSE), ("NOTICE", NOTICE)] {
+        out.push(crate::fetch::File::new(name, dir.join(name), &crate::fetch::hex(&Sha256::digest(text))));
     }
+    out
 }
 
 /// The sources of the released file.
@@ -106,8 +119,10 @@ fn path() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("PANORAM_ROUTER_MODEL") {
         return Some(p.into());
     }
-    let f = files(&crate::config::models_dir()).into_iter().next()?;
-    crate::fetch::is_checked(&f).then_some(f.to)
+    let files = files(&crate::config::models_dir());
+    let model = files.first()?.to.clone();
+    // Used only with its licence and notice beside it, each checked.
+    files.iter().all(crate::fetch::is_checked).then_some(model)
 }
 
 /// Whether setup reads speech with the router model.
@@ -371,6 +386,24 @@ fn at_word_end(m: &Model, heard: &str, path: &(usize, Vec<u32>), i: usize) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every release downloads the model with its Apache 2.0 licence and Projord's notice beside it,
+    /// pinned to the texts here; the model is used only when all three are on the computer.
+    #[test]
+    fn download_has_licence_and_notice() {
+        let r = Release { version: "x", sha256: "0", source: "https://builds.projord.com/models/router-small-x" };
+        let dir = std::path::Path::new("models");
+        let got = release_files(&r, dir);
+        let names: Vec<&str> = got.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["model.gguf", "LICENSE", "NOTICE"], "the download must carry the licence and notice");
+        let licence = String::from_utf8_lossy(LICENSE);
+        assert!(licence.contains("Apache License") && licence.contains("Version 2.0, January 2004"));
+        assert!(licence.contains("4. Redistribution."), "the whole licence text");
+        assert!(String::from_utf8_lossy(NOTICE).contains("PROJORD LLC changed the files"));
+        if let Some(r) = RELEASE {
+            assert_eq!(files(dir).len(), release_files(&r, dir).len());
+        }
+    }
 
     /// The request strings, for projord-ai's training (one place for both).
     ///
