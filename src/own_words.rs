@@ -143,11 +143,6 @@ pub fn keep_name(name: &str) {
     with(|l| l.words.retain(|w| !w.name || crate::profile::same_name(&w.word, name)), true);
 }
 
-/// The name's words that have learned sounds.
-pub fn name_words() -> Vec<Word> {
-    with(|l| l.words.iter().filter(|w| w.name).cloned().collect(), false)
-}
-
 /// Tries sounds for a word until [`end_trial`]: Pano says it that way while checking with the user.
 pub fn trial(word: &str, sounds: &str) {
     *TRIAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Word { word: word.to_string(), sounds: sounds.to_string(), name: true });
