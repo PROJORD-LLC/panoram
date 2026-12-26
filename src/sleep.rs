@@ -280,7 +280,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
     let mut waking = Waking::default();
     let pitched = std::cell::Cell::new(0usize);
     // An item allowed to interrupt (interruptions.rs): shown in the bar while Pano stays asleep,
-    // listening only for stop, snooze and dismiss until it's answered or LISTENS passes.
+    // until Pano's name is heard or LISTENS passes. Nothing but the name is listened for.
     let showing: std::cell::RefCell<Option<(crate::interruptions::Shown, Arc<Overlay>, Instant)>> = Default::default();
     crate::interruptions::set_asleep(true);
     struct Awake;
@@ -334,52 +334,8 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
         |utterance, last_chance| {
             let voiced = pitched.replace(0);
             let pcm16 = ears::resample_to_16k(utterance, rate);
-            // Heard once, for a ring or an interruption, whichever is up.
-            let up = crate::chime::ringing() || showing.borrow().is_some();
-            let heard = if up && voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
-            // A timer or alarm ringing while asleep: a reply to it stops it or rings it again
-            // later ([`ring_reply`]), and Pano stays asleep. Nothing else said is taken until the
-            // name. Clock's interruption, if it's the one showing, ends with it.
-            let end_clock = || {
-                let mut sh = showing.borrow_mut();
-                if sh.as_ref().is_some_and(|(s, _, _)| s.item == crate::clock::ITEM) {
-                    if let Some((s, _, _)) = sh.take() {
-                        crate::interruptions::close_shown(&s);
-                    }
-                }
-            };
-            if let Some(rang) = crate::clock::ringing() {
-                match ring_reply(&heard, &rang) {
-                    Some(crate::clock::RingControl::Stop) if crate::chime::stop_ring() => {
-                        end_clock();
-                        ui.log("Stopped the ring; still asleep.");
-                        return true;
-                    }
-                    Some(crate::clock::RingControl::Snooze(after)) => {
-                        if let Some(d) = crate::clock::snooze(after) {
-                            end_clock();
-                            ui.log(format!("Snoozed the ring for {} s; still asleep.", d.as_secs()));
-                            return true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            // While an interruption shows, only its answers are heard; nothing else, the name
-            // included, does anything, and nothing heard is kept.
-            if showing.borrow().is_some() {
-                let mut sh = showing.borrow_mut();
-                let asked = sh.as_ref().is_some_and(|(s, _, _)| s.ask_keep);
-                if let Some(a) = crate::interruptions::answer::classify(&heard, asked) {
-                    if let Some((s, _, _)) = sh.take() {
-                        crate::interruptions::close_shown(&s);
-                        if let Some(reply) = crate::interruptions::act(&s, a) {
-                            crate::interruptions::say_alone(&reply);
-                        }
-                    }
-                }
-                return true;
-            }
+            // Asleep, only Pano's name is listened for (owner, Dec 26, 2026), whatever rings or
+            // shows: anything else heard is forgotten at once.
             match waking.next(&mut detector, &pcm16, voiced, last_chance) {
                 Step::Ignore => true,
                 Step::OpenBar => {
@@ -399,6 +355,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                     });
                     // Waking takes Pano's name, which any voice may use even with the voice print
                     // on (voiceprint.rs), so there's no voice to check here.
+                    let text = woken(ui, showing.borrow_mut().take().map(|(s, _, _)| s), text);
                     let first = text.map(|text| Heard { audio: pcm16, ..Heard::said_now(text) });
                     ui.log("Heard Pano's name: awake.");
                     running.store(false, Ordering::Relaxed);
@@ -410,6 +367,31 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
     );
     drop(held);
     Ok(())
+}
+
+/// Woken by its name: whatever was getting the person's attention has it. An interruption showing
+/// closes; when it's another item's and what followed the name answers it ("Pano, snooze"), that
+/// answer is carried out and Pano wakes with nothing more to do (interruptions/answer.rs). Panoram's
+/// ring stops when the name came alone; a request said with it goes on awake, where it stops the
+/// ring as anything said to Pano does, or snoozes it when asked (engine.rs `attention`). Returns
+/// the request to carry on with.
+fn woken(ui: &crate::ui_state::UiHandle, shown: Option<crate::interruptions::Shown>, text: Option<String>) -> Option<String> {
+    let mut text = text;
+    if let Some(s) = shown {
+        crate::interruptions::close_shown(&s);
+        let rest = text.as_deref().and_then(after_name).unwrap_or_default();
+        let answer = (s.item != crate::clock::ITEM && !rest.trim().is_empty()).then(|| crate::interruptions::answer::classify(&rest, s.ask_keep)).flatten();
+        if let Some(a) = answer {
+            if let Some(reply) = crate::interruptions::act(&s, a) {
+                crate::interruptions::say_alone(&reply);
+            }
+            text = None;
+        }
+    }
+    if text.is_none() && crate::chime::stop_ring() {
+        ui.log("Stopped the ring: you said my name.");
+    }
+    text
 }
 
 /// What to do with a stretch of speech heard while asleep.
@@ -921,36 +903,6 @@ const READY_QUESTION: &str = "What can I help with?";
 /// Said once, at the end of first setup (or at the first start of a copy updated from before
 /// this existed), before Panoram is set to start with the computer. Goes before the setup's last
 /// question when `greeting` ends with it, so Pano ends on the question.
-/// What a ringing timer or alarm takes from what's heard asleep, where nothing heard is sent
-/// anywhere, so this computer is the only gate: a spoken stop (it stops everything, awake too),
-/// the router's phrase for the ring said as it is, or, once this computer's router has learned
-/// lines heard while a ring sounded, what it judges said to Pano with the ring sounding
-/// (local_router.rs `answers_ring`). Such a reply that is only a length of time ("ten minutes",
-/// by the exact parser) rings again after it; any other stops the ring. Clock's interruption,
-/// while it shows, hears its own answers after this (interruptions/answer.rs).
-pub(crate) fn ring_reply(heard: &str, rang: &crate::clock::Ringing) -> Option<crate::clock::RingControl> {
-    use crate::clock::RingControl;
-    if heard.trim().is_empty() {
-        return None;
-    }
-    if crate::router::is_stop_phrase(heard) {
-        return Some(RingControl::Stop);
-    }
-    if let Some(c) = crate::clock::ring_control(heard) {
-        return Some(c);
-    }
-    let signals = crate::local_router::Signals { ring: Some(crate::local_router::Ring::of(rang)), ..Default::default() };
-    let j = crate::local_router::judge(heard, &[], &[], false, false, &signals)?;
-    if !j.answers_ring() {
-        return None;
-    }
-    let time = heard.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
-    Some(match crate::exact::parse::duration(crate::lang::current().code, &time) {
-        Some(s) => RingControl::Snooze(Some(Duration::from_secs(s))),
-        None => RingControl::Stop,
-    })
-}
-
 pub fn start_notice(greeting: Option<&str>) -> String {
     const LINE: &str = "From now on, I'll start when your computer does, and wait quietly until you say my name. \
          If you'd rather I didn't, just tell me, any time.";
@@ -1107,23 +1059,17 @@ mod tests {
         }
     }
 
-    /// Asleep, only a reply to the ring is acted on, and only this computer judges it: a spoken
-    /// stop and the router's own phrase always; anything else once this computer's router has
-    /// learned lines heard while a ring sounded, and never what it doesn't take as said to Pano.
+    /// Woken by its name while it rings (owner, Dec 26, 2026): the name alone stops the ring; a
+    /// request said with it goes on awake, where it stops the ring or snoozes it when asked.
     #[test]
-    fn asleep_only_a_reply_to_the_ring_acts() {
-        use crate::clock::{RingControl, Ringing, What};
-        let rang = Ringing { id: 1, what: Some(What::Timer(Duration::from_secs(900))), label: None, for_s: 11.0 };
-        assert_eq!(ring_reply("Stop.", &rang), Some(RingControl::Stop));
-        assert_eq!(ring_reply("snooze the ring for 5 minutes", &rang), Some(RingControl::Snooze(Some(Duration::from_secs(300)))));
-        assert_eq!(ring_reply("", &rang), None);
-        let sig = crate::local_router::Signals { ring: Some(crate::local_router::Ring::of(&rang)), ..Default::default() };
-        // The owner's words (Dec 26, 2026), and speech to someone else: acted on exactly when this
-        // computer's router takes them as a reply to the ring.
-        for said in ["Okay.", "App timer.", "hey Sam, thanks for coming"] {
-            let takes = crate::local_router::judge(said, &[], &[], false, false, &sig).is_some_and(|j| j.answers_ring());
-            assert_eq!(ring_reply(said, &rang).is_some(), takes, "{said}");
-        }
+    fn waking_by_name_stops_the_ring() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+        crate::chime::ring();
+        assert_eq!(woken(&ui, None, Some("Pano, snooze the timer".into())), Some("Pano, snooze the timer".into()));
+        assert!(crate::chime::ringing(), "left for the request, awake");
+        assert_eq!(woken(&ui, None, None), None);
+        assert!(!crate::chime::ringing());
     }
 
     #[test]

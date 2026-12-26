@@ -45,7 +45,7 @@ The assistant is called Pano (speech recognition may write it as "Piano", "Pono"
 
 Whether it's meant for Pano: it is when it names Pano, comes soon after Pano spoke or acted, carries on a conversation Pano is part of, or is plainly said to an assistant. A greeting or call for attention on its own ("hey", "hello", "you there?") is for Pano unless <recent_transcript> shows them talking with someone else. Speech recognition sometimes writes a question as a statement; said to Pano, it's the same question. The transcript comes from speech recognition and may contain mistakes: infer the intended words. When unsure, lean towards "ignore".
 
-<ringing>, when present, says one of Pano's timers or alarms is ringing now, what it is and how long it has rung. It rings until stopped, so what the person says to it is a reply to it, in any words, including a plain acknowledgment: "pano" with "stop the ring", or "snooze the ring" (with "for DURATION" when they say how long) when they want it again later. Speech to someone else, a call, the computer's own sound, or a request about something else is judged as usual.
+<ringing>, when present, says one of Pano's timers or alarms is ringing now, what it is and how long it has rung. It rings to get the person's attention, and anything they say to Pano stops it. A reply to it, in any words, including a plain acknowledgment, is said to Pano: when it only acknowledges or stops the ring, use "pano" with "stop the ring"; when they want it again later, "snooze the ring" (with "for DURATION" when they say how long). A request about something else is judged as usual, and so is speech to someone else, a call or the computer's own sound.
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored as incomplete (oldest first). If the new utterance continues or completes them, join them and judge the whole as one request. If it says the same thing again as one of them, the user is repeating it because Pano didn't answer: it was meant for Pano.
 
@@ -407,12 +407,13 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
 /// The owner's own words to a ringing timer (owner's log, Dec 26, 2026), with what rang: (ringing,
 /// utterance, expected). "Okay." was dropped as noise and the ring kept going; "App timer." (most
 /// likely "stop timer" heard over the ring) started a task; "Stop the timer." stopped the ring by
-/// a fixed word list, now removed. Each is a reply to the ring: "pano", "stop the ring".
-/// `--dump-router-spec` writes them out with the cases, for testing only.
+/// a fixed word list, now removed. Each is said to Pano, which stops the ring whatever the
+/// router answers ("for_pano": any answer but "ignore"). `--dump-router-spec` writes them out with
+/// the cases, for testing only.
 pub(crate) const RING_CASES: &[(&str, &str, &str)] = &[
-    ("a timer for 15 minutes, ringing for 11 s", "Okay.", "pano"),
-    ("a timer for 15 minutes, ringing for 101 s", "App timer.", "pano"),
-    ("a timer for 15 minutes, ringing for 108 s", "Stop the timer.", "pano"),
+    ("a timer for 15 minutes, ringing for 11 s", "Okay.", "for_pano"),
+    ("a timer for 15 minutes, ringing for 101 s", "App timer.", "for_pano"),
+    ("a timer for 15 minutes, ringing for 108 s", "Stop the timer.", "for_pano"),
 ];
 
 /// `--router-check [rounds]`: sends a fixed set of sentences (CASES) to Projord's AI with the
@@ -439,7 +440,7 @@ pub fn check(rounds: usize) -> Result<String> {
     // The router only gates: talk and questions are commands for the main model.
     fn right(got: &str, want: &str) -> bool {
         let command = matches!(want, "command" | "chat" | "question");
-        got == want || (command && (got == "quick" || got == "complex"))
+        got == want || (command && (got == "quick" || got == "complex")) || (want == "for_pano" && got != "ignore")
     }
     let cfg = Config::load();
     let s = cfg.run_settings();

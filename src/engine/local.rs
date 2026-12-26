@@ -825,29 +825,27 @@ fn record(l: &mut Local, s: &Said) -> Option<Flow> {
     DONE
 }
 
-/// The router's phrase for answering a ring ("stop the ring", "snooze the ring for 5 minutes"),
-/// handed back after it judged what was said a reply to the ring (or said as it is). The routers
-/// decide whether something answers the ring, with the ring in their requests; this carries it out.
-/// A task started from an earlier reply to the same ring ("App timer." heard for "stop timer")
-/// stops with it, so nothing keeps working on that reply.
+/// The router's phrase for a reply that only stops a ring or asks for it again later ("stop the
+/// ring", "snooze the ring for 5 minutes"), handed back by the router or said as it is. Anything
+/// else said to Pano stops the ring too (engine.rs `attention`); only a snooze rings it again.
+/// Running tasks carry on either way.
 fn ring(l: &mut Local, s: &Said) -> Option<Flow> {
     let control = crate::clock::ring_control(s.raw)?;
-    let rang = crate::clock::ringing();
-    if rang.is_none() && !s.replayed {
+    let ringing = crate::chime::ringing();
+    if !ringing && !s.replayed {
         return None;
     }
     l.ui.user(s.raw.to_string());
     l.keep(s.raw);
-    let Some(rang) = rang else {
-        // Stopped meanwhile (Esc, another reply): nothing left to do.
+    if !ringing {
+        // Stopped meanwhile (Esc, something else said): nothing left to do.
         l.ui.log("Nothing is ringing any more.");
         l.decided(s.raw, "stop", Some("timer_ring"));
         return DONE;
-    };
+    }
     match control {
         crate::clock::RingControl::Snooze(after) => {
             let d = crate::clock::snooze(after)?;
-            crate::clock::answered(rang.id);
             l.decided(s.raw, "stop", Some("snooze"));
             let line = crate::clock::say::snoozed(crate::lang::current().code, d);
             l.ui.message(line.clone());
@@ -858,7 +856,6 @@ fn ring(l: &mut Local, s: &Said) -> Option<Flow> {
             if crate::chime::stop_ring() {
                 l.ui.log("Stopped the ring.");
             }
-            crate::clock::answered(rang.id);
             l.decided(s.raw, "stop", Some("timer_ring"));
         }
     }

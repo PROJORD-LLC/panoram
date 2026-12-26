@@ -27,6 +27,9 @@ pub struct Handoff {
     pub quick: bool,
     pub transcript: Vec<String>,
     pub previous_task: Option<(String, String)>,
+    /// One of Pano's timers or alarms was ringing and stopped because this was said to Pano
+    /// (engine.rs `attention`): what it was, as clock/mod.rs `Ringing::describe` says it.
+    pub ring_stopped: Option<String>,
 }
 
 pub struct AgentCtx {
@@ -480,10 +483,15 @@ fn reply_turn(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, calls: &[Ca
     }
 }
 
-/// What rings now, for the main model's request: a reply to the ring the router wasn't sure of
-/// reaches the main model as a task (engine.rs), and it decides with this and the timer and alarm
-/// tools. Empty when nothing rings.
-fn ringing_note() -> String {
+/// A ring, for the main model's request. A timer or alarm rings to get the person's attention, so
+/// what they say to Pano stops it (engine.rs `attention`): the request says it just stopped, so a
+/// plain acknowledgment ("Okay.") needs no action, and anything more is carried out as usual. One
+/// ringing now (it started meanwhile) is said as ringing, for the timer and alarm tools. Empty when
+/// neither.
+fn ringing_note(stopped: Option<&str>) -> String {
+    if let Some(r) = stopped {
+        return format!("<ring_stopped>{r}; it stopped because the user just spoke to you. If they only acknowledged it, reply in a few words and do nothing else.</ring_stopped>\n");
+    }
     crate::clock::ringing().map(|r| format!("<ringing>{}</ringing>\n", r.describe())).unwrap_or_default()
 }
 
@@ -509,9 +517,9 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     if let Some(others) = crate::lanes::others_note() {
         text.push_str(&others);
     }
-    // One of Pano's timers or alarms ringing now: what it is and how long it has rung. The timer
-    // and alarm tools stop or snooze it.
-    text.push_str(&ringing_note());
+    // One of Pano's timers or alarms that this stopped, or one ringing now: what it is and how
+    // long it rang.
+    text.push_str(&ringing_note(h.ring_stopped.as_deref()));
     // The pages the previous task looked up, so "open the article" has its address.
     let pages = crate::ask::pages_at_start(h.previous_task.is_some());
     if !pages.is_empty() {
@@ -1437,18 +1445,20 @@ fn spoken(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// While a timer rings, the main model's request says so: what the router let through as
-    /// maybe for Pano ("Okay." said to it) is decided there, with the timer tool.
+    /// What was said to Pano stopped a ring: the main model's request says so, so "Okay." gets a
+    /// few words and no action. One ringing now is said as ringing, for the timer tool.
     #[test]
-    fn the_main_model_hears_what_rings() {
+    fn the_main_model_hears_the_ring_stopped() {
         let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
         crate::chime::stop_ring();
-        assert_eq!(ringing_note(), "");
+        assert_eq!(ringing_note(None), "");
+        let stopped = ringing_note(Some("a timer for 15 minutes, ringing for 11 s"));
+        assert!(stopped.starts_with("<ring_stopped>a timer for 15 minutes, ringing for 11 s; it stopped because the user just spoke to you."), "{stopped}");
         crate::chime::ring();
-        let note = ringing_note();
+        let note = ringing_note(None);
         assert!(note.starts_with("<ringing>") && note.ends_with(" s</ringing>\n"), "{note}");
         assert_eq!(crate::clock::tool::run(&serde_json::json!({ "action": "stop" })).unwrap(), "The ring stopped.");
-        assert_eq!(ringing_note(), "");
+        assert_eq!(ringing_note(None), "");
     }
 
     use super::{parse_repeat, web_address};

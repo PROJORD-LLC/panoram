@@ -125,8 +125,8 @@ const POLITE_VOICED_MS: usize = 250;
 /// A short word Whisper also invents from noise ("Thanks.", "Okay."), taken as said when Whisper
 /// rated the sound as speech and either it's a polite word with a voice's pitch long enough (a
 /// "thanks" to Pano was dropped as noise every time, Dec 22, 2026), or one of Pano's timers or
-/// alarms is ringing (`ringing`). A ring waits for a reply, and the routers judge what was said
-/// with the ring in their requests: the owner's "Okay." to a ringing timer, rated 0.16, was
+/// alarms is ringing (`ringing`). A ring waits for the person to speak to Pano, and the routers
+/// judge whether they did with the ring in their requests: the owner's "Okay." to a ringing timer, rated 0.16, was
 /// dropped here and the ring kept going (Dec 26, 2026). A sound Whisper rated as no speech, or
 /// wrote as a note ("[Music]"), stays out either way.
 fn said_plainly(heard: &str, pcm16: &[f32], no_speech: f32, ringing: bool) -> bool {

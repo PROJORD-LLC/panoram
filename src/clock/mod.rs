@@ -221,11 +221,9 @@ pub fn start() {
 pub const SNOOZE: Duration = crate::interruptions::SNOOZE;
 
 /// The ring sounding now, as the routers and the main model are told it (engine.rs, router.rs,
-/// agent.rs): its number, what rang and how long it has rung.
+/// agent.rs): what rang and how long it has rung.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ringing {
-    /// The ring's number (chime.rs `ring_now`): what a reply to it belongs to.
-    pub id: u64,
     /// What rang, when known (a ring with nothing recorded as rung says only that it rings).
     pub what: Option<What>,
     pub label: Option<String>,
@@ -234,9 +232,9 @@ pub struct Ringing {
 
 /// What rings now, or None.
 pub fn ringing() -> Option<Ringing> {
-    let (id, rung) = crate::chime::ring_now()?;
+    let rung = crate::chime::ring_now()?;
     let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Some(Ringing { id, what: last.as_ref().map(|r| r.what), label: last.and_then(|r| r.label), for_s: rung.as_secs_f32() })
+    Some(Ringing { what: last.as_ref().map(|r| r.what), label: last.and_then(|r| r.label), for_s: rung.as_secs_f32() })
 }
 
 impl Ringing {
@@ -256,30 +254,6 @@ impl Ringing {
         let label = self.label.as_ref().map(|l| format!(" ({l})")).unwrap_or_default();
         format!("{what}{label}, ringing for {:.0} s", self.for_s)
     }
-}
-
-/// Tasks started while a ring sounded, by the ring's number and their lane (lanes.rs): a reply
-/// to that ring heard as a request ("App timer." for "stop timer", Dec 26, 2026) became one, and it
-/// stops when the ring is answered ([`answered`]).
-static RING_TASKS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
-
-/// Lane `lane` started from something said while ring `ring` sounded.
-pub fn tie(ring: u64, lane: u64) {
-    let mut t = RING_TASKS.lock().unwrap_or_else(|e| e.into_inner());
-    t.retain(|(_, l)| crate::lanes::running().iter().any(|r| r.id == *l));
-    t.push((ring, lane));
-}
-
-/// Ring `ring` was answered (stopped or snoozed by a reply): the tasks started from earlier
-/// replies to it stop. Returns how many were still running.
-pub fn answered(ring: u64) -> usize {
-    let tied: Vec<u64> = {
-        let mut t = RING_TASKS.lock().unwrap_or_else(|e| e.into_inner());
-        let (mine, rest): (Vec<_>, Vec<_>) = t.drain(..).partition(|(r, _)| *r == ring);
-        *t = rest;
-        mine.into_iter().map(|(_, l)| l).collect()
-    };
-    tied.into_iter().filter(|l| crate::lanes::stop(*l)).count()
 }
 
 /// The router's phrases for answering a ring (router.rs `CONTROLS`): stop it, or ring again later,
@@ -331,24 +305,7 @@ mod tests {
         }
     }
 
-    /// A task started from a reply to a ring stops when that ring is answered; one started under
-    /// another ring, or none, carries on.
-    #[test]
-    fn answering_a_ring_stops_its_tasks() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
-        let (a, b) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let (la, lb) = (crate::lanes::open("App timer.", a.clone()), crate::lanes::open("open Spotify", b.clone()));
-        tie(9_001, la);
-        tie(9_002, lb);
-        assert_eq!(answered(9_001), 1);
-        assert!(a.load(Ordering::Relaxed) && !b.load(Ordering::Relaxed));
-        assert_eq!(answered(9_001), 0, "answered once");
-        crate::lanes::close(la);
-        crate::lanes::close(lb);
-    }
-
-    /// What rings is told to the routers by its number, kind, length and how long it has rung.
+    /// What rings is told to the routers by its kind, length and how long it has rung.
     #[test]
     fn ringing_is_described() {
         let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,10 +316,6 @@ mod tests {
         let r = ringing().expect("ringing");
         assert_eq!(r.kind(), "timer");
         assert!(r.describe().starts_with("a timer for 15 minutes, ringing for "), "{}", r.describe());
-        // A new ring is a new number.
-        crate::chime::stop_ring();
-        crate::chime::ring();
-        assert!(ringing().is_some_and(|n| n.id > r.id));
         crate::chime::stop_ring();
     }
 
