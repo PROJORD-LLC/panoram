@@ -208,6 +208,25 @@ pub(crate) fn product(out: &mut [f32], m: usize, n: usize, k: usize, lhs: &[f32]
     }
 }
 
+/// [`product`] on the calling thread alone, for work that's already spread over the cores.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn product_alone(out: &mut [f32], m: usize, n: usize, k: usize, lhs: &[f32], ls: (usize, usize), rhs: &[f32], rs: (usize, usize), scale: f32) {
+    assert!(out.len() >= m * n);
+    assert!(m == 0 || k == 0 || (m - 1) * ls.0 + (k - 1) * ls.1 < lhs.len());
+    assert!(k == 0 || n == 0 || (k - 1) * rs.0 + (n - 1) * rs.1 < rhs.len());
+    // Safety: the asserts above keep every index gemm reads or writes inside the slices.
+    unsafe {
+        gemm::gemm(
+            m, n, k,
+            out.as_mut_ptr(), 1, n as isize, false,
+            lhs.as_ptr(), ls.1 as isize, ls.0 as isize,
+            rhs.as_ptr(), rs.1 as isize, rs.0 as isize,
+            0.0, scale, false, false, false,
+            gemm::Parallelism::None,
+        );
+    }
+}
+
 /// Strides to read a value of `shape` as if it had `out`'s shape (numpy broadcasting: 0 along
 /// the dimensions it's repeated in).
 pub fn strides_for(shape: &[usize], out: &[usize]) -> Vec<usize> {
