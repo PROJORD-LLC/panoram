@@ -24,6 +24,7 @@ static FILE: &[u8] = include_bytes!("../assets/local-router.bin");
 
 const INTENTS: usize = 6;
 const COMMAND: usize = 0;
+const STOP: usize = 1;
 const IGNORE: usize = 5;
 const NAMES: [&str; 5] = ["pano", "piano", "pono", "panno", "panorama"];
 const PANO_REPLIED: &str = "(Pano replied)";
@@ -333,6 +334,17 @@ pub struct Judged {
     pub new_topic: bool,
     /// Pano idle and no earlier pieces waiting: the steps apply only then.
     pub idle: bool,
+    /// The kind it finds likeliest, and its chance.
+    pub best: (usize, f32),
+}
+
+/// The router's answer as this computer guesses it, for when Projord's router is slow
+/// (engine.rs, [`crate::router::DEADLINE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guess {
+    Command,
+    Stop,
+    Ignore,
 }
 
 /// What to do with an utterance, from most to least: carry it out, reply in words with no action,
@@ -352,7 +364,9 @@ pub fn judge(utterance: &str, recent: &[String], unfinished: &[String], busy: bo
     }
     let m = model()?;
     let (kinds, complex, new_topic) = m.run(&features(utterance, recent, unfinished, busy, last_task, signals));
+    let best = kinds.iter().copied().enumerate().fold((COMMAND, f32::MIN), |b, (i, p)| if p > b.1 { (i, p) } else { b });
     Some(Judged {
+        best,
         command: kinds[COMMAND],
         for_pano: 1.0 - kinds[IGNORE],
         quick: complex < 0.5,
@@ -362,6 +376,13 @@ pub fn judge(utterance: &str, recent: &[String], unfinished: &[String], busy: bo
 }
 
 impl Judged {
+    /// Its likeliest kind as the router's answer: a stop, not for Pano, or else for Pano. The
+    /// kinds the router fills something in for (a name, one of Pano's controls, training) go to
+    /// the main model as a command, which has every tool.
+    pub fn guess(&self) -> Option<Guess> {
+        Some(guess_of(self.best.0))
+    }
+
     /// A command it's sure enough of to act on without the router: only with Pano idle and no
     /// earlier pieces waiting.
     pub fn sure(&self) -> Option<Sure> {
@@ -407,6 +428,14 @@ fn step_for(for_pano: f32, light: f32, listen: f32, alone: bool) -> Step {
     }
 }
 
+fn guess_of(kind: usize) -> Guess {
+    match kind {
+        STOP => Guess::Stop,
+        IGNORE => Guess::Ignore,
+        _ => Guess::Command,
+    }
+}
+
 /// How many words, as the model counts them.
 pub fn word_count(text: &str) -> usize {
     words(text).len()
@@ -415,6 +444,22 @@ pub fn word_count(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// When Projord's router is late (router::DEADLINE), the likeliest kind stands in for its
+    /// answer: the owner's "Can you speak Arabic?" (Dec 25, 2026) gets a guess, and a guess for
+    /// every kind (a control or a name goes to the main model as a command).
+    #[test]
+    fn every_judgement_has_a_guess() {
+        let j = judge("Can you speak Arabic?", &[], &[], false, false, &Signals::default()).expect("judged in English");
+        assert!(j.guess().is_some());
+        assert!(j.best.1 > 0.0 && j.best.1 <= 1.0);
+        assert_eq!(guess_of(COMMAND), Guess::Command);
+        assert_eq!(guess_of(STOP), Guess::Stop);
+        assert_eq!(guess_of(IGNORE), Guess::Ignore);
+        for other in 2..IGNORE {
+            assert_eq!(guess_of(other), Guess::Command);
+        }
+    }
 
     /// train.py's answers on a few made-up utterances (tests/local-router/reference.json).
     #[test]

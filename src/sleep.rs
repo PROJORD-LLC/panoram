@@ -229,6 +229,10 @@ impl Sleeper {
         let end = {
             let (woke, ctx) = (woke.clone(), ctx.clone());
             move |w: Woke| {
+                // Woken by its name: Projord's model starts while the person goes on talking.
+                if matches!(w, Woke::Name { .. }) {
+                    crate::projord::warm_if_cold("woke to its name");
+                }
                 if let Ok(mut slot) = woke.lock() {
                     slot.get_or_insert(w);
                 }

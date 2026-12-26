@@ -87,9 +87,91 @@ pub fn set_task(complex: Option<bool>) {
     HINT.with(|h| h.set(match complex { Some(c) => Hint { complex: c, ..h.get() }, None => Hint::default() }));
 }
 
-/// This thread's deadline for a relay request's answer to start, if any.
+/// This thread's deadline for a relay request's answer to start, if any: longer while Projord's
+/// model is starting from cold ([`cold_extra`]).
 pub fn step_deadline() -> Option<Duration> {
-    STEP_DEADLINE.with(|c| c.get())
+    STEP_DEADLINE.with(|c| c.get()).map(|d| d + cold_extra())
+}
+
+/// How long Projord's model card stays up after its last request (projord-ai serve.py `IDLE`).
+pub const CARD_IDLE: Duration = Duration::from_secs(120);
+/// A warm-up goes when nothing has gone to Projord's AI for this long: by the time the request it
+/// prepares for arrives, the card may have gone down.
+pub const WARM_AFTER: Duration = Duration::from_secs(90);
+/// How long a card takes to start from cold, at most (a snapshot restore and its first token:
+/// 35 s in the owner's log of Dec 25, 2026; up to 3 minutes without the snapshot, COST.md).
+/// While one may be starting, answers get this much longer to begin.
+pub const COLD_START: Duration = Duration::from_secs(60);
+
+/// When something last went to Projord's AI: a request through the relay or a warm-up.
+static CONTACT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// When a warm-up was sent with the card likely down, until an answer comes back.
+static WARMING: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// A request is going to Projord's AI now.
+pub fn note_contact() {
+    if let Ok(mut c) = CONTACT.lock() {
+        *c = Some(std::time::Instant::now());
+    }
+}
+
+/// Projord's AI answered: its card is up.
+pub fn note_answer() {
+    if let Ok(mut w) = WARMING.lock() {
+        *w = None;
+    }
+}
+
+/// Extra time for an answer to begin while the card may still be starting: from a warm-up sent
+/// with the card likely down, until an answer comes back or [`COLD_START`] has passed.
+pub fn cold_extra() -> Duration {
+    cold_extra_at(WARMING.lock().ok().and_then(|w| *w), std::time::Instant::now())
+}
+
+fn cold_extra_at(warming: Option<std::time::Instant>, now: std::time::Instant) -> Duration {
+    match warming.map(|t| now.saturating_duration_since(t)) {
+        Some(s) if s < COLD_START => COLD_START,
+        _ => Duration::ZERO,
+    }
+}
+
+/// Whether a warm-up is due: nothing has gone to Projord's AI for [`WARM_AFTER`] (or ever).
+fn warm_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) >= WARM_AFTER)
+}
+
+/// Wakes Projord's model ahead of a request when its card has likely gone down: someone started
+/// talking, or Panoram started listening or woke. One cheap request to the relay's
+/// `/api/ai/projord/warm`, which starts the card with no generation and counts nothing against
+/// usage. At most once per [`WARM_AFTER`] since anything last went to Projord's AI; only signed
+/// in; on its own thread. Nothing is ever kept warm on a schedule.
+pub fn warm_if_cold(why: &'static str) {
+    let now = std::time::Instant::now();
+    {
+        let Ok(mut c) = CONTACT.lock() else { return };
+        if !warm_due(*c, now) {
+            return;
+        }
+        *c = Some(now);
+    }
+    if !crate::account::is_signed_in() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("warm".into()).spawn(move || {
+        let url = format!("{ACCOUNTS_URL}/api/ai/projord/warm");
+        if crate::gate::check(&url).is_err() {
+            return;
+        }
+        let Ok(Some(token)) = crate::account::access_token() else { return };
+        if let Ok(mut w) = WARMING.lock() {
+            *w = Some(now);
+        }
+        let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(10)).header("authorization", &format!("Bearer {token}"));
+        match req.send_json(serde_json::json!({ "effort": "quick" })) {
+            Ok(r) => crate::logs::append("trace", &format!("woke Projord's AI ahead ({why}): HTTP {}", r.status().as_u16())),
+            Err(e) => crate::logs::append("trace", &format!("couldn't wake Projord's AI ahead ({why}): {e}")),
+        }
+    });
 }
 
 /// The plans page, where paying happens.
@@ -108,6 +190,7 @@ pub fn relay() -> Result<(String, Vec<(String, String)>)> {
     let url = relay_url();
     crate::gate::check(&url)?;
     let token = crate::account::access_token()?.ok_or_else(|| anyhow!("{NOT_SIGNED_IN} Sign in again."))?;
+    note_contact();
     let mut headers = vec![("authorization".into(), format!("Bearer {token}")), ("content-type".into(), "application/json".into())];
     if let Some(id) = task_id() {
         headers.push(("x-projord-task".into(), id));
@@ -158,4 +241,34 @@ pub fn adopt(c: (Option<String>, Option<Duration>, Hint)) {
 /// usage).
 pub fn is_relay(url: &str) -> bool {
     url.starts_with(&format!("{ACCOUNTS_URL}/api/ai/"))
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// The owner's log, Dec 25, 2026: "Can you speak Arabic?" waited 35 s for the router, and
+    /// after 5 quiet minutes a step hit its 30 s deadline, while Projord's model started from cold.
+    /// A warm-up goes once nothing has gone to Projord's AI for WARM_AFTER, and not again sooner.
+    #[test]
+    fn warms_only_after_a_quiet_spell() {
+        let now = Instant::now() + Duration::from_secs(1000);
+        assert!(warm_due(None, now), "nothing sent yet");
+        assert!(!warm_due(Some(now - Duration::from_secs(5)), now), "just used: the card is up");
+        assert!(!warm_due(Some(now - WARM_AFTER + Duration::from_secs(1)), now));
+        assert!(warm_due(Some(now - WARM_AFTER), now));
+        assert!(WARM_AFTER < CARD_IDLE, "sent before the card goes down");
+    }
+
+    /// While a card may be starting, an answer gets COLD_START longer to begin; not before a
+    /// warm-up, not once one answered (WARMING cleared), not after COLD_START.
+    #[test]
+    fn a_cold_card_gets_longer_to_answer() {
+        let now = Instant::now() + Duration::from_secs(1000);
+        assert_eq!(cold_extra_at(None, now), Duration::ZERO);
+        assert_eq!(cold_extra_at(Some(now - Duration::from_secs(3)), now), COLD_START);
+        assert_eq!(cold_extra_at(Some(now - COLD_START), now), Duration::ZERO);
+        assert!(STEP_DEADLINE_QUICK + COLD_START > Duration::from_secs(35), "the owner's 35 s cold start fits");
+    }
 }

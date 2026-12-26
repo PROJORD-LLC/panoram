@@ -83,7 +83,8 @@ pub fn run(
             }
             let timeout = match hedge_at {
                 Some(t) if next < models => t.saturating_duration_since(Instant::now()),
-                _ => stall,
+                // A model starting from cold gets longer to show it's started (projord/route.rs).
+                _ => stall + crate::projord::cold_extra(),
             };
             let mut sel = Select::new();
             for (_, a) in &active {
@@ -336,6 +337,7 @@ fn stream_into(url: &str, headers: &[(String, String)], body: Value, tx: &Sender
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         if relay {
             crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            crate::projord::note_answer();
         }
         header("x-projord-model")
     };
