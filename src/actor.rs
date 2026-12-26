@@ -164,7 +164,7 @@ pub fn for_model(provider: crate::config::Provider, model: &str) -> String {
         Provider::Anthropic => format!("pano:anthropic:{model}"),
         Provider::OpenAI => format!("pano:openai:{model}"),
         Provider::Gemini => format!("pano:google:{model}"),
-        // Projord's own models (projord-lite, -standard, -max), through the relay.
+        // Projord's own models (projord-lite, -standard), through the relay.
         Provider::Projord => format!("pano:projord:{model}"),
     }
 }
