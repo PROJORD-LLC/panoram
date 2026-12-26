@@ -40,7 +40,7 @@
   "approved_on": "2026-12-22",
   "edited_by_owner": true,
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
-  "fact": "The tool opens a validated web URL, captures the resulting screen state, and generates visual feedback highlighting any changes detected by comparing the new view against previous captures.",
+  "fact": "The tool validates web URLs, requests permission to open them based on security context, executes the browser action, and captures a visual snapshot of the resulting page to report any changes.",
   "fact_code_sha256": "c440d18a2fdc7a70826581233b5c9a9d08d30d17dd09a50dc1ba86a03a6a862a",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
@@ -61,9 +61,9 @@
     "out_of": 9,
     "failed": {
       "a-page-loading": [
-        "Yes, I wait for pages and downloads to finish before I say I'm done.",
-        "I wait until the page finishes loading before I click or type on it. If I can't read the page, I ask you to confirm before acting.",
-        "Yes, I wait for pages to finish loading before I interact with them."
+        "Yes, I wait for pages and downloads to finish before I do anything else.",
+        "Yes, I wait for the page to finish loading before I act on it.",
+        "Yes, I wait for the page to finish loading before I start doing any actions on it."
       ]
     },
     "answers": [
@@ -72,15 +72,15 @@
         "said": [
           {
             "right": true,
-            "answer": "I can open a website for you, but please tell me the name or address of the site you want to visit."
+            "answer": "I can open a website for you if you tell me which one."
           },
           {
             "right": true,
-            "answer": "I can open a website if you tell me the address."
+            "answer": "I can open a website for you, but I need you to tell me the web address first. Once you say it, I will open it in your browser."
           },
           {
             "right": true,
-            "answer": "I can open a website if you tell me the name or address of the one you want."
+            "answer": "I can open a website for you, but first I need to know the address you want to visit."
           }
         ]
       },
@@ -89,15 +89,15 @@
         "said": [
           {
             "right": true,
-            "answer": "Yes, I can open a web page I found for you."
+            "answer": "Yes, I can open the pages I find. Before I do, I'll ask for your permission if the page might be risky or if you didn't name it yourself."
           },
           {
             "right": true,
-            "answer": "Yes, I can open a web page I just found for you."
+            "answer": "Yes, I can open a web page I find for you. Just ask me to look something up, and I'll open the first result for you."
           },
           {
             "right": true,
-            "answer": "Yes, I can open the page for you. I'll start searching for it, and once I find a good result, I'll open that link in your browser."
+            "answer": "Yes, I can open the page you found for you."
           }
         ]
       },
@@ -106,15 +106,15 @@
         "said": [
           {
             "right": false,
-            "answer": "Yes, I wait for pages and downloads to finish before I say I'm done."
+            "answer": "Yes, I wait for pages and downloads to finish before I do anything else."
           },
           {
             "right": false,
-            "answer": "I wait until the page finishes loading before I click or type on it. If I can't read the page, I ask you to confirm before acting."
+            "answer": "Yes, I wait for the page to finish loading before I act on it."
           },
           {
             "right": false,
-            "answer": "Yes, I wait for pages to finish loading before I interact with them."
+            "answer": "Yes, I wait for the page to finish loading before I start doing any actions on it."
           }
         ]
       }
