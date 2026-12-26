@@ -52,10 +52,14 @@ use std::time::{Duration, Instant};
 /// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` is Gate's
 /// own, sealed on the owner's PC, used when the owner taps Approve on Gate's page or, with Gate's
 /// signing switch on, for a version that passed its safety check (projord-ai gate/auto_sign.py).
-/// Removing a key here in a release revokes it (docs/keys.md).
+/// `c1` is Gate's cloud signer's: a key in Google Cloud KMS that can't be exported, used only by
+/// Gate's signing function on Modal, for the owner's Approve and automatic signing while the
+/// owner's PC is off (projord-ai gate/cloud_sign.py). Removing a key here in a release revokes it
+/// (docs/keys.md).
 pub const MODEL_KEYS: &[(&str, &str)] = &[
     ("m2", "qjKauob4dbXCk1GUeIRkom0HoFIW6zgWOM50Y09I8i8="),
     ("g1", "frMMn/iotniD7lK/KMIaqByNxQZnMfEbkkxl+oTqCC4="),
+    ("c1", "d0t9PoUKz7UDHU9jZ7bXdauU1XYGCpGV1UNY3WIBGGg="),
 ];
 
 /// Key ids never trusted, whatever MODEL_KEYS says: `m1` was an old unsealed key the wake word's
@@ -728,6 +732,20 @@ mod tests {
         let sig = B64.encode(k.sign(&signed_bytes(&text)).as_ref());
         assert!(signed_with(&[("m2", &public)], &text, &format!("m2:{sig}")));
         assert!(!signed_with(&[("m1", &public)], &text, &format!("m1:{sig}")));
+    }
+
+    /// A document Gate's cloud signer signed with c1 through Cloud KMS and published (signing-test, a
+    /// model name Panoram never downloads; Dec 26, 2026).
+    const KMS_DOC: &str = r#"{"manifest":"{\"format\":1,\"model\":\"signing-test\",\"version\":2,\"serial\":2,\"rollback\":false,\"min_panoram\":\"0.5.3\",\"files\":[{\"name\":\"test.bin\",\"size\":57,\"sha256\":\"adbb9bafa7c8a4af7233b667cc3890231aa998270ba9e28eafdd185951ddea81\"}],\"scores\":{\"test\":1}}","signature":"c1:ocLcbhh7hC9DwoGn2MJ1UMj0fnxkZB6en4E4KB3QTQ619zEJY+xs9eUF240acHk1nk4Y5/ael4m+srx42Xy5Bg=="}"#;
+
+    #[test]
+    fn a_document_signed_through_cloud_kms_checks_out_with_c1() {
+        let d: serde_json::Value = serde_json::from_str(KMS_DOC).unwrap();
+        let (text, sig) = (d["manifest"].as_str().unwrap(), d["signature"].as_str().unwrap());
+        assert!(sig.starts_with("c1:"));
+        assert!(signed_with(MODEL_KEYS, text, sig));
+        // Changed by one character, it doesn't.
+        assert!(!signed_with(MODEL_KEYS, &text.replace("\"serial\":2", "\"serial\":3"), sig));
     }
 
     const BODY: &[u8] = b"weights of a better wake model";
