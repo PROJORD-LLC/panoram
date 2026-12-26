@@ -8,6 +8,10 @@
 //! - `Panoram --hear-list <list.tsv> <out.tsv>`: each row `id<TAB>wav path<TAB>language code` is
 //!   transcribed by the speech model in PANORAM_SPEECH_DIR (or the one Pano hears with) as for
 //!   someone whose Pano speaks that language, through [`Stt::transcribe`]; writes `id<TAB>heard text`.
+//! - `Panoram --hear-words <list.tsv> <out.jsonl>`: each row `id<TAB>wav path<TAB>text` (16 kHz
+//!   mono, English) is heard by the phone recognizer (phones/); each word's sounds, as the voice's
+//!   phonemes with the guide's stress, are written beside the guide's own: one json line a clip,
+//!   `{"id", "words": [[word, guide, heard or null], ...]}`. projord-ai's pronunciation card reads them.
 //! - `Panoram --speech-quantize <weights.safetensors> <out.safetensors> [kind]`: the weights (32- or
 //!   16-bit, Hugging Face's names) stored as `kind` (default q8_0+tokens, the speech model's
 //!   download) by neural/quant.rs.
@@ -82,6 +86,49 @@ pub fn hear_list(list: &str, out: &str) -> Result<String> {
     }
     file.flush()?;
     Ok(format!("heard {n} clips with {} ({}) in {:.0} s", dir.display(), stt.describe(), at.elapsed().as_secs_f32()))
+}
+
+pub fn hear_words(list: &str, out: &str) -> Result<String> {
+    let text = std::fs::read_to_string(list).with_context(|| format!("read {list}"))?;
+    let rec = crate::phones::recognizer()?;
+    let voice = crate::voices::Model::load(&crate::voices::dir())?;
+    let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);
+    let (mut n, mut audio_s) = (0usize, 0f32);
+    let at = std::time::Instant::now();
+    for row in text.lines() {
+        let cols: Vec<&str> = row.split('\t').collect();
+        let [id, path, said] = cols[..] else { continue };
+        let pcm = crate::whisper::read_wav(Path::new(path)).with_context(|| format!("read {path}"))?;
+        if pcm.len() > crate::phones::MAX_SAMPLES {
+            continue;
+        }
+        audio_s += pcm.len() as f32 / 16_000.0;
+        let heard = rec.phones(&pcm)?;
+        let words: Vec<String> = said
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let guide = |w: &str| voice.guide_phonemes(w).unwrap_or_default();
+        let found = crate::phones::align::word_sounds(&heard, &words, &guide);
+        let rows: Vec<serde_json::Value> = words
+            .iter()
+            .zip(found)
+            .map(|(w, f)| {
+                let g = guide(w);
+                let h = f.map(|s| crate::phones::map::with_stress(&crate::phones::map::to_voice(&s), &g));
+                serde_json::json!([w, g, h])
+            })
+            .collect();
+        writeln!(file, "{}", serde_json::json!({ "id": id, "words": rows }))?;
+        n += 1;
+        if n % 100 == 0 {
+            eprintln!("heard {n} clips");
+        }
+    }
+    file.flush()?;
+    let s = at.elapsed().as_secs_f32();
+    Ok(format!("heard the words of {n} clips ({audio_s:.0} s of audio) in {s:.0} s"))
 }
 
 pub fn quantize(from: &str, to: &str, kind: &str) -> Result<String> {

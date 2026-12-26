@@ -87,6 +87,16 @@ pub fn name_sounds<'a>(heard: &[&'a str], text: &str, name: &str, sounds: &dyn F
 /// the heard range after the last sound matched to a word before the name and before the first
 /// matched to a word after it.
 fn between(heard: &[&str], expected: &[(String, Part)]) -> Option<(usize, usize)> {
+    let stood = line_up(heard, expected);
+    let n = heard.len();
+    let start = stood.iter().rposition(|p| *p == Some(Part::Before)).map(|k| k + 1).unwrap_or(0);
+    let end = stood.iter().position(|p| *p == Some(Part::After)).unwrap_or(n);
+    (start < end).then_some((start, end))
+}
+
+/// For each heard sound, the tag of the expected sound it was lined up with (None: heard but not
+/// expected). Edit distance, with sounds' likeness as the cost.
+fn line_up<T: Copy>(heard: &[&str], expected: &[(String, T)]) -> Vec<Option<T>> {
     let (n, m) = (heard.len(), expected.len());
     // d[i][j]: the cost of heard[..i] against expected[..j].
     let mut d = vec![vec![0f32; m + 1]; n + 1];
@@ -103,7 +113,7 @@ fn between(heard: &[&str], expected: &[(String, Part)]) -> Option<(usize, usize)
         }
     }
     // Back from the end: which expected sound each heard one stood for.
-    let mut stood: Vec<Option<Part>> = vec![None; n];
+    let mut stood: Vec<Option<T>> = vec![None; n];
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
         if (d[i][j] - (d[i - 1][j - 1] + cost(heard[i - 1], &expected[j - 1].0))).abs() < 1e-4 {
@@ -116,9 +126,24 @@ fn between(heard: &[&str], expected: &[(String, Part)]) -> Option<(usize, usize)
             j -= 1;
         }
     }
-    let start = stood.iter().rposition(|p| *p == Some(Part::Before)).map(|k| k + 1).unwrap_or(0);
-    let end = stood.iter().position(|p| *p == Some(Part::After)).unwrap_or(n);
-    (start < end).then_some((start, end))
+    stood
+}
+
+/// Every word's sounds as heard, in order: what lies after the sounds lined up with the words
+/// before it and before those of the words after it. None for a word nothing was heard for.
+pub fn word_sounds<'a>(heard: &[&'a str], words: &[String], sounds: &dyn Fn(&str) -> String) -> Vec<Option<Vec<&'a str>>> {
+    let mut expected: Vec<(String, usize)> = vec![];
+    for (i, w) in words.iter().enumerate() {
+        expected.extend(to_heard(&sounds(w)).into_iter().map(|s| (s, i)));
+    }
+    let stood = line_up(heard, &expected);
+    (0..words.len())
+        .map(|w| {
+            let start = stood.iter().rposition(|p| p.is_some_and(|k| k < w)).map(|k| k + 1).unwrap_or(0);
+            let end = stood.iter().position(|p| p.is_some_and(|k| k > w)).unwrap_or(heard.len());
+            (start < end && stood[start..end].iter().any(|p| *p == Some(w))).then(|| heard[start..end].to_vec())
+        })
+        .collect()
 }
 
 /// Edit distance between two strings, by character.
@@ -161,6 +186,15 @@ mod tests {
 
     fn toks(s: &str) -> Vec<&'static str> {
         s.split(' ').map(|t| super::super::TOKENS.iter().find(|x| **x == t).copied().unwrap_or("")).collect()
+    }
+
+    #[test]
+    fn each_word_gets_its_own_sounds() {
+        let heard: Vec<&str> = "m a ɪ n e ɪ m ɪ z m u h a m m a d".split(' ').collect();
+        let words: Vec<String> = ["my", "name", "is", "muhammad"].iter().map(|w| w.to_string()).collect();
+        let got = word_sounds(&heard, &words, &guide);
+        let joined: Vec<String> = got.iter().map(|w| w.as_ref().map(|s| s.concat()).unwrap_or_default()).collect();
+        assert_eq!(joined, ["maɪ", "neɪm", "ɪz", "muhammad"]);
     }
 
     #[test]

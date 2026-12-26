@@ -509,6 +509,12 @@ impl Model {
         let _ = self.pronouncer(v.british);
     }
 
+    /// The American English guide's phonemes alone, without the user's own words (projord-ai's
+    /// pronunciation card compares native speakers with the guide itself).
+    pub fn guide_phonemes(&self, text: &str) -> Result<String> {
+        Ok(self.pronouncer(false)?.phonemes(text))
+    }
+
     /// Every line Pano says comes through here: words the user says their own way (their name,
     /// own_words.rs) are said with the sounds learned from them, before the guide.
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {

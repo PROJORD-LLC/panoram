@@ -579,12 +579,13 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    if matches!(std::env::args().nth(1).as_deref(), Some("--say-lines" | "--hear-list" | "--speech-quantize")) {
+    if matches!(std::env::args().nth(1).as_deref(), Some("--say-lines" | "--hear-list" | "--hear-words" | "--speech-quantize")) {
         let a: Vec<String> = std::env::args().collect();
         let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
         let r = match arg(1) {
             "--say-lines" => hearing_tools::say_lines(arg(2), arg(3)),
             "--hear-list" => hearing_tools::hear_list(arg(2), arg(3)),
+            "--hear-words" => hearing_tools::hear_words(arg(2), arg(3)),
             _ => hearing_tools::quantize(arg(2), arg(3), a.get(4).map(String::as_str).unwrap_or(hearing_tools::DEFAULT_KIND)),
         };
         match r {

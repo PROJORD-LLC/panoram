@@ -29,7 +29,7 @@ pub const SOURCES: [&str; 1] = [REPO];
 pub const SHA256: &str = "b04f219ac22ba108d6fbaea16917d6b188e96780415fd6a3c356559519f3d03b";
 
 /// Longest clip it hears: its position tables cover 20 s.
-const MAX_SAMPLES: usize = 15 * 16_000;
+pub const MAX_SAMPLES: usize = 15 * 16_000;
 
 /// The recognizer's sounds, by number (its tokens.txt). 0 is "nothing new here" (CTC's blank),
 /// 3 the start of a word.
