@@ -135,6 +135,15 @@ pub(crate) fn stop_over_pano(heard: &str, pano_said: &[String]) -> bool {
     crate::router::is_stop_phrase(heard) && !crate::voice::only_said_words(heard, pano_said)
 }
 
+/// Said over Pano, but the person's own words: with Pano's words taken out, at least two words are
+/// left that Pano didn't say. Its own voice coming back is only its words; "No, call me Muhammad"
+/// said over "Should I call you Jordan?" was dropped as Pano's voice (Dec 25, 2026).
+pub(crate) fn own_words_over_pano(heard: &str, pano_said: &[String]) -> bool {
+    let left = crate::voice::strip_echo(heard, pano_said);
+    let words = left.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    words >= 2 && !crate::voice::only_said_words(&left, pano_said)
+}
+
 /// Whether the sound, heard again without Whisper's prompt, starts with the same word.
 fn heard_again_same(stt: &mut Stt, pcm16: &[f32], heard: &str) -> bool {
     let first = |t: &str| {
@@ -546,6 +555,11 @@ fn run(
                     if talked_over && !talked_over_at.get().is_some_and(|t| t + Duration::from_millis(PREROLL_MS as u64) >= started) {
                         ui.log(format!("Taken over Pano's voice: \"{text}\" is a stop"));
                     }
+                    let own = over_pano && !talked_over && own_words_over_pano(&text, &echo.recently_said());
+                    if own {
+                        ui.log(format!("Taken over Pano's voice: \"{text}\" has words Pano didn't say"));
+                    }
+                    let talked_over = talked_over || own;
                     if over_pano && !talked_over {
                         // Dropped by every step as Pano's own voice: in the log, to tell when it wasn't.
                         ui.log(format!("Heard while Pano was speaking (not taken): \"{text}\""));
@@ -851,6 +865,16 @@ pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn own_words_said_over_pano_are_taken_and_its_own_voice_is_not() {
+        let said = vec!["Should I call you Jordan?".to_string()];
+        assert!(own_words_over_pano("No, call me Muhammad.", &said));
+        assert!(!own_words_over_pano("Should I call you Jordan?", &said));
+        assert!(!own_words_over_pano("call you Jordan", &said));
+        assert!(!own_words_over_pano("Muhammad.", &said)); // one word: could be a mishearing
+    }
     use super::sounds_unfinished;
 
     /// What the voice detection makes of `pcm` (16 kHz): the stretches it opened, and whether
