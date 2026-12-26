@@ -3,7 +3,8 @@
 //! thumps far better than loudness and pitch alone: a game's bass thumps opened the bubble and came
 //! out as "Click the search bar." (Dec 24, 2026).
 //!
-//! `assets/speaking.bin` is made by projord-ai `training/speaking/export.py`: the network's
+//! `assets/speaking.bin` is made by projord-ai `training/speaking/export.py` from Silero's own
+//! weights, or by `training/speaking/release.py` from a version retrained on Projord's PC: the network's
 //! weights at half precision, without the short-time Fourier transform's, which are a Hann window
 //! times a discrete Fourier transform and computed here. Every 512 samples (32 ms) it gives the
 //! chance that they're speech, carrying a little memory (an LSTM's) from one to the next.
@@ -260,8 +261,10 @@ fn sigmoid(x: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The original model's answers (onnxruntime, full precision) on hiss, Pano saying "Pano,
-    /// open Chrome." and made-up bass thumps, from export.py.
+    /// The answers of the model in assets/speaking.bin on hiss, Pano saying "Pano, open Chrome."
+    /// and made-up bass thumps, written beside it by projord-ai: from Silero's original model
+    /// (export.py, onnxruntime at full precision), or from a retrained version at the precision the
+    /// file stores (training/speaking/release.py).
     #[test]
     fn matches_the_original() {
         let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
