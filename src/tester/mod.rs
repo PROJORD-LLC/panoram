@@ -25,8 +25,8 @@
 //! password field, password manager, private window or blocked program in front; without the words
 //! in front of a mail, messaging or money window.
 //!
-//! A clip's files are locked as they're written, with a key held only in memory. When the clip
-//! ends, it's thinned and every file is sealed for Projord (lock.rs): from then on nothing on this
+//! A clip is thinned as it's recorded (thin.rs) and its files are locked as they're written, with a
+//! key held only in memory. When the clip ends, every file is sealed for Projord (lock.rs): from then on nothing on this
 //! computer can read it, only Projord's tester service, which opens each file as it arrives. Only
 //! a small picture and the clip's description (program, window title, time) stay readable here,
 //! for listing and deleting it.
@@ -54,6 +54,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::lock;
+use crate::recorder::{Quality, DETAIL_FILE, VIDEO_FILE};
 
 pub(crate) mod censor;
 mod events;
@@ -62,7 +63,7 @@ pub(crate) mod os;
 mod procs;
 pub mod said;
 mod session;
-mod thin;
+pub(crate) mod thin;
 mod member;
 mod record;
 mod upload;
@@ -86,8 +87,10 @@ pub const TERMS_VERSION: u32 = training_terms_version!();
 pub const TERMS_URL: &str = crate::config::legal_page!("training-terms", training_terms_version!());
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
-/// Video bitrate of a clip as sent, at about 20 frames a second (more when more frames are kept).
-const BITRATE: u32 = 160_000;
+/// How a clip's video is encoded: at the same quality as the 160 kb/s H.264 it replaced, or better,
+/// in the same size or smaller (docs/optimization-plan.md, section 2). The cap counts 20 frames
+/// a second, so a busy moment that keeps every frame may take more a second.
+const VIDEO_QUALITY: Quality = Quality { crf: 40, max_kbps: 128 };
 /// The Training Program takes every new picture the screen shows, as often as the monitor
 /// refreshes, up to this many a second; when nothing changes, a frame at least every FLOOR, so
 /// what's pressed keeps being written down. Before a clip is sent, calm stretches are thinned to
@@ -99,8 +102,8 @@ const FLOOR: Duration = Duration::from_millis(50);
 /// window when there's none. The trainer's data.DETAIL and DETAIL_SHARE.
 pub const DETAIL_SIZE: u32 = 128;
 pub const DETAIL_SHARE: f64 = 0.15;
-/// The squares' video bitrate, as sent at about 20 a second: they're under half the pixels.
-const DETAIL_BITRATE: u32 = 80_000;
+/// The squares' video, likewise against the 80 kb/s H.264 it replaced: they're under half the pixels.
+const DETAIL_QUALITY: Quality = Quality { crf: 37, max_kbps: 64 };
 /// A clip ends after this long, so uploads come in small pieces.
 const CLIP_MAX: Duration = Duration::from_secs(10 * 60);
 /// Clips shorter than this (a quick glance at a window) are dropped.
@@ -178,23 +181,20 @@ pub fn shutdown() {
     while !SHUT_DONE.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Clips still being sealed skip thinning, so they're done in a moment: their key is in memory
-    // only, so one not sealed before Panoram closes is lost.
-    CLOSING.store(true, Ordering::Relaxed);
+    // Clips still being sealed are done in a moment: their key is in memory only, so one not
+    // sealed before Panoram closes is lost.
     while PREPARING.load(Ordering::Relaxed) > 0 && t.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// Panoram is closing: clips being sealed skip thinning.
-static CLOSING: AtomicBool = AtomicBool::new(false);
 /// Clips finished and waiting to be sealed, or being sealed.
 static PREPARING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A finished clip, its description and the key its files are locked with, to be sealed.
 type Job = (PathBuf, serde_json::Value, [u8; 32]);
 
-/// Hands a finished clip to the one thread that thins and seals clips, one at a time.
+/// Hands a finished clip to the one thread that seals clips, one at a time.
 fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
     static TX: Mutex<Option<crossbeam_channel::Sender<Job>>> = Mutex::new(None);
     let mut g = TX.lock().unwrap_or_else(|e| e.into_inner());
@@ -203,7 +203,7 @@ fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
         let _ = std::thread::Builder::new().name("tester-seal".into()).spawn(move || {
             for (dir, meta, mut key) in rx {
                 let id = dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                let done = lock::To::projord().and_then(|to| prepare(&dir, meta, Some(&key), &to, &CLOSING));
+                let done = lock::To::projord().and_then(|to| prepare(&dir, meta, Some(&key), &to));
                 key.fill(0);
                 if let Err(e) = done {
                     crate::logs::append("train", &format!("couldn't seal {id}, so it's deleted: {e:#}"));
@@ -222,51 +222,31 @@ fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
     }
 }
 
-/// The files sent for a clip, in the order they're sent (meta.json last).
-const FILES: [&str; 5] = ["video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", "meta.json"];
+/// The names a clip's videos have had: AV1 now, H.264 in clips recorded before it. A clip has
+/// one set; the files it doesn't have are skipped.
+const VIDEOS: [&str; 4] = [VIDEO_FILE, DETAIL_FILE, "video.h264", "detail.h264"];
 
-/// Turns a finished clip into what's sent: thinned (unless Panoram is closing), every file sealed
-/// as `to` says (Projord's key), meta.json last, then its picture and description kept here.
-/// `key` opens the clip's files; None for a clip from before locking, whose open files are
-/// overwritten once their sealed copies are in.
-fn prepare(dir: &std::path::Path, meta: serde_json::Value, key: Option<&[u8; 32]>, to: &lock::To, stop: &AtomicBool) -> Result<()> {
+/// The files sent for a clip, in the order they're sent (meta.json last); ones a clip doesn't
+/// have are skipped.
+const FILES: [&str; 7] = [VIDEO_FILE, DETAIL_FILE, "video.h264", "detail.h264", keyframes::FILE, "frames.jsonl", "meta.json"];
+
+/// Turns a finished clip into what's sent: every file sealed as `to` says (Projord's key),
+/// meta.json last, then its description kept here. A clip is thinned as it's recorded, so its
+/// files are sealed as they are. `key` opens the clip's files; None for a clip from before
+/// locking, whose open files are overwritten once their sealed copies are in.
+fn prepare(dir: &std::path::Path, meta: serde_json::Value, key: Option<&[u8; 32]>, to: &lock::To) -> Result<()> {
     if dir.join("meta.thin.json").exists() {
         return thin::finish(dir);
     }
-    // What's listed here, and its picture, while the video can still be read.
     write_listing(dir, &meta);
-    if !dir.join("thumb.jpg").exists() {
-        if let Some(img) = lock::read_file(&dir.join("video.h264"), key).ok().and_then(|v| picture(&v)) {
-            let _ = img.save(dir.join("thumb.jpg"));
+    for f in VIDEOS.into_iter().chain(["frames.jsonl"]) {
+        let from = dir.join(f);
+        if from.exists() {
+            let mut out = lock::FileOut::create(&dir.join(f.replace('.', ".thin.")), to)?;
+            std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
+            out.finish()?;
         }
     }
-    let thinned = if meta.get("thinned").is_none() && !stop.load(Ordering::Relaxed) {
-        thin::thin_to(dir, &meta, BITRATE, DETAIL_BITRATE, key, to, stop)
-    } else {
-        Err(anyhow!("not thinned"))
-    };
-    let meta = match thinned {
-        Ok((m, before, after)) => {
-            crate::logs::append("train", &format!("thinned {}: {before} frames to {after}", dir.display()));
-            m
-        }
-        Err(e) => {
-            // Sealed as it is: more frames than needed, but nothing lost.
-            if meta.get("thinned").is_none() {
-                crate::logs::append("train", &format!("sending {} unthinned: {e:#}", dir.display()));
-            }
-            for f in ["video.h264", "detail.h264", "frames.jsonl"] {
-                let from = dir.join(f);
-                if from.exists() {
-                    let mut out = lock::FileOut::create(&dir.join(f.replace('.', ".thin.")), to)?;
-                    std::io::copy(&mut lock::open_file(&from, key)?, &mut out)?;
-                    out.finish()?;
-                }
-            }
-            meta
-        }
-    };
-    // The full-size keyframes aren't thinned: sealed as they are.
     let from = dir.join(keyframes::FILE);
     if from.exists() {
         let mut out = lock::FileOut::create(&dir.join(keyframes::FILE.replace('.', ".thin.")), to)?;
@@ -369,12 +349,13 @@ fn read_resume(dir: &std::path::Path, with: &[u8; 32]) -> Result<Resume> {
 /// Cuts a clip back to its checkpoint: each file to its length there, files it didn't have yet
 /// removed, and what an unfinished seal left removed.
 fn cut_to(dir: &std::path::Path, files: &[(String, u64)]) -> Result<()> {
-    for need in ["video.h264", "frames.jsonl"] {
-        if !files.iter().any(|(f, _)| f == need) {
-            bail!("its checkpoint has no {need}");
-        }
+    if !files.iter().any(|(f, _)| f == VIDEO_FILE || f == "video.h264") {
+        bail!("its checkpoint has no video");
     }
-    for f in ["video.h264", "detail.h264", "frames.jsonl", keyframes::FILE] {
+    if !files.iter().any(|(f, _)| f == "frames.jsonl") {
+        bail!("its checkpoint has no frames.jsonl");
+    }
+    for f in VIDEOS.into_iter().chain(["frames.jsonl", keyframes::FILE]) {
         let path = dir.join(f);
         match files.iter().find(|(n, _)| n == f) {
             Some((_, len)) => {
@@ -517,8 +498,8 @@ mod tests {
     impl Fake {
         fn new(dir: PathBuf) -> Fake {
             let key = lock::new_key().unwrap();
-            let clip = crate::recorder::Clip::create_to(&dir, WIDTH, HEIGHT, BITRATE, 20.0, lock::To::Local(key))
-                .and_then(|c| c.with_detail(&dir, DETAIL_SIZE, DETAIL_BITRATE))
+            let clip = crate::recorder::Clip::create_to(&dir, WIDTH, HEIGHT, VIDEO_QUALITY, lock::To::Local(key))
+                .and_then(|c| c.with_detail(&dir, DETAIL_SIZE, DETAIL_QUALITY))
                 .unwrap();
             let kf = keyframes::Writer::new(&dir, Some(key));
             Fake { dir, key, clip, kf }
@@ -534,30 +515,24 @@ mod tests {
             }
         }
 
-        /// A checkpoint, as the recorder makes one every CHECKPOINT.
-        fn checkpoint(&mut self, with: &[u8; 32]) {
+        /// A checkpoint, as the recorder makes one every CHECKPOINT. The frames it holds.
+        fn checkpoint(&mut self, with: &[u8; 32]) -> u64 {
             let (files, keys) = checkpoint_files(&mut self.clip, &self.kf).unwrap();
             let mut meta = serde_json::json!({
                 "tester": true, "program": "Notepad", "window_title": "notes.txt - Notepad", "started": "2026-12-23T12:00:00-05:00",
-                "seconds_recorded": self.clip.seconds(), "frames": self.clip.frames, "fps": 20,
+                "seconds_recorded": self.clip.seconds(), "frames": self.clip.written, "fps": 20,
             });
             if let Some(k) = keys {
                 meta["keyframes"] = k;
             }
             write_resume(&self.dir, with, &Resume { key: self.key, meta, files }).unwrap();
+            self.clip.written
         }
     }
 
-    /// Pictures in a video, as thinning counts them.
+    /// Pictures in a video: its whole packets.
     fn pictures(video: &[u8]) -> usize {
-        let mut dec = openh264::decoder::Decoder::new().unwrap();
-        let mut n = 0;
-        for nal in openh264::nal_units(video) {
-            if let Ok(Some(_)) = dec.decode(nal) {
-                n += 1;
-            }
-        }
-        n
+        panoram_av1::ivf::packets(video).map(|p| p.len()).unwrap_or(0)
     }
 
     /// Frame lines in frames.jsonl (gaps aren't frames).
@@ -570,8 +545,8 @@ mod tests {
     fn assert_whole(dir: &std::path::Path, meta: &serde_json::Value, key: &[u8; 32]) -> usize {
         let frames = meta["frames"].as_u64().unwrap() as usize;
         assert_eq!(meta["recovered"], true);
-        assert_eq!(pictures(&lock::read_file(&dir.join("video.h264"), Some(key)).unwrap()), frames, "video");
-        assert_eq!(pictures(&lock::read_file(&dir.join("detail.h264"), Some(key)).unwrap()), frames, "close-ups");
+        assert_eq!(pictures(&lock::read_file(&dir.join(VIDEO_FILE), Some(key)).unwrap()), frames, "video");
+        assert_eq!(pictures(&lock::read_file(&dir.join(DETAIL_FILE), Some(key)).unwrap()), frames, "close-ups");
         assert_eq!(rows(&lock::read_file(&dir.join("frames.jsonl"), Some(key)).unwrap()), frames, "inputs");
         match meta.get("keyframes") {
             Some(k) => assert_eq!(lock::read_file(&dir.join(keyframes::FILE), Some(key)).unwrap().len() as u64, k["bytes"].as_u64().unwrap()),
@@ -588,10 +563,14 @@ mod tests {
         let root = crate::user_dirs::fresh("tester-recover");
         let with = lock::new_key().unwrap();
         let mut f = Fake::new(root.join("20261223-120000-notepad"));
-        for i in 1..=47 {
+        let mut held = 0;
+        for i in 1..=127 {
             f.frame();
-            if i % 20 == 0 {
-                f.checkpoint(&with);
+            if i % 50 == 0 {
+                // Encoding runs on its own threads: a moment for it to catch up, as between real
+                // frames.
+                std::thread::sleep(Duration::from_millis(300));
+                held = f.checkpoint(&with);
                 // The keyframes' own checkpoint is made on their thread, between pictures.
                 std::thread::sleep(Duration::from_millis(700));
             }
@@ -604,7 +583,7 @@ mod tests {
         // another computer's key, sealed files all written, a finished clip, what's said waiting.
         let none = root.join("20261223-110000-paint");
         std::fs::create_dir_all(&none).unwrap();
-        std::fs::write(none.join("video.h264"), b"x").unwrap();
+        std::fs::write(none.join(VIDEO_FILE), b"x").unwrap();
         let mut short = Fake::new(root.join("20261223-110500-word"));
         short.frame();
         short.checkpoint(&with);
@@ -618,7 +597,7 @@ mod tests {
         drop(other);
         let sealing = root.join("20261223-111500-mail");
         std::fs::create_dir_all(&sealing).unwrap();
-        std::fs::write(sealing.join("video.thin.h264"), b"sealed").unwrap();
+        std::fs::write(sealing.join("video.thin.ivf"), b"sealed").unwrap();
         std::fs::write(sealing.join("meta.thin.json"), b"sealed").unwrap();
         std::fs::write(sealing.join(RESUME), b"old").unwrap();
         let done = root.join("20261223-100000-chrome");
@@ -631,22 +610,25 @@ mod tests {
         assert_eq!(jobs.len(), 1, "{:?}", jobs.iter().map(|j| j.0.clone()).collect::<Vec<_>>());
         let (d, meta, k) = &jobs[0];
         assert_eq!((d, k), (&dir, &key));
-        assert_eq!(assert_whole(d, meta, k), 40, "cut to the last checkpoint");
+        // Frames still in the encoder at a checkpoint aren't in it yet: it holds up to about 40
+        // pictures before their packets come out.
+        assert!(held > 50 && held <= 100, "{held}");
+        assert_eq!(assert_whole(d, meta, k), held as usize, "cut to the last checkpoint");
         assert_eq!(meta["keyframes"]["count"], 1, "the keyframe from before the checkpoint");
         for gone in [&none, &short_dir, &other_dir] {
             assert!(!gone.exists(), "{} kept", gone.display());
         }
-        assert!(sealing.join("meta.json").exists() && sealing.join("video.h264").exists() && !sealing.join(RESUME).exists());
+        assert!(sealing.join("meta.json").exists() && sealing.join(VIDEO_FILE).exists() && !sealing.join(RESUME).exists());
         assert!(done.join("meta.json").exists() && !done.join(RESUME).exists());
         assert!(root.join(said::STAGED).exists(), "what's said is left to said.rs");
 
         // Sealed as any clip is (to a key of the test's own here), then listed to send.
         let out = lock::new_key().unwrap();
-        prepare(d, meta.clone(), Some(k), &lock::To::Local(out), &AtomicBool::new(false)).unwrap();
+        prepare(d, meta.clone(), Some(k), &lock::To::Local(out)).unwrap();
         let sealed: serde_json::Value = serde_json::from_slice(&lock::read_file(&d.join("meta.json"), Some(&out)).unwrap()).unwrap();
         assert_eq!(sealed["recovered"], true);
-        let kept = pictures(&lock::read_file(&d.join("video.h264"), Some(&out)).unwrap());
-        assert_eq!(rows(&lock::read_file(&d.join("frames.jsonl"), Some(&out)).unwrap()), kept, "still paired after thinning");
+        let kept = pictures(&lock::read_file(&d.join(VIDEO_FILE), Some(&out)).unwrap());
+        assert_eq!(rows(&lock::read_file(&d.join("frames.jsonl"), Some(&out)).unwrap()), kept, "still paired after sealing");
         assert!(!d.join(RESUME).exists(), "the checkpoint goes once it's sealed");
         let listed = scan_in(&root);
         assert!(listed.iter().any(|p| p.id == "20261223-120000-notepad" && !p.sent && p.program == "Notepad"));
@@ -691,7 +673,7 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         let (d, meta, k) = &jobs[0];
         let frames = assert_whole(d, meta, k);
-        assert!(frames >= 40 && frames % 20 == 0, "cut to a checkpoint: {frames} frames");
+        assert!(frames > 20, "cut to a checkpoint: {frames} frames");
         let id = said::testing::recover(&root).expect("the sentences were kept");
         let conv = root.join(&id);
         assert!(lock::sealed_for_projord(&conv.join("meta.json")));
@@ -707,7 +689,7 @@ mod tests {
         // Still settling when killed: kept as far as it was known.
         assert_eq!((said[1]["text"].as_str(), said[1]["replied"].as_bool(), said[1].get("outcome")), (Some("what's the weather"), Some(false), None));
 
-        prepare(d, meta.clone(), Some(k), &lock::To::projord().unwrap(), &AtomicBool::new(false)).unwrap();
+        prepare(d, meta.clone(), Some(k), &lock::To::projord().unwrap()).unwrap();
         assert!(sealed(d));
         let listed = scan_in(&root);
         let ids: Vec<(&str, bool)> = listed.iter().map(|p| (p.id.as_str(), p.sent)).collect();
@@ -736,7 +718,7 @@ mod tests {
             f.frame();
             if f.clip.frames % 20 == 0 {
                 f.checkpoint(&with);
-                if f.clip.frames == 40 {
+                if f.clip.frames == 100 {
                     println!("READY");
                     let _ = std::io::stdout().flush();
                 }
@@ -820,7 +802,7 @@ mod tests {
         let rect = (m.x().unwrap(), m.y().unwrap(), m.width().unwrap(), m.height().unwrap());
         let hz = refresh_hz(rect).min(MAX_CAPTURE_FPS);
         let dir = std::env::temp_dir().join(format!("panoram-capture-test-{}", std::process::id()));
-        let mut clip = Clip::create_at(&dir, WIDTH, HEIGHT, BITRATE * hz / 20, hz as f64).unwrap().with_detail(&dir, DETAIL_SIZE, DETAIL_BITRATE * hz / 20).unwrap();
+        let mut clip = Clip::create(&dir, WIDTH, HEIGHT, VIDEO_QUALITY).unwrap().with_detail(&dir, DETAIL_SIZE, DETAIL_QUALITY).unwrap().thinned();
         let mut g = Grabber::at(hz);
         let inputs = Default::default();
         let mut run = |seconds: f64, paced: bool| {
@@ -907,39 +889,39 @@ mod tests {
         let (_, public) = lock::tests::recipient();
         let to = lock::To::Key("t9".into(), public);
         let lines = "{\"t\":0,\"keys\":[\"SECRET-KEYS\"]}\n{\"t\":25}\n{\"t\":50}\n";
-        let video = b"\0\0\0\x01SECRET-PIXELS-not-really-h264".repeat(500);
+        let video = b"DKIF SECRET-PIXELS-not-really-av1".repeat(500);
 
         // Locked as recorded.
         let dir = temp("locked");
         let key = lock::new_key().unwrap();
         let local = lock::To::Local(key);
-        lock::write_file(&dir.join("video.h264"), &local, &video).unwrap();
-        lock::write_file(&dir.join("detail.h264"), &local, &video).unwrap();
+        lock::write_file(&dir.join(VIDEO_FILE), &local, &video).unwrap();
+        lock::write_file(&dir.join(DETAIL_FILE), &local, &video).unwrap();
         lock::write_file(&dir.join("frames.jsonl"), &local, lines.as_bytes()).unwrap();
         lock::write_file(&dir.join(keyframes::FILE), &local, b"SECRET-KEYFRAME").unwrap();
         nothing_readable_before(&dir);
-        prepare(&dir, meta(), Some(&key), &to, &AtomicBool::new(false)).unwrap();
+        prepare(&dir, meta(), Some(&key), &to).unwrap();
         nothing_readable(&dir, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
         assert!(dir.join(keyframes::FILE).exists(), "the keyframes are sent too");
         let listing: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("list.json")).unwrap()).unwrap();
         assert_eq!(listing["program"], "Notes");
         assert!(listing.get("secret_field").is_none());
 
-        // From before locking: open files, sealed and the open ones overwritten.
+        // From before locking (and before AV1): open files, sealed and the open ones overwritten.
         let old = temp("old");
         std::fs::write(old.join("video.h264"), &video).unwrap();
         std::fs::write(old.join("frames.jsonl"), lines).unwrap();
         std::fs::write(old.join(keyframes::FILE), "SECRET-KEYFRAME").unwrap();
         std::fs::write(old.join("meta.json"), meta().to_string()).unwrap();
-        prepare(&old, meta(), None, &to, &AtomicBool::new(true)).unwrap();
+        prepare(&old, meta(), None, &to).unwrap();
         nothing_readable(&old, &["SECRET-KEYS", "SECRET-PIXELS", "SECRET-META", "SECRET-KEYFRAME"]);
-        assert!(!old.join("detail.h264").exists());
+        assert!(old.join("video.h264").exists() && !old.join("detail.h264").exists() && !old.join(VIDEO_FILE).exists());
 
         // The wrong key: nothing is sealed, and the caller deletes the clip.
         let wrong = temp("wrong");
-        lock::write_file(&wrong.join("video.h264"), &local, &video).unwrap();
+        lock::write_file(&wrong.join(VIDEO_FILE), &local, &video).unwrap();
         lock::write_file(&wrong.join("frames.jsonl"), &local, lines.as_bytes()).unwrap();
-        assert!(prepare(&wrong, meta(), Some(&lock::new_key().unwrap()), &to, &AtomicBool::new(true)).is_err());
+        assert!(prepare(&wrong, meta(), Some(&lock::new_key().unwrap()), &to).is_err());
         assert!(!wrong.join("meta.json").exists(), "not ready to send");
         for d in [dir, old, wrong] {
             let _ = std::fs::remove_dir_all(d);
@@ -948,47 +930,59 @@ mod tests {
 
     /// While recording, the files are already locked: nothing in them reads as what was recorded.
     fn nothing_readable_before(dir: &std::path::Path) {
-        for f in ["video.h264", "detail.h264", "frames.jsonl"] {
+        for f in [VIDEO_FILE, DETAIL_FILE, "frames.jsonl"] {
             let bytes = std::fs::read(dir.join(f)).unwrap();
             assert!(lock::is_locked(&bytes));
             assert!(!bytes.windows(11).any(|w| w == b"SECRET-KEYS" || w == b"SECRET-PIXE"), "{f}");
         }
     }
 
-    /// A real clip, recorded locked, then thinned and sealed: meta.json (opened with the test's
-    /// private key, as Projord's service would) says it was thinned.
+    /// A real clip, recorded locked and thinned as it's recorded, then sealed: opened with the
+    /// test's private key, as Projord's service would, its video, squares and lines still pair
+    /// frame for frame, and meta.json says it was thinned.
     #[test]
     fn real_clip_thinned_and_sealed() {
         let (private, public) = lock::tests::recipient();
         let dir = temp("real");
         let key = lock::new_key().unwrap();
-        let mut clip = crate::recorder::Clip::create_to(&dir, 256, 144, 320_000, 40.0, lock::To::Local(key)).unwrap().with_detail(&dir, 128, 160_000).unwrap();
+        let mut clip = crate::recorder::Clip::create_to(&dir, WIDTH, HEIGHT, VIDEO_QUALITY, lock::To::Local(key))
+            .and_then(|c| c.with_detail(&dir, DETAIL_SIZE, DETAIL_QUALITY))
+            .unwrap()
+            .thinned()
+            .with_thumb(dir.join("thumb.jpg"));
         for i in 0..200u32 {
-            let rgb: Vec<u8> = (0..256 * 144u32).flat_map(|p| [((p % 256 + i * 3) % 256) as u8, ((p / 256 + i) % 256) as u8, (i % 256) as u8]).collect();
-            let sq: Vec<u8> = (0..128 * 128u32).flat_map(|p| [(p % 128) as u8, (i % 256) as u8, 200]).collect();
+            clip.clock = Some(i as u64 * 25);
+            let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|p| [((p % 256 + i * 3) % 256) as u8, ((p / 256 + i) % 256) as u8, (i % 256) as u8]).collect();
+            let sq: Vec<u8> = (0..DETAIL_SIZE * DETAIL_SIZE).flat_map(|p| [(p % 128) as u8, (i % 256) as u8, 200]).collect();
             clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &Default::default(), None).unwrap();
         }
         assert_eq!(clip.local_key(), Some(key));
+        clip.flush().unwrap();
+        let (captured, busy) = clip.thin_counts().unwrap();
+        let frames = clip.written;
         clip.finish().unwrap();
         nothing_readable_before_real(&dir);
-        let meta = serde_json::json!({ "program": "Test", "seconds_recorded": 5.0, "fps": 40.0, "frames": 200 });
-        prepare(&dir, meta, Some(&key), &lock::To::Key("t9".into(), public), &AtomicBool::new(false)).unwrap();
+        // Video, squares and lines pair frame for frame (sealing copies them as they are).
+        let mine = |f: &str| lock::read_file(&dir.join(f), Some(&key)).unwrap();
+        assert_eq!(pictures(&mine(VIDEO_FILE)) as u64, frames, "video");
+        assert_eq!(pictures(&mine(DETAIL_FILE)) as u64, frames, "squares");
+        assert_eq!(rows(&mine("frames.jsonl")) as u64, frames, "lines");
+        let meta = serde_json::json!({ "program": "Test", "seconds_recorded": 5.0, "fps": 40, "frames": frames,
+            "thinned": { "captured_frames": captured, "captured_fps": 40, "busy_frames": busy } });
+        prepare(&dir, meta, Some(&key), &lock::To::Key("t9".into(), public)).unwrap();
         nothing_readable(&dir, &["\"keys\""]);
-        assert!(dir.join("thumb.jpg").exists(), "its picture was made before sealing");
-        let mut opened = String::new();
+        assert!(dir.join("thumb.jpg").exists(), "its picture was made while recording");
+        let mut opened = vec![];
         use std::io::Read;
-        lock::Opener::new(lock::Unlock::Private(private, public), std::fs::File::open(dir.join("meta.json")).unwrap())
-            .unwrap()
-            .read_to_string(&mut opened)
-            .unwrap();
-        let m: serde_json::Value = serde_json::from_str(&opened).unwrap();
+        lock::Opener::new(lock::Unlock::Private(private, public), std::fs::File::open(dir.join("meta.json")).unwrap()).unwrap().read_to_end(&mut opened).unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&opened).unwrap();
         assert_eq!(m["thinned"]["captured_frames"], 200, "{m}");
-        assert!(m["frames"].as_u64().unwrap() > 0);
+        assert!(frames > 80 && frames < 150, "calm: about half kept, {frames}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn nothing_readable_before_real(dir: &std::path::Path) {
-        for f in ["video.h264", "detail.h264", "frames.jsonl"] {
+        for f in [VIDEO_FILE, DETAIL_FILE, "frames.jsonl"] {
             let bytes = std::fs::read(dir.join(f)).unwrap();
             assert!(lock::is_locked(&bytes), "{f} written in the open");
             assert!(!bytes.windows(4).any(|w| w == b"\"dx\""), "{f}");

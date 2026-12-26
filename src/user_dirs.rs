@@ -333,6 +333,7 @@ mod tests {
         // (file, what it may contain, why)
         const ALLOWED: &[(&str, &str, &str)] = &[
             ("clip/os_windows.rs", "var_os(\"LOCALAPPDATA\"", "a test finds ffmpeg.exe where winget installs it, and only runs it"),
+            ("tester/thin.rs", "var_os(\"LOCALAPPDATA\"", "a test finds ffprobe.exe where winget installs it, and only runs it"),
         ];
         let vars = ["LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"];
         let mut patterns = vec!["dirs::".to_string()];

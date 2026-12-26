@@ -143,7 +143,10 @@ fn share(n: u64, of: u64) -> f64 {
 /// A clip's description as it stands: what close() keeps in meta.json, and each checkpoint
 /// keeps in case Panoram ends before then. `session`: the session part (session.rs).
 fn clip_meta(o: &Open, session: Option<serde_json::Value>, keys: Option<serde_json::Value>) -> serde_json::Value {
-    let frames = o.clip.frames;
+    // Frames on the disk whole: at a checkpoint, what it holds; at the end, all of them.
+    let frames = o.clip.written;
+    // Pictures taken, and of them the busy moments kept whole (thin.rs).
+    let (captured, busy) = o.clip.thin_counts().unwrap_or((frames, 0));
     let (seconds, real_fps) = (o.clip.seconds(), o.clip.real_fps());
     // Who did each step, and the requests made meanwhile (crate::actor).
     let actors = o.clip.actor_meta(o.started.timestamp_millis(), chrono::Local::now().timestamp_millis());
@@ -159,10 +162,10 @@ fn clip_meta(o: &Open, session: Option<serde_json::Value>, keys: Option<serde_js
         "fps_kept": real_fps,
         "seconds_left_out": o.excluded_s.round(),
         "idle_frames_left_out": o.idle_skipped,
-        // Shares of the frames kept: the service drops clips that can't teach anything.
+        // Shares of the pictures taken: the service drops clips that can't teach anything.
         "quality": {
-            "input_share": share(o.input_frames, frames),
-            "changing_share": share(o.changing_frames, frames),
+            "input_share": share(o.input_frames, captured),
+            "changing_share": share(o.changing_frames, captured),
         },
         "frames": frames,
         "fps": o.hz,
@@ -175,8 +178,10 @@ fn clip_meta(o: &Open, session: Option<serde_json::Value>, keys: Option<serde_js
             "typing_hidden_frames": o.censor.typing_hidden,
             "places": o.censor.places,
         },
-        "video": { "file": "video.h264", "codec": "h264", "width": WIDTH, "height": HEIGHT },
-        "detail": { "file": "detail.h264", "codec": "h264", "size": DETAIL_SIZE, "share": DETAIL_SHARE },
+        // Thinned as it was recorded: calm moments at half the frames, busy ones whole (thin.rs).
+        "thinned": { "captured_frames": captured, "captured_fps": o.hz, "busy_frames": busy },
+        "video": { "file": VIDEO_FILE, "codec": "av1", "width": WIDTH, "height": HEIGHT },
+        "detail": { "file": DETAIL_FILE, "codec": "av1", "size": DETAIL_SIZE, "share": DETAIL_SHARE },
         "captured_size": [o.capture_size.0, o.capture_size.1],
         "inputs": INPUTS_NOTE,
         "os": std::env::consts::OS,
@@ -232,9 +237,14 @@ fn checkpoint(o: &mut Open) {
 }
 
 fn close(open: Option<Open>) {
-    let Some(o) = open else { return };
-    let seconds = o.clip.seconds();
+    let Some(mut o) = open else { return };
     let dir = folder().join(&o.id);
+    // Every frame written first, so its description counts them all.
+    if o.clip.flush().is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let seconds = o.clip.seconds();
     let key = o.clip.local_key();
     let mut meta = clip_meta(&o, None, None);
     let resume = o.resume;
@@ -251,12 +261,12 @@ fn close(open: Option<Open>) {
         meta["keyframes"] = k;
         meta["keyframes_note"] = serde_json::json!(keyframes::NOTE);
     }
-    // Thinned and sealed for Projord on its own thread; meta.json is written last.
+    // Sealed for Projord on its own thread; meta.json is written last.
     match key {
         Some(k) => {
             // Finished: its last checkpoint is all of it, in case Panoram ends while it's sealed.
             if let Some(locked_with) = resume {
-                let files = ["video.h264", "detail.h264", "frames.jsonl", keyframes::FILE]
+                let files = [VIDEO_FILE, DETAIL_FILE, "frames.jsonl", keyframes::FILE]
                     .iter()
                     .filter_map(|f| Some((f.to_string(), std::fs::metadata(dir.join(f)).ok()?.len())))
                     .collect();
@@ -542,14 +552,11 @@ fn censor_picture(
 fn open_clip(s: &Seen, hwnd: Wid, hz: u32, size: (u32, u32), place: Option<censor::Place>, host: Option<&str>) -> Result<Open> {
     let started = chrono::Local::now();
     let id = format!("{}-{}", started.format("%Y%m%d-%H%M%S"), ascii_slug(&s.program));
-    // The bitrate grows with the frame rate (it's sent at about 20 a second), so
-    // thinning starts from pictures as good as it sends.
     let dir = folder().join(&id);
-    let k = hz as f64 / 20.0;
-    let (video_bps, detail_bps) = ((BITRATE as f64 * k) as u32, (DETAIL_BITRATE as f64 * k) as u32);
-    // Locked as it's written, with a key held only in memory until it's sealed.
-    let made = lock::new_key().and_then(|k| Clip::create_to(&dir, WIDTH, HEIGHT, video_bps, hz as f64, lock::To::Local(k)));
-    let clip = made.and_then(|c| c.with_detail(&dir, DETAIL_SIZE, detail_bps))?;
+    // Locked as it's written, with a key held only in memory until it's sealed; thinned as it's
+    // recorded, so only the frames sent are encoded.
+    let made = lock::new_key().and_then(|k| Clip::create_to(&dir, WIDTH, HEIGHT, VIDEO_QUALITY, lock::To::Local(k)));
+    let clip = made.and_then(|c| c.with_detail(&dir, DETAIL_SIZE, DETAIL_QUALITY)).map(|c| c.thinned().with_thumb(dir.join("thumb.jpg")))?;
     // Locked with the clip's key, like its other files.
     let keyframes = keyframes::Writer::new(&dir, clip.local_key());
     Ok(Open {

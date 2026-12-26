@@ -111,27 +111,6 @@ pub(super) fn forget_pending() {
     }
 }
 
-/// A picture from about five seconds into a video.
-pub(super) fn picture(video: &[u8]) -> Option<image::RgbImage> {
-    let mut dec = openh264::decoder::Decoder::new().ok()?;
-    let mut picked: Option<image::RgbImage> = None;
-    let mut n = 0;
-    for nal in openh264::nal_units(video) {
-        if let Ok(Some(pic)) = dec.decode(nal) {
-            use openh264::formats::YUVSource;
-            let (w, h) = pic.dimensions();
-            let mut rgb = vec![0u8; w * h * 3];
-            pic.write_rgb8(&mut rgb);
-            picked = image::RgbImage::from_raw(w as u32, h as u32, rgb);
-            n += 1;
-            if n >= 100 {
-                break;
-            }
-        }
-    }
-    picked
-}
-
 /// Deletes a clip: here, and from Projord's storage if it was sent. A clip that is uploading right
 /// now is deleted on the service once its upload finishes (see upload_loop).
 pub fn delete(id: &str) -> Result<()> {
@@ -230,7 +209,7 @@ pub fn upload_check() -> Result<String> {
     }
     let id = "20000101-000000-upload-check".to_string();
     let dir = folder().join(&id);
-    let mut clip = crate::recorder::Clip::create(&dir, WIDTH, HEIGHT, BITRATE)?;
+    let mut clip = crate::recorder::Clip::create(&dir, WIDTH, HEIGHT, VIDEO_QUALITY)?;
     for i in 0..120u32 {
         let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|p| [(i * 2) as u8, (p % 256) as u8, 90]).collect();
         clip.add(&rgb, &Default::default(), None)?;
@@ -238,7 +217,7 @@ pub fn upload_check() -> Result<String> {
     clip.finish()?;
     let meta = serde_json::json!({ "program": "upload check", "seconds_recorded": 6.0, "finished_unix": 0 });
     std::fs::write(dir.join("meta.json"), meta.to_string())?;
-    prepare(&dir, meta, None, &lock::To::projord()?, &AtomicBool::new(false))?;
+    prepare(&dir, meta, None, &lock::To::projord()?)?;
     let p = scan().into_iter().find(|p| p.id == id).ok_or_else(|| anyhow!("clip not found"))?;
     let up = upload(&p, &token);
     let _ = std::fs::remove_dir_all(&dir);
@@ -327,11 +306,11 @@ pub(super) fn upload_loop() {
         for p in due {
             set_upload(Some(format!("sending {}", p.program)));
             let dir = folder().join(&p.id);
-            // A clip from before locking is thinned and sealed first, like a new one.
+            // A clip from before locking is sealed first, like a new one.
             if !sealed(&dir) {
                 let plain = std::fs::read_to_string(dir.join("meta.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
                 let done = match plain {
-                    Some(meta) => lock::To::projord().and_then(|to| prepare(&dir, meta, None, &to, &CLOSING)),
+                    Some(meta) => lock::To::projord().and_then(|to| prepare(&dir, meta, None, &to)),
                     None => Err(anyhow!("its description can't be read")),
                 };
                 forget_pending();
@@ -358,10 +337,9 @@ pub(super) fn upload_loop() {
                             crate::logs::append("train", &format!("{} wasn't kept: {reason}", p.id));
                         }
                         None => {
-                            let _ = std::fs::remove_file(dir.join("video.h264"));
-                            let _ = std::fs::remove_file(dir.join("detail.h264"));
-                            let _ = std::fs::remove_file(dir.join(keyframes::FILE));
-                            let _ = std::fs::remove_file(dir.join("frames.jsonl"));
+                            for f in FILES.into_iter().filter(|f| *f != "meta.json") {
+                                let _ = std::fs::remove_file(dir.join(f));
+                            }
                             let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
                             let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
                             with(true, |s| {

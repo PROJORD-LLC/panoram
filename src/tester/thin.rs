@@ -1,6 +1,6 @@
-//! Thinning a clip before it's sent. The Training Program captures every new picture the screen
-//! shows, up to the monitor's refresh rate (meta.json's "fps"); what's sent keeps every frame
-//! around busy moments and about 20 a second elsewhere.
+//! Thinning a clip as it's recorded. The Training Program captures every new picture the screen
+//! shows, up to the monitor's refresh rate (meta.json's "fps"); what's kept is every frame around
+//! busy moments and about 20 a second elsewhere.
 //!
 //! A moment is busy when the keys or mouse buttons held change, something is pressed, or the mouse
 //! moves fast. Every frame from half a second before it to a quarter second after is kept, so the
@@ -8,20 +8,15 @@
 //! was pressed) go to the next frame kept, so nothing the player did is lost, and so do who made
 //! them ("actor") and whether the person was correcting Pano ("correction").
 //!
-//! A clip's detail squares (detail.h264, one per frame) are thinned the same way.
-//!
-//! The thinned files are written next to the originals, sealed for Projord (lock.rs) as they're
-//! written, and swapped in at the end, with meta.json last (tester.rs `prepare`). The originals are
-//! read with the clip's key, which is held in memory only.
+//! Frames wait here half a second, until what comes after them is known, and only the kept ones
+//! are encoded (recorder.rs `Clip::thinned`): the video is made once, at the quality it's sent at,
+//! and pictures left out cost nothing. A clip's detail squares are kept or left out with their
+//! frames. The decisions are the same as thinning the whole clip afterwards (`keep_mask`; the test
+//! `streaming_matches_the_whole_clip`).
 
-use anyhow::{anyhow, bail, Result};
-use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
-use openh264::OpenH264API;
 use serde_json::{json, Value};
-use crate::lock::{read_file, FileOut, To};
-use std::io::Write;
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The calm rate: a frame is kept when this long has passed since the last kept one.
 const CALM_MS: f64 = 45.0;
@@ -31,20 +26,34 @@ const AFTER_MS: f64 = 250.0;
 /// Mouse movement this fast (counts per 50 ms, the trainer's unit) makes a moment busy.
 const FAST_MOUSE: f64 = 24.0;
 
-/// Which rows to keep, from the rows alone (gap lines are None).
+fn t_of(r: &Value) -> f64 {
+    r["t"].as_f64().unwrap_or(0.0)
+}
+
+/// Keys and buttons held, told apart (the arrow key and the mouse button are both "left").
+fn held(r: &Value) -> Vec<String> {
+    let mut v: Vec<String> = ["keys", "buttons"]
+        .iter()
+        .flat_map(|k| r[*k].as_array().cloned().unwrap_or_default().into_iter().map(move |x| (k, x)))
+        .filter_map(|(k, x)| x.as_str().map(|s| format!("{k}:{s}")))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Whether frame `r` at `now`, holding `h`, is a busy moment after the frame before (`prev`).
+fn busy_step(prev: &(f64, Vec<String>), r: &Value, now: f64, h: &[String]) -> bool {
+    let dt = (now - prev.0).clamp(10.0, 500.0);
+    let speed = r["dx"].as_f64().unwrap_or(0.0).abs().max(r["dy"].as_f64().unwrap_or(0.0).abs()) * 50.0 / dt;
+    let pressed = r["pressed"].as_array().is_some_and(|p| !p.is_empty());
+    h != prev.1.as_slice() || pressed || speed >= FAST_MOUSE
+}
+
+/// Which rows of a whole clip to keep (gap lines are None), and how many kept were busy: what
+/// [`Thinner`] decides frame by frame.
+#[cfg(test)]
 fn keep_mask(rows: &[Option<Value>]) -> (Vec<bool>, u64) {
     let frames: Vec<(usize, &Value)> = rows.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| (i, r))).collect();
-    let t = |r: &Value| r["t"].as_f64().unwrap_or(0.0);
-    let held = |r: &Value| {
-        // Buttons are told apart from keys: the arrow key and the mouse button are both "left".
-        let mut v: Vec<String> = ["keys", "buttons"]
-            .iter()
-            .flat_map(|k| r[*k].as_array().cloned().unwrap_or_default().into_iter().map(move |x| (k, x)))
-            .filter_map(|(k, x)| x.as_str().map(|s| format!("{k}:{s}")))
-            .collect();
-        v.sort();
-        v
-    };
     // Busy moments, and where each segment (between gaps) starts.
     let mut busy_t = vec![];
     let mut starts = vec![false; rows.len()];
@@ -56,13 +65,10 @@ fn keep_mask(rows: &[Option<Value>]) -> (Vec<bool>, u64) {
             continue;
         };
         starts[i] = after_gap;
-        let (now, h) = (t(r), held(r));
+        let (now, h) = (t_of(r), held(r));
         if !after_gap {
-            let (pt, ph) = prev.as_ref().map(|(a, b)| (*a, b.clone())).unwrap_or((now, h.clone()));
-            let dt = (now - pt).clamp(10.0, 500.0);
-            let speed = r["dx"].as_f64().unwrap_or(0.0).abs().max(r["dy"].as_f64().unwrap_or(0.0).abs()) * 50.0 / dt;
-            let pressed = r["pressed"].as_array().is_some_and(|p| !p.is_empty());
-            if h != ph || pressed || speed >= FAST_MOUSE {
+            let p = prev.clone().unwrap_or((now, h.clone()));
+            if busy_step(&p, r, now, &h) {
                 busy_t.push(now);
             }
         }
@@ -72,7 +78,7 @@ fn keep_mask(rows: &[Option<Value>]) -> (Vec<bool>, u64) {
     let mut keep = vec![false; rows.len()];
     let (mut last_kept, mut b, mut busy_kept) = (f64::NEG_INFINITY, 0usize, 0u64);
     for &(i, r) in &frames {
-        let now = t(r);
+        let now = t_of(r);
         while b < busy_t.len() && busy_t[b] + AFTER_MS < now {
             b += 1;
         }
@@ -109,206 +115,189 @@ fn set_actors(out: &mut Value, who: &[String]) {
     }
 }
 
-fn encoder(bitrate: u32, kept_fps: f64, capture_fps: f64) -> Result<Encoder> {
-    let config = EncoderConfig::new()
-        .bitrate(BitRate::from_bps((bitrate as f64 * (kept_fps / 20.0).max(1.0)) as u32))
-        .max_frame_rate(FrameRate::from_hz(capture_fps as f32))
-        .rate_control_mode(RateControlMode::Quality)
-        .skip_frames(false);
-    Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))
+/// A frame on its way to the video: its line (frames.jsonl), its picture and its detail square,
+/// and whether something was left out just before it (a gap: the line before it says so, and the
+/// video starts a key frame there).
+pub struct Frame {
+    pub line: Value,
+    pub rgb: Vec<u8>,
+    pub square: Option<Vec<u8>>,
+    pub gap_before: bool,
 }
 
-/// Thins a plain clip in `dir` in place, unless that's done already (tests). Returns frames before
-/// and after.
-#[cfg(test)]
-pub fn thin(dir: &Path, bitrate: u32, detail_bitrate: u32) -> Result<Option<(u64, u64)>> {
-    if dir.join("meta.thin.json").exists() {
-        finish(dir)?;
-        return Ok(None);
-    }
-    let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json"))?)?;
-    if meta.get("thinned").is_some() {
-        return Ok(None);
-    }
-    let (meta, before, after) = thin_to(dir, &meta, bitrate, detail_bitrate, None, &To::Plain, &AtomicBool::new(false))?;
-    std::fs::write(dir.join("meta.thin.json"), serde_json::to_string_pretty(&meta)?)?;
-    finish(dir)?;
-    Ok(Some((before, after)))
+struct Waiting {
+    frame: Frame,
+    /// First frame of the clip or after a gap: always kept.
+    start: bool,
 }
 
-/// Thins the clip in `dir`, whose files are locked with `key` (or plain, from before locking),
-/// into `*.thin.*` files written as `to` says. Returns the new meta.json (not written: the caller
-/// writes it last) and frames before and after. Stops early, with an error, once `stop` is set.
-/// `bitrate` and `detail_bitrate` are for about 20 frames a second, raised when more are kept.
-pub fn thin_to(dir: &Path, meta: &Value, bitrate: u32, detail_bitrate: u32, key: Option<&[u8; 32]>, to: &To, stop: &AtomicBool) -> Result<(Value, u64, u64)> {
-    let mut meta = meta.clone();
-    // Clips from before capture followed the screen say 40.
-    let capture_fps = meta["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(40.0);
-    let rows: Vec<Option<Value>> = String::from_utf8(read_file(&dir.join("frames.jsonl"), key)?)?
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str::<Value>(l).ok().filter(|v| v["gap"] != true))
-        .collect();
-    let (keep, busy_kept) = keep_mask(&rows);
-    let captured = rows.iter().filter(|r| r.is_some()).count() as u64;
-    let kept = keep.iter().filter(|k| **k).count() as u64;
-    let seconds = meta["seconds_recorded"].as_f64().unwrap_or(captured as f64 / capture_fps).max(1.0);
-    let kept_fps = kept as f64 / seconds;
+/// Inputs of frames left out, waiting for the next frame kept.
+#[derive(Default)]
+struct Folded {
+    dx: i64,
+    dy: i64,
+    wheel: i64,
+    pressed: Vec<Value>,
+    actors: Vec<String>,
+    correction: Value,
+}
 
-    // The video, re-encoded with only the kept frames.
-    let stream = read_file(&dir.join("video.h264"), key)?;
-    let mut dec = openh264::decoder::Decoder::new().map_err(|e| anyhow!("video decoder: {e}"))?;
-    let mut enc = encoder(bitrate, kept_fps, capture_fps)?;
-    let mut video = FileOut::create(&dir.join("video.thin.h264"), to)?;
-    // The detail squares, decoded in step with the frames.
-    let squares = match dir.join("detail.h264").exists() {
-        true => Some(read_file(&dir.join("detail.h264"), key)?),
-        false => None,
-    };
-    let mut detail = match &squares {
-        Some(bytes) => Some((
-            openh264::nal_units(bytes),
-            openh264::decoder::Decoder::new().map_err(|e| anyhow!("video decoder: {e}"))?,
-            encoder(detail_bitrate, kept_fps, capture_fps)?,
-            FileOut::create(&dir.join("detail.thin.h264"), to)?,
-        )),
-        None => None,
-    };
-    let mut lines = FileOut::create(&dir.join("frames.thin.jsonl"), to)?;
+/// Decides frame by frame which frames to keep, half a second after each (see the top).
+pub struct Thinner {
+    waiting: VecDeque<Waiting>,
+    /// Busy moments not yet behind every waiting frame, oldest first.
+    busy: VecDeque<f64>,
+    prev: Option<(f64, Vec<String>)>,
+    after_gap: bool,
+    last_kept: f64,
+    folded: Folded,
+    /// A gap line is due before the next frame kept.
+    gap_due: bool,
+    written: u64,
+    /// Frames kept for being near a busy moment.
+    pub busy_kept: u64,
+}
 
-    // Row indexes of the frames, in video order.
-    let order: Vec<usize> = rows.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|_| i)).collect();
-    let mut picture = 0usize;
-    let mut written = 0u64;
-    // Inputs of frames left out since the last kept one.
-    let (mut dx, mut dy, mut wheel, mut pressed) = (0i64, 0i64, 0i64, Vec::<Value>::new());
-    // Who made those inputs, and the correction they were part of.
-    let (mut folded, mut correction) = (Vec::<String>::new(), Value::Null);
-    let mut gap_before = vec![false; rows.len()];
-    let mut g = false;
-    for (i, r) in rows.iter().enumerate() {
-        if r.is_none() {
-            g = true;
-        } else {
-            gap_before[i] = g;
-            g = false;
+impl Default for Thinner {
+    fn default() -> Thinner {
+        Thinner {
+            waiting: VecDeque::new(),
+            busy: VecDeque::new(),
+            prev: None,
+            after_gap: true,
+            last_kept: f64::NEG_INFINITY,
+            folded: Folded::default(),
+            gap_due: false,
+            written: 0,
+            busy_kept: 0,
         }
     }
-    let mut pending_gap: Option<Value> = None;
-    for nal in openh264::nal_units(&stream) {
-        if stop.load(Ordering::Relaxed) {
-            bail!("Panoram is closing");
+}
+
+impl Thinner {
+    /// Takes the next frame (its line's "t" in ms, never earlier than the last one's). Returns
+    /// the frames now decided and kept, in order, with "i" numbering them in the video and the
+    /// inputs of frames left out folded in.
+    pub fn push(&mut self, frame: Frame) -> Vec<Frame> {
+        let (now, h) = (t_of(&frame.line), held(&frame.line));
+        let start = self.after_gap || frame.gap_before;
+        if !start {
+            let p = self.prev.clone().unwrap_or((now, h.clone()));
+            if busy_step(&p, &frame.line, now, &h) {
+                self.busy.push_back(now);
+            }
         }
-        let Ok(Some(pic)) = dec.decode(nal) else { continue };
-        let Some(&i) = order.get(picture) else { break };
-        picture += 1;
-        let r = rows[i].as_ref().expect("a frame row");
-        if gap_before[i] {
+        self.prev = Some((now, h));
+        self.after_gap = false;
+        self.waiting.push_back(Waiting { frame, start });
+        self.decide(Some(now))
+    }
+
+    /// The clip ends: every frame still waiting is decided.
+    pub fn finish(&mut self) -> Vec<Frame> {
+        self.decide(None)
+    }
+
+    /// Decides the waiting frames no busy moment can still reach: more than BEFORE_MS before
+    /// `now` (all of them when the clip ends).
+    fn decide(&mut self, now: Option<f64>) -> Vec<Frame> {
+        let mut out = vec![];
+        while let Some(w) = self.waiting.front() {
+            if now.is_some_and(|n| n <= t_of(&w.frame.line) + BEFORE_MS) {
+                break;
+            }
+            let w = self.waiting.pop_front().expect("a waiting frame");
+            if let Some(f) = self.one(w) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    fn one(&mut self, w: Waiting) -> Option<Frame> {
+        let Waiting { mut frame, start } = w;
+        let t = t_of(&frame.line);
+        while self.busy.front().is_some_and(|b| b + AFTER_MS < t) {
+            self.busy.pop_front();
+        }
+        let busy = self.busy.front().is_some_and(|b| b - BEFORE_MS <= t);
+        if start {
+            self.last_kept = f64::NEG_INFINITY;
+        }
+        let keep = busy || start || t - self.last_kept >= CALM_MS;
+        if keep {
+            self.last_kept = t;
+            self.busy_kept += busy as u64;
+        }
+        let r = &frame.line;
+        if frame.gap_before {
             // What was left out before a gap belongs to frames before it.
-            (dx, dy, wheel) = (0, 0, 0);
-            pressed.clear();
-            folded.clear();
-            correction = Value::Null;
-            pending_gap = Some(json!({ "gap": true, "t": r["t"] }));
+            self.folded = Folded::default();
+            self.gap_due = true;
         }
         let rdx = r["dx"].as_i64().unwrap_or(0);
         let rdy = r["dy"].as_i64().unwrap_or(0);
         let rwheel = r["wheel"].as_i64().unwrap_or(0);
         let rpressed = r["pressed"].as_array().cloned().unwrap_or_default();
-        if let Some(gap) = pending_gap.as_ref().filter(|_| keep[i]) {
-            if written > 0 {
-                writeln!(lines, "{gap}")?;
-                enc.force_intra_frame();
-                if let Some((_, _, denc, _)) = detail.as_mut() {
-                    denc.force_intra_frame();
-                }
-            }
-            pending_gap = None;
-        }
-        // This frame's square: decoded either way, to stay in step; written if the frame is kept.
-        if let Some((nals, ddec, denc, dout)) = detail.as_mut() {
-            loop {
-                let Some(nal) = nals.next() else { bail!("detail.h264 has fewer pictures than video.h264") };
-                if let Ok(Some(sq)) = ddec.decode(nal) {
-                    if keep[i] {
-                        let encoded = denc.encode(&sq).map_err(|e| anyhow!("video encoder: {e}"))?;
-                        dout.write_all(&encoded.to_vec())?;
-                    }
-                    break;
-                }
-            }
-        }
-        if !keep[i] {
+        let f = &mut self.folded;
+        if !keep {
             if rdx != 0 || rdy != 0 || rwheel != 0 || !rpressed.is_empty() {
                 for a in actors_of(r) {
-                    if !folded.contains(&a) {
-                        folded.push(a);
+                    if !f.actors.contains(&a) {
+                        f.actors.push(a);
                     }
                 }
-                if correction.is_null() {
-                    correction = r["correction"].clone();
+                if f.correction.is_null() {
+                    f.correction = r["correction"].clone();
                 }
             }
-            dx += rdx;
-            dy += rdy;
-            wheel += rwheel;
+            f.dx += rdx;
+            f.dy += rdy;
+            f.wheel += rwheel;
             for p in rpressed {
-                if !pressed.contains(&p) {
-                    pressed.push(p);
+                if !f.pressed.contains(&p) {
+                    f.pressed.push(p);
                 }
             }
-            continue;
+            return None;
         }
-        let encoded = enc.encode(&pic).map_err(|e| anyhow!("video encoder: {e}"))?;
-        video.write_all(&encoded.to_vec())?;
-        let mut out = r.clone();
-        out["i"] = json!(written);
-        out["dx"] = json!(dx + rdx);
-        out["dy"] = json!(dy + rdy);
-        out["wheel"] = json!(wheel + rwheel);
+        // A gap line only between frames kept, not before the first.
+        frame.gap_before = std::mem::take(&mut self.gap_due) && self.written > 0;
+        let mut out = frame.line.clone();
+        out["i"] = json!(self.written);
+        out["dx"] = json!(f.dx + rdx);
+        out["dy"] = json!(f.dy + rdy);
+        out["wheel"] = json!(f.wheel + rwheel);
         for p in rpressed {
-            if !pressed.contains(&p) {
-                pressed.push(p);
+            if !f.pressed.contains(&p) {
+                f.pressed.push(p);
             }
         }
-        out["pressed"] = Value::Array(std::mem::take(&mut pressed));
-        if !folded.is_empty() && r.get("actor").is_some() {
+        out["pressed"] = Value::Array(std::mem::take(&mut f.pressed));
+        if !f.actors.is_empty() && r.get("actor").is_some() {
             let mut who = actors_of(r);
-            for a in folded.drain(..) {
+            for a in f.actors.drain(..) {
                 if !who.contains(&a) {
                     who.push(a);
                 }
             }
             set_actors(&mut out, &who);
         }
-        folded.clear();
-        if out.get("correction").is_none() && !correction.is_null() {
-            out["correction"] = std::mem::take(&mut correction);
+        if out.get("correction").is_none() && !f.correction.is_null() {
+            out["correction"] = std::mem::take(&mut f.correction);
         }
-        correction = Value::Null;
-        (dx, dy, wheel) = (0, 0, 0);
-        writeln!(lines, "{out}")?;
-        written += 1;
+        *f = Folded::default();
+        self.written += 1;
+        frame.line = out;
+        Some(frame)
     }
-    video.finish()?;
-    lines.finish()?;
-    if let Some((_, _, _, dout)) = detail.take() {
-        dout.finish()?;
-    }
-
-    meta["frames"] = json!(written);
-    meta["fps_kept"] = json!((written as f64 / seconds * 10.0).round() / 10.0);
-    meta["thinned"] = json!({
-        "captured_frames": captured,
-        "captured_fps": capture_fps,
-        "busy_frames": busy_kept,
-    });
-    Ok((meta, captured, written))
 }
 
-/// Swaps the thinned files in, meta.json last.
-pub fn finish(dir: &Path) -> Result<()> {
+/// Swaps the sealed files in (tester.rs `prepare` writes them as `*.thin.*`), meta.json last.
+pub fn finish(dir: &Path) -> anyhow::Result<()> {
     for (from, to) in [
+        ("video.thin.ivf", crate::recorder::VIDEO_FILE),
+        ("detail.thin.ivf", crate::recorder::DETAIL_FILE),
         ("video.thin.h264", "video.h264"),
         ("detail.thin.h264", "detail.h264"),
         ("frames.thin.jsonl", "frames.jsonl"),
@@ -320,6 +309,34 @@ pub fn finish(dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Pictures in a video as ffprobe counts them by decoding it; None when ffprobe isn't installed.
+#[cfg(test)]
+pub fn ffmpeg_count(path: &Path) -> Option<usize> {
+    let mut candidates = vec![std::path::PathBuf::from("ffprobe")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            std::path::PathBuf::from(local)
+                .join(r"Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffprobe.exe"),
+        );
+    }
+    for probe in candidates {
+        let mut c = std::process::Command::new(&probe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        let args = ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"];
+        if let Ok(o) = c.args(args).arg(path).stdin(std::process::Stdio::null()).output() {
+            if o.status.success() {
+                return String::from_utf8_lossy(&o.stdout).trim().parse().ok();
+            }
+        }
+    }
+    eprintln!("skipped decoding: ffprobe isn't installed");
+    None
 }
 
 #[cfg(test)]
@@ -351,74 +368,173 @@ mod tests {
         assert_eq!(keep, vec![true, false, false, true, false]);
     }
 
-    /// A real clip through the encoder, thinned, decoded again: frames and lines must still pair up.
-    /// `PANORAM_THIN_DIR` keeps it there (to load it in the trainer). `cargo test --release thin -- --ignored`
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn real_clip() {
-        let dir = std::env::var("PANORAM_THIN_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("panoram-thin-test"));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (w, h) = (256u32, 144u32);
-        let mut clip = crate::recorder::Clip::create_at(&dir, w, h, 320_000, 40.0).unwrap().with_detail(&dir, 128, 160_000).unwrap();
-        let n = 400; // 10 s at 40 a second
-        for i in 0..n {
-            if i == 200 {
-                clip.gap();
+    /// The old way, for comparison: the whole clip's rows thinned at once (`keep_mask`), with the
+    /// inputs of frames left out folded into the next kept, and a gap line before the first
+    /// frame kept after a gap.
+    fn thin_whole(rows: &[Option<Value>]) -> Vec<Value> {
+        let (keep, _) = keep_mask(rows);
+        let mut out = vec![];
+        let (mut dx, mut dy, mut wheel, mut pressed) = (0i64, 0i64, 0i64, Vec::<Value>::new());
+        let (mut folded, mut correction) = (Vec::<String>::new(), Value::Null);
+        let mut gap_before = false;
+        let mut pending_gap: Option<Value> = None;
+        let mut written = 0u64;
+        for (i, row) in rows.iter().enumerate() {
+            let Some(r) = row else {
+                gap_before = true;
+                continue;
+            };
+            if std::mem::take(&mut gap_before) {
+                (dx, dy, wheel) = (0, 0, 0);
+                pressed.clear();
+                folded.clear();
+                correction = Value::Null;
+                pending_gap = Some(json!({ "gap": true, "t": r["t"] }));
             }
-            let rgb: Vec<u8> = (0..w * h).flat_map(|p| [((p % w + i * 3) % 256) as u8, ((p / w + i) % 256) as u8, (i % 256) as u8]).collect();
-            let sq: Vec<u8> = (0..128 * 128).flat_map(|p| [(p % 128) as u8, (i % 256) as u8, 200]).collect();
-            clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &Default::default(), None).unwrap();
-        }
-        clip.finish().unwrap();
-        // Inputs: a key held from 3 s to 3.5 s, a tap at 8 s, mouse movement throughout.
-        let text = std::fs::read_to_string(dir.join("frames.jsonl")).unwrap();
-        let mut frame = 0;
-        let lines: Vec<String> = text
-            .lines()
-            .map(|l| {
-                let mut v: Value = serde_json::from_str(l).unwrap();
-                let t = frame as f64 * 25.0;
-                v["t"] = json!(t);
-                if v["gap"] == true {
-                    return v.to_string();
+            let (rdx, rdy, rwheel) = (r["dx"].as_i64().unwrap_or(0), r["dy"].as_i64().unwrap_or(0), r["wheel"].as_i64().unwrap_or(0));
+            let rpressed = r["pressed"].as_array().cloned().unwrap_or_default();
+            if let Some(gap) = pending_gap.as_ref().filter(|_| keep[i]) {
+                if written > 0 {
+                    out.push(gap.clone());
                 }
-                v["keys"] = json!(if (3000.0..3500.0).contains(&t) { vec!["d"] } else { vec![] });
-                v["pressed"] = json!(if t == 8000.0 { vec!["space"] } else { vec![] });
-                v["dx"] = json!(2);
-                frame += 1;
-                v.to_string()
-            })
-            .collect();
-        std::fs::write(dir.join("frames.jsonl"), lines.join("\n") + "\n").unwrap();
-        std::fs::write(dir.join("meta.json"), json!({ "program": "thin-test", "seconds_recorded": 10.0, "fps": 40.0 }).to_string()).unwrap();
+                pending_gap = None;
+            }
+            if !keep[i] {
+                if rdx != 0 || rdy != 0 || rwheel != 0 || !rpressed.is_empty() {
+                    for a in actors_of(r) {
+                        if !folded.contains(&a) {
+                            folded.push(a);
+                        }
+                    }
+                    if correction.is_null() {
+                        correction = r["correction"].clone();
+                    }
+                }
+                dx += rdx;
+                dy += rdy;
+                wheel += rwheel;
+                for p in rpressed {
+                    if !pressed.contains(&p) {
+                        pressed.push(p);
+                    }
+                }
+                continue;
+            }
+            let mut o = r.clone();
+            o["i"] = json!(written);
+            o["dx"] = json!(dx + rdx);
+            o["dy"] = json!(dy + rdy);
+            o["wheel"] = json!(wheel + rwheel);
+            for p in rpressed {
+                if !pressed.contains(&p) {
+                    pressed.push(p);
+                }
+            }
+            o["pressed"] = Value::Array(std::mem::take(&mut pressed));
+            if !folded.is_empty() && r.get("actor").is_some() {
+                let mut who = actors_of(r);
+                for a in folded.drain(..) {
+                    if !who.contains(&a) {
+                        who.push(a);
+                    }
+                }
+                set_actors(&mut o, &who);
+            }
+            folded.clear();
+            if o.get("correction").is_none() && !correction.is_null() {
+                o["correction"] = std::mem::take(&mut correction);
+            }
+            correction = Value::Null;
+            (dx, dy, wheel) = (0, 0, 0);
+            out.push(o);
+            written += 1;
+        }
+        out
+    }
 
-        let (before, after) = thin(&dir, 160_000, 80_000).unwrap().unwrap();
-        assert_eq!(before, n as u64);
-        assert!(after > 200 && after < 300, "kept {after}");
-        // Thinning again does nothing.
-        assert!(thin(&dir, 160_000, 80_000).unwrap().is_none());
-        // Every kept line has its picture, and movement adds up.
-        let rows: Vec<Value> = std::fs::read_to_string(dir.join("frames.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        let frames: Vec<&Value> = rows.iter().filter(|r| r["gap"] != true).collect();
-        assert_eq!(frames.len() as u64, after);
-        assert_eq!(rows.iter().filter(|r| r["gap"] == true).count(), 1);
-        let stream = std::fs::read(dir.join("video.h264")).unwrap();
-        let mut dec = openh264::decoder::Decoder::new().unwrap();
-        let pictures = openh264::nal_units(&stream).filter(|nal| matches!(dec.decode(nal), Ok(Some(_)))).count();
-        assert_eq!(pictures as u64, after);
-        let squares = std::fs::read(dir.join("detail.h264")).unwrap();
-        let mut dec = openh264::decoder::Decoder::new().unwrap();
-        let count = openh264::nal_units(&squares).filter(|nal| matches!(dec.decode(nal), Ok(Some(_)))).count();
-        assert_eq!(count as u64, after, "a square for every kept frame");
-        assert!(frames.iter().all(|r| r["detail"] == json!([0.5, 0.5])));
-        let moved: i64 = frames.iter().map(|r| r["dx"].as_i64().unwrap()).sum();
-        // All movement is kept except what came before the gap after the last frame kept there.
-        assert!(moved >= 2 * (n as i64) - 4, "movement {moved}");
-        assert!(frames.iter().any(|r| r["pressed"].as_array().unwrap().iter().any(|p| p == "space")));
-        let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap();
-        assert_eq!(meta["frames"], json!(after));
-        println!("kept {after} of {before} frames; meta {meta}");
+    /// The rows streamed through the Thinner: the lines it writes, gap lines included.
+    fn thin_streaming(rows: &[Option<Value>]) -> (Vec<Value>, Vec<usize>) {
+        let mut t = Thinner::default();
+        let (mut out, mut kept_pictures) = (vec![], vec![]);
+        let mut gap = false;
+        let mut take = |frames: Vec<Frame>, out: &mut Vec<Value>| {
+            for f in frames {
+                if f.gap_before {
+                    out.push(json!({ "gap": true, "t": f.line["t"] }));
+                }
+                kept_pictures.push(f.rgb[0] as usize + 256 * f.rgb[1] as usize);
+                out.push(f.line);
+            }
+        };
+        for (i, row) in rows.iter().enumerate() {
+            let Some(r) = row else {
+                gap = true;
+                continue;
+            };
+            // The picture carries the row's number, to check each kept line has its own.
+            let rgb = vec![(i % 256) as u8, (i / 256) as u8];
+            let f = Frame { line: r.clone(), rgb, square: None, gap_before: std::mem::take(&mut gap) };
+            take(t.push(f), &mut out);
+        }
+        take(t.finish(), &mut out);
+        (out, kept_pictures)
+    }
+
+    /// Random rows like a recording's: frames 3 to 60 ms apart, keys held and let go, taps, mouse
+    /// movement now and then fast, the wheel, gaps, and who acted.
+    fn random_rows(seed: u64, n: usize) -> Vec<Option<Value>> {
+        let mut x = seed;
+        let mut next = move |m: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % m
+        };
+        let (mut rows, mut t, mut keys) = (vec![], 0.0, Vec::<&str>::new());
+        for _ in 0..n {
+            if next(200) == 0 {
+                rows.push(None);
+                t += 2000.0;
+            }
+            t += 3.0 + next(58) as f64;
+            if next(40) == 0 {
+                if keys.is_empty() { keys.push("w") } else { keys.clear() }
+            }
+            let pressed: Vec<&str> = if next(60) == 0 { vec!["space"] } else { vec![] };
+            let dx = match next(10) { 0 => 40, 1..=4 => next(5) as i64 - 2, _ => 0 };
+            let mut r = json!({ "t": t, "keys": keys, "buttons": [], "pressed": pressed, "dx": dx, "dy": 0,
+                "wheel": if next(80) == 0 { 120 } else { 0 }, "actor": if next(30) == 0 { "pano" } else { "person" } });
+            if next(100) == 0 {
+                r["correction"] = json!("task-1");
+            }
+            rows.push(Some(r));
+        }
+        rows
+    }
+
+    #[test]
+    fn streaming_matches_the_whole_clip() {
+        for seed in 1..40u64 {
+            let rows = random_rows(seed * 7919, 1500);
+            let (streamed, pictures) = thin_streaming(&rows);
+            assert_eq!(streamed, thin_whole(&rows), "seed {seed}");
+            // Each kept line went with its own picture.
+            let (keep, _) = keep_mask(&rows);
+            let kept: Vec<usize> = (0..rows.len()).filter(|&i| keep[i]).collect();
+            assert_eq!(pictures, kept, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn frames_wait_half_a_second_then_go() {
+        let mut t = Thinner::default();
+        let frame = |ms: f64| Frame { line: row(ms, &[], 0).unwrap(), rgb: vec![], square: None, gap_before: false };
+        assert_eq!(t.push(frame(0.0)).len(), 0, "the first frame waits");
+        assert_eq!(t.push(frame(500.0)).len(), 0, "a busy moment at 500 ms could still reach it");
+        let out = t.push(frame(501.0));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].line["i"], 0);
+        assert_eq!(t.finish().len(), 1, "500 and 501 ms: one kept, one within the calm rate");
     }
 
     #[test]

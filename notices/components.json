@@ -193,6 +193,33 @@
       "texts": ["notices/texts/torchvision-LICENSE"]
     },
     {
+      "name": "SVT-AV1",
+      "what": "Encodes recordings' video in AV1 (av1/, built from its source).",
+      "ships": ["av1/build.rs"],
+      "by": "Alliance for Open Media",
+      "source": "https://gitlab.com/AOMediaCodec/SVT-AV1 (version 4.3.0)",
+      "licence": "BSD-3-Clause-Clear, with the Alliance for Open Media Patent License 1.0",
+      "texts": ["notices/texts/svt-av1-LICENSE", "notices/texts/svt-av1-PATENTS"]
+    },
+    {
+      "name": "FAST corner detector",
+      "what": "Part of SVT-AV1: finds corners in a picture to follow how it moves.",
+      "ships": ["av1/build.rs"],
+      "by": "Edward Rosten",
+      "source": "https://github.com/edrosten/fast-C-src (in SVT-AV1 as third_party/fastfeat)",
+      "licence": "BSD-3-Clause",
+      "texts": ["notices/texts/fastfeat-LICENSE"]
+    },
+    {
+      "name": "safestringlib",
+      "what": "Part of SVT-AV1 on macOS and Linux: bounds-checked string functions.",
+      "ships": ["av1/build.rs"],
+      "by": "Intel Corporation",
+      "source": "https://github.com/intel/safestringlib (in SVT-AV1 as third_party/safestringlib)",
+      "licence": "MIT",
+      "texts": ["notices/texts/safestringlib-LICENSE"]
+    },
+    {
       "name": "Inter",
       "what": "The typeface Pano's bubble is drawn in.",
       "ships": ["assets/fonts/Inter-SemiBold.ttf"],

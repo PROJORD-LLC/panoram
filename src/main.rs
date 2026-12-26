@@ -404,25 +404,18 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    // Decodes a recording and counts frames that differ from the one before:
-    // `Panoram --video-check <folder>`.
+    // Reads a recording's video (an open one, from the manual recorder) and counts its frames,
+    // their time span and size: `Panoram --video-check <folder>`.
     if std::env::args().nth(1).as_deref() == Some("--video-check") {
-        use openh264::formats::YUVSource;
         let dir = std::path::PathBuf::from(std::env::args().nth(2).unwrap_or_default());
-        let stream = std::fs::read(dir.join("video.h264")).unwrap_or_default();
-        let mut dec = openh264::decoder::Decoder::new().expect("decoder");
-        let (mut pictures, mut changed, mut prev): (u32, u32, Vec<u8>) = (0, 0, vec![]);
-        for nal in openh264::nal_units(&stream) {
-            if let Ok(Some(pic)) = dec.decode(nal) {
-                pictures += 1;
-                let y = pic.y().to_vec();
-                if !prev.is_empty() && y.iter().zip(&prev).filter(|(a, b)| a.abs_diff(**b) > 8).count() > 20 {
-                    changed += 1;
-                }
-                prev = y;
+        let file = std::fs::read(dir.join(recorder::VIDEO_FILE)).unwrap_or_default();
+        match panoram_av1::ivf::packets(&file) {
+            Some(p) => {
+                let ms = p.last().map(|l| l.0).unwrap_or(0).saturating_sub(p.first().map(|f| f.0).unwrap_or(0));
+                println!("{} frames over {:.1} s, {} bytes", p.len(), ms as f64 / 1000.0, file.len());
             }
+            None => println!("{} isn't a whole video", dir.join(recorder::VIDEO_FILE).display()),
         }
-        println!("{pictures} pictures decoded, {changed} differ from the one before");
         return Ok(());
     }
 
