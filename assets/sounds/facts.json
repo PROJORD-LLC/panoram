@@ -160,7 +160,7 @@
     "notes": "E3 G3 D3",
     "sources": [
       {
-        "file": "src/screen_guard.rs",
+        "file": "src/screen_guard/mod.rs",
         "start": "fn ask_on("
       },
       {

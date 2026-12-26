@@ -2,15 +2,15 @@
   "message": "needs_request",
   "sources": [
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/mod.rs",
       "start": "fn needs_request("
     },
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/permit.rs",
       "start": "pub fn request_schema("
     },
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/permit.rs",
       "start": "pub fn request("
     }
   ],

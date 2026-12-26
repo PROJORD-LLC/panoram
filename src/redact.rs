@@ -261,7 +261,7 @@ mod tests {
         let captures = ["capture_image(", "capture_region(", "VideoRecorder", "CGWindowListCreateImage(", "BitBlt(", "screen::capture_full(", "screen::region(", "Grabber::"];
         // Routes that redact (they must call this module), and routes whose pictures never leave
         // this computer and are never written, with why.
-        let redacts = ["screen.rs", "player.rs", "tester.rs"];
+        let redacts = ["screen.rs", "player.rs", "tester/record.rs"];
         let local_only: &[(&str, &str)] = &[
             ("recorder.rs", "the Training Program's and learned models' grabber: tester.rs censors every picture before it's written; skill.rs only feeds it to the model on this computer"),
             ("skill.rs", "a learned model looks at the screen on this computer; nothing is kept or sent"),
