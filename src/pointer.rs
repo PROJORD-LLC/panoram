@@ -465,7 +465,7 @@ mod imp {
         let half = size / 2;
 
         let hinst = GetModuleHandleW(std::ptr::null());
-        let class: Vec<u16> = "PanoramPointer".encode_utf16().chain(Some(0)).collect();
+        let class = crate::win32::wide("PanoramPointer");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
