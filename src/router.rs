@@ -373,9 +373,9 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
 ];
 
-/// `--router-check [rounds]`: sends a fixed set of sentences to Projord's AI, with and without
-/// thinking (PANORAM_ROUTER_THINK), alternating so both see the same conditions. Prints right
-/// answers, agreement, times and token counts.
+/// `--router-check [rounds]`: sends a fixed set of sentences (CASES) to Projord's AI with the
+/// router's instructions, as the app does after this computer's router. Prints right answers,
+/// times and token counts, and how many this computer's router is sure of on its own.
 pub fn check(rounds: usize) -> Result<String> {
     use crate::config::Config;
     fn label(i: &Intent) -> &'static str {
@@ -396,102 +396,66 @@ pub fn check(rounds: usize) -> Result<String> {
         let command = matches!(want, "command" | "chat" | "question");
         got == want || (command && (got == "quick" || got == "complex"))
     }
-    fn tokens(u: &serde_json::Value) -> (u64, u64) {
-        let n = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
-        // (all output tokens, thinking tokens), across the three services' names.
-        let out = n(&u["output_tokens"]) + n(&u["candidatesTokenCount"]) + n(&u["thoughtsTokenCount"]);
-        let think = n(&u["output_tokens_details"]["reasoning_tokens"]) + n(&u["thoughtsTokenCount"]);
-        (out, think)
-    }
     let cfg = Config::load();
-    let mut out = String::new();
-    {
-        let s = cfg.run_settings();
-        if !cfg.connected() {
-            return Ok("Not signed in to a Projord account: nothing to check.\n".into());
+    let s = cfg.run_settings();
+    if !cfg.connected() {
+        return Ok("Not signed in to a Projord account: nothing to check.\n".into());
+    }
+    // Only when this copy's agreement to the terms is confirmed, as the app checks at start.
+    crate::agreement::set_confirmed(cfg.terms_confirmed());
+    let (mut ok, mut errors, mut out_tokens, mut total) = (0usize, 0usize, 0u64, 0usize);
+    let mut times = Vec::new();
+    let mut models = std::collections::BTreeMap::<String, usize>::new();
+    let mut diffs = String::new();
+    let mut local_sure = 0usize;
+    for (recent, unf, utt, busy, _) in CASES.iter() {
+        let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
+        let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
+        if crate::local_router::sure_command(utt, &recent, &unf, busy.is_some(), false).is_some() {
+            local_sure += 1;
         }
-        // Only when this copy's agreement to the terms is confirmed, as the app checks at start.
-        crate::agreement::set_confirmed(cfg.terms_confirmed());
-        // [think?] -> (right, times ms, output tokens, thinking tokens, errors)
-        let mut stats: [(usize, Vec<f64>, u64, u64, usize); 2] = Default::default();
-        let mut same = 0;
-        let mut total = 0;
-        let mut diffs = String::new();
-        for round in 0..rounds {
-            for (k, (recent, unf, utt, busy, want)) in CASES.iter().enumerate() {
-                let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
-                let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
-                let user = prompt(&recent, &unf, utt, *busy, None);
-                let mut got = ["", ""];
-                // Alternate which goes first, so neither always gets a warm connection.
-                let order = if (round + k) % 2 == 0 { [0, 1] } else { [1, 0] };
-                for m in order {
-                    if m == 1 {
-                        std::env::set_var("PANORAM_ROUTER_THINK", "1");
+    }
+    for _ in 0..rounds {
+        for (recent, unf, utt, busy, want) in CASES.iter() {
+            let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
+            let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
+            let user = prompt(&recent, &unf, utt, *busy, None);
+            let t = std::time::Instant::now();
+            let r = llm::complete_text_reply(&s, &gate_system(), &user);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            total += 1;
+            match r {
+                Ok((text, v)) => {
+                    let l = label(&parse(&text, utt));
+                    if right(l, want) {
+                        ok += 1;
                     } else {
-                        std::env::remove_var("PANORAM_ROUTER_THINK");
+                        diffs.push_str(&format!("  wrong: \"{utt}\" want {want}, got {l}\n"));
                     }
-                    // Free keys allow few requests a minute (Gemini: 15); PANORAM_ROUTER_GAP_MS
-                    // spaces them out.
-                    if let Some(g) = std::env::var("PANORAM_ROUTER_GAP_MS").ok().and_then(|v| v.parse().ok()) {
-                        std::thread::sleep(std::time::Duration::from_millis(g));
-                    }
-                    let t = std::time::Instant::now();
-                    let r = llm::complete_text_usage(&s, &s.router_model, &gate_system(), &user);
-                    let ms = t.elapsed().as_secs_f64() * 1000.0;
-                    match r {
-                        Ok((text, usage)) => {
-                            let l = label(&parse(&text, utt));
-                            got[m] = l;
-                            if !right(l, want) {
-                                diffs.push_str(&format!("  wrong: \"{utt}\" want {want}, got {l}\n"));
-                            }
-                            let st = &mut stats[m];
-                            st.0 += right(l, want) as usize;
-                            st.1.push(ms);
-                            let (o, th) = tokens(&usage);
-                            st.2 += o;
-                            st.3 += th;
-                        }
-                        Err(e) => {
-                            stats[m].4 += 1;
-                            got[m] = "error";
-                            if stats[m].4 == 1 {
-                                diffs.push_str(&format!("  error ({}): {e:#}\n", if m == 1 { "thinking" } else { "no thinking" }));
-                            }
-                        }
-                    }
+                    times.push(ms);
+                    out_tokens += v["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+                    *models.entry(crate::projord::answered(&v).unwrap_or_else(|| s.model.clone())).or_default() += 1;
                 }
-                std::env::remove_var("PANORAM_ROUTER_THINK");
-                total += 1;
-                if got[0] == got[1] {
-                    same += 1;
-                } else {
-                    diffs.push_str(&format!(
-                        "  \"{utt}\" (want {want}): no thinking {}, thinking {}\n",
-                        got[0], got[1]
-                    ));
+                Err(e) => {
+                    errors += 1;
+                    if errors == 1 {
+                        diffs.push_str(&format!("  error: {e:#}\n"));
+                    }
                 }
             }
         }
-        out.push_str(&format!("Projord ({}), {} sentences x {rounds}:\n", s.router_model, CASES.len()));
-        for (m, name) in [(0, "no thinking"), (1, "thinking   ")] {
-            let st = &mut stats[m];
-            st.1.sort_by(|a, b| a.total_cmp(b));
-            let n = st.1.len().max(1);
-            let med = st.1.get(st.1.len() / 2).copied().unwrap_or(0.0);
-            let p90 = st.1.get(st.1.len() * 9 / 10).copied().unwrap_or(0.0);
-            out.push_str(&format!(
-                "  {name}: right {}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call (thinking {:.0}), errors {}\n",
-                st.0,
-                st.2 as f64 / n as f64,
-                st.3 as f64 / n as f64,
-                st.4
-            ));
-        }
-        out.push_str(&format!("  same answer: {same}/{total}\n{diffs}\n"));
     }
-    Ok(out)
+    times.sort_by(|a, b| a.total_cmp(b));
+    let n = times.len().max(1);
+    let med = times.get(times.len() / 2).copied().unwrap_or(0.0);
+    let p90 = times.get(times.len() * 9 / 10).copied().unwrap_or(0.0);
+    Ok(format!(
+        "Projord's AI ({}), {} sentences x {rounds}:\n  right {ok}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call, errors {errors}\n  answered by: {models:?}\n  this computer's router sure of {local_sure}/{} on its own\n{diffs}\n",
+        s.model,
+        CASES.len(),
+        out_tokens as f64 / n as f64,
+        CASES.len(),
+    ))
 }
 
 /// Local, zero-latency check for a plain spoken command ("open Chrome", "scroll down", "please
@@ -1163,8 +1127,7 @@ mod turn_off_tests {
 mod question_set_tests {
     use super::{classify, Intent};
 
-    /// The router over the question set (tests/questions.json) with each connected service's real
-    /// key. Fails below 90% right labels, or if a question that needs the web becomes a task on the
+    /// The router over the question set (tests/questions.json) on Projord's AI, signed in. Fails below 90% right labels, or if a question that needs the web becomes a task on the
     /// screen (news must be told, never looked up in a browser).
     /// `cargo test --profile quick question_set_router -- --ignored --nocapture`
     #[test]
@@ -1172,7 +1135,7 @@ mod question_set_tests {
     fn question_set_router() {
         let cases = crate::ask::question_set::load();
         let services = crate::ask::question_set::services();
-        assert!(!services.is_empty(), "no AI service connected");
+        assert!(!services.is_empty(), "not signed in to a Projord account");
         for s in &services {
             let (mut right, mut web_right, mut web_total, mut pano_right, mut pano_total) = (0, 0, 0, 0, 0);
             let mut to_screen = Vec::new();
@@ -1206,7 +1169,7 @@ mod question_set_tests {
                     }
                 }
                 if !ok || flags.is_some_and(|(w, p)| w != c.web || p != c.about_pano) {
-                    println!("{:?}: \"{}\" want {} (web {}, about Pano {}), got {label} {flags:?}", s.provider, c.say, c.want, c.web, c.about_pano);
+                    println!("{}: \"{}\" want {} (web {}, about Pano {}), got {label} {flags:?}", s.model, c.say, c.want, c.web, c.about_pano);
                     if let Err(e) = &got {
                         println!("  {e:#}");
                     }
@@ -1215,13 +1178,12 @@ mod question_set_tests {
             times.sort();
             let med = times.get(times.len() / 2).copied().unwrap_or(0);
             println!(
-                "{:?} ({}): right {right}/{}, web flag {web_right}/{web_total}, about-Pano flag {pano_right}/{pano_total}, median {med} ms",
-                s.provider,
-                s.router_model,
+                "{}: right {right}/{}, web flag {web_right}/{web_total}, about-Pano flag {pano_right}/{pano_total}, median {med} ms",
+                s.model,
                 cases.len()
             );
-            assert!(to_screen.is_empty(), "{:?} sent these to the screen: {to_screen:?}", s.provider);
-            assert!(right * 10 >= cases.len() * 9, "{:?}: {right}/{} right", s.provider, cases.len());
+            assert!(to_screen.is_empty(), "{} sent these to the screen: {to_screen:?}", s.model);
+            assert!(right * 10 >= cases.len() * 9, "{}: {right}/{} right", s.model, cases.len());
         }
     }
 }

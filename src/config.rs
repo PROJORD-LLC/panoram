@@ -3,42 +3,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Who answers a request: a company whose models Projord's relay carries (projord.rs `ROUTES`),
-/// each in its own request format, or Projord's own model. Panoram reaches every one of them only
-/// through the relay, with the Projord sign-in.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Debug, Default)]
-pub enum Provider {
-    #[default]
-    Anthropic,
-    OpenAI,
-    Gemini,
-    /// Projord's own model, hosted by Projord and reached through Projord's relay (projord.rs), in
-    /// the OpenAI Chat Completions format. On unless `Config::projord_model_off` is set.
-    Projord,
-}
-
-impl Provider {
-    pub fn label(self) -> &'static str {
-        match self {
-            Provider::Anthropic => "Anthropic (Claude)",
-            Provider::OpenAI => "OpenAI",
-            Provider::Gemini => "Google Gemini",
-            Provider::Projord => "Projord's own model",
-        }
-    }
-
-    /// Speaks the OpenAI Chat Completions format (Projord's own model).
-    pub fn is_compatible(self) -> bool {
-        matches!(self, Provider::Projord)
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Config {
-    /// Own AI keys earlier versions kept in config.json where there was no credential store. Read
-    /// only to delete them (keys.rs), never written.
+    /// Whether config.json still has the own AI keys earlier versions kept there where there was
+    /// no credential store. Only that it's there is read, never a value: the file is written
+    /// again without it (keys.rs).
     #[serde(default, rename = "keys", skip_serializing)]
-    pub old_keys: std::collections::HashMap<String, String>,
+    pub old_keys: Option<serde::de::IgnoredAny>,
     /// Which own AI keys earlier versions kept in the credential store, until they're deleted from
     /// it (keys.rs).
     #[serde(default, rename = "stored_keys", skip_serializing_if = "Vec::is_empty")]
@@ -103,11 +74,6 @@ pub struct Config {
     /// Panoram's first-start intro has played (chime.rs); every later start has the start chime.
     #[serde(default)]
     pub intro_played: bool,
-    /// Takes Projord's own model out of Projord's AI models (projord.rs `OWN_MODEL`). It's one of
-    /// them from launch, picked by the router like the rest (owner, Dec 21, 2026); this is only a
-    /// way to switch it off by hand in config.json, with no setting in the window.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub projord_model_off: bool,
 }
 
 /// The address of one of Panoram's legal pages on projord.com: `legal_page!("terms")` is the plain
@@ -159,15 +125,12 @@ impl Config {
 /// Everything a running session needs, resolved from [`Config`].
 #[derive(Clone)]
 pub struct RunSettings {
-    pub provider: Provider,
-    /// The strong action model, or the one the user picked.
-    pub agent_model: String,
-    /// Auto: the fast action model for quick commands (`agent_model` takes the rest). None when
-    /// the user picked an action model.
-    pub fast_model: Option<String>,
-    pub router_model: String,
-    /// Projord's AI: `provider` through Projord's relay (projord.rs), with the Projord sign-in,
-    /// counted against the account's usage. True for every request Panoram makes to an AI.
+    /// The model asked for: Projord's AI (`projord::OWN_MODEL`), whose server picks which of
+    /// Projord's models answers; or in the task check, the model its own server names.
+    pub model: String,
+    /// Through Projord's relay (projord/route.rs), with the Projord sign-in, counted against the
+    /// account's usage. True for every request the app makes; only the task check's own server
+    /// (llm.rs `set_task_check_server`) sets it false.
     pub projord: bool,
 }
 
@@ -206,11 +169,7 @@ impl Config {
     }
 
     pub fn run_settings(&self) -> RunSettings {
-        // Projord's AI picks the model for each request by level (projord.rs `chain`). These name
-        // one model at one company, the everyday level's first, so anything that uses them
-        // directly sends a request the relay understands.
-        use crate::projord::{route, settings_for, Level};
-        settings_for(route(Level::Everyday))
+        crate::projord::settings()
     }
 
     /// Whether there's an AI to start with: Projord's AI, for someone signed in to a Projord

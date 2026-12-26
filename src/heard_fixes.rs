@@ -6,10 +6,7 @@
 //! to the speech model as a hint; counted twice, what was heard is rewritten before anything else
 //! reads it. A "no" right after a rewrite takes that pair back out.
 //!
-//! Only the person's own outcomes, Panoram's rules and Projord's or the computer's own models
-//! teach it: steps chosen by Anthropic's, OpenAI's or Google's models are left out
-//! (`actor::restricted`). The pairs stay on this computer, in the store of corrections
-//! (corrections.rs, kind `heard`).
+//! The pairs stay on this computer, in the store of corrections (corrections.rs, kind `heard`).
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -144,12 +141,8 @@ pub fn noticed(heard: &str, meant: &str) {
     }
 }
 
-/// [`noticed`] for each name among a model's action arguments, when the model is one that may
-/// teach (Projord's or this computer's, never Anthropic's, OpenAI's or Google's).
-pub fn noticed_in_action(heard: &str, actor: &str, input: &serde_json::Value) {
-    if crate::actor::restricted(actor) {
-        return;
-    }
+/// [`noticed`] for each name among a model's action arguments.
+pub fn noticed_in_action(heard: &str, input: &serde_json::Value) {
     let Some(map) = input.as_object() else { return };
     for v in map.values().filter_map(|v| v.as_str()) {
         if v.len() > 60 {
@@ -288,10 +281,8 @@ mod tests {
     }
 
     #[test]
-    fn only_models_that_may_teach() {
-        noticed_in_action("open spottify", "pano:anthropic:claude-opus-5-5", &serde_json::json!({"app": "Spotify"}));
-        assert!(PENDING.lock().unwrap().is_empty());
-        noticed_in_action("open spottify", "pano:projord:projord-standard", &serde_json::json!({"app": "Spotify"}));
+    fn names_in_actions_are_held() {
+        noticed_in_action("open spottify", &serde_json::json!({"app": "Spotify"}));
         assert_eq!(PENDING.lock().unwrap().as_slice(), &[("spottify".to_string(), "Spotify".to_string())]);
         PENDING.lock().unwrap().clear();
     }

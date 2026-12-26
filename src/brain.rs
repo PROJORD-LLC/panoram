@@ -1,11 +1,8 @@
-//! Tier 3 "Brain": the on-demand vision-action model. Each provider gets a small session type that
-//! keeps the conversation for one task and speaks that provider's wire format. All of them emit
-//! the same normalized tool calls, which the agent loop executes.
-//!
-//! - Anthropic: Claude's native computer toolset (`computer_toolset_20260801`) plus one custom tool.
-//! - OpenAI (Responses API) and Gemini: a `computer` function with the same action vocabulary.
+//! Tier 3 "Brain": the on-demand vision-action model, Projord's AI. A session keeps the
+//! conversation for one task in the OpenAI Chat Completions format Projord's server speaks, and
+//! turns its tool calls into the normalized calls the agent loop executes.
 
-use crate::config::{Provider, RunSettings};
+use crate::config::RunSettings;
 use crate::llm;
 use crate::screen::mime_of;
 use anyhow::{bail, Result};
@@ -14,13 +11,11 @@ use serde_json::{json, Value};
 #[derive(Clone)]
 pub struct Call {
     pub id: String,
-    /// Name of the function/tool as the provider sent it (needed to answer Gemini).
+    /// Name of the function/tool as the model sent it.
     pub fn_name: String,
     /// Normalized action name: `left_click`, `type`, `wait_for_screen_change`, …
     pub action: String,
     pub input: Value,
-    /// Anthropic computer-toolset calls carry `toolset_name`, which the result must echo.
-    pub toolset: Option<String>,
 }
 
 pub struct Turn {
@@ -47,39 +42,7 @@ pub trait Session: Send {
 }
 
 pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
-    match s.provider {
-        Provider::Anthropic => Box::new(Anthropic {
-            s: s.clone(),
-            system,
-            messages: vec![],
-        }),
-        Provider::OpenAI => Box::new(OpenAi {
-            s: s.clone(),
-            system,
-            previous: None,
-        }),
-        Provider::Gemini => Box::new(Gemini {
-            s: s.clone(),
-            system,
-            contents: vec![],
-            grid: None,
-        }),
-        Provider::Projord => {
-            // Through OpenRouter, Claude needs a cache marker to read the (long, unchanging)
-            // instructions from cache on later steps, as it does direct. Other models cache by
-            // themselves or not at all.
-            let system = if s.agent_model.starts_with("anthropic/") {
-                json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }])
-            } else {
-                json!(system)
-            };
-            Box::new(Compat {
-                s: s.clone(),
-                messages: vec![json!({ "role": "system", "content": system })],
-                grid: None,
-            })
-        }
-    }
+    Box::new(Chat { s: s.clone(), messages: vec![json!({ "role": "system", "content": system })], grid: None })
 }
 
 const WAIT_DESC: &str = "Sleep until the screen visibly changes (a page finishes loading, a download completes, a reply arrives, a dialog pops up), then return a fresh screenshot. Use this instead of repeatedly taking screenshots whenever you are waiting for something. Returns after timeout_seconds if nothing changes.";
@@ -261,7 +224,7 @@ const ABOUT_PANO_DESC: &str = "Facts about yourself, Pano, and the Panoram app: 
 const ACCOUNT_DESC: &str = "Look up the user's own Projord account, when they ask about it: their username, main and extra emails, which Projord apps they use and when, and whether a profile name and picture are set. Only works when they're signed in to Panoram with a Projord account. Passwords and codes are never available. Changes are made at accounts.projord.com.";
 
 /// Panoram's own tools besides the computer: (name, description, JSON schema).
-/// Every tool the action model has, by name with its description, the same for every service.
+/// Every tool the action model has, by name with its description.
 /// about.rs builds Pano's "what I can do" from this list, so it can't fall behind the tools.
 pub fn tool_list() -> Vec<(&'static str, String)> {
     std::iter::once(("computer", COMPUTER_DESC.to_string()))
@@ -352,236 +315,12 @@ fn computer_schema() -> Value {
     })
 }
 
-// ───────────────────────────── Anthropic ─────────────────────────────
-
-struct Anthropic {
-    s: RunSettings,
-    system: String,
-    messages: Vec<Value>,
-}
-
-impl Anthropic {
-    fn call(&mut self) -> Result<Turn> {
-        let body = json!({
-            "model": self.s.agent_model,
-            "max_tokens": 16000,
-            // Instructions and tools are the same for every voice command. A 1-hour cache marker at
-            // the end of them (tools render first, so this covers both) lets each new command read
-            // them from cache instead of paying for them again; commands are often minutes apart.
-            "system": [{
-                "type": "text",
-                "text": self.system,
-                "cache_control": { "type": "ephemeral", "ttl": "1h" }
-            }],
-            "tools": std::iter::once(json!({ "type": "computer_toolset_20260801" }))
-                .chain(extra_tools().into_iter().map(|(n, d, s)| json!({ "name": n, "description": d, "input_schema": s })))
-                .collect::<Vec<_>>(),
-            // Low effort: most voice commands are short, concrete steps. It thinks less before each
-            // action, which makes every step faster and spends fewer (output-priced) tokens.
-            "output_config": { "effort": "low" },
-            // Automatic prompt caching for the growing task history (each step re-sends it).
-            "cache_control": { "type": "ephemeral" },
-            // If a safety classifier declines, let the API retry on a suitable fallback model.
-            "fallbacks": "default",
-            "messages": self.messages,
-        });
-        let v = llm::post(&self.s, || llm::anthropic_endpoint(&self.s, Some("server-side-fallback-2026-07-01")), &body)?;
-
-        let content = v["content"].clone();
-        // Keep the assistant turn exactly as returned (thinking blocks included).
-        self.messages.push(json!({ "role": "assistant", "content": content }));
-
-        let mut turn = Turn {
-            text: llm::anthropic_text(&v),
-            calls: vec![],
-            stop_note: None,
-            model: None,
-        };
-        for b in content.as_array().into_iter().flatten() {
-            if b["type"] == "tool_use" {
-                let name = b["name"].as_str().unwrap_or("").to_string();
-                turn.calls.push(Call {
-                    id: b["id"].as_str().unwrap_or("").to_string(),
-                    fn_name: name.clone(),
-                    action: name,
-                    input: b["input"].clone(),
-                    toolset: b["toolset_name"].as_str().map(str::to_string),
-                });
-            }
-        }
-        match v["stop_reason"].as_str() {
-            Some("refusal") => {
-                let cat = v["stop_details"]["category"].as_str().unwrap_or("unspecified");
-                turn.stop_note = Some(format!("The model declined this request ({cat})."));
-            }
-            Some("max_tokens") if turn.calls.is_empty() => {
-                turn.stop_note = Some("The model ran out of output tokens.".into());
-            }
-            _ => {}
-        }
-        // A tool_use block cut off by max_tokens has no usable input; don't run a partial batch.
-        if v["stop_reason"] == "max_tokens" && !turn.calls.is_empty() {
-            bail!("response was cut off mid tool call");
-        }
-        Ok(turn)
-    }
-}
-
-impl Session for Anthropic {
-    fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
-        self.messages.push(json!({
-            "role": "user",
-            "content": [
-                { "type": "text", "text": text },
-                { "type": "image", "source": { "type": "base64", "media_type": mime_of(png_b64), "data": png_b64 } }
-            ]
-        }));
-        self.call()
-    }
-
-    fn reply(&mut self, calls: &[Call], outs: &[ToolOut]) -> Result<Turn> {
-        let mut blocks = vec![];
-        for (c, o) in calls.iter().zip(outs) {
-            let content = if o.images.is_empty() {
-                json!([{ "type": "text", "text": if o.text.is_empty() { "OK" } else { o.text.as_str() } }])
-            } else {
-                let mut parts = vec![];
-                if !o.text.is_empty() {
-                    parts.push(json!({ "type": "text", "text": o.text }));
-                }
-                for img in &o.images {
-                    parts.push(json!({ "type": "image", "source": { "type": "base64", "media_type": mime_of(img), "data": img } }));
-                }
-                Value::Array(parts)
-            };
-            let mut r = json!({
-                "type": "tool_result",
-                "tool_use_id": c.id,
-                "content": content,
-            });
-            if o.is_error {
-                r["is_error"] = json!(true);
-            }
-            if let Some(ts) = &c.toolset {
-                r["toolset_name"] = json!(ts);
-            }
-            blocks.push(r);
-        }
-        self.messages.push(json!({ "role": "user", "content": blocks }));
-        self.call()
-    }
-}
-
-// ───────────────────────────── OpenAI (Responses API) ─────────────────────────────
-
-struct OpenAi {
-    s: RunSettings,
-    system: String,
-    previous: Option<String>,
-}
-
-impl OpenAi {
-    /// A request. It points back to this session's own last answer only: a session started on
-    /// OpenAI after another company's model (Projord's AI switching models) has none, so it
-    /// starts from the history Panoram sends, never from an answer nobody saw.
-    fn body(&self, input: Value) -> Value {
-        let mut body = json!({
-            "model": self.s.agent_model,
-            "instructions": self.system,
-            "input": input,
-            "tools": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
-                .chain(extra_tools())
-                .map(|(n, d, s)| json!({ "type": "function", "name": n, "description": d, "parameters": s }))
-                .collect::<Vec<_>>(),
-        });
-        if let Some(p) = &self.previous {
-            body["previous_response_id"] = json!(p);
-        }
-        body
-    }
-
-    fn call(&mut self, input: Value) -> Result<Turn> {
-        let body = self.body(input);
-        // Kept only once this answer is back: a failed or abandoned request leaves the chain as it was.
-        let v = llm::post(&self.s, || llm::openai_endpoint(&self.s), &body)?;
-        self.previous = v["id"].as_str().map(str::to_string);
-
-        let mut turn = Turn {
-            text: llm::openai_text(&v),
-            calls: vec![],
-            stop_note: None,
-            model: None,
-        };
-        for item in v["output"].as_array().into_iter().flatten() {
-            if item["type"] == "function_call" {
-                let name = item["name"].as_str().unwrap_or("").to_string();
-                let args: Value = item["arguments"]
-                    .as_str()
-                    .and_then(|a| serde_json::from_str(a).ok())
-                    .unwrap_or(Value::Null);
-                let action = if name == "computer" {
-                    args["action"].as_str().unwrap_or("").to_string()
-                } else {
-                    name.clone()
-                };
-                turn.calls.push(Call {
-                    id: item["call_id"].as_str().unwrap_or("").to_string(),
-                    fn_name: name,
-                    action,
-                    input: args,
-                    toolset: None,
-                });
-            }
-        }
-        if v["status"] == "incomplete" && turn.calls.is_empty() {
-            let why = v["incomplete_details"]["reason"].as_str().unwrap_or("unknown");
-            turn.stop_note = Some(format!("The response was incomplete ({why})."));
-        }
-        Ok(turn)
-    }
-}
-
-impl Session for OpenAi {
-    fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
-        self.call(json!([{
-            "role": "user",
-            "content": [
-                { "type": "input_text", "text": text },
-                { "type": "input_image", "image_url": format!("data:{};base64,{png_b64}", mime_of(png_b64)) }
-            ]
-        }]))
-    }
-
-    fn reply(&mut self, calls: &[Call], outs: &[ToolOut]) -> Result<Turn> {
-        let mut input = vec![];
-        let mut images = vec![];
-        for (c, o) in calls.iter().zip(outs) {
-            let mut text = if o.text.is_empty() { TOOL_OK.to_string() } else { o.text.clone() };
-            if o.is_error {
-                text = format!("ERROR: {text}");
-            }
-            if !o.images.is_empty() {
-                text.push_str(" (images attached in the next message)");
-                images.push(json!({ "type": "input_text", "text": format!("Images for call {}:", c.id) }));
-                for img in &o.images {
-                    images.push(json!({ "type": "input_image", "image_url": format!("data:{};base64,{img}", mime_of(img)) }));
-                }
-            }
-            input.push(json!({ "type": "function_call_output", "call_id": c.id, "output": text }));
-        }
-        if !images.is_empty() {
-            input.push(json!({ "role": "user", "content": images }));
-        }
-        self.call(Value::Array(input))
-    }
-}
-
-// ───────────────────── OpenAI-compatible (Chat Completions) ─────────────────────
+// ───────────────────── Chat Completions ─────────────────────
 //
-// OpenRouter and local servers (Ollama, LM Studio, llama.cpp). Tool results are text only in
-// this format, so the images a step returns follow in a user message, as with OpenAI.
+// Tool results are text only in this format, so the images a step returns follow in a user
+// message.
 
-struct Compat {
+struct Chat {
     s: RunSettings,
     messages: Vec<Value>,
     /// For models that answer on a 0-1000 grid instead of in pixels: the screenshot's size, to
@@ -589,16 +328,13 @@ struct Compat {
     grid: Option<(f64, f64)>,
 }
 
-/// Models that point on a 0-1000 grid whatever they're told: the Qwen3 family (Qwen3-VL,
-/// Qwen3.5 and later), and Google's Gemini models, direct or through OpenRouter. Measured
-/// 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test screen read as 0-1000, and 1-2
-/// of 25 read as pixels. Gemini 3.8 Flash and 3.5 Flash-Lite answered on the grid in the task set
-/// (December 2026), as Google documents for its models' points and boxes. Projord's models
-/// (`projord-auto` and the ones it picks from) answer on the grid whichever model serves them:
-/// Projord's server promises it.
+/// Models that point on a 0-1000 grid whatever they're told: Projord's models (`projord-auto`
+/// and the ones it picks from), as Projord's server promises, and the open models the task check
+/// runs on its own server (the Qwen3 family: measured 2026-12-18, Qwen3.5 4B and 9B hit 23 of 25
+/// controls on a test screen read as 0-1000, and 1-2 of 25 read as pixels).
 fn uses_grid(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
-    m.contains("qwen3") || m.contains("gemini") || m.starts_with("projord-")
+    m.contains("qwen3") || m.starts_with("projord-")
 }
 
 /// Width and height of a base64 PNG or JPEG, from its header.
@@ -700,8 +436,8 @@ pub(crate) fn images_for_call(id: &str) -> String {
     format!("Images for call {id}:")
 }
 
-/// The tools as a Chat Completions request lists them (OpenRouter, local servers, Projord's model).
-pub(crate) fn openai_tools() -> Vec<Value> {
+/// The tools as a Chat Completions request lists them.
+pub(crate) fn chat_tools() -> Vec<Value> {
     std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
         .chain(extra_tools())
         .map(|(n, d, s)| json!({ "type": "function", "function": { "name": n, "description": d, "parameters": s } }))
@@ -721,7 +457,7 @@ pub(crate) fn request_template(os: crate::agent::Os, w: u32, h: u32) -> Value {
         "width": w,
         "height": h,
         "system": agent::system_prompt_for(w, h, os),
-        "tools": openai_tools(),
+        "tools": chat_tools(),
         "max_tokens": MAX_TOKENS,
         "trigger": agent::TRIGGER_AUDIO,
         "transcript": agent::voice_transcript(&["{said}".to_string()]),
@@ -775,7 +511,7 @@ fn image_part(b64: &str) -> Value {
     json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{b64}", mime_of(b64)) } })
 }
 
-/// Where the task set (taskset.rs `--save-requests`) keeps a copy of each OpenAI-format request
+/// Where the task set (taskset.rs `--save-requests`) keeps a copy of each request
 /// it sends, to replay against a model server for a load test (projord-ai/cloud/projord-model). Only the
 /// task set sets it, with its made-up screens; the app never does.
 pub(crate) static SAVE_REQUESTS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
@@ -793,24 +529,22 @@ fn save_request(body: &Value) {
     let _ = std::fs::write(dir.join(format!("{n:04}.json")), body.to_string());
 }
 
-impl Compat {
+impl Chat {
     fn call(&mut self) -> Result<Turn> {
         prune_images(&mut self.messages);
         let mut body = json!({
-            "model": self.s.agent_model,
-            // Enough for a step's tool calls and a short reply. OpenRouter checks that the account
-            // could pay for this many tokens before it starts, so a larger number would refuse
-            // accounts with little credit left.
+            "model": self.s.model,
+            // Enough for a step's tool calls and a short reply.
             "max_tokens": MAX_TOKENS,
             "messages": self.messages,
-            "tools": openai_tools(),
+            "tools": chat_tools(),
         });
-        llm::local_extras(&self.s, &mut body);
+        llm::projord_hint(&mut body);
         if let Some(t) = TEMPERATURE.lock().ok().and_then(|t| *t) {
             body["temperature"] = json!(t);
         }
         save_request(&body);
-        let v = llm::post_compat(&self.s, &body)?;
+        let v = llm::post_ai(&self.s, &body)?;
         let choice = &v["choices"][0];
         let msg = &choice["message"];
         if msg.is_null() {
@@ -818,8 +552,7 @@ impl Compat {
             bail!("the AI service returned no answer ({why})");
         }
 
-        // Keep the assistant turn: its text, its tool calls, and OpenRouter's reasoning details
-        // (which some models need back to keep their train of thought).
+        // Keep the assistant turn: its text and its tool calls.
         let mut keep = json!({ "role": "assistant", "content": msg["content"].clone() });
         if keep["content"].is_null() {
             keep["content"] = json!("");
@@ -827,16 +560,13 @@ impl Compat {
         if msg["tool_calls"].is_array() {
             keep["tool_calls"] = msg["tool_calls"].clone();
         }
-        if msg["reasoning_details"].is_array() {
-            keep["reasoning_details"] = msg["reasoning_details"].clone();
-        }
         self.messages.push(keep);
 
         let mut turn = Turn {
             text: llm::chat_text(&v),
             calls: vec![],
             stop_note: None,
-            model: if self.s.provider == crate::config::Provider::Projord { crate::projord::answered(&v) } else { None },
+            model: crate::projord::answered(&v),
         };
         for (i, tc) in msg["tool_calls"].as_array().into_iter().flatten().enumerate() {
             let f = &tc["function"];
@@ -859,7 +589,6 @@ impl Compat {
                 fn_name: name,
                 action,
                 input: args,
-                toolset: None,
             });
         }
         match choice["finish_reason"].as_str() {
@@ -868,7 +597,7 @@ impl Compat {
             }
             Some("length") => bail!("response was cut off mid tool call"),
             Some("content_filter") => {
-                turn.stop_note = Some("The AI service's content filter stopped this answer.".into());
+                turn.stop_note = Some("Projord's AI stopped this answer.".into());
             }
             _ => {}
         }
@@ -876,9 +605,9 @@ impl Compat {
     }
 }
 
-impl Session for Compat {
+impl Session for Chat {
     fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
-        if uses_grid(&self.s.agent_model) {
+        if uses_grid(&self.s.model) {
             self.grid = image_size(png_b64);
         }
         self.messages.push(json!({
@@ -909,124 +638,6 @@ impl Session for Compat {
     }
 }
 
-// ───────────────────────────── Google Gemini ─────────────────────────────
-
-struct Gemini {
-    s: RunSettings,
-    system: String,
-    contents: Vec<Value>,
-    /// The screenshot's size, to turn the model's 0-1000 grid answers into screenshot pixels
-    /// (see [`uses_grid`]). Set from the first screenshot.
-    grid: Option<(f64, f64)>,
-}
-
-/// The calls in a Gemini answer, with grid numbers turned into pixels when `grid` is set. Only
-/// the copy handed to Panoram changes: the model's own turn is sent back as it was.
-fn gemini_calls(content: &Value, grid: Option<(f64, f64)>) -> Vec<Call> {
-    let mut calls = vec![];
-    for (i, p) in content["parts"].as_array().into_iter().flatten().enumerate() {
-        let fc = &p["functionCall"];
-        if fc.is_null() {
-            continue;
-        }
-        let name = fc["name"].as_str().unwrap_or("").to_string();
-        let mut args = fc["args"].clone();
-        if let Some(size) = grid {
-            grid_to_pixels(&name, &mut args, size);
-        }
-        let action = if name == "computer" {
-            args["action"].as_str().unwrap_or("").to_string()
-        } else {
-            name.clone()
-        };
-        calls.push(Call {
-            id: fc["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("call{i}")),
-            fn_name: name,
-            action,
-            input: args,
-            toolset: None,
-        });
-    }
-    calls
-}
-
-impl Gemini {
-    fn call(&mut self) -> Result<Turn> {
-        let body = json!({
-            "systemInstruction": { "parts": [{ "text": self.system }] },
-            "contents": self.contents,
-            "tools": [{ "functionDeclarations": std::iter::once(("computer", COMPUTER_DESC.to_string(), computer_schema()))
-                .chain(extra_tools())
-                .map(|(n, d, s)| json!({ "name": n, "description": d, "parameters": s }))
-                .collect::<Vec<_>>() }],
-        });
-        let v = llm::post_gemini(&self.s, &self.s.agent_model, &body)?;
-        let cand = &v["candidates"][0];
-        let content = cand["content"].clone();
-        if content.is_null() {
-            let why = cand["finishReason"]
-                .as_str()
-                .or(v["promptFeedback"]["blockReason"].as_str())
-                .unwrap_or("no content");
-            return Ok(Turn {
-                text: String::new(),
-                calls: vec![],
-                stop_note: Some(format!("Gemini returned no answer ({why}).")),
-                model: None,
-            });
-        }
-        // Keep the model turn verbatim: Gemini requires its thought signatures to be sent back.
-        self.contents.push(content.clone());
-
-        Ok(Turn {
-            text: llm::gemini_text(&v),
-            calls: gemini_calls(&content, self.grid),
-            stop_note: None,
-            model: None,
-        })
-    }
-}
-
-impl Session for Gemini {
-    fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
-        if uses_grid(&self.s.agent_model) {
-            self.grid = image_size(png_b64);
-        }
-        self.contents.push(json!({
-            "role": "user",
-            "parts": [
-                { "text": text },
-                { "inlineData": { "mimeType": mime_of(png_b64), "data": png_b64 } }
-            ]
-        }));
-        self.call()
-    }
-
-    fn reply(&mut self, calls: &[Call], outs: &[ToolOut]) -> Result<Turn> {
-        let mut parts = vec![];
-        let mut images = vec![];
-        for (c, o) in calls.iter().zip(outs) {
-            let text = if o.text.is_empty() { "OK".to_string() } else { o.text.clone() };
-            let response = if o.is_error {
-                json!({ "error": text })
-            } else {
-                json!({ "result": text })
-            };
-            let mut fr = json!({ "name": c.fn_name, "response": response });
-            if !c.id.starts_with("call") {
-                fr["id"] = json!(c.id);
-            }
-            parts.push(json!({ "functionResponse": fr }));
-            for img in &o.images {
-                images.push(json!({ "inlineData": { "mimeType": mime_of(img), "data": img } }));
-            }
-        }
-        parts.extend(images);
-        self.contents.push(json!({ "role": "user", "parts": parts }));
-        self.call()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1038,23 +649,6 @@ mod tests {
             .flatten()
             .filter(|p| p["type"] == "image_url")
             .count()
-    }
-
-    #[test]
-    fn openai_after_a_switch_starts_from_panorams_history() {
-        // Projord's AI moved a task to OpenAI from another company's model: the new session
-        // (as new_session makes it) points at no stored answer, only at what Panoram sends.
-        let route = crate::projord::chain(crate::projord::Level::Everyday)
-            .into_iter()
-            .find(|s| s.provider == crate::config::Provider::OpenAI)
-            .unwrap();
-        let mut o = OpenAi { s: route, system: "sys".into(), previous: None };
-        let body = o.body(json!([{ "role": "user", "content": "resume from the screen" }]));
-        assert!(body.get("previous_response_id").is_none());
-        assert_eq!(body["input"][0]["content"], "resume from the screen");
-        // Once its own answer is back, the chain points at that one.
-        o.previous = Some("resp_winner".into());
-        assert_eq!(o.body(json!([]))["previous_response_id"], "resp_winner");
     }
 
     /// No tool goes out without a description.
@@ -1071,7 +665,7 @@ mod tests {
         use crate::agent;
         let t = request_template(agent::Os::Linux, 1366, 768);
         assert_eq!(t["system"], agent::system_prompt_for(1366, 768, agent::Os::Linux));
-        assert_eq!(t["tools"].as_array().unwrap().len(), openai_tools().len());
+        assert_eq!(t["tools"].as_array().unwrap().len(), chat_tools().len());
         let fill = |k: &str, from: &str, to: &str| t[k].as_str().unwrap().replace(from, to);
         assert_eq!(fill("request", "{request}", "open notes"), agent::request_line("open notes"));
         assert_eq!(fill("open_windows", "{open_windows}", "1 | a | b"), agent::open_windows_note("1 | a | b"));
@@ -1095,7 +689,7 @@ mod tests {
         assert!(uses_grid("qwen3.5-4b") && uses_grid("qwen/qwen3.8-27b") && uses_grid("Qwen3-VL-8B"));
         // Projord's server promises the grid for every model it serves.
         assert!(uses_grid(crate::projord::OWN_MODEL));
-        assert!(!uses_grid("qwen2.5-vl-7b") && !uses_grid("anthropic/claude-sonnet-5.5"));
+        assert!(!uses_grid("qwen2.5-vl-7b"));
 
         // The 4B's answer for the Save button (1060-1180, 700-736 on the test screen).
         let mut a = json!({ "action": "left_click", "coordinate": [817, 929] });
@@ -1104,38 +698,6 @@ mod tests {
         let mut d = json!({ "strokes": [{ "points": [[0, 0], [1000, 500]] }] });
         grid_to_pixels("draw", &mut d, (1366.0, 768.0));
         assert_eq!(d["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
-    }
-
-    /// Gemini answers on the 0-1000 grid: its points become screenshot pixels once, in the copy
-    /// Panoram acts on, and the turn sent back to Gemini keeps its own numbers.
-    #[test]
-    fn gemini_points_become_pixels() {
-        for m in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "google/gemini-3.8-flash"] {
-            assert!(uses_grid(m), "{m}");
-        }
-        for m in ["claude-sonnet-5-5", "gpt-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "llama-4"] {
-            assert!(!uses_grid(m), "{m}");
-        }
-        let content = json!({ "role": "model", "parts": [
-            { "text": "Clicking Save." },
-            { "functionCall": { "name": "computer", "args": { "action": "left_click", "coordinate": [817, 929] } } },
-            { "functionCall": { "name": "computer", "args": { "action": "zoom", "region": [500, 500, 1000, 1000] } } },
-            { "functionCall": { "name": "draw", "args": { "strokes": [{ "points": [[0, 0], [1000, 500]] }] } } },
-            { "functionCall": { "name": "remember", "args": { "app": "Excel", "lesson": "x" } } },
-        ]});
-        let size = (1366.0, 768.0);
-        let calls = gemini_calls(&content, Some(size));
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[0].action, "left_click");
-        assert_eq!(calls[0].input["coordinate"], json!([1116, 713]));
-        assert_eq!(calls[1].input["region"], json!([683, 384, 1366, 768]));
-        assert_eq!(calls[2].input["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
-        assert_eq!(calls[3].input, json!({ "app": "Excel", "lesson": "x" }));
-        // Not twice: the model's turn is untouched, so reading it again gives the same pixels.
-        assert_eq!(content["parts"][1]["functionCall"]["args"]["coordinate"], json!([817, 929]));
-        assert_eq!(gemini_calls(&content, Some(size))[0].input["coordinate"], json!([1116, 713]));
-        // A model that answers in pixels keeps its numbers.
-        assert_eq!(gemini_calls(&content, None)[0].input["coordinate"], json!([817, 929]));
     }
 
     #[test]

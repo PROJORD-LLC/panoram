@@ -5,17 +5,13 @@
 //! and every recorded frame says who acted:
 //!
 //! - `person`: the person at the computer (any input that isn't Panoram's);
-//! - `pano:<provider>:<model>`: Panoram acting for an AI model, with the company that made it:
-//!   `anthropic`, `openai`, `google`, `openrouter:<company>`, `projord` (a Projord model) or
-//!   `local` (a model running on this computer), then the model's id;
+//! - `pano:projord:<model>`: Panoram acting for one of Projord's models (the one that answered);
 //! - `pano:skill:<program>`: one of Panoram's own learned models playing a program;
 //! - `pano:rule`: Panoram on its own, with no model (direct commands, its own checks).
 //!
-//! Anthropic's, OpenAI's and Google's terms don't allow their models' outputs (the clicks and
-//! keys they chose included) to train a competing model, so the trainer leaves those steps out
-//! (projord-ai/training/pano_train/actors.py), also when they came through OpenRouter or Projord's relay.
-//! Steps by Projord's own models and open models on this computer are kept: with how each request
-//! ended, they're what Projord's model learns from.
+//! Every step is recorded with who did it: with how each request ended, Pano's steps are what
+//! Projord's models learn from. (Recordings from versions that used other companies' models name
+//! those companies here, and projord-ai's trainer leaves those steps out: pano_train/actors.py.)
 //!
 //! How Panoram's input is told apart from the person's:
 //! - Windows: every key and mouse event Panoram sends carries [`STAMP`] in its extra info
@@ -155,54 +151,19 @@ fn classify_with(stamp: u32, injected: bool, recently: bool, current: Option<Str
     PERSON.to_string()
 }
 
-/// The actor for a model Panoram acts for. `projord`: through Projord's relay, which serves
-/// other companies' models; the company that made the model is what counts.
-pub fn for_model(provider: crate::config::Provider, model: &str) -> String {
-    use crate::config::Provider;
-    let model = model.trim();
-    match provider {
-        Provider::Anthropic => format!("pano:anthropic:{model}"),
-        Provider::OpenAI => format!("pano:openai:{model}"),
-        Provider::Gemini => format!("pano:google:{model}"),
-        // Projord's own models (projord-lite, -standard), through the relay.
-        Provider::Projord => format!("pano:projord:{model}"),
-    }
+/// The actor for one of Projord's models Panoram acts for.
+pub fn for_model(model: &str) -> String {
+    format!("pano:projord:{}", model.trim())
 }
 
 /// The actor for a session's settings.
 pub fn for_settings(s: &crate::config::RunSettings) -> String {
-    for_model(s.provider, &s.agent_model)
+    for_model(&s.model)
 }
 
 /// The actor for one of Panoram's learned models.
 pub fn for_skill(program: &str) -> String {
     format!("pano:skill:{}", crate::skill::slug(program))
-}
-
-/// Whether training leaves this actor's steps out by default: Anthropic's, OpenAI's or Google's
-/// models (directly, through Projord's relay or through OpenRouter), and Pano's input whose model
-/// isn't known. The same rule as projord-ai/training/pano_train/actors.py.
-pub fn restricted(actor: &str) -> bool {
-    const COMPANIES: [&str; 3] = ["anthropic", "openai", "google"];
-    let parts: Vec<&str> = actor.split(':').collect();
-    match parts.as_slice() {
-        ["person"] => false,
-        ["pano", "rule"] => false,
-        ["pano", "skill", ..] => false,
-        // Projord's own and open models on this computer are kept: Projord's own attempts, with
-        // how they turned out. One that names another company's model is that company's.
-        ["pano", "local" | "projord", model, ..] => names_restricted_model(model),
-        ["pano", "openrouter", company, ..] => COMPANIES.contains(company) || *company == "unknown",
-        ["pano", company, ..] => COMPANIES.contains(company) || *company == "unknown",
-        _ => true,
-    }
-}
-
-/// A model id from Anthropic, OpenAI or Google, by its name (a relay request filed under the
-/// wrong company still counts as theirs).
-fn names_restricted_model(model: &str) -> bool {
-    let m = model.to_lowercase();
-    ["claude", "gpt-", "gemini", "anthropic", "openai", "google"].iter().any(|p| m.starts_with(p))
 }
 
 /// One request: what was asked, who acted on it, and how it ended.
@@ -419,91 +380,45 @@ pub fn tasks_between(from_ms: i64, to_ms: i64) -> Vec<Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Provider;
 
     #[test]
     fn names_actors() {
-        assert_eq!(for_model(Provider::Anthropic, "claude-sonnet-5-5"), "pano:anthropic:claude-sonnet-5-5");
-        assert_eq!(for_model(Provider::OpenAI, "gpt-6-luna"), "pano:openai:gpt-6-luna");
-        assert_eq!(for_model(Provider::Gemini, "gemini-3.8-flash"), "pano:google:gemini-3.8-flash");
-        assert_eq!(for_model(Provider::Projord, crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
-        assert!(!restricted(&for_model(Provider::Projord, crate::projord::OWN_MODEL)));
+        assert_eq!(for_model(crate::projord::OWN_MODEL), format!("pano:projord:{}", crate::projord::OWN_MODEL));
+        assert_eq!(for_settings(&crate::projord::settings()), for_model(crate::projord::OWN_MODEL));
         assert_eq!(for_skill("Minecraft"), "pano:skill:minecraft");
     }
 
     #[test]
-    fn restricted_actors() {
-        for a in ["pano:anthropic:claude-sonnet-5-5", "pano:openai:gpt-6-luna", "pano:google:gemini-3.8-flash",
-            "pano:openrouter:anthropic:claude", "pano:openrouter:google:gemini", "pano:unknown", "mixed", ""]
-        {
-            assert!(restricted(a), "{a}");
-        }
-        for a in ["person", "pano:rule", "pano:skill:minecraft", "pano:local:qwen3.5-4b", "pano:projord:pano-1", "pano:openrouter:qwen:qwen3-vl"] {
-            assert!(!restricted(a), "{a}");
-        }
-        // A "projord" actor naming another company's model is that company's.
-        assert!(restricted("pano:projord:claude-sonnet-5-5"));
-        assert!(restricted("pano:projord:gpt-6-luna"));
-    }
-
-    /// Projord's relay serves other companies' models: a task on it is filed under the company
-    /// whose model chose the steps, never under Projord.
-    #[test]
-    fn relay_requests_name_the_company() {
-        let relay = |provider: Provider, model: &str| crate::config::RunSettings {
-            provider,
-            agent_model: model.to_string(),
-            fast_model: None,
-            router_model: String::new(),
-            projord: true,
-        };
-        let claude = for_settings(&relay(Provider::Anthropic, "claude-haiku-5-5"));
-        let gpt = for_settings(&relay(Provider::OpenAI, crate::projord::LUNA));
-        let gemini = for_settings(&relay(Provider::Gemini, "gemini-3.8-flash"));
-        assert_eq!(claude, "pano:anthropic:claude-haiku-5-5");
-        assert_eq!(gpt, "pano:openai:gpt-6-luna");
-        assert_eq!(gemini, "pano:google:gemini-3.8-flash");
-        assert!(restricted(&claude) && restricted(&gpt) && restricted(&gemini));
-        // Every model on the relay's routes today is another company's: all left out.
-        for (_, routes) in crate::projord::ROUTES {
-            for r in routes {
-                let a = for_settings(&relay(r.provider, r.model));
-                assert!(!a.starts_with("pano:projord:") && restricted(&a), "{a}");
-            }
-        }
-    }
-
-    #[test]
     fn tells_pano_from_the_person() {
-        let model = Some("pano:openai:gpt-6-luna".to_string());
+        let model = Some("pano:projord:projord-lite".to_string());
         // Stamped: Pano's, for whoever it acts for (its own rule when nobody).
-        assert_eq!(classify_with(STAMP, true, false, model.clone()), "pano:openai:gpt-6-luna");
+        assert_eq!(classify_with(STAMP, true, false, model.clone()), "pano:projord:projord-lite");
         assert_eq!(classify_with(STAMP, true, false, None), RULE);
         // Another program's injected input, while Pano isn't sending: the person's (a remote tool).
         assert_eq!(classify_with(100, true, false, model.clone()), PERSON);
         // Injected with no stamp while Pano sends (pen, touch): Pano's.
-        assert_eq!(classify_with(0, true, true, model.clone()), "pano:openai:gpt-6-luna");
+        assert_eq!(classify_with(0, true, true, model.clone()), "pano:projord:projord-lite");
         // A real keyboard or mouse is always the person, even while Pano sends.
         assert_eq!(classify_with(0, false, true, model), PERSON);
     }
 
     #[test]
     fn scopes_nest_and_end() {
-        let outer = acting("pano:openai:gpt-6-luna");
+        let outer = acting("pano:projord:projord-lite");
         {
             let _inner = acting("pano:skill:minecraft");
             assert_eq!(current().as_deref(), Some("pano:skill:minecraft"));
         }
-        assert_eq!(current().as_deref(), Some("pano:openai:gpt-6-luna"));
-        outer.set("pano:anthropic:claude-haiku-5-5");
-        assert_eq!(current().as_deref(), Some("pano:anthropic:claude-haiku-5-5"));
+        assert_eq!(current().as_deref(), Some("pano:projord:projord-lite"));
+        outer.set("pano:projord:projord-standard");
+        assert_eq!(current().as_deref(), Some("pano:projord:projord-standard"));
         drop(outer);
     }
 
     #[test]
     fn tasks_keep_request_and_outcome() {
-        let id = task_begin("close the other tabs", Some("pano:openai:gpt-6-luna"));
-        note_task_actor(id, "pano:anthropic:claude-haiku-5-5");
+        let id = task_begin("close the other tabs", Some("pano:projord:projord-lite"));
+        note_task_actor(id, "pano:projord:projord-standard");
         note_said_no();
         task_end(id, "taken_over");
         assert_eq!(correcting(), Some(id));
@@ -511,7 +426,7 @@ mod tests {
         let now = unix_ms();
         let t = tasks_between(now - 1000, now).into_iter().find(|t| t.id == id).expect("task");
         assert_eq!(t.request, "close the other tabs");
-        assert_eq!(t.actors, vec!["pano:openai:gpt-6-luna", "pano:anthropic:claude-haiku-5-5"]);
+        assert_eq!(t.actors, vec!["pano:projord:projord-lite", "pano:projord:projord-standard"]);
         assert_eq!(t.outcome.as_deref(), Some("taken_over"));
         assert_eq!(t.said_no, 1);
         assert!(t.person_undid && t.person_redid);

@@ -121,14 +121,14 @@ mod tests {
         let u = projord::fetch_usage().expect("usage");
         println!("usage: {}", projord::usage_line(&u));
 
-        // 3. One relay call: answers with the relay's key, or fails plainly without one.
-        let (url, headers) = projord::relay(crate::config::Provider::Gemini, "gemini-3.8-flash").expect("relay");
+        // 3. One call to Projord's AI: answers, or fails plainly.
+        let (url, headers) = projord::relay().expect("relay");
         assert!(projord::is_relay(&url), "{url}");
         let mut req = agent.post(&url);
         for (k, v) in &headers {
             req = req.header(k, v);
         }
-        let mut res = req.send_json(serde_json::json!({ "contents": [{ "role": "user", "parts": [{ "text": "Say hi in two words." }] }] })).unwrap();
+        let mut res = req.send_json(serde_json::json!({ "model": projord::OWN_MODEL, "max_tokens": 16, "messages": [{ "role": "user", "content": "Say hi in two words." }] })).unwrap();
         let status = res.status().as_u16();
         let body = res.body_mut().read_to_string().unwrap_or_default();
         println!("relay: {status} {}", &body[..body.len().min(300)]);

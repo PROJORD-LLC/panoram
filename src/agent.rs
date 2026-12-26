@@ -277,73 +277,17 @@ impl View {
 /// conversation: each step costs the same however long it runs.
 const ROLL_AFTER: usize = 12;
 
-/// With Auto, a quick command moves to the strong model once the fast one has this many failed
-/// actions, or has taken this many steps without finishing. It moves once and never back:
-/// switching models drops the prompt cache, so it happens at most once a task.
+/// A task that has this many failed actions, or has taken this many steps without finishing, is
+/// told to Projord's server as complex from then on (projord/route.rs `Hint`), so it can give the
+/// task to a stronger model of its own. Once a task.
 const STEP_UP_FAILURES: u32 = 2;
 const STEP_UP_STEPS: usize = 8;
 
-/// The settings for one model, everything else the same.
-fn with_model(s: &RunSettings, model: &str) -> RunSettings {
-    RunSettings { agent_model: model.to_string(), ..s.clone() }
-}
-
-/// Projord's AI: starts a session on the first model of `chain` from `from` that answers, moving
-/// on when a company is down, slow, rate-limited or erroring (projord.rs `failover`). Returns
-/// where in the chain it started, so a later failure moves on from there.
-fn start_projord(
-    ctx: &AgentCtx,
-    chain: &[RunSettings],
-    from: usize,
-    system: String,
-    text: &str,
-    png_b64: &str,
-) -> Result<(usize, RunSettings, Box<dyn brain::Session>, brain::Turn)> {
-    let rest = chain.get(from..).unwrap_or_default();
-    let (i, (session, turn)) = crate::projord::failover(rest, |s| {
-        if cancelled(ctx) {
-            anyhow::bail!("stopped");
-        }
-        let mut session = brain::new_session(s, system.clone());
-        let turn = start_turn(ctx, &mut session, text, png_b64)?;
-        Ok((session, turn))
-    })?;
-    if i > 0 {
-        ctx.ui.trace(format!("Projord's AI: {} answered", rest[i].agent_model));
-    }
-    Ok((from + i, rest[i].clone(), session, turn))
-}
-
-/// Starts a session on `settings`. With Auto, if that model refuses (for example a key without
-/// access to it), tries the other one before giving up. Returns the settings actually used.
-fn start_session(
-    ctx: &AgentCtx,
-    settings: RunSettings,
-    system: String,
-    text: &str,
-    png_b64: &str,
-) -> Result<(RunSettings, Box<dyn brain::Session>, brain::Turn)> {
-    let mut session = brain::new_session(&settings, system.clone());
-    match start_turn(ctx, &mut session, text, png_b64) {
-        Ok(turn) => Ok((settings, session, turn)),
-        // Out of Projord usage: nothing else to try.
-        Err(e) if crate::projord::is_out(&e) => Err(e),
-        Err(e) if !cancelled(ctx) => {
-            let other = match &ctx.settings.fast_model {
-                // Projord's AI only steps up, from the everyday model to the hard one.
-                Some(_) if ctx.settings.projord && settings.agent_model == ctx.settings.agent_model => return Err(e),
-                Some(fast) if *fast != settings.agent_model => fast.clone(),
-                Some(_) => ctx.settings.agent_model.clone(),
-                None => return Err(e),
-            };
-            ctx.ui.trace(format!("{} didn't answer ({e:#}); trying {other}", settings.agent_model));
-            let settings = with_model(&settings, &other);
-            let mut session = brain::new_session(&settings, system);
-            let turn = start_turn(ctx, &mut session, text, png_b64)?;
-            Ok((settings, session, turn))
-        }
-        Err(e) => Err(e),
-    }
+/// Starts a session and its first turn.
+fn start_session(ctx: &AgentCtx, settings: &RunSettings, system: String, text: &str, png_b64: &str) -> Result<(Box<dyn brain::Session>, brain::Turn)> {
+    let mut session = brain::new_session(settings, system);
+    let turn = start_turn(ctx, &mut session, text, png_b64)?;
+    Ok((session, turn))
 }
 
 /// Run one task to completion (or until cancelled).
@@ -385,8 +329,8 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
                 (summary.into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
-                ctx.ui.warning("Something went wrong talking to the AI service.");
-                let _ = ctx.speak.send("Sorry, something went wrong talking to the AI service.".into());
+                ctx.ui.warning("Something went wrong talking to Projord's AI.");
+                let _ = ctx.speak.send("Sorry, something went wrong talking to Projord's AI.".into());
                 (format!("error: {e}"), "error")
             }
         }
@@ -594,28 +538,6 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     text
 }
 
-/// Auto: quick commands go to the fast model, the rest to the strong one.
-fn pick_settings(ctx: &AgentCtx, h: &Handoff) -> RunSettings {
-    let settings = match (&ctx.settings.fast_model, h.quick) {
-        (Some(fast), true) => with_model(&ctx.settings, fast),
-        _ => ctx.settings.clone(),
-    };
-    if ctx.settings.fast_model.is_some() {
-        ctx.ui.trace(format!("auto: {} for a {} command", settings.agent_model, if h.quick { "quick" } else { "complex" }));
-    }
-    settings
-}
-
-/// Now and then a Training Program member's task tries Projord's own model first, whatever its
-/// place (projord.rs `explores`): its own steps are what it learns from.
-fn explores_first(ui: &UiHandle, projord: bool, level: crate::projord::Level) -> bool {
-    let exploring = projord && crate::projord::explores(level);
-    if exploring {
-        ui.trace("Projord AI goes first for this task (a share of Training Program tasks)");
-    }
-    exploring
-}
-
 fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, &'static str)> {
     let ui = &ctx.ui;
     // On Projord's AI (every request but a test's).
@@ -635,7 +557,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
 
     let text = first_message(ui, h, stats);
 
-    let settings = pick_settings(ctx, h);
+    let settings = ctx.settings.clone();
     ui.thinking();
     // What Pano's hands do in this task is the model's choice (actor.rs): recordings say which.
     let acting = crate::actor::acting(crate::actor::for_settings(&settings));
@@ -645,38 +567,19 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let mut window = String::new();
     note_window(ui, &mut window);
     let mut asked = std::time::Instant::now();
-    // Projord's AI: the level's models in order, then the levels above (projord.rs `chain`); the
-    // task keeps to the one that answers, so its prompt cache holds.
-    let level = if h.quick { crate::projord::Level::Everyday } else { crate::projord::Level::Hard };
     // Where the task stands, for Projord's server choosing which of its models answers
-    // (projord.rs `Hint`): the step each request decides, and the steps in a row that got nowhere.
+    // (projord/route.rs `Hint`): quick or complex, the step each request decides, and the steps in
+    // a row that got nowhere.
+    let mut complex = !h.quick;
     let mut stuck_steps = 0u32;
     crate::projord::set_task_progress(1, 0);
-    let exploring = explores_first(ui, projord, level);
-    let mut chain = if exploring { crate::projord::chain_exploring(level) } else if projord { crate::projord::chain(level) } else { Vec::new() };
-    if projord {
-        crate::projord::set_step_deadline(Some(level));
-    }
-    let mut at = 0usize;
-    let (mut settings, mut session, mut turn) = if projord {
-        let (i, s, session, turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
-        at = i;
-        (s, session, turn)
-    } else {
-        start_session(ctx, settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?
-    };
-    // Whether this task can still move up to the strong model.
-    let mut can_step_up = if projord {
-        level == crate::projord::Level::Everyday && crate::projord::route(crate::projord::Level::Hard).model != settings.agent_model
-    } else {
-        ctx.settings.fast_model.is_some() && settings.agent_model != ctx.settings.agent_model
-    };
+    crate::projord::set_task(Some(complex));
+    let (mut session, mut turn) = start_session(ctx, &settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();
     let (mut steps, mut since_start) = (0usize, 0usize);
-    // Projord's AI: a quick task GPT-6 Luna stopped to ask about though it was harmless goes to
-    // Claude Sonnet 5.5 once (the measurements' only Luna misses).
+    // Projord's server stopped answering partway: asked again from the screen, once a task.
     let mut asked_again = false;
 
     loop {
@@ -689,43 +592,6 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             n => format!("AI answered in {:.1}s{by}: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
         });
         let say = turn.text.trim().to_string();
-        if turn.calls.is_empty() && projord && !cancelled(ctx) {
-            // A model that refused, or asked permission it didn't need: the next one does the
-            // task from the screen as it is now. What the first said is never shown, said or
-            // kept; only the log notes the switch.
-            let refused = crate::model_stops::refused(&say, turn.stop_note.as_deref()) && at + 1 < chain.len();
-            let needless = !asked_again
-                && h.quick
-                && settings.agent_model == crate::projord::LUNA
-                && crate::model_stops::asks_permission(&say)
-                && !crate::model_stops::risky_request(&h.request);
-            let sonnet = chain.iter().position(|c| c.agent_model == crate::projord::SONNET).filter(|_| needless);
-            if refused || sonnet.is_some() {
-                ui.trace(format!(
-                    "{} {}; the next model does it",
-                    settings.agent_model,
-                    if refused { "declined the task" } else { "stopped to ask before a harmless action" }
-                ));
-                asked_again |= needless;
-                since_start = 0;
-                ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
-                shot = screen::capture()?;
-                hands.note_focus();
-                let resume = if steps == 0 {
-                    text.clone()
-                } else {
-                    format!(
-                        "{text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request."
-                    )
-                };
-                asked = std::time::Instant::now();
-                let from = sonnet.unwrap_or(at + 1);
-                let (i, s, new_session, new_turn) = start_projord(ctx, &chain, from, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
-                view.saw_full(&shot);
-                (at, settings, session, turn) = (i, s, new_session, new_turn);
-                continue;
-            }
-        }
         if turn.calls.is_empty() {
             let summary = match (&turn.stop_note, say.is_empty()) {
                 (Some(note), true) => note.clone(),
@@ -824,40 +690,13 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         asked = std::time::Instant::now();
         ui.thinking();
         let stuck = stats.failed_actions >= STEP_UP_FAILURES || (!plan.ongoing && steps >= STEP_UP_STEPS);
-        if can_step_up && stuck {        } else if can_step_up && stuck {
-            // The fast model is stuck: the strong one picks up from the screen as it is now.
-            can_step_up = false;
-            since_start = 0;
-            if !projord {
-                settings = with_model(&settings, &ctx.settings.agent_model);
-            }
-            // Projord's own models go by Projord AI wherever a name shows.
-            let name = if settings.provider == crate::config::Provider::Projord { "Projord AI" } else { settings.agent_model.as_str() };
-            ui.log(format!("Handing this to {name}, the stronger model."));
-            ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
-            shot = screen::capture()?;
-            hands.note_focus();
-            let resume = format!(
-                "{text}\n\nA quicker model started this task and got stuck ({} failed action{} in {steps} step{}). \
-                 The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
-                stats.failed_actions,
-                if stats.failed_actions == 1 { "" } else { "s" },
-                if steps == 1 { "" } else { "s" },
-            );
-            asked = std::time::Instant::now();
-            if projord {
-                // The hard level's models, best first.
-                chain = crate::projord::chain(crate::projord::Level::Hard);
-                crate::projord::set_step_deadline(Some(crate::projord::Level::Hard));
-                let (i, s, new_session, new_turn) = start_projord(ctx, &chain, 0, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
-                (at, settings, session, turn) = (i, s, new_session, new_turn);
-            } else {
-                // If the key can't use the strong model, the fast one carries on.
-                (settings, session, turn) =
-                    start_session(ctx, settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
-            }
-            view.saw_full(&shot);
-        } else if plan.ongoing && since_start >= ROLL_AFTER {
+        if !complex && stuck {
+            // Stuck on a quick task: Projord's server is told it's complex from here on.
+            complex = true;
+            crate::projord::set_task(Some(true));
+            ui.trace("the task is stuck: Projord's server is told it's complex from here on");
+        }
+        if plan.ongoing && since_start >= ROLL_AFTER {
             // Fresh session: the goal and the screen as it is now, nothing older.
             since_start = 0;
             ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
@@ -881,24 +720,24 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         } else {
             turn = match reply_turn(ctx, &mut session, &turn.calls, &outs) {
                 Ok(t) => t,
-                // Projord's AI: the model's company stopped answering partway. The next model
-                // picks up from the screen as it is now, without a word to the user.
-                Err(e) if projord && !cancelled(ctx) && crate::projord::fails_over(&e) && at + 1 < chain.len() => {
-                    ui.trace(format!("{} stopped answering ({e:#}); the next model carries on", settings.agent_model));
+                // Projord's server stopped answering partway: asked again, once, from the screen as
+                // it is now, without a word to the user.
+                Err(e) if !cancelled(ctx) && !asked_again && crate::projord::fails_over(&e) => {
+                    asked_again = true;
+                    ui.trace(format!("Projord's AI stopped answering ({e:#}); asking again from the screen"));
                     since_start = 0;
                     ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
                     shot = screen::capture()?;
                     hands.note_focus();
                     let resume = format!(
-                        "{text}\n\nAnother model started this task and stopped answering after {steps} step{}. \
+                        "{text}\n\nThis task was started and the answers stopped after {steps} step{}. \
                          The screenshot attached is the screen as it is now: check what was already done, then finish the request.",
                         if steps == 1 { "" } else { "s" },
                     );
                     asked = std::time::Instant::now();
-                    let (i, s, new_session, new_turn) =
-                        start_projord(ctx, &chain, at + 1, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
+                    let (new_session, new_turn) = start_session(ctx, &settings, system_prompt(shot.width, shot.height), &resume, &shot.png_b64)?;
                     view.saw_full(&shot);
-                    (at, settings, session) = (i, s, new_session);
+                    session = new_session;
                     new_turn
                 }
                 Err(e) => return Err(e),
@@ -907,12 +746,12 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     }
 }
 
-/// Who acts for this turn (actor.rs): the model the settings name, or for Projord's own model,
-/// the one of its models that answered.
+/// Who acts for this turn (actor.rs): the one of Projord's models that answered, else the model
+/// the settings name.
 fn actor_of(settings: &crate::config::RunSettings, turn: &brain::Turn) -> String {
     match &turn.model {
-        Some(m) if settings.provider == crate::config::Provider::Projord => crate::actor::for_model(settings.provider, m),
-        _ => crate::actor::for_settings(settings),
+        Some(m) => crate::actor::for_model(m),
+        None => crate::actor::for_settings(settings),
     }
 }
 
@@ -1293,7 +1132,7 @@ fn execute_batch(
             Ok(o) => {
                 if !o.is_error {
                     // A name it acted on that was heard a little differently (heard_fixes.rs).
-                    crate::heard_fixes::noticed_in_action(asked, &crate::actor::current().unwrap_or_default(), &call.input);
+                    crate::heard_fixes::noticed_in_action(asked, &call.input);
                 }
                 outs.push(o)
             }

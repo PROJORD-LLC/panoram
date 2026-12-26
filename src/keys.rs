@@ -4,8 +4,8 @@
 //! model on this computer (the free model Panoram downloaded, or one it found).
 //!
 //! The first time this version reads config.json, everything of that is removed: each stored key
-//! is deleted from the credential store, any key in the file is left out when the file is written
-//! again, and the settings for the model on this computer go (items.rs removes its files). Pano
+//! is deleted from the credential store by its entry's name (never read), any key in the file is
+//! left out unread when the file is written again, and the settings for the model on this computer go (items.rs removes its files). Pano
 //! then says once that Panoram now works through a free Projord account ([`set_voice`]).
 
 use crate::config::Config;
@@ -29,15 +29,12 @@ fn entry_name(service: &str) -> Option<&'static str> {
 /// written again without it. A store that can't be reached this session keeps its listing, so
 /// the key is deleted the next time.
 pub fn after_load(cfg: &mut Config) -> bool {
-    let had_key = cfg.old_keys.values().any(|k| !k.trim().is_empty()) || !cfg.old_stored_keys.is_empty();
+    let had_key = cfg.old_keys.is_some() || !cfg.old_stored_keys.is_empty();
     let had_local = cfg.old_free_model || cfg.old_local_start.is_some();
     if !had_key && !had_local {
         return false;
     }
-    for k in cfg.old_keys.values() {
-        crate::logs::hide(k);
-    }
-    cfg.old_keys.clear();
+    cfg.old_keys = None;
     cfg.old_stored_keys.retain(|s| match entry_name(s) {
         Some(name) => crate::vault::delete(name).is_err(),
         None => false,

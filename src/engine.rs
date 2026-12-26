@@ -259,19 +259,8 @@ fn controller(
         running.store(false, Ordering::Relaxed);
         return;
     }
-    let action = match &settings.fast_model {
-        Some(fast) => format!("auto ({fast} / {})", settings.agent_model),
-        None => settings.agent_model.clone(),
-    };
-    ui.log(format!(
-        "Started · {} · router {} ({})",
-        action,
-        settings.router_model,
-        settings.provider.label()
-    ));
-    crate::llm::set_endpoint(&crate::projord::relay_url(settings.provider, &settings.agent_model));
-    // Projord's AI costs the person nothing (it's counted as Projord usage instead).
-    crate::usage::set_free(settings.projord);
+    ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
+    crate::llm::set_endpoint(&crate::projord::relay_url());
     // Projord's AI: the ring shows what's left of the usage, asked for once now so it's right
     // from the start; each answer updates it after.
     crate::projord::set_active(settings.projord, Some(ui.clone()));

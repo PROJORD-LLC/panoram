@@ -492,19 +492,13 @@ pub fn reply(id: Option<u64>, text: &str, by: Option<&str>) {
         s.asked = text.trim_end().ends_with('?');
         s.moment = moment.map(str::to_string);
         s.reply_by = Some(by.unwrap_or("unknown").to_string());
-        if s.hidden.is_none() && by.is_some_and(reply_kept) {
+        if s.hidden.is_none() {
             s.reply = Some(clip(text, MAX_REPLY));
         }
         if s.outcome.is_none() {
             s.outcome = Some("done".into());
         }
     });
-}
-
-/// Whether a reply by `actor` is kept: Projord's own models and models on this computer whose
-/// makers allow training on them (Training Terms §4); projord-ai checks again, more strictly.
-pub(crate) fn reply_kept(actor: &str) -> bool {
-    (actor.starts_with("pano:projord:") || actor.starts_with("pano:local:") || actor == crate::actor::RULE) && !crate::actor::restricted(actor)
 }
 
 /// Builds a sentence's record.
@@ -663,7 +657,7 @@ fn finish_tasks(list: &mut [Said]) {
                 [one] => one.clone(),
                 _ => "mixed".to_string(),
             };
-            if s.hidden.is_none() && !t.actors.is_empty() && t.actors.iter().all(|a| reply_kept(a)) {
+            if s.hidden.is_none() {
                 s.reply = Some(clip(&summary, MAX_REPLY));
             }
             s.reply_by = Some(by);
@@ -990,7 +984,7 @@ mod tests {
             "type see you at six",
             Some(("type sea you at six".into(), "type see you at six".into())),
             "command",
-            routed(Intent::Command("type see you at six".into(), true), "pano:openai:gpt-6-luna", "type see you at six"),
+            routed(Intent::Command("type see you at six".into(), true), "pano:projord:projord-lite", "type see you at six"),
             &program(Some("chat")),
             false,
             1,
@@ -1016,26 +1010,14 @@ mod tests {
             "turn off spoken replies",
             None,
             "voice_toggle",
-            routed(Intent::Pano("turn off spoken replies".into()), "pano:anthropic:claude-haiku-5-5", "could you quit talking out loud"),
+            routed(Intent::Pano("turn off spoken replies".into()), "pano:projord:projord-standard", "could you quit talking out loud"),
             &Front::Panoram,
             false,
             1,
         );
         assert_eq!(s.text.as_deref(), Some("could you quit talking out loud"));
-        assert_eq!(s.decided_by, "pano:anthropic:claude-haiku-5-5");
+        assert_eq!(s.decided_by, "pano:projord:projord-standard");
         assert_eq!(s.answer, "control");
-    }
-
-    #[test]
-    fn replies_only_from_models_that_may_teach() {
-        for a in ["pano:projord:projord-auto", "pano:local:qwen3.5-4b", crate::actor::RULE] {
-            assert!(reply_kept(a), "{a}");
-        }
-        for a in ["pano:anthropic:claude-sonnet-5-5", "pano:openai:gpt-6-luna", "pano:google:gemini-3.8-flash", "pano:projord:claude-x",
-            "pano:openrouter:qwen:qwen3-vl", "unknown", "mixed", "pano:skill:minecraft"]
-        {
-            assert!(!reply_kept(a), "{a}");
-        }
     }
 
     #[test]

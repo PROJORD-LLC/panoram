@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 // --- What's left ---------------------------------------------------------------------------------
 

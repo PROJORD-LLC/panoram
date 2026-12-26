@@ -1,6 +1,5 @@
 //! "Hands": turns the model's computer actions into real mouse and keyboard input.
-//! The action vocabulary follows Claude's computer toolset (`screenshot`, `left_click`, `type`,
-//! `key`, `scroll`, …). OpenAI and Gemini get a function with the same fields.
+//! The actions are the `computer` tool's (`screenshot`, `left_click`, `type`, `key`, `scroll`, …).
 
 use anyhow::{anyhow, bail, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
@@ -266,8 +265,8 @@ fn mods(v: &Value) -> Result<Vec<Key>> {
     }
 }
 
-/// Parse a tool call into an [`Action`]. `name` is the toolset member (`left_click`, …) or, for
-/// OpenAI/Gemini, the `action` field of the `computer` function.
+/// Parse a tool call into an [`Action`]. `name` is the `action` field of the `computer` tool
+/// (`left_click`, …).
 pub fn parse(name: &str, input: &Value) -> Result<Action> {
     let need_coord = |field: &str| {
         coord(&input[field]).ok_or_else(|| anyhow!("{name}: missing or invalid `{field}` [x, y]"))

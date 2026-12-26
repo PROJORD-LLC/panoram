@@ -259,9 +259,6 @@ fn event(c: &Candidate, into_running: bool, places: &Places, blocked: &[String])
     if c.args.iter().any(|a| PRIVATE_WORDS.iter().any(|w| a.eq_ignore_ascii_case(w))) {
         return None;
     }
-    if c.input.actors.iter().any(|a| crate::actor::restricted(a)) {
-        return None;
-    }
     let mut e = json!({
         "kind": "launch",
         "program": program,
@@ -613,8 +610,8 @@ mod tests {
         assert!(event(&c(vec![], false, person.clone(), "keepassxc"), false, &p, &[]).is_none());
         let careful = event(&c(with_photo.clone(), true, person.clone(), "viewer"), false, &p, &[]).unwrap();
         assert!(careful.get("file").is_none(), "nothing about a file opened from a mail, chat or bank window");
-        let restricted = "pano:anthropic:claude".to_string();
-        assert!(event(&c(with_photo.clone(), false, vec![restricted], "viewer"), false, &p, &[]).is_none());
+        let projord = event(&c(with_photo.clone(), false, vec!["pano:projord:projord-auto".into()], "viewer"), false, &p, &[]).unwrap();
+        assert_eq!(projord["actor"], "pano:projord:projord-auto", "Pano's launches are kept, with who acted");
         let both = event(&c(with_photo, false, vec![crate::actor::PERSON.into(), crate::actor::RULE.into()], "viewer"), false, &p, &[]).unwrap();
         assert_eq!(both["actor"], "mixed");
         let _ = std::fs::remove_dir_all(&d);
