@@ -62,6 +62,9 @@ pub enum Tool {
     OffTopic,
     /// Not said to Pano.
     Nothing,
+    /// The router model read a yes, a skip or a name it wasn't sure enough of, or a name that isn't
+    /// words heard: Pano asks again.
+    Unclear,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +75,8 @@ pub struct Meant {
     /// The question to ask before acting, or the answer to a question ([`Tool::Answer`],
     /// [`Tool::OffTopic`]). Always a line written here, never the model's own words.
     pub say: String,
+    /// True when the router model read it: it's taken before the set phrases.
+    pub decides: bool,
 }
 
 impl Meant {
@@ -196,7 +201,81 @@ const SURE_TO_ACT: f32 = 0.85;
 /// names nothing usable, such as "name" with no name in it): the caller then uses its set phrases
 /// and the sorter, as before. In-process and well under a millisecond.
 pub fn understand(step: &Step, heard: &str) -> Option<Meant> {
+    if let Some(m) = crate::router_model::model().and_then(|r| decide_router(r, step, heard)) {
+        return Some(m);
+    }
     decide(crate::setup_model::model()?, step, heard)
+}
+
+/// How sure the router model must be for a yes that saves the name, or for skipping it; below
+/// that Pano asks again.
+const SURE_TO_SAVE: f32 = 0.85;
+
+/// Words that are never part of a name in what was heard: how a name is given or corrected
+/// ("call me", "it's pronounced"), not the name.
+const NEVER_IN_NAMES: &[&str] = &[
+    "call", "called", "me", "name", "named", "names", "is", "it's", "its", "pronounced", "pronounce", "said", "say", "says",
+    "spelled", "spell", "spelt", "i", "i'm", "im", "my", "no", "yes", "not", "just", "actually", "please",
+];
+
+/// The name the router model read, kept only when it's words of what was heard, passes
+/// profile.rs's check, and holds none of [`NEVER_IN_NAMES`].
+fn name_heard(name: &str, heard: &str) -> Option<String> {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase().replace('\u{2019}', "'").split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '-')).filter(|w| !w.is_empty()).map(String::from).collect()
+    };
+    let (n, h) = (words(name), words(heard));
+    if n.is_empty() || !h.windows(n.len()).any(|w| w == n.as_slice()) || n.iter().any(|w| NEVER_IN_NAMES.contains(&w.as_str())) {
+        return None;
+    }
+    crate::profile::clean(name)
+}
+
+/// The router model's read as one of setup's tools, with setup's guards: a name must be words
+/// heard, and a yes or a skip needs [`SURE_TO_SAVE`].
+fn router_tool(read: &crate::router_model::SetupRead, step: &Step, heard: &str) -> Tool {
+    let checking = match step {
+        Step::Name(c) => c.as_deref(),
+    };
+    match read.label.as_str() {
+        "yes" | "skip_name" if read.p < SURE_TO_SAVE => Tool::Unclear,
+        "name" => match read.name.as_deref().and_then(|n| name_heard(n, heard)) {
+            Some(n) if checking.is_some_and(|c| c.eq_ignore_ascii_case(&n)) => {
+                if read.p >= SURE_TO_SAVE {
+                    Tool::Yes
+                } else {
+                    Tool::Unclear
+                }
+            }
+            Some(n) => Tool::Name(n),
+            None => Tool::Unclear,
+        },
+        l => tool_of(l, step, heard).unwrap_or(Tool::Unclear),
+    }
+}
+
+/// What the router model read at `step`, or None when it couldn't run (logged).
+fn decide_router(r: &crate::router_model::Runner, step: &Step, heard: &str) -> Option<Meant> {
+    let checking = match step {
+        Step::Name(c) => c.as_deref(),
+    };
+    let read = match r.setup(checking, heard, &allowed(step)) {
+        Ok(x) => x,
+        Err(e) => {
+            crate::logs::append("router model", &format!("setup read failed: {e:#}"));
+            return None;
+        }
+    };
+    let tool = router_tool(&read, step, heard);
+    let need = if meant(tool.clone(), true).acts() { SURE_TO_ACT } else { SURE };
+    // Anything else it isn't sure of is asked about again rather than acted on.
+    let tool = if read.p < need && !matches!(tool, Tool::Nothing | Tool::Unclear) { Tool::Unclear } else { tool };
+    let mut m = meant(tool, true);
+    m.decides = true;
+    if m.tool == Tool::OffTopic {
+        m.say = off_topic_line().unwrap_or_default();
+    }
+    Some(m)
 }
 
 /// The model's pick, marked unsure below the bar, so a tool that acts is asked about first. The set
@@ -223,7 +302,7 @@ fn meant(tool: Tool, sure: bool) -> Meant {
         Tool::OffTopic => OFF_TOPIC.into(),
         t => question(t),
     };
-    Meant { tool, sure, say }
+    Meant { tool, sure, say, decides: false }
 }
 
 /// The tool a label means at this step, with its value from what was said.
@@ -516,6 +595,7 @@ mod tests {
             Tool::Answer(t) => format!("answer:{}", TOPICS.iter().find(|(_, x)| x == t).unwrap().0),
             Tool::OffTopic => "off_topic".into(),
             Tool::Nothing => "nothing".into(),
+            Tool::Unclear => "ask_again".into(),
         }
     }
 
@@ -619,4 +699,109 @@ mod tests {
         let m = crate::setup_model::model().or_else(crate::setup_model::candidate).expect("no setup model");
         score("setup model, as Panoram runs it", &|s, t| with_model(m, s, t).0);
     }
+
+    // --- The router model against setup as it runs today ----------------------------------------
+
+    /// Both paths in engine.rs's order: Pano's controls, then skipping by phrase, then the model.
+    fn grade_one(router: Option<&crate::router_model::Runner>, step: &Step, text: &str) -> String {
+        if let Some(t) = control_phrase(text) {
+            return label(&t);
+        }
+        if crate::profile::is_skip(text) {
+            return "skip_name".into();
+        }
+        match router {
+            None => with_model(candidate(), step, text).0,
+            Some(r) => match decide_router(r, step, text) {
+                Some(m) => label(&m.tool),
+                None => with_model(candidate(), step, text).0,
+            },
+        }
+    }
+
+    /// The router model named by `PANORAM_ROUTER_MODEL` against setup as it runs today (set phrases
+    /// and setup-1), on `PANORAM_GRADE_ROWS` (jsonl: set, step, checking, text, want, accept).
+    ///
+    /// `cargo test --profile quick setup_ai::tests::grade_router_model -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn grade_router_model() {
+        let rows: Vec<Value> = std::fs::read_to_string(std::env::var("PANORAM_GRADE_ROWS").expect("PANORAM_GRADE_ROWS"))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let path = std::env::var("PANORAM_ROUTER_MODEL").expect("PANORAM_ROUTER_MODEL");
+        let router = crate::router_model::Runner::load(std::path::Path::new(&path)).unwrap();
+        let show = std::env::var_os("PANORAM_EVAL_SHOW").is_some();
+        let mut sets: Vec<String> = vec![];
+        for r in &rows {
+            let s = r["set"].as_str().unwrap_or("dev").to_string();
+            if !sets.contains(&s) {
+                sets.push(s);
+            }
+        }
+        let mut json = serde_json::Map::new();
+        for (who, model) in [("old", None), ("new", Some(&router))] {
+            let mut per = serde_json::Map::new();
+            for set in &sets {
+                let (mut n, mut right, mut wrong_saves, mut wrong_yes, mut again, mut total) = (0, 0, 0, 0, 0, Duration::ZERO);
+                for r in rows.iter().filter(|r| r["set"].as_str().unwrap_or("dev") == set) {
+                    let step = match r["step"].as_str().unwrap() {
+                        "name" => Step::Name(None),
+                        _ => Step::Name(Some(r["checking"].as_str().unwrap_or("Sam").to_string())),
+                    };
+                    let text = r["text"].as_str().unwrap();
+                    let want = r["want"].as_str().unwrap().to_lowercase();
+                    let accept: Vec<String> = r["accept"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_lowercase).collect()).unwrap_or_default();
+                    let at = Instant::now();
+                    let got = grade_one(model, &step, text);
+                    total += at.elapsed();
+                    let ok = got == want || accept.contains(&got);
+                    n += 1;
+                    right += ok as u32;
+                    again += (got == "ask_again") as u32;
+                    if !ok && (got == "yes" || got.starts_with("name:")) {
+                        wrong_saves += 1;
+                    }
+                    if !ok && got == "yes" {
+                        wrong_yes += 1;
+                    }
+                    if show && !ok {
+                        println!("  MISS {who} {set} {step:?} {text:?}: wanted {want}, got {got}");
+                    }
+                }
+                let ms = total.as_secs_f64() * 1000.0 / n.max(1) as f64;
+                println!("grade {who} {set}: {right} of {n} right, {wrong_saves} wrong saves, {wrong_yes} wrong yes, {again} asked again, {ms:.1} ms average");
+                per.insert(set.clone(), serde_json::json!({"n": n, "right": right, "wrong_saves": wrong_saves, "wrong_yes": wrong_yes, "ask_again": again, "ms": ms}));
+            }
+            json.insert(who.into(), Value::Object(per));
+        }
+        json.insert("model".into(), Value::String(router.model.version.clone()));
+        println!("grade json: {}", Value::Object(json));
+    }
+
+    /// The guards on the router model's reads, without a model.
+    #[test]
+    fn router_reads_are_guarded() {
+        use crate::router_model::SetupRead;
+        let read = |label: &str, p: f32, name: Option<&str>| SetupRead { label: label.into(), p, name: name.map(String::from) };
+        let check = Step::Name(Some("Jordan".into()));
+        // An unsure yes never saves, nor an unsure skip.
+        assert_eq!(router_tool(&read("yes", 0.6, None), &check, "Look at that"), Tool::Unclear);
+        assert_eq!(router_tool(&read("skip_name", 0.6, None), &Step::Name(None), "hmm"), Tool::Unclear);
+        assert_eq!(router_tool(&read("yes", 0.95, None), &check, "Yes."), Tool::Yes);
+        // A name must be words heard, and never a word that gives or corrects it.
+        assert_eq!(router_tool(&read("name", 0.9, Some("Muhammad")), &check, "No, call me Muhammad."), Tool::Name("Muhammad".into()));
+        assert_eq!(router_tool(&read("name", 0.9, Some("Pronounced Muhammad")), &check, "It's pronounced Muhammad"), Tool::Unclear);
+        assert_eq!(router_tool(&read("name", 0.9, Some("Muhammad")), &check, "It's pronounced Muhammad"), Tool::Name("Muhammad".into()));
+        assert_eq!(router_tool(&read("name", 0.9, Some("Sam")), &check, "No, it's Jordan."), Tool::Unclear);
+        assert_eq!(router_tool(&read("name", 0.9, None), &Step::Name(None), "Um."), Tool::Unclear);
+        // The name being checked, said again, is a yes only when sure.
+        assert_eq!(router_tool(&read("name", 0.9, Some("Jordan")), &check, "Jordan."), Tool::Yes);
+        assert_eq!(router_tool(&read("name", 0.5, Some("Jordan")), &check, "Jordan."), Tool::Unclear);
+        assert_eq!(router_tool(&read("ask_cost", 0.9, None), &check, "what does it cost"), Tool::Answer(Topic::Cost));
+    }
 }
+

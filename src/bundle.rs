@@ -144,10 +144,15 @@ pub fn copy_out(sha256: &str, to: &Path) -> Result<bool> {
 /// `models`.
 pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crate::fetch::File>)> {
     // (Pano's setup model is built into Panoram itself: setup_model.rs.)
-    vec![
+    let mut all = vec![
         ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
         ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
-    ]
+    ];
+    // The router model that reads setup, once a version is released (router_model.rs).
+    if crate::router_model::RELEASE.is_some() {
+        all.push(("Pano's setup model", crate::router_model::sources(), crate::router_model::files(models)));
+    }
+    all
 }
 
 /// `Panoram --fetch-models <dir>`: downloads what the full build carries into `dir`, laid out as

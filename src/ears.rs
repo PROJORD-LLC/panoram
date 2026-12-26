@@ -333,6 +333,10 @@ fn run(
     // first in the default language; see whisper.rs `hearing_dir`.
     let lang = crate::lang::default();
     let dir = whisper::ready(ui)?;
+    // Pano's setup model, with the speech model's download (nothing without a release).
+    if let Err(e) = crate::router_model::ready(ui) {
+        crate::logs::append("router model", &format!("not downloaded: {e:#}"));
+    }
     if !running.load(Ordering::Relaxed) {
         return Ok(());
     }
