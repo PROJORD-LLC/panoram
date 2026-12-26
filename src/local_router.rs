@@ -8,8 +8,14 @@
 //!
 //! `assets/local-router.bin` is made by projord-ai `training/local_router/train.py` from the router model's
 //! checked lines (the open model's, never an AI company's): a bag of hashed features, one hidden
-//! layer and three outputs, at half precision, with the bar it must clear. Its features must match
-//! train.py's exactly.
+//! layer and three outputs, at half precision, with its bars. Its features must match train.py's
+//! exactly.
+//!
+//! Its answer is stepped (plan Z): a chance, made honest on kept-back lines (a temperature), that
+//! the utterance is a command and that it's for Pano at all, and a bar for each step. Acting needs
+//! the highest bar; a reply in words ([`Step::Light`]) less; showing the bubble is listening, with
+//! nothing said ([`Step::Listen`]), less again. train.py picks each bar on lines it never trained
+//! on, for the share of background speech that step may take.
 
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
@@ -18,6 +24,7 @@ static FILE: &[u8] = include_bytes!("../assets/local-router.bin");
 
 const INTENTS: usize = 6;
 const COMMAND: usize = 0;
+const IGNORE: usize = 5;
 const NAMES: [&str; 5] = ["pano", "piano", "pono", "panno", "panorama"];
 const PANO_REPLIED: &str = "(Pano replied)";
 /// From this chance a command starts a new topic; below it, the conversation carries on, which
@@ -29,6 +36,9 @@ struct Model {
     dim: usize,
     hidden: usize,
     bar: f32,
+    light: f32,
+    listen: f32,
+    temperature: f32,
     emb: Vec<f32>,
     hid_w: Vec<f32>,
     hid_b: Vec<f32>,
@@ -46,15 +56,21 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 
 impl Model {
     fn read(file: &[u8]) -> Option<Model> {
-        if file.get(..4)? != b"PLR1" {
-            return None;
-        }
+        // PLR1: the act bar only. PLR2: also the light and listen bars and the temperature.
+        let floats = match file.get(..4)? {
+            b"PLR1" => 1,
+            b"PLR2" => 4,
+            _ => return None,
+        };
         let (buckets, dim, hidden, intents) = (u32_at(file, 4)? as usize, u32_at(file, 8)? as usize, u32_at(file, 12)? as usize, u32_at(file, 16)? as usize);
-        let bar = f32::from_le_bytes(file.get(20..24)?.try_into().ok()?);
-        if intents != INTENTS {
+        let f = |i: usize| -> Option<f32> { Some(f32::from_le_bytes(file.get(20 + 4 * i..24 + 4 * i)?.try_into().ok()?)) };
+        let bar = f(0)?;
+        // An old file has no lighter steps: their bars sit above every chance.
+        let (light, listen, temperature) = if floats == 4 { (f(1)?, f(2)?, f(3)?) } else { (2.0, 2.0, 1.0) };
+        if intents != INTENTS || temperature <= 0.0 {
             return None;
         }
-        let mut at = 24;
+        let mut at = 20 + 4 * floats;
         let mut next = |len: usize| -> Option<Vec<f32>> {
             if u32_at(file, at)? as usize != len {
                 return None;
@@ -68,6 +84,9 @@ impl Model {
             dim,
             hidden,
             bar,
+            light,
+            listen,
+            temperature,
             emb: next(buckets * dim)?,
             hid_w: next(hidden * dim)?,
             hid_b: next(hidden)?,
@@ -96,7 +115,8 @@ impl Model {
             .map(|j| (self.hid_b[j] + self.hid_w[j * self.dim..(j + 1) * self.dim].iter().zip(&mean).map(|(w, x)| w * x).sum::<f32>()).max(0.0))
             .collect();
         let layer = |w: &[f32], b: &[f32]| -> Vec<f32> { b.iter().enumerate().map(|(k, b)| b + w[k * self.hidden..(k + 1) * self.hidden].iter().zip(&h).map(|(w, x)| w * x).sum::<f32>()).collect() };
-        let kinds = softmax(&layer(&self.intent_w, &self.intent_b));
+        let kinds: Vec<f32> = layer(&self.intent_w, &self.intent_b).iter().map(|v| v / self.temperature).collect();
+        let kinds = softmax(&kinds);
         let effort = softmax(&layer(&self.effort_w, &self.effort_b));
         let topic = softmax(&layer(&self.topic_w, &self.topic_b));
         let mut out = [0.0; INTENTS];
@@ -159,7 +179,67 @@ fn overlap(a: &[String], b: &[String]) -> f32 {
     a.iter().filter(|w| b.contains(w)).count() as f32 / a.len() as f32
 }
 
-fn features(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool) -> Vec<String> {
+/// What Panoram knows about the sound beyond its words, worked out on this computer only and never
+/// sent anywhere. None: not known (the voice print off, no recording of the speakers), which adds
+/// no feature, so the lines the model trained on (written, with none of these) read as before.
+/// The name said is a feature of the words already (`x:name`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Signals {
+    /// The voice print says it was the person's voice (voiceprint.rs).
+    pub voice: Option<bool>,
+    /// Someone else's voice was heard in the last minute.
+    pub other_recent: bool,
+    /// The computer was playing sound while it was said (playback.rs).
+    pub computer_sound: Option<bool>,
+    /// Seconds since Pano last spoke or acted.
+    pub since_pano_s: Option<f32>,
+    /// Louder or quieter than the person usually speaks to Pano: -1, 0 or 1.
+    pub loudness: Option<i8>,
+}
+
+impl Signals {
+    /// One line for the log, so labels from real use (projord-ai `gate/mined.py`) can carry them.
+    pub fn describe(&self) -> String {
+        signal_features(self).join(" ")
+    }
+}
+
+fn signal_features(s: &Signals) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(v) = s.voice {
+        out.push(format!("s:voice:{}", if v { "yes" } else { "no" }));
+    }
+    if s.other_recent {
+        out.push("s:other_recent".into());
+    }
+    if let Some(c) = s.computer_sound {
+        out.push(format!("s:computer_sound:{}", if c { "yes" } else { "no" }));
+    }
+    if let Some(t) = s.since_pano_s {
+        out.push(format!("s:since_pano:{}", if t < 5.0 { "5" } else if t < 30.0 { "30" } else if t < 300.0 { "300" } else { "long" }));
+    }
+    if let Some(l) = s.loudness {
+        out.push(format!("s:loud:{}", if l < 0 { "low" } else if l > 0 { "high" } else { "mid" }));
+    }
+    out
+}
+
+/// -1, 0 or 1: how loud `audio` (16 kHz mono) is against `usual` (dB below full scale), 6 dB
+/// either way counting as the same; and its own level, to keep `usual` up to date.
+pub fn loudness(audio: &[f32], usual: Option<f32>) -> (Option<i8>, Option<f32>) {
+    if audio.is_empty() {
+        return (None, None);
+    }
+    let rms = (audio.iter().map(|x| x * x).sum::<f32>() / audio.len() as f32).sqrt();
+    if rms <= 0.0 {
+        return (None, None);
+    }
+    let db = 20.0 * rms.log10();
+    let step = usual.map(|u| if db < u - 6.0 { -1 } else if db > u + 6.0 { 1 } else { 0 });
+    (step, Some(db))
+}
+
+fn features(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool, signals: &Signals) -> Vec<String> {
     let ws = words(utterance);
     let mut out = Vec::new();
     text_features("", &ws, true, &mut out);
@@ -204,6 +284,7 @@ fn features(utterance: &str, recent: &[String], unfinished: &[String], busy: boo
     if last_task {
         out.push("x:last_task".into());
     }
+    out.extend(signal_features(signals));
     out
 }
 
@@ -215,15 +296,94 @@ pub struct Sure {
     pub chance: f32,
 }
 
-/// The command it's sure of, or None (the router decides). Only in English, with Pano idle and no
-/// earlier pieces waiting: what it was trained and measured on.
-pub fn sure_command(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool) -> Option<Sure> {
-    if busy || !unfinished.is_empty() || !crate::lang::is_english() {
+/// What the model made of an utterance: honest chances, and whether it may decide alone.
+#[derive(Debug, Clone, Copy)]
+pub struct Judged {
+    /// The chance it's a command for Pano.
+    pub command: f32,
+    /// The chance it's for Pano at all (anything but background speech).
+    pub for_pano: f32,
+    pub quick: bool,
+    pub new_topic: bool,
+    /// Pano idle and no earlier pieces waiting: the steps apply only then.
+    pub idle: bool,
+}
+
+/// What to do with an utterance, from most to least: carry it out, reply in words with no action,
+/// show the bubble listening with nothing said, or nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Act,
+    Light,
+    Listen,
+    Ignore,
+}
+
+/// The model's chances for an utterance, in English (what it was trained and measured on).
+pub fn judge(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool, signals: &Signals) -> Option<Judged> {
+    if !crate::lang::is_english() {
         return None;
     }
     let m = model()?;
-    let (kinds, complex, new_topic) = m.run(&features(utterance, recent, unfinished, busy, last_task));
-    (kinds[COMMAND] >= m.bar).then_some(Sure { quick: complex < 0.5, new_topic: new_topic >= NEW_TOPIC_FROM, chance: kinds[COMMAND] })
+    let (kinds, complex, new_topic) = m.run(&features(utterance, recent, unfinished, busy, last_task, signals));
+    Some(Judged {
+        command: kinds[COMMAND],
+        for_pano: 1.0 - kinds[IGNORE],
+        quick: complex < 0.5,
+        new_topic: new_topic >= NEW_TOPIC_FROM,
+        idle: !busy && unfinished.is_empty(),
+    })
+}
+
+impl Judged {
+    /// A command it's sure enough of to act on without the router: only with Pano idle and no
+    /// earlier pieces waiting.
+    pub fn sure(&self) -> Option<Sure> {
+        let m = model()?;
+        (self.idle && self.command >= m.bar).then_some(Sure { quick: self.quick, new_topic: self.new_topic, chance: self.command })
+    }
+}
+
+/// The command it's sure of, or None (the router decides). Only in English, with Pano idle and no
+/// earlier pieces waiting: what it was trained and measured on.
+pub fn sure_command(utterance: &str, recent: &[String], unfinished: &[String], busy: bool, last_task: bool) -> Option<Sure> {
+    judge(utterance, recent, unfinished, busy, last_task, &Signals::default())?.sure()
+}
+
+/// The step for an utterance the router let go as not for Pano. The router's own word stands for
+/// acting; the lighter steps take what this model still finds likely to be for Pano, by its bars.
+/// Until the model has learned from the signals, a short utterance said alone (nothing running, no
+/// other voice or computer sound with it, not another person's voice) shows the bubble listening:
+/// the cheapest step, which says nothing and does nothing.
+pub fn after_ignore(j: Option<&Judged>, words: usize, signals: &Signals) -> Step {
+    let Some(j) = j else { return Step::Ignore };
+    if !j.idle {
+        return Step::Ignore;
+    }
+    let (light, listen) = model().map_or((2.0, 2.0), |m| (m.light, m.listen));
+    step_for(j.for_pano, light, listen, alone(words, signals))
+}
+
+fn alone(words: usize, s: &Signals) -> bool {
+    (1..=SHORT_WORDS).contains(&words) && s.voice != Some(false) && !s.other_recent && s.computer_sound != Some(true)
+}
+
+/// Up to this many words counts as short for [`after_ignore`]'s listening bubble.
+const SHORT_WORDS: usize = 4;
+
+fn step_for(for_pano: f32, light: f32, listen: f32, alone: bool) -> Step {
+    if for_pano >= light {
+        Step::Light
+    } else if for_pano >= listen || alone {
+        Step::Listen
+    } else {
+        Step::Ignore
+    }
+}
+
+/// How many words, as the model counts them.
+pub fn word_count(text: &str) -> usize {
+    words(text).len()
 }
 
 #[cfg(test)]
@@ -238,7 +398,7 @@ mod tests {
         for item in r.as_array().unwrap() {
             let c = &item["case"];
             let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default() };
-            let (kinds, complex, new_topic) = m.run(&features(c["utterance"].as_str().unwrap(), &strs(&c["recent"]), &strs(&c["unfinished"]), !c["busy"].is_null(), !c["last_task"].is_null()));
+            let (kinds, complex, new_topic) = m.run(&features(c["utterance"].as_str().unwrap(), &strs(&c["recent"]), &strs(&c["unfinished"]), !c["busy"].is_null(), !c["last_task"].is_null(), &Signals::default()));
             let want: Vec<f32> = item["intent"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
             for k in 0..INTENTS {
                 assert!((kinds[k] - want[k]).abs() < 0.01, "{}: kind {k} {} against {}", c["utterance"], kinds[k], want[k]);
@@ -251,11 +411,75 @@ mod tests {
     #[test]
     fn words_and_features_match_train_py() {
         assert_eq!(words("Pano, open Spotify’s app!!"), ["pano", "open", "spotify's", "app"]);
-        let f = features("Hi Pano", &[], &[], false, false);
+        let f = features("Hi Pano", &[], &[], false, false, &Signals::default());
         for want in ["w:hi", "c: hi", "c:hi ", "c: hi ", "w:pano", "b:<s> hi", "b:pano </s>", "n:2", "x:name", "x:no_recent"] {
             assert!(f.iter().any(|x| x == want), "{want} missing from {f:?}");
         }
         assert!(!f.iter().any(|x| x == "x:name_first"));
+    }
+
+    /// train.py's signal features, the same strings (training/local_router/train.py `signal_features`).
+    #[test]
+    fn signal_features_match_train_py() {
+        assert!(signal_features(&Signals::default()).is_empty());
+        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1) };
+        assert_eq!(signal_features(&s), ["s:voice:yes", "s:other_recent", "s:computer_sound:no", "s:since_pano:30", "s:loud:low"]);
+        let s = Signals { since_pano_s: Some(400.0), loudness: Some(1), ..Default::default() };
+        assert_eq!(signal_features(&s), ["s:since_pano:long", "s:loud:high"]);
+    }
+
+    #[test]
+    fn the_file_has_step_bars_in_order() {
+        let m = model().expect("assets/local-router.bin didn't read");
+        assert!(m.bar > m.light && m.light > m.listen && m.listen > 0.0, "bars {} {} {}", m.bar, m.light, m.listen);
+        assert!(m.temperature >= 1.0);
+    }
+
+    /// The steps by their bars: acting is left to the router (or the sure fast path); a reply in
+    /// words needs more than the listening bubble.
+    #[test]
+    fn steps_follow_the_bars() {
+        assert_eq!(step_for(0.95, 0.86, 0.32, false), Step::Light);
+        assert_eq!(step_for(0.5, 0.86, 0.32, false), Step::Listen);
+        assert_eq!(step_for(0.1, 0.86, 0.32, false), Step::Ignore);
+        // Said alone and short: the listening bubble, whatever the chance.
+        assert_eq!(step_for(0.0, 0.86, 0.32, true), Step::Listen);
+        // A likely reply still wins over only listening.
+        assert_eq!(step_for(0.9, 0.86, 0.32, true), Step::Light);
+    }
+
+    /// A lone "Hey." the router let go (owner's log, Dec 25, 2026): never just dropped when said
+    /// alone; with someone else talking, or a video playing, it is.
+    #[test]
+    fn a_lone_hey_shows_pano_listening() {
+        let j = judge("Hey.", &[], &[], false, false, &Signals::default()).expect("model");
+        let step = after_ignore(Some(&j), word_count("Hey."), &Signals::default());
+        assert!(matches!(step, Step::Light | Step::Listen), "{step:?} at {:.3}", j.for_pano);
+        let others = Signals { other_recent: true, ..Default::default() };
+        let j = judge("Hey.", &[], &[], false, false, &others).expect("model");
+        if j.for_pano < model().unwrap().listen {
+            assert_eq!(after_ignore(Some(&j), 1, &others), Step::Ignore);
+        }
+        let video = Signals { computer_sound: Some(true), ..Default::default() };
+        let j = judge("Hey.", &[], &[], false, false, &video).expect("model");
+        if j.for_pano < model().unwrap().listen {
+            assert_eq!(after_ignore(Some(&j), 1, &video), Step::Ignore);
+        }
+        // While Pano works on something, the router's word stands.
+        let j = judge("Hey.", &[], &[], true, false, &Signals::default()).expect("model");
+        assert_eq!(after_ignore(Some(&j), 1, &Signals::default()), Step::Ignore);
+    }
+
+    #[test]
+    fn loudness_against_the_usual() {
+        let quiet = vec![0.01f32; 1600];
+        let loud = vec![0.3f32; 1600];
+        let (_, q) = loudness(&quiet, None);
+        let q = q.unwrap();
+        assert_eq!(loudness(&loud, Some(q)).0, Some(1));
+        assert_eq!(loudness(&quiet, Some(q)).0, Some(0));
+        assert_eq!(loudness(&quiet, Some(q + 20.0)).0, Some(-1));
+        assert_eq!(loudness(&[], Some(q)), (None, None));
     }
 
     #[test]

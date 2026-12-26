@@ -174,6 +174,9 @@ pub struct Heard {
     /// With the voice print on (voiceprint.rs): whether this was the person's voice. None when
     /// it's off or couldn't be told.
     pub mine: Option<bool>,
+    /// The computer was playing sound while it was said (playback.rs). None when the speakers
+    /// can't be recorded here. A signal for the router on this computer (local_router.rs).
+    pub computer_sound: Option<bool>,
     /// The language it was heard in, once Pano follows the language each sentence is said in
     /// (lang/mod.rs `hear_in`). None: the conversation's, as before.
     pub lang: Option<&'static crate::lang::Language>,
@@ -191,7 +194,7 @@ pub const STALE: Duration = Duration::from_secs(30);
 impl Heard {
     /// What the router's phrase for one of Pano's controls, or a wake word's request, is heard as.
     pub fn said_now(text: String) -> Self {
-        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, lang: None, at: std::time::Instant::now(), timing: crate::latency::Timing::now() }
+        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, computer_sound: None, lang: None, at: std::time::Instant::now(), timing: crate::latency::Timing::now() }
     }
 
     /// Heard longer ago than [`STALE`].
@@ -585,7 +588,10 @@ fn run(
                         ui.trace(format!("voice print checked; waited {:.0} ms after the words", waited.as_secs_f32() * 1000.0));
                     }
                     let timing = crate::latency::Timing { spoke_until: spoke_until(), closed, heard: std::time::Instant::now() };
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, lang: said_in, at: std::time::Instant::now(), timing });
+                    let computer_sound = playback
+                        .as_ref()
+                        .map(|pb| crate::playback::audible(&pb.between(started - Duration::from_millis(500), std::time::Instant::now())));
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, computer_sound, lang: said_in, at: std::time::Instant::now(), timing });
                     true
                 }
             }

@@ -410,6 +410,10 @@ fn controller(
     let mut last_command_at: Option<Instant> = None;
     // When Pano last said the account isn't ready: said at most once a minute.
     let mut said_no_account: Option<Instant> = None;
+    // For the router on this computer's signals (local_router.rs `Signals`): when another voice
+    // was last heard, and how loud the person usually speaks to Pano (dB, a running average).
+    let mut other_voice_at: Option<Instant> = None;
+    let mut usual_db: Option<f32> = None;
     // From here each sentence is answered in the language it was said in (lang/mod.rs).
     crate::lang::follow(true);
     while running.load(Ordering::Relaxed) {
@@ -425,7 +429,7 @@ fn controller(
         }
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
-        let (raw, sure) = match next {
+        let (raw, sure, heard_sig) = match next {
             // Heard too long ago to act on now (handed back from a question, or queued while
             // Pano was busy): dropped, so nothing old is carried out late.
             Ok(h) if replayed.is_none() && h.stale() => {
@@ -436,6 +440,9 @@ fn controller(
                 // Pano's next first sound is timed from this (latency.rs); not a replayed phrase.
                 if replayed.is_none() {
                     crate::latency::begin(h.timing);
+                }
+                if h.mine == Some(false) {
+                    other_voice_at = Some(Instant::now());
                 }
                 // With the voice print on, another voice is ignored unless it says Pano's name
                 // (voiceprint.rs). What it said isn't kept or shown.
@@ -458,7 +465,21 @@ fn controller(
                 if let Some(l) = h.lang {
                     follow_language(l, &ui);
                 }
-                (h.text, sure)
+                // What the router on this computer reads beside the words (plan Z), from this
+                // computer only. Only the person's own voice keeps the usual loudness up to date.
+                let (loudness, db) = crate::local_router::loudness(&h.audio, usual_db);
+                if let (Some(db), true) = (db, h.mine != Some(false) && !h.over_pano) {
+                    usual_db = Some(usual_db.map_or(db, |u| u * 0.9 + db * 0.1));
+                }
+                let since_pano = [echo.quiet_for(), last_command_at.map(|t| t.elapsed())].into_iter().flatten().min();
+                let sig = crate::local_router::Signals {
+                    voice: h.mine,
+                    other_recent: other_voice_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) && h.mine != Some(false),
+                    computer_sound: h.computer_sound,
+                    since_pano_s: since_pano.map(|d| d.as_secs_f32()),
+                    loudness,
+                };
+                (h.text, sure, sig)
             }
             Err(RecvTimeoutError::Timeout) => {
                 if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
@@ -644,11 +665,15 @@ fn controller(
         });
         let follow_up = fast.is_some() && !obvious;
         // A command the router on this computer is sure of skips the network router (local_router.rs).
+        // Its stepped answer (plan Z) also says what to do with what the router lets go.
         let local_at = Instant::now();
-        let sure = (fast.is_none() && replayed.is_none())
-            .then(|| crate::local_router::sure_command(&text, &recent, &unfinished, busy, previous.is_some()))
-            .flatten();
+        let judged = crate::local_router::judge(&text, &recent, &unfinished, busy, previous.is_some(), &heard_sig);
+        let sure = (fast.is_none() && replayed.is_none()).then(|| judged.and_then(|j| j.sure())).flatten();
         let local_took = local_at.elapsed();
+        let signals = heard_sig.describe();
+        if !signals.is_empty() {
+            ui.trace(format!("signals: {signals}"));
+        }
         let fast = fast.or_else(|| sure.map(|_| text.clone()));
         // How the utterance was understood, for (opt-in) usage data.
         let route = match (obvious, follow_up, sure.is_some()) {
@@ -708,6 +733,20 @@ fn controller(
             }
             (i, _) => i,
         };
+        // What the router let go, stepped (plan Z): likely enough to be for Pano gets a reply in
+        // words and no action (the main model's, as a question); less likely, the bubble shows
+        // it's listening with nothing said; the rest is left alone.
+        let step = match &intent {
+            Ok(Intent::Ignore) if replayed.is_none() => crate::local_router::after_ignore(judged.as_ref(), crate::local_router::word_count(&text), &heard_sig),
+            _ => crate::local_router::Step::Act,
+        };
+        let intent = match intent {
+            Ok(Intent::Ignore) if step == crate::local_router::Step::Light => {
+                ui.log(format!("Maybe for me: \"{text}\" ({:.0}% likely); answering in words only.", judged.map_or(0.0, |j| j.for_pano) * 100.0));
+                Ok(Intent::Question(crate::ask::Question { text: text.clone(), web: false, about_pano: false, context: Vec::new() }))
+            }
+            i => i,
+        };
         // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
         // what came before behind for questions and tasks. Plain commands and follow-ups, which
         // skip the router, carry on the topic.
@@ -765,7 +804,9 @@ fn controller(
         // Who decided, for the Training Program's record of what was said (tester/said.rs).
         let router_by = crate::llm::simple_answered_by();
         if by_router {
-            crate::tester::said::router(&text, &intent, new_topic, router_by.as_deref());
+            // The router's own decision, also when the step after it answered in words.
+            let decided = if step == crate::local_router::Step::Light { Intent::Ignore } else { intent.clone() };
+            crate::tester::said::router(&text, &decided, new_topic, router_by.as_deref());
         }
         if !matches!(intent, Intent::Ignore | Intent::Pano(_)) {
             ASKED.store(asked_before + 1, Ordering::Relaxed);
@@ -848,6 +889,11 @@ fn controller(
                 transcript.aside_last();
                 crate::tester::said::decided(&raw, "ignore", None);
                 settle(&ui, &current);
+                // Maybe for Pano: the bubble shows it's listening, and says nothing.
+                if step == crate::local_router::Step::Listen {
+                    ui.trace("maybe for me: showing I'm listening");
+                    ui.caption("Listening");
+                }
                 fragments.push_back((Instant::now(), text.clone()));
                 while fragments.len() > MAX_FRAGMENTS {
                     fragments.pop_front();
