@@ -518,7 +518,7 @@ pub fn obvious_command(text: &str) -> Option<String> {
     if !crate::lang::is_english() {
         return (crate::lang::is_obvious_command(t) && !t.ends_with(['?', '？'])).then(|| t.to_string());
     }
-    if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || crate::ears::sounds_unfinished(t) {
+    if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') {
         return None;
     }
     let lower = t.to_lowercase();
@@ -985,7 +985,7 @@ mod tests {
         }
         assert_eq!(obvious_command("Please, scroll down").as_deref(), Some("Scroll down"));
         assert_eq!(obvious_command("hey Panoram, go to YouTube").as_deref(), Some("Go to YouTube"));
-        for t in ["Find out who won the game", "Pano, search up the weather in Paris", "Open", "Open Spotify and", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
+        for t in ["Find out who won the game", "Pano, search up the weather in Paris", "Open", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
             assert_eq!(obvious_command(t), None, "{t}");
         }
     }

@@ -61,6 +61,14 @@ const MAX_UTTERANCE_S: usize = 20;
 /// stretch of speech while it's still being said, so it's done before the transcription starts
 /// and doesn't share the graphics card with it (voiceprint.rs). Shorter ones are checked at the end.
 const EARLY_CHECK_MS: usize = 2300;
+/// From this chance that the speaker has finished (turn_end.rs), an utterance is acted on; below
+/// it, it's held for the rest. Chosen on the end-of-turn model's held-out test set in Panoram's
+/// eight languages (3,174 clips, about half finished and half broken off, 1,161 of them people and
+/// the rest speech synthesis; projord-ai training/turn_end/export.py measure): of thresholds 0.1 to
+/// 0.9, the fewest wrong calls on every clip (5.2%: 4.7% of unfinished turns acted on, 5.7% of
+/// finished ones held) and on people only (3.5%). Higher holds more finished turns than it saves
+/// unfinished ones; lower acts on more unfinished ones.
+pub const FINISHED_FROM: f32 = 0.65;
 /// After a sentence that sounds unfinished ("open Spotify and"), how long to wait for the rest
 /// (~1.5 s) before acting on what was said.
 const CONTINUE_FRAMES: usize = 50;
@@ -616,7 +624,13 @@ fn run(
                     return true;
                 }
                 settle(true, "");
-                if !last_chance && sounds_unfinished(&text) {
+                // Whether they sound finished, from their voice (turn_end.rs); when that can't
+                // run, the words are taken as finished.
+                let finished = crate::turn_end::finished_chance(&pcm16);
+                if let Some(p) = finished {
+                    ui.trace(format!("sounds finished: {:.0}% likely", p * 100.0));
+                }
+                if !last_chance && finished.is_some_and(|p| p < FINISHED_FROM) {
                     ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
                     ui.clear_caption();
                     false
@@ -702,31 +716,6 @@ fn run(
 /// the window in front fills the screen.
 fn card_busy_with_game() -> bool {
     crate::neural::awake::playing() || crate::recorder::game_in_front() || crate::desktop::fullscreen_in_front()
-}
-
-/// Whether a transcript sounds like the speaker paused mid-sentence: it trails off with a comma
-/// or ellipsis, or ends on a word that needs something after it ("and", "the", "open").
-pub fn sounds_unfinished(text: &str) -> bool {
-    let t = text.trim();
-    if t.is_empty() {
-        return false;
-    }
-    if t.ends_with(',') || t.ends_with("...") || t.ends_with('…') || t.ends_with('-') {
-        return true;
-    }
-    let last = t
-        .trim_end_matches(|c: char| !c.is_alphanumeric())
-        .rsplit(|c: char| c.is_whitespace())
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-    const DANGLING: &[&str] = &[
-        "and", "or", "but", "then", "so", "because", "the", "a", "an", "to", "of", "in", "on", "at",
-        "for", "with", "into", "onto", "from", "my", "your", "this", "that", "um", "uh", "open",
-        "click", "type", "search", "find", "play", "press", "select", "go", "show", "write", "send",
-        "like",
-    ];
-    DANGLING.contains(&last.as_str())
 }
 
 /// Removes from `heard` the words the computer itself played while it was being said. Transcribes
@@ -991,7 +980,6 @@ mod tests {
         assert!(!own_words_over_pano("call you Jordan", &said));
         assert!(!own_words_over_pano("Muhammad.", &said)); // one word: could be a mishearing
     }
-    use super::sounds_unfinished;
 
     /// What the voice detection makes of `pcm` (16 kHz): the stretches it opened, and whether
     /// the bubble was ever told someone is talking.
@@ -1047,16 +1035,6 @@ mod tests {
         let mut click = vec![0.0f32; 8000];
         click[100..140].iter_mut().for_each(|x| *x = 0.9);
         assert!(super::voiced_ms(&click) < super::PROMPT_WORDS_VOICED_MS);
-    }
-
-    #[test]
-    fn spots_unfinished_sentences() {
-        for t in ["Open Spotify and", "Open Spotify and.", "Go to the", "Search for,", "Type um...", "Open my"] {
-            assert!(sounds_unfinished(t), "{t}");
-        }
-        for t in ["Open Spotify.", "Play my liked songs", "Scroll down", "Stop.", "What does this say?"] {
-            assert!(!sounds_unfinished(t), "{t}");
-        }
     }
 
     /// The owner's logs, Dec 23, 2026: mouse clicks heard as "Click.", "Open.", "Switch." with
