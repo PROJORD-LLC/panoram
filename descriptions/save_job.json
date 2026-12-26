@@ -26,88 +26,10 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool saves or executes automated jobs by retrieving or matching file patterns, validating inputs, and persisting job configurations to disk for future reuse.",
+  "fact": "This tool persists spreadsheet data transformation configurations as named jobs for future reuse and executes saved jobs against new files while detecting duplicate processing.",
   "fact_code_sha256": "f85b9329083e86af6af3a06809193938c841792c89e0d7cca6257dac7f0cfeec",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
-  "fact_score": {
-    "judge": [
-      "local",
-      "qwen3.5-9b"
-    ],
-    "tasks": [
-      "check-save_job-0",
-      "check-save_job-1"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 6,
-    "failed": {
-      "check-save_job-0": [
-        "I'm not sure exactly what happens if you try to run a non-existent job, so I'd need to check the details on Projord's site.",
-        "If you try to run a job that doesn't exist, Panoram will likely tell you it couldn't find it and won't start the task. I'm not sure exactly what error message you'd get, so you might want to check pro",
-        "If you ask me to run a job that doesn't exist, I'm not sure exactly how I handle that specific case. You can check the details on projord.com/panoram."
-      ],
-      "check-save_job-1": [
-        "I'm not sure exactly how the system picks a specific file for you when you don't name one, and the available facts don't cover that detail. You might find more information on projord.com/panoram.",
-        "I'm not sure exactly how the system picks a file if you don't name one, so check projord.com/panoram for more details."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, what happens if I try to run a job that doesn't exist?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure exactly what happens if you try to run a non-existent job, so I'd need to check the details on Projord's site."
-          },
-          {
-            "right": false,
-            "answer": "If you try to run a job that doesn't exist, Panoram will likely tell you it couldn't find it and won't start the task. I'm not sure exactly what error message you'd get, so you might want to check pro"
-          },
-          {
-            "right": false,
-            "answer": "If you ask me to run a job that doesn't exist, I'm not sure exactly how I handle that specific case. You can check the details on projord.com/panoram."
-          }
-        ]
-      },
-      {
-        "question": "Pano, how does the system decide which file to use if I don't specify one?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure exactly how the system picks a specific file for you when you don't name one, and the available facts don't cover that detail. You might find more information on projord.com/panoram."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure exactly how the system picks a file if you don't name one, so check projord.com/panoram for more details."
-          },
-          {
-            "right": true,
-            "answer": "Pano uses a small sorter built into this copy to guess what you mean when you don't name a specific file or program."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Pano, what happens if I try to run a job that doesn't exist?",
-        "answer_has": [
-          "no saved job",
-          "context"
-        ]
-      },
-      {
-        "say": "Pano, how does the system decide which file to use if I don't specify one?",
-        "answer_has": [
-          "newest_match",
-          "pattern"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }

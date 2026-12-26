@@ -19,5 +19,114 @@
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-play-0",
+      "check-play-1",
+      "check-play-2"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 9,
+    "failed": {
+      "check-play-0": [
+        "I'm not sure what the 'play' command does in the code. I can tell you what I can do, like play music or sing a song, but I don't know the internal code details. You might find more info on projord.com",
+        "I don't know what the 'play' command does in the code.",
+        "I'm not sure about that specific command in the code. You can find more details on projord.com/panoram."
+      ],
+      "check-play-1": [
+        "Pano doesn't have a specific visual indicator for playing videos, but it can tell you what's currently playing if you ask.",
+        "I'm not sure exactly how the system shows a playing video since those details aren't in my facts. You can check the Panoram help or visit projord.com/panoram for more info."
+      ],
+      "check-play-2": [
+        "I'm not sure about that specific detail. You can check the Panoram settings or the Projord website for more information.",
+        "If parsing an order fails, Pano will likely use a clarification chime to ask for more details or retry with a corrected understanding.",
+        "I'm not sure what that means, so check the help docs or try again."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What does the 'play' command do in the code?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure what the 'play' command does in the code. I can tell you what I can do, like play music or sing a song, but I don't know the internal code details. You might find more info on projord.com"
+          },
+          {
+            "right": false,
+            "answer": "I don't know what the 'play' command does in the code."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific command in the code. You can find more details on projord.com/panoram."
+          }
+        ]
+      },
+      {
+        "question": "How does the system indicate that a video is currently playing?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The orb in the bar ripples with my voice while I'm speaking, or you can see my reply tell you what is playing. I don't show a special icon just for when a video is running in the background."
+          },
+          {
+            "right": false,
+            "answer": "Pano doesn't have a specific visual indicator for playing videos, but it can tell you what's currently playing if you ask."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure exactly how the system shows a playing video since those details aren't in my facts. You can check the Panoram help or visit projord.com/panoram for more info."
+          }
+        ]
+      },
+      {
+        "question": "What happens if parsing the orders fails?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific detail. You can check the Panoram settings or the Projord website for more information."
+          },
+          {
+            "right": false,
+            "answer": "If parsing an order fails, Pano will likely use a clarification chime to ask for more details or retry with a corrected understanding."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure what that means, so check the help docs or try again."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the 'play' command do in the code?",
+        "answer_has": [
+          "video player",
+          "sequence",
+          "frames"
+        ]
+      },
+      {
+        "say": "How does the system indicate that a video is currently playing?",
+        "answer_has": [
+          "status",
+          "active playback"
+        ]
+      },
+      {
+        "say": "What happens if parsing the orders fails?",
+        "answer_has": [
+          "error",
+          "is_error"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }
