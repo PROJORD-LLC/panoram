@@ -230,6 +230,20 @@ const NOT_NAMES: &[&str] = &[
     "who", "why", "how", "sorry", "hmm", "um", "uh",
 ];
 
+/// Words that are never part of a name, wherever they come: function words and the verbs people
+/// use while giving or correcting a name. "It's pronounced Muhammad" made the name "Pronounced
+/// Muhammad" (Dec 25, 2026); a name holding one of these isn't taken. Words that can be names too
+/// (Will, May, Grace, Hope) aren't here.
+const NEVER_IN_NAMES: &[&str] = &[
+    "a", "an", "the", "and", "or", "but", "of", "to", "for", "from", "with", "by", "as", "than", "then", "so",
+    "is", "am", "are", "was", "were", "be", "been", "being", "it's", "its", "that's", "i'm", "i've", "i'd", "you're",
+    "said", "say", "says", "saying", "told", "tell", "telling", "pronounced", "pronounce", "pronouncing",
+    "pronunciation", "spelled", "spelt", "spell", "spelling", "called", "call", "calling", "named", "name", "names",
+    "it", "that", "this", "these", "those", "there", "here", "i", "me", "my", "mine", "you", "your", "we", "our",
+    "he", "she", "they", "them", "his", "her", "their", "not", "no", "yes", "yeah", "nope", "okay", "ok",
+    "actually", "really", "just", "please", "like", "um", "uh", "hmm", "again", "wrong", "right", "instead",
+];
+
 /// A spoken name, checked and tidied: letters (any alphabet), spaces, hyphens, apostrophes and
 /// periods only, at most 40 characters and 4 words. Spelled out ("J O R D Y N" or "J-O-R-D-Y-N")
 /// it's joined. All in lower or upper case, each word gets a capital.
@@ -270,6 +284,9 @@ pub fn clean(raw: &str) -> Option<String> {
         return None;
     }
     if NOT_NAMES.contains(&words[0].to_lowercase().as_str()) {
+        return None;
+    }
+    if words.iter().any(|w| NEVER_IN_NAMES.contains(&w.trim_end_matches('.').to_lowercase().as_str())) {
         return None;
     }
     let same_case = t == t.to_lowercase() || t == t.to_uppercase();
@@ -407,6 +424,11 @@ fn spelled_name(text: &str) -> Option<String> {
 /// The name in an answer to "What should I call you?": "Jordan", "Call me Jordan", "It's Jordan",
 /// "My name is Jordan Miller", "I'm Jordan", "No, it's Jordyn".
 pub fn heard_name(text: &str) -> Option<String> {
+    // Words that say a name follows, wherever they come ("I said call me Muhammad", "It's
+    // pronounced Muhammad"): what follows the last of them is the name (Dec 25, 2026).
+    if let Some(rest) = after_marker(text) {
+        return heard_name(rest);
+    }
     const PREFIXES: &[&str] = &[
         "no you can call me", "no call me", "no it's", "no it is", "no my name is", "no it's actually", "actually it's",
         // "No, it's Jordy" is often heard as "Now it's Jordy".
@@ -425,6 +447,31 @@ pub fn heard_name(text: &str) -> Option<String> {
         Some(sp @ Spelling::Whole(_)) => respell("", &sp),
         _ => clean(rest),
     }
+}
+
+/// What follows the last "call me", "my name is", "my name's" or "pronounced" when it isn't where
+/// the sentence starts (a start is the prefixes' job), so leading words don't become the name.
+fn after_marker(text: &str) -> Option<&str> {
+    const MARKERS: &[&str] = &[" call me ", " my name is ", " my name's ", " my name\u{2019}s ", " pronounced ", " pronounce it "];
+    // ASCII lowercase and one-byte swaps keep every byte where it was, so `at` indexes `text` too.
+    let lower = format!(" {}", text.to_ascii_lowercase().replace([',', '.'], " "));
+    let (at, m) = MARKERS.iter().filter_map(|m| lower.rfind(m).map(|i| (i, *m))).max_by_key(|(i, _)| *i)?;
+    // A marker that starts the sentence is left to the prefixes ("Call me Jordan").
+    if lower[..at].trim().is_empty() && m != " pronounced " && m != " pronounce it " {
+        return None;
+    }
+    // The leading space added above is the one byte `lower` has before `text`'s.
+    let start = at + m.len() - 1;
+    let rest = text.get(start..)?.trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Whether a name is given with words that say so ("call me", "my name is", "pronounced"), anywhere
+/// in what was said: such a name isn't overruled as off topic (engine.rs).
+pub fn named_explicitly(text: &str) -> bool {
+    let lower = format!(" {} ", text.to_ascii_lowercase().replace([',', '.', '!', '?'], " "));
+    [" call me ", " my name is ", " my name's ", " pronounced ", " pronounce it "].iter().any(|m| lower.contains(m))
+        && heard_name(text).is_some()
 }
 
 /// An answer to "Did I get that right?" / "Should I call you Jordan?".
@@ -461,7 +508,7 @@ pub fn confirm(text: &str, checking: &str) -> Confirm {
         }
         return Confirm::No;
     }
-    if w.starts_with("call me ") || w.starts_with("it's ") || w.starts_with("my name is ") {
+    if w.starts_with("call me ") || w.starts_with("it's ") || w.starts_with("my name is ") || after_marker(text).is_some() {
         if let Some(n) = heard_name(text) {
             return Confirm::Instead(n);
         }
@@ -680,6 +727,29 @@ pub fn ask(text: &str) -> Option<Ask> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn words_that_are_never_names_keep_a_phrase_from_being_one() {
+        assert_eq!(clean("pronounced Muhammad"), None);
+        assert_eq!(clean("said Priya"), None);
+        assert_eq!(clean("Will Smith").as_deref(), Some("Will Smith"));
+        assert_eq!(clean("Grace").as_deref(), Some("Grace"));
+        assert!(named_explicitly("I said call me Muhammad."));
+        assert!(named_explicitly("It's pronounced Muhammad."));
+        assert!(!named_explicitly("Look at that."));
+        assert_eq!(confirm("Look at that.", "Jordan"), Confirm::Unclear);
+    }
+
+    #[test]
+    fn a_name_after_its_marker_anywhere() {
+        assert_eq!(heard_name("I said call me Muhammad.").as_deref(), Some("Muhammad"));
+        assert_eq!(heard_name("It's pronounced Muhammad.").as_deref(), Some("Muhammad"));
+        assert_eq!(heard_name("No, I told you, my name is Priya.").as_deref(), Some("Priya"));
+        assert_eq!(heard_name("Call me Jordan.").as_deref(), Some("Jordan"));
+        assert_eq!(confirm("I said call me Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
+        assert_eq!(confirm("It's pronounced Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
+        assert_eq!(confirm("Yes.", "Jordan"), Confirm::Yes);
+    }
     use super::*;
 
     #[test]

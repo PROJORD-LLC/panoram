@@ -76,8 +76,12 @@ pub struct Meant {
 
 impl Meant {
     /// Whether the tool does something that's asked about first when Pano isn't sure: turning off.
+    /// Whether taking it does something that isn't asked about again: turning off, saving the name
+    /// on a yes, skipping the name. These need SURE_TO_ACT. "Look at that" was taken as a yes to the
+    /// name and saved it (Dec 25, 2026).
     pub fn acts(&self) -> bool {
         matches!(&self.tool, Tool::Control(p) if crate::router::is_turn_off_in_setup(p))
+            || matches!(self.tool, Tool::Yes | Tool::SkipName)
     }
 }
 

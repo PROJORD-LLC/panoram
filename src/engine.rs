@@ -599,9 +599,14 @@ fn name_by_voice(ui: &UiHandle, rx: &crossbeam_channel::Receiver<ears::Heard>, s
             Some((n, _)) => matches!(profile::understood(&heard.text, n), Some(Confirm::Unclear)),
             None => profile::heard_name(&heard.text).is_none(),
         };
+        // Only a pick the model is sure of is used: an unsure one is asked about again ("was that
+        // a yes or a no"), never taken (Dec 25, 2026: an unsure yes saved the name).
         let ai = crate::setup_ai::understand(&crate::setup_ai::Step::Name(checking.as_ref().map(|(n, _)| n.clone())), &heard.text).filter(|m| {
             use crate::setup_ai::Tool;
-            missed || (m.sure && matches!(m.tool, Tool::OffTopic | Tool::Answer(_) | Tool::Control(_)))
+            // A name given in so many words ("I said call me Muhammad") isn't overruled as off
+            // topic or a question; Pano's own controls still come first.
+            let cued = profile::named_explicitly(&heard.text);
+            m.sure && (missed || matches!(m.tool, Tool::Control(_)) || (!cued && matches!(m.tool, Tool::OffTopic | Tool::Answer(_))))
         });
         // Without the setup model: a request still isn't a name (setup_ai.rs `may_act`).
         if ai.is_none() && crate::setup_ai::is_request_here(&heard.text) {
@@ -878,6 +883,32 @@ impl AnswerWait {
 /// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
 /// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
 /// they sent, and "not now" leaves recording off until they agree.
+/// When the Training Program question was last left unanswered: an "I agree" heard within
+/// [`LAPSED_FOR`] asks it again, so the agreement goes through its own recorded path. A late "I
+/// agree" was sent to the AI as a task, which typed it into the program in front (Dec 25, 2026).
+static TRAINING_LAPSED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+const LAPSED_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// What an "I agree" with no question open does: the lapsed Training Program question asked again,
+/// or nothing to agree to. Never a task for the AI.
+fn agreement_unasked() -> AgreeUnasked {
+    let lapsed = TRAINING_LAPSED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if lapsed.is_some_and(|t| t.elapsed() < LAPSED_FOR) && !(crate::tester::joined() && crate::tester::terms_current()) {
+        AgreeUnasked::AskAgain
+    } else {
+        AgreeUnasked::Nothing
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AgreeUnasked {
+    AskAgain,
+    Nothing,
+}
+
+/// Said when "I agree" comes with nothing waiting for an agreement.
+pub const NOTHING_TO_AGREE: &str = "There's nothing waiting for your agreement right now.";
+
 fn offer_training(
     ui: &UiHandle,
     rx: &crossbeam_channel::Receiver<ears::Heard>,
@@ -962,6 +993,7 @@ fn offer_training(
                 // off), and the notice comes down.
                 if wait.over(Duration::from_secs(120)) {
                     ui.log("No answer to the Training Program question.");
+                    *TRAINING_LAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
                     ui.close_notice();
                     return None;
                 }
@@ -2820,6 +2852,28 @@ fn controller(
                 };
                 ui.message(line);
                 let _ = speak.send(line.to_string());
+            }
+            continue;
+        }
+
+        // "I agree" outside a question is never a task: the Training Program question it was
+        // meant for is asked again, or there's nothing to agree to.
+        if crate::voiceprint::is_agreement(&raw) && !matches!(intent, Intent::Ignore) {
+            settle(&ui, &current);
+            match agreement_unasked() {
+                AgreeUnasked::AskAgain => {
+                    ui.log("\"I agree\" after the Training Program question lapsed: asking it again.");
+                    let say = |text: &str| {
+                        let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
+                    };
+                    handed_back = offer_training(&ui, &utt_rx, &say, &running, crate::skill::front_program(), None, true);
+                }
+                AgreeUnasked::Nothing => {
+                    ui.log("\"I agree\" with nothing waiting for an agreement: not a task.");
+                    let line = crate::lang::tr(NOTHING_TO_AGREE).into_owned();
+                    ui.message(line.clone());
+                    let _ = speak.send(line);
+                }
             }
             continue;
         }
