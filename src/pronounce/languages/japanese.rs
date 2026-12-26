@@ -135,9 +135,9 @@ fn char_info(c: char) -> (u8, u16) {
 }
 
 impl Japanese {
-    /// Reads `ja.dic` from `dir`.
+    /// Reads `ja.dic` (or its gzipped copy) from `dir`.
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(dir.join("ja.dic")).map_err(|e| format!("ja.dic: {e}"))?;
+        let bytes = crate::pronounce::data::read_in(dir, "ja.dic")?;
         let mut r = Reader { b: &bytes, p: 0 };
         if r.take(4)? != b"PJA3" {
             return Err("ja.dic: not a Panoram Japanese dictionary".into());

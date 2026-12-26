@@ -20,7 +20,20 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn read(name: &str) -> Result<Vec<u8>, String> {
-    let path = dir().join(name);
+    read_in(&dir(), name)
+}
+
+/// A data file in `dir`: its gzipped copy (`<name>.gz`, what's downloaded now) when that's
+/// there, else the file as earlier versions downloaded it.
+pub fn read_in(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let gz = dir.join(format!("{name}.gz"));
+    if let Ok(f) = std::fs::File::open(&gz) {
+        let mut out = Vec::with_capacity(f.metadata().map_or(0, |m| m.len() as usize * 4));
+        flate2::read::GzDecoder::new(std::io::BufReader::new(f)).read_to_end(&mut out).map_err(|e| format!("{}: {e}", gz.display()))?;
+        return Ok(out);
+    }
+    let path = dir.join(name);
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 

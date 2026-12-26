@@ -396,7 +396,8 @@ const ORT_VERSION: &str = "1.24.4-directml-1.15.4";
 /// Removes what earlier versions left inside folders Panoram owns, where the code shows it's
 /// unused: overlay libraries other than this version's (one a game still has loaded can't be
 /// deleted and goes at a later start), ONNX Runtime versions other than this one, and
-/// `models/pronounce` once `models/voice` has each of its files at the same size. `whisper-base.en`
+/// `models/pronounce` once `models/voice` has each of its files at the same size, and voice files
+/// once the file that replaced each is there (voices.rs `REPLACED`). `whisper-base.en`
 /// is whisper.rs's to remove: it's heard with until its replacement is checked. Returns what it
 /// removed.
 pub fn leftovers_in(root: &Path, overlay: Option<&str>) -> Vec<String> {
@@ -423,6 +424,16 @@ pub fn leftovers_in(root: &Path, overlay: Option<&str>) -> Vec<String> {
     });
     if copied && delete(&old).is_ok() {
         gone.push("models/pronounce".into());
+    }
+    // Voice files a newer one replaced (voices::REPLACED), once the newer one is here.
+    let packs = crate::voices::PACKS.iter().map(|(c, _)| format!("models/voice/{c}"));
+    for rel in std::iter::once("models/voice".to_string()).chain(packs) {
+        for (new, old) in crate::voices::REPLACED {
+            let (n, o) = (root.join(&rel).join(new), root.join(&rel).join(old));
+            if n.is_file() && o.is_file() && delete(&o).is_ok() {
+                gone.push(format!("{rel}/{old}"));
+            }
+        }
     }
     if !gone.is_empty() {
         crate::logs::append("items", &format!("removed what earlier versions left: {}", gone.join(", ")));
@@ -994,6 +1005,11 @@ pub(crate) mod tests {
             ("models/voice/tagger.bin", b"tagger"),
             ("models/pronounce/us_gold.json", b"gold"),
             ("models/pronounce/tagger.bin", b"tagger"),
+            ("models/voice/guess_us.bin", b"old"),
+            ("models/voice/guess_us-q8.bin", b"new"),
+            ("models/voice/ja/ja.dic", b"old"),
+            ("models/voice/ja/ja.dic.gz", b"new"),
+            ("models/voice/zh/words.txt", b"old, nothing replaced it yet"),
         ] {
             let p = root.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1001,7 +1017,8 @@ pub(crate) mod tests {
         }
         let mut gone = leftovers_in(&root, Some("panoram-overlay-bbbbbbbbbbbb.dll"));
         gone.sort();
-        assert_eq!(gone, vec!["models/pronounce", "onnxruntime/1.20.0-directml-1.15.0", "overlay/panoram-overlay-aaaaaaaaaaaa.dll", "overlay/panoram-overlay-cccccccccccc.part"]);
+        assert_eq!(gone, vec!["models/pronounce", "models/voice/guess_us.bin", "models/voice/ja/ja.dic", "onnxruntime/1.20.0-directml-1.15.0", "overlay/panoram-overlay-aaaaaaaaaaaa.dll", "overlay/panoram-overlay-cccccccccccc.part"]);
+        assert!(root.join("models/voice/guess_us-q8.bin").exists() && root.join("models/voice/zh/words.txt").exists());
         assert!(root.join("overlay/panoram-overlay-bbbbbbbbbbbb.dll").exists());
         assert!(root.join(format!("onnxruntime/{ORT_VERSION}")).exists());
         assert!(root.join("models/voice/us_gold.json").exists());

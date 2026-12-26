@@ -73,7 +73,8 @@ pub fn for_language(chosen: &str) -> &'static str {
 }
 
 /// Each other language's download: its voices, and for Japanese and Mandarin the files their
-/// pronunciation reads. On Projord's download server under [`REPO`]/<code>; checked by SHA-256.
+/// pronunciation reads (gzipped; read as they are, pronounce/data.rs `read_in`). On Projord's
+/// download server under [`REPO`]/<code>; checked by SHA-256.
 pub const PACKS: &[(&str, &[(&str, &str)])] = &[
     ("es", &[("voices.safetensors", "0fd955418820adfbb53f61223b7875fa559c9729e8c81d96fee0396329a44731")]),
     ("fr", &[("voices.safetensors", "40955aca9ebb5efbbd845ede43b90ef4e8c0b5967672c423b8a553cd5d47e3e3")]),
@@ -84,17 +85,17 @@ pub const PACKS: &[(&str, &[(&str, &str)])] = &[
         "ja",
         &[
             ("voices.safetensors", "26567a9547535a913ed9bf21b17f31e26d1d9bd02cf5bd5016e61e9748cbd92a"),
-            ("ja.dic", "bcc26a9b1fdfb096790f35591af6a6e69a515e7e5fea187535acc9ce55a9e1a5"),
+            ("ja.dic.gz", "603b3df0e26e6b66b5b2710ca784d64cb38b5387f41a896e95d6b924a54b2a94"),
         ],
     ),
     (
         "zh",
         &[
             ("voices.safetensors", "128c1a2599a5ea2ad82e38f2825330db660e2098b61a926ddd77674fc969b98e"),
-            ("chars.txt", "322dcf994a3e64a35dccd3b50602ab6f3fcb39ce04cf236901e1bd909d48c764"),
-            ("hmm.txt", "26274350e5a7d4b231fd9f6f19faa625cdf4fc4095f86f356fbf5dc45f803aaf"),
-            ("phrases.txt", "0545ba8422d1eac2d9cfc16c9779b0ec70302078c4bc248c5e51ee5b36b66c5d"),
-            ("words.txt", "3ce774d17c206ce27125b09f3de3eafc811aceca12db453c76509c8808bd461a"),
+            ("chars.txt.gz", "23da2ee4fb328b7de860c4272f42c5de295b79433599b1c7ac4bd663d02b42b9"),
+            ("hmm.txt.gz", "5cc64aa5d626d90bcf9c4ef075befb6c8fd761c22095b785f6821ee875a92f05"),
+            ("phrases.txt.gz", "cdbfe245e0fad766790ea2c66b8f56ece21aa07ba1d754ceb54ca9e0519cfe90"),
+            ("words.txt.gz", "acc49022fa3b1708617608fa0a107af323ba96d76bbc5f7ffb1ad060eb62f3a8"),
         ],
     ),
 ];
@@ -104,7 +105,9 @@ pub fn pack_dir(code: &str) -> PathBuf {
     dir().join(code)
 }
 
-/// Downloads a language's voices and pronunciation files, when missing or changed.
+/// Downloads a language's voices and pronunciation files, when missing or changed. When the
+/// download fails but the files an earlier version downloaded are here ([`REPLACED`]), the
+/// language speaks with those and the new ones come at a later try.
 pub fn ensure_pack(code: &str, say: &dyn Fn(String)) -> Result<()> {
     let Some((_, list)) = PACKS.iter().find(|(c, _)| *c == code) else { return Ok(()) };
     let to = pack_dir(code);
@@ -112,11 +115,43 @@ pub fn ensure_pack(code: &str, say: &dyn Fn(String)) -> Result<()> {
     let files: Vec<crate::fetch::File> = list.iter().map(|(f, sha)| crate::fetch::File::new(f, to.join(f), sha)).collect();
     let source = format!("{REPO}/{code}"); // gate: fetch::get checks each source
     let stop = std::sync::atomic::AtomicBool::new(false);
-    crate::fetch::get("Pano's voice", &[source.as_str()], &files, &stop, &|p| {
+    let got = crate::fetch::get("Pano's voice", &[source.as_str()], &files, &stop, &|p| {
         if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
             say(format!("Downloading Pano's voice\u{2026} {n}%"));
         }
-    })
+    });
+    usable_anyway(got, &to, list)
+}
+
+/// Files earlier versions downloaded, by the file that replaces each: (new, old). The old one is
+/// read while the new one isn't here, and removed once it is (items.rs `leftovers_in`).
+pub const REPLACED: &[(&str, &str)] = &[
+    ("us_gold.json.gz", "us_gold.json"),
+    ("gb_gold.json.gz", "gb_gold.json"),
+    ("tagger-f16.bin", "tagger.bin"),
+    ("guess_us-q8.bin", "guess_us.bin"),
+    ("guess_gb-q8.bin", "guess_gb.bin"),
+    ("ja.dic.gz", "ja.dic"),
+    ("chars.txt.gz", "chars.txt"),
+    ("hmm.txt.gz", "hmm.txt"),
+    ("phrases.txt.gz", "phrases.txt"),
+    ("words.txt.gz", "words.txt"),
+];
+
+/// Whether each of `list` is in `dir`, or the file it replaced is.
+fn usable(dir: &Path, list: &[(&str, &str)]) -> bool {
+    list.iter().all(|(f, _)| dir.join(f).is_file() || REPLACED.iter().any(|(new, old)| new == f && dir.join(old).is_file()))
+}
+
+/// A failed download is no failure while the files earlier versions downloaded are all here.
+fn usable_anyway(got: Result<()>, dir: &Path, list: &[(&str, &str)]) -> Result<()> {
+    match got {
+        Err(e) if usable(dir, list) => {
+            crate::logs::append("voice", &format!("speaking with the files already here; the new ones download later: {e:#}"));
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 /// The model's phoneme symbols and their ids (Kokoro v1.0's config.json).
@@ -297,7 +332,8 @@ pub fn dir() -> PathBuf {
 }
 
 /// Where the files come from: Projord's download server (Kokoro-82M's weights with weight norm
-/// folded in, stored at half precision, the four voices, and the pronunciation files), with
+/// folded in, stored at half precision, the four voices, and the pronunciation files: the
+/// dictionary gzipped, the tagger at half precision and the unknown-word model at 8 bits), with
 /// the same files on Hugging Face when it can't be reached. The full build carries them
 /// (bundle.rs). Each file is checked against its SHA-256 wherever it came from (fetch.rs).
 pub const REPO: &str = "https://builds.projord.com/models/kokoro-82m-panoram-f16";
@@ -312,25 +348,25 @@ pub const SOURCES: [&str; 2] = [REPO, BACKUP];
 pub const FILES: &[(&str, &str)] = &[
     ("kokoro.safetensors", "82e2cbef05da2a5038be3d8d9c939bdfd17729c7364d9554e31e756a771b3e9e"),
     ("voices.safetensors", "59f431c8ea0e78a8d6c8807d482860d4098e5c80803f27dd1c828431d55441cf"),
-    ("us_gold.json", "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f"),
-    ("tagger.bin", "0f884fe5841b110c7457a3dd46c78236ad91dc6d028d4ebc37bb9f4c93c22bf3"),
+    ("us_gold.json.gz", "7798de4f852303b694e8bcd7b77ef809c8ec10b10a1deb4f3c7a648b40810415"),
+    ("tagger-f16.bin", "35cbc1fc517926bcf2e6b71f428a549a737bba8c46c5f5cedbae04f21da40a91"),
     ("tagger_labels.txt", "b79457e307ea2d9264fb6dd79c83f75af636cb51bf05b513541536bcd16acea8"),
-    ("guess_us.bin", "0b2f3fd62bce78b4e89fcab4a91161c607460b5d32d374001afc64a1cee65642"),
+    ("guess_us-q8.bin", "ebf803cba8c8fc2a580fba4fb23ae125016dcbed05d976f6bf5e0536fb68027e"),
 ];
 
-/// British English pronunciation (14 MB), from the same place as [`FILES`]. Only the British
+/// British English pronunciation (6.6 MB), from the same place as [`FILES`]. Only the British
 /// voices use it, so it isn't in the download: it comes the first time one of them speaks (owner,
 /// Dec 23, 2026). Until it's on this computer, those voices' lines are said in the default voice,
 /// so setup and everything else work offline.
 pub const GB_FILES: &[(&str, &str)] = &[
-    ("gb_gold.json", "29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71"),
-    ("guess_gb.bin", "334188b56eb05159d7359990ae919a8f6200bf5b538f3ab3c1231471a1f2f09c"),
+    ("gb_gold.json.gz", "41ccecd80b92cf069e8e5f067f760a97aa91bf459312be2a7e26c7b42b637c33"),
+    ("guess_gb-q8.bin", "d148f5622e45fa545ceda12cec967ce8b067a2783bbf1df20f1cd127e5d4a489"),
 ];
 
-/// Whether British pronunciation is in `dir` (a download lands under its own name only once its
-/// SHA-256 checks out, fetch.rs).
+/// Whether British pronunciation can be read from `dir`: these files, or the ones they replaced
+/// (a download lands under its own name only once its SHA-256 checks out, fetch.rs).
 pub fn gb_ready(dir: &Path) -> bool {
-    GB_FILES.iter().all(|(f, _)| dir.join(f).is_file())
+    usable(dir, GB_FILES)
 }
 
 /// How long after a failed British download (offline, say) the next British line tries again.
@@ -344,13 +380,15 @@ pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
 }
 
 /// Copies or downloads whatever's missing or changed. `say` gets progress for the status line.
+/// Offline with an earlier version's files, Pano speaks with those ([`REPLACED`]).
 pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
     let stop = std::sync::atomic::AtomicBool::new(false);
-    crate::fetch::get("Pano's voice", &SOURCES, &files(dir), &stop, &|p| {
+    let got = crate::fetch::get("Pano's voice", &SOURCES, &files(dir), &stop, &|p| {
         if let Some(n) = p.percent().filter(|n| n % 10 == 0 && p.total > 1_000_000) {
             say(format!("Downloading Pano's voice\u{2026} {n}%"));
         }
-    })
+    });
+    usable_anyway(got, dir, FILES)
 }
 
 impl Model {
@@ -388,7 +426,7 @@ impl Model {
     /// for it up to [`GB_WAIT`] after it started: online, the 14 MB usually arrive in that time
     /// and the British voice speaks; offline, the line goes on at once in the default voice.
     fn voice_now<'a>(&self, voice: &'a str) -> &'a str {
-        if !info(voice).british || gb_ready(&self.dir) {
+        if !info(voice).british || GB_FILES.iter().all(|(f, _)| self.dir.join(f).is_file()) {
             return voice;
         }
         if let Ok(mut f) = self.gb_fetch.lock() {
@@ -409,6 +447,10 @@ impl Model {
                     }
                 });
             }
+        }
+        // An earlier version's British files speak while the new ones download.
+        if gb_ready(&self.dir) {
+            return voice;
         }
         loop {
             let started = match self.gb_fetch.lock() {
@@ -1424,3 +1466,7 @@ mod tests {
         assert_eq!(stop_marks(&t("hˈI ðˈɛɹ.")), vec![3, 8]);
     }
 }
+
+#[cfg(test)]
+#[path = "voices_bench.rs"]
+mod bench;

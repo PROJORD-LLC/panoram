@@ -45,7 +45,7 @@ pub struct Mandarin {
 }
 
 fn read(dir: &Path, name: &str) -> Result<String, String> {
-    std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{}: {e}", dir.join(name).display()))
+    String::from_utf8(crate::pronounce::data::read_in(dir, name)?).map_err(|e| format!("{}: {e}", dir.join(name).display()))
 }
 
 fn parse_f(s: &str) -> Result<f64, String> {
@@ -56,7 +56,7 @@ fn parse_f(s: &str) -> Result<f64, String> {
 }
 
 impl Mandarin {
-    /// Reads `chars.txt`, `phrases.txt`, `words.txt` and `hmm.txt` from `dir`.
+    /// Reads `chars.txt`, `phrases.txt`, `words.txt` and `hmm.txt` (or their gzipped copies) from `dir`.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let mut chars = HashMap::new();
         for line in read(dir, "chars.txt")?.lines() {
