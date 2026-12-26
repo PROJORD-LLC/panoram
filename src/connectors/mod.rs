@@ -758,20 +758,21 @@ fn icon_bytes(src: &str) -> Option<Vec<u8>> {
 }
 
 /// The services used since the last request started, as icon keys (icons.rs), first used first.
-static USED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Kept per task (lanes.rs): each running task's reply shows only the services it used.
+static USED: crate::lanes::Scoped<Vec<String>> = crate::lanes::Scoped::new();
 
-fn note_used(id: &str) {
-    if let Ok(mut u) = USED.lock() {
+pub(crate) fn note_used(id: &str) {
+    USED.with(|u| {
         let key = crate::icons::connection_key(id);
         if !u.contains(&key) && u.len() < 3 {
             u.push(key);
         }
-    }
+    });
 }
 
 /// The icon keys of the services the request used, emptying the list (also at a request's start).
 pub fn take_used() -> Vec<String> {
-    USED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
+    USED.take()
 }
 
 // ───────────────────────────── For the AI ─────────────────────────────

@@ -17,7 +17,6 @@ use crate::projord::{self, Plans};
 use crate::ui_state::UiHandle;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::sync::Mutex;
 use std::time::Instant;
 
 pub fn tools() -> Vec<Tool> {
@@ -145,18 +144,17 @@ pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Item
 
 // ───────────────────────────── As a connector ─────────────────────────────
 
-static STASH: Mutex<Option<(Instant, Vec<Item>)>> = Mutex::new(None);
+/// Kept per task (lanes.rs), so a task's items come up with its own reply.
+static STASH: crate::lanes::Scoped<Option<(Instant, Vec<Item>)>> = crate::lanes::Scoped::new();
 
 /// The list widget's items from a tool call during a task, shown with the task's reply (agent.rs).
 pub fn stash(items: Vec<Item>) {
-    if let Ok(mut s) = STASH.lock() {
-        *s = Some((Instant::now(), items));
-    }
+    STASH.with(|s| *s = Some((Instant::now(), items)));
 }
 
 /// The items a task's tools gave, once, if they're from this task (the last ten minutes).
 pub fn take_stash() -> Option<Vec<Item>> {
-    let (at, c) = STASH.lock().ok()?.take()?;
+    let (at, c) = STASH.take()?;
     (at.elapsed().as_secs() < 600).then_some(c)
 }
 

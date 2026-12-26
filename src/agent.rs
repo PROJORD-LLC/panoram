@@ -290,13 +290,15 @@ fn start_session(ctx: &AgentCtx, settings: &RunSettings, system: String, text: &
     Ok((session, turn))
 }
 
+/// A flight a task looked up, kept with that task (lanes.rs) until its reply goes up.
+static FLIGHT: crate::lanes::Scoped<Option<crate::flights::Found>> = crate::lanes::Scoped::new();
+
 /// Run one task to completion (or until cancelled).
 pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     // Safeguard: no task before the terms are agreed (agreement.rs).
     if crate::agreement::require().is_err() {
         return Report { summary: "The terms haven't been agreed to yet.".into(), outcome: "error", actions: 0, failed_actions: 0 };
     }
-    crate::sheets::new_task();
     // Every relay call in this task carries one task id, so it can finish its steps.
     let _task = crate::projord::task_scope();
     crate::screen_guard::begin(&ctx.ui, &ctx.speak, &ctx.cancel);
@@ -308,6 +310,8 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     let done = run_inner(ctx, &handoff, &mut stats);
     let seconds = began.elapsed().as_secs_f32();
     crate::screen_guard::end(&ctx.cancel);
+    // Its look-up pages are the last task's now, for a follow-up (ask.rs).
+    crate::ask::task_ended();
     crate::truth::finished(crate::truth::Record {
         done: std::mem::take(&mut stats.done),
         before: std::mem::take(&mut stats.before),
@@ -535,7 +539,8 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     }
     // Connected services, and the tools of one the request names (connectors/mod.rs).
     text.push_str(&crate::connectors::request_note(&asked));
-    // The list widget's items from an earlier task don't come up with this one's reply.
+    // The list widget's items, services and sites left in this lane's slots don't come up with
+    // this reply (each task's are its own: lanes.rs).
     let _ = crate::connectors::builtin::take_stash();
     let _ = crate::connectors::take_used();
     let _ = crate::ask::take_looked_up();
@@ -635,6 +640,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             // (widgets/list.rs).
             if let Some(items) = crate::connectors::builtin::take_stash() {
                 crate::widgets::list::offer(items);
+            }
+            if let Some(found) = FLIGHT.take() {
+                crate::widgets::flight::offer(&found);
             }
             // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
             // connected service starts with its icon (part P's source icons).
@@ -990,8 +998,9 @@ fn execute_batch(
                 match crate::flights::look_up(&call.input) {
                     Ok(crate::flights::Reply::Found(found)) => {
                         stats.done.push(crate::truth::Done::Tool(crate::flights::TOOL.into()));
-                        // The flight widget goes up with Pano's answer (widgets/flight.rs).
-                        crate::widgets::flight::offer(&found);
+                        // The flight widget goes up with this task's answer (widgets/flight.rs),
+                        // kept with the task until then so another task's reply doesn't take it.
+                        FLIGHT.with(|f| *f = Some(found.clone()));
                         Ok(note(&crate::flights::for_model(&found)))
                     }
                     // Free without credits: Projord's line, said as it is.
