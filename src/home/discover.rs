@@ -283,7 +283,7 @@ fn lifx_search(wait: Duration) -> Vec<Device> {
             lifx::STATE_SERVICE => {
                 if !found.contains_key(&id) {
                     let _ = sock.send_to(&lifx::packet(lifx::GET_LABEL, Some(mac), &[], true), from);
-                    found.insert(id.clone(), Device { id, brand: Brand::Lifx, name: "LIFX light".into(), host: from.ip().to_string(), port: 56700, extra: hex(&mac) });
+                    found.insert(id.clone(), Device { id, brand: Brand::Lifx, name: "LIFX light".into(), host: from.ip().to_string(), port: 56700, extra: crate::fetch::hex(&mac) });
                 }
             }
             lifx::STATE_LABEL => {
@@ -295,10 +295,6 @@ fn lifx_search(wait: Duration) -> Vec<Device> {
         }
     }
     found.into_values().collect()
-}
-
-pub(crate) fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn wiz(wait: Duration) -> Vec<Device> {

@@ -25,8 +25,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// The app these settings belong to, in the account.
-const APP: &str = "panoram";
 /// How often the account is read while Panoram runs.
 const SYNC_EVERY: Duration = Duration::from_secs(300);
 

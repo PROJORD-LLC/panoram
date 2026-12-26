@@ -457,13 +457,9 @@ fn sound_for(item: &str, alert: &str) -> Option<Arc<Vec<u8>>> {
         // A reviewed connector's sounds ([`fetch_sounds`]); Panoram's own ring until they're here.
         let b = std::fs::read(crate::config::app_dir().join(sound_rel(item, a.sound))).ok()?;
         use sha2::Digest;
-        (hex(&sha2::Sha256::digest(&b)) == a.sha256.to_lowercase()).then_some(b)
+        (crate::fetch::hex(&sha2::Sha256::digest(&b)) == a.sha256.to_lowercase()).then_some(b)
     }?;
     crate::chime::clip_ok(&b).then(|| Arc::new(b))
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// Pano's line for an interruption: its own words, naming the item.
