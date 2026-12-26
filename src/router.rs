@@ -43,7 +43,7 @@ The assistant is called Pano (speech recognition may write it as "Piano", "Pono"
 - "pano": the user wants one of Pano's own controls, which Panoram handles itself, in whatever words they use. Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano. Use it only when one phrase does exactly what they ask; anything more, or about another app, is "command".
 - "ignore": anything not meant for Pano (talking to someone else, a video, a call, thinking aloud), or a sound too fragmentary to be words ("uh", "hm").
 
-Whether it's meant for Pano: it is when it names Pano, comes soon after Pano spoke or acted, carries on a conversation Pano is part of, or is plainly said to an assistant. Speech recognition sometimes writes a question as a statement; said to Pano, it's the same question. The transcript comes from speech recognition and may contain mistakes: infer the intended words. When unsure, lean towards "ignore".
+Whether it's meant for Pano: it is when it names Pano, comes soon after Pano spoke or acted, carries on a conversation Pano is part of, or is plainly said to an assistant. A greeting or call for attention on its own ("hey", "hello", "you there?") is for Pano unless <recent_transcript> shows them talking with someone else. Speech recognition sometimes writes a question as a statement; said to Pano, it's the same question. The transcript comes from speech recognition and may contain mistakes: infer the intended words. When unsure, lean towards "ignore".
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored as incomplete (oldest first). If the new utterance continues or completes them, join them and judge the whole as one request. If it says the same thing again as one of them, the user is repeating it because Pano didn't answer: it was meant for Pano.
 
@@ -262,6 +262,13 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &[], "stop", Some("scroll YouTube Shorts"), "stop"),
     (&[], &[], "okay that's enough, cancel it", Some("fill the order form"), "stop"),
     (&[], &[], "hi Pano", None, "chat"),
+    // Said alone, with no one else in the conversation, and ignored as "not for me (yet)"
+    // (owner's logs, Dec 25, 2026).
+    (&[], &[], "Hey.", None, "chat"),
+    (&[], &[], "Hello.", None, "chat"),
+    // With no question open: an answer to Pano, never a task. The router on this computer took it
+    // as a command at 100% and the AI typed into another program (owner's log, Dec 25, 2026).
+    (&[], &[], "I agree.", None, "chat"),
     (&[], &[], "testing, testing, can you hear me?", None, "chat"),
     (&[], &[], "thanks Pano, that's perfect", None, "chat"),
     // Checking Pano is still there, often heard without its question mark (Dec 22, 2026).
