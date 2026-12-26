@@ -23,11 +23,13 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 
+mod local;
 mod plans;
 mod route;
 mod usage;
 mod voice;
 
+pub use local::*;
 pub use plans::*;
 pub use route::*;
 pub use usage::*;
