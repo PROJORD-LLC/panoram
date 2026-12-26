@@ -2425,14 +2425,6 @@ fn spot_path() -> std::path::PathBuf {
 #[cfg(windows)]
 mod imp {
     use super::{spot_path, Area, Bar};
-
-    /// Opens one of the bar's links (only the legal pages, compiled in) in the browser.
-    fn open_page(url: &str) {
-        if !crate::input_gate::allowed() {
-            return;
-        }
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
-    }
     use crate::meter::VoiceMeter;
     use crate::ui_state::Captions;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -2736,7 +2728,7 @@ mod imp {
             let released = RELEASED.swap(false, Ordering::Relaxed);
             if released && bar.release() {
                 if let Some(url) = bar.take_link() {
-                    open_page(url);
+                    crate::connect::open_page(url);
                 }
             }
             if let Some(cmd) = captions.take_command() {
