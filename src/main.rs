@@ -635,8 +635,20 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // An option this build doesn't have (a tool asked an older build for a newer flag): said and
+    // refused, never Panoram opening with its microphone on (Dec 25, 2026).
+    if let Some(a) = std::env::args().nth(1).filter(|a| unknown_option(a)) {
+        eprintln!("Panoram: unknown option {a}");
+        std::process::exit(2);
+    }
 
     gui()
+}
+
+/// A first argument that looks like an option but isn't one the app itself starts with (at sign-in,
+/// after an update). panoram:// links never get here (`link::started_by_link`).
+fn unknown_option(a: &str) -> bool {
+    a.starts_with("--") && a != autostart::AT_SIGN_IN && a != updater::UPDATED
 }
 
 /// Whether Panoram gets a taskbar button: opened by the user (not by the computer at sign-in), so it
@@ -1347,5 +1359,16 @@ impl eframe::App for App {
         if self.leaving.is_none() && !self.quiet_quit {
             chime::play_and_wait(chime::Sound::Quit);
         }
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    #[test]
+    fn an_unknown_option_never_opens_panoram() {
+        assert!(super::unknown_option("--hear-words-v2"));
+        assert!(!super::unknown_option(crate::autostart::AT_SIGN_IN));
+        assert!(!super::unknown_option(crate::updater::UPDATED));
+        assert!(!super::unknown_option("panoram://open"));
     }
 }
