@@ -77,6 +77,12 @@ pub(super) fn start_as(total: Duration, lang: &'static str, label: Option<String
     start_left(total, total, lang, label, rings_as)
 }
 
+/// For pictures: a timer of `total` with `left` to go.
+#[cfg(test)]
+pub(crate) fn start_for_test(total: Duration, left: Duration, label: Option<String>) -> Option<u64> {
+    start_left(total, left, "en", label, None)
+}
+
 /// [`start`] for a timer of `total` with `left` to go.
 fn start_left(total: Duration, left: Duration, lang: &'static str, label: Option<String>, rings_as: Option<What>) -> Option<u64> {
     let label = label.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());

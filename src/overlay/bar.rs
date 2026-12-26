@@ -206,9 +206,11 @@ impl Bar {
 
     /// Off something that matters (screen pixels) when the bar covers it, unless the user has the
     /// bar in hand: holding or dragging it, the pointer on it (`pointer_over`), or put it there in
-    /// the last [`PLACED_HOLD`] seconds. Not during the start's intro. True when it moved.
+    /// the last [`PLACED_HOLD`] seconds. Not during the start's intro, nor while it moves or
+    /// settles ([`Bar::may_move_itself`]). Only to a spot covering less than half as much of it,
+    /// so it never goes back and forth between two spots. True when it moved.
     pub fn uncover(&mut self, avoid: [f32; 4], pointer_over: bool) -> bool {
-        if self.in_hand(pointer_over) {
+        if !self.may_move_itself(pointer_over) {
             return false;
         }
         let cover = |a: [f32; 4], b: [f32; 4]| {
@@ -224,8 +226,11 @@ impl Bar {
                 return false;
             }
         }
+        let covers = cover(r, avoid);
+        let Some((top, col)) = self.away_spot(Some(avoid), None, Some(covers)) else { return false };
         self.uncovered = Some((self.t, avoid));
-        let moved = self.away(Some(avoid), None);
+        self.apply(BarCommand::Spot { top, col });
+        let moved = true;
         // The spot the user chose stays the one saved.
         self.spot_changed = false;
         moved
@@ -372,6 +377,20 @@ impl Bar {
         out
     }
 
+    /// Whether the bar has come to rest: not moving to its spot, nor growing or shrinking.
+    fn settled(&self) -> bool {
+        let (tx, ty, tw, th) = self.target;
+        let d = self.dpi;
+        self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d) && self.media_top.resting(self.media_goal, d)
+    }
+
+    /// Whether the bar may move off something on its own now: the user doesn't have it in hand,
+    /// it has come to rest (a bar still moving or changing size would judge a spot by where it is
+    /// on the way), and it last moved on its own at least [`SETTLE`] seconds ago.
+    fn may_move_itself(&self, pointer_over: bool) -> bool {
+        !self.in_hand(pointer_over) && self.settled() && self.uncovered.is_none_or(|(at, _)| self.t - at >= SETTLE)
+    }
+
     /// Whether the user has the bar in hand: holding or dragging it, the pointer on it, or just
     /// put it somewhere. It isn't moved on its own then, nor while it opens or closes.
     fn in_hand(&self, pointer_over: bool) -> bool {
@@ -387,7 +406,7 @@ impl Bar {
     /// To a spot that covers less of what matters (uncover.rs read what's under each), unless the
     /// user has the bar in hand, or moved it back after it last moved on its own (for 2 minutes).
     pub fn uncover_to(&mut self, top: bool, col: Col, pointer_over: bool) -> bool {
-        if self.in_hand(pointer_over) {
+        if !self.may_move_itself(pointer_over) {
             return false;
         }
         if let (Some((at, _)), Some(placed)) = (self.uncovered, self.placed_at) {
@@ -404,8 +423,16 @@ impl Bar {
     /// covers least of the window in front, keeps clear of the pointer, and isn't where the bar is
     /// now. False when there's nothing to go by.
     fn away(&mut self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>) -> bool {
+        let Some((top, col)) = self.away_spot(avoid, pointer, None) else { return false };
+        self.apply(BarCommand::Spot { top, col });
+        true
+    }
+
+    /// The spot [`Bar::away`] goes to. With `covers` (how much of `avoid` the bar covers now),
+    /// only a spot covering less than half that: None when no spot is clearly better.
+    fn away_spot(&self, avoid: Option<[f32; 4]>, pointer: Option<(f32, f32)>, covers: Option<f32>) -> Option<(bool, Col)> {
         if avoid.is_none() && pointer.is_none() {
-            return false;
+            return None;
         }
         let (a, dpi) = (self.area, self.dpi);
         let (w, h) = self.spot_size();
@@ -418,6 +445,9 @@ impl Bar {
                 if let Some(v) = avoid {
                     let ow = (r[2].min(v[2]) - r[0].max(v[0])).max(0.0);
                     let oh = (r[3].min(v[3]) - r[1].max(v[1])).max(0.0);
+                    if covers.is_some_and(|here| 2.0 * ow * oh >= here) {
+                        continue;
+                    }
                     cost += 10.0 * ow * oh / (w * h);
                 }
                 if let Some(p) = pointer {
@@ -442,9 +472,7 @@ impl Bar {
                 }
             }
         }
-        let Some((_, top, col)) = best else { return false };
-        self.apply(BarCommand::Spot { top, col });
-        true
+        best.map(|(_, top, col)| (top, col))
     }
 
     /// "A little" in a direction: one bar-width (or height) and a gap, kept on screen.
@@ -1166,15 +1194,7 @@ impl Bar {
     /// The checkout's room on screen, once the bar has settled around it (None while it moves).
     pub fn checkout_rect(&self) -> Option<(i32, i32, i32, i32)> {
         let (rx, ry, rw, rh) = self.media.checkout_room()?;
-        let (tx, ty, tw, th) = self.target;
-        let d = self.dpi;
-        let settled = self.shown
-            && !self.closing
-            && self.x.resting(tx, d)
-            && self.y.resting(ty, d)
-            && self.w.resting(tw, d)
-            && self.h.resting(th, d)
-            && self.media_top.resting(self.media_goal, d);
+        let settled = self.shown && !self.closing && self.settled();
         if !settled {
             return None;
         }

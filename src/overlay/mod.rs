@@ -206,6 +206,9 @@ fn take_uncover() -> Option<Uncover> {
 
 /// How long after the user puts the bar somewhere it isn't moved off things (seconds).
 const PLACED_HOLD: f32 = 15.0;
+/// How long after moving off something on its own the bar stays before it may move on its own
+/// again (seconds): it settles somewhere instead of trying spot after spot.
+const SETTLE: f32 = 4.0;
 
 fn take_intro() -> Option<(f32, bool)> {
     INTRO.lock().ok()?.take()

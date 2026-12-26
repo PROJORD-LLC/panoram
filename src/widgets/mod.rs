@@ -239,6 +239,24 @@ pub(crate) fn panel(x: f32, y: f32, w: f32, h: f32, d: f32, c: &mut [f32; 3], a:
     edge
 }
 
+/// What's left of the usage, as a ring round the orb: a faint full track, and an arc from the top,
+/// clockwise, in the usage ring's colour (overlay.rs). The timer draws its time left the same way.
+pub(crate) fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
+    let od = dx.hypot(dy);
+    let on = (half + 0.5 - (od - r).abs()).clamp(0.0, 1.0);
+    if on <= 0.0 {
+        return;
+    }
+    over(c, a, look().text, on * look().line * k);
+    let mut ang = dx.atan2(-dy);
+    if ang < 0.0 {
+        ang += std::f32::consts::TAU;
+    }
+    if ang <= f * std::f32::consts::TAU {
+        over(c, a, crate::orb::usage_colour(f), on * k);
+    }
+}
+
 /// A picture, centred in the square, uncropped, with rounded corners.
 pub(crate) fn image_px(f: &Fitted, x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let (ox, oy) = ((size - f.w as f32) / 2.0, (size - f.h as f32) / 2.0);

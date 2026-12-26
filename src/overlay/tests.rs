@@ -544,6 +544,40 @@ fn moves_off_what_matters_unless_the_user_has_it() {
     assert!(bar.uncover(here(&bar), false));
 }
 
+/// Moving off things on its own settles (owner, Dec 26, 2026: the bar jumped back and forth
+/// between two spots): it moves only to a spot clearly better, never while moving or changing
+/// size, and rests a few seconds after each move.
+#[test]
+fn moving_off_things_settles() {
+    let mut bar = Bar::new(1.0, AREA);
+    let m = shown(1, "I've opened the sign-in page. Sign in there, and I'll carry on.", true, Tone::Normal);
+    run(&mut bar, 1.5, QUIET, false, &m);
+    let here = |b: &Bar| [b.x.p, b.y.p, b.x.p + b.w.p, b.y.p + b.h.p];
+    // A box as big as the screen: covered wherever it goes, so it stays, however often asked.
+    let start = here(&bar);
+    for _ in 0..5 {
+        assert!(!bar.uncover([0.0, 0.0, 1920.0, 1032.0], false), "nowhere is better");
+        run(&mut bar, 0.3, QUIET, false, &m);
+    }
+    let same = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5);
+    assert!(same(here(&bar), start), "stayed: {:?} vs {start:?}", here(&bar));
+    // Something it covers: it moves once, and not again while it moves or rests.
+    assert!(bar.uncover(start, false));
+    run(&mut bar, 0.05, QUIET, false, &m);
+    let moving = here(&bar);
+    assert!(!bar.uncover(moving, false), "still moving");
+    run(&mut bar, 1.5, QUIET, false, &m);
+    let first = here(&bar);
+    assert!(!bar.uncover(first, false), "resting after a move");
+    // After the rest, something it covers there moves it again, clear of it.
+    bar.uncovered = bar.uncovered.map(|(at, r)| (at - SETTLE, r));
+    assert!(bar.uncover(first, false));
+    run(&mut bar, 1.5, QUIET, false, &m);
+    let second = here(&bar);
+    let over = |a: [f32; 4], b: [f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    assert!(!over(second, first), "off the second thing: {second:?} vs {first:?}");
+}
+
 #[test]
 fn moves_out_of_the_way_of_the_window_and_pointer() {
     let mut bar = Bar::new(1.0, AREA);
