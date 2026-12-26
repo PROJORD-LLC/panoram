@@ -12,6 +12,89 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The next thing heard in one of Pano's questions.
+pub(super) enum Next {
+    /// Something said, for the question to take as its answer (or not).
+    Heard(ears::Heard),
+    /// A turn-off phrase: the question decides whether Panoram sleeps or hands it back.
+    Off(ears::Heard),
+    /// Nothing within the wait asked for.
+    Idle,
+    /// Panoram stopped (Esc, the tray icon, or the microphone did): the question ends.
+    Gone,
+}
+
+/// How one question listens.
+#[derive(Clone, Copy)]
+pub(super) struct Listen<'a> {
+    pub rx: &'a Receiver<ears::Heard>,
+    pub ui: &'a UiHandle,
+    pub running: &'a AtomicBool,
+    /// A setup step: no other program is being talked about, so a bare "close", "quit" or "exit"
+    /// turns Pano off too (router.rs `is_turn_off_in_setup`). Questions asked while awake use the
+    /// conversation's check, which needs Pano's name for those.
+    pub setup: bool,
+    /// Words that stopped Pano by talking over it count. Off where Pano's voice is read whole
+    /// (an agreement, interrupt.rs `hold`), so its own "I agree" over it never counts.
+    pub talked_over: bool,
+    /// Sounds Whisper wasn't sure were words come through, marked doubtful (only the terms take
+    /// them, and only to read the terms again).
+    pub doubtful: bool,
+}
+
+/// Waits for the next thing said that counts, up to `wait` (None: until something is said or
+/// Panoram stops). What's said over Pano's voice, and doubtful sounds, are passed over.
+///
+/// Nothing is checked on a timer: the ears hold the only sender and drop it once Panoram stops
+/// (ears.rs), which wakes this at once; `running` is checked again after each wake, so nothing
+/// heard after Panoram stopped is taken.
+pub(super) fn next_answer(l: &Listen, wait: Option<Duration>) -> Next {
+    let until = wait.map(|w| Instant::now() + w);
+    loop {
+        if !l.running.load(Ordering::Relaxed) {
+            return Next::Gone;
+        }
+        let got = match until {
+            Some(t) => l.rx.recv_deadline(t),
+            None => l.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let heard = match got {
+            Ok(h) => h,
+            Err(RecvTimeoutError::Timeout) => return Next::Idle,
+            Err(RecvTimeoutError::Disconnected) => return Next::Gone,
+        };
+        if !l.running.load(Ordering::Relaxed) {
+            return Next::Gone;
+        }
+        if heard.over_pano && !(l.talked_over && heard.talked_over) {
+            // The ears log what was said over Pano without stopping it; this was said over it
+            // and did stop it, but this question doesn't take it.
+            if heard.talked_over {
+                l.ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
+            }
+            l.ui.clear_caption();
+            continue;
+        }
+        // Never an answer that changes anything, a turn-off included.
+        if heard.doubtful {
+            if l.doubtful {
+                return Next::Heard(heard);
+            }
+            l.ui.clear_caption();
+            continue;
+        }
+        let off = if l.setup { router::is_turn_off_in_setup(&heard.text) } else { router::is_turn_off(&heard.text) };
+        return if off { Next::Off(heard) } else { Next::Heard(heard) };
+    }
+}
+
+/// Turned off by voice in a question: Panoram goes to sleep, as it does from the conversation
+/// (main.rs plays the sleep chime), and listens for its name.
+fn sleep_by_voice(running: &AtomicBool) {
+    SLEEP_ASKED.store(true, Ordering::Relaxed);
+    running.store(false, Ordering::Relaxed);
+}
+
 /// At the first setup, on a computer set to one of Pano's other languages: Pano asks, in that
 /// language and its voice, whether to carry on in it. Heard by the English speech model (the
 /// other language's is downloaded only once it's picked), so a yes is taken in English, as the
@@ -162,18 +245,21 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
         }
         None => show_notice(agreement::steps()),
     }
-    while running.load(Ordering::Relaxed) {
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
+    // Said over Pano's own voice never counts: it may be Pano saying "I agree" in the notice.
+    let listen = Listen { rx: &rx, ui, running, setup: true, talked_over: false, doubtful: true };
+    loop {
+        let heard = match next_answer(&listen, None) {
+            Next::Heard(h) => h,
+            Next::Idle => continue,
+            Next::Gone => break,
+            Next::Off(_) => {
+                // Turned off by voice while the terms wait: Pano goes to sleep, as it does
+                // anywhere else, and asks again when woken. Stopping outright left the terms up
+                // with nothing listening, and no way to agree (Dec 22, 2026).
+                sleep_by_voice(running);
+                break;
+            }
         };
-        // Said over Pano's own voice: it may be Pano saying "I agree" in the notice. Never counts.
-        if heard.over_pano {
-            ui.log(format!("Heard \"{}\" while Pano was speaking: not taken as an answer.", heard.text));
-            ui.clear_caption();
-            continue;
-        }
         // Whisper wasn't sure this was words: it can only ask for the terms again.
         if heard.doubtful {
             if agreement::wants_notice_again(&heard.text) {
@@ -187,14 +273,6 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
         }
         if base_command(ui, &heard.text, &say) {
             continue;
-        }
-        if router::is_turn_off(&heard.text) {
-            // Turned off by voice while the terms wait: Pano goes to sleep, as it does anywhere
-            // else, and asks again when woken. Stopping outright left the terms up with nothing
-            // listening, and no way to agree (Dec 22, 2026).
-            SLEEP_ASKED.store(true, Ordering::Relaxed);
-            running.store(false, Ordering::Relaxed);
-            break;
         }
         // "I don't agree": Panoram closes, with nothing more said.
         if agreement::is_clear_decline(&heard.text) {
@@ -326,30 +404,22 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
     // How many times a name was checked back, and unclear answers, so each line is worded anew.
     let (mut checks, mut unclear) = (0usize, 0usize);
     let mut last = Instant::now();
-    while running.load(Ordering::Relaxed) {
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => {
-                // Two minutes without an answer: go on without a name, and don't ask again.
-                if last.elapsed() > Duration::from_secs(120) {
-                    profile::skip_name();
-                    ui.close_notice();
-                    return;
-                }
-                continue;
+    let listen = Listen { rx, ui, running, setup: true, talked_over: true, doubtful: false };
+    loop {
+        let heard = match next_answer(&listen, Some(Duration::from_secs(120).saturating_sub(last.elapsed()))) {
+            Next::Heard(h) => h,
+            // Two minutes without an answer: go on without a name, and don't ask again.
+            Next::Idle => {
+                profile::skip_name();
+                ui.close_notice();
+                return;
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            Next::Off(_) => {
+                sleep_by_voice(running);
+                return;
+            }
+            Next::Gone => return,
         };
-        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
-            ui.clear_caption();
-            continue;
-        }
-        if router::is_turn_off(&heard.text) {
-            // Turning off by voice ends on the same chime as quitting.
-            crate::chime::play(crate::chime::Sound::Quit);
-            running.store(false, Ordering::Relaxed);
-            return;
-        }
         last = Instant::now();
         if base_command(ui, &heard.text, say) {
             continue;
@@ -421,8 +491,7 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
             match m.tool {
                 Tool::Control(phrase) => {
                     if !base_command(ui, &phrase, say) && router::is_turn_off_in_setup(&phrase) {
-                        crate::chime::play(crate::chime::Sound::Quit);
-                        running.store(false, Ordering::Relaxed);
+                        sleep_by_voice(running);
                         return;
                     }
                     continue;
@@ -549,27 +618,21 @@ pub(super) fn rename_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &d
     }
     let mut unclear = 0usize;
     let mut last = Instant::now();
-    while running.load(Ordering::Relaxed) {
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => {
-                if last.elapsed() > Duration::from_secs(60) {
-                    ui.close_notice();
-                    return;
-                }
-                continue;
+    // Asked while awake, with other programs about: a bare "close" may be about one of them.
+    let listen = Listen { rx, ui, running, setup: false, talked_over: true, doubtful: false };
+    loop {
+        let heard = match next_answer(&listen, Some(Duration::from_secs(60).saturating_sub(last.elapsed()))) {
+            Next::Heard(h) => h,
+            Next::Idle => {
+                ui.close_notice();
+                return;
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            Next::Off(_) => {
+                sleep_by_voice(running);
+                return;
+            }
+            Next::Gone => return,
         };
-        if (heard.over_pano && !heard.talked_over) || heard.doubtful {
-            ui.clear_caption();
-            continue;
-        }
-        if router::is_turn_off(&heard.text) {
-            SLEEP_ASKED.store(true, Ordering::Relaxed);
-            running.store(false, Ordering::Relaxed);
-            return;
-        }
         last = Instant::now();
         if base_command(ui, &heard.text, say) {
             continue;
@@ -633,21 +696,28 @@ pub(super) fn rename_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &d
 /// How long Pano has waited for an answer to what it just said: counted from when its voice went
 /// quiet, and again from zero whenever it speaks (a question read in full, a hint said again).
 struct AnswerWait {
-    quiet_since: Option<Instant>,
+    asked: Instant,
 }
 
 impl AnswerWait {
     fn new() -> Self {
-        AnswerWait { quiet_since: None }
+        AnswerWait { asked: Instant::now() }
     }
 
-    /// True once Pano has been quiet for `limit` (checked on each tick of the waiting loop).
-    fn over(&mut self, limit: Duration) -> bool {
+    /// How much of `limit` is left: counted from when Pano's voice last went quiet (or from the
+    /// question, if it hasn't spoken since). While it speaks, all of it: waiting that long and
+    /// asking again then counts from when the voice actually stopped, with no checking between.
+    fn left(&self, limit: Duration) -> Duration {
         if crate::voice::speaking_now() {
-            self.quiet_since = None;
-            return false;
+            return limit;
         }
-        self.quiet_since.get_or_insert_with(Instant::now).elapsed() > limit
+        let since = crate::voice::went_quiet_at().map_or(self.asked, |q| q.max(self.asked));
+        limit.saturating_sub(since.elapsed())
+    }
+
+    /// True once Pano has been quiet for `limit`.
+    fn over(&self, limit: Duration) -> bool {
+        self.left(limit).is_zero()
     }
 }
 
@@ -763,38 +833,31 @@ pub(super) fn offer_training(
     while rx.try_recv().is_ok() {}
     let mut wait = AnswerWait::new();
     let mut hinted = false;
+    // Asked while awake: the conversation's turn-off check, handed back to go to sleep there.
+    // Pano saying "I agree" in the question never counts.
+    let listen = Listen { rx, ui, running, setup: false, talked_over: false, doubtful: false };
+    const LIMIT: Duration = Duration::from_secs(120);
     let heard = loop {
-        if !running.load(Ordering::Relaxed) {
-            ui.close_notice();
-            return None;
-        }
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => {
-                // No answer two minutes after the question was said: left unanswered (it stays
-                // off), and the notice comes down.
-                if wait.over(Duration::from_secs(120)) {
-                    ui.log("No answer to the Training Program question.");
-                    *TRAINING_LAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-                    ui.close_notice();
-                    return None;
-                }
-                continue;
+        let heard = match next_answer(&listen, Some(wait.left(LIMIT))) {
+            Next::Heard(h) => h,
+            // No answer two minutes after the question was said: left unanswered (it stays
+            // off), and the notice comes down.
+            Next::Idle if wait.over(LIMIT) => {
+                ui.log("No answer to the Training Program question.");
+                *TRAINING_LAPSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                ui.close_notice();
+                return None;
             }
-            Err(RecvTimeoutError::Disconnected) => {
+            Next::Idle => continue,
+            Next::Off(h) => {
+                ui.close_notice();
+                return Some(h);
+            }
+            Next::Gone => {
                 ui.close_notice();
                 return None;
             }
         };
-        // Pano saying "I agree" in the question never counts.
-        if heard.over_pano || heard.doubtful {
-            ui.clear_caption();
-            continue;
-        }
-        if router::is_turn_off(&heard.text) {
-            ui.close_notice();
-            return Some(heard);
-        }
         if base_command(ui, &heard.text, say) {
             continue;
         }
@@ -947,18 +1010,15 @@ pub(super) fn voice_print_by_voice(
     while rx.try_recv().is_ok() {}
     // The next thing said, or None when Panoram was turned off or nothing came for `wait` after
     // Pano's voice went quiet.
-    let next = |wait: Duration| -> Option<ears::Heard> {
-        let mut quiet = AnswerWait::new();
+    // Asked while awake: a turn-off is handed back, to go to sleep in the conversation.
+    let listen = Listen { rx, ui, running, setup: false, talked_over: false, doubtful: false };
+    // The next thing said, or Idle when nothing came for `limit` after Pano's voice went quiet.
+    let next = |limit: Duration| -> Next {
+        let quiet = AnswerWait::new();
         loop {
-            if !running.load(Ordering::Relaxed) {
-                return None;
-            }
-            match rx.recv_timeout(Duration::from_millis(250)) {
-                Ok(h) if h.over_pano || h.doubtful => ui.clear_caption(),
-                Ok(h) => return Some(h),
-                Err(RecvTimeoutError::Timeout) if quiet.over(wait) => return None,
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return None,
+            match next_answer(&listen, Some(quiet.left(limit))) {
+                Next::Idle if !quiet.over(limit) => continue,
+                n => return n,
             }
         }
     };
@@ -966,15 +1026,18 @@ pub(super) fn voice_print_by_voice(
         let _hear = crate::whisper::hint_english("I agree.");
         let mut asked_again = false;
         loop {
-            let Some(h) = next(Duration::from_secs(120)) else {
+            let h = match next(Duration::from_secs(120)) {
+                Next::Heard(h) => h,
+                Next::Off(h) => {
+                    ui.close_notice();
+                    return Some(h);
+                }
                 // No answer: the notice comes down, as its "I agree" isn't listened for now.
-                ui.close_notice();
-                return None;
+                Next::Idle | Next::Gone => {
+                    ui.close_notice();
+                    return None;
+                }
             };
-            if router::is_turn_off(&h.text) {
-                ui.close_notice();
-                return Some(h);
-            }
             if vp::is_agreement(&h.text) {
                 ui.answered();
                 ui.user(h.text.clone());
@@ -1021,17 +1084,18 @@ pub(super) fn voice_print_by_voice(
         let _hear = crate::whisper::hint(*sentence);
         let mut tries = 0;
         loop {
-            let Some(h) = next(Duration::from_secs(60)) else {
-                ui.clear_caption();
-                if running.load(Ordering::Relaxed) {
-                    ui.message(vp::FAILED);
-                    say(vp::FAILED);
+            let h = match next(Duration::from_secs(60)) {
+                Next::Heard(h) => h,
+                Next::Off(h) => return Some(h),
+                Next::Idle | Next::Gone => {
+                    ui.clear_caption();
+                    if running.load(Ordering::Relaxed) {
+                        ui.message(vp::FAILED);
+                        say(vp::FAILED);
+                    }
+                    return None;
                 }
-                return None;
             };
-            if router::is_turn_off(&h.text) {
-                return Some(h);
-            }
             if vp::is_no(&h.text) && !vp::read_well(sentence, &h.text) {
                 ui.user(h.text.clone());
                 ui.message(vp::CANCELLED);
@@ -1184,23 +1248,20 @@ pub(super) fn agree_again_by_voice(
         say(TERMS_IN_ENGLISH);
     }
     ask(&a, &connect::agreement_line(&a), Tone::Normal);
-    while running.load(Ordering::Relaxed) {
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return Agreed::Off,
+    // An agreement: nothing said over Pano's voice counts.
+    let listen = Listen { rx, ui, running, setup: true, talked_over: false, doubtful: false };
+    loop {
+        let heard = match next_answer(&listen, None) {
+            Next::Heard(h) => h,
+            Next::Idle => continue,
+            Next::Off(_) => {
+                // Asleep, as anywhere else; before agreeing there's nothing to wake to, so main.rs
+                // turns Panoram off instead.
+                sleep_by_voice(running);
+                return Agreed::Off;
+            }
+            Next::Gone => return Agreed::Off,
         };
-        if heard.over_pano {
-            ui.clear_caption();
-            continue;
-        }
-        if router::is_turn_off(&heard.text) {
-            // Asleep, as anywhere else; before agreeing there's nothing to wake to, so main.rs
-            // turns Panoram off instead.
-            SLEEP_ASKED.store(true, Ordering::Relaxed);
-            running.store(false, Ordering::Relaxed);
-            return Agreed::Off;
-        }
         if base_command(ui, &heard.text, say) {
             continue;
         }
@@ -1237,7 +1298,6 @@ pub(super) fn agree_again_by_voice(
             ask(&a, connect::AGREEMENT_UNCLEAR, Tone::Normal);
         }
     }
-    Agreed::Off
 }
 
 pub(super) enum SignedIn {
@@ -1297,7 +1357,8 @@ pub(super) fn sign_in_by_voice(
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
     let mut failures = 0u32;
-    while running.load(Ordering::Relaxed) {
+    let listen = Listen { rx, ui, running, setup: true, talked_over: true, doubtful: false };
+    loop {
         if Instant::now() >= until {
             warn(connect::SIGN_IN_EXPIRED);
             return SignedIn::No;
@@ -1344,21 +1405,16 @@ pub(super) fn sign_in_by_voice(
             }
             next = Instant::now() + gap;
         }
-        let heard = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(h) => h,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return SignedIn::Off,
+        // Listened to until Projord is asked again (the sign-in's own interval) or it expires.
+        let heard = match next_answer(&listen, Some(next.min(until).saturating_duration_since(Instant::now()))) {
+            Next::Heard(h) => h,
+            Next::Idle => continue,
+            Next::Off(_) => {
+                sleep_by_voice(running);
+                return SignedIn::Off;
+            }
+            Next::Gone => return SignedIn::Off,
         };
-        if heard.over_pano && !heard.talked_over {
-            ui.clear_caption();
-            continue;
-        }
-        if router::is_turn_off_in_setup(&heard.text) {
-            // Turning off by voice ends on the same chime as quitting.
-            crate::chime::play(crate::chime::Sound::Quit);
-            running.store(false, Ordering::Relaxed);
-            return SignedIn::Off;
-        }
         if base_command(ui, &heard.text, say) {
             continue;
         }
@@ -1401,7 +1457,6 @@ pub(super) fn sign_in_by_voice(
         }
         tell(connect::waiting_sign_in_line(&d.user_code), Tone::Normal);
     }
-    SignedIn::Off
 }
 
 #[cfg(test)]
@@ -1414,7 +1469,7 @@ mod tests {
     #[test]
     fn the_wait_for_an_answer_starts_when_pano_is_quiet() {
         use std::time::Duration;
-        let mut w = AnswerWait::new();
+        let w = AnswerWait::new();
         assert!(!w.over(Duration::from_secs(120)), "just asked");
         std::thread::sleep(Duration::from_millis(30));
         assert!(w.over(Duration::from_millis(20)), "quiet for longer than the limit");
@@ -1443,5 +1498,61 @@ mod tests {
         for _ in 0..20 {
             assert_ne!(s.heard(false), Chatter::TurnOff);
         }
+    }
+
+    fn heard(text: &str) -> ears::Heard {
+        ears::Heard::said_now(text.to_string())
+    }
+
+    /// One listener for every question: what's said over Pano, doubtful sounds and turn-offs are
+    /// sorted the same way everywhere, and a bare "close" turns Pano off only in setup.
+    #[test]
+    fn questions_listen_the_same_way() {
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let running = AtomicBool::new(true);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let setup = Listen { rx: &rx, ui: &ui, running: &running, setup: true, talked_over: false, doubtful: false };
+        let awake = Listen { setup: false, talked_over: true, ..setup };
+
+        let mut over = heard("I agree");
+        over.over_pano = true;
+        over.talked_over = true;
+        tx.send(over).unwrap();
+        let mut unsure = heard("I agree");
+        unsure.doubtful = true;
+        tx.send(unsure).unwrap();
+        tx.send(heard("yes")).unwrap();
+        assert!(matches!(next_answer(&setup, None), Next::Heard(h) if h.text == "yes"), "over Pano and doubtful are passed over");
+
+        let mut over = heard("stop");
+        over.over_pano = true;
+        over.talked_over = true;
+        tx.send(over).unwrap();
+        assert!(matches!(next_answer(&awake, None), Next::Heard(h) if h.text == "stop"), "talking over Pano counts where it may");
+
+        tx.send(heard("close")).unwrap();
+        assert!(matches!(next_answer(&setup, None), Next::Off(_)));
+        tx.send(heard("close")).unwrap();
+        assert!(matches!(next_answer(&awake, None), Next::Heard(_)), "awake, a bare close may be about another program");
+
+        assert!(matches!(next_answer(&setup, Some(Duration::from_millis(10))), Next::Idle));
+        running.store(false, Ordering::Relaxed);
+        tx.send(heard("yes")).unwrap();
+        assert!(matches!(next_answer(&setup, None), Next::Gone), "nothing heard after Panoram stopped is taken");
+    }
+
+    /// Panoram stopping drops the ears' sender, which wakes a question waiting with no timeout.
+    #[test]
+    fn a_question_ends_when_the_ears_stop() {
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let running = AtomicBool::new(true);
+        let (tx, rx) = crossbeam_channel::unbounded::<ears::Heard>();
+        let listen = Listen { rx: &rx, ui: &ui, running: &running, setup: true, talked_over: true, doubtful: false };
+        let ears = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            drop(tx);
+        });
+        assert!(matches!(next_answer(&listen, None), Next::Gone));
+        ears.join().unwrap();
     }
 }
