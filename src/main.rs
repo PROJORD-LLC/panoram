@@ -142,6 +142,8 @@ mod permissions;
 mod wallet;
 mod whisper;
 mod pronounce;
+mod phones;
+mod own_words;
 mod profile;
 mod projord;
 mod voice_check;

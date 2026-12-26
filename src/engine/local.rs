@@ -5,7 +5,7 @@
 //! what was said ends the turn. Anything none of them takes goes on to the router.
 
 use super::{offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn, Task};
-use super::{away_from_what_is_in_front, change_name, waiting_for_yes};
+use super::{away_from_what_is_in_front, change_name, learn_name_sound, waiting_for_yes};
 use crate::router;
 use crate::ui_state::UiHandle;
 use crate::{ears, voice};
@@ -53,6 +53,8 @@ pub(super) struct Local<'a> {
 /// What was said this turn.
 pub(super) struct Said<'a> {
     pub raw: &'a str,
+    /// The sound of it, for learning how a name is said (phones/).
+    pub audio: &'a [f32],
     /// Whisper was sure these were words, and the user's own voice.
     pub sure: bool,
     /// `raw` is the router's phrase for one of Pano's controls, not the user's words.
@@ -440,6 +442,20 @@ fn name(l: &mut Local, s: &Said) -> Option<Flow> {
         Ask::Forget => {
             crate::profile::forget_name();
             "Okay, I've forgotten your name.".to_string()
+        }
+        // "It's pronounced Muhammad": how the name sounds, from how they just said it.
+        Ask::Sound(n) => {
+            l.decided("(about the user's name)", "name", None);
+            l.keep(s.raw);
+            let say = |text: &str| {
+                let _ = l.speak.send(text.to_string());
+            };
+            if learn_name_sound(l.ui, l.rx, &say, l.running, &n, s.audio.to_vec(), s.raw) == super::setup::Learned::Kept {
+                let done = crate::lang::tr(super::setup::SOUND_KEPT).into_owned();
+                l.ui.success(done.clone());
+                say(&done);
+            }
+            return DONE;
         }
     };
     l.reply(said);

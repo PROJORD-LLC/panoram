@@ -424,3 +424,9 @@ I couldn't keep it: {}	残せませんでした: {}
 I can't do that while your account's set to be deleted.	アカウントの削除が予定されている間はできません。
 Your account's set to be deleted, so I'm working without it.	アカウントの削除が予定されているので、アカウントなしで動いています。
 There's nothing waiting for your agreement right now.	今、同意を待っているものはありません。
+{name}. Did I say it right?	{name}。正しく言えましたか？
+Sorry, I didn't catch your name. Could you say just your name?	すみません、お名前が聞き取れませんでした。お名前だけ言ってもらえますか？
+Sorry, I couldn't hear it well enough. I'll keep saying it the way I did.	すみません、よく聞き取れませんでした。これまでどおりの言い方を続けます。
+Sorry, I can't learn how names sound right now.	すみません、今は名前の発音を覚えられません。
+Okay, could you say your name once more?	わかりました。もう一度お名前を言ってもらえますか？
+Got it. I'll say it that way from now on.	わかりました。これからはそう言いますね。

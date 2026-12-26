@@ -1,4 +1,4 @@
-//! The full build: the speech model and Pano's voice carried in the download from the website, so
+//! The full build: the speech model, Pano's voice and its ear for names carried in the download from the website, so
 //! Pano hears and speaks at first start, offline. Updates come as the lighter build without
 //! them (the same program), and those files download only when their SHA-256 changes (fetch.rs).
 //!
@@ -147,6 +147,8 @@ pub fn contents(models: &Path) -> Vec<(&'static str, Vec<&'static str>, Vec<crat
     let mut all = vec![
         ("the speech model", crate::whisper::SOURCES.to_vec(), crate::whisper::files(&models.join(crate::whisper::DIR))),
         ("Pano's voice", crate::voices::SOURCES.to_vec(), crate::voices::files(&models.join(crate::voices::DIR))),
+        // Hearing how a name is said (phones/), offline from the first start like the rest.
+        ("Pano's ear for names", crate::phones::SOURCES.to_vec(), crate::phones::files(&models.join(crate::phones::DIR))),
     ];
     // The router model that reads setup, once a version is released (router_model.rs).
     if crate::router_model::RELEASE.is_some() {

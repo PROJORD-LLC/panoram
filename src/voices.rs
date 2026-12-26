@@ -126,6 +126,11 @@ fn id_of(c: char) -> Option<usize> {
     VOCAB.iter().find(|(v, _)| *v == c).map(|(_, i)| *i)
 }
 
+/// Whether the voice has a symbol for this sound.
+pub(crate) fn has_symbol(c: char) -> bool {
+    id_of(c).is_some()
+}
+
 /// Vowel symbols: each is the centre of one syllable (diphthongs are one symbol in misaki).
 pub(crate) fn is_vowel(c: char) -> bool {
     "AIOQWYaeiouæɑɐɒɔəɚɛɜɝɪʊʌᵊɨɯøœɤ".contains(c)
@@ -462,14 +467,33 @@ impl Model {
         let _ = self.pronouncer(v.british);
     }
 
+    /// Every line Pano says comes through here: words the user says their own way (their name,
+    /// own_words.rs) are said with the sounds learned from them, before the guide.
     pub fn phonemes(&self, voice: &str, text: &str) -> Result<String> {
         let v = info(self.voice_now(voice));
         if v.lang == "en" {
-            return Ok(self.pronouncer(v.british)?.phonemes(text));
+            let p = self.pronouncer(v.british)?;
+            return Ok(match crate::own_words::marked(text) {
+                Some(marked) => p.phonemes(&marked),
+                None => p.phonemes(text),
+            });
         }
         let other = self.add_language(v.lang)?;
         let english = self.pronouncer(false)?;
-        Ok(other.phonemes(text, &|t| english.phonemes(t)))
+        // Other languages' guides have no markers: the learned sounds go between the parts.
+        let mut out = String::new();
+        for piece in crate::own_words::split(text) {
+            let ps = match piece {
+                crate::own_words::Piece::Text(t) if t.trim().is_empty() => continue,
+                crate::own_words::Piece::Text(t) => other.phonemes(&t, &|t| english.phonemes(t)),
+                crate::own_words::Piece::Sounds { sounds, .. } => sounds,
+            };
+            if !out.is_empty() && !ps.starts_with(|c: char| ",.!?;:".contains(c)) {
+                out.push(' ');
+            }
+            out.push_str(ps.trim());
+        }
+        Ok(out)
     }
 
     /// One sentence in a voice, with the pitch its words call for at the end (a yes/no question

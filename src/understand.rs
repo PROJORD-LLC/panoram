@@ -321,7 +321,7 @@ mod tests {
             Step::NameCheck => match crate::profile::confirm(text, "Jordan") {
                 crate::profile::Confirm::Yes => Some("yes"),
                 crate::profile::Confirm::No => Some("no"),
-                crate::profile::Confirm::Instead(_) => Some("correction"),
+                crate::profile::Confirm::Instead(_) | crate::profile::Confirm::Sound => Some("correction"),
                 crate::profile::Confirm::Unclear if crate::profile::is_skip(text) => Some("skip"),
                 crate::profile::Confirm::Unclear => None,
             },

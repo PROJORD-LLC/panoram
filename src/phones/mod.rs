@@ -1,0 +1,275 @@
+//! Hearing the sounds of a word, not only its spelling: a phone recognizer that turns a short
+//! clip of the user's voice into the sounds they said (IPA). When the user corrects how Pano says
+//! their name, it hears the name in their own voice, and Pano says it that way from then on
+//! (own_words.rs). Whisper gives only the spelling, which can't tell an Arabic "Muhammad" from an
+//! English one.
+//!
+//! The recognizer is ZIPA-CR small (Zhu et al., ACL 2025, "ZIPA: A family of efficient models for
+//! multilingual phone recognition"; the 500k-step checkpoint, CC BY 4.0, anyspeech on Hugging
+//! Face): a 64-million-weight Zipformer trained on 17,000 hours of speech in 88 languages, here as
+//! its 8-bit ONNX file with the position tables' fallback branches taken out (they're only for
+//! clips over 20 s) and its constant parts worked out ahead (`scripts/zipa-prepare.py`). It runs
+//! on the processor (run.rs), on this computer only: the audio goes nowhere.
+
+pub mod align;
+pub mod map;
+mod run;
+
+use anyhow::{anyhow, bail, Result};
+use candle_core::{Device, Tensor};
+use std::path::{Path, PathBuf};
+
+/// The recognizer's folder under Panoram's models folder.
+pub const DIR: &str = "phones";
+pub const FILE: &str = "zipa-small.onnx";
+/// Projord's download server. The full build carries it (bundle.rs), so it works offline.
+pub const REPO: &str = "https://builds.projord.com/models/zipa-small-crctc-500k-panoram";
+pub const SOURCES: [&str; 1] = [REPO];
+/// Its SHA-256, so only that exact file is used.
+pub const SHA256: &str = "b04f219ac22ba108d6fbaea16917d6b188e96780415fd6a3c356559519f3d03b";
+
+/// Longest clip it hears: its position tables cover 20 s.
+const MAX_SAMPLES: usize = 15 * 16_000;
+
+/// The recognizer's sounds, by number (its tokens.txt). 0 is "nothing new here" (CTC's blank),
+/// 3 the start of a word.
+pub const TOKENS: [&str; 127] = [
+    "<blk>", "<sos/eos>", "<unk>", "\u{2581}", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
+    "t", "u", "v", "w", "x", "y", "z", "\u{e6}", "\u{e7}", "\u{f0}", "\u{f8}", "\u{127}", "\u{14b}", "\u{153}", "\u{1c0}", "\u{1c1}", "\u{1c2}",
+    "\u{1c3}", "\u{250}", "\u{251}", "\u{252}", "\u{253}", "\u{254}", "\u{255}", "\u{256}", "\u{257}", "\u{258}", "\u{259}", "\u{25b}",
+    "\u{25c}", "\u{25e}", "\u{25f}", "\u{260}", "\u{262}", "\u{263}", "\u{264}", "\u{265}", "\u{266}", "\u{267}", "\u{268}", "\u{26a}",
+    "\u{26c}", "\u{26d}", "\u{26e}", "\u{26f}", "\u{270}", "\u{271}", "\u{272}", "\u{273}", "\u{274}", "\u{275}", "\u{276}", "\u{278}",
+    "\u{279}", "\u{27a}", "\u{27b}", "\u{27d}", "\u{27e}", "\u{280}", "\u{281}", "\u{282}", "\u{283}", "\u{284}", "\u{288}", "\u{289}",
+    "\u{28a}", "\u{28b}", "\u{28c}", "\u{28d}", "\u{28e}", "\u{28f}", "\u{290}", "\u{291}", "\u{292}", "\u{294}", "\u{295}", "\u{298}",
+    "\u{299}", "\u{29b}", "\u{29c}", "\u{29d}", "\u{29f}", "\u{2a1}", "\u{2a2}", "\u{2b0}", "\u{2b2}", "\u{2b7}", "\u{2bc}", "\u{2d0}",
+    "\u{2de}", "\u{2e0}", "\u{2e4}", "\u{303}", "\u{31a}", "\u{325}", "\u{329}", "\u{32a}", "\u{334}", "\u{33a}", "\u{3b2}", "\u{3b8}",
+    "\u{3c7}", "\u{1d91}", "\u{2c71}",
+];
+
+pub fn dir() -> PathBuf {
+    crate::config::models_dir().join(DIR)
+}
+
+pub fn files(dir: &Path) -> Vec<crate::fetch::File> {
+    vec![crate::fetch::File::new(FILE, dir.join(FILE), SHA256)]
+}
+
+/// Copies it out of the full build, or downloads it, when it's missing or changed.
+pub fn ensure(dir: &Path) -> Result<()> {
+    crate::fetch::get("Pano's ear for names", &SOURCES, &files(dir), &std::sync::atomic::AtomicBool::new(false), &|_| {})
+}
+
+pub struct Recognizer {
+    net: run::Net,
+    banks: Vec<f32>,
+    fft: crate::voiceprint::Fft,
+}
+
+impl Recognizer {
+    pub fn load(path: &Path) -> Result<Recognizer> {
+        let bytes = std::fs::read(path).map_err(|e| anyhow!("couldn't read {}: {e}", path.display()))?;
+        Ok(Recognizer { net: run::Net::load(&bytes)?, banks: mel_banks(), fft: crate::voiceprint::Fft::new(FFT) })
+    }
+
+    /// The sounds in `pcm16` (16 kHz), in order, each a token of [`TOKENS`] (word starts left out).
+    pub fn phones(&self, pcm16: &[f32]) -> Result<Vec<&'static str>> {
+        let pcm = &pcm16[..pcm16.len().min(MAX_SAMPLES)];
+        let feats = fbank(pcm, &self.banks, &self.fft);
+        let t = feats.len() / MELS;
+        if t < 10 {
+            bail!("too short to hear");
+        }
+        let x = Tensor::from_vec(feats, (1, t, MELS), &Device::Cpu)?;
+        let lens = Tensor::new(&[t as i64], &Device::Cpu)?;
+        let out = self.net.run(vec![x, lens])?;
+        let lp = out.first().ok_or_else(|| anyhow!("no output"))?.squeeze(0)?.argmax(1)?.to_vec1::<u32>()?;
+        Ok(decode(&lp))
+    }
+}
+
+/// CTC's greedy reading: a token repeated in a row counts once, and blanks and word starts go.
+pub fn decode(best: &[u32]) -> Vec<&'static str> {
+    let mut out = vec![];
+    let mut prev = u32::MAX;
+    for &b in best {
+        if b != prev && b > 3 && (b as usize) < TOKENS.len() {
+            out.push(TOKENS[b as usize]);
+        }
+        prev = b;
+    }
+    out
+}
+
+/// The recognizer, loaded for one correction and let go after (most people correct their name
+/// once, so it isn't kept in memory).
+pub fn recognizer() -> Result<Recognizer> {
+    let d = dir();
+    ensure(&d)?;
+    Recognizer::load(&d.join(FILE))
+}
+
+/// How the user says `name` in `pcm16` (what they said; `text`, as the speech model heard it, has
+/// the name in it): the voice's phonemes for it, with stress where English puts it. None when the
+/// name can't be found in what was heard.
+pub fn learn(pcm16: &[f32], text: &str, name: &str) -> Result<Option<String>> {
+    let heard = recognizer()?.phones(pcm16)?;
+    let model = crate::voice::model(&|_| {}).map_err(|e| anyhow!(e))?;
+    let voice = crate::voice::voice();
+    let guide = |w: &str| model.phonemes(&voice, w).unwrap_or_default();
+    Ok(sounds_from(&heard, text, name, &guide))
+}
+
+/// [`learn`] once the sounds are heard: the name's part, as the voice's phonemes.
+pub fn sounds_from(heard: &[&str], text: &str, name: &str, guide: &dyn Fn(&str) -> String) -> Option<String> {
+    let found = align::name_sounds(heard, text, name, guide)?;
+    let sounds = map::to_voice(&found);
+    if !sounds.chars().any(crate::voices::is_vowel) {
+        return None;
+    }
+    Some(map::with_stress(&sounds, &guide(name)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kaldi filterbank features as lhotse computes them for ZIPA (FbankConfig(num_filters=80,
+// dither=0.0, snip_edges=False)): 25 ms Povey windows every 10 ms, the ends mirrored, 80 mel bands
+// from 20 Hz to 7.6 kHz, natural log, nothing taken off.
+
+const MELS: usize = 80;
+const FRAME: usize = 400;
+const HOP: usize = 160;
+const FFT: usize = 512;
+
+fn mel(f: f64) -> f64 {
+    1127.0 * (1.0 + f / 700.0).ln()
+}
+
+fn mel_banks() -> Vec<f32> {
+    let (lo, hi) = (mel(20.0), mel(8000.0 - 400.0));
+    let delta = (hi - lo) / (MELS + 1) as f64;
+    let bins = FFT / 2 + 1;
+    let mut b = vec![0f32; MELS * bins];
+    for m in 0..MELS {
+        let (left, center, right) = (lo + m as f64 * delta, lo + (m + 1) as f64 * delta, lo + (m + 2) as f64 * delta);
+        for i in 0..FFT / 2 {
+            let f = mel(i as f64 * 16000.0 / FFT as f64);
+            let up = (f - left) / (center - left);
+            let down = (right - f) / (right - center);
+            b[m * bins + i] = up.min(down).max(0.0) as f32;
+        }
+    }
+    b
+}
+
+/// Frames × 80 log mel energies.
+fn fbank(pcm16: &[f32], banks: &[f32], fft: &crate::voiceprint::Fft) -> Vec<f32> {
+    let n = pcm16.len();
+    let frames = (n + HOP / 2) / HOP;
+    if frames == 0 || n < FRAME {
+        return vec![];
+    }
+    // Mirrored at both ends, so frames depend only on the step.
+    let left = (FRAME - HOP) / 2;
+    let right = ((frames - 1) * HOP + FRAME) as i64 - n as i64 - left as i64;
+    let mut x: Vec<f64> = Vec::with_capacity(n + FRAME);
+    x.extend(pcm16[..left].iter().rev().map(|&v| v as f64));
+    x.extend(pcm16.iter().map(|&v| v as f64));
+    if right > 0 {
+        x.extend(pcm16[n - right as usize..].iter().rev().map(|&v| v as f64));
+    }
+    let window: Vec<f64> = (0..FRAME).map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (FRAME - 1) as f64).cos()).powf(0.85)).collect();
+    let bins = FFT / 2 + 1;
+    let mut out = vec![0f32; frames * MELS];
+    let (mut re, mut im) = (vec![0f64; FFT], vec![0f64; FFT]);
+    let mut frame = vec![0f64; FRAME];
+    let mut power = vec![0f64; bins];
+    for t in 0..frames {
+        let s = &x[t * HOP..t * HOP + FRAME];
+        let dc = s.iter().sum::<f64>() / FRAME as f64;
+        for (f, v) in frame.iter_mut().zip(s) {
+            *f = v - dc;
+        }
+        for i in 0..FFT {
+            im[i] = 0.0;
+            re[i] = if i < FRAME {
+                let prev = if i == 0 { frame[0] } else { frame[i - 1] };
+                (frame[i] - 0.97 * prev) * window[i]
+            } else {
+                0.0
+            };
+        }
+        fft.run(&mut re, &mut im);
+        for k in 0..bins {
+            power[k] = re[k] * re[k] + im[k] * im[k];
+        }
+        for m in 0..MELS {
+            let e: f64 = banks[m * bins..(m + 1) * bins].iter().zip(&power).map(|(w, p)| *w as f64 * p).sum();
+            out[t * MELS + m] = e.max(f32::EPSILON as f64).ln() as f32;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_ctc() {
+        // blank, m, m, blank, m, u: "m m u" (a repeat across a blank is a second sound).
+        assert_eq!(decode(&[0, 16, 16, 0, 16, 24, 3]), vec!["m", "m", "u"]);
+    }
+
+    #[test]
+    fn frames_like_lhotse() {
+        let banks = mel_banks();
+        let fft = crate::voiceprint::Fft::new(FFT);
+        // lhotse gives (n + 80) / 160 frames: 1 s is 100.
+        let tone: Vec<f32> = (0..16_100).map(|i| (i as f32 * 0.05).sin() * 0.1).collect();
+        assert_eq!(fbank(&tone[..16_000], &banks, &fft).len() / MELS, 100);
+        assert_eq!(fbank(&tone[..16_100], &banks, &fft).len() / MELS, 101);
+    }
+
+    /// The recognizer on Pano's own voice saying a name with set sounds: it hears those sounds
+    /// back (needs the voice and the recognizer in the models folder; skipped without them).
+    /// cargo test --profile quick hears_a_name_said_with_set_sounds -- --nocapture
+    #[test]
+    fn hears_a_name_said_with_set_sounds() {
+        let (vdir, pdir) = (crate::voices::dir(), dir());
+        if !vdir.join("kokoro.safetensors").exists() || !pdir.join(FILE).exists() {
+            eprintln!("skipped: no voice or recognizer in {}", crate::config::models_dir().display());
+            return;
+        }
+        let voice = crate::voices::Model::load(&vdir).unwrap();
+        let rec = Recognizer::load(&pdir.join(FILE)).unwrap();
+        for (said, name, want) in [
+            ("It's pronounced [Jordan](/ʤˈɔɹdən/).", "Jordan", "ʤɔɹdən"),
+            ("No, it's [Muhammad](/muhˈæmmæd/).", "Muhammad", "muhæmmæd"),
+        ] {
+            let ps = voice.phonemes("af_heart", said).unwrap();
+            let spoken = voice.say_phonemes("af_heart", &ps, 1.0).unwrap();
+            let pcm = crate::ears::resample_to_16k(&spoken.samples, crate::neural::kokoro::RATE as usize);
+            let t = std::time::Instant::now();
+            let heard = rec.phones(&pcm).unwrap_or_else(|e| panic!("{e:#}"));
+            let ms = t.elapsed().as_millis();
+            let found = align::name_sounds(&heard, &plain_words(said), name, &|w| voice.phonemes("af_heart", w).unwrap_or_default());
+            let got = found.map(|f| map::to_voice(&f)).unwrap_or_default();
+            println!("{said} -> heard {} in {ms} ms ({} s of audio); name: {got}", heard.join(" "), pcm.len() as f32 / 16000.0);
+            assert!(align::distance(&map::bare(&got), want) <= 2, "{got} isn't close to {want}");
+        }
+    }
+
+    /// "It's pronounced [Jordan](/.../)." as the words Whisper would give.
+    fn plain_words(marked: &str) -> String {
+        let mut out = String::new();
+        let mut rest = marked;
+        while let Some(i) = rest.find('[') {
+            out.push_str(&rest[..i]);
+            let close = rest[i..].find(']').unwrap() + i;
+            out.push_str(&rest[i + 1..close]);
+            let end = rest[close..].find(')').unwrap() + close;
+            rest = &rest[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}

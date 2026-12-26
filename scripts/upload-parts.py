@@ -32,8 +32,11 @@ def put(key, path, dry, cache="public, max-age=86400"):
     print(f"  {key} ({os.path.getsize(path):,} bytes)")
     if dry:
         return
-    cmd = f'npx wrangler r2 object put "projord-builds/{key}" --file "{os.path.abspath(path)}" --remote --cache-control "{cache}"'
-    subprocess.run(cmd, cwd=WRANGLER_DIR, shell=True, check=True)
+    # wrangler's own script run by node, with no window of its own.
+    wrangler = os.path.join(WRANGLER_DIR, "node_modules", "wrangler", "bin", "wrangler.js")
+    cmd = ["node", wrangler, "r2", "object", "put", f"projord-builds/{key}", "--file", os.path.abspath(path), "--remote", "--cache-control", cache]
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    subprocess.run(cmd, cwd=WRANGLER_DIR, check=True, creationflags=flags)
 
 
 def main():

@@ -11,7 +11,7 @@ use crate::router::{self, Intent};
 use crate::ui_state::UiHandle;
 use crate::{ears, voice};
 use crossbeam_channel::RecvTimeoutError;
-use setup::{agree_again_by_voice, agree_by_voice, agreement_unasked, name_by_voice, offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, AgreeUnasked, Agreed, SignedIn, NOTHING_TO_AGREE};
+use setup::{agree_again_by_voice, agree_by_voice, agreement_unasked, learn_name_sound, name_by_voice, offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, AgreeUnasked, Agreed, SignedIn, NOTHING_TO_AGREE};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -387,6 +387,8 @@ fn controller(
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
     crate::conversation::set_current(&transcript);
+    // The audio of the last thing said, for learning how a name sounds from it (own_words.rs).
+    let mut last_audio: Vec<f32> = vec![];
     // An item allowed to interrupt (interruptions.rs), while awake: its sound, and Pano shows and
     // says its line into this conversation. Clock's timers and alarms ring this way: Panoram's
     // ring, and which one it was, with what it was for.
@@ -479,6 +481,7 @@ fn controller(
                     since_pano_s: since_pano.map(|d| d.as_secs_f32()),
                     loudness,
                 };
+                last_audio = h.audio;
                 (h.text, sure, sig)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -547,7 +550,7 @@ fn controller(
 
         // Going to sleep, Pano's own controls, answers to its yes-or-no questions and requests
         // with set phrases, handled on this computer before the router (engine/local.rs).
-        let said = local::Said { raw: &raw, sure, replayed: replayed.is_some(), answers_delete, answers_forget, answers_leave };
+        let said = local::Said { raw: &raw, audio: &last_audio, sure, replayed: replayed.is_some(), answers_delete, answers_forget, answers_leave };
         let mut here = local::Local {
             ui: &ui,
             speak: &speak,

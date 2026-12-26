@@ -79,6 +79,8 @@ pub fn name() -> Option<String> {
 }
 
 pub fn set_name(name: &str, from_account: bool) {
+    // A different name: how the old one was said (own_words.rs) no longer applies.
+    crate::own_words::keep_name(name);
     with(
         |s| {
             s.name = name.to_string();
@@ -90,6 +92,7 @@ pub fn set_name(name: &str, from_account: bool) {
 }
 
 pub fn forget_name() {
+    crate::own_words::forget_name();
     with(
         |s| {
             s.name.clear();
@@ -154,6 +157,92 @@ pub fn set_training_renew_asked() {
 /// The first name in a full name ("Jordan Miller" is "Jordan"), checked like a spoken one.
 pub fn first_name(full: &str) -> Option<String> {
     clean(full.split_whitespace().next()?)
+}
+
+/// Letters only, lower case, accents taken off ("José" is "jose").
+fn plain_letters(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'ē' => 'e',
+            'í' | 'ì' | 'î' | 'ï' | 'ī' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ō' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+/// The same name, case and accents aside ("muhammad", "Muhammad").
+pub fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (plain_letters(a), plain_letters(b));
+    !a.is_empty() && a == b
+}
+
+/// Close in spelling: the same name, or a letter or two apart in a longer one (speech
+/// recognition spells "Muhammad" said the Arabic way as "Mohammed").
+pub fn close_name(a: &str, b: &str) -> bool {
+    let (a, b) = (plain_letters(a), plain_letters(b));
+    let most = if a.chars().count().min(b.chars().count()) >= 5 { 2 } else { 1 };
+    !a.is_empty() && crate::phones::align::distance(&a, &b) <= most
+}
+
+/// Within three letters, for names of seven letters or more, starting with the same letter.
+fn sounds_close(a: &str, b: &str) -> bool {
+    let (a, b) = (plain_letters(a), plain_letters(b));
+    a.chars().count().min(b.chars().count()) >= 7 && a.chars().next() == b.chars().next() && crate::phones::align::distance(&a, &b) <= 3
+}
+
+/// The same consonants in the same order, only the vowels apart ("Muhammad", "Mohammed"): how
+/// speech recognition spells one name said two ways. "y" counts as a consonant, so "Jordyn" is a
+/// new spelling of "Jordan".
+fn same_consonants(a: &str, b: &str) -> bool {
+    let skeleton = |s: &str| plain_letters(s).chars().filter(|c| !"aeiou".contains(*c)).collect::<String>();
+    let (x, y) = (skeleton(a), skeleton(b));
+    !x.is_empty() && x == y
+}
+
+/// The name, when what was said ends with it ("no its muhammad", without the apostrophe the
+/// phrases look for).
+fn ends_with(text: &str, name: &str) -> Option<String> {
+    let said: Vec<String> = text.split_whitespace().map(plain_letters).filter(|w| !w.is_empty()).collect();
+    let want: Vec<String> = name.split_whitespace().map(plain_letters).collect();
+    (said.len() > want.len() && said[said.len() - want.len()..] == want[..]).then(|| name.to_string())
+}
+
+/// Words that say the correction is about how a name sounds.
+fn says_sounds(text: &str) -> bool {
+    let lower = format!(" {} ", text.to_lowercase().replace(['\u{2019}'], "'").replace([',', '.', '!', '?'], " "));
+    [" pronounced ", " pronounce ", " pronouncing ", " pronunciation ", " say it ", " saying it ", " say my name ", " saying my name ", " said my name "]
+        .iter()
+        .any(|m| lower.contains(m))
+}
+
+/// "It's pronounced Muhammad", "No, it's Muhammad", "you're saying my name wrong, it's
+/// Muhammad", when `name` is the name Pano already has: how it's said is being corrected, and the
+/// spelling stays. The same name given again counts, and so does one close in spelling that
+/// differs only in vowels or comes with words about sounds. A spelling said with it ("with a Y")
+/// is a new spelling instead.
+pub fn corrects_sound(text: &str, name: &str) -> bool {
+    if split_spelling(text).1.is_some() || spelled_out(text).is_some() || respell_part(text, name).is_some() {
+        return false;
+    }
+    let heard = heard_name(text).or_else(|| after_marker(text).and_then(heard_name)).or_else(|| ends_with(text, name));
+    match heard {
+        // With words about sounds, a longer name may be three letters apart: speech
+        // recognition wrote "moohamid" for the owner's "Muhammad" (Dec 25, 2026).
+        Some(h) => {
+            same_name(&h, name)
+                || (close_name(&h, name) && same_consonants(&h, name))
+                || (says_sounds(text) && (close_name(&h, name) || sounds_close(&h, name)))
+        }
+        // "You're saying my name wrong."
+        None => says_sounds(text) && words(text).contains("my name") && words(text).contains("wrong"),
+    }
 }
 
 /// If the name came from the Projord account, follows a change made there. Returns the new name
@@ -412,6 +501,60 @@ fn respell(name: &str, spelling: &Spelling) -> Option<String> {
     }
 }
 
+/// A name said letter by letter, as speech recognition writes it ("M. U. H. A. M. M. A. D.",
+/// "M-U-H-A-M-M-A-D", "no, it's M U H"): the letters joined into one word with a capital.
+fn spelled_out(text: &str) -> Option<String> {
+    let parts: Vec<&str> = text.split(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | ',' | '!' | '?')).filter(|p| !p.is_empty()).collect();
+    let lead = parts.iter().take_while(|p| p.chars().count() > 1 && matches!(p.to_lowercase().replace('\u{2019}', "'").as_str(), "no" | "nope" | "it's" | "its" | "it" | "is" | "spelled" | "spelt")).count();
+    let letters = &parts[lead..];
+    (letters.len() >= 3 && letters.iter().all(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic)))
+        .then(|| clean(&letters.concat()))
+        .flatten()
+}
+
+/// A correction to part of a spelling: "No, it's not AED. It's AD." changes the "aed" in
+/// "Muhammaed" to "ad". The part replaced must be in the name; the last place it's found changes.
+fn respell_part(text: &str, name: &str) -> Option<String> {
+    let tokens: Vec<String> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';'))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_lowercase().replace('\u{2019}', "'"))
+        .collect();
+    let joining = |t: &str| matches!(t, "but" | "it's" | "its" | "it" | "is" | "instead");
+    let letters = |t: &str| {
+        let l = t.replace('-', "");
+        (!l.is_empty() && l.chars().all(char::is_alphabetic) && !joining(t) && t != "not").then_some(l)
+    };
+    let not = tokens.iter().position(|t| t == "not")?;
+    let mut i = not + 1;
+    let mut old = String::new();
+    while let Some(l) = tokens.get(i).and_then(|t| letters(t)) {
+        old.push_str(&l);
+        i += 1;
+    }
+    let joined_at = i;
+    while tokens.get(i).is_some_and(|t| joining(t)) {
+        i += 1;
+    }
+    let mut new = String::new();
+    while let Some(l) = tokens.get(i).and_then(|t| letters(t)) {
+        new.push_str(&l);
+        i += 1;
+    }
+    if old.is_empty() || new.is_empty() || old == new || i == joined_at || i < tokens.len() {
+        return None;
+    }
+    let lower = name.to_lowercase();
+    let at = lower.rfind(&old)?;
+    let mut out = if name.is_ascii() { name.to_string() } else { lower.clone() };
+    out.replace_range(at..at + old.len(), &new);
+    if at == 0 {
+        let mut c = out.chars();
+        out = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    }
+    clean(&out)
+}
+
 /// A name with any spelling said along with it applied.
 fn spelled_name(text: &str) -> Option<String> {
     match split_spelling(text) {
@@ -481,11 +624,21 @@ pub enum Confirm {
     No,
     /// "No, it's Jordyn": a different name, to check again.
     Instead(String),
+    /// "It's pronounced Muhammad": the same name, said the way Pano should say it.
+    Sound,
     Unclear,
 }
 
 /// `checking` is the name asked about, for a correction that only spells it ("No, with a Y").
 pub fn confirm(text: &str, checking: &str) -> Confirm {
+    // Spelling, letter by letter or a part of it, comes before sounds: the owner spelled
+    // "M. U. H. A. M. M. A. E. D.", then "No, it's not AED. It's AD." (Dec 25, 2026).
+    if let Some(n) = respell_part(text, checking).or_else(|| spelled_out(text)) {
+        return if n == checking { Confirm::Yes } else { Confirm::Instead(n) };
+    }
+    if corrects_sound(text, checking) {
+        return Confirm::Sound;
+    }
     let w = words(text);
     if let (_, Some(sp)) = split_spelling(text) {
         let (name, _) = split_spelling(text);
@@ -508,6 +661,11 @@ pub fn confirm(text: &str, checking: &str) -> Confirm {
         }
         return Confirm::No;
     }
+    // The name by itself, close to the one checked: a spelling fixed ("Muhammad." after
+    // "Muhammnad"). A word far from it ("Great.") isn't taken as a name.
+    if let Some(n) = clean(text).filter(|n| n != checking && close_name(n, checking)) {
+        return Confirm::Instead(n);
+    }
     if w.starts_with("call me ") || w.starts_with("it's ") || w.starts_with("my name is ") || after_marker(text).is_some() {
         if let Some(n) = heard_name(text) {
             return Confirm::Instead(n);
@@ -524,7 +682,7 @@ pub fn understood(text: &str, checking: &str) -> Option<Confirm> {
     let label = match &rules {
         Confirm::Yes => Some("yes"),
         Confirm::No => Some("no"),
-        Confirm::Instead(_) => Some("correction"),
+        Confirm::Instead(_) | Confirm::Sound => Some("correction"),
         Confirm::Unclear if is_skip(text) => Some("skip"),
         Confirm::Unclear => None,
     };
@@ -535,6 +693,7 @@ pub fn understood(text: &str, checking: &str) -> Option<Confirm> {
         // The name itself is read by the phrases; without one, it's a no and Pano asks again.
         Some("correction") => match rules {
             Confirm::Instead(n) => Confirm::Instead(n),
+            Confirm::Sound => Confirm::Sound,
             _ => heard_name(text).filter(|n| !n.eq_ignore_ascii_case(checking)).map(Confirm::Instead).unwrap_or(Confirm::No),
         },
         _ => rules,
@@ -672,9 +831,15 @@ pub enum Ask {
     What,
     /// "Forget my name" / "stop using my name".
     Forget,
+    /// "It's pronounced Muhammad" about the name Pano has: learn how it's said (own_words.rs).
+    Sound(String),
 }
 
 pub fn ask(text: &str) -> Option<Ask> {
+    // The name said by itself isn't a correction: only with words around it.
+    if let Some(n) = name().filter(|n| !same_name(text, n) && corrects_sound(text, n)) {
+        return Some(Ask::Sound(n));
+    }
     let w = words(text);
     let w = w.trim_end_matches(" please");
     if matches!(
@@ -749,6 +914,43 @@ mod tests {
         assert_eq!(confirm("I said call me Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
         assert_eq!(confirm("It's pronounced Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
         assert_eq!(confirm("Yes.", "Jordan"), Confirm::Yes);
+    }
+
+    #[test]
+    fn the_same_name_again_corrects_how_its_said() {
+        // The owner's case (Dec 25, 2026): Pano said Muhammad the English way.
+        assert_eq!(confirm("It's pronounced Muhammad.", "Muhammad"), Confirm::Sound);
+        assert_eq!(confirm("No, it's Muhammad.", "Muhammad"), Confirm::Sound);
+        assert_eq!(confirm("no its muhammad", "Muhammad"), Confirm::Sound);
+        // Spelled differently by the speech model, with words about the sound: still the same name.
+        assert_eq!(confirm("It's pronounced Mohammed.", "Muhammad"), Confirm::Sound);
+        assert_eq!(confirm("You're saying my name wrong, it's Muhammad.", "Muhammad"), Confirm::Sound);
+        assert_eq!(confirm("José", "Jose"), Confirm::Sound);
+        // A different name, or a new spelling, is a new name.
+        assert_eq!(confirm("No, it's Jordyn.", "Jordan"), Confirm::Instead("Jordyn".into()));
+        assert_eq!(confirm("No, it's Mohammed.", "Muhammad"), Confirm::Sound);
+        assert_eq!(confirm("No, it's Sara.", "Sarah"), Confirm::Instead("Sara".into()));
+        assert_eq!(confirm("No, with a Y.", "Jordi"), Confirm::Instead("Jordy".into()));
+        assert_eq!(confirm("Yes.", "Muhammad"), Confirm::Yes);
+        assert!(same_name("muhammad", "Muhammad") && !same_name("Muhammad", "Mohammed"));
+        // The owner's setup (Dec 25, 2026): heard as he said them, in order.
+        assert_eq!(confirm("It's pronounced moohamed.", "Mohammed"), Confirm::Sound);
+        assert_eq!(
+            confirm("No, it was the smelling that you had before, but it's pronounced moohamid.", "Mohammed"),
+            Confirm::Sound
+        );
+        assert_eq!(confirm("M. U. H. A. M. M. A. E. D.", "Mohammed"), Confirm::Instead("Muhammaed".into()));
+        assert_eq!(confirm("No, it's not AED. It's AD.", "Muhammaed"), Confirm::Instead("Muhammad".into()));
+        assert_eq!(confirm("M-U-H-A-M-M-N-A-D.", "Muhammad"), Confirm::Instead("Muhammnad".into()));
+        assert_eq!(confirm("Muhammad.", "Muhammnad"), Confirm::Instead("Muhammad".into()));
+        assert_eq!(confirm("Yes, that's correct.", "Muhammad"), Confirm::Yes);
+        assert_eq!(heard_name("M. U. H. A. M. M. A. E. D."), Some("Muhammaed".into()));
+        // Part of a spelling that isn't in the name, or no letters after it, changes nothing.
+        assert_eq!(respell_part("No, not quite, it's Jordy.", "Jordan"), None);
+        assert_eq!(respell_part("It's not A-E-D, it's A-D.", "Muhammaed"), Some("Muhammad".into()));
+        assert_eq!(respell_part("No, not Jordan, it's Jordy.", "Jordan"), Some("Jordy".into()));
+        assert_eq!(confirm("Great.", "Muhammad"), Confirm::Unclear);
+        assert!(close_name("Muhammad", "Mohammed") && !close_name("Jo", "Al"));
     }
     use super::*;
 
