@@ -58,6 +58,8 @@
       "by": "Daily",
       "source": "https://github.com/pipecat-ai/smart-turn",
       "licence": "BSD-2-Clause",
+      "changes": "PROJORD LLC stores its weights in Panoram's own format, and versions in later Panoram releases may be trained further by Projord.",
+      "attribution": "Versions trained further by Projord learn in part from Smart Turn's training set (https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train) by Daily, with audio from the Pipecat team, Liva AI, Midcentury and MundoAI, under Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/), provided as-is, with no warranties (section 5).",
       "texts": ["src/LICENSE-turn-end"]
     },
     {

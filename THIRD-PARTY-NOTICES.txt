@@ -76,6 +76,13 @@ Smart Turn v3.2
   Source: https://github.com/pipecat-ai/smart-turn
   Licence: BSD-2-Clause
   Copyright (c) 2024–2025, Daily
+  Changes: PROJORD LLC stores its weights in Panoram's own format, and versions in later Panoram
+           releases may be trained further by Projord.
+  Attribution: Versions trained further by Projord learn in part from Smart Turn's training set
+               (https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train) by Daily,
+               with audio from the Pipecat team, Liva AI, Midcentury and MundoAI, under Creative
+               Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/),
+               provided as-is, with no warranties (section 5).
   Licence text: [T3]
 
 ZIPA-CR small (500k steps)
@@ -4634,7 +4641,8 @@ Panoram's end-of-turn model (src/turn_end.rs, assets/turn-end.bin) is Smart Turn
 (https://github.com/pipecat-ai/smart-turn), from its published file smart-turn-v3.2-gpu.onnx.
 PROJORD LLC changed it: its weights are stored in Panoram's own format, the encoder's matrices at
 8 bits in blocks of 32 and the rest at half precision, and it runs on Panoram's own engine
-(projord-ai training/turn_end/export.py). Its licence:
+(projord-ai training/turn_end/export.py). Versions in later Panoram releases may be trained further
+by Projord (projord-ai training/turn_end). Its licence:
 
 BSD 2-Clause License
 
