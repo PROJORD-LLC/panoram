@@ -446,7 +446,8 @@ pub fn list_line() -> String {
     s
 }
 
-fn and_list(items: &[String]) -> String {
+/// "a", "a and b", "a, b, and c".
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
