@@ -151,7 +151,6 @@ impl Model {
     }
 
     /// The labels of `head`, in order.
-    #[cfg(test)]
     pub(crate) fn labels(&self, head: &str) -> Option<&[String]> {
         self.heads.iter().find(|h| h.0 == head).map(|h| h.1.as_slice())
     }

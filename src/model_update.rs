@@ -52,9 +52,7 @@ use std::time::{Duration, Instant};
 /// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` would be
 /// Gate's own, sealed on the owner's PC and used only while Gate's signing switch is on
 /// (projord-ai gate/auto_sign.py). Removing a key here in a release revokes it (docs/keys.md).
-/// Empty until the owner makes a key: then nothing is checked or downloaded, and every model stays
-/// the version shipped with the app.
-pub const MODEL_KEYS: &[(&str, &str)] = &[];
+pub const MODEL_KEYS: &[(&str, &str)] = &[("m2", "1Hv+diFcWvB/XwriskPLoukkzHgx4Gf07yBaI+Xcg8k=")];
 
 /// Key ids never trusted, whatever MODEL_KEYS says: `m1` was an old unsealed key the wake word's
 /// trainer kept on disk (Dec 26, 2026).

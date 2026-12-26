@@ -168,8 +168,7 @@ pub(crate) fn head(step: &Step) -> &'static str {
     }
 }
 
-/// One of each kind of step, for checks.
-#[cfg(test)]
+/// One of each kind of step, for checks (setup_model::fits checks an updated model with it).
 pub(crate) fn every_step() -> Vec<Step> {
     vec![Step::Name(None), Step::Name(Some("Sam".into()))]
 }
