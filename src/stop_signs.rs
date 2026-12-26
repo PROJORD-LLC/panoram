@@ -45,8 +45,7 @@ pub use look::front_key;
 use crate::hands::Action;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::sync::Condvar;
 
 /// Every kind of sign, as they're written in recordings: first the failure signs (failure.rs),
 /// then the stop signs. `backed_out`: Panoram pressed a warning page's own back button.
@@ -377,12 +376,19 @@ struct State {
     looked: Option<(String, Option<Found>, Option<Scene>)>,
 }
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// Each running task's signs (lanes.rs): one task's warning, its yes or its end never carry
+/// into another task running beside it. The screen watcher's thread works for the task holding
+/// the keyboard and mouse.
+static STATE: crate::lanes::Scoped<State> = crate::lanes::Scoped::new();
 static SETTLED: Condvar = Condvar::new();
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(State::default))
+    STATE.with(f)
+}
+
+/// Something was stopped (lanes.rs): a step waiting on a sign looks at its stop switch again.
+pub fn wake() {
+    SETTLED.notify_all();
 }
 
 /// A task started (screen_guard::begin): earlier signs are forgotten.
@@ -514,24 +520,22 @@ fn open_antivirus() {
 /// Waits while a sign is being handled, then gives the AI what it must hear. Err stops the step.
 fn settle() -> anyhow::Result<()> {
     let cancel = crate::screen_guard::task_cancel();
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
-        let s = g.get_or_insert_with(State::default);
+    // Woken when the sign is settled, or by a stop (wake): no timer.
+    STATE.wait(&SETTLED, |s| {
         if let Some(why) = &s.ended {
-            return Err(crate::screen_guard::NotDone(why.clone()).into());
+            return Some(Err(crate::screen_guard::NotDone(why.clone()).into()));
         }
         if !s.busy {
             if let Some(msg) = s.redirect.take() {
-                return Err(crate::screen_guard::NotDone(msg).into());
+                return Some(Err(crate::screen_guard::NotDone(msg).into()));
             }
-            return Ok(());
+            return Some(Ok(()));
         }
         if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-            return Err(crate::screen_guard::NotDone("Not done: the user stopped the task.".into()).into());
+            return Some(Err(crate::screen_guard::NotDone("Not done: the user stopped the task.".into()).into()));
         }
-        // Woken when the sign is settled; the wait's limit is only so a stopped task is noticed.
-        g = SETTLED.wait_timeout(g, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
-    }
+        None
+    })
 }
 
 /// Looks at the screen for signs now (before a step, or when Windows says something changed).
@@ -664,6 +668,8 @@ fn changed() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::time::Duration;
 
     fn page(app: &str, title: &str, text: &str, buttons: &[&str]) -> Scene {
         Scene { app: app.into(), title: title.into(), text: text.into(), buttons: buttons.iter().map(|b| b.to_string()).collect(), ..Default::default() }

@@ -178,6 +178,7 @@ pub fn stop_all() -> usize {
 pub fn wake() {
     CHANGED.notify_all();
     crate::door::wake();
+    crate::stop_signs::wake();
 }
 
 /// Hands words to lane `id`, read at its next step. False when there's no such lane.
@@ -346,6 +347,109 @@ pub fn wait_for(id: u64, cancel: &AtomicBool) -> Waited {
     }
 }
 
+// ───────────────────────────── State kept per lane ─────────────────────────────
+
+/// Something each task keeps for itself (its reply's icons, a previewed fill, the signs it met),
+/// kept under its lane's id so two lanes never read or overwrite each other's. Read and written
+/// like a `Mutex<T>` through [`Scoped::with`]: the slot is this thread's lane's. A thread with no
+/// lane (the screen watcher, the input hook, tests) gets the lane holding the keyboard and mouse
+/// when it has a slot, else the newest lane with one, else a slot of its own. Slots of lanes that
+/// ended go the next time any slot is used.
+pub struct Scoped<T> {
+    slots: Mutex<Vec<(u64, T)>>,
+}
+
+impl<T: Default> Scoped<T> {
+    pub const fn new() -> Scoped<T> {
+        Scoped { slots: Mutex::new(Vec::new()) }
+    }
+
+    fn slot<'a>(slots: &'a mut Vec<(u64, T)>) -> &'a mut T {
+        let running: Vec<u64> = state().lanes.iter().map(|l| l.id).collect();
+        let key = here().unwrap_or_else(|| {
+            let holder = holder(&Thing::Keyboard).filter(|h| slots.iter().any(|(k, _)| k == h));
+            holder.or_else(|| slots.iter().rev().map(|(k, _)| *k).find(|k| running.contains(k))).unwrap_or(0)
+        });
+        slots.retain(|(k, _)| *k == 0 || *k == key || running.contains(k));
+        let at = match slots.iter().position(|(k, _)| *k == key) {
+            Some(i) => i,
+            None => {
+                slots.push((key, T::default()));
+                slots.len() - 1
+            }
+        };
+        &mut slots[at].1
+    }
+
+    /// Runs `f` on this thread's lane's value.
+    pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        let mut g = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        f(Self::slot(&mut g))
+    }
+
+    /// This lane's value, taken, leaving the default.
+    pub fn take(&self) -> T {
+        self.with(std::mem::take)
+    }
+
+    /// Waits on `cv` until `f` returns Some for this lane's value. Whatever changes the value
+    /// notifies `cv`; a stop notifies it too ([`wake`]).
+    pub fn wait<R>(&self, cv: &Condvar, mut f: impl FnMut(&mut T) -> Option<R>) -> R {
+        let mut g = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(r) = f(Self::slot(&mut g)) {
+                return r;
+            }
+            g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Something a task leaves for the tasks after it (a previewed fill the user says yes to next, the
+/// last fill to undo). A running task sees its own; another running task never touches it; once
+/// the task that left it has ended, the next task takes it over. Newest first among those.
+pub struct Handed<T> {
+    items: Mutex<Vec<(u64, T)>>,
+}
+
+impl<T> Handed<T> {
+    pub const fn new() -> Handed<T> {
+        Handed { items: Mutex::new(Vec::new()) }
+    }
+
+    fn mine(items: &[(u64, T)]) -> Option<usize> {
+        let me = here().unwrap_or(0);
+        if let Some(i) = items.iter().rposition(|(k, _)| *k == me) {
+            return Some(i);
+        }
+        let running: Vec<u64> = state().lanes.iter().map(|l| l.id).collect();
+        items.iter().rposition(|(k, _)| !running.contains(k))
+    }
+
+    /// Leaves `item` for this lane, in place of what it left before.
+    pub fn put(&self, item: T) {
+        let me = here().unwrap_or(0);
+        let mut g = self.items.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|(k, _)| *k != me);
+        g.push((me, item));
+    }
+
+    /// Runs `f` on what this lane may use, if anything.
+    pub fn with<R>(&self, f: impl FnOnce(Option<&mut T>) -> R) -> R {
+        let mut g = self.items.lock().unwrap_or_else(|e| e.into_inner());
+        match Self::mine(&g) {
+            Some(i) => f(Some(&mut g[i].1)),
+            None => f(None),
+        }
+    }
+
+    /// Takes what this lane may use, if anything.
+    pub fn take(&self) -> Option<T> {
+        let mut g = self.items.lock().unwrap_or_else(|e| e.into_inner());
+        Self::mine(&g).map(|i| g.remove(i).1)
+    }
+}
+
 // ───────────────────────────── The main model's tools ─────────────────────────────
 
 /// Stop one running task, by its id.
@@ -437,6 +541,48 @@ mod tests {
     fn lane(request: &str) -> (u64, Arc<AtomicBool>) {
         let c = Arc::new(AtomicBool::new(false));
         (open(request, c.clone()), c)
+    }
+
+    /// Two tasks running at once each keep their own reply icons, previewed fill and acting
+    /// record: neither reads, takes or overwrites the other's.
+    #[test]
+    fn two_lanes_keep_their_own_task_state() {
+        let _t = TEST_LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let (sheet, _) = lane("fill the March sheet");
+        let (mail, _) = lane("tidy my inbox");
+        let start = std::sync::Barrier::new(2);
+        let done = std::sync::Barrier::new(2);
+        let run = |me: u64, service: &str, site: &str, file: &str, rows: usize, actor: &str| {
+            let _lane = enter(me);
+            let _acting = crate::actor::acting(actor);
+            crate::connectors::note_used(service);
+            crate::ask::looked_up_for_test(site);
+            crate::sheets::preview_for_test(file, rows);
+            start.wait();
+            // Both tasks have written their state; each reads back only its own.
+            let current = crate::actor::current();
+            let note = crate::sheets::state_note().unwrap_or_default();
+            done.wait();
+            let used = crate::connectors::take_used();
+            let looked = crate::ask::take_looked_up().map(|(s, _)| s).unwrap_or_default();
+            (current, note, used, looked)
+        };
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| run(sheet, "excel", "example.com", "march.csv", 3, "model-a"));
+            let b = s.spawn(|| run(mail, "gmail", "example.org", "inbox.csv", 5, "model-b"));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(a.0.as_deref(), Some("model-a"));
+        assert_eq!(b.0.as_deref(), Some("model-b"));
+        assert!(a.1.contains("3 rows into march.csv") && !a.1.contains("inbox"), "{}", a.1);
+        assert!(b.1.contains("5 rows into inbox.csv") && !b.1.contains("march"), "{}", b.1);
+        assert_eq!(a.2, vec![crate::icons::connection_key("excel")]);
+        assert_eq!(b.2, vec![crate::icons::connection_key("gmail")]);
+        assert_eq!(a.3, vec!["example.com".to_string()]);
+        assert_eq!(b.3, vec!["example.org".to_string()]);
+        // Both ended: the next task takes over the newest fill left behind.
+        assert!(crate::sheets::state_note().is_some_and(|n| n.contains("rows into")));
+        crate::sheets::clear_for_test();
     }
 
     /// A second task needing the keyboard is refused, with what holds it and why; once the first

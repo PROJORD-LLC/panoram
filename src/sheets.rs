@@ -12,18 +12,13 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-/// Counts spoken requests, so a write is only confirmed by a request after its preview.
-static TASK: AtomicU64 = AtomicU64::new(0);
-static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
-static LAST: Mutex<Option<Done>> = Mutex::new(None);
-
-/// Call at the start of every task.
-pub fn new_task() {
-    TASK.fetch_add(1, Ordering::Relaxed);
-}
+/// The previewed fill waiting for the user's yes, and the last fill written. Each is its task's
+/// while that task runs, so two tasks side by side never confirm or undo each other's fills
+/// (lanes.rs); once a task ends, the next one takes them over ("yes, add them", "undo that").
+static PENDING: crate::lanes::Handed<Pending> = crate::lanes::Handed::new();
+static LAST: crate::lanes::Handed<Done> = crate::lanes::Handed::new();
 
 /// Where rows go: a file, or a workbook open in Excel by name; optionally a sheet and a table.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -60,7 +55,6 @@ enum Kind {
 }
 
 struct Pending {
-    task: u64,
     dest: Dest,
     rows: Vec<Vec<Cell>>,
     /// The headers to write first when the destination sheet is empty.
@@ -497,7 +491,7 @@ fn preview(spec: JobSpec) -> Result<Outcome> {
     text.push_str("Tell the user what will be added and ask them to confirm; call fill_confirm only after they say yes.");
     let n = rows.len();
     let label = dest.label.clone();
-    *PENDING.lock().unwrap() = Some(Pending { task: TASK.load(Ordering::Relaxed), dest, rows, new_headers, job: spec });
+    PENDING.put(Pending { dest, rows, new_headers, job: spec });
     Ok(Outcome {
         text,
         log: Some(format!("Ready to add {n} rows to {label}")),
@@ -506,19 +500,17 @@ fn preview(spec: JobSpec) -> Result<Outcome> {
 }
 
 fn confirm() -> Result<Outcome> {
-    let mut slot = PENDING.lock().unwrap();
-    let Some(p) = slot.as_ref() else { bail!("there is no previewed fill; call fill_preview first") };
-    let _ = p.task;
-    let backup = backup_path(&p.dest);
+    let Some((backup, adds, label, excel)) = PENDING.with(|p| p.map(|p| (backup_path(&p.dest), p.rows.len() as u64, p.dest.label.clone(), matches!(p.dest.kind, Kind::Excel { .. })))) else {
+        bail!("there is no previewed fill; call fill_preview first")
+    };
     // Through the door, judged by what the write does (docs/ACTIONS.md, "Judged in context"): a
     // fill only adds rows below the existing ones, so it's ordinary while it can be undone
     // (Excel removes the rows; a file is restored from its backup copy). Without a backup copy of
     // a file it can't be, and the user is asked first.
-    let can_undo = matches!(p.dest.kind, Kind::Excel { .. }) || backup.is_some();
-    let write = crate::door::Write { adds: p.rows.len() as u64, overwrites: 0, removes: 0, can_undo };
-    crate::door::write(&write, &p.dest.label)?;
-    let p = slot.take().unwrap();
-    drop(slot);
+    let can_undo = excel || backup.is_some();
+    let write = crate::door::Write { adds, overwrites: 0, removes: 0, can_undo };
+    crate::door::write(&write, &label)?;
+    let p = PENDING.take().context("the previewed fill was taken while waiting for the yes")?;
     let n = p.rows.len() as u32;
     let cols = p.rows.first().map_or(0, |r| r.len()) as u32;
     let (row, first_col) = match &p.dest.kind {
@@ -538,7 +530,7 @@ fn confirm() -> Result<Outcome> {
     };
     let label = p.dest.label.clone();
     let saved_note = if matches!(p.dest.kind, Kind::Excel { .. }) { " The workbook isn't saved; the user can review and save it." } else { "" };
-    *LAST.lock().unwrap() = Some(Done { dest: p.dest, row, first_col, rows: n, cols, headers_written: p.new_headers.is_some(), backup, job: p.job, at: chrono::Local::now() });
+    LAST.put(Done { dest: p.dest, row, first_col, rows: n, cols, headers_written: p.new_headers.is_some(), backup, job: p.job, at: chrono::Local::now() });
     Ok(Outcome {
         text: format!("Added {n} rows to {label}{}.{saved_note} undo_fill reverses it; save_job saves it to repeat later.", if row > 0 { format!(" (rows {row} to {})", row + n - 1) } else { String::new() }),
         log: Some(format!("Added {n} rows to {label}")),
@@ -547,21 +539,24 @@ fn confirm() -> Result<Outcome> {
 }
 
 fn undo() -> Result<Outcome> {
-    let mut slot = LAST.lock().unwrap();
-    let Some(d) = slot.as_ref() else { bail!("there is no fill to undo") };
-    match &d.dest.kind {
-        Kind::Excel { workbook, .. } => excel::undo(workbook, &d.dest, d.row, d.first_col, d.rows, d.cols, d.headers_written)?,
-        Kind::Xlsx(path) | Kind::Csv(path) => {
-            let b = d.backup.as_ref().context("no backup copy was made")?;
-            std::fs::copy(b, path).with_context(|| format!("can't restore {}; is it open in another program?", path.display()))?;
-        }
+    let Some(d) = LAST.take() else { bail!("there is no fill to undo") };
+    let undone = match &d.dest.kind {
+        Kind::Excel { workbook, .. } => excel::undo(workbook, &d.dest, d.row, d.first_col, d.rows, d.cols, d.headers_written),
+        Kind::Xlsx(path) | Kind::Csv(path) => d
+            .backup
+            .as_ref()
+            .context("no backup copy was made")
+            .and_then(|b| std::fs::copy(b, path).map(|_| ()).with_context(|| format!("can't restore {}; is it open in another program?", path.display()))),
+    };
+    // Not undone: it stays to undo later.
+    if let Err(e) = undone {
+        LAST.put(d);
+        return Err(e);
     }
     let label = d.dest.label.clone();
     let n = d.rows;
     // The job stays saveable, but there's nothing left to undo.
     let job = d.job.clone();
-    *slot = None;
-    drop(slot);
     UNDONE.lock().unwrap().replace(job);
     Ok(Outcome { text: format!("Removed the {n} rows added to {label}."), log: Some(format!("Undid the fill of {label}")), caption: None })
 }
@@ -721,7 +716,7 @@ fn job_key(name: &str) -> String {
 }
 
 fn save_job(name: &str) -> Result<Outcome> {
-    let spec = LAST.lock().unwrap().as_ref().map(|d| d.job.clone()).or_else(|| UNDONE.lock().unwrap().clone());
+    let spec = LAST.with(|d| d.map(|d| d.job.clone())).or_else(|| UNDONE.lock().unwrap().clone());
     let spec = spec.context("there is no finished fill to save; do a fill first")?;
     let src = PathBuf::from(&spec.source);
     let job = Job {
@@ -755,10 +750,10 @@ fn load_jobs() -> Vec<Job> {
 /// write leaves the next one believing nothing was written.
 pub fn state_note() -> Option<String> {
     let mut parts = Vec::new();
-    if let Some(p) = PENDING.lock().ok().and_then(|g| g.as_ref().map(|p| (p.rows.len(), p.dest.label.clone()))) {
+    if let Some(p) = PENDING.with(|p| p.map(|p| (p.rows.len(), p.dest.label.clone()))) {
         parts.push(format!("A previewed fill is waiting for the user's yes: {} rows into {}. fill_confirm writes it.", p.0, p.1));
     }
-    if let Some(d) = LAST.lock().ok().and_then(|g| g.as_ref().map(|d| (d.rows, d.dest.label.clone(), d.row, d.at))) {
+    if let Some(d) = LAST.with(|d| d.map(|d| (d.rows, d.dest.label.clone(), d.row, d.at))) {
         let rows = if d.2 > 0 { format!(" (rows {} to {})", d.2, d.2 + d.0 - 1) } else { String::new() };
         parts.push(format!(
             "The last fill was written at {}: {} rows added to {}{rows}. undo_fill removes them; save_job saves it as a job.",
@@ -768,6 +763,20 @@ pub fn state_note() -> Option<String> {
         ));
     }
     if parts.is_empty() { None } else { Some(parts.join(" ")) }
+}
+
+/// Leaves a previewed fill of `rows` rows into `label` for this thread's task (lanes tests).
+#[cfg(test)]
+pub fn preview_for_test(label: &str, rows: usize) {
+    let dest = Dest { kind: Kind::Csv(PathBuf::from(label)), label: label.into(), sheet: String::new(), table: None, headers: vec![], header_row: 1, first_col: 1 };
+    let job = JobSpec { source: String::new(), source_sheet: None, plan: Plan::default(), target: Target::default() };
+    PENDING.put(Pending { dest, rows: vec![vec![]; rows], new_headers: None, job });
+}
+
+/// Takes every fill left by tasks that ended (lanes tests).
+#[cfg(test)]
+pub fn clear_for_test() {
+    while PENDING.take().is_some() {}
 }
 
 /// Saved job names, for the AI's request text.
@@ -860,10 +869,8 @@ pub fn excel_selftest() -> Result<()> {
     };
     let result = (|| -> Result<()> {
         // A plain sheet.
-        new_task();
         let o = preview(spec(None))?;
         println!("preview: {}", o.text.lines().next().unwrap_or(""));
-        new_task();
         let o = confirm()?;
         println!("confirm: {}", o.text);
         anyhow::ensure!(o.text.contains("rows 3 to 4"), "wrote somewhere unexpected");
@@ -889,9 +896,7 @@ $ws.Cells(4,1).Value2 = 'Notes below the table'
 '{"ok":true}'"#,
             &[&full],
         )?;
-        new_task();
         preview(spec(Some("Orders")))?;
-        new_task();
         println!("table confirm: {}", confirm()?.text);
         let b = excel::list(Some("panoram-fill-test"), None)?.pop().context("test workbook not open")?;
         let t = b.tables.iter().find(|t| t.name == "Orders").context("table gone")?;
@@ -955,7 +960,6 @@ mod tests {
         ws.get_cell_mut((1, 4)).set_value_string("Existing");
         umya_spreadsheet::writer::xlsx::write(&book, &dest).unwrap();
 
-        new_task();
         let input = json!({
             "source": src.display().to_string(),
             "plan": { "columns": [
@@ -989,7 +993,6 @@ mod tests {
 
         // A .csv destination with no file yet gets headers.
         let out_csv = dir.join("out.csv");
-        new_task();
         let spec = JobSpec {
             source: src.display().to_string(),
             source_sheet: None,
@@ -997,7 +1000,6 @@ mod tests {
             target: Target { file: Some(out_csv.display().to_string()), ..Default::default() },
         };
         preview_file(spec).unwrap();
-        new_task();
         confirm().unwrap();
         assert_eq!(std::fs::read_to_string(&out_csv).unwrap(), "Who\r\nann lee\r\nbob ray\r\n");
 

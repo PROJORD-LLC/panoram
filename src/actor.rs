@@ -54,9 +54,9 @@ pub fn enigo_settings() -> enigo::Settings {
     }
 }
 
-/// Who Panoram is acting for right now: a stack, innermost last (a task's model, then a learned
-/// skill it hands over to).
-static ACTING: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+/// Who Panoram is acting for right now: a stack per task's lane (lanes.rs), innermost last (a
+/// task's model, then a learned skill it hands over to). Entries are (id, lane, actor).
+static ACTING: Mutex<Vec<(u64, u64, String)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// While held, Panoram's input is `actor`'s.
@@ -65,7 +65,7 @@ pub struct Acting(u64);
 pub fn acting(actor: impl Into<String>) -> Acting {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut a) = ACTING.lock() {
-        a.push((id, actor.into()));
+        a.push((id, crate::lanes::here().unwrap_or(0), actor.into()));
     }
     Acting(id)
 }
@@ -76,8 +76,8 @@ impl Acting {
     pub fn set(&self, actor: impl Into<String>) {
         let actor = actor.into();
         if let Ok(mut a) = ACTING.lock() {
-            if let Some(e) = a.iter_mut().find(|(i, _)| *i == self.0) {
-                e.1 = actor.clone();
+            if let Some(e) = a.iter_mut().find(|(i, _, _)| *i == self.0) {
+                e.2 = actor.clone();
             }
         }
         if let Some(t) = running_task() {
@@ -89,14 +89,20 @@ impl Acting {
 impl Drop for Acting {
     fn drop(&mut self) {
         if let Ok(mut a) = ACTING.lock() {
-            a.retain(|(i, _)| *i != self.0);
+            a.retain(|(i, _, _)| *i != self.0);
         }
     }
 }
 
-/// Who Panoram is acting for, if anyone.
+/// Who Panoram is acting for, if anyone: this thread's task's actor; on a thread with no task (the
+/// input hook classifying an event), the actor of the task holding the keyboard and mouse, whose
+/// input it is (plan AA), else the newest.
 pub fn current() -> Option<String> {
-    ACTING.lock().ok()?.last().map(|(_, a)| a.clone())
+    let a = ACTING.lock().ok()?;
+    let lane = crate::lanes::here().or_else(|| crate::lanes::holder(&crate::lanes::Thing::Keyboard));
+    lane.and_then(|l| a.iter().rev().find(|(_, k, _)| *k == l))
+        .or_else(|| a.last())
+        .map(|(_, _, actor)| actor.clone())
 }
 
 /// When Panoram last sent input, in ms since START (0: never), and whether it's sending now.

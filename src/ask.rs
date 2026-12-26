@@ -82,17 +82,22 @@ pub(crate) fn pages_list(pages: &[(String, String)]) -> String {
 /// The pages of the last task's look-ups, kept for the next request in the conversation
 /// ("open the full article"), so the model has their addresses.
 static LAST_PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-/// This task's look-up pages so far.
-static TASK_PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// Each running task's look-up pages so far (lanes.rs).
+static TASK_PAGES: crate::lanes::Scoped<Vec<(String, String)>> = crate::lanes::Scoped::new();
 
-/// A task starts: the pages the previous task looked up, when the request follows on from it.
-/// A task with no look-ups leaves the earlier pages in place for the one after.
-pub fn pages_at_start(follows_on: bool) -> Vec<(String, String)> {
-    let mut task = TASK_PAGES.lock().unwrap_or_else(|e| e.into_inner());
-    let mut last = LAST_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+/// A task ended: its look-up pages become the last task's, for a follow-up. A task with no
+/// look-ups leaves the earlier pages in place for the one after.
+pub fn task_ended() {
+    let task = TASK_PAGES.take();
     if !task.is_empty() {
-        *last = std::mem::take(&mut *task);
+        *LAST_PAGES.lock().unwrap_or_else(|e| e.into_inner()) = task;
     }
+}
+
+/// A task starts: the pages the last finished task looked up, when the request follows on from it.
+pub fn pages_at_start(follows_on: bool) -> Vec<(String, String)> {
+    TASK_PAGES.take();
+    let mut last = LAST_PAGES.lock().unwrap_or_else(|e| e.into_inner());
     if !follows_on {
         last.clear();
     }
@@ -100,7 +105,8 @@ pub fn pages_at_start(follows_on: bool) -> Vec<(String, String)> {
 }
 
 /// A look-up's sites and links, kept for the main model's reply (agent.rs `look_up`).
-static LOOKED_UP: std::sync::Mutex<Option<(Vec<String>, crate::ui_state::Links)>> = std::sync::Mutex::new(None);
+/// Kept per task (lanes.rs), so each reply shows the sites its own task looked up.
+static LOOKED_UP: crate::lanes::Scoped<Option<(Vec<String>, crate::ui_state::Links)>> = crate::lanes::Scoped::new();
 
 /// The main model's `look_up` tool: the answer, with where it came from named, for the model to
 /// say in its reply. Its sites' icons and links wait for that reply ([`take_looked_up`]).
@@ -110,20 +116,21 @@ pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
     }
     let (a, sites, links, pages) = answer_with_pages(s, q)?;
     if !pages.is_empty() {
-        let mut task = TASK_PAGES.lock().unwrap_or_else(|e| e.into_inner());
-        for p in &pages {
-            if !task.iter().any(|(_, u)| *u == p.1) {
-                task.push(p.clone());
+        TASK_PAGES.with(|task| {
+            for p in &pages {
+                if !task.iter().any(|(_, u)| *u == p.1) {
+                    task.push(p.clone());
+                }
             }
-        }
+        });
     }
     if !sites.is_empty() {
-        if let Ok(mut g) = LOOKED_UP.lock() {
-            let (all, _) = g.get_or_insert_with(Default::default);
+        LOOKED_UP.with(|g| {
+            let (all, l) = g.get_or_insert_with(Default::default);
             all.extend(sites);
             all.dedup();
-            g.as_mut().unwrap().1 = links;
-        }
+            *l = links;
+        });
     }
     if pages.is_empty() {
         return Ok(a);
@@ -131,9 +138,15 @@ pub fn look_up(s: &RunSettings, q: &Question) -> Result<String> {
     Ok(format!("{a}\n{}", crate::agent::pages_note(&pages_list(&pages))))
 }
 
+/// Notes `site` as looked up by this thread's task (lanes tests).
+#[cfg(test)]
+pub fn looked_up_for_test(site: &str) {
+    LOOKED_UP.with(|g| g.get_or_insert_with(Default::default).0.push(site.into()));
+}
+
 /// The sites and links of this task's look-ups, once.
 pub fn take_looked_up() -> Option<(Vec<String>, crate::ui_state::Links)> {
-    LOOKED_UP.lock().ok().and_then(|mut g| g.take())
+    LOOKED_UP.take()
 }
 
 /// The sites of the pages an answer drew on, in order, each once, at most three.
@@ -505,7 +518,8 @@ mod tests {
         let pages = web_pages(&[src("https://a.example/1", "One | first"), src("https://a.example/1", "Again"), src("ftp://b.example", "B")]);
         assert_eq!(pages, vec![("One   first".to_string(), "https://a.example/1".to_string())]);
         assert_eq!(pages_list(&pages), "One   first | https://a.example/1");
-        *TASK_PAGES.lock().unwrap() = pages.clone();
+        TASK_PAGES.with(|t| *t = pages.clone());
+        task_ended();
         assert_eq!(pages_at_start(true), pages);
         // A task with no look-ups keeps them for the next follow-up; a new topic drops them.
         assert_eq!(pages_at_start(true), pages);
