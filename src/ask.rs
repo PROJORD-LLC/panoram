@@ -281,14 +281,7 @@ fn answer_on_counted(s: &RunSettings, q: &Question) -> Result<(String, Vec<Sourc
     let question = asked(q);
     let req = request(s, &model, &system, &question, search)?;
     let searching = search.then(crate::orb::searching);
-    let v = match send(s.provider, req) {
-        // Through Projord, a sign-in the relay refused is refreshed once.
-        Err(e) if s.projord && e.to_string().starts_with("HTTP 401") => {
-            crate::account::drop_access_token();
-            send(s.provider, request(s, &model, &system, &question, search)?)?
-        }
-        r => r?,
-    };
+    let v = send(s, &model, req)?;
     drop(searching);
     let (text, sources) = read(s.provider, &v);
     let mut a = tidy(&text);
@@ -395,91 +388,34 @@ struct Request {
     url: String,
     headers: Vec<(String, String)>,
     body: Value,
+    /// The field holding the thinking setting (llm.rs `one_shot`).
+    field: &'static str,
 }
 
 fn request(s: &RunSettings, model: &str, system: &str, question: &str, search: bool) -> Result<Request> {
-    Ok(match s.provider {
-        Provider::Anthropic => {
-            let mut body = json!({
-                "model": model,
-                "max_tokens": 2048,
-                "system": system,
-                "output_config": { "effort": "low" },
-                "messages": [{ "role": "user", "content": question }],
-            });
-            if search {
-                body["tools"] = json!([{ "type": "web_search_20260318", "name": "web_search", "max_uses": 3 }]);
-            }
-            let (url, headers) = llm::anthropic_endpoint(s, None)?;
-            Request { url, headers, body }
+    let (mut body, field) = llm::one_shot(s, model, system, question, 2048, llm::Thinking::Low);
+    if search {
+        match s.provider {
+            Provider::Anthropic => body["tools"] = json!([{ "type": "web_search_20260318", "name": "web_search", "max_uses": 3 }]),
+            Provider::OpenAI => body["tools"] = json!([{ "type": "web_search" }]),
+            Provider::Gemini => body["tools"] = json!([{ "google_search": {} }]),
+            // Projord's own model searches through Projord's search instead (search.rs).
+            Provider::Projord => {}
         }
-        Provider::OpenAI => {
-            let mut body = json!({
-                "model": model,
-                "instructions": system,
-                "input": question,
-                "reasoning": { "effort": "low" },
-            });
-            if search {
-                body["tools"] = json!([{ "type": "web_search" }]);
-            }
-            let (url, headers) = llm::openai_endpoint(s)?;
-            Request { url, headers, body }
-        }
-        Provider::Gemini => {
-            let mut body = json!({
-                "systemInstruction": { "parts": [{ "text": system }] },
-                "contents": [{ "role": "user", "parts": [{ "text": question }] }],
-                "generationConfig": { "thinkingConfig": { "thinkingLevel": "low" } },
-            });
-            if search {
-                body["tools"] = json!([{ "google_search": {} }]);
-            }
-            // Google with the person's key, or Projord's relay with their sign-in.
-            let (url, headers) = llm::gemini_endpoint(model)?;
-            Request { url, headers, body }
-        }
-        Provider::Projord => {
-            let mut body = json!({
-                "model": model,
-                "max_tokens": 1024,
-                "messages": [
-                    { "role": "system", "content": system },
-                    { "role": "user", "content": question },
-                ],
-            });
-            llm::local_extras(s, &mut body);
-            // Projord's relay for Projord's own model.
-            let (url, headers) = llm::compat_endpoint(s)?;
-            Request { url, headers, body }
-        }
-    })
+    }
+    // Projord's relay with the person's sign-in.
+    let (url, headers) = llm::endpoint(s, model)?;
+    Ok(Request { url, headers, body, field })
 }
 
-/// Sends the request. If the service refuses the thinking setting as a bad request (a model that
-/// doesn't take it), sends it again without. Claude's search can pause a long turn
-/// (`pause_turn`): the turn is handed back so it carries on, a few times at most.
-fn send(provider: Provider, mut req: Request) -> Result<Value> {
-    let post = |req: &Request| {
-        let refs: Vec<(&str, &str)> = req.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        llm::post_json(&req.url, &refs, &req.body)
-    };
-    let field = match provider {
-        Provider::Anthropic => "output_config",
-        Provider::OpenAI => "reasoning",
-        Provider::Gemini => "generationConfig",
-        Provider::Projord => "",
-    };
-    let mut v = match post(&req) {
-        Err(e) if !field.is_empty() && e.to_string().starts_with("HTTP 400") && req.body.get(field).is_some() => {
-            if let Some(o) = req.body.as_object_mut() {
-                o.remove(field);
-            }
-            post(&req)?
-        }
-        r => r?,
-    };
-    if provider == Provider::Anthropic {
+/// Sends the request (llm.rs `post`: a refused Projord sign-in is refreshed once). If the service
+/// refuses the thinking setting as a bad request (a model that doesn't take it), sends it again
+/// without. Claude's search can pause a long turn (`pause_turn`): the turn is handed back so it
+/// carries on, a few times at most.
+fn send(s: &RunSettings, model: &str, mut req: Request) -> Result<Value> {
+    let endpoint = || llm::endpoint(s, model);
+    let mut v = llm::post_thinking(s, endpoint, &mut req.body, req.field, None)?;
+    if s.provider == Provider::Anthropic {
         for _ in 0..3 {
             if v["stop_reason"] != "pause_turn" {
                 break;
@@ -488,7 +424,7 @@ fn send(provider: Provider, mut req: Request) -> Result<Value> {
             if let Some(m) = req.body["messages"].as_array_mut() {
                 m.push(json!({ "role": "assistant", "content": so_far }));
             }
-            v = post(&req)?;
+            v = llm::post(s, endpoint, &req.body)?;
         }
     }
     Ok(v)
