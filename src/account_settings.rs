@@ -87,10 +87,6 @@ fn save(k: &Kept) {
     }
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 /// This computer's current values of [`KEYS`].
 pub fn local(cfg: &crate::config::Config) -> Values {
     let mut v = Values::new();
@@ -140,7 +136,7 @@ pub fn step(local: impl FnOnce() -> Values) -> Vec<(String, Value)> {
     with(|s| {
         let incoming = std::mem::take(&mut s.incoming);
         let skip: Vec<String> = incoming.iter().map(|(k, _)| k.clone()).collect();
-        if observe(&mut s.kept, &local, &skip, now_ms()) {
+        if observe(&mut s.kept, &local, &skip, crate::now::millis()) {
             save(&s.kept);
             SOON.store(true, Ordering::SeqCst);
         }

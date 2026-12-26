@@ -136,7 +136,7 @@ pub fn notice() -> String {
 
 /// The notice's fingerprint, sent with the record so Projord can match it to its stored copy.
 pub fn notice_fingerprint() -> String {
-    hex(&Sha256::digest(notice().as_bytes()))
+    crate::fetch::hex(&Sha256::digest(notice().as_bytes()))
 }
 
 /// Said to a question about the terms before agreeing: no AI is connected yet to answer it.
@@ -226,7 +226,7 @@ pub fn is_connector_kind(kind: &str) -> bool {
 
 /// The SHA-256 of a notice's words, as records carry it.
 pub fn fingerprint_of(text: &str) -> String {
-    hex(&Sha256::digest(text.as_bytes()))
+    crate::fetch::hex(&Sha256::digest(text.as_bytes()))
 }
 
 /// What's sent to Projord.
@@ -318,7 +318,7 @@ impl Record {
     /// [`Record::new`] before it's sealed.
     fn unsealed(install_id: &str, transcript: &str, pcm16k: &[f32], account_id: Option<String>) -> Record {
         let wav = wav_16k(pcm16k);
-        let audio_sha256 = hex(&Sha256::digest(&wav));
+        let audio_sha256 = crate::fetch::hex(&Sha256::digest(&wav));
         let (kid, audio_locked) = match audio_key() {
             Ok((kid, public)) => (kid, lock_to(kid, &public, &wav).unwrap_or_default()),
             Err(_) => (crate::lock::KEY_ID, String::new()),
@@ -351,7 +351,7 @@ impl Record {
     /// What the seal signs: every field that matters, the variable-length ones by fingerprint so
     /// no field can run into the next. cloud/agreement sealedText is the same.
     pub fn sealed_text(&self) -> String {
-        let h = |s: &str| hex(&Sha256::digest(s.as_bytes()));
+        let h = |s: &str| crate::fetch::hex(&Sha256::digest(s.as_bytes()));
         format!(
             "panoram-record-v1|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.kind,
@@ -410,7 +410,7 @@ impl Record {
         if [&self.app_version, &self.os, &self.arch, &self.language].iter().any(|v| v.is_empty() || v.len() > 32) {
             return Err("bad details");
         }
-        if self.notice_text.len() > 4000 || hex(&Sha256::digest(self.notice_text.as_bytes())) != self.notice_sha256 {
+        if self.notice_text.len() > 4000 || crate::fetch::hex(&Sha256::digest(self.notice_text.as_bytes())) != self.notice_sha256 {
             return Err("notice doesn't match its fingerprint");
         }
         if self.transcript.is_empty() || self.transcript.chars().count() > 300 {
@@ -798,10 +798,6 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// 16 kHz mono samples as a 16-bit WAV file.
 pub fn wav_16k(pcm: &[f32]) -> Vec<u8> {
     let data_len = (pcm.len() * 2) as u32;
@@ -1174,7 +1170,7 @@ mod tests {
         let wav = wav_16k(&(0..16_000).map(|i| ((i as f32) / 40.0).sin() * 0.3).collect::<Vec<_>>());
         let out = serde_json::json!({
             "kid": kid,
-            "audio_sha256": hex(&Sha256::digest(&wav)),
+            "audio_sha256": crate::fetch::hex(&Sha256::digest(&wav)),
             "audio_locked": lock_to(kid, &public, &wav).unwrap(),
             "wav_b64": base64::engine::general_purpose::STANDARD.encode(&wav),
         });
