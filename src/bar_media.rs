@@ -21,7 +21,7 @@ use crate::widgets::player::Player;
 use crate::widgets::timer::Timer;
 use crate::widgets::wallet_card::Shown as WalletCard;
 use crate::widgets::{At, Input, Kind, Leaves, Widget};
-use crate::bar_style::{CIRCLE, CONTENT_X, GAP, LINE, PAD};
+use crate::bar_style::{CIRCLE, CONTENT_X, GAP, LINE, ORB_C, ORB_REACH, PAD};
 
 /// Where the bubble's parts go, from its top left, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,24 +29,26 @@ pub(crate) struct Place {
     /// The bubble's size.
     pub w: f32,
     pub h: f32,
-    /// The widgets' area's top: GAP under the words, and never above the bottom of the orb's
-    /// circle (the orb's row is the words' first line).
+    /// The widgets' area's top: GAP under the words, and never inside the orb's reach (the
+    /// orb's row is the words' first line).
     pub media_top: f32,
 }
 
-/// The lowest the widgets' area's top goes: under the orb's circle, so a widget never covers the
-/// orb, words or none.
+/// The highest the widgets' area's top goes: under the farthest the orb draws at its largest
+/// (listening or speaking, with its glow), so a widget never meets the orb, words or none, and
+/// the orb keeps its own room whatever it does.
 pub(crate) fn media_floor(dpi: f32) -> f32 {
-    (PAD + LINE + GAP) * dpi
+    ((ORB_C + ORB_REACH).max(PAD + LINE + GAP) * dpi).ceil()
 }
 
 /// The widgets' area's top under words `words_h` tall (None: no words), and the free room above
 /// it that a widget's tilt or shadow may use: the gap under the words, none under the orb's
-/// circle.
+/// reach.
 pub(crate) fn media_top(words_h: Option<f32>, dpi: f32) -> (f32, f32) {
     let words_end = PAD * dpi + words_h.unwrap_or(0.0);
-    let top = (words_end + GAP * dpi).max(media_floor(dpi));
-    (top, top - words_end.max(CIRCLE * dpi))
+    let floor = media_floor(dpi);
+    let top = (words_end + GAP * dpi).max(floor);
+    (top, top - words_end.max(floor))
 }
 
 /// Lays out the bubble: the orb in its circle at the top left, the words beside it (`text`: their
@@ -247,8 +249,7 @@ impl Media {
 
     /// The checkout's room, from the media area's top left (x, y, w, h).
     pub fn checkout_room(&self) -> Option<(f32, f32, f32, f32)> {
-        let lead = Room::lead(self.dpi);
-        self.blocks().find(|b| b.0.kind() == Kind::Checkout).map(|(_, y, w, h)| (lead, y, w - lead, h))
+        self.blocks().find(|b| b.0.kind() == Kind::Checkout).map(|(_, y, w, h)| (0.0, y, w, h))
     }
 
     /// Whether the next frame looks different: a moving orb, or a playing track.
@@ -510,7 +511,9 @@ mod tests {
                     let icons = if ti == 3 { 3.0 * crate::bar_style::ICON_STEP * dpi } else { 0.0 };
                     let p = place(text, icons, &mut m, dpi).expect("a widget opens the bubble");
                     let what = format!("widgets {bits:#010b}, text {ti}, at {dpi}x");
-                    let mut taken: Vec<(String, R)> = vec![("the orb".into(), [0.0, 0.0, CIRCLE * dpi, CIRCLE * dpi])];
+                    // The orb as far as it draws at its largest (listening or speaking).
+                    let (oc, or) = (ORB_C * dpi, ORB_REACH * dpi);
+                    let mut taken: Vec<(String, R)> = vec![("the orb".into(), [oc - or, oc - or, oc + or, oc + or])];
                     if let Some((tw, th)) = text {
                         let x = CONTENT_X * dpi + icons;
                         taken.push(("the words".into(), [x, PAD * dpi, x + tw, PAD * dpi + th]));
@@ -566,7 +569,7 @@ mod tests {
         assert!(m.size().1 <= 300.0, "{:?}", m.size());
     }
 
-    /// With no words, a widget sits under the orb's circle, not over it; with words, GAP under them.
+    /// With no words, a widget sits under the orb's reach, not in it; with words, GAP under them.
     #[test]
     fn widgets_go_under_the_orb() {
         let item = || Some(vec![Item { pic: Pic::Tokens(1), lines: vec!["$5 pack".into()] }]);
@@ -574,8 +577,9 @@ mod tests {
         m.set_widgets(item(), 1.0, 560.0);
         let (_, mh) = m.size();
         let p = place(None, 0.0, &mut m, 1.0).unwrap();
-        assert_eq!(p.media_top, CIRCLE);
-        assert_eq!(p.h, CIRCLE + mh + PAD);
+        assert_eq!(p.media_top, media_floor(1.0));
+        assert!(p.media_top >= ORB_C + ORB_REACH);
+        assert_eq!(p.h, media_floor(1.0) + mh + PAD);
         m.set_widgets(item(), 2.0, 1120.0);
         let p = place(Some((400.0, 6.0 * LINE)), 0.0, &mut m, 2.0).unwrap();
         assert_eq!(p.media_top, (PAD + 3.0 * LINE + GAP) * 2.0);

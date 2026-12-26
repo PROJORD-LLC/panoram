@@ -206,6 +206,12 @@ pub(crate) const RING_SHRINK: f32 = 0.17;
 pub(crate) const RING_R: f32 = 21.0;
 pub(crate) const RING_W: f32 = 3.0;
 pub(crate) const ORB_R: f32 = 16.0;
+/// How far the orb's glow and waves draw past 1.25 times its radius.
+pub(crate) const GLOW_REACH: f32 = 14.0;
+/// The farthest the orb draws from its centre, at its largest: listening (12% bigger), speaking
+/// (5%) and breathing while busy (7%, overlay/render.rs) at once, with its glow. Widgets stay out
+/// of it, so the orb always has its own room in the bubble.
+pub(crate) const ORB_REACH: f32 = ORB_R * 1.12 * 1.05 * 1.07 * 1.25 + GLOW_REACH;
 /// How long an event's motion runs (shake, nod, pop), and a finished step's spot.
 const SHAKE: f32 = 0.18;
 const NOD: f32 = 0.18;
@@ -648,7 +654,7 @@ impl Frame {
         let (ox, oy) = (bx - self.mx, by - self.my);
         // Usually the orb sits at its place: its distance is the one worked out above.
         let od = if self.mx == self.cx && self.my == self.cy { od_c } else { ox.hypot(oy) };
-        if od < self.r * 1.25 + 14.0 * d {
+        if od < self.r * 1.25 + GLOW_REACH * d {
             let k = (((oy.atan2(ox) + PI) / TAU * ANGLES as f32) as usize).min(ANGLES - 1);
             let (re, u) = (self.edge[k], self.sweep[k]);
             if od > re {

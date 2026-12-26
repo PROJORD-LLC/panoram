@@ -438,6 +438,19 @@ fn every_element_in_the_bar() {
         run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
         save("34-checkout-alone", &mut bar);
         crate::widgets::checkout::open_for_test(false);
+        // A timer a third of the way through, alone and under Pano's line.
+        {
+            let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+            crate::clock::timer::cancel_all();
+            let ten = std::time::Duration::from_secs(600);
+            crate::clock::timer::start_for_test(ten, ten * 2 / 3, Some("Call mom".into())).unwrap();
+            let mut bar = Bar::new(dpi, AREA);
+            run(&mut bar, 0.6, TALK, false, &Shown::default(), q);
+            run(&mut bar, 3.0, QUIET, false, &Shown::default(), q);
+            save("35-timer-alone", &mut bar);
+            save("36-timer-message", &mut shows("Your timer for 10 minutes is set.", None, &[]));
+            crate::clock::timer::cancel_all();
+        }
     }
 }
 

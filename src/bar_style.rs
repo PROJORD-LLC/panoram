@@ -38,10 +38,18 @@ pub const CIRCLE: f32 = 56.0;
 pub const ORB_R: f32 = crate::orb::ORB_R;
 /// The orb's centre, from the bubble's left and top edges: the middle of the circle.
 pub const ORB_C: f32 = CIRCLE / 2.0;
+/// The farthest the orb draws from its centre at its largest, glow included (orb.rs).
+pub const ORB_REACH: f32 = crate::orb::ORB_REACH;
 /// The one text size, in the one weight (the approved mock-up).
 pub const TEXT_PX: f32 = 20.0;
 /// Line spacing: 1.4 times the text size, as the mock-up's lines.
 pub const LINE: f32 = 28.0;
+/// A timer's clock (widgets/timer.rs), the one text drawn larger (owner, Dec 26, 2026): twice the
+/// text size, in the same weight, its line one picture tall so it sits level with the timer's ring.
+pub const CLOCK_PX: f32 = 2.0 * TEXT_PX;
+pub const CLOCK_LINE: f32 = 2.0 * LINE;
+/// The timer's ring's square: as tall as its clock and the label under it.
+pub const CLOCK_RING: f32 = CLOCK_LINE + LINE;
 /// The one padding, from the bubble's edge to what's in it, on every side, and from a panel's
 /// edge to what's in it. It's what centres one line of words on the orb: (CIRCLE − LINE) / 2.
 pub const PAD: f32 = (CIRCLE - LINE) / 2.0;
@@ -577,10 +585,10 @@ mod tests {
         // The bar (src/overlay/): where the bubble goes and how it's handled (springs at rest,
         // dragging, a link's reach, snapping to a spot, moving out of the way), not how anything
         // in it looks.
-        const BAR_HANDLING: &[&str] = &["resting", "drag_to", "link_at", "snap", "spot_size", "away"];
+        const BAR_HANDLING: &[&str] = &["resting", "drag_to", "link_at", "snap", "spot_size", "away", "away_spot"];
         const BAR_MOTION: &[&str] = &[
             "MARGIN", "SPRING_K", "SPRING_Z", "DRAG_K", "DRAG_Z", "MAX_STRETCH", "POP", "INTRO_ZOOM", "WORD_GAP", "WORD_FADE", "STATUS_HOLD",
-            "MESSAGE_HOLD", "AFTER_SPEAKING", "VOICE_WAIT", "LINK_WAIT", "NEXT_MAX", "MESSAGE_PER_WORD", "CONFIRM_HOLD", "PLACED_HOLD",
+            "MESSAGE_HOLD", "AFTER_SPEAKING", "VOICE_WAIT", "LINK_WAIT", "NEXT_MAX", "MESSAGE_PER_WORD", "CONFIRM_HOLD", "PLACED_HOLD", "SETTLE",
             "CODE_SCALE", "BLUR_TINT", "BLUR_PAD", "WIDEN_FROM", "WIDEN_OVER", "FADE_X", "FADE_Y", "FADE_X_OVER", "FADE_Y_OVER", "FADE_BOTTOM",
             "TALK_FOR", "CLOSED_WITHIN", "HOLE_SOFT", "NO_FROST",
         ];

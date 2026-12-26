@@ -13,23 +13,16 @@
 //! added (WKWebView and WebKitGTK; wry, used here, supports both).
 
 use super::{At, Kind, Widget};
-use crate::bar_style::{CHECKOUT_H, CHECKOUT_W, CONTENT_X, PAD};
+use crate::bar_style::{CHECKOUT_H, CHECKOUT_W};
 use crate::ui_state::UiHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The checkout's room in the bubble: bar_style's CHECKOUT_W x CHECKOUT_H, starting under the
-/// words (the widgets' area starts PAD in from the bubble's edge, under the orb). Drawn clear, so
+/// The checkout's room in the bubble: bar_style's CHECKOUT_W x CHECKOUT_H, PAD in from the
+/// bubble's edge like every other widget. Drawn clear, so
 /// the checkout's own window shows there and takes the clicks and typing.
 pub struct Room {
     pub dpi: f32,
-}
-
-impl Room {
-    /// Where the room starts across: under the words.
-    pub fn lead(dpi: f32) -> f32 {
-        (CONTENT_X - PAD) * dpi
-    }
 }
 
 impl Widget for Room {
@@ -38,7 +31,7 @@ impl Widget for Room {
     }
 
     fn size(&self) -> (f32, f32) {
-        (Room::lead(self.dpi) + CHECKOUT_W * self.dpi, CHECKOUT_H * self.dpi)
+        (CHECKOUT_W * self.dpi, CHECKOUT_H * self.dpi)
     }
 
     /// Nothing: the room stays clear for the checkout's window.

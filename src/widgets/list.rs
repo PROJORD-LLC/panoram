@@ -13,9 +13,8 @@
 //! and its other lines in the next, GAP apart, everything centred on the row's middle, so names
 //! and prices line up.
 
-use super::{image_px, panel, text_px, At, Fitted, Kind, Picture, Widget};
+use super::{image_px, panel, ring_px, text_px, At, Fitted, Kind, Picture, Widget};
 use crate::bar_style::{look, GAP, HAIRLINE, HALF, ICON, LIGHT, LINE, MIN_TEXT_W, ORB_R, PAD, PIC, RING_R, TEXT_PX, TRACK};
-use crate::orb::usage_colour;
 use crate::ease::mix;
 use crate::overlay::{layout, over, TextBlock};
 use std::sync::{Arc, Mutex};
@@ -352,24 +351,6 @@ fn dot(dx: f32, dy: f32, s: f32, col: [f32; 3], c: &mut [f32; 3], a: &mut f32, k
     let dd = dx.hypot(dy) / (s * 3.0);
     if dd < 1.0 {
         over(c, a, mix(col, LIGHT, 0.5), (1.0 - dd).powi(2) * 0.95 * k);
-    }
-}
-
-/// What's left of the usage, as a ring round the orb: a faint full track, and an arc from the top,
-/// clockwise, in the usage ring's colour (overlay.rs).
-fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
-    let od = dx.hypot(dy);
-    let on = (half + 0.5 - (od - r).abs()).clamp(0.0, 1.0);
-    if on <= 0.0 {
-        return;
-    }
-    over(c, a, look().text, on * look().line * k);
-    let mut ang = dx.atan2(-dy);
-    if ang < 0.0 {
-        ang += std::f32::consts::TAU;
-    }
-    if ang <= f * std::f32::consts::TAU {
-        over(c, a, usage_colour(f), on * k);
     }
 }
 
