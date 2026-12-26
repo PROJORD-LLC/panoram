@@ -127,15 +127,6 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// The message of a service error that came with none.
 const NO_MESSAGE: &str = "Couldn't reach Projord's sign-in service. Try again in a moment.";
 
-/// A request on the shared client (llm.rs), with the sign-in service's time limit.
-fn timed<B>(req: ureq::RequestBuilder<B>, timeout: Duration) -> ureq::RequestBuilder<B> {
-    req.config().timeout_global(Some(timeout)).build()
-}
-
-fn now_s() -> i64 {
-    chrono::Utc::now().timestamp()
-}
-
 /// The JSON answer, or the service's error with its message.
 fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::Value)> {
     let status = res.status().as_u16();
@@ -218,13 +209,12 @@ impl Call<'_> {
         loop {
             let Some(token) = access_token()? else { return Ok(None) };
             let auth = format!("Bearer {token}");
-            let ua = concat!("Panoram/", env!("CARGO_PKG_VERSION"));
             let agent = crate::llm::agent();
             let sent = match self.method {
-                Method::Get => timed(agent.get(&url), self.timeout).header("authorization", &auth).header("user-agent", ua).call(),
+                Method::Get => crate::llm::timed(agent.get(&url), self.timeout).header("authorization", &auth).call(),
                 Method::Post | Method::Put => {
                     let req = if self.method == Method::Post { agent.post(&url) } else { agent.put(&url) };
-                    let req = timed(req, self.timeout).header("authorization", &auth).header("user-agent", ua);
+                    let req = crate::llm::timed(req, self.timeout).header("authorization", &auth);
                     match self.body {
                         Some(b) => req.send_json(b),
                         None => req.send_empty(),
@@ -270,7 +260,7 @@ fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Val
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
     body["product"] = PRODUCT.into();
-    let res = timed(crate::llm::agent().post(url), TIMEOUT)
+    let res = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT)
         .send_json(&body)
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e}). Check your connection and try again."))?;
     read(res)
@@ -300,7 +290,7 @@ fn keep(session: &serde_json::Value, access: &mut Option<Access>) -> Result<User
     if refresh_token.is_empty() || token.is_empty() {
         return Err(anyhow!("Projord's sign-in service sent an answer Panoram doesn't understand."));
     }
-    let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| now_s() + session["expires_in"].as_i64().unwrap_or(0));
+    let expires_at = session["expires_at"].as_i64().unwrap_or_else(|| crate::now::secs() + session["expires_in"].as_i64().unwrap_or(0));
     store(&Stored { refresh_token, user: user.clone() })?;
     set_signed_in(true);
     // Signed in to an active account: nothing waits to be deleted here any more.
@@ -463,7 +453,7 @@ pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Res
             body["device_code"] = d.device_code.clone().into();
             let url = format!("{ACCOUNTS_URL}/api/agreements/accept");
             crate::gate::check(&url)?;
-            let res = timed(crate::llm::agent().post(url), TIMEOUT).send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+            let res = crate::llm::timed(crate::llm::agent().post(url), TIMEOUT).send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
             read(res).map(|_| ())
         }
         None => api(Method::Post, "/api/agreements/accept", Some(&body))
@@ -618,7 +608,7 @@ pub fn access_token() -> Result<Option<String>> {
 fn session_token() -> Result<Option<String>> {
     let mut access = lock();
     if let Some(a) = access.as_ref() {
-        if a.expires_at - now_s() > REFRESH_BEFORE_S {
+        if a.expires_at - crate::now::secs() > REFRESH_BEFORE_S {
             return Ok(Some(a.token.clone()));
         }
     }
