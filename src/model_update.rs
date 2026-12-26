@@ -1,0 +1,1006 @@
+//! Better trained versions of the models that run on this computer, without a Panoram release.
+//!
+//! Each model has one signed manifest on Projord's download server,
+//! `https://builds.projord.com/models/updates/<model>.json`:
+//!
+//! ```text
+//! { "manifest": "<the manifest's exact text>", "signature": "<key id>:<base64 Ed25519>" }
+//! ```
+//!
+//! The manifest's text is JSON: `format` (1), `model`, `version` (a whole number, higher is newer),
+//! `serial` (a whole number that grows with every manifest for that model, forward or back),
+//! `rollback`, `min_panoram` (the oldest Panoram it works with), `files` (each one's `name`, `size`
+//! and `sha256`) and `scores` (its card's grades, shown, never acted on). The signature covers
+//! `"panoram-model-v1\n"` followed by that exact text, made with Projord's model key
+//! (projord-ai/training/sign_model.mjs, on the owner's computer; docs/keys.md). It's neither the
+//! update key (updater.rs) nor the skill key (skill.rs). Game skills keep their own signed path
+//! (skill.rs) beside this one until projord-game's models move here.
+//!
+//! What Panoram takes ([`accept`]):
+//! - only a manifest whose signature checks out with a key in [`MODEL_KEYS`];
+//! - only one made for this Panoram or older: a `min_panoram` newer than this copy is refused;
+//! - only a serial above the last one taken, so an old signed manifest can't be played again;
+//! - only a version newer than the one in use, unless the manifest says it's a rollback (version 0,
+//!   or any version up to the one shipped, means the version shipped with the app);
+//! - files only over HTTPS from builds.projord.com, with no redirects, each its signed size and
+//!   SHA-256, and only the file names that model reads ([`Kind::files`]).
+//!
+//! When: the same events as app updates (Panoram starts, Pano goes to sleep, the computer is
+//! locked or unlocked), at most once an hour after the first; never a timer. The check and the
+//! download run on one low-priority thread.
+//!
+//! A version that arrives waits as "ready" until the model's own safe point, where its code calls
+//! [`take`]: between utterances for hearing, between replies for the voice, the next sleep for the
+//! wake word, the next use for the name sounds, and the next start for the rest. Without a version
+//! of its own, each model uses the one shipped with the app, which is also what setup uses offline.
+//!
+//! **projord-game comes first.** While Panoram plays a game (`neural::awake::playing`) nothing here
+//! runs: no check, no download (one under way stops at its next block), no signature work and no
+//! swap. The play loop never calls into this module, so it never waits on it.
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Projord's model keys: (key id, Ed25519 public key in base64). A manifest signed by any of them
+/// is trusted. `m1` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` would be
+/// Gate's own, sealed on the owner's PC and used only while Gate's signing switch is on
+/// (projord-ai gate/auto_sign.py). Removing a key here in a release revokes it (docs/keys.md).
+/// Empty until the owner makes a key: then nothing is checked or downloaded, and every model stays
+/// the version shipped with the app.
+pub const MODEL_KEYS: &[(&str, &str)] = &[];
+
+/// Where the manifests and files are. Nothing else is ever contacted.
+const HOST: &str = "builds.projord.com";
+const BASE: &str = "https://builds.projord.com/models/updates";
+/// What the signature covers, before the manifest's text: keeps a model signature from passing for
+/// any other kind of signature.
+const DOMAIN: &str = "panoram-model-v1\n";
+/// The least time between checks after the first, however often the events that ask come.
+const RECHECK: Duration = Duration::from_secs(60 * 60);
+/// The largest manifest document read.
+const DOC_LIMIT: u64 = 64 * 1024;
+
+/// A model that can be updated this way.
+#[derive(Debug, PartialEq)]
+pub struct Kind {
+    /// Its name in the manifest and on the server.
+    pub name: &'static str,
+    /// The version shipped with the app: a version at or below it is the shipped one.
+    pub shipped: u64,
+    /// The file names it reads; a manifest lists only these, each at most once.
+    pub files: &'static [&'static str],
+    /// The largest file accepted.
+    pub max_bytes: u64,
+    /// Where it changes over, in words (for the docs and the log).
+    pub swaps: &'static str,
+}
+
+const MB: u64 = 1024 * 1024;
+
+pub const HEARING: Kind = Kind {
+    name: "hearing",
+    shipped: 0,
+    files: &["config.json", "tokenizer.json", "model-q.safetensors"],
+    max_bytes: 600 * MB,
+    swaps: "between utterances",
+};
+pub const VOICE: Kind = Kind { name: "voice", shipped: 0, files: &["kokoro.safetensors"], max_bytes: 600 * MB, swaps: "between replies" };
+pub const VOICEPRINT: Kind = Kind {
+    name: "voiceprint",
+    shipped: 0,
+    files: &["voiceprint.onnx"],
+    max_bytes: 200 * MB,
+    swaps: "between utterances, only while no voice print is made (a print is the model's own numbers)",
+};
+pub const NAME_SOUNDS: Kind =
+    Kind { name: "name-sounds", shipped: 0, files: &["zipa-small.onnx"], max_bytes: 300 * MB, swaps: "at its next use" };
+pub const WAKE: Kind = Kind { name: "wake", shipped: 0, files: &["wake.onnx"], max_bytes: 100 * MB, swaps: "at the next sleep" };
+pub const ROUTER: Kind = Kind { name: "router", shipped: 0, files: &["model.gguf"], max_bytes: 2048 * MB, swaps: "at the next start" };
+/// The setup model: setup-1 ships inside Panoram (setup_model.rs).
+pub const SETUP: Kind = Kind { name: "setup", shipped: 1, files: &["setup.bin"], max_bytes: 50 * MB, swaps: "at the next start" };
+
+/// Every model on this path.
+pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP];
+
+/// One file of a version.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct FileEntry {
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// A manifest's text, read.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub format: u32,
+    pub model: String,
+    pub version: u64,
+    pub serial: u64,
+    #[serde(default)]
+    pub rollback: bool,
+    pub min_panoram: String,
+    #[serde(default)]
+    pub files: Vec<FileEntry>,
+    #[serde(default)]
+    pub scores: serde_json::Value,
+}
+
+/// The document on the server.
+#[derive(Deserialize)]
+struct Doc {
+    manifest: String,
+    signature: String,
+}
+
+/// A version on this computer.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Version {
+    pub version: u64,
+    pub files: Vec<FileEntry>,
+}
+
+/// What this computer has for one model.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+struct Entry {
+    /// The last serial taken.
+    serial: u64,
+    /// In use: None is the version shipped with the app.
+    active: Option<Version>,
+    /// Downloaded and checked, waiting for the model's safe point. A version with no files means
+    /// "back to the shipped one".
+    ready: Option<Version>,
+}
+
+/// What a manifest asks for, once it's accepted.
+#[derive(Debug, PartialEq)]
+pub enum Plan {
+    /// Download this version and make it ready.
+    Get(Manifest),
+    /// Go back to the version shipped with the app.
+    Shipped(u64),
+}
+
+/// The text a manifest's signature covers.
+pub fn signed_bytes(manifest_text: &str) -> Vec<u8> {
+    [DOMAIN.as_bytes(), manifest_text.as_bytes()].concat()
+}
+
+/// Whether `signature` ("<key id>:<base64>") is one of `keys`' signature of `manifest_text`.
+fn signed_with(keys: &[(&str, &str)], manifest_text: &str, signature: &str) -> bool {
+    use base64::Engine as _;
+    let Some((kid, sig)) = signature.trim().split_once(':') else { return false };
+    let Ok(sig) = base64::engine::general_purpose::STANDARD.decode(sig) else { return false };
+    keys.iter().any(|(id, public)| {
+        *id == kid
+            && base64::engine::general_purpose::STANDARD
+                .decode(public)
+                .is_ok_and(|key| crate::sign::verify_bytes(&signed_bytes(manifest_text), &sig, &key))
+    })
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Reads and checks a manifest document for `kind`, against what this computer has (`entry`) and
+/// this Panoram's version (`panoram`). Err says why it's refused.
+fn accept(doc: &[u8], keys: &[(&str, &str)], kind: &Kind, entry: &Entry, panoram: &str) -> Result<Plan> {
+    let doc: Doc = serde_json::from_slice(doc).context("not a manifest document")?;
+    if !signed_with(keys, &doc.manifest, &doc.signature) {
+        bail!("the signature doesn't check out with Projord's model keys");
+    }
+    let m: Manifest = serde_json::from_str(&doc.manifest).context("the signed manifest isn't readable")?;
+    if m.format != 1 {
+        bail!("manifest format {} is for another Panoram", m.format);
+    }
+    if m.model != kind.name {
+        bail!("it's the manifest for {}, not {}", m.model, kind.name);
+    }
+    if crate::updater::is_newer(&m.min_panoram, panoram) {
+        bail!("version {} needs Panoram {} or later", m.version, m.min_panoram);
+    }
+    if m.serial <= entry.serial {
+        bail!("serial {} isn't newer than {} (taken already)", m.serial, entry.serial);
+    }
+    let have = entry.ready.as_ref().or(entry.active.as_ref()).map_or(kind.shipped, |v| v.version.max(kind.shipped));
+    if m.rollback && m.version <= kind.shipped {
+        return Ok(Plan::Shipped(m.serial));
+    }
+    if !m.rollback && m.version <= have {
+        bail!("version {} isn't newer than {have}", m.version);
+    }
+    if m.rollback && m.version >= have {
+        bail!("a rollback to {} isn't older than {have}", m.version);
+    }
+    if m.files.is_empty() {
+        bail!("version {} lists no files", m.version);
+    }
+    let mut seen = vec![];
+    for f in &m.files {
+        if !kind.files.contains(&f.name.as_str()) || seen.contains(&&f.name) {
+            bail!("{} isn't a file {} reads", f.name, kind.name);
+        }
+        if !is_sha256(&f.sha256) || f.size == 0 || f.size > kind.max_bytes {
+            bail!("{} has no proper size or SHA-256", f.name);
+        }
+        seen.push(&f.name);
+    }
+    Ok(Plan::Get(m))
+}
+
+/// Where a model's files come from: Projord's server, or a stand-in in tests.
+pub trait Source {
+    /// The model's manifest document; Ok(None) when there's none.
+    fn doc(&self, kind: &Kind) -> Result<Option<Vec<u8>>>;
+    /// One file of a version, read into `to` in blocks; `go` is asked before each block and a
+    /// false stops it.
+    fn file(&self, kind: &Kind, version: u64, name: &str, limit: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()>;
+}
+
+/// Ok when `url` is HTTPS on [`HOST`], on the usual port, with no user name.
+fn allowed(url: &str) -> Result<()> {
+    let uri: ureq::http::Uri = url.parse().with_context(|| format!("not an address: {url}"))?;
+    let authority = uri.authority().ok_or_else(|| anyhow!("no host in {url}"))?;
+    if uri.scheme_str() != Some("https") || authority.as_str().contains('@') || authority.port_u16().is_some_and(|p| p != 443) {
+        bail!("{url} isn't a plain HTTPS address");
+    }
+    if !authority.host().eq_ignore_ascii_case(HOST) {
+        bail!("{} isn't Projord's download host", authority.host());
+    }
+    Ok(())
+}
+
+/// Projord's download server, with no redirects followed.
+struct Server(ureq::Agent);
+
+impl Server {
+    fn new() -> Server {
+        Server(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(15)))
+                .timeout_recv_response(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build()
+                .into(),
+        )
+    }
+
+    fn get(&self, url: &str) -> Result<Option<ureq::http::Response<ureq::Body>>> {
+        allowed(url)?;
+        crate::gate::check(url)?;
+        let res = self.0.get(url).header("User-Agent", "Panoram-models").call().with_context(|| url.to_string())?;
+        match res.status().as_u16() {
+            200 => Ok(Some(res)),
+            404 => Ok(None),
+            s => bail!("{url} answered {s}"),
+        }
+    }
+}
+
+impl Source for Server {
+    fn doc(&self, kind: &Kind) -> Result<Option<Vec<u8>>> {
+        let Some(mut res) = self.get(&format!("{BASE}/{}.json", kind.name))? else { return Ok(None) }; // gate: Server::get checks it
+        Ok(Some(res.body_mut().with_config().limit(DOC_LIMIT).read_to_vec()?))
+    }
+
+    fn file(&self, kind: &Kind, version: u64, name: &str, limit: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()> {
+        let url = format!("{BASE}/{}/{version}/{name}", kind.name); // gate: Server::get checks it
+        let mut res = self.get(&url)?.ok_or_else(|| anyhow!("{url} isn't there"))?;
+        let mut body = res.body_mut().with_config().limit(limit + 1).reader();
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            if !go() {
+                bail!(Paused);
+            }
+            let n = body.read(&mut buf)?;
+            if n == 0 {
+                return Ok(());
+            }
+            to.write_all(&buf[..n])?;
+        }
+    }
+}
+
+/// A download stopped because a game started; it carries on at the next check.
+#[derive(Debug)]
+struct Paused;
+
+impl std::fmt::Display for Paused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped for a game")
+    }
+}
+
+/// This computer's model versions: the files under `root` and `state.json` there.
+pub struct Store {
+    root: PathBuf,
+    /// Whether a game is being played (never this module's business to wait on).
+    playing: fn() -> bool,
+    state: Mutex<BTreeMap<String, Entry>>,
+}
+
+impl Store {
+    pub fn open(root: PathBuf, playing: fn() -> bool) -> Store {
+        let state = std::fs::read(root.join("state.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Store { root, playing, state: Mutex::new(state) }
+    }
+
+    fn entry(&self, kind: &Kind) -> Entry {
+        self.state.lock().map(|s| s.get(kind.name).cloned().unwrap_or_default()).unwrap_or_default()
+    }
+
+    fn save(&self, kind: &Kind, e: Entry) -> Result<()> {
+        let mut s = self.state.lock().map_err(|_| anyhow!("state lock"))?;
+        s.insert(kind.name.to_string(), e);
+        std::fs::create_dir_all(&self.root)?;
+        let tmp = self.root.join("state.json.part");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&*s)?)?;
+        std::fs::rename(tmp, self.root.join("state.json"))?;
+        Ok(())
+    }
+
+    fn folder(&self, kind: &Kind, version: u64) -> PathBuf {
+        self.root.join(kind.name).join(version.to_string())
+    }
+
+    /// Whether a version's files are all on disk with their signed sizes (their SHA-256 was
+    /// checked as they arrived).
+    fn on_disk(&self, kind: &Kind, v: &Version) -> bool {
+        let dir = self.folder(kind, v.version);
+        v.files.iter().all(|f| std::fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
+    }
+
+    /// The folder of the version in use, or None for the one shipped with the app.
+    pub fn active(&self, kind: &Kind) -> Option<(u64, PathBuf)> {
+        let v = self.entry(kind).active.filter(|v| v.version > kind.shipped)?;
+        self.on_disk(kind, &v).then(|| (v.version, self.folder(kind, v.version)))
+    }
+
+    /// The model's safe point: a ready version goes into use. True when what's in use changed.
+    /// Never while a game is being played.
+    pub fn take(&self, kind: &Kind) -> bool {
+        if (self.playing)() {
+            return false;
+        }
+        let mut e = self.entry(kind);
+        let Some(ready) = e.ready.take() else { return false };
+        if !ready.files.is_empty() && !self.on_disk(kind, &ready) {
+            let _ = self.save(kind, e);
+            return false;
+        }
+        e.active = (!ready.files.is_empty()).then_some(ready);
+        let version = e.active.as_ref().map_or(0, |v| v.version);
+        if self.save(kind, e).is_err() {
+            return false;
+        }
+        log(&format!("{} {}: version {version} in use ({})", kind.name, if version == 0 { "back to the shipped version" } else { "updated" }, kind.swaps));
+        true
+    }
+
+    /// The version in use didn't load: back to the shipped one. Its serial stays taken, so the same
+    /// manifest isn't downloaded again; a newer one is.
+    pub fn refuse(&self, kind: &Kind, why: &str) {
+        let mut e = self.entry(kind);
+        if let Some(v) = e.active.take() {
+            log(&format!("{}: version {} didn't load ({why}); back to the shipped version", kind.name, v.version));
+            let _ = self.save(kind, e);
+        }
+    }
+
+    /// Checks one model's manifest and downloads a newer version, which then waits for the model's
+    /// safe point. Ok(true) when a version became ready.
+    pub fn check(&self, kind: &Kind, source: &dyn Source, keys: &[(&str, &str)], panoram: &str) -> Result<bool> {
+        let go = || !(self.playing)();
+        if keys.is_empty() || !go() {
+            return Ok(false);
+        }
+        let Some(doc) = source.doc(kind)? else { return Ok(false) };
+        if !go() {
+            return Ok(false);
+        }
+        let mut e = self.entry(kind);
+        let m = match accept(&doc, keys, kind, &e, panoram)? {
+            Plan::Shipped(serial) => {
+                e.serial = serial;
+                e.ready = Some(Version { version: 0, files: vec![] });
+                self.save(kind, e)?;
+                log(&format!("{}: back to the shipped version at its next safe point", kind.name));
+                return Ok(true);
+            }
+            Plan::Get(m) => m,
+        };
+        let dir = self.folder(kind, m.version);
+        std::fs::create_dir_all(&dir)?;
+        for f in &m.files {
+            let to = dir.join(&f.name);
+            if std::fs::metadata(&to).is_ok_and(|md| md.len() == f.size) && sha_of(&to).is_ok_and(|s| s.eq_ignore_ascii_case(&f.sha256)) {
+                continue;
+            }
+            let part = dir.join(format!("{}.part", f.name));
+            let mut out = Hashing { file: std::fs::File::create(&part)?, sha: Sha256::new(), size: 0, limit: f.size };
+            let got = source.file(kind, m.version, &f.name, f.size, &mut out, &go);
+            let sha = crate::fetch::hex(&out.sha.finalize_reset());
+            let size = out.size;
+            drop(out.file);
+            if let Err(err) = got {
+                let _ = std::fs::remove_file(&part);
+                return if err.is::<Paused>() { Ok(false) } else { Err(err) };
+            }
+            if size != f.size || !sha.eq_ignore_ascii_case(&f.sha256) {
+                let _ = std::fs::remove_file(&part);
+                bail!("{} came {size} bytes with SHA-256 {sha}, not the signed {} bytes {}", f.name, f.size, f.sha256);
+            }
+            std::fs::rename(&part, &to)?;
+        }
+        e.serial = m.serial;
+        e.ready = Some(Version { version: m.version, files: m.files.clone() });
+        self.save(kind, e)?;
+        log(&format!("{}: version {} downloaded; in use {}", kind.name, m.version, kind.swaps));
+        Ok(true)
+    }
+
+    /// Removes the folders of versions neither in use nor ready (a file still open stays until
+    /// the next try).
+    fn tidy(&self, kind: &Kind) {
+        let e = self.entry(kind);
+        let keep: Vec<String> = [e.active, e.ready].into_iter().flatten().map(|v| v.version.to_string()).collect();
+        let Ok(dirs) = std::fs::read_dir(self.root.join(kind.name)) else { return };
+        for d in dirs.flatten() {
+            if !keep.contains(&d.file_name().to_string_lossy().into_owned()) {
+                let _ = std::fs::remove_dir_all(d.path());
+            }
+        }
+    }
+}
+
+/// Writes a download to its file, hashing it and refusing more than `limit` bytes.
+struct Hashing {
+    file: std::fs::File,
+    sha: Sha256,
+    size: u64,
+    limit: u64,
+}
+
+impl Write for Hashing {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.size += b.len() as u64;
+        if self.size > self.limit {
+            return Err(std::io::Error::other("bigger than its signed size"));
+        }
+        self.sha.update(b);
+        self.file.write_all(b)?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn sha_of(path: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h)?;
+    Ok(crate::fetch::hex(&h.finalize()))
+}
+
+fn log(line: &str) {
+    crate::logs::append("models", line);
+}
+
+/// This computer's store, under the models folder.
+fn store() -> &'static Store {
+    static S: std::sync::OnceLock<Store> = std::sync::OnceLock::new();
+    S.get_or_init(|| Store::open(crate::config::models_dir().join("updates"), crate::neural::awake::playing))
+}
+
+/// The folder of the version of `kind` in use, or None for the one shipped with the app.
+pub fn active(kind: &Kind) -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    store().active(kind).map(|(_, dir)| dir)
+}
+
+/// A file of the version of `kind` in use, if it has one of its own.
+pub fn file(kind: &Kind, name: &str) -> Option<PathBuf> {
+    active(kind).map(|d| d.join(name)).filter(|p| p.exists())
+}
+
+/// The model's safe point: call it only where the model isn't in use (between utterances, between
+/// replies, before it loads). True when a new version is now in use and the model should load
+/// again. Never during a game.
+pub fn take(kind: &Kind) -> bool {
+    !cfg!(test) && store().take(kind)
+}
+
+/// The version of `kind` in use didn't load: it goes back to the version shipped with the app.
+pub fn refuse(kind: &Kind, why: &anyhow::Error) {
+    if !cfg!(test) {
+        store().refuse(kind, &format!("{why:#}"));
+    }
+}
+
+static CHECKING: AtomicBool = AtomicBool::new(false);
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Checks every model's manifest in the background, on the events app updates use: `first` at
+/// start; otherwise (sleep, lock, unlock) at most once in [`RECHECK`]. Nothing during a game, in
+/// debug builds, with `PANORAM_NO_UPDATE=1`, or while this build has no model key.
+pub fn check(first: bool) {
+    if cfg!(test) || cfg!(debug_assertions) || MODEL_KEYS.is_empty() || std::env::var_os("PANORAM_NO_UPDATE").is_some_and(|v| v == "1") {
+        return;
+    }
+    if crate::neural::awake::playing() || CHECKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if !first && last.is_some_and(|t| t.elapsed() < RECHECK) {
+            CHECKING.store(false, Ordering::SeqCst);
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let started = std::thread::Builder::new().name("model updates".into()).spawn(|| {
+        crate::player::lowest_priority();
+        let server = Server::new();
+        let s = store();
+        for kind in KINDS {
+            if crate::neural::awake::playing() {
+                break;
+            }
+            if let Err(e) = s.check(kind, &server, MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
+                log(&format!("{}: {e:#}", kind.name));
+            }
+            s.tidy(kind);
+        }
+        CHECKING.store(false, Ordering::SeqCst);
+    });
+    if started.is_err() {
+        CHECKING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// `Panoram --model-check <model> <folder>`: loads a candidate's files with this Panoram's own
+/// engine and runs them once. Gate runs it on the exact files before a candidate can be signed.
+pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
+    let kind = KINDS.iter().find(|k| k.name == name).ok_or_else(|| anyhow!("no model called {name}"))?;
+    for f in kind.files {
+        if !dir.join(f).is_file() {
+            bail!("{} is missing {f}", dir.display());
+        }
+    }
+    let t = Instant::now();
+    let silence = vec![0f32; 16_000 * 2];
+    let what = match kind.name {
+        "hearing" => {
+            let mut stt = crate::whisper::Stt::load(dir)?;
+            stt.set_language(crate::lang::default())?;
+            let heard = stt.transcribe(&silence)?;
+            format!("heard {:?} in two seconds of silence", heard.trim())
+        }
+        "voice" => {
+            let model = crate::voices::Model::load_with(&crate::voices::dir(), &dir.join("kokoro.safetensors"))?;
+            let said = model.say_with(&crate::voice::voice(), "Hello.", 1.0, crate::intonation::Contour::Level)?;
+            format!("said a word: {} samples", said.samples.len())
+        }
+        "voiceprint" => {
+            let mut m = crate::voiceprint::Model::load(dir, true)?;
+            let tone: Vec<f32> = (0..16_000 * 2).map(|i| (i as f32 * 0.05).sin() * 0.1).collect();
+            let e = m.embed(&tone, 2)?;
+            format!("read a print: {} numbers", e.map_or(0, |e| e.len()))
+        }
+        "name-sounds" => {
+            let r = crate::phones::Recognizer::load(&dir.join("zipa-small.onnx"))?;
+            let tone: Vec<f32> = (0..16_000 * 2).map(|i| (i as f32 * 0.05).sin() * 0.1).collect();
+            format!("heard {} sounds", r.phones(&tone)?.len())
+        }
+        "wake" => {
+            let mut m = crate::wake::Model::load(&dir.join("wake.onnx"))?;
+            format!("silence heard as the name: {}", m.hears_name(&silence))
+        }
+        "router" => {
+            let r = crate::router_model::Runner::load(&dir.join("model.gguf"))?;
+            let read = r.setup(None, "My name is Sam.", &["name", "nothing"])?;
+            format!("read setup's name step: {read:?}")
+        }
+        "setup" => {
+            let bytes = std::fs::read(dir.join("setup.bin"))?;
+            let m = crate::understand::Model::parse(&bytes).ok_or_else(|| anyhow!("setup.bin doesn't load"))?;
+            if !crate::setup_model::fits(&m) {
+                bail!("setup.bin doesn't have a head with exactly each setup step's tools");
+            }
+            "every setup step's head has its tools".to_string()
+        }
+        _ => bail!("no load check for {name}"),
+    };
+    Ok(format!("{name}: loaded and ran on this Panoram ({}) in {:.0} ms; {what}", env!("CARGO_PKG_VERSION"), t.elapsed().as_secs_f64() * 1000.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair as _};
+    use std::sync::atomic::AtomicUsize;
+
+    const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+    fn key(seed: u8) -> (Ed25519KeyPair, String) {
+        use base64::Engine as _;
+        let k = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        let public = B64.encode(k.public_key().as_ref());
+        (k, public)
+    }
+
+    fn doc(k: &Ed25519KeyPair, kid: &str, manifest: &serde_json::Value) -> Vec<u8> {
+        use base64::Engine as _;
+        let text = manifest.to_string();
+        let sig = B64.encode(k.sign(&signed_bytes(&text)).as_ref());
+        serde_json::json!({ "manifest": text, "signature": format!("{kid}:{sig}") }).to_string().into_bytes()
+    }
+
+    const BODY: &[u8] = b"weights of a better wake model";
+
+    fn manifest(version: u64, serial: u64) -> serde_json::Value {
+        serde_json::json!({
+            "format": 1, "model": "wake", "version": version, "serial": serial, "rollback": false,
+            "min_panoram": "0.5.0", "scores": { "held_out": 0.97 },
+            "files": [{ "name": "wake.onnx", "size": BODY.len(), "sha256": crate::fetch::hex(&Sha256::digest(BODY)) }],
+        })
+    }
+
+    /// A stand-in for Projord's server: one document and the file's bytes, counting requests.
+    struct Fake {
+        doc: Mutex<Option<Vec<u8>>>,
+        body: Vec<u8>,
+        asked: AtomicUsize,
+        /// Called after each block: lets a test start a game mid-download.
+        after_block: fn(),
+    }
+
+    impl Fake {
+        fn new(doc: Vec<u8>) -> Fake {
+            Fake { doc: Mutex::new(Some(doc)), body: BODY.to_vec(), asked: AtomicUsize::new(0), after_block: || {} }
+        }
+    }
+
+    impl Source for Fake {
+        fn doc(&self, _: &Kind) -> Result<Option<Vec<u8>>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(self.doc.lock().unwrap().clone())
+        }
+        fn file(&self, _: &Kind, _: u64, _: &str, _: u64, to: &mut dyn Write, go: &dyn Fn() -> bool) -> Result<()> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            for block in self.body.chunks(4) {
+                if !go() {
+                    bail!(Paused);
+                }
+                to.write_all(block)?;
+                (self.after_block)();
+            }
+            Ok(())
+        }
+    }
+
+    fn temp() -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("panoram-model-update-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn not_playing() -> bool {
+        false
+    }
+
+    /// Each test that plays a game has its own flag, so tests running at once don't meet.
+    macro_rules! game_flag {
+        ($name:ident, $playing:ident) => {
+            static $name: AtomicBool = AtomicBool::new(false);
+            fn $playing() -> bool {
+                $name.load(Ordering::SeqCst)
+            }
+        };
+    }
+
+    fn keys(public: &str) -> Vec<(&'static str, &'static str)> {
+        vec![("m1", Box::leak(public.to_string().into_boxed_str()))]
+    }
+
+    #[test]
+    fn only_a_signed_manifest_for_this_model_and_panoram_is_taken() {
+        let (k, public) = key(1);
+        let (other, _) = key(2);
+        let keys = keys(&public);
+        let e = Entry::default();
+        assert!(matches!(accept(&doc(&k, "m1", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2"), Ok(Plan::Get(_))));
+        // Another key, an unknown key id, a changed text.
+        assert!(accept(&doc(&other, "m1", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
+        let mut d: serde_json::Value = serde_json::from_slice(&doc(&k, "m1", &manifest(1, 1))).unwrap();
+        d["manifest"] = d["manifest"].as_str().unwrap().replace("\"version\":1", "\"version\":9").into();
+        assert!(accept(d.to_string().as_bytes(), &keys, &WAKE, &e, "0.5.2").is_err());
+        // Signed for another model.
+        assert!(accept(&doc(&k, "m1", &manifest(1, 1)), &keys, &HEARING, &e, "0.5.2").is_err());
+        // A skill-style or update-style signature over the bare text doesn't pass: the domain line.
+        let text = manifest(1, 1).to_string();
+        let bare = { use base64::Engine as _; B64.encode(k.sign(text.as_bytes()).as_ref()) };
+        let d = serde_json::json!({ "manifest": text, "signature": format!("m1:{bare}") }).to_string();
+        assert!(accept(d.as_bytes(), &keys, &WAKE, &e, "0.5.2").is_err());
+        // No keys: nothing.
+        assert!(accept(&doc(&k, "m1", &manifest(1, 1)), &[], &WAKE, &e, "0.5.2").is_err());
+    }
+
+    #[test]
+    fn refuses_a_model_that_needs_a_newer_panoram() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let mut m = manifest(1, 1);
+        m["min_panoram"] = "0.6.0".into();
+        let err = accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").unwrap_err();
+        assert!(format!("{err}").contains("needs Panoram 0.6.0"), "{err}");
+        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.6.0").is_ok());
+        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.10.1").is_ok());
+    }
+
+    #[test]
+    fn an_old_manifest_cant_roll_back_unless_marked() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let have = Entry { serial: 5, active: Some(Version { version: 3, files: vec![] }), ready: None };
+        // An older version, newer serial, not marked: refused.
+        assert!(accept(&doc(&k, "m1", &manifest(2, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
+        // The same version again: refused.
+        assert!(accept(&doc(&k, "m1", &manifest(3, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
+        // An old manifest played again (old serial), even a newer version: refused.
+        assert!(accept(&doc(&k, "m1", &manifest(4, 5)), &keys, &WAKE, &have, "0.5.2").is_err());
+        // A rollback, marked, with a newer serial: taken, to that version or to the shipped one.
+        let mut back = manifest(2, 6);
+        back["rollback"] = true.into();
+        assert!(matches!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &have, "0.5.2"), Ok(Plan::Get(m)) if m.version == 2));
+        back["version"] = 0.into();
+        assert_eq!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &have, "0.5.2").unwrap(), Plan::Shipped(6));
+        // A marked rollback played again after it was taken: refused by its serial.
+        let after = Entry { serial: 6, ..have.clone() };
+        assert!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &after, "0.5.2").is_err());
+        // A version at or below the shipped one is never downloaded forward (setup ships 1).
+        let mut m = manifest(1, 1);
+        m["model"] = "setup".into();
+        m["files"][0]["name"] = "setup.bin".into();
+        assert!(accept(&doc(&k, "m1", &m), &keys, &SETUP, &Entry::default(), "0.5.2").is_err());
+    }
+
+    #[test]
+    fn only_the_files_the_model_reads_with_a_size_and_hash() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        for (field, value) in [("name", serde_json::json!("../evil.dll")), ("name", "other.onnx".into()), ("sha256", "abc".into()), ("size", 0.into())] {
+            let mut m = manifest(1, 1);
+            m["files"][0][field] = value;
+            assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err(), "{field}");
+        }
+        let mut m = manifest(1, 1);
+        m["files"][0]["size"] = (WAKE.max_bytes + 1).into();
+        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err());
+    }
+
+    #[test]
+    fn only_https_from_projords_download_host() {
+        assert!(allowed("https://builds.projord.com/models/updates/wake.json").is_ok());
+        for bad in [
+            "http://builds.projord.com/models/updates/wake.json",
+            "https://builds.projord.com:8443/x",
+            "https://user@builds.projord.com/x",
+            "https://builds.projord.com.evil.example/x",
+            "https://github.com/x",
+            "file:///C:/x",
+        ] {
+            assert!(allowed(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_or_cut_file_is_never_made_ready() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let mut fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        fake.body = b"weights of a worse wake model!".to_vec();
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
+        fake.body = BODY[..10].to_vec();
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
+        fake.body = [BODY, b"more"].concat();
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
+        assert!(!s.take(&WAKE));
+        assert_eq!(s.active(&WAKE), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A version that arrives while the model is in use waits: what's in use changes only at the
+    /// model's safe point ([`take`]), and survives a restart.
+    #[test]
+    fn a_version_arriving_during_use_waits_for_the_safe_point() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        // Downloaded and ready, but the model in use is still the shipped one.
+        assert_eq!(s.active(&WAKE), None);
+        // The safe point: now it's in use, with its exact file.
+        assert!(s.take(&WAKE));
+        let (v, dir) = s.active(&WAKE).unwrap();
+        assert_eq!(v, 1);
+        assert_eq!(std::fs::read(dir.join("wake.onnx")).unwrap(), BODY);
+        assert!(!s.take(&WAKE), "nothing more to take");
+        // The same manifest again: nothing downloaded twice.
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
+        // Kept across a restart.
+        let again = Store::open(root.clone(), not_playing);
+        assert_eq!(again.active(&WAKE).map(|a| a.0), Some(1));
+        // Rolled back to the shipped version: again only at the safe point.
+        let mut back = manifest(0, 2);
+        back["rollback"] = true.into();
+        *fake.doc.lock().unwrap() = Some(doc(&k, "m1", &back));
+        assert!(again.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        assert_eq!(again.active(&WAKE).map(|a| a.0), Some(1));
+        assert!(again.take(&WAKE));
+        assert_eq!(again.active(&WAKE), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_version_that_doesnt_load_goes_back_to_the_shipped_one() {
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        assert!(s.take(&WAKE));
+        s.refuse(&WAKE, "not a model");
+        assert_eq!(s.active(&WAKE), None);
+        // Its manifest isn't taken again; a newer version is.
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// While a game is played: no check (nothing is even asked of the server), no swap; a download
+    /// under way stops at its next block. Each happens after the game.
+    #[test]
+    fn nothing_downloads_checks_or_swaps_while_a_game_plays() {
+        game_flag!(GAME, playing);
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), playing);
+        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+
+        GAME.store(true, Ordering::SeqCst);
+        assert!(!s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 0, "the server was asked during a game");
+        GAME.store(false, Ordering::SeqCst);
+
+        // A game starts mid-download: it stops and nothing is ready.
+        game_flag!(GAME2, playing2);
+        let s2 = Store::open(root.clone(), playing2);
+        let mut mid = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        mid.after_block = || GAME2.store(true, Ordering::SeqCst);
+        assert!(!s2.check(&WAKE, &mid, &keys, "0.5.2").unwrap());
+        assert!(!s2.take(&WAKE));
+        GAME2.store(false, Ordering::SeqCst);
+        assert!(!std::fs::read_dir(root.join("wake").join("1")).unwrap().any(|f| f.is_ok_and(|f| f.path().extension().is_some_and(|x| x == "part"))));
+
+        // After the game it downloads; a game at the safe point holds the swap until it ends.
+        assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
+        GAME.store(true, Ordering::SeqCst);
+        assert!(!s.take(&WAKE), "swapped during a game");
+        assert_eq!(s.active(&WAKE), None);
+        GAME.store(false, Ordering::SeqCst);
+        assert!(s.take(&WAKE));
+        assert_eq!(s.active(&WAKE).map(|a| a.0), Some(1));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The safe points: [`take`] is called only where its model isn't in use, and never from the
+    /// play loop (skill.rs, player.rs) or anything a game frame runs.
+    #[test]
+    fn takes_only_at_safe_points() {
+        // (file, the function the call sits in, the model)
+        const SAFE: &[(&str, &str, &str)] = &[
+            ("ears.rs", "run", "HEARING"),
+            ("voice.rs", "model", "VOICE"),
+            ("voiceprint.rs", "work", "VOICEPRINT"),
+            ("phones/mod.rs", "recognizer", "NAME_SOUNDS"),
+            ("wake.rs", "load", "WAKE"),
+            ("router_model/mod.rs", "model", "ROUTER"),
+            ("setup_model.rs", "from_update", "SETUP"),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = vec![];
+        let mut stack = vec![src.clone()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("model_update.rs") {
+                    continue;
+                }
+                let rel = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+                let text = std::fs::read_to_string(&p).unwrap();
+                let mut func = String::new();
+                for line in text.lines() {
+                    let t = line.trim_start();
+                    if let Some(rest) = t.strip_prefix("fn ").or_else(|| t.strip_prefix("pub fn ")).or_else(|| t.strip_prefix("pub(crate) fn ")) {
+                        func = rest.split(['(', '<']).next().unwrap_or("").to_string();
+                    }
+                    if let Some(at) = line.find("model_update::take(") {
+                        let kind = line[at + "model_update::take(".len()..].trim_start_matches('&').split(')').next().unwrap_or("").replace("crate::model_update::", "");
+                        found.push((rel.clone(), func.clone(), kind));
+                    }
+                    if (rel == "skill.rs" || rel == "player.rs") && line.contains("model_update::") {
+                        panic!("{rel} (the play loop) calls into model_update: {}", line.trim());
+                    }
+                }
+            }
+        }
+        for (file, func, kind) in &found {
+            assert!(SAFE.iter().any(|(f, n, k)| f == file && n == func && k == kind), "model_update::take({kind}) in {file} {func}() isn't a listed safe point");
+        }
+        for (f, n, k) in SAFE {
+            assert!(found.iter().any(|(file, func, kind)| file == f && func == n && kind == k), "the safe point {f} {n}() for {k} is gone");
+        }
+        // Every model on this path has its safe point.
+        for kind in KINDS {
+            assert!(SAFE.iter().any(|(_, _, k)| k.eq_ignore_ascii_case(&kind.name.replace('-', "_"))), "{} has no safe point", kind.name);
+        }
+    }
+
+    #[test]
+    fn no_key_means_no_updates_until_the_owner_makes_one() {
+        // The model key is the owner's to make (docs/keys.md); until then nothing is checked.
+        let root = temp();
+        let s = Store::open(root.clone(), not_playing);
+        let (k, _) = key(1);
+        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        assert!(!s.check(&WAKE, &fake, &[], "0.5.2").unwrap());
+        assert_eq!(fake.asked.load(Ordering::SeqCst), 0);
+        for (id, public) in MODEL_KEYS {
+            assert!(!SKILL_OR_UPDATE.contains(public), "model key {id} is another path's key");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The update key and the skill key: the model key must be neither.
+    const SKILL_OR_UPDATE: &[&str] = &["s1+CTFPjgwbP07uwFZJa66xJWiz0cXZGkbJ6h4JZcHk=", "m2gDbSXzM77CoFZE9BFoap6GYVHX54qzB1yenfOYAYY="];
+
+    /// projord-ai/training/sign_model.mjs signs what this checks: run with
+    /// PANORAM_MODEL_SIGNED=<a document it made with a test key> PANORAM_MODEL_PUBLIC=<its key>.
+    #[test]
+    #[ignore]
+    fn checks_what_sign_model_makes() {
+        let d = std::fs::read(std::env::var("PANORAM_MODEL_SIGNED").unwrap()).unwrap();
+        let public = std::env::var("PANORAM_MODEL_PUBLIC").unwrap();
+        let keys = keys(&public);
+        let doc: Doc = serde_json::from_slice(&d).unwrap();
+        let kid = doc.signature.split(':').next().unwrap().to_string();
+        let keys: Vec<(&str, &str)> = keys.iter().map(|(_, p)| (Box::leak(kid.clone().into_boxed_str()) as &str, *p)).collect();
+        let m: Manifest = serde_json::from_str(&doc.manifest).unwrap();
+        let kind = KINDS.iter().find(|k| k.name == m.model).unwrap();
+        println!("{:?}", accept(&d, &keys, kind, &Entry::default(), env!("CARGO_PKG_VERSION")).unwrap());
+    }
+}

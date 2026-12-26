@@ -696,6 +696,16 @@ fn work(rx: Receiver<Job>) {
     let mut model: Option<Model> = None;
     let get = |model: &mut Option<Model>| -> Result<()> {
         if model.is_none() {
+            // A newer version from Projord (model_update.rs), else the shipped one.
+            if let Some(u) = crate::model_update::active(&crate::model_update::VOICEPRINT) {
+                match Model::load(&u, false) {
+                    Ok(m) => {
+                        *model = Some(m);
+                        return Ok(());
+                    }
+                    Err(e) => crate::model_update::refuse(&crate::model_update::VOICEPRINT, &e),
+                }
+            }
             let d = dir();
             ensure(&d, &|_| {})?;
             let m = Model::load(&d, false)?;
@@ -704,6 +714,11 @@ fn work(rx: Receiver<Job>) {
         Ok(())
     };
     for job in rx {
+        // Between utterances, and only while no voice print is made: a print is this model's own
+        // numbers, so another version would stop matching it.
+        if print().is_none() && crate::model_update::take(&crate::model_update::VOICEPRINT) {
+            model = None;
+        }
         match job {
             Job::Check(pcm, reply) => {
                 let verdict = (|| -> Result<Option<bool>> {

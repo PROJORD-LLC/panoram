@@ -113,12 +113,34 @@ pub fn warm() {
     });
 }
 
-/// The file to use: `PANORAM_ROUTER_MODEL` for evaluation, else the released file once it's on this
-/// computer and checked. None otherwise.
+/// The file to use: `PANORAM_ROUTER_MODEL` for evaluation, else a newer version from Projord's
+/// signed model updates (model_update.rs), else the released file once it's on this computer and
+/// checked. None otherwise.
 fn path() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("PANORAM_ROUTER_MODEL") {
         return Some(p.into());
     }
+    if let Some(p) = updated() {
+        return Some(p);
+    }
+    released()
+}
+
+/// A newer version from Projord, with the licence and notice written beside it from this copy, so
+/// the model is never there without them.
+fn updated() -> Option<std::path::PathBuf> {
+    let p = crate::model_update::file(&crate::model_update::ROUTER, FILE)?;
+    let dir = p.parent()?;
+    for (name, text) in [("LICENSE", LICENSE), ("NOTICE", NOTICE)] {
+        if std::fs::read(dir.join(name)).ok().as_deref() != Some(text) && std::fs::write(dir.join(name), text).is_err() {
+            return None;
+        }
+    }
+    Some(p)
+}
+
+/// The released file once it's on this computer and checked.
+fn released() -> Option<std::path::PathBuf> {
     let files = files(&crate::config::models_dir());
     let model = files.first()?.to.clone();
     // Used only with its licence and notice beside it, each checked.
@@ -134,8 +156,18 @@ pub fn in_use() -> bool {
 pub fn model() -> Option<&'static Runner> {
     static M: OnceLock<Option<Runner>> = OnceLock::new();
     M.get_or_init(|| {
+        // Loaded once a run: a newer version from Projord goes into use here, at the start.
+        crate::model_update::take(&crate::model_update::ROUTER);
         let p = path()?;
-        match Runner::load(&p) {
+        // A newer version that doesn't load goes back to the released one.
+        let loaded = Runner::load(&p).or_else(|e| match released().filter(|_| updated().as_ref() == Some(&p)) {
+            Some(shipped) => {
+                crate::model_update::refuse(&crate::model_update::ROUTER, &e);
+                Runner::load(&shipped)
+            }
+            None => Err(e),
+        });
+        match loaded {
             Ok(r) => {
                 crate::logs::append("router model", &format!("loaded version {}", r.model.version));
                 Some(r)
