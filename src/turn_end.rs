@@ -13,7 +13,7 @@
 //! `Speech::encoder_only`, opened on a thread of its own at the first call), otherwise on the
 //! processor. The features keep each frame's spectrum between calls while the same utterance
 //! grows, so a call works out only the frames it hasn't seen. PANORAM_TURN_END=cpu keeps it on the
-//! processor; =plain runs the first version (everything from scratch, on the processor).
+//! processor.
 
 use crate::neural::cpu::{product, product_alone};
 use crate::neural::speech::{sinusoids, Tensors};
@@ -51,8 +51,6 @@ pub fn finished_chance(samples: &[f32]) -> Option<f32> {
 /// How the model runs.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Way {
-    /// The first version: features and encoder from scratch at every call, on the processor.
-    Plain,
     /// Features kept between calls, the encoder on the processor.
     Cpu,
     /// As Cpu, with the encoder on the graphics card once it has passed its check.
@@ -62,7 +60,6 @@ enum Way {
 fn way() -> Way {
     static W: OnceLock<Way> = OnceLock::new();
     *W.get_or_init(|| match std::env::var("PANORAM_TURN_END").as_deref() {
-        Ok("plain") => Way::Plain,
         Ok("cpu") => Way::Cpu,
         _ => Way::Card,
     })
@@ -90,16 +87,11 @@ struct Lin {
 impl Lin {
     /// `x` (rows of `ins`) times the weights, plus the bias.
     fn run(&self, x: &[f32], rows: usize) -> Vec<f32> {
-        self.run_part(x, rows, 0, self.outs)
-    }
-
-    /// Outputs `from..from + outs` only.
-    fn run_part(&self, x: &[f32], rows: usize, from: usize, outs: usize) -> Vec<f32> {
-        let mut out = vec![0f32; rows * outs];
-        product(&mut out, rows, outs, self.ins, x, (self.ins, 1), &self.w[from * self.ins..], (1, self.ins), 1.0);
+        let mut out = vec![0f32; rows * self.outs];
+        product(&mut out, rows, self.outs, self.ins, x, (self.ins, 1), &self.w, (1, self.ins), 1.0);
         if let Some(b) = &self.b {
-            for r in out.chunks_mut(outs) {
-                r.iter_mut().zip(&b[from..from + outs]).for_each(|(o, b)| *o += b);
+            for r in out.chunks_mut(self.outs) {
+                r.iter_mut().zip(b).for_each(|(o, b)| *o += b);
             }
         }
         out
@@ -317,9 +309,6 @@ impl Model {
     }
 
     fn chance(&self, samples: &[f32], way: Way) -> f32 {
-        if way == Way::Plain {
-            return self.classify_plain(&self.features_plain(samples));
-        }
         let mel = self.features(samples);
         let x = if way == Way::Card { card::encode(&mel) } else { None };
         self.head(&x.unwrap_or_else(|| self.encoder(&mel)))
@@ -473,94 +462,6 @@ impl Model {
     fn forget(&self) {
         *self.seen.lock().unwrap() = Seen::default();
     }
-
-    /// The first version's features ([`Model::features`] from scratch: the samples scaled before
-    /// the transform, every frame transformed).
-    fn features_plain(&self, samples: &[f32]) -> Vec<f32> {
-        let tail = &samples[samples.len().saturating_sub(SAMPLES)..];
-        let mut x = vec![0f32; SAMPLES];
-        for (o, &s) in x[SAMPLES - tail.len()..].iter_mut().zip(tail) {
-            *o = if s.is_finite() { s } else { 0.0 };
-        }
-        let mean = x.iter().map(|&v| v as f64).sum::<f64>() / SAMPLES as f64;
-        let var = x.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / SAMPLES as f64;
-        let scale = 1.0 / (var + 1e-7).sqrt();
-        // Centred frames: the samples reflected 200 past each end.
-        let half = FFT / 2;
-        let at = |i: isize| -> f32 {
-            let n = SAMPLES as isize;
-            let j = if i < 0 { -i } else if i >= n { 2 * (n - 1) - i } else { i };
-            ((x[j as usize] as f64 - mean) * scale) as f32
-        };
-        let frames = FRAMES + 1;
-        let mut windows = vec![0f32; frames * FFT];
-        for f in 0..frames {
-            let start = (f * HOP) as isize - half as isize;
-            for (n, w) in windows[f * FFT..(f + 1) * FFT].iter_mut().enumerate() {
-                *w = at(start + n as isize);
-            }
-        }
-        let mut spec = vec![0f32; frames * 2 * BINS];
-        product(&mut spec, frames, 2 * BINS, FFT, &windows, (FFT, 1), &self.basis, (2 * BINS, 1), 1.0);
-        // Power in each bin, laid out [BINS][frames] for the mel product.
-        let mut power = vec![0f32; BINS * frames];
-        for f in 0..frames {
-            let row = &spec[f * 2 * BINS..(f + 1) * 2 * BINS];
-            for k in 0..BINS {
-                power[k * frames + f] = row[2 * k] * row[2 * k] + row[2 * k + 1] * row[2 * k + 1];
-            }
-        }
-        let mut mel = vec![0f32; MELS * frames];
-        product(&mut mel, MELS, frames, BINS, &self.filters, (BINS, 1), &power, (frames, 1), 1.0);
-        // The last frame is dropped, as Whisper's extractor does.
-        let mut out = vec![0f32; MELS * FRAMES];
-        for b in 0..MELS {
-            for f in 0..FRAMES {
-                out[b * FRAMES + f] = mel[b * frames + f].max(1e-10).log10();
-            }
-        }
-        let top = out.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        out.iter_mut().for_each(|v| *v = (v.max(top - 8.0) + 4.0) / 4.0);
-        out
-    }
-
-    /// The first version's chance of a finished turn from the log-mel.
-    fn classify_plain(&self, mel: &[f32]) -> f32 {
-        let (col, _) = columns(mel, MELS, FRAMES, |c, t| c * FRAMES + t, 1);
-        let mut h = self.conv1.run(&col, FRAMES);
-        gelu_all(&mut h);
-        let (col, n) = columns(&h, WIDTH, FRAMES, |c, t| t * WIDTH + c, 2);
-        let mut x = self.conv2.run(&col, n);
-        gelu_all(&mut x);
-        x.iter_mut().zip(&self.positions).for_each(|(v, p)| *v += p);
-        for l in &self.layers {
-            let xn = l.norm1.run(&x);
-            let (q, k, v) = (l.qkv.run_part(&xn, n, 0, WIDTH), l.qkv.run_part(&xn, n, WIDTH, WIDTH), l.qkv.run_part(&xn, n, 2 * WIDTH, WIDTH));
-            let o = l.o.run(&attention(&q, &k, &v, n), n);
-            x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
-            let xn = l.norm2.run(&x);
-            let mut h = l.fc1.run(&xn, n);
-            gelu_all(&mut h);
-            let o = l.fc2.run(&h, n);
-            x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
-        }
-        let x = self.norm.run(&x);
-        // How much each position counts: a softmax over a small network's score for each.
-        let mut a = self.pool1.run(&x, n);
-        a.iter_mut().for_each(|v| *v = v.tanh());
-        let mut score = self.pool2.run(&a, n);
-        softmax(&mut score);
-        let mut pooled = vec![0f32; WIDTH];
-        for (row, &s) in x.chunks(WIDTH).zip(&score) {
-            pooled.iter_mut().zip(row).for_each(|(p, v)| *p += s * v);
-        }
-        let mut h = self.head_norm.run(&self.head1.run(&pooled, 1));
-        h.iter_mut().for_each(|v| *v = gelu(*v));
-        let mut h = self.head2.run(&h, 1);
-        h.iter_mut().for_each(|v| *v = gelu(*v));
-        let logit = self.head3.run(&h, 1)[0];
-        1.0 / (1.0 + (-logit).exp())
-    }
 }
 
 /// The transform's table: for sample n and bin k, w(n)·cos(2πkn/400) and -w(n)·sin(2πkn/400),
@@ -596,26 +497,10 @@ fn columns(input: &[f32], channels: usize, len: usize, at: impl Fn(usize, usize)
     (col, out_len)
 }
 
-/// Every position attending to every other, in each of the six heads.
-fn attention(q: &[f32], k: &[f32], v: &[f32], n: usize) -> Vec<f32> {
-    let d = WIDTH / HEADS;
-    let mut out = vec![0f32; n * WIDTH];
-    let mut scores = vec![0f32; n * n];
-    let mut head = vec![0f32; n * d];
-    for h in 0..HEADS {
-        product(&mut scores, n, n, d, &q[h * d..], (WIDTH, 1), &k[h * d..], (1, WIDTH), 1.0 / (d as f32).sqrt());
-        scores.par_chunks_mut(n).for_each(softmax);
-        product(&mut head, n, d, n, &scores, (n, 1), &v[h * d..], (WIDTH, 1), 1.0);
-        for r in 0..n {
-            out[r * WIDTH + h * d..r * WIDTH + h * d + d].copy_from_slice(&head[r * d..r * d + d]);
-        }
-    }
-    out
-}
-
-/// [`attention`] from the queries, keys and values side by side in each row ([n][3 × WIDTH]): each
-/// head's half of the positions on a core of its own, rather than each product spread over every
-/// core (a 400 × 400 product is too small to spread well).
+/// Every position attending to every other, in each of the six heads, from the queries, keys and
+/// values side by side in each row ([n][3 × WIDTH]): each head's half of the positions on a core
+/// of its own, rather than each product spread over every core (a 400 × 400 product is too small
+/// to spread well).
 fn attention_fused(qkv: &[f32], n: usize) -> Vec<f32> {
     let d = WIDTH / HEADS;
     let row = 3 * WIDTH;
@@ -812,7 +697,7 @@ mod tests {
         (clips, at)
     }
 
-    /// The ways this computer can run: the processor's two, and the card's when it opens here.
+    /// The ways this computer can run: the processor's, and the card's when it opens here.
     fn ways() -> Vec<Way> {
         model().unwrap();
         let card = card::adapter().is_some()
@@ -826,7 +711,7 @@ mod tests {
         if card {
             eprintln!("graphics card: {}", card::adapter().unwrap());
         }
-        [Way::Plain, Way::Cpu].into_iter().chain(card.then_some(Way::Card)).collect()
+        [Way::Cpu].into_iter().chain(card.then_some(Way::Card)).collect()
     }
 
     #[test]
@@ -835,7 +720,8 @@ mod tests {
         let m = model().expect("assets/turn-end.bin didn't read");
         // From scratch, then again from the frames kept, then growing by 30 ms of quiet at a time.
         let mut pcm = clips[0].pcm.clone();
-        for (what, got) in [("plain", m.features_plain(&pcm)), ("new", m.features(&pcm)), ("kept", m.features(&pcm))] {
+        m.forget();
+        for (what, got) in [("fresh", m.features(&pcm)), ("kept", m.features(&pcm))] {
             let mut worst = 0.0f32;
             for b in 0..MELS {
                 for f in 0..KEPT {
@@ -845,16 +731,13 @@ mod tests {
             eprintln!("{what}: largest difference in the features: {worst:.6}");
             assert!(worst < 1e-3, "{what}: features differ from the original's by {worst}");
         }
-        // Frames kept from the last call give what working every frame out again gives, and
-        // the first version's features to within what the original's are checked to.
+        // Frames kept from the last call give what working every frame out again gives.
         let check = |p: &[f32]| {
             let kept = m.features(p);
             m.forget();
             let fresh = m.features(p);
-            let plain = m.features_plain(p);
-            let d = |a: &[f32], b: &[f32]| a.iter().zip(b).fold(0f32, |w, (x, y)| w.max((x - y).abs()));
-            assert!(d(&kept, &fresh) < 1e-6, "{} samples: kept frames differ from fresh ones by {}", p.len(), d(&kept, &fresh));
-            assert!(d(&fresh, &plain) < 1e-3, "{} samples: differs from the first version by {}", p.len(), d(&fresh, &plain));
+            let d = kept.iter().zip(&fresh).fold(0f32, |w, (x, y)| w.max((x - y).abs()));
+            assert!(d < 1e-6, "{} samples: kept frames differ from fresh ones by {d}", p.len());
         };
         for (i, c) in clips.iter().enumerate() {
             pcm.extend_from_slice(&c.pcm[..c.pcm.len().min(480 + i)]);
@@ -891,18 +774,18 @@ mod tests {
         }
     }
 
-    /// Every way gives the first version's chance.
+    /// The card gives the processor's chance, when this computer has a card that opens.
     #[test]
-    fn every_way_matches_the_first() {
+    fn card_matches_the_processor() {
         let (clips, _) = reference();
         let m = model().unwrap();
-        for way in ways() {
+        for way in ways().into_iter().filter(|&w| w == Way::Card) {
             let mut worst = 0.0f32;
             for c in &clips {
-                worst = worst.max((m.chance(&c.pcm, way) - m.chance(&c.pcm, Way::Plain)).abs());
+                worst = worst.max((m.chance(&c.pcm, way) - m.chance(&c.pcm, Way::Cpu)).abs());
             }
-            eprintln!("{way:?}: largest difference from the first version: {worst:.6}");
-            assert!(worst < 1e-3, "{way:?} differs from the first version by {worst}");
+            eprintln!("{way:?}: largest difference from the processor: {worst:.6}");
+            assert!(worst < 1e-3, "{way:?} differs from the processor by {worst}");
         }
     }
 
@@ -932,7 +815,7 @@ mod tests {
         for s in [vec![], vec![0.0; 10], vec![0.0; SAMPLES * 2], vec![f32::NAN; 3200], vec![1.0; 16_000], vec![f32::INFINITY; 100]] {
             let p = finished_chance(&s).expect("the model didn't run");
             assert!((0.0..=1.0).contains(&p), "{p}");
-            for way in [Way::Plain, Way::Cpu] {
+            for way in [Way::Cpu] {
                 let p = model().unwrap().chance(&s, way);
                 assert!((0.0..=1.0).contains(&p), "{way:?} {p}");
             }
@@ -1025,13 +908,11 @@ mod tests {
         };
         let mut b = a.clone();
         let mel = m.features(a);
-        parts("features plain", &mut || drop(std::hint::black_box(m.features_plain(a))));
         parts("features new, none kept", &mut || {
             b[0] += 1e-4;
             drop(std::hint::black_box(m.features(&b)));
         });
         parts("features new, all kept", &mut || drop(std::hint::black_box(m.features(a))));
-        parts("encoder + head plain", &mut || drop(std::hint::black_box(m.classify_plain(&mel))));
         parts("encoder new", &mut || drop(std::hint::black_box(m.encoder(&mel))));
         let x = m.encoder(&mel);
         parts("head", &mut || drop(std::hint::black_box(m.head(&x))));
@@ -1090,8 +971,8 @@ mod tests {
     }
 
     /// Panoram's decisions on Smart Turn's held-out test clips (projord-ai `training/turn_end/
-    /// export.py clips`, 3,174 clips in Panoram's eight languages) at ears.rs's threshold, each
-    /// way against the first version's and the original model's: `PANORAM_TURN_CLIPS_BIN=<clips.bin>
+    /// export.py clips`, 3,174 clips in Panoram's eight languages) at ears.rs's threshold: the card's
+    /// against the processor's, and each against the original model's: `PANORAM_TURN_CLIPS_BIN=<clips.bin>
     /// cargo test --profile quick turn_end::tests::measure -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -1100,16 +981,16 @@ mod tests {
         let (clips, _) = read_clips(&r);
         let m = model().unwrap();
         let th = crate::ears::FINISHED_FROM;
-        let first: Vec<f32> = clips.iter().map(|c| m.chance(&c.pcm, Way::Plain)).collect();
+        let first: Vec<f32> = clips.iter().map(|c| m.chance(&c.pcm, Way::Cpu)).collect();
         let right = |p: &[f32]| clips.iter().zip(p).filter(|(c, &p)| c.label.starts_with("finished") == (p >= th)).count();
         let orig: Vec<f32> = clips.iter().map(|c| c.want).collect();
-        eprintln!("{} clips; right at {th}: the original {}, first version {}", clips.len(), right(&orig), right(&first));
+        eprintln!("{} clips; right at {th}: the original {}, the processor {}", clips.len(), right(&orig), right(&first));
         for way in ways() {
             let got: Vec<f32> = clips.iter().map(|c| m.chance(&c.pcm, way)).collect();
             let changed = got.iter().zip(&first).filter(|(a, b)| (**a >= th) != (**b >= th)).count();
             let worst = got.iter().zip(&first).fold(0f32, |w, (a, b)| w.max((a - b).abs()));
             let from_orig = got.iter().zip(&orig).filter(|(a, b)| (**a >= th) != (**b >= th)).count();
-            eprintln!("{way:?}: right {}, decisions unlike the first version's {changed} (largest change {worst:.5}), unlike the original's {from_orig}", right(&got));
+            eprintln!("{way:?}: right {}, decisions unlike the processor's {changed} (largest change {worst:.5}), unlike the original's {from_orig}", right(&got));
             assert_eq!(changed, 0, "{way:?} changes {changed} decisions");
         }
     }
