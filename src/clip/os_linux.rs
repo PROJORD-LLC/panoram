@@ -302,11 +302,8 @@ fn choose(tracks: &[(c_uint, Option<String>)], want: &str) -> usize {
     if marked.is_empty() && tracks.iter().any(|t| t.0 & STREAM_FLAG_UNSELECT != 0) {
         marked = (0..tracks.len()).filter(|&i| tracks[i].0 & STREAM_FLAG_UNSELECT == 0).collect();
     }
-    if marked.len() == 1 {
-        return marked[0];
-    }
-    let pool: Vec<usize> = if marked.is_empty() { (0..tracks.len()).collect() } else { marked };
-    pool.iter().copied().find(|&i| tracks[i].1.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(want))).or(pool.first().copied()).unwrap_or(0)
+    let marked: Vec<bool> = (0..tracks.len()).map(|i| marked.contains(&i)).collect();
+    super::choose_track(&marked, |i| tracks[i].1.as_deref().is_some_and(|l| super::same_language(l, want))).unwrap_or(0)
 }
 
 /// videoflip's method for GStreamer's image-orientation tag. Rotations are clockwise; "flip"
