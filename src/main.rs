@@ -63,6 +63,7 @@ mod closed_tasks;
 mod exact;
 mod flights;
 mod found_sounds;
+mod game;
 mod gate;
 mod greet;
 mod neural;

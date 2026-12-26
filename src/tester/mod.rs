@@ -58,7 +58,7 @@ use crate::lock;
 pub(crate) mod censor;
 mod events;
 mod keyframes;
-mod os;
+pub(crate) mod os;
 mod procs;
 pub mod said;
 mod session;

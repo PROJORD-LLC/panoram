@@ -1,0 +1,943 @@
+//! projord-game: one fast model that plays any game, steered by the main model.
+//!
+//! The main model reads the screen, picks the next goal and calls `autoplay` with a short
+//! instruction and how long to try. projord-game then plays on this computer with no AI calls: a
+//! step every 50 ms from the newest frame, each step giving the next few sub-steps 10 ms apart, so
+//! a key or mouse change can go out every 10 ms. It hands back on events, never on a timer of its
+//! own: the time given is up, the screen stops changing, its game-state check sees a menu, map,
+//! inventory or death screen, the game leaves the front, or the person takes over or says stop.
+//! agent.rs then gives the main model one screenshot and the reason.
+//!
+//! The model is an ONNX graph run by Panoram's engine (neural/), with the instruction turned into
+//! numbers once per instruction ([`instruction`]). It isn't in Panoram's download: it arrives the
+//! first time someone asks Pano to play, through the signed model updates (model_update.rs
+//! `PROJORD_GAME`), and a newer version goes into use only when play next starts. Nothing here waits on
+//! the network or a signature while it plays.
+//!
+//! A game that anti-cheat watches is played only after the person's spoken yes
+//! (door::ask_to_play_watched), once per game per task; a no holds for the task.
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How a model file starts (the trainer's pack, as for per-program skills).
+const MAGIC: &[u8] = b"PANORAM-ONNX1\n";
+/// The kind of network this Panoram runs for projord-game.
+pub const ARCH: u32 = 4;
+/// The instruction's numbers (projord-ai pano_train/game/instruction.py).
+pub const TEXT_DIM: usize = 768;
+/// The previous sub-step as the model takes it: keys, buttons, left/right bin, up/down bin.
+const LAST_DIM: usize = 64;
+/// The screen unchanged this long: hand back.
+const UNCHANGED: Duration = Duration::from_secs(4);
+/// A menu, map, inventory or death screen this long: hand back.
+const OFF_PLAY: Duration = Duration::from_secs(1);
+/// A loading screen is waited through for up to this long.
+const LOADING: Duration = Duration::from_secs(30);
+/// The game out of the front this long: hand back.
+const AWAY: Duration = Duration::from_secs(10);
+/// The longest one autoplay call plays.
+pub const MAX_SECONDS: f64 = 600.0;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Manifest {
+    pub arch: u32,
+    pub version: u32,
+    /// How the instruction is read: "hashed-v1", or "none" for a model that takes none.
+    #[serde(default)]
+    pub instruction: String,
+    pub width: u32,
+    pub height: u32,
+    pub frames: usize,
+    pub row: usize,
+    pub step_ms: u64,
+    pub chunk: usize,
+    pub chunk_ms: u64,
+    pub move_per_ms: f32,
+    pub keys: Vec<String>,
+    pub buttons: Vec<String>,
+    pub x_values: Vec<f32>,
+    pub y_values: Vec<f32>,
+    #[serde(default)]
+    pub states: Vec<String>,
+    /// How movement was scaled in training; its `default` turns a bin's value back into pixels.
+    #[serde(default)]
+    pub move_scale: serde_json::Value,
+    /// How freely the mouse bins are sampled (1 when not given, 0 = always the likeliest).
+    #[serde(default)]
+    pub temperature: Option<f32>,
+}
+
+impl Manifest {
+    fn scale(&self) -> f32 {
+        self.move_scale.get("default").and_then(|v| v.as_f64()).filter(|v| *v > 0.0).map_or(1.0, |v| v as f32)
+    }
+}
+
+/// A projord-game file's manifest and graph.
+fn split(bytes: &[u8]) -> Result<(Manifest, &[u8])> {
+    let bad = || anyhow!("not a game model");
+    let rest = bytes.strip_prefix(MAGIC).ok_or_else(bad)?;
+    let n = u32::from_le_bytes(rest.get(..4).ok_or_else(bad)?.try_into()?) as usize;
+    let m: Manifest = serde_json::from_slice(rest.get(4..4 + n).ok_or_else(bad)?)?;
+    if m.arch != ARCH {
+        bail!("made for another version of Panoram");
+    }
+    let sizes = [m.keys.len(), m.buttons.len(), m.x_values.len(), m.y_values.len()];
+    if m.chunk == 0 || m.width == 0 || m.height == 0 || sizes.contains(&0) || sizes.iter().sum::<usize>() != LAST_DIM {
+        bail!("the game model's manifest doesn't fit this Panoram");
+    }
+    Ok((m, &rest[4 + n..]))
+}
+
+fn fnv1a(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for b in data {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+/// The instruction as projord-game's numbers, with no model: each word and each pair of
+/// neighbouring words hashed into one of 768 places with a sign, scaled to length 1. Empty is all
+/// zeros (no instruction). The trainer's instruction.py does the same.
+pub fn instruction(text: &str) -> Vec<f32> {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let mut v = vec![0f32; TEXT_DIM];
+    let feats = words.iter().map(|w| format!("w:{w}")).chain(words.windows(2).map(|p| format!("b:{} {}", p[0], p[1])));
+    for f in feats {
+        let h = fnv1a(f.as_bytes());
+        v[(h % TEXT_DIM as u64) as usize] += if h >> 63 == 1 { -1.0 } else { 1.0 };
+    }
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if n > 0.0 {
+        v.iter_mut().for_each(|x| *x /= n);
+    }
+    v
+}
+
+/// One 10 ms sub-step: what's held, and the mouse movement in pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubStep {
+    pub keys: Vec<String>,
+    pub buttons: Vec<String>,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+/// One step's decision: its sub-steps, and the screen the game-state check sees (an index into
+/// the manifest's states), when the model has that check.
+#[derive(Clone, Debug, Default)]
+pub struct Decision {
+    pub steps: Vec<SubStep>,
+    pub state: Option<usize>,
+}
+
+/// A small, fast random source for sampling the mouse bins.
+struct Rng(u64);
+
+impl Rng {
+    fn unit(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// A bin from logits: sampled at `temperature`, or the likeliest at 0.
+fn pick(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize {
+    let best = logits.iter().enumerate().fold((0, f32::MIN), |b, (i, x)| if *x > b.1 { (i, *x) } else { b });
+    if temperature <= 0.0 {
+        return best.0;
+    }
+    let w: Vec<f32> = logits.iter().map(|x| ((x - best.1) / temperature).exp()).collect();
+    let mut r = rng.unit() * w.iter().sum::<f32>();
+    for (i, x) in w.iter().enumerate() {
+        if r < *x {
+            return i;
+        }
+        r -= x;
+    }
+    best.0
+}
+
+/// Names held in one sub-step (index 0 is "nothing"; a name listed twice, like shift, once).
+fn held(v: &[f32], names: &[String]) -> Vec<String> {
+    let mut on: Vec<String> = v.iter().zip(names).skip(1).filter(|(x, n)| **x > 0.0 && !n.is_empty()).map(|(_, n)| n.clone()).collect();
+    on.sort();
+    on.dedup();
+    on
+}
+
+/// Turns the network's outputs into a decision, and the "last" input for the next step (its
+/// first sub-step, as the trainer builds it).
+fn decide(m: &Manifest, out: &HashMap<String, Vec<f32>>, rng: &mut Rng) -> Result<(Decision, Vec<f32>)> {
+    let get = |name: &str, per: usize| -> Result<&Vec<f32>> {
+        let v = out.get(name).ok_or_else(|| anyhow!("the game model has no {name} output"))?;
+        if v.len() != m.chunk * per {
+            bail!("the game model's {name} output is {} numbers, not {}", v.len(), m.chunk * per);
+        }
+        Ok(v)
+    };
+    let (nk, nb, nx, ny) = (m.keys.len(), m.buttons.len(), m.x_values.len(), m.y_values.len());
+    let (keys, buttons, dx, dy) = (get("keys", nk)?, get("buttons", nb)?, get("dx", nx)?, get("dy", ny)?);
+    let t = m.temperature.unwrap_or(1.0);
+    // A bin's value is movement per `move_per_ms` in training's common scale: back to pixels for
+    // one sub-step.
+    let k = m.chunk_ms as f32 / m.move_per_ms.max(1.0) / m.scale();
+    let mut steps = Vec::with_capacity(m.chunk);
+    let mut last = vec![0f32; LAST_DIM];
+    for j in 0..m.chunk {
+        let kv = &keys[j * nk..(j + 1) * nk];
+        let bv = &buttons[j * nb..(j + 1) * nb];
+        let xb = pick(&dx[j * nx..(j + 1) * nx], t, rng);
+        let yb = pick(&dy[j * ny..(j + 1) * ny], t, rng);
+        if j == 0 {
+            for (i, x) in kv.iter().enumerate().skip(1) {
+                last[i] = (*x > 0.0) as u8 as f32;
+            }
+            for (i, x) in bv.iter().enumerate().skip(1) {
+                last[nk + i] = (*x > 0.0) as u8 as f32;
+            }
+            last[nk + nb + xb] = 1.0;
+            last[nk + nb + nx + yb] = 1.0;
+        }
+        steps.push(SubStep { keys: held(kv, &m.keys), buttons: held(bv, &m.buttons), dx: m.x_values[xb] * k, dy: m.y_values[yb] * k });
+    }
+    let state = match out.get("state") {
+        Some(v) if !m.states.is_empty() && v.len() == m.states.len() => Some(pick(v, 0.0, rng)),
+        _ => None,
+    };
+    Ok((Decision { steps, state }, last))
+}
+
+/// The network, run by Panoram's engine.
+pub struct Net {
+    pub manifest: Manifest,
+    engine: crate::neural::Engine,
+    history: Vec<Vec<f32>>,
+    last: Vec<f32>,
+    said: Option<String>,
+    text: Vec<f32>,
+    rng: Rng,
+}
+
+impl Net {
+    pub fn load(path: &Path) -> Result<Net> {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let (manifest, graph) = split(&bytes)?;
+        let engine = crate::neural::Engine::load(graph)?;
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+        Ok(Net { manifest, engine, history: vec![], last: vec![0.0; LAST_DIM], said: None, text: vec![0.0; TEXT_DIM], rng: Rng(seed) })
+    }
+
+    pub fn describe(&self) -> String {
+        self.engine.describe()
+    }
+
+    /// A new instruction: its numbers are worked out here, once, not every step.
+    pub fn set_instruction(&mut self, text: &str) {
+        if self.said.as_deref() != Some(text) {
+            self.said = Some(text.to_string());
+            self.text = if self.manifest.instruction == "none" { vec![0.0; TEXT_DIM] } else { instruction(text) };
+        }
+    }
+
+    /// Forgets earlier frames and the last action (a new start, or after a pause).
+    pub fn reset(&mut self) {
+        self.history.clear();
+        self.last = vec![0.0; LAST_DIM];
+    }
+
+    fn run(&mut self, rgb: &[u8], past: &[f32]) -> Result<HashMap<String, Vec<f32>>> {
+        self.engine.run_pictures(&[("frame", rgb)], &[("past", past), ("instruction", &self.text), ("last", &self.last)])
+    }
+
+    /// One step from the newest frame (width x height x 3 bytes).
+    pub fn step(&mut self, rgb: &[u8]) -> Result<Decision> {
+        let (w, h, frames, row) = (self.manifest.width, self.manifest.height, self.manifest.frames, self.manifest.row);
+        if rgb.len() != (w * h * 3) as usize {
+            bail!("frame is {} bytes, not {w}x{h}", rgb.len());
+        }
+        let keep = frames.saturating_sub(1);
+        let row_of = |out: &HashMap<String, Vec<f32>>| out.get("row").filter(|r| r.len() == row).cloned().ok_or_else(|| anyhow!("the game model has no row output of {row}"));
+        // At the start the first frame stands in for the earlier ones.
+        if self.history.is_empty() && keep > 0 {
+            let out = self.run(rgb, &vec![0.0; keep * row])?;
+            self.history = vec![row_of(&out)?; keep];
+        }
+        let past: Vec<f32> = self.history.iter().flatten().copied().collect();
+        let out = self.run(rgb, &past)?;
+        if keep > 0 {
+            self.history.remove(0);
+            self.history.push(row_of(&out)?);
+        }
+        let (d, last) = decide(&self.manifest, &out, &mut self.rng)?;
+        self.last = last;
+        Ok(d)
+    }
+}
+
+/// The kind of network the gap filler is.
+pub const FILLER_ARCH: u32 = 5;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FillerManifest {
+    pub arch: u32,
+    pub version: u64,
+    pub chunk: usize,
+    pub chunk_ms: u64,
+    pub recent: usize,
+    pub view: usize,
+}
+
+/// projord-game's gap filler: a tiny network run on the processor between projord-game's steps.
+/// Each time something happens (a new frame on screen, a sub-step's tick) it gives the mouse's
+/// speed until the next one, carrying on the chunk projord-game chose; it never picks keys or a
+/// new action, and the next step's decision replaces whatever it was doing.
+pub struct Filler {
+    pub manifest: FillerManifest,
+    engine: crate::neural::Engine,
+}
+
+impl Filler {
+    pub fn load(path: &Path) -> Result<Filler> {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let bad = || anyhow!("not a gap filler");
+        let rest = bytes.strip_prefix(MAGIC).ok_or_else(bad)?;
+        let n = u32::from_le_bytes(rest.get(..4).ok_or_else(bad)?.try_into()?) as usize;
+        let manifest: FillerManifest = serde_json::from_slice(rest.get(4..4 + n).ok_or_else(bad)?)?;
+        if manifest.arch != FILLER_ARCH || manifest.chunk == 0 || manifest.chunk_ms == 0 {
+            bail!("the gap filler doesn't fit this Panoram");
+        }
+        let engine = crate::neural::Engine::load_cpu(&rest[4 + n..])?;
+        Ok(Filler { manifest, engine })
+    }
+
+    pub fn describe(&self) -> String {
+        self.engine.describe()
+    }
+
+    /// The mouse's speed in pixels a millisecond. `plan`: the chunk's sub-steps as pixels a
+    /// millisecond; `since_step`, `since_move`: milliseconds since the step began and since the
+    /// last move; `recent`: the last moves (pixels a millisecond, oldest first); `view`: the
+    /// screen's change since the step's frame (zeros when not measured).
+    pub fn speed(&mut self, plan: &[(f32, f32)], since_step: f32, since_move: f32, recent: &[(f32, f32)], view: &[f32]) -> Result<(f32, f32)> {
+        let m = &self.manifest;
+        let mut p = vec![0f32; m.chunk * 2];
+        for (i, (x, y)) in plan.iter().take(m.chunk).enumerate() {
+            p[2 * i] = *x;
+            p[2 * i + 1] = *y;
+        }
+        let mut r = vec![0f32; m.recent * 2];
+        let skip = m.recent.saturating_sub(recent.len());
+        for (i, (x, y)) in recent.iter().rev().take(m.recent).rev().enumerate() {
+            r[2 * (skip + i)] = *x;
+            r[2 * (skip + i) + 1] = *y;
+        }
+        let mut v = vec![0f32; m.view * m.view];
+        for (o, x) in v.iter_mut().zip(view) {
+            *o = *x;
+        }
+        let at = [since_step / 50.0, since_move / 50.0];
+        let out = self.engine.run_pictures(&[], &[("plan", &p), ("at", &at), ("recent", &r), ("view", &v)])?;
+        match out.get("move").map(|v| v.as_slice()) {
+            Some([x, y]) if x.is_finite() && y.is_finite() => Ok((*x, *y)),
+            _ => bail!("the gap filler gave no move"),
+        }
+    }
+}
+
+/// The gap filler in use, loaded once like the model.
+static FILLER: Mutex<Option<(PathBuf, Filler)>> = Mutex::new(None);
+
+/// The gap filler's file, if it's on this computer; a new version is taken here with the model's.
+pub fn filler() -> Option<PathBuf> {
+    crate::model_update::file(&crate::model_update::PROJORD_GAME_FILLER, "filler.bin")
+}
+
+/// The game projord-game is playing now, and what it was told to do.
+static NOW: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// While projord-game plays: the game and its instruction, so a question asked meanwhile is
+/// answered knowing them (engine.rs).
+pub fn now_playing() -> Option<String> {
+    let now = NOW.lock().ok()?;
+    now.as_ref().map(|(game, said)| if said.is_empty() { game.clone() } else { format!("{game}, told \"{said}\"") })
+}
+
+/// Clears [`NOW`] when play ends, however it ends.
+struct Now;
+
+impl Now {
+    fn start(game: &str, said: &str) -> Now {
+        if let Ok(mut n) = NOW.lock() {
+            *n = Some((game.to_string(), said.to_string()));
+        }
+        Now
+    }
+}
+
+impl Drop for Now {
+    fn drop(&mut self) {
+        if let Ok(mut n) = NOW.lock() {
+            *n = None;
+        }
+    }
+}
+
+/// The model in use, loaded once and kept between autoplay calls; a new file loads again.
+static LOADED: Mutex<Option<(PathBuf, Net)>> = Mutex::new(None);
+
+/// The model file in use, if projord-game is on this computer. A newly downloaded version is
+/// taken here, at the start of play, never during it.
+pub fn model() -> Option<PathBuf> {
+    crate::model_update::take(&crate::model_update::PROJORD_GAME);
+    crate::model_update::take(&crate::model_update::PROJORD_GAME_FILLER);
+    crate::model_update::file(&crate::model_update::PROJORD_GAME, "model.bin")
+}
+
+/// Why play handed back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Why {
+    TimeUp,
+    Unchanged,
+    Screen(String),
+    NotInFront,
+    Stopped,
+    TookOver,
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct HandBack {
+    pub why: Why,
+    pub played: Duration,
+    pub steps: u64,
+    /// Steps that took longer than the step time.
+    pub slow: u64,
+}
+
+impl HandBack {
+    /// What happened, for the main model.
+    pub fn words(&self) -> String {
+        let why = match &self.why {
+            Why::TimeUp => "the time you gave is up".to_string(),
+            Why::Unchanged => format!("the screen stopped changing for {} s", UNCHANGED.as_secs()),
+            Why::Screen(s) => format!("its game-state check saw a {s} screen"),
+            Why::NotInFront => "the game left the front".to_string(),
+            Why::Stopped => "the user stopped it".to_string(),
+            Why::TookOver => "the user took over the keyboard or mouse".to_string(),
+            Why::Failed(e) => format!("it failed: {e}"),
+        };
+        format!("projord-game played for {:.1} s and handed back: {why}.", self.played.as_secs_f64())
+    }
+}
+
+/// The game to play: its window, process id, file name and display name.
+pub struct Target {
+    pub window: crate::tester::os::Wid,
+    pub pid: u32,
+    pub stem: String,
+    pub name: String,
+}
+
+/// The window in front as the game to play, when it isn't Panoram's own.
+pub fn target() -> Option<Target> {
+    use crate::tester::os;
+    let w = os::front();
+    if w == 0 {
+        return None;
+    }
+    let pid = os::pid(w);
+    if pid == std::process::id() {
+        return None;
+    }
+    let exe = os::exe_path(w);
+    let name = os::app_name(exe.as_deref(), &os::title(w));
+    Some(Target { window: w, pid, stem: os::stem(exe.as_deref()), name })
+}
+
+/// Per task: games the person answered about playing although anti-cheat watches them (process
+/// id, yes).
+static WATCHED: crate::lanes::Scoped<Vec<(u32, bool)>> = crate::lanes::Scoped::new();
+
+/// Whether projord-game may play this game. Anti-cheat found means asking first, once per game
+/// per task; Err says why not.
+pub fn may_play(t: &Target) -> Result<()> {
+    let Some(found) = crate::ingame::anti_cheat_in(t.pid, &t.stem) else { return Ok(()) };
+    if let Some(yes) = WATCHED.with(|w| w.iter().find(|(p, _)| *p == t.pid).map(|(_, y)| *y)) {
+        return if yes { Ok(()) } else { Err(anyhow!("the user said no to playing {} with its anti-cheat ({found})", t.name)) };
+    }
+    let asked = crate::door::ask_to_play_watched(&t.name, &found);
+    WATCHED.with(|w| w.push((t.pid, asked.is_ok())));
+    asked
+}
+
+/// Plays the game `t` with projord-game following `instruction` for up to `secs` seconds, until a
+/// hand-back event. Keys and buttons are let go whenever it pauses and when it ends.
+pub fn play(path: &Path, instruction: &str, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+    if !crate::input_gate::allowed() {
+        bail!("the keyboard and mouse aren't used under tests");
+    }
+    let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_none_or(|(p, _)| p != path) {
+        *slot = None;
+        let net = Net::load(path)?;
+        ui.log(format!("projord-game v{} runs on the {}", net.manifest.version, net.describe()));
+        *slot = Some((path.to_path_buf(), net));
+    }
+    let Some((_, net)) = slot.as_mut() else { bail!("projord-game didn't load") };
+    // The gap filler, when it's here and loads; without it the chunk plays as chosen.
+    let mut gap = FILLER.lock().unwrap_or_else(|e| e.into_inner());
+    match filler() {
+        Some(f) if gap.as_ref().is_none_or(|(p, _)| *p != f) => {
+            *gap = Filler::load(&f).ok().map(|x| (f, x));
+            if let Some((_, x)) = gap.as_ref() {
+                ui.log(format!("projord-game's gap filler v{} runs on the {}", x.manifest.version, x.describe()));
+            }
+        }
+        None => *gap = None,
+        _ => {}
+    }
+    net.reset();
+    net.set_instruction(instruction);
+    // The game keeps the card awake; what it presses is its own (actor.rs) and the Training
+    // Program leaves it out.
+    let _playing = crate::neural::awake::Playing::start();
+    let _marked = crate::skill::Marked::new(instruction);
+    let _now = Now::start(&t.name, instruction);
+    let actor = crate::actor::for_skill("projord-game");
+    let acting = crate::actor::acting(actor.clone());
+    if let Some(task) = crate::actor::running_task() {
+        crate::actor::note_task_actor(task, &actor);
+    }
+    let out = imp::run(net, gap.as_mut().map(|(_, f)| f), secs.clamp(1.0, MAX_SECONDS), t, cancel, ui);
+    drop(acting);
+    out
+}
+
+mod imp {
+    use super::*;
+    use crate::tester::os;
+    use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
+    use std::collections::HashSet;
+
+    fn key(name: &str) -> Option<Key> {
+        if !crate::skill::key_allowed(name) {
+            return None;
+        }
+        crate::hands::parse_combo(name).ok().filter(|k| k.len() == 1).map(|k| k[0])
+    }
+
+    fn button(name: &str) -> Option<Button> {
+        Some(match name {
+            "left" => Button::Left,
+            "right" => Button::Right,
+            "middle" => Button::Middle,
+            _ => return None,
+        })
+    }
+
+    /// What's held now, so only changes are sent.
+    #[derive(Default)]
+    struct Held {
+        keys: HashSet<String>,
+        buttons: HashSet<String>,
+    }
+
+    impl Held {
+        fn apply(&mut self, enigo: &mut Enigo, keys: &[String], buttons: &[String]) {
+            let mut want: HashSet<String> = keys.iter().filter(|k| key(k).is_some()).cloned().collect();
+            crate::skill::drop_window_shortcuts(&mut want);
+            for k in self.keys.difference(&want) {
+                let _ = enigo.key(key(k).unwrap(), Direction::Release);
+            }
+            // A new key goes down only where the door lets a model press (door::fast_key_press_ok):
+            // never into a password field, nor where a click would buy or send. Keys already held
+            // stay held; a refused one is tried again at the next sub-step.
+            let pressing = want.difference(&self.keys).next().is_some();
+            let ok = !pressing || crate::door::fast_key_press_ok(enigo.location().ok());
+            let mut kept: HashSet<String> = self.keys.intersection(&want).cloned().collect();
+            for k in want.difference(&self.keys) {
+                if ok {
+                    let _ = enigo.key(key(k).unwrap(), Direction::Press);
+                    kept.insert(k.clone());
+                }
+            }
+            self.keys = kept;
+            let want: HashSet<String> = buttons.iter().filter(|b| button(b).is_some()).cloned().collect();
+            for b in self.buttons.difference(&want) {
+                let _ = enigo.button(button(b).unwrap(), Direction::Release);
+            }
+            let mut kept: HashSet<String> = self.buttons.intersection(&want).cloned().collect();
+            let new: Vec<&String> = want.difference(&self.buttons).collect();
+            // A click lands only where door::fast_press_ok allows (never on a purchase button).
+            if !new.is_empty() && enigo.location().ok().is_some_and(crate::door::fast_press_ok) {
+                for b in new {
+                    let _ = enigo.button(button(b).unwrap(), Direction::Press);
+                    kept.insert(b.clone());
+                }
+            }
+            self.buttons = kept;
+        }
+
+        fn release(&mut self, enigo: &mut Enigo) {
+            self.apply(enigo, &[], &[]);
+        }
+    }
+
+    /// Mouse movement at a speed, sent as whole pixels with the rest carried over.
+    struct Mover {
+        carry: (f32, f32),
+        at: Instant,
+        /// The speeds sent, as pixels a millisecond, newest last, for the gap filler.
+        recent: Vec<(f32, f32)>,
+    }
+
+    impl Mover {
+        /// Moves the mouse at `speed` (pixels a millisecond) for the time since the last move, at
+        /// most `longest` milliseconds' worth.
+        fn go(&mut self, speed: (f32, f32), longest: f32, enigo: &mut Enigo) {
+            let dt = (self.at.elapsed().as_secs_f32() * 1000.0).min(longest);
+            self.at = Instant::now();
+            if dt <= 0.0 {
+                return;
+            }
+            self.carry.0 += speed.0 * dt;
+            self.carry.1 += speed.1 * dt;
+            let (mx, my) = (self.carry.0.trunc() as i32, self.carry.1.trunc() as i32);
+            if mx != 0 || my != 0 {
+                self.carry.0 -= mx as f32;
+                self.carry.1 -= my as f32;
+                let _ = enigo.move_mouse(mx, my, Coordinate::Rel);
+            }
+            self.recent.push(speed);
+            if self.recent.len() > 16 {
+                self.recent.remove(0);
+            }
+        }
+    }
+
+    /// Waits until `at` (the sub-step clock); false when stopped.
+    fn until(at: Instant, cancel: &AtomicBool) -> bool {
+        let now = Instant::now();
+        if at > now {
+            std::thread::sleep(at - now);
+        }
+        !cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn run(net: &mut Net, mut filler: Option<&mut Filler>, secs: f64, t: &Target, cancel: &AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<HandBack> {
+        if !crate::input_gate::allowed() {
+            bail!("the keyboard and mouse aren't used under tests");
+        }
+        let m = net.manifest.clone();
+        let mut enigo = Enigo::new(&crate::actor::enigo_settings()).map_err(|e| anyhow!("can't use the keyboard and mouse: {e}"))?;
+        let mut held = Held::default();
+        let mut grabber = crate::recorder::Grabber::at(120);
+        let step = Duration::from_millis(m.step_ms.clamp(10, 250));
+        let sub = Duration::from_millis(m.chunk_ms.clamp(1, 250));
+        let started = Instant::now();
+        let end = started + Duration::from_secs_f64(secs);
+        let (mut steps, mut slow) = (0u64, 0u64);
+        let mut mover = Mover { carry: (0.0, 0.0), at: Instant::now(), recent: vec![] };
+        let mut seen: Option<Vec<u8>> = None;
+        let mut changed_at = Instant::now();
+        let mut off_play: Option<(usize, Instant)> = None;
+        let mut away: Option<Instant> = None;
+        let mut next = Instant::now();
+        // The window's title as last judged, and whether it reads as a checkout, payment, mail or
+        // chat window (a browser game's tab can turn into one). Judged again only when it changes.
+        let mut judged: Option<(String, bool)> = None;
+        ui.status("Playing · stop me anytime");
+        let why = loop {
+            if cancel.load(Ordering::Relaxed) {
+                break if crate::takeover::taking_over() { Why::TookOver } else { Why::Stopped };
+            }
+            if Instant::now() >= end {
+                break Why::TimeUp;
+            }
+            let front = os::front() == t.window;
+            let careful = front && {
+                let title = os::title(t.window);
+                if judged.as_ref().is_none_or(|(was, _)| *was != title) {
+                    let window = format!("{} \u{2014} {title}", t.name);
+                    judged = Some((title, crate::screen_guard::player_blocked(&window).is_some()));
+                }
+                judged.as_ref().is_some_and(|(_, b)| *b)
+            };
+            let rect = if front && !careful { os::client_rect(t.window) } else { None };
+            let Some(rect) = rect else {
+                // The game isn't in front, or its window now reads as a checkout or a chat: let go
+                // of everything and wait.
+                held.release(&mut enigo);
+                let since = *away.get_or_insert_with(|| {
+                    ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
+                    Instant::now()
+                });
+                if since.elapsed() >= AWAY {
+                    break Why::NotInFront;
+                }
+                // Woken by the screen's next picture, or a fifth of a second.
+                if !grabber.wait(Duration::from_millis(200)) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                net.reset();
+                next = Instant::now();
+                continue;
+            };
+            if away.take().is_some() {
+                ui.status("Playing · stop me anytime");
+                changed_at = Instant::now();
+            }
+            let Some((rgb, _)) = grabber.grab(rect, m.width, m.height) else {
+                if !grabber.wait(step) {
+                    std::thread::sleep(sub);
+                }
+                continue;
+            };
+            match &seen {
+                Some(p) if crate::recorder::change(p, &rgb) < 1.5 => {
+                    if changed_at.elapsed() >= UNCHANGED {
+                        break Why::Unchanged;
+                    }
+                }
+                _ => {
+                    changed_at = Instant::now();
+                    seen = Some(rgb.clone());
+                }
+            }
+            let d = match net.step(&rgb) {
+                Ok(d) => d,
+                Err(e) => break Why::Failed(format!("{e:#}")),
+            };
+            steps += 1;
+            // The game-state check: menus and the like hand back; loading is waited through.
+            if let Some(s) = d.state.filter(|s| m.states.get(*s).is_some_and(|n| n != "play")) {
+                let since = match off_play {
+                    Some((was, at)) if was == s => at,
+                    _ => {
+                        let now = Instant::now();
+                        off_play = Some((s, now));
+                        now
+                    }
+                };
+                held.release(&mut enigo);
+                let name = &m.states[s];
+                if (name != "loading" && since.elapsed() >= OFF_PLAY) || since.elapsed() >= LOADING {
+                    break Why::Screen(name.clone());
+                }
+                next = (next + step).max(Instant::now());
+                until(next, cancel);
+                continue;
+            }
+            off_play = None;
+            // The mouse moves evenly across the step: recordings log movement about once per video
+            // frame, so the model's sub-steps come in bursts that would look jerky if sent as is.
+            // The chunk's movement as pixels a millisecond. Without the gap filler the mouse moves
+            // at the chunk's even speed: recordings log movement about once per video frame, so the
+            // sub-steps come in bursts that would look jerky if sent as they are.
+            let ms = m.chunk_ms.max(1) as f32;
+            let plan: Vec<(f32, f32)> = d.steps.iter().map(|s| (s.dx / ms, s.dy / ms)).collect();
+            let n = plan.len().max(1) as f32;
+            let even = (plan.iter().map(|p| p.0).sum::<f32>() / n, plan.iter().map(|p| p.1).sum::<f32>() / n);
+            let began = next;
+            let mut speed = even;
+            // Each sub-step at its own tick; in between, each new frame the screen draws runs the
+            // gap filler, which sets the speed until the next one.
+            'chunk: for (j, s) in d.steps.iter().enumerate() {
+                let tick = began + sub * j as u32;
+                while let Some(f) = filler.as_deref_mut() {
+                    let now = Instant::now();
+                    if now >= tick || cancel.load(Ordering::Relaxed) || !grabber.wait(tick - now) {
+                        break;
+                    }
+                    let since_step = began.elapsed().as_secs_f32() * 1000.0;
+                    let since_move = mover.at.elapsed().as_secs_f32() * 1000.0;
+                    if let Ok(v) = f.speed(&plan, since_step, since_move, &mover.recent, &[]) {
+                        mover.go(speed, ms * 2.0, &mut enigo);
+                        speed = v;
+                    }
+                }
+                if !until(tick, cancel) {
+                    break 'chunk;
+                }
+                held.apply(&mut enigo, &s.keys, &s.buttons);
+                mover.go(speed, ms * 2.0, &mut enigo);
+                if let Some(f) = filler.as_deref_mut() {
+                    let since_step = began.elapsed().as_secs_f32() * 1000.0;
+                    speed = f.speed(&plan, since_step, 0.0, &mover.recent, &[]).unwrap_or(even);
+                }
+            }
+            next += step;
+            if Instant::now() > next {
+                slow += 1;
+                next = Instant::now();
+            } else {
+                until(next, cancel);
+            }
+        };
+        held.release(&mut enigo);
+        let back = HandBack { why, played: started.elapsed(), steps, slow };
+        ui.log(format!("projord-game: {} ({} steps, {} slower than {} ms)", back.words(), back.steps, back.slow, step.as_millis()));
+        Ok(back)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instruction_numbers_match_the_trainer() {
+        // projord-ai pano_train/game/instruction.py gives these for the same sentence.
+        let v = instruction("Chop the tree on the left!");
+        let want = [(221, -0.27735), (284, 0.27735), (343, -0.5547), (404, -0.27735), (525, 0.27735), (546, -0.27735), (547, 0.27735), (694, -0.27735), (709, 0.27735), (744, 0.27735)];
+        let got: Vec<(usize, f32)> = v.iter().enumerate().filter(|(_, x)| **x != 0.0).map(|(i, x)| (i, *x)).collect();
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for ((gi, gx), (wi, wx)) in got.iter().zip(want) {
+            assert_eq!(*gi, wi);
+            assert!((gx - wx).abs() < 1e-4, "{gi}: {gx} vs {wx}");
+        }
+        assert_eq!(fnv1a(b"w:chop"), 1771943046743053800);
+        assert!(instruction("").iter().all(|x| *x == 0.0), "no instruction is all zeros");
+        assert!(instruction("  !? ").iter().all(|x| *x == 0.0));
+    }
+
+    fn manifest() -> Manifest {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Manifest {
+            arch: 4,
+            version: 1,
+            instruction: "hashed-v1".into(),
+            width: 8,
+            height: 8,
+            frames: 1,
+            row: 4,
+            step_ms: 50,
+            chunk: 5,
+            chunk_ms: 10,
+            move_per_ms: 50.0,
+            keys: names(&["", "space", "1", "2", "3", "4", "a", "d", "e", "f", "q", "w", "s", "z", "down", "up", "left", "right", "shift", "shift"]),
+            buttons: names(&["", "left", "right", "middle"]),
+            x_values: vec![-501., -322., -110., -61., -38., -24., -15., -9., -5., -2., -1., 0., 1., 2., 5., 9., 15., 24., 38., 61., 110., 322., 501.],
+            y_values: vec![-151., -87., -18., -10., -6., -4., -2., -1., 0., 1., 2., 4., 6., 10., 18., 87., 151.],
+            states: names(&["play", "menu"]),
+            move_scale: serde_json::json!({ "default": 2.0 }),
+            temperature: Some(0.0),
+        }
+    }
+
+    #[test]
+    fn a_decision_reads_every_sub_step() {
+        let m = manifest();
+        let c = m.chunk;
+        let mut keys = vec![-1f32; c * 20];
+        keys[11] = 3.0; // w, sub-step 0
+        keys[18] = 1.0; // shift, its first place
+        keys[19] = 1.0; // and its second: held once
+        keys[20 + 19] = 1.0; // shift by its second place alone, sub-step 1
+        let mut buttons = vec![-1f32; c * 4];
+        buttons[4 + 1] = 2.0; // left button, sub-step 1
+        let mut dx = vec![0f32; c * 23];
+        dx[14] = 9.0; // +5 per 50 ms, sub-step 0
+        let mut dy = vec![0f32; c * 17];
+        dy[8] = 9.0; // no up/down
+        let out: HashMap<String, Vec<f32>> = [("keys", keys), ("buttons", buttons), ("dx", dx), ("dy", dy), ("state", vec![0.1, 2.0])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let (d, last) = decide(&m, &out, &mut Rng(7)).unwrap();
+        assert_eq!(d.steps.len(), 5);
+        assert_eq!(d.steps[0].keys, vec!["shift".to_string(), "w".to_string()]);
+        assert_eq!(d.steps[1].keys, vec!["shift".to_string()]);
+        assert_eq!(d.steps[1].buttons, vec!["left".to_string()]);
+        // 5 per 50 ms, divided by the scale 2, over a 10 ms sub-step.
+        assert!((d.steps[0].dx - 0.5).abs() < 1e-6, "{}", d.steps[0].dx);
+        assert_eq!(d.steps[0].dy, 0.0);
+        assert_eq!(d.state, Some(1));
+        assert_eq!(last.len(), LAST_DIM);
+        assert_eq!((last[11], last[18], last[19]), (1.0, 1.0, 1.0), "last keeps both shift places as the trainer does");
+        assert_eq!(last[20 + 4 + 14], 1.0, "the left/right bin of sub-step 0");
+        assert_eq!(last[20 + 4 + 23 + 8], 1.0, "the up/down bin of sub-step 0");
+        assert_eq!(last.iter().sum::<f32>(), 5.0);
+    }
+
+    #[test]
+    fn a_wrong_sized_output_is_an_error_not_a_guess() {
+        let out: HashMap<String, Vec<f32>> = [("keys", vec![0f32; 3])].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert!(decide(&manifest(), &out, &mut Rng(1)).is_err());
+    }
+
+    /// Times a real file in Panoram's engine: PANORAM_GAME_FILE=<model.bin> cargo test --profile
+    /// quick game::tests::times_a_real_file -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn times_a_real_file() {
+        let path = std::env::var("PANORAM_GAME_FILE").expect("set PANORAM_GAME_FILE");
+        let mut net = Net::load(Path::new(&path)).unwrap();
+        net.set_instruction("chop the tree on the left");
+        let (w, h) = (net.manifest.width, net.manifest.height);
+        let frame: Vec<u8> = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let first = Instant::now();
+        let d = net.step(&frame).unwrap();
+        let first = first.elapsed();
+        assert_eq!(d.steps.len(), net.manifest.chunk);
+        let mut ms = vec![];
+        for _ in 0..200 {
+            let t = Instant::now();
+            net.step(&frame).unwrap();
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("{} | first step {:.1} ms (fills the earlier frames) | median {:.2} ms, p95 {:.2} ms, max {:.2} ms over 200 steps", net.describe(), first.as_secs_f64() * 1000.0, ms[100], ms[190], ms[199]);
+    }
+
+    /// Times a real gap filler: PANORAM_FILLER_FILE=<filler.bin> cargo test --profile quick
+    /// game::tests::times_a_real_filler -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn times_a_real_filler() {
+        let path = std::env::var("PANORAM_FILLER_FILE").expect("set PANORAM_FILLER_FILE");
+        let mut f = Filler::load(Path::new(&path)).unwrap();
+        let plan = [(0.2, -0.1); 5];
+        let recent = [(0.1, 0.0); 8];
+        let mut us = vec![];
+        for i in 0..2000 {
+            let t = Instant::now();
+            let v = f.speed(&plan, (i % 50) as f32, 3.0, &recent, &[]).unwrap();
+            us.push(t.elapsed().as_secs_f64() * 1e6);
+            assert!(v.0.is_finite());
+        }
+        us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("{} | median {:.1} us, p95 {:.1} us, max {:.1} us over 2000 calls", f.describe(), us[1000], us[1900], us[1999]);
+    }
+
+    #[test]
+    fn only_a_game_model_loads() {
+        let m = manifest();
+        let pack = |arch: u32| {
+            let body = serde_json::json!({
+                "arch": arch, "version": 1, "width": 8, "height": 8, "frames": 1, "row": 4, "step_ms": 50, "chunk": 5, "chunk_ms": 10,
+                "move_per_ms": 50.0, "keys": m.keys, "buttons": m.buttons, "x_values": m.x_values, "y_values": m.y_values
+            })
+            .to_string();
+            let mut file = MAGIC.to_vec();
+            file.extend((body.len() as u32).to_le_bytes());
+            file.extend(body.as_bytes());
+            file.extend(b"graph");
+            file
+        };
+        let file = pack(4);
+        let (got, graph) = split(&file).unwrap();
+        assert_eq!((got.arch, graph), (4, &b"graph"[..]));
+        assert!(split(&pack(3)).is_err(), "a per-program skill isn't projord-game");
+        assert!(split(MAGIC).is_err());
+    }
+}

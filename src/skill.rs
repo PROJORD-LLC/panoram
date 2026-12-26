@@ -748,6 +748,32 @@ pub fn taken_over(within: Duration) -> Option<String> {
     t.as_ref().filter(|(at, _)| at.elapsed() < within).map(|(_, g)| g.clone())
 }
 
+/// Marks projord-game's play (game.rs) the same way as a skill's, while it lives: the Training
+/// Program leaves out what it presses, and a takeover is remembered with its instruction.
+pub(crate) struct Marked(String);
+
+impl Marked {
+    pub(crate) fn new(goal: &str) -> Marked {
+        if let Ok(mut p) = PLAYING.lock() {
+            *p = Some(goal.to_string());
+        }
+        Marked(goal.to_string())
+    }
+}
+
+impl Drop for Marked {
+    fn drop(&mut self) {
+        if let Ok(mut p) = PLAYING.lock() {
+            *p = None;
+        }
+        if crate::takeover::taking_over() {
+            if let Ok(mut t) = TAKEN_OVER.lock() {
+                *t = Some((Instant::now(), self.0.clone()));
+            }
+        }
+    }
+}
+
 /// Plays the program in front with its skill until `cancel` is set. Keys and buttons are let go
 /// whenever it pauses (the game isn't in front) and when it stops. `goal` is what the user asked.
 pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::AtomicBool, ui: &crate::ui_state::UiHandle) -> Result<()> {
@@ -777,8 +803,7 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
 
 /// Keys a learned model may hold, whatever its signed manifest lists: never the Windows (or
 /// Command) key, and nothing unnamed. A model can't ask, so these never reach the computer from it.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn key_allowed(name: &str) -> bool {
+pub(crate) fn key_allowed(name: &str) -> bool {
     let n = name.to_lowercase().replace(['-', ' '], "_");
     !n.starts_with("vk")
         && !matches!(n.as_str(), "super" | "super_l" | "super_r" | "win" | "windows" | "meta" | "cmd" | "command" | "lwin" | "rwin")
@@ -788,8 +813,7 @@ fn key_allowed(name: &str) -> bool {
 /// Alt+Esc, Ctrl+Alt+Delete): the key that would finish the shortcut is dropped, so the modifier
 /// alone stays held. Ctrl+W and Ctrl+Q stay: games crouch and walk with them, and play stops when
 /// the window in front changes.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn drop_window_shortcuts(keys: &mut std::collections::HashSet<String>) {
+pub(crate) fn drop_window_shortcuts(keys: &mut std::collections::HashSet<String>) {
     let held = |k: &[&str], keys: &std::collections::HashSet<String>| k.iter().any(|x| keys.contains(*x));
     let alt = held(&["alt", "alt_l", "alt_r", "option"], keys);
     let ctrl = held(&["ctrl", "control", "control_l", "control_r", "ctl"], keys);

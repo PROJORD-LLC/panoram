@@ -888,6 +888,37 @@ fn execute_batch(
             continue;
         }
         let out = match call.action.as_str() {
+            // projord-game plays the game in front inside this step and hands back on an event,
+            // with one look at the screen and why (game.rs). Questions meanwhile go to their own
+            // lanes; this lane holds the keyboard and mouse while it plays.
+            "autoplay" if crate::game::model().is_some() => {
+                plan.ongoing = true;
+                let instruction = call.input["instruction"].as_str().unwrap_or("").trim().to_string();
+                let secs = call.input["for_seconds"].as_f64().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0);
+                match (crate::game::model(), crate::game::target()) {
+                    (_, None) => Ok(ToolOut { text: "There's no game in front to play. Bring it to the front first.".into(), images: vec![], is_error: true }),
+                    (None, _) => Ok(ToolOut { text: "projord-game isn't on this computer any more.".into(), images: vec![], is_error: true }),
+                    (Some(path), Some(t)) => match crate::game::may_play(&t) {
+                        Err(e) => Ok(ToolOut { text: format!("Not played: {e:#}"), images: vec![], is_error: true }),
+                        Ok(()) => {
+                            stats.actions += 1;
+                            // The task's line names the game, for the user and for other tasks.
+                            ctx.ui.caption(format!("Playing {}", t.name));
+                            ctx.ui.log(format!("projord-game plays {} for up to {secs:.0} s: {instruction}", t.name));
+                            let back = crate::game::play(&path, &instruction, secs, &t, &ctx.cancel, &ctx.ui);
+                            view.acted = true;
+                            match (back, screen::capture()) {
+                                (Err(e), _) => Ok(ToolOut { text: format!("projord-game couldn't play: {e:#}"), images: vec![], is_error: true }),
+                                (Ok(back), Ok(fresh)) => {
+                                    *shot = fresh;
+                                    Ok(view.look(shot, &format!("{} The screen now:", back.words()), true, &ctx.ui))
+                                }
+                                (Ok(back), Err(_)) => Ok(note(&back.words())),
+                            }
+                        }
+                    },
+                }
+            }
             "autoplay" => match crate::skill::for_front() {
                 Some((name, path)) => {
                     stats.actions += 1;
@@ -897,7 +928,13 @@ fn execute_batch(
                     )))
                 }
                 None => Ok(ToolOut {
-                    text: "There's no learned model for the program in front. Use play or keep_going instead.".into(),
+                    // The first ask fetches projord-game in the background (model_update.rs).
+                    text: if crate::model_update::want_game() {
+                        "projord-game, the model that plays games, is downloading to this computer and can't play yet. Use play or keep_going meanwhile."
+                    } else {
+                        "projord-game, the model that plays games, isn't available on this computer yet. Use play or keep_going instead."
+                    }
+                    .into(),
                     images: vec![],
                     is_error: true,
                 }),

@@ -34,6 +34,50 @@ pub fn hidden<T>(capture: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Module and program names that mean anti-cheat is watching the game.
+pub(crate) const ANTI_CHEAT: [&str; 18] = [
+    "anticheat", "anti-cheat", "easyanticheat", "beclient", "battleye", "vgk", "vgc", "xigncode", "gamemon",
+    "gameguard", "faceit", "esea", "pbcl", "punkbuster", "mhyprot", "javelin", "ricochet", "nprotect",
+];
+
+/// Games whose anti-cheat is built into the game itself, so no module gives it away: their
+/// program names (lowercase, without .exe). Blizzard's (Overwatch, World of Warcraft, Diablo),
+/// Valve's VAC (Counter-Strike, Dota 2, Deadlock, Team Fortress 2), and Riot's and Call of
+/// Duty's, whose drivers run outside the game.
+pub(crate) const BUILT_IN_ANTI_CHEAT: [&str; 15] = [
+    "overwatch", "wow", "diablo iv", "cs2", "csgo", "dota2", "project8", "tf_win64", "tf", "hl2",
+    "valorant-win64-shipping", "league of legends", "cod", "blackopscoldwar", "modernwarfare",
+];
+
+/// Whether a program's own name says anti-cheat watches it (a built-in one, or the anti-cheat
+/// program itself), by its file name without ".exe", any case.
+pub fn anti_cheat_by_name(stem: &str) -> bool {
+    let lower = stem.to_lowercase();
+    ANTI_CHEAT.iter().any(|a| lower.contains(a)) || BUILT_IN_ANTI_CHEAT.contains(&lower.as_str())
+}
+
+/// The anti-cheat watching the program with this process id, in words for the person ("Easy
+/// Anti-Cheat", "built into Counter-Strike"), or None when none is found. On Windows the game's
+/// loaded modules are read too; a game whose modules can't be read counts as watched. On macOS and
+/// Linux only the program's name is known.
+pub fn anti_cheat_in(pid: u32, stem: &str) -> Option<String> {
+    if BUILT_IN_ANTI_CHEAT.contains(&stem.to_lowercase().as_str()) {
+        return Some(format!("anti-cheat built into {stem}"));
+    }
+    if anti_cheat_by_name(stem) {
+        return Some(stem.to_string());
+    }
+    #[cfg(windows)]
+    match imp::anti_cheat(pid) {
+        Ok(Some(m)) => return Some(m),
+        Ok(None) => {}
+        Err(_) => return Some("a protected process, which anti-cheat uses".into()),
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+    None
+}
+
 #[cfg(windows)]
 pub use imp::{check, dll_name, maybe_load, Writer};
 
@@ -174,28 +218,13 @@ mod imp {
         }
     }
 
-    /// Module and program names that mean anti-cheat is watching the game.
-    const ANTI_CHEAT: [&str; 18] = [
-        "anticheat", "anti-cheat", "easyanticheat", "beclient", "battleye", "vgk", "vgc", "xigncode", "gamemon",
-        "gameguard", "faceit", "esea", "pbcl", "punkbuster", "mhyprot", "javelin", "ricochet", "nprotect",
-    ];
-
-    /// Games whose anti-cheat is built into the game itself, so no module gives it away: their
-    /// program names (lowercase, without .exe). Blizzard's (Overwatch, World of Warcraft, Diablo),
-    /// Valve's VAC (Counter-Strike, Dota 2, Deadlock, Team Fortress 2), and Riot's and Call of
-    /// Duty's, whose drivers run outside the game.
-    const BUILT_IN_ANTI_CHEAT: [&str; 15] = [
-        "overwatch", "wow", "diablo iv", "cs2", "csgo", "dota2", "project8", "tf_win64", "tf", "hl2",
-        "valorant-win64-shipping", "league of legends", "cod", "blackopscoldwar", "modernwarfare",
-    ];
-
     fn program_name(process: HANDLE) -> String {
         crate::win32::image_path(process).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default()
     }
 
     /// The first anti-cheat module loaded in a process, if any. Err if its modules can't be read
     /// (a protected process): then it isn't touched either.
-    fn anti_cheat(pid: u32) -> Result<Option<String>> {
+    pub(super) fn anti_cheat(pid: u32) -> Result<Option<String>> {
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
             if snap == INVALID_HANDLE_VALUE {
@@ -208,7 +237,7 @@ mod imp {
             while ok {
                 let len = e.szModule.iter().position(|c| *c == 0).unwrap_or(e.szModule.len());
                 let name = String::from_utf16_lossy(&e.szModule[..len]).to_lowercase();
-                if ANTI_CHEAT.iter().any(|a| name.contains(a)) {
+                if super::ANTI_CHEAT.iter().any(|a| name.contains(a)) {
                     found = Some(name);
                     break;
                 }
@@ -261,8 +290,7 @@ mod imp {
             let mut wow = 0;
             IsWow64Process(peek, &mut wow);
             CloseHandle(peek);
-            let lower = name.to_lowercase();
-            if ANTI_CHEAT.iter().any(|a| lower.contains(a)) || BUILT_IN_ANTI_CHEAT.contains(&lower.as_str()) {
+            if super::anti_cheat_by_name(&name) {
                 bail!("{name} has anti-cheat");
             }
             if wow != 0 {
