@@ -424,57 +424,21 @@ pub fn dir() -> PathBuf {
     crate::config::models_dir().join("voiceprint")
 }
 
-/// Downloads the model if it's missing: from Projord, else Hugging Face, checked against its
-/// SHA-256 either way.
-pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let to = dir.join(FILE);
-    if to.exists() {
-        return Ok(());
-    }
-    if let Err(e) = download(&format!("{REPO}/{FILE}"), &to, say) { // gate: download checks
-        crate::logs::append("note", &format!("Voice print model from Projord failed ({e:#}); trying Hugging Face."));
-        download(&format!("{BACKUP}/{FILE}"), &to, say)?;
-    }
-    Ok(())
+/// The model's file in `dir`, with its SHA-256.
+fn published(dir: &Path) -> crate::fetch::File {
+    crate::fetch::File::new(FILE, dir.join(FILE), SHA256)
 }
 
-fn download(url: &str, to: &Path, say: &dyn Fn(String)) -> Result<()> {
-    crate::gate::check(url)?;
-    use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
-    // The orb shows a download under way (orb.rs).
-    let _transfer = crate::orb::transfer();
-    let resp = ureq::get(url).call().map_err(|e| anyhow!("download {url}: {e}"))?;
-    let total: u64 = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
-    let tmp = to.with_extension("part");
-    let mut out = std::fs::File::create(&tmp)?;
-    let mut reader = resp.into_body().into_with_config().limit(u64::MAX).reader();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut hash = Sha256::new();
-    let (mut done, mut next) = (0u64, 10u64);
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
+/// Downloads the model unless the one wanted is there (checked against its SHA-256, so a corrupt
+/// or old file is replaced): from Projord, else Hugging Face.
+pub fn ensure(dir: &Path, say: &dyn Fn(String)) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    crate::fetch::get("the voice print model", &[REPO, BACKUP], &[published(dir)], &stop, &|p| { // gate: fetch::get checks each source
+        if let Some(n) = p.percent().filter(|n| n % 10 == 0 && *n > 0) {
+            say(format!("Getting ready to learn your voice… {n}%"));
         }
-        out.write_all(&buf[..n])?;
-        hash.update(&buf[..n]);
-        done += n as u64;
-        if total > 0 && done * 100 / total >= next {
-            say(format!("Getting ready to learn your voice… {}%", done * 100 / total));
-            next += 10;
-        }
-    }
-    out.flush()?;
-    drop(out);
-    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if got != SHA256 {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("{url} isn't the expected file (SHA-256 {got})");
-    }
-    std::fs::rename(&tmp, to)?;
-    Ok(())
+    })
 }
 
 /// The speaker model on Panoram's engine, and its last layer.
