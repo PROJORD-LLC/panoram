@@ -172,15 +172,12 @@ pub struct Tokens {
     pub scope: Option<String>,
 }
 
-#[cfg(not(feature = "local-servers"))]
-const SERVICE: &str = "Panoram";
-#[cfg(feature = "local-servers")]
-const SERVICE: &str = crate::local_servers::APP_NAME;
 /// Each piece kept under the Windows credential store's size limit (2,560 bytes).
 const PIECE: usize = 1000;
 
-fn entry(id: &str, n: usize) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE, &format!("connector-{id}-{n}"))?)
+/// A piece's name in the credential store (vault.rs): piece 0 holds how many there are.
+fn entry(id: &str, n: usize) -> String {
+    format!("connector-{id}-{n}")
 }
 
 /// Saves a service's tokens, in pieces small enough for every system's credential store.
@@ -189,21 +186,19 @@ pub fn save(id: &str, t: &Tokens) -> Result<()> {
     let chars: Vec<char> = text.chars().collect();
     let pieces: Vec<String> = chars.chunks(PIECE).map(|c| c.iter().collect()).collect();
     let old = load_count(id);
-    let fail = |e: keyring::Error| anyhow!("couldn't save the sign-in in this computer's credential store: {e}");
+    let fail = |e: crate::vault::Unavailable| anyhow!("couldn't save the sign-in in this computer's credential store: {e}");
     for (i, p) in pieces.iter().enumerate() {
-        entry(id, i + 1)?.set_password(p).map_err(fail)?;
+        crate::vault::set(&entry(id, i + 1), p).map_err(fail)?;
     }
-    entry(id, 0)?.set_password(&pieces.len().to_string()).map_err(fail)?;
+    crate::vault::set(&entry(id, 0), &pieces.len().to_string()).map_err(fail)?;
     for i in pieces.len() + 1..=old {
-        if let Ok(e) = entry(id, i) {
-            let _ = e.delete_credential();
-        }
+        let _ = crate::vault::delete(&entry(id, i));
     }
     Ok(())
 }
 
 fn load_count(id: &str) -> usize {
-    entry(id, 0).ok().and_then(|e| e.get_password().ok()).and_then(|n| n.parse().ok()).unwrap_or(0)
+    crate::vault::get(&entry(id, 0)).ok().flatten().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 pub fn load(id: &str) -> Option<Tokens> {
@@ -213,7 +208,7 @@ pub fn load(id: &str) -> Option<Tokens> {
     }
     let mut text = String::new();
     for i in 1..=n {
-        text.push_str(&entry(id, i).ok()?.get_password().ok()?);
+        text.push_str(&crate::vault::get(&entry(id, i)).ok()??);
     }
     serde_json::from_str(&text).ok()
 }
@@ -244,9 +239,7 @@ pub fn revoke(t: &Tokens) {
 /// (the sign-in moved into the Projord account, or was cancelled there).
 pub fn delete_here(id: &str) {
     for i in 0..=load_count(id).max(1) {
-        if let Ok(e) = entry(id, i) {
-            let _ = e.delete_credential();
-        }
+        let _ = crate::vault::delete(&entry(id, i));
     }
 }
 

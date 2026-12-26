@@ -863,39 +863,37 @@ pub fn percent(left: f32) -> String {
 
 // --- The accounts service ------------------------------------------------------------------------
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(8)))
-            .build()
-            .into()
-    })
-}
+/// How long a GET from the accounts service may take.
+const GET_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// A GET from accounts.projord.com, with the sign-in when `signed_in`.
+/// A GET from accounts.projord.com, with the sign-in when `signed_in` (account.rs `api`).
 fn get(path: &str, signed_in: bool) -> Result<Value> {
-    let url = format!("{ACCOUNTS_URL}{path}");
-    crate::gate::check(&url)?;
-    let mut req = agent().get(&url);
-    if signed_in {
-        let token = crate::account::access_token()?.ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
-        req = req.header("authorization", format!("Bearer {token}"));
-    }
-    let mut res = req.call().map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
-    let status = res.status().as_u16();
-    if status == 401 && signed_in {
-        crate::account::drop_access_token();
-    }
+    let (status, text) = if signed_in {
+        let r = crate::account::api(crate::account::Method::Get, path, None)
+            .timeout(GET_TIMEOUT)
+            .unreachable(|e| anyhow!("couldn't reach Projord ({e})"))
+            .reply()?
+            .ok_or_else(|| anyhow!("not signed in to a Projord account"))?;
+        (r.status, r.text)
+    } else {
+        let url = format!("{ACCOUNTS_URL}{path}");
+        crate::gate::check(&url)?;
+        let mut res = crate::llm::agent()
+            .get(&url)
+            .config()
+            .timeout_global(Some(GET_TIMEOUT))
+            .build()
+            .call()
+            .map_err(|e| anyhow!("couldn't reach Projord ({e})"))?;
+        (res.status().as_u16(), res.body_mut().read_to_string().unwrap_or_default())
+    };
     if !(200..300).contains(&status) {
-        let text = res.body_mut().read_to_string().unwrap_or_default();
         if status == 403 && crate::account::note_agreement_body(&text) {
             return Err(crate::account::NeedsAgreement.into());
         }
         return Err(anyhow!("Projord answered HTTP {status}"));
     }
-    Ok(res.body_mut().read_json()?)
+    Ok(serde_json::from_str(&text)?)
 }
 
 /// What `GET /api/usage` says.

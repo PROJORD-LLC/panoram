@@ -200,39 +200,18 @@ fn merge(k: &mut Kept, sent: &BTreeMap<String, Pending>, remote: &BTreeMap<Strin
     incoming
 }
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into()
-    })
-}
-
-/// One call to the account's settings API (pa-launch worker/settings.js). Ok(None) when nobody
-/// is signed in.
+/// One call to the account's settings API (pa-launch worker/settings.js): a PUT with `put`, else a
+/// GET. Ok(None) when nobody is signed in.
 fn call(path: &str, put: Option<Value>) -> anyhow::Result<Option<Value>> {
-    let url = format!("{}{path}", crate::account::ACCOUNTS_URL);
-    crate::gate::check(&url)?;
-    let Some(token) = crate::account::access_token()? else { return Ok(None) };
-    let auth = format!("Bearer {token}");
-    let res = match put {
-        Some(b) => agent().put(&url).header("authorization", &auth).send_json(b),
-        None => agent().get(&url).header("authorization", &auth).call(),
-    };
-    let mut res = res.map_err(|e| anyhow::anyhow!("couldn't reach your Projord account ({e})"))?;
-    let status = res.status().as_u16();
-    let v: Value = res.body_mut().read_json().unwrap_or_default();
-    if (200..300).contains(&status) {
-        return Ok(Some(v));
-    }
-    if status == 401 {
-        crate::account::drop_access_token();
-    }
-    anyhow::bail!("{} ({status})", v["error"]["code"].as_str().unwrap_or("server_error"))
+    use crate::account::{api, ApiError, Method};
+    let method = if put.is_some() { Method::Put } else { Method::Get };
+    api(method, path, put.as_ref())
+        .unreachable(|e| anyhow::anyhow!("couldn't reach your Projord account ({e})"))
+        .json()
+        .map_err(|e| match e.downcast_ref::<ApiError>() {
+            Some(a) => anyhow::anyhow!("{} ({})", a.code, a.status),
+            None => e,
+        })
 }
 
 /// Sends the changes made here, one setting at a time, then reads all of the account's.

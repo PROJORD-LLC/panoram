@@ -26,11 +26,7 @@ pub const ACCOUNTS_URL: &str = "https://accounts.projord.com";
 pub const ACCOUNTS_URL: &str = crate::local_servers::ACCOUNTS_URL;
 /// What the service calls Panoram: its emails then say "Panoram" and sessions record it.
 const PRODUCT: &str = "panoram";
-/// The credential store entry.
-#[cfg(not(feature = "local-servers"))]
-const STORE: &str = "Panoram";
-#[cfg(feature = "local-servers")]
-const STORE: &str = crate::local_servers::APP_NAME;
+/// The credential store entry (vault.rs).
 const ENTRY: &str = "projord-account";
 /// An access token this close to expiring is refreshed first.
 const REFRESH_BEFORE_S: i64 = 60;
@@ -93,6 +89,23 @@ pub struct ApiError {
     pub message: String,
     /// The day an account set to be deleted will be (`deletion_scheduled`), as the service gave it.
     pub delete_on: Option<String>,
+    /// Seconds to wait before asking again (`renewing`), when the service said.
+    pub retry_after: Option<u64>,
+}
+
+impl ApiError {
+    /// The error in a service answer: `{"error": {"code", "message"}}`, or `{"error": "code"}`.
+    /// `fallback` is the message when the answer has none.
+    fn from_body(status: u16, body: &serde_json::Value, fallback: &str) -> Self {
+        let err = &body["error"];
+        ApiError {
+            status,
+            code: err["code"].as_str().or(err.as_str()).unwrap_or("server_error").to_string(),
+            message: err["message"].as_str().unwrap_or(fallback).to_string(),
+            delete_on: err["delete_on"].as_str().map(str::to_string),
+            retry_after: err["retry_after"].as_u64(),
+        }
+    }
 }
 
 impl std::fmt::Display for ApiError {
@@ -109,15 +122,14 @@ pub enum SignIn {
     NeedsCode,
 }
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build()
-            .into()
-    })
+/// How long a call to the sign-in service may take.
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// The message of a service error that came with none.
+const NO_MESSAGE: &str = "Couldn't reach Projord's sign-in service. Try again in a moment.";
+
+/// A request on the shared client (llm.rs), with the sign-in service's time limit.
+fn timed<B>(req: ureq::RequestBuilder<B>, timeout: Duration) -> ureq::RequestBuilder<B> {
+    req.config().timeout_global(Some(timeout)).build()
 }
 
 fn now_s() -> i64 {
@@ -131,21 +143,123 @@ fn read(mut res: ureq::http::Response<ureq::Body>) -> Result<(u16, serde_json::V
     if (200..300).contains(&status) {
         return Ok((status, body));
     }
-    let err = &body["error"];
-    if err["code"] == "agreement_needed" {
-        note_agreement(err);
+    if body["error"]["code"] == "agreement_needed" {
+        note_agreement(&body["error"]);
     }
-    // Errors come as {"error": {"code", "message"}}, or as {"error": "code"}.
-    Err(ApiError {
-        status,
-        code: err["code"].as_str().or(err.as_str()).unwrap_or("server_error").to_string(),
-        message: err["message"]
-            .as_str()
-            .unwrap_or("Couldn't reach Projord's sign-in service. Try again in a moment.")
-            .to_string(),
-        delete_on: err["delete_on"].as_str().map(str::to_string),
+    Err(ApiError::from_body(status, &body, NO_MESSAGE).into())
+}
+
+// --- Signed-in calls -------------------------------------------------------------------------------
+
+/// How a signed-in call is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+}
+
+/// One signed-in call to accounts.projord.com, made by [`api`].
+pub struct Call<'a> {
+    method: Method,
+    path: &'a str,
+    body: Option<&'a serde_json::Value>,
+    timeout: Duration,
+    unreachable: fn(&ureq::Error) -> anyhow::Error,
+    no_message: &'static str,
+}
+
+/// A signed-in call's answer, whatever its status.
+pub struct Reply {
+    pub status: u16,
+    pub text: String,
+}
+
+/// A signed-in call to accounts.projord.com: `path` with the Bearer token. Sent with
+/// [`Call::json`] (the answer, or an [`ApiError`]) or [`Call::reply`] (the answer as it came).
+/// Either one: Ok(None) when nobody is signed in; a sign-in the service refuses (401) is dropped,
+/// refreshed and the call sent once more; Projord's usage headers are read for the ring; and an
+/// `agreement_needed` refusal (403) is kept for Pano to ask by voice.
+pub fn api<'a>(method: Method, path: &'a str, body: Option<&'a serde_json::Value>) -> Call<'a> {
+    Call {
+        method,
+        path,
+        body,
+        timeout: TIMEOUT,
+        unreachable: |e| anyhow!("Couldn't reach Projord's sign-in service ({e})."),
+        no_message: NO_MESSAGE,
     }
-    .into())
+}
+
+impl Call<'_> {
+    /// How long the call may take (20 seconds unless set).
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The error when the service can't be reached, from the connection's own error.
+    pub fn unreachable(mut self, f: fn(&ureq::Error) -> anyhow::Error) -> Self {
+        self.unreachable = f;
+        self
+    }
+
+    /// The message of a service error that came with none.
+    pub fn no_message(mut self, message: &'static str) -> Self {
+        self.no_message = message;
+        self
+    }
+
+    /// The answer as it came, any status. See [`api`].
+    pub fn reply(&self) -> Result<Option<Reply>> {
+        let url = format!("{ACCOUNTS_URL}{}", self.path);
+        crate::gate::check(&url)?;
+        let mut refreshed = false;
+        loop {
+            let Some(token) = access_token()? else { return Ok(None) };
+            let auth = format!("Bearer {token}");
+            let ua = concat!("Panoram/", env!("CARGO_PKG_VERSION"));
+            let agent = crate::llm::agent();
+            let sent = match self.method {
+                Method::Get => timed(agent.get(&url), self.timeout).header("authorization", &auth).header("user-agent", ua).call(),
+                Method::Post | Method::Put => {
+                    let req = if self.method == Method::Post { agent.post(&url) } else { agent.put(&url) };
+                    let req = timed(req, self.timeout).header("authorization", &auth).header("user-agent", ua);
+                    match self.body {
+                        Some(b) => req.send_json(b),
+                        None => req.send_empty(),
+                    }
+                }
+            };
+            let mut res = sent.map_err(|e| (self.unreachable)(&e))?;
+            let status = res.status().as_u16();
+            let header = |name: &str| res.headers().get(name).and_then(|h| h.to_str().ok()).map(str::to_string);
+            crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+            let text = res.body_mut().read_to_string().unwrap_or_default();
+            if status == 401 {
+                // Expired early, or the session changed: refreshed once.
+                drop_access_token();
+                if !refreshed {
+                    refreshed = true;
+                    continue;
+                }
+            }
+            if status == 403 {
+                note_agreement_body(&text);
+            }
+            return Ok(Some(Reply { status, text }));
+        }
+    }
+
+    /// The JSON answer, or the service's refusal as an [`ApiError`]. See [`api`].
+    pub fn json(&self) -> Result<Option<serde_json::Value>> {
+        let Some(r) = self.reply()? else { return Ok(None) };
+        let body: serde_json::Value = serde_json::from_str(&r.text).unwrap_or_default();
+        if (200..300).contains(&r.status) {
+            return Ok(Some(body));
+        }
+        Err(ApiError::from_body(r.status, &body, self.no_message).into())
+    }
 }
 
 fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
@@ -156,32 +270,23 @@ fn post(path: &str, mut body: serde_json::Value) -> Result<(u16, serde_json::Val
     let url = format!("{ACCOUNTS_URL}{path}");
     crate::gate::check(&url)?;
     body["product"] = PRODUCT.into();
-    let res = agent()
-        .post(url)
+    let res = timed(crate::llm::agent().post(url), TIMEOUT)
         .send_json(&body)
         .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e}). Check your connection and try again."))?;
     read(res)
 }
 
-fn entry() -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(STORE, ENTRY)?)
-}
-
 fn load() -> Option<Stored> {
-    let text = entry().ok()?.get_password().ok()?;
+    let text = crate::vault::get(ENTRY).ok()??;
     serde_json::from_str(&text).ok()
 }
 
 fn store(s: &Stored) -> Result<()> {
-    entry()?
-        .set_password(&serde_json::to_string(s)?)
-        .map_err(|e| anyhow!("Couldn't save the sign-in in this computer's credential store: {e}"))
+    crate::vault::set(ENTRY, &serde_json::to_string(s)?).map_err(|e| anyhow!("Couldn't save the sign-in in this computer's credential store: {e}"))
 }
 
 fn forget() {
-    if let Ok(e) = entry() {
-        let _ = e.delete_credential();
-    }
+    let _ = crate::vault::delete(ENTRY);
     set_signed_in(false);
 }
 
@@ -353,18 +458,19 @@ fn versions(a: &Agreement) -> serde_json::Value {
 /// with the Bearer token or, mid browser sign-in, its device code.
 pub fn accept_agreement(a: &Agreement, signing_in: Option<&DeviceSignIn>) -> Result<Accepted> {
     let mut body = serde_json::json!({ "versions": versions(a), "product": PRODUCT });
-    let url = format!("{ACCOUNTS_URL}/api/agreements/accept");
-    crate::gate::check(&url)?;
-    let mut req = agent().post(url);
-    match signing_in {
-        Some(d) => body["device_code"] = d.device_code.clone().into(),
-        None => {
-            let token = access_token()?.ok_or_else(|| anyhow!("You're no longer signed in to your Projord account."))?;
-            req = req.header("authorization", format!("Bearer {token}"));
+    let answer = match signing_in {
+        Some(d) => {
+            body["device_code"] = d.device_code.clone().into();
+            let url = format!("{ACCOUNTS_URL}/api/agreements/accept");
+            crate::gate::check(&url)?;
+            let res = timed(crate::llm::agent().post(url), TIMEOUT).send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
+            read(res).map(|_| ())
         }
-    }
-    let res = req.send_json(&body).map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
-    match read(res) {
+        None => api(Method::Post, "/api/agreements/accept", Some(&body))
+            .json()
+            .and_then(|v| v.map(|_| ()).ok_or_else(|| anyhow!("You're no longer signed in to your Projord account."))),
+    };
+    match answer {
         Ok(_) => {
             set_agreement(None);
             Ok(Accepted::Yes)
@@ -912,16 +1018,9 @@ pub fn drop_access_token() {
 /// Asks the service whether the session is still open (a token alone stays valid for up to
 /// 15 minutes after signing out). For anything that must stop at sign-out.
 pub fn me() -> Result<Option<User>> {
-    let url = format!("{ACCOUNTS_URL}/api/me");
-    crate::gate::check(&url)?;
-    let Some(token) = access_token()? else { return Ok(None) };
-    let res = agent()
-        .get(url)
-        .header("authorization", format!("Bearer {token}"))
-        .call()
-        .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
-    match read(res) {
-        Ok((_, body)) => {
+    match api(Method::Get, "/api/me", None).json() {
+        Ok(None) => Ok(None),
+        Ok(Some(body)) => {
             crate::voiceprint::note_place(&body);
             match body.get("agreement_needed").filter(|a| a.is_object()) {
                 Some(a) => note_agreement(a),
@@ -942,16 +1041,8 @@ pub fn me() -> Result<Option<User>> {
 /// One of the account service's GET pages for the signed-in person. Ok(None) when nobody is
 /// signed in (or the session ended).
 fn get_signed_in(path: &str) -> Result<Option<serde_json::Value>> {
-    let url = format!("{ACCOUNTS_URL}{path}");
-    crate::gate::check(&url)?;
-    let Some(token) = access_token()? else { return Ok(None) };
-    let res = agent()
-        .get(url)
-        .header("authorization", format!("Bearer {token}"))
-        .call()
-        .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
-    match read(res) {
-        Ok((_, body)) => Ok(Some(body)),
+    match api(Method::Get, path, None).json() {
+        Ok(body) => Ok(body),
         Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401 || a.status == 403) => Ok(None),
         Err(e) => Err(e),
     }
@@ -969,16 +1060,8 @@ pub fn profile_name() -> Result<Option<String>> {
 /// when nobody is signed in; an error carries the service's own message (a name it won't take, or
 /// too many changes in an hour).
 pub fn set_profile_name(name: &str) -> Result<Option<String>> {
-    let url = format!("{ACCOUNTS_URL}/api/profile");
-    crate::gate::check(&url)?;
-    let Some(token) = access_token()? else { return Ok(None) };
-    let res = agent()
-        .post(url)
-        .header("authorization", format!("Bearer {token}"))
-        .send_json(serde_json::json!({ "name": name }))
-        .map_err(|e| anyhow!("Couldn't reach Projord's sign-in service ({e})."))?;
-    match read(res) {
-        Ok((_, body)) => Ok(body["name"].as_str().map(str::to_string)),
+    match api(Method::Post, "/api/profile", Some(&serde_json::json!({ "name": name }))).json() {
+        Ok(body) => Ok(body.and_then(|b| b["name"].as_str().map(str::to_string))),
         Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 401) => Ok(None),
         Err(e) => Err(e),
     }
@@ -1123,7 +1206,7 @@ pub(crate) mod fake {
 
     /// An error as the service sends it.
     pub fn error(status: u16, code: &str, message: &str, delete_on: Option<&str>) -> anyhow::Error {
-        ApiError { status, code: code.into(), message: message.into(), delete_on: delete_on.map(str::to_string) }.into()
+        ApiError { status, code: code.into(), message: message.into(), delete_on: delete_on.map(str::to_string), retry_after: None }.into()
     }
 
     /// A session as sign-in, refresh and keep send it, for an account with no email.
