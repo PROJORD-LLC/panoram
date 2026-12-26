@@ -40,6 +40,11 @@ struct Model {
     light: f32,
     listen: f32,
     temperature: f32,
+    /// Trained on lines heard while one of Pano's timers or alarms rang (`s:ringing` features):
+    /// only then are its chances for those lines worth acting on alone ([`Judged::sure`],
+    /// [`Judged::answers_ring`]). Until then Projord's router decides them, with the ring in its
+    /// request.
+    rings: bool,
     emb: Vec<f32>,
     hid_w: Vec<f32>,
     hid_b: Vec<f32>,
@@ -58,16 +63,19 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 impl Model {
     fn read(file: &[u8]) -> Option<Model> {
         // PLR1: the act bar only. PLR2: also the light and listen bars and the temperature.
+        // PLR3: also whether it trained on lines heard while a ring sounded (1.0) or not (0.0).
         let floats = match file.get(..4)? {
             b"PLR1" => 1,
             b"PLR2" => 4,
+            b"PLR3" => 5,
             _ => return None,
         };
         let (buckets, dim, hidden, intents) = (u32_at(file, 4)? as usize, u32_at(file, 8)? as usize, u32_at(file, 12)? as usize, u32_at(file, 16)? as usize);
         let f = |i: usize| -> Option<f32> { Some(f32::from_le_bytes(file.get(20 + 4 * i..24 + 4 * i)?.try_into().ok()?)) };
         let bar = f(0)?;
         // An old file has no lighter steps: their bars sit above every chance.
-        let (light, listen, temperature) = if floats == 4 { (f(1)?, f(2)?, f(3)?) } else { (2.0, 2.0, 1.0) };
+        let (light, listen, temperature) = if floats >= 4 { (f(1)?, f(2)?, f(3)?) } else { (2.0, 2.0, 1.0) };
+        let rings = floats >= 5 && f(4)? >= 1.0;
         if intents != INTENTS || temperature <= 0.0 {
             return None;
         }
@@ -88,6 +96,7 @@ impl Model {
             light,
             listen,
             temperature,
+            rings,
             emb: next(buckets * dim)?,
             hid_w: next(hidden * dim)?,
             hid_b: next(hidden)?,
@@ -196,6 +205,23 @@ pub struct Signals {
     pub since_pano_s: Option<f32>,
     /// Louder or quieter than the person usually speaks to Pano: -1, 0 or 1.
     pub loudness: Option<i8>,
+    /// One of Pano's timers or alarms was ringing (clock/mod.rs `ringing`). Kept in the local log
+    /// with the rest, so labels from use carry it; not in the Training Program's recordings, whose
+    /// Terms list the signals above.
+    pub ring: Option<Ring>,
+}
+
+/// What was ringing, as the router reads it: "timer", "alarm" or "ring", and for how long.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub kind: &'static str,
+    pub for_s: f32,
+}
+
+impl Ring {
+    pub fn of(r: &crate::clock::Ringing) -> Ring {
+        Ring { kind: r.kind(), for_s: r.for_s }
+    }
 }
 
 impl Signals {
@@ -221,6 +247,10 @@ fn signal_features(s: &Signals) -> Vec<String> {
     }
     if let Some(l) = s.loudness {
         out.push(format!("s:loud:{}", loud_step(l)));
+    }
+    if let Some(r) = s.ring {
+        out.push(format!("s:ringing:{}", r.kind));
+        out.push(format!("s:ringing_for:{}", since_step(r.for_s)));
     }
     out
 }
@@ -334,6 +364,8 @@ pub struct Judged {
     pub new_topic: bool,
     /// Pano idle and no earlier pieces waiting: the steps apply only then.
     pub idle: bool,
+    /// Said while one of Pano's timers or alarms rang.
+    pub ringing: bool,
     /// The kind it finds likeliest, and its chance.
     pub best: (usize, f32),
 }
@@ -372,6 +404,7 @@ pub fn judge(utterance: &str, recent: &[String], unfinished: &[String], busy: bo
         quick: complex < 0.5,
         new_topic: new_topic >= NEW_TOPIC_FROM,
         idle: !busy && unfinished.is_empty(),
+        ringing: signals.ring.is_some(),
     })
 }
 
@@ -385,9 +418,20 @@ impl Judged {
 
     /// A command it's sure enough of to act on without the router: only with Pano idle and no
     /// earlier pieces waiting.
+    /// Said while a ring sounds, only once it has learned such lines: a reply to the ring heard as
+    /// a request ("App timer." for "stop timer", Dec 26, 2026) started a task at 99% before.
     pub fn sure(&self) -> Option<Sure> {
         let m = model()?;
-        (self.idle && self.command >= m.bar).then_some(Sure { quick: self.quick, new_topic: self.new_topic, chance: self.command })
+        (self.idle && (!self.ringing || m.rings) && self.command >= m.bar).then_some(Sure { quick: self.quick, new_topic: self.new_topic, chance: self.command })
+    }
+}
+
+impl Judged {
+    /// Heard while a ring sounds and likely enough said to Pano to take as a reply to it: at least
+    /// a reply in words by the model's own bar, and only once it has learned lines heard while a
+    /// ring sounded. Asleep (sleep.rs) this is the only gate, since nothing heard is sent.
+    pub fn answers_ring(&self) -> bool {
+        model().is_some_and(|m| self.ringing && m.rings && self.for_pano >= m.light)
     }
 }
 
@@ -493,8 +537,10 @@ mod tests {
     #[test]
     fn signal_features_match_train_py() {
         assert!(signal_features(&Signals::default()).is_empty());
-        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1) };
+        let s = Signals { voice: Some(true), other_recent: true, computer_sound: Some(false), since_pano_s: Some(12.0), loudness: Some(-1), ring: None };
         assert_eq!(signal_features(&s), ["s:voice:yes", "s:other_recent", "s:computer_sound:no", "s:since_pano:30", "s:loud:low"]);
+        let s = Signals { computer_sound: Some(true), ring: Some(Ring { kind: "timer", for_s: 11.0 }), ..Default::default() };
+        assert_eq!(signal_features(&s), ["s:computer_sound:yes", "s:ringing:timer", "s:ringing_for:30"]);
         let s = Signals { since_pano_s: Some(400.0), loudness: Some(1), ..Default::default() };
         assert_eq!(signal_features(&s), ["s:since_pano:long", "s:loud:high"]);
     }
@@ -551,6 +597,23 @@ mod tests {
         assert_eq!(loudness(&quiet, Some(q)).0, Some(0));
         assert_eq!(loudness(&quiet, Some(q + 20.0)).0, Some(-1));
         assert_eq!(loudness(&[], Some(q)), (None, None));
+    }
+
+    /// The owner's "App timer." (most likely "stop timer" heard over the ring, Dec 26, 2026) was
+    /// decided here at 99% as a task. While a ring sounds, a model that hasn't learned such lines
+    /// leaves it to Projord's router, which has the ring in its request.
+    #[test]
+    fn heard_over_a_ring_goes_to_the_router() {
+        let ring = Signals { computer_sound: Some(true), since_pano_s: Some(100.0), loudness: Some(0), ring: Some(Ring { kind: "timer", for_s: 101.0 }), ..Default::default() };
+        let j = judge("App timer.", &[], &[], false, false, &ring).expect("model");
+        assert!(j.ringing);
+        if !model().unwrap().rings {
+            assert!(j.sure().is_none(), "decided here while it rang, at {:.2}", j.command);
+            assert!(!j.answers_ring());
+        }
+        // Without a ring it may still decide alone, as before.
+        let j = judge("App timer.", &[], &[], false, false, &Signals { ring: None, ..ring }).expect("model");
+        assert!(!j.ringing);
     }
 
     #[test]

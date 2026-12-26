@@ -825,37 +825,44 @@ fn record(l: &mut Local, s: &Said) -> Option<Flow> {
     DONE
 }
 
-/// A timer or alarm ringing: a stop word stops the ring ("okay, stop", "turn it off"), a snooze
-/// word rings it again later ("snooze", "five more minutes"). With nothing else to stop, that's
-/// all it does; otherwise a stop goes on to [`stop`] to stop the rest.
+/// The router's phrase for answering a ring ("stop the ring", "snooze the ring for 5 minutes"),
+/// handed back after it judged what was said a reply to the ring (or said as it is). The routers
+/// decide whether something answers the ring, with the ring in their requests; this carries it out.
+/// A task started from an earlier reply to the same ring ("App timer." heard for "stop timer")
+/// stops with it, so nothing keeps working on that reply.
 fn ring(l: &mut Local, s: &Said) -> Option<Flow> {
-    if !crate::chime::ringing() {
+    let control = crate::clock::ring_control(s.raw)?;
+    let rang = crate::clock::ringing();
+    if rang.is_none() && !s.replayed {
         return None;
     }
-    match crate::clock::ring_word(s.raw) {
-        Some(crate::clock::RingWord::Snooze(after)) => {
+    l.ui.user(s.raw.to_string());
+    l.keep(s.raw);
+    let Some(rang) = rang else {
+        // Stopped meanwhile (Esc, another reply): nothing left to do.
+        l.ui.log("Nothing is ringing any more.");
+        l.decided(s.raw, "stop", Some("timer_ring"));
+        return DONE;
+    };
+    match control {
+        crate::clock::RingControl::Snooze(after) => {
             let d = crate::clock::snooze(after)?;
-            l.ui.user(s.raw.to_string());
+            crate::clock::answered(rang.id);
             l.decided(s.raw, "stop", Some("snooze"));
-            l.keep(s.raw);
             let line = crate::clock::say::snoozed(crate::lang::current().code, d);
             l.ui.message(line.clone());
             l.transcript.pano(&line);
             let _ = l.speak.send(voice::reply(line));
-            DONE
         }
-        Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
-            l.ui.log("Stopped the ring.");
-            if (!l.busy && !l.echo.speaking()) || !router::is_stop_phrase(s.raw) {
-                l.ui.user(s.raw.to_string());
-                l.decided(s.raw, "stop", Some("timer_ring"));
-                l.keep(s.raw);
-                return DONE;
+        crate::clock::RingControl::Stop => {
+            if crate::chime::stop_ring() {
+                l.ui.log("Stopped the ring.");
             }
-            None
+            crate::clock::answered(rang.id);
+            l.decided(s.raw, "stop", Some("timer_ring"));
         }
-        _ => None,
     }
+    DONE
 }
 
 /// Instant local interrupt: never wait on the network to stop the hands.
@@ -871,6 +878,10 @@ fn stop(l: &mut Local, s: &Said) -> Option<Flow> {
     }
     l.echo.hush();
     l.ui.clear_caption();
+    // A ringing timer or alarm stops too, as everything else does.
+    if crate::chime::stop_ring() {
+        l.ui.log("Stopped the ring.");
+    }
     // A spoken stop stops every task (owner, Dec 26, 2026).
     if crate::lanes::stop_all() > 0 {
         l.ui.log("Stopping every task.");

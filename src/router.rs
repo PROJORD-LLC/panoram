@@ -40,10 +40,12 @@ The assistant is called Pano (speech recognition may write it as "Piano", "Pono"
 - "stop": the user wants Pano to stop or cancel what it is doing right now.
 - "training": the user is talking about helping train Pano, which means letting Pano learn from recordings of how they use their apps and games. Use it when they want to start, stop or ask whether it's on. Put "start", "stop" or "status" in "request". Pausing recording for a moment is not this: that's "pano".
 - "name": the user wants Pano to call them something else, or to change their first name, last name or both. Put which part and the name in "request", as "first: Sam", "last: Lee" or "full: Sam Lee". Just saying who they are in passing is "command".
-- "pano": the user wants one of Pano's own controls, which Panoram handles itself, in whatever words they use. Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano. Use it only when one phrase does exactly what they ask; anything more, or about another app, is "command".
+- "pano": the user wants one of Pano's own controls, which Panoram handles itself, in whatever words they use. Put in "request" the phrase from this list that does it, filling in any word in capitals: CONTROL_LIST. VOICE is VOICE_LIST, or a description such as "British man"; PLAN is Free, Plus, Pro, Max or Enterprise; PLACE is a corner, a side or the center, such as "bottom right"; LANGUAGE is LANGUAGE_LIST; NAME is the name they want to call Pano; DURATION is a length of time in English, such as "5 minutes". Use it only when one phrase does exactly what they ask; anything more, or about another app, is "command".
 - "ignore": anything not meant for Pano (talking to someone else, a video, a call, thinking aloud), or a sound too fragmentary to be words ("uh", "hm").
 
 Whether it's meant for Pano: it is when it names Pano, comes soon after Pano spoke or acted, carries on a conversation Pano is part of, or is plainly said to an assistant. A greeting or call for attention on its own ("hey", "hello", "you there?") is for Pano unless <recent_transcript> shows them talking with someone else. Speech recognition sometimes writes a question as a statement; said to Pano, it's the same question. The transcript comes from speech recognition and may contain mistakes: infer the intended words. When unsure, lean towards "ignore".
+
+<ringing>, when present, says one of Pano's timers or alarms is ringing now, what it is and how long it has rung. It rings until stopped, so what the person says to it is a reply to it, in any words, including a plain acknowledgment: "pano" with "stop the ring", or "snooze the ring" (with "for DURATION" when they say how long) when they want it again later. Speech to someone else, a call, the computer's own sound, or a request about something else is judged as usual.
 
 Speech is cut into utterances at pauses, so one request can arrive in pieces. <unfinished_earlier> lists recent pieces you ignored as incomplete (oldest first). If the new utterance continues or completes them, join them and judge the whole as one request. If it says the same thing again as one of them, the user is repeating it because Pano didn't answer: it was meant for Pano.
 
@@ -72,6 +74,7 @@ pub const CONTROLS: &[&str] = &[
     "previous song", "what's playing", "go back ten seconds", "skip ahead thirty seconds", "close the player",
     "close the checkout", "what did you just do", "only answer my voice", "forget my voice", "is voice print on", "speak LANGUAGE",
     "can i rename you", "change your name to NAME", "go back to pano", "skip ads for me", "stop skipping ads",
+    "stop the ring", "snooze the ring", "snooze the ring for DURATION",
 ];
 
 /// The router's instructions, with [`CONTROLS`] in them (also `--dump-router` and
@@ -146,10 +149,13 @@ pub(crate) fn prompt(
     last_task: Option<&(String, String)>,
 ) -> String {
     let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
-    prompt_with(recent, unfinished, utterance, running_task, last_task, &services)
+    let ringing = crate::clock::ringing().map(|r| r.describe());
+    prompt_with(recent, unfinished, utterance, running_task, last_task, &services, ringing.as_deref())
 }
 
-/// [`prompt`] with the connected services given (`--dump-router` builds training requests with it).
+/// [`prompt`] with the connected services and what rings given (`--dump-router` builds training
+/// requests with it). `ringing`: one of Pano's timers or alarms ringing now (clock/mod.rs
+/// `Ringing::describe`).
 pub(crate) fn prompt_with(
     recent: &[String],
     unfinished: &[String],
@@ -157,6 +163,7 @@ pub(crate) fn prompt_with(
     running_task: Option<&str>,
     last_task: Option<&(String, String)>,
     services: &[String],
+    ringing: Option<&str>,
 ) -> String {
     let mut user = String::new();
     user.push_str("<recent_transcript>\n");
@@ -188,6 +195,9 @@ pub(crate) fn prompt_with(
         ));
     }
     user.push_str(&format!("<connected_services>Projord{}</connected_services>\n", services.iter().map(|n| format!(", {n}")).collect::<String>()));
+    if let Some(r) = ringing {
+        user.push_str(&format!("<ringing>{r}</ringing>\n"));
+    }
     user.push_str(&format!("<new_utterance>{utterance}</new_utterance>"));
     user
 }
@@ -394,6 +404,17 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
     (&[], &["This is a good drawing."], "This is a good drawing.", None, "command"),
 ];
 
+/// The owner's own words to a ringing timer (owner's log, Dec 26, 2026), with what rang: (ringing,
+/// utterance, expected). "Okay." was dropped as noise and the ring kept going; "App timer." (most
+/// likely "stop timer" heard over the ring) started a task; "Stop the timer." stopped the ring by
+/// a fixed word list, now removed. Each is a reply to the ring: "pano", "stop the ring".
+/// `--dump-router-spec` writes them out with the cases, for testing only.
+pub(crate) const RING_CASES: &[(&str, &str, &str)] = &[
+    ("a timer for 15 minutes, ringing for 11 s", "Okay.", "pano"),
+    ("a timer for 15 minutes, ringing for 101 s", "App timer.", "pano"),
+    ("a timer for 15 minutes, ringing for 108 s", "Stop the timer.", "pano"),
+];
+
 /// `--router-check [rounds]`: sends a fixed set of sentences (CASES) to Projord's AI with the
 /// router's instructions, as the app does after this computer's router. Prints right answers,
 /// times and token counts, and how many this computer's router is sure of on its own.
@@ -447,11 +468,18 @@ pub fn check(rounds: usize) -> Result<String> {
     // Answers later than DEADLINE, which Panoram would replace with this computer's guess, and
     // how many of those guesses would have been right.
     let (mut late, mut late_guess_right, mut no_guess) = (0usize, 0usize, 0usize);
+    // The cases, then the owner's words to a ringing timer with what rang.
+    let all: Vec<(&[&str], &[&str], &str, Option<&str>, &str, Option<&str>)> = CASES
+        .iter()
+        .map(|(r, u, t, b, w)| (*r, *u, *t, *b, *w, None))
+        .chain(RING_CASES.iter().map(|(ring, t, w)| (&[][..], &[][..], *t, None, *w, Some(*ring))))
+        .collect();
+    let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
     for _ in 0..rounds {
-        for (recent, unf, utt, busy, want) in CASES.iter() {
+        for (recent, unf, utt, busy, want, ringing) in all.iter() {
             let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
             let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
-            let user = prompt(&recent, &unf, utt, *busy, None);
+            let user = prompt_with(&recent, &unf, utt, *busy, None, &services, *ringing);
             let t = std::time::Instant::now();
             let r = llm::complete_text_reply(&s, &gate_system(), &user);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -501,7 +529,7 @@ pub fn check(rounds: usize) -> Result<String> {
     Ok(format!(
         "Projord's AI ({}), {} sentences x {rounds}:\n  right {ok}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call, errors {errors}\n  first answer in {:.0} ms\n  later than {:.1} s: {late} (this computer's guess taken instead; right in {late_guess_right}, no guess {no_guess})\n  answered by: {models:?}\n  this computer's router sure of {local_sure}/{} on its own\n{diffs}\n",
         s.model,
-        CASES.len(),
+        all.len(),
         out_tokens as f64 / n as f64,
         first_ms.unwrap_or(0.0),
         DEADLINE.as_secs_f32(),
@@ -1011,7 +1039,8 @@ mod tests {
                 .replace("GAME", "Minecraft")
                 .replace("PROGRAM", "Excel")
                 .replace("LANGUAGE", "Spanish")
-                .replace("NAME", "Max");
+                .replace("NAME", "Max")
+                .replace("DURATION", "5 minutes");
             assert!(crate::about::handled_here(&filled), "{filled} isn't handled on this computer");
         }
         // Described voices too.
@@ -1020,6 +1049,34 @@ mod tests {
         for t in ["Switch off your voice", "Open my settings", "Play me a song"] {
             assert_eq!(obvious_command(t), None, "{t}");
         }
+    }
+
+    /// While a timer rings, the router's request says what rang and for how long, and its answer
+    /// for a reply to the ring comes back as the ring's control phrase, carried out on this
+    /// computer (engine/local.rs `ring`). The owner's words to a ringing timer (Dec 26, 2026) are
+    /// in the spec's cases with what rang.
+    #[test]
+    fn the_ring_reaches_the_router() {
+        use super::{parse, prompt_with, Intent, RING_CASES};
+        let ring = "a timer for 15 minutes, ringing for 11 s";
+        let user = prompt_with(&[], &[], "Okay.", None, None, &[], Some(ring));
+        assert!(user.contains(&format!("<ringing>{ring}</ringing>\n<new_utterance>Okay.</new_utterance>")), "{user}");
+        assert!(!prompt_with(&[], &[], "Okay.", None, None, &[], None).contains("<ringing>"));
+        assert!(super::gate_system().contains("<ringing>"));
+        match parse(r#"{"intent": "pano", "request": "Stop the ring."}"#, "Okay.") {
+            Intent::Pano(p) => assert_eq!(crate::clock::ring_control(&p), Some(crate::clock::RingControl::Stop)),
+            other => panic!("{other:?}"),
+        }
+        match parse(r#"{"intent": "pano", "request": "snooze the ring for 10 minutes"}"#, "ten more minutes") {
+            Intent::Pano(p) => assert_eq!(crate::clock::ring_control(&p), Some(crate::clock::RingControl::Snooze(Some(std::time::Duration::from_secs(600))))),
+            other => panic!("{other:?}"),
+        }
+        // A call or speech to someone else, let go by the router, leaves it ringing: nothing
+        // here takes it as a reply.
+        assert!(matches!(parse(r#"{"intent": "ignore"}"#, "hey Sam, thanks for coming"), Intent::Ignore));
+        assert_eq!(crate::clock::ring_control("hey Sam, thanks for coming"), None);
+        let said: Vec<&str> = RING_CASES.iter().map(|c| c.1).collect();
+        assert_eq!(said, ["Okay.", "App timer.", "Stop the timer."]);
     }
 
     #[test]

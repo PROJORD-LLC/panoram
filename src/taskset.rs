@@ -163,7 +163,8 @@ pub fn dump_request(args: &[String]) -> Result<()> {
 /// `Panoram --dump-router < situations.jsonl`: the router request Panoram sends for each situation,
 /// for training Projord's router model (projord-ai/training/gate) on exactly that. Each input line is a JSON object
 /// with `utterance` and optionally `recent`, `unfinished` (lists of lines), `busy` (the running
-/// task), `last_task` ([request, reply]) and `services` (connected services besides Projord). Each
+/// task), `last_task` ([request, reply]), `services` (connected services besides Projord) and
+/// `ringing` (one of Pano's timers or alarms ringing, as clock/mod.rs `Ringing::describe` says it). Each
 /// output line has `system` (the gate's instructions), `name_hint` (added when the person has
 /// told Pano their name) and `user`, in input order. English only.
 pub fn dump_router() -> Result<()> {
@@ -187,6 +188,7 @@ pub fn dump_router() -> Result<()> {
             v["busy"].as_str(),
             last_task.as_ref(),
             &strings(&v["services"]),
+            v["ringing"].as_str(),
         );
         let out = serde_json::json!({"system": system, "name_hint": crate::profile::NAME_HINT, "user": user});
         println!("{out}");
@@ -204,6 +206,9 @@ pub fn dump_router_spec() -> Result<()> {
         .map(|(recent, unfinished, utterance, busy, expected)| {
             json!({"recent": recent, "unfinished": unfinished, "utterance": utterance, "busy": busy, "expected": expected})
         })
+        .chain(crate::router::RING_CASES.iter().map(|(ringing, utterance, expected)| {
+            json!({"recent": [], "unfinished": [], "utterance": utterance, "busy": null, "ringing": ringing, "expected": expected, "request": crate::clock::STOP_RING})
+        }))
         .collect();
     let spec = json!({
         "panoram_version": env!("CARGO_PKG_VERSION"),

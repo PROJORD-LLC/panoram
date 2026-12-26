@@ -415,7 +415,7 @@ fn controller(
         }
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
-        let (raw, sure, heard_sig, unclear, spoke_until, heard_mine) = match next {
+        let (raw, sure, heard_sig, unclear, spoke_until, heard_mine, rang) = match next {
             // Heard too long ago to act on now (handed back from a question, or queued while
             // Pano was busy): dropped, so nothing old is carried out late.
             Ok(h) if replayed.is_none() && h.stale() => {
@@ -459,18 +459,22 @@ fn controller(
                     usual_db = Some(usual_db.map_or(db, |u| u * 0.9 + db * 0.1));
                 }
                 let since_pano = [echo.quiet_for(), last_command_at.map(|t| t.elapsed())].into_iter().flatten().min();
+                // One of Pano's timers or alarms ringing as this was said: both routers read it,
+                // and a reply to it stops it (router.rs, engine/local.rs `ring`).
+                let rang = crate::clock::ringing();
                 let sig = crate::local_router::Signals {
                     voice: h.mine,
                     other_recent: other_voice_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) && h.mine != Some(false),
                     computer_sound: h.computer_sound,
                     since_pano_s: since_pano.map(|d| d.as_secs_f32()),
                     loudness,
+                    ring: rang.as_ref().map(crate::local_router::Ring::of),
                 };
                 last_audio = h.audio;
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
                 crate::tester::said::signals(&sig);
                 let unclear = crate::ears::too_doubtful(h.unsure_lang, h.over_pano, h.doubtful);
-                (h.text, sure, sig, unclear, h.timing.spoke_until, h.mine)
+                (h.text, sure, sig, unclear, h.timing.spoke_until, h.mine, rang)
             }
             Err(RecvTimeoutError::Timeout) => {
                 let before = tasks.len();
@@ -671,7 +675,9 @@ fn controller(
         // While a task or automation runs, even a plain command goes to the router: it may be a
         // step the task already covers, or a video's audio, and shouldn't replace the task.
         let busy = tasks.iter().any(|t| !t.handle.is_finished());
-        let fast = if unfinished.is_empty() && !busy {
+        // While a timer or alarm rings, what's said may be a reply to it: the routers decide, with
+        // the ring in their requests, as they do for anything said while a task runs.
+        let fast = if unfinished.is_empty() && !busy && rang.is_none() {
             router::obvious_command(&text)
         } else {
             None
@@ -684,7 +690,7 @@ fn controller(
             .or_else(|| previous.as_ref().map(|(r, _)| r.clone()));
         let fast = fast.or_else(|| {
             let recent_cmd = last_command_at.is_some_and(|t| t.elapsed() < FOLLOW_UP_WINDOW);
-            match (recent_cmd && router::is_follow_up(&text), &last_request) {
+            match (recent_cmd && rang.is_none() && router::is_follow_up(&text), &last_request) {
                 (true, Some(last)) => Some(format!(
                     "{text} (follow-up: repeat or continue the previous request, \"{last}\", a bit more)"
                 )),
@@ -701,6 +707,10 @@ fn controller(
         let signals = heard_sig.describe();
         if !signals.is_empty() {
             ui.trace(format!("signals: {signals}"));
+        }
+        // What rang, for labels from use (projord-ai gate/mined.py reads it into the situation).
+        if let Some(r) = &rang {
+            ui.trace(format!("ringing: {}", r.describe()));
         }
         let fast = fast.or_else(|| sure.map(|_| text.clone()));
         // How the utterance was understood, for (opt-in) usage data.
@@ -808,6 +818,12 @@ fn controller(
             _ => crate::local_router::Step::Act,
         };
         let intent = match intent {
+            // While a ring sounds, the main model gets it with the ring in its request and the
+            // timer and alarm tools: it decides whether this answers the ring.
+            Ok(Intent::Ignore) if step == crate::local_router::Step::Light && rang.is_some() => {
+                ui.log(format!("Maybe for me, while it rings: \"{text}\" ({:.0}% likely); the main model decides.", judged.map_or(0.0, |j| j.for_pano) * 100.0));
+                Ok(Intent::Command(text.clone(), true))
+            }
             Ok(Intent::Ignore) if step == crate::local_router::Step::Light => {
                 ui.log(format!("Maybe for me: \"{text}\" ({:.0}% likely); answering in words only.", judged.map_or(0.0, |j| j.for_pano) * 100.0));
                 Ok(Intent::Question(crate::ask::Question { text: text.clone(), web: false, about_pano: false, context: Vec::new() }))
@@ -1126,6 +1142,11 @@ fn controller(
                 started.lane = Some(lane);
                 let (task_done, joined) = (started.done.clone(), started.joined.clone());
                 crate::give_way::replace(&mut open, started, was_speaking);
+                // Said while a ring sounded: it may be a reply to the ring heard as a request, so
+                // it stops when that ring is answered (clock/mod.rs `answered`).
+                if let Some(r) = &rang {
+                    crate::clock::tie(r.id, lane);
+                }
                 // Your own key press or click stops it (you're taking over), unless another task
                 // has the keyboard and mouse: then it's that one your press stops, and this one
                 // registers when it takes them (lanes.rs `claim`).
