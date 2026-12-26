@@ -1,10 +1,10 @@
-//! open-model's text layers on the processor: Gated DeltaNet (linear attention) and gated full
+//! The router model's text layers on the processor: Gated DeltaNet (linear attention) and gated full
 //! attention, read from one GGUF file that [`super`]'s packer writes. The large matrices are
 //! k-quant tensors multiplied by candle's quantized matmul; the recurrence, attention and norms are
 //! plain f32 loops. Only the rows of the token table a step needs are read: the embeddings of the
 //! tokens fed, and the output scores of the candidate tokens asked for.
 //!
-//! The arithmetic follows transformers' `modeling_open-model_5.py`: zero-centred RMSNorm (x * (1 + w))
+//! The arithmetic: zero-centred RMSNorm (x * (1 + w))
 //! around each block and on the attention heads, the gated RMSNorm after the recurrence (x * w *
 //! silu(z)), the causal convolution of width 4 with SiLU, the recurrent gated delta rule with
 //! L2-normalised queries and keys, rotary positions on the first quarter of each attention head
@@ -39,25 +39,25 @@ pub struct Config {
 /// Metadata keys, shared with the packer.
 pub(crate) const KEY_TOKENIZER: &str = "tokenizer.json";
 pub(crate) const KEY_VERSION: &str = "projord.model";
-pub(crate) const KEY_LAYERS: &str = "open-modellayer_types";
+pub(crate) const KEY_LAYERS: &str = "router.layer_types";
 
 impl Config {
     pub(crate) fn numbers(&self) -> Vec<(&'static str, f64)> {
         vec![
-            ("open-modelhidden_size", self.hidden as f64),
-            ("open-modelintermediate_size", self.intermediate as f64),
-            ("open-modelnum_attention_heads", self.heads as f64),
-            ("open-modelnum_key_value_heads", self.kv_heads as f64),
-            ("open-modelhead_dim", self.head_dim as f64),
-            ("open-modellinear_num_key_heads", self.lin_k_heads as f64),
-            ("open-modellinear_num_value_heads", self.lin_v_heads as f64),
-            ("open-modellinear_key_head_dim", self.lin_k_dim as f64),
-            ("open-modellinear_value_head_dim", self.lin_v_dim as f64),
-            ("open-modellinear_conv_kernel_dim", self.conv as f64),
-            ("open-modelrms_norm_eps", self.eps as f64),
-            ("open-modelrope_theta", self.rope_theta as f64),
-            ("open-modelrotary_dim", self.rotary_dim as f64),
-            ("open-modelvocab_size", self.vocab as f64),
+            ("router.hidden_size", self.hidden as f64),
+            ("router.intermediate_size", self.intermediate as f64),
+            ("router.num_attention_heads", self.heads as f64),
+            ("router.num_key_value_heads", self.kv_heads as f64),
+            ("router.head_dim", self.head_dim as f64),
+            ("router.linear_num_key_heads", self.lin_k_heads as f64),
+            ("router.linear_num_value_heads", self.lin_v_heads as f64),
+            ("router.linear_key_head_dim", self.lin_k_dim as f64),
+            ("router.linear_value_head_dim", self.lin_v_dim as f64),
+            ("router.linear_conv_kernel_dim", self.conv as f64),
+            ("router.rms_norm_eps", self.eps as f64),
+            ("router.rope_theta", self.rope_theta as f64),
+            ("router.rotary_dim", self.rotary_dim as f64),
+            ("router.vocab_size", self.vocab as f64),
         ]
     }
 
@@ -110,21 +110,21 @@ impl Config {
             _ => bail!("the model file has no {KEY_LAYERS}"),
         };
         Ok(Config {
-            hidden: u("open-modelhidden_size")?,
-            intermediate: u("open-modelintermediate_size")?,
-            heads: u("open-modelnum_attention_heads")?,
-            kv_heads: u("open-modelnum_key_value_heads")?,
-            head_dim: u("open-modelhead_dim")?,
-            lin_k_heads: u("open-modellinear_num_key_heads")?,
-            lin_v_heads: u("open-modellinear_num_value_heads")?,
-            lin_k_dim: u("open-modellinear_key_head_dim")?,
-            lin_v_dim: u("open-modellinear_value_head_dim")?,
-            conv: u("open-modellinear_conv_kernel_dim")?,
-            eps: n("open-modelrms_norm_eps")? as f32,
-            rope_theta: n("open-modelrope_theta")? as f32,
-            rotary_dim: u("open-modelrotary_dim")?,
+            hidden: u("router.hidden_size")?,
+            intermediate: u("router.intermediate_size")?,
+            heads: u("router.num_attention_heads")?,
+            kv_heads: u("router.num_key_value_heads")?,
+            head_dim: u("router.head_dim")?,
+            lin_k_heads: u("router.linear_num_key_heads")?,
+            lin_v_heads: u("router.linear_num_value_heads")?,
+            lin_k_dim: u("router.linear_key_head_dim")?,
+            lin_v_dim: u("router.linear_value_head_dim")?,
+            conv: u("router.linear_conv_kernel_dim")?,
+            eps: n("router.rms_norm_eps")? as f32,
+            rope_theta: n("router.rope_theta")? as f32,
+            rotary_dim: u("router.rotary_dim")?,
             full: layers,
-            vocab: u("open-modelvocab_size")?,
+            vocab: u("router.vocab_size")?,
         })
     }
 
