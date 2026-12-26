@@ -8,7 +8,7 @@
       "start": "pub fn parse("
     },
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/mod.rs",
       "start": "fn check_inner("
     }
   ],

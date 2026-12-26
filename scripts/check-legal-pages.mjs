@@ -7,7 +7,7 @@
 //   ... --site http://127.0.0.1:8787              another copy of the site, such as a local one
 //
 // The versions come from the code: terms_version! in src/config.rs (Terms of Use and Privacy
-// Policy) and training_terms_version! in src/tester.rs (Training Terms), and the addresses from
+// Policy) and training_terms_version! in src/tester/mod.rs (Training Terms), and the addresses from
 // legal_page! in src/config.rs. A page counts as live when it loads and its header
 // (class="legal-date") starts with "Version <N>", which is how the agreement service tells
 // versions apart too. Exits 1, naming each page that's missing or shows another version.
@@ -35,7 +35,7 @@ const versionIn = (file, name) => Number(fromCode(file, new RegExp(`macro_rules!
 const codeBase = fromCode("src/config.rs", /macro_rules!\s*legal_page\s*\{[^}]*concat!\("(https:\/\/[^"]+)"/, "legal_page!'s address");
 const base = site ? site + new URL(codeBase).pathname : codeBase;
 const terms = versionIn("src/config.rs", "terms_version");
-const training = versionIn("src/tester.rs", "training_terms_version");
+const training = versionIn("src/tester/mod.rs", "training_terms_version");
 
 const pages = [
   ["Terms of Use", "terms", terms],
