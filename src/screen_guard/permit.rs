@@ -381,24 +381,6 @@ pub fn fast_press_ok(p: (i32, i32)) -> bool {
     ok
 }
 
-/// Whether a learned model (skill.rs), which can't ask, may press a key now, with the pointer at
-/// `p` (None when it can't be read): the same check as a click there ([`fast_press_ok`]: not in a
-/// checkout, payment, mail or chat window, nor on anything that reads as buying or sending), and
-/// never while the field with the keyboard is one the system marks as a password field. The
-/// password answer is kept a quarter of a second, so held keys don't ask the system every step.
-pub fn fast_key_press_ok(p: Option<(i32, i32)>) -> bool {
-    static PASSWORD: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let cached = PASSWORD.lock().ok().and_then(|c| c.filter(|(at, _)| at.elapsed() < Duration::from_millis(250)).map(|(_, v)| v));
-    let password = cached.unwrap_or_else(|| {
-        let v = probe::focus_is_password();
-        if let Ok(mut c) = PASSWORD.lock() {
-            *c = Some((Instant::now(), v));
-        }
-        v
-    });
-    !password && p.is_none_or(fast_press_ok)
-}
-
 /// Whether the fast player (player.rs) may press keys now: not while the window in front shows a
 /// purchase prompt (words that read as buying or paying, with a confirmation, a price or a game
 /// currency). Reads the window's text once; the player calls it off its game loop.

@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/panoram.ico");
     build_facts();
     compress_fonts();
+    compress_notices();
     list_descriptions();
     minify_embedded();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -255,6 +256,17 @@ fn civil_date(days: u64) -> String {
 
 /// The font Panoram embeds, compressed into OUT_DIR (fonts.rs unpacks it once): about half
 /// the size in the program, for a millisecond or so at start.
+/// THIRD-PARTY-NOTICES.txt, compressed, for notices.rs (made by scripts/third-party-notices.mjs).
+/// Line ends are made \n, whatever the checkout's.
+fn compress_notices() {
+    use std::io::Write;
+    println!("cargo:rerun-if-changed=THIRD-PARTY-NOTICES.txt");
+    let text = std::fs::read_to_string(manifest_dir().join("THIRD-PARTY-NOTICES.txt")).expect("reading THIRD-PARTY-NOTICES.txt").replace("\r\n", "\n");
+    let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::best());
+    z.write_all(text.as_bytes()).expect("compressing the notices");
+    std::fs::write(out_dir().join("third-party-notices.txt.z"), z.finish().expect("compressing the notices")).expect("writing the notices");
+}
+
 fn compress_fonts() {
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));

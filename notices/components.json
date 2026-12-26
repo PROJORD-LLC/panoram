@@ -1,0 +1,200 @@
+{
+  "about": "The models, data, fonts and ported code in Panoram that aren't Rust crates, for THIRD-PARTY-NOTICES.txt (scripts/third-party-notices.mjs). `ships` names what carries each one: a file in assets/, or the address Panoram downloads it from. notices::tests::every_model_has_an_entry fails while a model file in assets/ or a download address in src/ is in no entry here or in `projord`.",
+  "components": [
+    {
+      "name": "Whisper (base)",
+      "what": "Speech recognition: turns what you say into text.",
+      "ships": ["https://builds.projord.com/models/whisper-base-q8_0", "https://builds.projord.com/models/whisper-base-f16", "https://huggingface.co/openai/whisper-base/resolve/main"],
+      "by": "OpenAI",
+      "source": "https://github.com/openai/whisper (weights: https://huggingface.co/openai/whisper-base)",
+      "licence": "MIT (the Hugging Face copy of the weights is marked Apache-2.0, whose text is also in this file)",
+      "changes": "PROJORD LLC stores its weights at lower precision, and versions delivered by Panoram's model updates may be trained further.",
+      "texts": ["notices/texts/whisper-LICENSE"]
+    },
+    {
+      "name": "Kokoro-82M and its voices",
+      "what": "Pano's voice, in every language, and the code that runs it (src/neural/kokoro.rs is a port of Kokoro's code).",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16", "https://huggingface.co/projord/kokoro-82m-panoram-f16/resolve/main"],
+      "by": "hexgrad",
+      "source": "https://github.com/hexgrad/kokoro (weights: https://huggingface.co/hexgrad/Kokoro-82M)",
+      "licence": "Apache-2.0",
+      "changes": "PROJORD LLC stores the weights at half precision and ported its code to Rust, as the start of its licence text describes.",
+      "attribution": "Kokoro v1.0 was trained in part on this Creative Commons audio, as its makers credit it: Koniwa `tnc` (https://github.com/koniwa/koniwa), CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/deed.ja); SIWIS (https://datashare.ed.ac.uk/handle/10283/2353), CC BY 4.0 (https://datashare.ed.ac.uk/bitstream/handle/10283/2353/license_text).",
+      "texts": ["src/neural/LICENSE-kokoro"]
+    },
+    {
+      "name": "StyleTTS 2",
+      "what": "The design Kokoro builds on; parts of its code live on in Kokoro's.",
+      "ships": [],
+      "by": "Aaron (Yinghao) Li",
+      "source": "https://github.com/yl4579/StyleTTS2",
+      "licence": "MIT",
+      "texts": ["notices/texts/styletts2-LICENSE"]
+    },
+    {
+      "name": "WeSpeaker ResNet34, trained on VoxCeleb",
+      "what": "The voice print (\"only answer my voice\"), used only when you turn it on.",
+      "ships": ["https://builds.projord.com/models/voiceprint-resnet34", "https://huggingface.co/projord/voiceprint-resnet34/resolve/main"],
+      "by": "The WeSpeaker authors",
+      "source": "https://github.com/wenet-e2e/wespeaker",
+      "licence": "CC-BY-4.0",
+      "attribution": "WeSpeaker's pretrained VoxCeleb models follow the VoxCeleb dataset's licence: Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). VoxCeleb: https://www.robots.ox.ac.uk/~vgg/data/voxceleb/. The model is provided as-is, with no warranties (CC BY 4.0, section 5).",
+      "changes": "PROJORD LLC converted it to Panoram's format (projord-ai training/voiceprint/export.py)."
+    },
+    {
+      "name": "Silero VAD",
+      "what": "The speech detector: tells speech from other sound.",
+      "ships": ["assets/speaking.bin"],
+      "by": "Silero Team",
+      "source": "https://github.com/snakers4/silero-vad",
+      "licence": "MIT",
+      "changes": "PROJORD LLC uses its 16 kHz half, stored at half precision (projord-ai training/speaking/export.py).",
+      "texts": ["src/LICENSE-silero-vad"]
+    },
+    {
+      "name": "Smart Turn v3.2",
+      "what": "Hears when you've finished speaking.",
+      "ships": ["assets/turn-end.bin"],
+      "by": "Daily",
+      "source": "https://github.com/pipecat-ai/smart-turn",
+      "licence": "BSD-2-Clause",
+      "texts": ["src/LICENSE-turn-end"]
+    },
+    {
+      "name": "ZIPA-CR small (500k steps)",
+      "what": "The phone recognizer: hears how you say a word, so Pano can say your name your way.",
+      "ships": ["https://builds.projord.com/models/zipa-small-crctc-500k-panoram"],
+      "by": "Jian Zhu and the ZIPA authors (anyspeech)",
+      "source": "https://github.com/lingjzhu/zipa (weights: https://huggingface.co/anyspeech/zipa-small-crctc-500k; paper: https://aclanthology.org/2025.acl-long.961/)",
+      "licence": "CC-BY-4.0 (weights), MIT (code)",
+      "attribution": "The weights are licensed under Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/) and provided as-is, with no warranties (section 5).",
+      "changes": "PROJORD LLC took out the branches used only for clips over 20 seconds and worked out its constant parts ahead (scripts/zipa-prepare.py).",
+      "texts": ["notices/texts/zipa-LICENSE"]
+    },
+    {
+      "name": "Qwen3.5-0.8B",
+      "what": "The base of Pano's router model, which decides whether something you said is for Pano.",
+      "ships": ["https://builds.projord.com/models/router-small"],
+      "by": "Qwen team, Alibaba Cloud",
+      "source": "https://huggingface.co/Qwen/Qwen3.5-0.8B",
+      "licence": "Apache-2.0",
+      "texts": ["notices/texts/qwen-LICENSE", "src/router_model/NOTICE"]
+    },
+    {
+      "name": "misaki-rs",
+      "what": "The code that turns English text into the sounds Pano's voice says (src/pronounce is a fork of it).",
+      "ships": [],
+      "by": "Michele Yin",
+      "source": "https://crates.io/crates/misaki-rs",
+      "licence": "MIT",
+      "texts": ["src/pronounce/LICENSE-misaki-rs"]
+    },
+    {
+      "name": "misaki 0.9.4",
+      "what": "Pronunciation: its gold dictionaries (English), Japanese word list and pinyin table, which Panoram downloads with the voice, and the rules src/pronounce follows. Panoram's model for unknown words learned from these dictionaries.",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16"],
+      "by": "hexgrad",
+      "source": "https://github.com/hexgrad/misaki",
+      "licence": "Apache-2.0",
+      "texts": ["notices/texts/misaki-LICENSE"]
+    },
+    {
+      "name": "cutlet",
+      "what": "Japanese pronunciation: its kana table and rules, as adapted in misaki.",
+      "ships": [],
+      "by": "Paul O'Leary McCann",
+      "source": "https://github.com/polm/cutlet",
+      "licence": "MIT",
+      "texts": ["notices/texts/cutlet-LICENSE"]
+    },
+    {
+      "name": "Convert-Numbers-to-Japanese",
+      "what": "Japanese pronunciation: reading numbers as kana, as copied into misaki (num2kana.py).",
+      "ships": [],
+      "by": "David Wilson",
+      "source": "https://github.com/Greatdane/Convert-Numbers-to-Japanese",
+      "licence": "MIT",
+      "texts": ["notices/texts/num2kana-LICENSE"]
+    },
+    {
+      "name": "UniDic 3.1.0",
+      "what": "Japanese pronunciation: the dictionary ja.dic is built from.",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16"],
+      "by": "The UniDic Consortium",
+      "source": "https://clrd.ninjal.ac.jp/unidic/",
+      "licence": "BSD-3-Clause",
+      "changes": "PROJORD LLC keeps 520,000 of its entries and groups its word-to-word costs (projord-ai training/pronounce/ja/build_data.py).",
+      "texts": ["src/pronounce/LICENSE-UniDic"]
+    },
+    {
+      "name": "jieba 0.42.1",
+      "what": "Mandarin pronunciation: its word list and model for splitting text into words.",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16"],
+      "by": "Sun Junyi",
+      "source": "https://github.com/fxsjy/jieba",
+      "licence": "MIT",
+      "texts": ["notices/texts/jieba-LICENSE"]
+    },
+    {
+      "name": "pypinyin 0.56",
+      "what": "Mandarin pronunciation: its readings of characters and phrases.",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16"],
+      "by": "mozillazg",
+      "source": "https://github.com/mozillazg/python-pinyin",
+      "licence": "MIT",
+      "texts": ["notices/texts/pypinyin-LICENSE"]
+    },
+    {
+      "name": "cn2an",
+      "what": "Mandarin pronunciation: how digits are read as Chinese numerals.",
+      "ships": [],
+      "by": "Ailln",
+      "source": "https://github.com/Ailln/cn2an",
+      "licence": "MIT",
+      "texts": ["notices/texts/cn2an-LICENSE"]
+    },
+    {
+      "name": "spaCy and en_core_web_sm",
+      "what": "English pronunciation: spaCy's tokenizer rules (src/pronounce/spacy_tokenizer_data.rs) and the en_core_web_sm part-of-speech tagger, downloaded with the voice.",
+      "ships": ["https://builds.projord.com/models/kokoro-82m-panoram-f16"],
+      "by": "ExplosionAI GmbH",
+      "source": "https://github.com/explosion/spaCy, https://github.com/explosion/spacy-models",
+      "licence": "MIT",
+      "changes": "PROJORD LLC ported the tagger to Rust and stores its weights at half precision.",
+      "texts": ["notices/texts/spacy-LICENSE"]
+    },
+    {
+      "name": "Unicode Character Database",
+      "what": "Which characters are digits and letters (src/pronounce/unicode_numeric_data.rs).",
+      "ships": [],
+      "by": "Unicode, Inc.",
+      "source": "https://www.unicode.org/ucd/",
+      "licence": "Unicode-3.0",
+      "texts": ["notices/texts/unicode-LICENSE"]
+    },
+    {
+      "name": "Open P2P (Pixels2Play)",
+      "what": "Game skills: projord-game, the model that plays games for you, is built on Open P2P or learned from its outputs.",
+      "ships": ["src/skill.rs"],
+      "by": "Elefant AI",
+      "source": "https://github.com/elefant-ai",
+      "licence": "MIT",
+      "texts": ["notices/texts/projord-game-LICENSE"]
+    },
+    {
+      "name": "Inter",
+      "what": "The typeface Pano's bubble is drawn in.",
+      "ships": ["assets/fonts/Inter-SemiBold.ttf"],
+      "by": "The Inter Project Authors",
+      "source": "https://github.com/rsms/inter",
+      "licence": "OFL-1.1",
+      "texts": ["assets/fonts/Inter-LICENSE.txt"]
+    }
+  ],
+  "projord": [
+    { "ships": ["assets/setup.bin", "assets/understand.bin", "assets/local-router.bin"], "what": "Projord's own small models, trained from scratch on lines an open model wrote" },
+    { "ships": ["https://builds.projord.com/models/wake-pano"], "what": "Projord's wake-word model, trained from scratch on the owner's recordings" },
+    { "ships": ["https://builds.projord.com/models/updates"], "what": "signed new versions of the models listed above" },
+    { "ships": ["assets/sounds"], "what": "Panoram's sounds, made by Projord" }
+  ]
+}
