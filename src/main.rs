@@ -98,6 +98,7 @@ mod pointer;
 mod recorder;
 mod redact;
 mod router;
+mod router_model;
 mod safe_listening;
 mod screen;
 mod search;

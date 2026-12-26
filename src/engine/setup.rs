@@ -470,7 +470,8 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
             // A name given in so many words ("I said call me Muhammad") isn't overruled as off
             // topic or a question; Pano's own controls still come first.
             let cued = profile::named_explicitly(&heard.text);
-            m.sure && (missed || matches!(m.tool, Tool::Control(_)) || (!cued && matches!(m.tool, Tool::OffTopic | Tool::Answer(_))))
+            // The router model's read is taken as it is: its guards are in setup_ai.rs.
+            m.decides || (m.sure && (missed || matches!(m.tool, Tool::Control(_)) || (!cued && matches!(m.tool, Tool::OffTopic | Tool::Answer(_)))))
         });
         // Without the setup model: a request still isn't a name (setup_ai.rs `may_act`).
         if ai.is_none() && crate::setup_ai::is_request_here(&heard.text) {
@@ -521,6 +522,13 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
                 Tool::No => picked = Some(Confirm::No),
                 Tool::Name(n) if checking.is_some() => picked = Some(Confirm::Instead(n)),
                 Tool::Name(n) => picked_name = Some(n),
+                // The router model wasn't sure enough to save, skip or take a name: ask again.
+                Tool::Unclear if checking.is_some() => picked = Some(Confirm::Unclear),
+                Tool::Unclear => {
+                    crate::orb::unclear();
+                    ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.");
+                    continue;
+                }
             }
         }
         match checking.clone() {
