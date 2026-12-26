@@ -8,7 +8,8 @@
 //! - Direct commands (a connected service's tools): the call itself is the
 //!   named request, so [`ask_for_call`] / [`ask_for_background`] put the same spoken question
 //!   before it runs; [`command_needs_yes`] decides which do.
-//! - The fast game player and learned models, which can't ask: [`fast_press_ok`].
+//! - The fast game player and learned models, which can't ask: [`fast_press_ok`] (clicks) and
+//!   [`fast_key_press_ok`] (a learned model's keys).
 //!
 //! What decides lives in screen_guard/ (presses, the kinds, permits, the question and the
 //! user's answer) and guard.rs (which commands need a yes). Nothing else asks for a yes before
@@ -24,7 +25,7 @@ use std::time::Duration;
 /// How long the door's question waits for the user; silence is a no.
 pub const ASK_TIMEOUT: Duration = crate::screen_guard::ASK_TIMEOUT;
 
-pub use crate::screen_guard::{fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, REQUEST_DESC, REQUEST_TOOL};
+pub use crate::screen_guard::{fast_key_press_ok, fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, REQUEST_DESC, REQUEST_TOOL};
 
 /// Something was stopped or let go (lanes.rs): a lane waiting for the door, or for an answer,
 /// looks again at once. One spoken question is up at a time; the next lane waits for it.
@@ -168,7 +169,7 @@ mod tests {
         let input_ok: &[(&str, &str)] = &[
             ("hands.rs", "the AI's steps: door::press runs before every one"),
             ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok, and no key is pressed while door::fast_keys_ok says a purchase prompt is up"),
-            ("skill.rs", "a learned model: only in its game's window, presses go through door::fast_press_ok"),
+            ("skill.rs", "a learned model: only in its game's window, holding still while that window reads as a checkout, payment, mail or chat window; clicks go through door::fast_press_ok and keys through door::fast_key_press_ok"),
             ("screen_guard/permit.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
             ("stop_signs/look.rs", "Escape and closing a scam page's tab, Panoram's own safety step after the user's yes"),
             ("selftest.rs", "the self-test's Escape"),
