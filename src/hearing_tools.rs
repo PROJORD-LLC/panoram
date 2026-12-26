@@ -90,6 +90,9 @@ pub fn hear_list(list: &str, out: &str) -> Result<String> {
 
 pub fn hear_words(list: &str, out: &str) -> Result<String> {
     let text = std::fs::read_to_string(list).with_context(|| format!("read {list}"))?;
+    // A computer that hasn't run Panoram yet (a training machine) fetches them as the app does.
+    crate::phones::ensure(&crate::phones::dir())?;
+    crate::voices::ensure(&crate::voices::dir(), &|_| {})?;
     let rec = crate::phones::recognizer()?;
     let voice = crate::voices::Model::load(&crate::voices::dir())?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);
