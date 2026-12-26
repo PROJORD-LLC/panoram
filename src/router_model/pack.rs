@@ -1,9 +1,9 @@
-//! Packs a Hugging Face Qwen3.5 folder (config.json, tokenizer.json, safetensors) into the one
-//! GGUF file [`super::qwen35::Model`] reads: the text layers only, the large matrices quantized
+//! Packs a Hugging Face model folder (config.json, tokenizer.json, safetensors) into the one
+//! GGUF file [`super::layers::Model`] reads: the text layers only, the large matrices quantized
 //! to the type asked for, the token table to its own type, everything small kept as f32, with the
 //! tokenizer and the sizes in the metadata.
 
-use super::qwen35::{Config, KEY_LAYERS, KEY_TOKENIZER, KEY_VERSION};
+use super::layers::{Config, KEY_LAYERS, KEY_TOKENIZER, KEY_VERSION};
 use anyhow::{anyhow, bail, Context, Result};
 use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
 use candle_core::{DType, Device};

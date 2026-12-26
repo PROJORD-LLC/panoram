@@ -1,6 +1,5 @@
-//! Projord's router model on this computer: Qwen3.5-0.8B with Projord's training (Apache 2.0),
-//! run in-process on the processor ([`qwen35`]). During setup it reads what was said at the name
-//! step: Panoram scores each label the step allows and takes the most likely, with its
+//! Projord's router model on this computer, run in-process on the processor ([`layers`]).
+//! During setup it reads what was said at the name step: Panoram scores each label the step allows and takes the most likely, with its
 //! probability, and a name is read only from words that were heard ([`Model::read_name`]). It never
 //! writes what Pano says.
 //!
@@ -9,16 +8,16 @@
 //! (setup_model.rs). The file comes from Projord's server with the first download and in the full
 //! build (bundle.rs), so setup works offline.
 
-pub mod qwen35;
+pub mod layers;
 #[cfg(test)]
 mod pack;
 
 use anyhow::{bail, Result};
-use qwen35::{Model, State};
+use layers::{Model, State};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-/// How each request is written: Qwen's chat form with thinking off.
+/// How each request is written: the model's chat form with thinking off.
 pub const TEMPLATE: &str = "<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{user}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
 /// Setup's request at the name step: bare tags, no instructions.
 pub const SYSTEM_NAME: &str = "setup\nstep: name";
