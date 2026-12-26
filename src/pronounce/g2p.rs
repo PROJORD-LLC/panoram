@@ -7,7 +7,6 @@ use crate::pronounce::token::MToken;
 use fancy_regex::Regex as FancyRegex;
 use num2words::Num2Words;
 use regex::Regex;
-use std::collections::HashMap;
 
 #[derive(Error, Debug)]
 pub enum G2PError {
@@ -158,18 +157,6 @@ impl G2P {
         let mut g2p = Self::new(lang)?;
         g2p.fallback = fallback;
         Ok(g2p)
-    }
-
-    /// Legacy preprocess shape, kept for API compatibility.
-    ///
-    /// The third return value (token-index → feature) is intentionally empty
-    /// — markers are now exposed via [`G2P::preprocess_links`] using byte
-    /// offsets, which compose with our subtokenizer (Python misaki keys
-    /// features by spaCy-tokenized index; we don't have spaCy).
-    pub fn preprocess(&self, text: &str) -> (String, Vec<String>, HashMap<usize, String>) {
-        let (stripped, _) = self.preprocess_links(text);
-        let tokens: Vec<String> = stripped.split_whitespace().map(|s| s.to_string()).collect();
-        (stripped, tokens, HashMap::new())
     }
 
     /// Parse `[text](feature)` markers from `text` and return the stripped
@@ -419,13 +406,6 @@ impl G2P {
             || (tk.text == "TO" && (tk.tag == "TO" || tk.tag == "IN"));
 
         crate::pronounce::lexicon::TokenContext { future_vowel, future_to }
-    }
-
-    pub fn tokenize(&self, text: &str) -> Vec<MToken> {
-        self.tokenize_with_offsets(text)
-            .into_iter()
-            .map(|(tk, _)| tk)
-            .collect()
     }
 
     /// Tokenize, returning each subtoken alongside its byte range in `text`.
@@ -1514,6 +1494,7 @@ impl G2P {
     /// misaki's `Lexicon.is_number(word, is_head)` peels one case-sensitive
     /// suffix first (`5TH` is NOT an ordinal), then requires at least one
     /// ASCII digit and only digits / `,` / `.` / leading `-` (when head).
+    #[cfg(test)]
     fn is_number_like(&self, word: &str) -> bool {
         self.is_number(word, true)
     }
@@ -1527,24 +1508,6 @@ impl G2P {
         body.chars().enumerate().all(|(i, c)| {
             c.is_ascii_digit() || c == ',' || c == '.' || (is_head && i == 0 && c == '-')
         })
-    }
-
-    /// Reduce a num2words string to the word sequence misaki feeds the lexicon.
-    ///
-    /// misaki does `re.split(r'[^a-z]+', num2words(int(num)))` and looks each
-    /// piece up on its own (`Lexicon.get_number`), so hyphens and commas become
-    /// word boundaries -- "fifty-seven" is two lookups, not one. It also drops
-    /// "and" unless '&' is in num_flags, which is why 2001 reads
-    /// "two thousand one".
-    ///
-    /// Without this, "457" produced `f\u02c8\u0254\u0279 h\u02c8\u028cndr\u0259d f\u02c8\u026afti s\u02c8\u025bv\u0259n` with the last
-    /// two words run together, because "fifty-seven" went to the lexicon whole.
-    fn normalize_num_words(spoken: &str) -> String {
-        spoken
-            .split(|c: char| !c.is_ascii_alphabetic())
-            .filter(|w| !w.is_empty() && *w != "and")
-            .collect::<Vec<_>>()
-            .join(" ")
     }
 
     /// num2words' `to='year'` form, which misaki uses for any bare 4-digit
@@ -1600,6 +1563,7 @@ impl G2P {
 
     /// Thin wrapper kept for unit tests that exercise spoken forms without
     /// currency / flags. Head = true, empty num_flags.
+    #[cfg(test)]
     fn currency_words(&self, sym: char, amount: &str) -> Option<String> {
         let spoken = self.get_number_spoken(amount, Some(sym), true, "")?;
         Some(spoken)
@@ -1619,42 +1583,6 @@ impl G2P {
             Some((unit, _)) => format!("{ps} {unit}"),
             None => ps,
         }
-    }
-
-    /// Phonemes for a spoken number phrase, looked up word by word.
-    ///
-    /// misaki's `get_number` does not phonemise the phrase as text -- it looks
-    /// each word up on its own, and gives "point" a stress of -2:
-    ///
-    /// ```text
-    ///     result.append(self.lookup(w, None, -2 if w == 'point' else None, None))
-    /// ```
-    ///
-    /// Re-running the whole phrase through g2p instead left "point" stressed,
-    /// so 3.5 came out θɹˈi pˈYnt fˈIv where misaki gives θɹˈi pYnt fˈIv.
-    fn number_phonemes(&self, spoken: &str) -> Option<String> {
-        let mut out: Vec<String> = Vec::new();
-        for w in spoken.split_whitespace() {
-            // misaki gives both "point" and the spoken-zero "O" a stress of -2.
-            let stress = if w == "point" || w == "O" { Some(-2.0) } else { None };
-            let (ps, _) = self.lexicon.get_word(w, "NN", stress, None)?;
-            out.push(ps);
-        }
-        if out.is_empty() {
-            None
-        } else {
-            Some(out.join(" "))
-        }
-    }
-
-    /// A digit group as words (cardinal), for digit-wise paths.
-    fn spell(digits: &str) -> String {
-        digits
-            .parse::<i64>()
-            .ok()
-            .and_then(|n| Num2Words::new(n).to_words().ok())
-            .map(|w| Self::normalize_num_words(&w))
-            .unwrap_or_else(|| digits.to_string())
     }
 
     /// misaki `extend_num` / `get_number` — returns the spoken word string
@@ -1878,6 +1806,7 @@ impl G2P {
     }
 
     /// Legacy spoken-form helper for unit tests (head, no currency, no flags).
+    #[cfg(test)]
     fn convert_number(&self, word: &str) -> String {
         self.get_number_spoken(word, None, true, "")
             .unwrap_or_else(|| word.to_string())

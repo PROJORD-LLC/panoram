@@ -511,11 +511,8 @@ impl Receipt {
     }
 }
 
-fn verify(text: &str, signature_b64: &str, key_b64: &str) -> bool {
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let (Ok(sig), Ok(key)) = (b64.decode(signature_b64), b64.decode(key_b64)) else { return false };
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(text.as_bytes(), &sig).is_ok()
-}
+/// A receipt's signature is checked as a seal is (sign.rs).
+use crate::sign::verify;
 
 /// How sending went.
 #[derive(Debug, PartialEq, Clone)]
@@ -804,24 +801,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// 16 kHz mono samples as a 16-bit WAV file.
 pub fn wav_16k(pcm: &[f32]) -> Vec<u8> {
-    let data_len = (pcm.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + data_len as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&16_000u32.to_le_bytes());
-    out.extend_from_slice(&32_000u32.to_le_bytes()); // bytes per second
-    out.extend_from_slice(&2u16.to_le_bytes()); // block align
-    out.extend_from_slice(&16u16.to_le_bytes()); // bits
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for s in pcm {
-        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
-    out
+    crate::wav::pcm16(16_000, 1, pcm.iter().map(|&s| crate::wav::truncated(s)))
 }
 
 /// Retries for an unconfirmed record: quickly at first, then less often.

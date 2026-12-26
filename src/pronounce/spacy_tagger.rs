@@ -385,9 +385,3 @@ impl Tagger {
             .collect()
     }
 }
-
-/// Test hook: the six feature columns for one token, so a parity test can
-/// attribute a tag mismatch to the features or to the network.
-pub fn debug_features(text: &str, norm: &str, trailing_space: bool) -> [u64; 6] {
-    features(text, norm, trailing_space)
-}

@@ -77,12 +77,17 @@ pub fn sign(key: &Ed25519KeyPair, text: &str) -> String {
     B64.encode(key.sign(text.as_bytes()).as_ref())
 }
 
-/// Whether `signature_b64` is `public_b64`'s signature of `text`.
+/// Whether `signature_b64` is `public_b64`'s signature of `text` (both base64).
 pub fn verify(text: &str, signature_b64: &str, public_b64: &str) -> bool {
     let (Ok(sig), Ok(key)) = (B64.decode(signature_b64), B64.decode(public_b64)) else { return false };
-    key.len() == 32
-        && sig.len() == 64
-        && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(text.as_bytes(), &sig).is_ok()
+    verify_bytes(text.as_bytes(), &sig, &key)
+}
+
+/// Whether `sig` is the Ed25519 signature of `message` by the public key `key`: a 32-byte key and
+/// a 64-byte signature, checked by ring. Every Ed25519 check in Panoram goes through here (seals,
+/// receipts, release lists, widgets).
+pub fn verify_bytes(message: &[u8], sig: &[u8], key: &[u8]) -> bool {
+    key.len() == 32 && sig.len() == 64 && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(message, sig).is_ok()
 }
 
 #[cfg(test)]
@@ -98,5 +103,10 @@ mod tests {
         assert!(!verify("hellO", &sig, &public_b64(&pair)));
         assert!(!verify("hello", "not base64!", &public_b64(&pair)));
         assert!(!verify("hello", &sig, "AAAA"));
+        let raw = B64.decode(&sig).unwrap();
+        let key = B64.decode(public_b64(&pair)).unwrap();
+        assert!(verify_bytes(b"hello", &raw, &key));
+        assert!(!verify_bytes(b"hello", &raw[..63], &key));
+        assert!(!verify_bytes(b"hello", &raw, &key[..31]));
     }
 }

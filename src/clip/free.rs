@@ -101,29 +101,9 @@ mod tests {
 
     /// A one-second 440 Hz WAV, written here so the test needs no file.
     fn wav(path: &Path, rate: u32, channels: u16) {
-        let n = rate as usize;
-        let mut data = Vec::with_capacity(n * channels as usize * 2);
-        for i in 0..n {
-            let v = ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 12000.0) as i16;
-            for _ in 0..channels {
-                data.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        let mut f = Vec::new();
-        f.extend_from_slice(b"RIFF");
-        f.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-        f.extend_from_slice(b"WAVEfmt ");
-        f.extend_from_slice(&16u32.to_le_bytes());
-        f.extend_from_slice(&1u16.to_le_bytes());
-        f.extend_from_slice(&channels.to_le_bytes());
-        f.extend_from_slice(&rate.to_le_bytes());
-        f.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
-        f.extend_from_slice(&(channels * 2).to_le_bytes());
-        f.extend_from_slice(&16u16.to_le_bytes());
-        f.extend_from_slice(b"data");
-        f.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        f.extend_from_slice(&data);
-        std::fs::write(path, f).unwrap();
+        let tone = (0..rate as usize).map(|i| ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 12000.0) as i16);
+        let data = tone.flat_map(|v| std::iter::repeat_n(v, channels as usize));
+        std::fs::write(path, crate::wav::pcm16(rate, channels, data)).unwrap();
     }
 
     #[test]

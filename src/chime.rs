@@ -270,15 +270,7 @@ pub fn play(sound: Sound) -> Duration {
 /// Whether `wav` is a clip Panoram plays: a WAV in its sounds' own format (48 kHz, 16-bit stereo,
 /// samples right after a 44-byte header), at most 10 seconds.
 pub fn clip_ok(wav: &[u8]) -> bool {
-    wav.len() > 44
-        && &wav[0..4] == b"RIFF"
-        && &wav[8..12] == b"WAVE"
-        && &wav[36..40] == b"data"
-        && u16::from_le_bytes([wav[20], wav[21]]) == 1
-        && u16::from_le_bytes([wav[22], wav[23]]) as usize == CHANNELS
-        && u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]) as usize == RATE
-        && u16::from_le_bytes([wav[34], wav[35]]) == 16
-        && wav.len() - 44 <= 10 * 2 * CHANNELS * RATE
+    crate::wav::plain_header(wav, RATE as u32, CHANNELS as u16, 10 * 2 * CHANNELS * RATE)
 }
 
 /// Plays a clip without waiting (a downloaded widget's own game sound, chosen by Panoram). Returns
@@ -435,6 +427,30 @@ fn ring_pos(i: usize, step: f64, n: usize) -> (usize, usize, f32) {
     (k, (k + 1) % n, (pos - k as f64) as f32)
 }
 
+/// 16-bit stereo samples (the sounds' format) as frames from -1 to 1.
+fn stereo16(samples: &[u8]) -> Vec<[f32; 2]> {
+    samples
+        .chunks_exact(4)
+        .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
+        .collect()
+}
+
+/// The point `f` of the way from frame `a` to frame `b` (a straight line), at `gain`.
+fn between(a: [f32; 2], b: [f32; 2], f: f32, gain: f32) -> [f32; 2] {
+    [(a[0] + (b[0] - a[0]) * f) * gain, (a[1] + (b[1] - a[1]) * f) * gain]
+}
+
+/// A stereo frame on channel `c` of a device with `out_ch` channels: the first two get left and
+/// right, any more stay silent; a mono device gets both mixed.
+fn device_channel([l, r]: [f32; 2], out_ch: usize, c: usize) -> f32 {
+    match (out_ch, c) {
+        (1, _) => 0.5 * (l + r),
+        (_, 0) => l,
+        (_, 1) => r,
+        _ => 0.0,
+    }
+}
+
 /// What the ring sends to the speakers, frame by frame, at a device's rate and channels: the
 /// owner's sound looped back to back, its Alert rise, the turn down while someone talks, the
 /// fade out once stopped. The speakers' callback and the tests both take their samples from
@@ -458,10 +474,7 @@ struct RingSound {
 impl RingSound {
     /// None when the ring has no samples.
     fn new(samples: &[u8], out_rate: usize, out_ch: usize) -> Option<RingSound> {
-        let src: Vec<[f32; 2]> = samples
-            .chunks_exact(4)
-            .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
-            .collect();
+        let src = stereo16(samples);
         if src.is_empty() || out_rate == 0 {
             return None;
         }
@@ -497,17 +510,11 @@ impl RingSound {
                     let (a, b) = (self.src[k], self.src[k1]);
                     // The Alert's rise, from when the ring's first sample sounds.
                     let g = self.gain * if self.alert { rise(self.end, i as f32 / self.out_rate as f32) } else { self.end };
-                    [(a[0] + (b[0] - a[0]) * f) * g, (a[1] + (b[1] - a[1]) * f) * g]
+                    between(a, b, f, g)
                 }
             };
             for c in 0..self.out_ch {
-                let v = match (self.out_ch, c) {
-                    (1, _) => 0.5 * (l + r),
-                    (_, 0) => l,
-                    (_, 1) => r,
-                    _ => 0.0,
-                };
-                out(n * self.out_ch + c, v);
+                out(n * self.out_ch + c, device_channel([l, r], self.out_ch, c));
             }
         }
     }
@@ -619,10 +626,7 @@ fn play_bytes(samples: &[u8], gain: f32) -> Option<()> {
     let out_ch = config.channels as usize;
     let out_rate = config.sample_rate as usize;
     // Resampled to the device's rate by straight lines between samples: fine for short chimes.
-    let src: Vec<[f32; 2]> = samples
-        .chunks_exact(4)
-        .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
-        .collect();
+    let src = stereo16(samples);
     let step = RATE as f64 / out_rate as f64;
     // Silence first: Bluetooth headphones (AirPods and the like) wake their link when sound
     // starts and drop the first moment of it, which cut the chime's start.
@@ -637,14 +641,13 @@ fn play_bytes(samples: &[u8], gain: f32) -> Option<()> {
             let k = pos as usize;
             let f = (pos - k as f64) as f32;
             match (src.get(k), src.get(k + 1)) {
-                (Some(a), Some(b)) => [(a[0] + (b[0] - a[0]) * f) * gain, (a[1] + (b[1] - a[1]) * f) * gain],
+                (Some(a), Some(b)) => between(*a, *b, f, gain),
                 (Some(a), None) => [a[0] * gain, a[1] * gain],
                 _ => [0.0, 0.0],
             }
         }
     };
-    // Stereo to the device's channels: the first two get left and right, any more stay silent;
-    // a mono device gets both mixed.
+    // Stereo to the device's channels ([`device_channel`]).
     let fill = {
         let at = at.clone();
         move |out: &mut dyn FnMut(usize, f32), len: usize| {
@@ -652,13 +655,7 @@ fn play_bytes(samples: &[u8], gain: f32) -> Option<()> {
             for n in 0..len / out_ch.max(1) {
                 let [l, r] = frame_of(start + n);
                 for c in 0..out_ch {
-                    let v = match (out_ch, c) {
-                        (1, _) => 0.5 * (l + r),
-                        (_, 0) => l,
-                        (_, 1) => r,
-                        _ => 0.0,
-                    };
-                    out(n * out_ch + c, v);
+                    out(n * out_ch + c, device_channel([l, r], out_ch, c));
                 }
             }
         }
@@ -891,6 +888,48 @@ mod tests {
             let stopped = level_db(&mut sound, false, false);
             let silent = level_db(&mut sound, false, false);
             assert!(stopped < after[29] && silent < -90.0, "{rate} Hz x{ch}: still sounding once stopped ({silent:.1} dB)");
+        }
+    }
+
+    /// The shared decode, line and channel helpers give the ring the same samples, bit for bit,
+    /// as the code each player wrote out for itself did.
+    #[test]
+    fn ring_samples_match_the_old_inline_code() {
+        let samples = samples_of(Played::TimerRing);
+        let old_src: Vec<[f32; 2]> = samples
+            .chunks_exact(4)
+            .map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0, i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.0])
+            .collect();
+        assert_eq!(stereo16(samples), old_src);
+        for (rate, ch) in [(48_000usize, 2usize), (44_100, 2), (48_000, 6), (16_000, 1)] {
+            let mut sound = RingSound::new(samples, rate, ch).unwrap();
+            let (step, lead, end) = (RATE as f64 / rate as f64, rate * LEAD_MS / 1000, gain(Played::TimerRing));
+            let alert = level(Played::TimerRing) == Level::Alert;
+            let len = rate / 10 * ch;
+            let mut got = vec![0f32; len * 20];
+            for b in 0..20 {
+                sound.fill(true, false, &mut |i, v| got[b * len + i] = v, len);
+            }
+            for (n, frame) in got.chunks_exact(ch).enumerate() {
+                let [l, r] = match n.checked_sub(lead) {
+                    None => [0.0, 0.0],
+                    Some(i) => {
+                        let (k, k1, f) = ring_pos(i, step, old_src.len());
+                        let (a, b) = (old_src[k], old_src[k1]);
+                        let g = 1.0 * if alert { rise(end, i as f32 / rate as f32) } else { end };
+                        [(a[0] + (b[0] - a[0]) * f) * g, (a[1] + (b[1] - a[1]) * f) * g]
+                    }
+                };
+                for (c, v) in frame.iter().enumerate() {
+                    let want = match (ch, c) {
+                        (1, _) => 0.5 * (l + r),
+                        (_, 0) => l,
+                        (_, 1) => r,
+                        _ => 0.0,
+                    };
+                    assert_eq!(v.to_bits(), want.to_bits(), "{rate} Hz x{ch}, frame {n} channel {c}");
+                }
+            }
         }
     }
 
