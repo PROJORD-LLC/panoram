@@ -140,9 +140,7 @@ fn verify(list: &[u8], signature: &str, keys: &[&str], asset: &str) -> Result<Re
     let b64 = base64::engine::general_purpose::STANDARD;
     let sig = b64.decode(signature.trim()).context("the signature isn't base64")?;
     let signed = keys.iter().any(|k| {
-        b64.decode(k).is_ok_and(|pk| {
-            pk.len() == 32 && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pk).verify(list, &sig).is_ok()
-        })
+        b64.decode(k).is_ok_and(|pk| crate::sign::verify_bytes(list, &sig, &pk))
     });
     if !signed {
         bail!("the release list isn't signed with Projord's update key");
