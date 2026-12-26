@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { purge, recordedAt, sealStored, KEEP_MS, UNFINISHED_MS, AGREE_WITHIN_MS } from "./src/purge.js";
 import { openBytes } from "../shared/lock.js";
-import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, replyKept, conversation, cleanSaid } from "./src/index.js";
+import worker, { actors, joiningReceiptOk, RECEIPT_KEYS, RECEIPT_FRESH_MS, trainerAccess, countForTrainer, deletedForTrainer, notifyTrainer, TRIGGER_UPLOADS, TERMS_VERSION, KEEP_FROM, CONVERSATIONS_FROM, SIGNALS_FROM, replyKept, conversation, cleanSaid } from "./src/index.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const DAY = 24 * 3600 * 1000;
@@ -131,6 +131,15 @@ assert.match(conversation({ program: "Panoram", said: [{ text: null, decided_by:
 assert.match(conversation({ program: "Panoram", said: new Array(501).fill({ text: "a", decided_by: "pano:rule" }) }, 100), /too many/);
 assert.match(conversation({ program: "Panoram", said: [] }, 5 * 1024 * 1024), /too large/);
 assert.deepEqual(cleanSaid({ said: [{ hidden: "mail", text: "secret", heard: "secret", reply: "x", reply_by: "pano:rule" }] }).said, [{ hidden: "mail", reply_by: "pano:rule" }]);
+// Signals: only Panoram's fields and values, and kept only under Training Terms that list them.
+const signals = { voice: true, other_recent: false, computer_sound: true, since_pano: "30", loudness: "low" };
+assert.equal(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule", signals }] }, 100), null);
+assert.match(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule", signals: { pitch: 3 } }] }, 100), /signals/);
+assert.match(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule", signals: { loudness: -42.5 } }] }, 100), /signals/);
+assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }, SIGNALS_FROM - 1).said, [{ text: "hi" }]);
+assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }).said, [{ text: "hi" }]);
+assert.deepEqual(cleanSaid({ said: [{ text: "hi", signals }] }, SIGNALS_FROM).said, [{ text: "hi", signals }]);
+assert.ok(SIGNALS_FROM > CONVERSATIONS_FROM);
 assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}] }), { actor_version: "1", kind: "conversation", said: "2" });
 
 // --- Joining: Projord's receipt, once, one member per copy ---------------------------------------

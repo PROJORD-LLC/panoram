@@ -482,6 +482,8 @@ fn controller(
                     loudness,
                 };
                 last_audio = h.audio;
+                // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
+                crate::tester::said::signals(&sig);
                 (h.text, sure, sig)
             }
             Err(RecvTimeoutError::Timeout) => {

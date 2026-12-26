@@ -9,7 +9,9 @@
 //! Panoram's own phrases, else the router's model) and what it decided, what Pano did (answered,
 //! looked something up, started a task, handled a control on the computer, ignored it), how that
 //! ended, and whether the member corrected it straight after ("no, I meant…", or saying it again
-//! in other words). Pano's reply is kept only when Projord's own model or a model on this
+//! in other words). For members who agreed to Training Terms that list them
+//! ([`super::SIGNALS_TERMS`]), it also has its [`Signals`]: what Panoram worked out about the
+//! sound beyond the words, as the router on this computer reads them. Pano's reply is kept only when Projord's own model or a model on this
 //! computer wrote it; otherwise only that there was one, and whose (Training Terms §4).
 //!
 //! The screen recording's privacy rules carry over ([`Front`], set by the recorder each turn):
@@ -42,7 +44,8 @@ use crate::lock;
 /// Version of the `said` fields. 2: a task also has how long it took and how many steps it
 /// took and failed (what usage data recorded, merged into the Training Program, Dec 23, 2026).
 /// 3: the tone in effect, the moment, a tone set, and the member's reaction to the reply.
-pub const VERSION: u32 = 3;
+/// 4: the signals (Training Terms version [`super::SIGNALS_TERMS`] and later).
+pub const VERSION: u32 = 4;
 /// Sentences kept a day.
 pub const MAX_DAY: u32 = 1000;
 /// Most sentences in one conversation recording.
@@ -161,6 +164,10 @@ pub struct Said {
     /// What the member did right after Pano's reply ([`Reaction`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<String>,
+    /// What Panoram knew about the sound beyond the words; only for members who agreed to
+    /// Training Terms that list it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signals: Option<Signals>,
     /// The reply ended in a question.
     #[serde(skip)]
     asked: bool,
@@ -190,6 +197,51 @@ static DIRTY: AtomicBool = AtomicBool::new(false);
 static STAGED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// One writer of the waiting sentences at a time.
 static STAGING: Mutex<()> = Mutex::new(());
+
+/// A sentence's signals, in the steps the router on this computer reads them
+/// (local_router.rs `Signals`; projord-ai's gate and local_router/train.py turn them back into the
+/// same features). The voice print's result only, never the voice print; no sound and no level in
+/// decibels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Signals {
+    /// The voice print said it was the member's voice (true) or someone else's (false); None
+    /// with the voice print off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<bool>,
+    /// Another voice was heard in the minute before.
+    pub other_recent: bool,
+    /// The computer was playing sound; None when Panoram can't hear the computer's own sound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer_sound: Option<bool>,
+    /// Time since Pano last spoke or acted: "5", "30", "300" (under that many seconds) or "long".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_pano: Option<&'static str>,
+    /// Loudness against how loud the member usually speaks to Pano: "low", "mid" or "high".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loudness: Option<&'static str>,
+}
+
+impl Signals {
+    pub fn of(s: &crate::local_router::Signals) -> Signals {
+        Signals {
+            voice: s.voice,
+            other_recent: s.other_recent,
+            computer_sound: s.computer_sound,
+            since_pano: s.since_pano_s.map(crate::local_router::since_step),
+            loudness: s.loudness.map(crate::local_router::loud_step),
+        }
+    }
+}
+
+/// The signals of the sentence being handled (engine.rs), and when they were worked out.
+static SIGNALS: Mutex<Option<(Instant, Signals)>> = Mutex::new(None);
+
+/// What Panoram worked out about the sentence being handled, beyond its words (engine.rs).
+pub fn signals(s: &crate::local_router::Signals) {
+    if let Ok(mut g) = SIGNALS.lock() {
+        *g = Some((Instant::now(), Signals::of(s)));
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Routed {
@@ -263,11 +315,13 @@ pub fn decided(text: &str, route: &str, detail: Option<&str>) -> Option<u64> {
     LAST.store(0, Ordering::SeqCst);
     let routed = ROUTED.lock().ok().and_then(|mut r| r.take()).filter(|r| r.at.elapsed() < Duration::from_secs(30));
     let heard = HEARD.lock().ok().and_then(|mut h| h.take());
+    let signals = SIGNALS.lock().ok().and_then(|mut g| g.take()).filter(|(at, _)| at.elapsed() < Duration::from_secs(30)).map(|(_, s)| s);
     let front = keeping()?;
     let _ = detail;
     let busy = crate::actor::running_task().is_some();
     let now = chrono::Utc::now().timestamp_millis();
     let mut s = make(text, heard, route, routed, &front, busy, now);
+    s.signals = signals.filter(|_| super::signals_agreed());
     s.at = Some(Instant::now());
     let speaking = crate::voice::speaking_now();
     let mut list = SAID.lock().unwrap_or_else(|e| e.into_inner());
@@ -510,6 +564,7 @@ fn make(text: &str, heard: Option<(String, String)>, route: &str, routed: Option
         moment: None,
         tone_set: None,
         reaction: None,
+        signals: None,
         asked: false,
         at: None,
         task_id: None,
@@ -1002,6 +1057,26 @@ mod tests {
         let mut w = json!({ "id": 2 });
         add_steps(&mut w, 1_000, None, None);
         assert!(w.get("duration_ms").is_none() && w.get("actions").is_none(), "{w}");
+    }
+
+    /// Signals are kept in the router's own steps, nothing finer: the voice print's result, never
+    /// a level in decibels or the time to the second.
+    #[test]
+    fn signals_in_the_routers_steps() {
+        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1) };
+        let mut s = make("open my mail", None, "command", None, &Front::Panoram, false, 1);
+        assert_eq!(serde_json::to_value(&s).unwrap().get("signals"), None);
+        s.signals = Some(Signals::of(&sig));
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["signals"], json!({ "voice": true, "other_recent": false, "computer_sound": false, "since_pano": "30", "loudness": "low" }));
+        // The same steps the router reads (local_router.rs `describe`, what projord-ai reads back).
+        assert_eq!(sig.describe(), "s:voice:yes s:computer_sound:no s:since_pano:30 s:loud:low");
+        // Unknown parts are left out.
+        let none = Signals::of(&crate::local_router::Signals::default());
+        assert_eq!(serde_json::to_value(&none).unwrap(), json!({ "other_recent": false }));
+        // The Training Program service keeps them from the same Training Terms version.
+        let service = include_str!("../../cloud/tester/src/index.js");
+        assert!(service.contains(&format!("export const SIGNALS_FROM = {};", super::super::SIGNALS_TERMS)), "SIGNALS_FROM in cloud/tester differs from SIGNALS_TERMS");
     }
 
     #[test]

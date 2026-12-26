@@ -116,6 +116,10 @@ export const KEEP_FROM = 4;
 // Conversation recordings (what members say to Pano, as text) come only from members who agreed
 // to this version or later: earlier versions don't cover them.
 export const CONVERSATIONS_FROM = 5;
+// A sentence's signals (how loud against usual, computer sound, the voice print's result, another
+// voice just before, time since Pano last spoke or acted) are kept only from members who agreed to
+// this version or later; for anyone else cleanSaid() takes them out.
+export const SIGNALS_FROM = 8;
 /** Whether a copy may join or agree under `terms` (a version it showed and the member agreed to).
  * Terms whose page isn't published yet need no check here: the agreement service gives a receipt
  * for them only to Projord's own copies (its TRAINING_EARLY_KEYS), and joining and agreeing need
@@ -376,15 +380,32 @@ export function conversation(meta, size) {
     if (s.heard != null && (typeof s.heard !== "string" || s.heard.length > MAX_SAID_TEXT)) return "a sentence as heard is too long";
     if (s.reply != null && (typeof s.reply !== "string" || s.reply.length > MAX_SAID_REPLY)) return "a reply is too long";
     if (typeof s.decided_by !== "string" || !/^[a-z0-9:._\/-]{1,120}$/i.test(s.decided_by)) return "a sentence doesn't say who decided";
+    if (s.signals != null && !signalsOk(s.signals)) return "a sentence's signals aren't as Panoram writes them";
   }
   return null;
 }
 
-/** A conversation's sentences with every reply a model that may not teach wrote taken out, and
- * no words where the member's words weren't to be kept. */
-export function cleanSaid(meta) {
+/** Whether a sentence's signals are Panoram's (tester/said.rs `Signals`): only these fields, each
+ * one of its few values. */
+export function signalsOk(g) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) return false;
+  const allowed = {
+    voice: (v) => typeof v === "boolean",
+    other_recent: (v) => typeof v === "boolean",
+    computer_sound: (v) => typeof v === "boolean",
+    since_pano: (v) => ["5", "30", "300", "long"].includes(v),
+    loudness: (v) => ["low", "mid", "high"].includes(v),
+  };
+  return Object.entries(g).every(([k, v]) => allowed[k] && allowed[k](v));
+}
+
+/** A conversation's sentences with every reply a model that may not teach wrote taken out, no
+ * words where the member's words weren't to be kept, and no signals unless the member agreed to
+ * Training Terms that list them (`terms`, the version they agreed to). */
+export function cleanSaid(meta, terms = 0) {
   const said = (meta.said || []).map((s) => {
     const out = { ...s };
+    if (!(terms >= SIGNALS_FROM)) delete out.signals;
     if (out.reply != null && !replyKept(out.reply_by)) delete out.reply;
     if (out.hidden != null) {
       delete out.text;
@@ -755,7 +776,7 @@ export default {
           // What was said, alone: no video or inputs come with it.
           const why = conversation(meta, bytes.length);
           if (why) return fail(400, `conversation: ${why}`);
-          meta = cleanSaid(meta);
+          meta = cleanSaid(meta, member.terms);
           body = JSON.stringify(meta);
         } else {
           // The recording comes before its description: a meta.json alone is refused.

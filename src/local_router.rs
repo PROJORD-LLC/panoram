@@ -216,12 +216,38 @@ fn signal_features(s: &Signals) -> Vec<String> {
         out.push(format!("s:computer_sound:{}", if c { "yes" } else { "no" }));
     }
     if let Some(t) = s.since_pano_s {
-        out.push(format!("s:since_pano:{}", if t < 5.0 { "5" } else if t < 30.0 { "30" } else if t < 300.0 { "300" } else { "long" }));
+        out.push(format!("s:since_pano:{}", since_step(t)));
     }
     if let Some(l) = s.loudness {
-        out.push(format!("s:loud:{}", if l < 0 { "low" } else if l > 0 { "high" } else { "mid" }));
+        out.push(format!("s:loud:{}", loud_step(l)));
     }
     out
+}
+
+/// Seconds since Pano last spoke or acted, in the steps the model reads: "5", "30", "300", "long".
+/// The Training Program keeps the same steps (tester/said.rs), and projord-ai's
+/// local_router/train.py and gate read them back as these features.
+pub fn since_step(t: f32) -> &'static str {
+    if t < 5.0 {
+        "5"
+    } else if t < 30.0 {
+        "30"
+    } else if t < 300.0 {
+        "300"
+    } else {
+        "long"
+    }
+}
+
+/// Loudness against the person's usual level, as the model reads it: "low", "mid" or "high".
+pub fn loud_step(l: i8) -> &'static str {
+    if l < 0 {
+        "low"
+    } else if l > 0 {
+        "high"
+    } else {
+        "mid"
+    }
 }
 
 /// -1, 0 or 1: how loud `audio` (16 kHz mono) is against `usual` (dB below full scale), 6 dB
