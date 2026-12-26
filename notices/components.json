@@ -182,6 +182,17 @@
       "texts": ["notices/texts/projord-game-LICENSE"]
     },
     {
+      "name": "torchvision ResNet-18 (ImageNet weights)",
+      "what": "Game skills: the part that reads each picture of the game starts from torchvision's ResNet-18 with its ImageNet weights (IMAGENET1K_V1), trained further by Projord.",
+      "ships": ["src/skill.rs"],
+      "by": "The torchvision authors (PyTorch)",
+      "source": "https://github.com/pytorch/vision",
+      "licence": "BSD-3-Clause",
+      "attribution": "The starting weights were trained on ImageNet (https://www.image-net.org/).",
+      "changes": "PROJORD LLC trains the weights further on Training Program recordings and exports them into each skill file.",
+      "texts": ["notices/texts/torchvision-LICENSE"]
+    },
+    {
       "name": "Inter",
       "what": "The typeface Pano's bubble is drawn in.",
       "ships": ["assets/fonts/Inter-SemiBold.ttf"],
