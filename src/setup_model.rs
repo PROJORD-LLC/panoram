@@ -9,7 +9,7 @@
 //! model on this computer. It never writes what Pano says.
 //!
 //! It's never trained on what people say, or on any AI service's answers. Projord trains it on
-//! lines written by an open model whose licence allows training on them (Qwen3.5, Apache 2.0;
+//! lines written by an open model whose licence allows training on them (Apache 2.0;
 //! projord-ai/training/setup). Gate's Setup job (projord-ai) releases a version by itself once it
 //! passes its checks: the eval test here, at least as good as the version in use on it, and the bar
 //! on the owner's labelled setup lines. Its Publish job then commits the file and its SHA-256 here.

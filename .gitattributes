@@ -4,3 +4,5 @@ src/widgets/addon/testdata/** -text
 THIRD-PARTY-NOTICES.txt text eol=lf
 notices/** text eol=lf
 av1/patches/*.patch -text
+.githooks/* text eol=lf
+scripts/*.sh text eol=lf

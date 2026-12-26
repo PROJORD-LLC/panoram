@@ -1,0 +1,58 @@
+#!/bin/sh
+# Panoram's rules checked on every push, so they hold without anyone remembering them.
+top=$(git rev-parse --show-toplevel)
+refs=$(cat)  # git's lines about what's pushed, read once
+zero=0000000000000000000000000000000000000000
+py=python
+command -v python >/dev/null 2>&1 || py=python3
+bad=0
+changed=""
+release=""
+for line in $(printf '%s\n' "$refs" | tr ' ' ','); do
+  local_ref=$(echo "$line" | cut -d, -f1); local_sha=$(echo "$line" | cut -d, -f2); remote_sha=$(echo "$line" | cut -d, -f4)
+  [ "$local_sha" = "$zero" ] && continue
+  case "$local_ref" in refs/tags/v*) release=1 ;; esac
+  if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes=origin"; else range="$remote_sha..$local_sha"; fi
+  # The repo is public: private paths live in PROJORD-LLC/panoram-docs.
+  hits=$(git log --format= --name-only $range | grep -E '^(docs/|CLAUDE\.md$|CLAUDE\.local\.md$|training/|modal_app\.py$|\.claude/|cloud/notes/|cloud/sounds/|supabase/)' | sort -u)
+  if [ -n "$hits" ]; then echo "pre-push: $local_ref adds private files (they belong in panoram-docs):"; echo "$hits" | head -20; bad=1; fi
+  # Gate's publish commits change only the open model's sentences and model files: not what posts describe.
+  changed="$changed
+$(git log --invert-grep --grep="Written-by: Gate's open model" --format= --name-only $range)"
+done
+[ $bad = 0 ] || exit 1
+
+# Commit rules (scripts/commit-rules.py): short subjects, no attribution, a Legal-check line when the
+# files behind the legal pages change (CLAUDE.md "Legal check"), only Gate's publish step changes the
+# open model's sentences, and names that stay private (listed in the private docs repo) stay out.
+main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+names="$main/docs/private-names.txt"
+if ! printf '%s\n' "$refs" | "$py" "$top/scripts/commit-rules.py" --pre-push --facts --forbid-file "$names" \
+    --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'; then
+  echo "Push refused by the commit rules above." >&2
+  exit 1
+fi
+
+# Private names in this public repo's files (scripts/private-names.py; the list and its allowlist
+# live in the private docs repo).
+if ! (cd "$top" && "$py" scripts/private-names.py "$names" "$main/docs/private-names-allow.txt"); then
+  echo "Push refused by the private names check above." >&2
+  exit 1
+fi
+
+# projord.com's posts about Panoram stay true (scripts/posts-check.sh).
+if ! printf '%s\n' "$changed" | sort -u | sh "$top/scripts/posts-check.sh" ${release:+--release}; then
+  echo "Push refused: projord.com's posts first." >&2
+  exit 1
+fi
+
+# Key names follow PROVIDER_PURPOSE_KIND and every secret the code reads is listed (projord-ops keys:check).
+ops="$(cd "$(git rev-parse --git-common-dir)/../.." && pwd)/projord-ops/bin/check.js"
+if [ -f "$ops" ] && command -v node >/dev/null 2>&1; then
+  if ! out=$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_QUARANTINE_PATH \
+      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd "$(dirname "$ops")/.." && node bin/check.js 2>&1); then
+    printf '%s\n' "$out" | tail -20 >&2
+    echo "Push refused by projord-ops keys:check above." >&2
+    exit 1
+  fi
+fi

@@ -1,0 +1,30 @@
+# Commit rules on every push and pull request (scripts/commit-rules.py): short subjects, no
+# attribution, a Legal-check line when the files behind the legal pages change, and only Gate's
+# publish step changing the open model's sentences or CHECKED_TOOLS.
+name: rules
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Commit rules
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD~1; fi
+          python scripts/commit-rules.py --range "$BASE..HEAD" --facts \
+            --legal '^(src/(telemetry|tester|recorder|logs|lessons|account|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)'
