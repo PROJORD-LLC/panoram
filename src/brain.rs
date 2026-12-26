@@ -6,7 +6,7 @@
 //! - OpenAI (Responses API) and Gemini: a `computer` function with the same action vocabulary.
 
 use crate::config::{Provider, RunSettings};
-use crate::llm::{self, post_json};
+use crate::llm;
 use crate::screen::mime_of;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -385,8 +385,7 @@ impl Anthropic {
             "fallbacks": "default",
             "messages": self.messages,
         });
-        let (url, headers) = llm::anthropic_endpoint(&self.s, Some("server-side-fallback-2026-07-01"))?;
-        let v = post_json(&url, &llm::refs(&headers), &body)?;
+        let v = llm::post(&self.s, || llm::anthropic_endpoint(&self.s, Some("server-side-fallback-2026-07-01")), &body)?;
 
         let content = v["content"].clone();
         // Keep the assistant turn exactly as returned (thinking blocks included).
@@ -503,9 +502,8 @@ impl OpenAi {
 
     fn call(&mut self, input: Value) -> Result<Turn> {
         let body = self.body(input);
-        let (url, headers) = llm::openai_endpoint(&self.s)?;
         // Kept only once this answer is back: a failed or abandoned request leaves the chain as it was.
-        let v = post_json(&url, &llm::refs(&headers), &body)?;
+        let v = llm::post(&self.s, || llm::openai_endpoint(&self.s), &body)?;
         self.previous = v["id"].as_str().map(str::to_string);
 
         let mut turn = Turn {
