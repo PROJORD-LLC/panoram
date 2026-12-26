@@ -60,8 +60,8 @@ pub const SONNET: &str = "claude-sonnet-5-5";
 
 /// Projord's own model, as Panoram asks for it: open-weight vision models Projord hosts, through
 /// the relay's `/api/ai/projord/` route (projord-accounts docs/PROJORD-MODEL.md). They speak the
-/// OpenAI Chat Completions format, as a model on this computer does. Projord serves three
-/// (projord-lite, projord-standard and projord-max, least to most complex); asked for
+/// OpenAI Chat Completions format, as a model on this computer does. Projord serves two
+/// (projord-lite and projord-standard, less and more complex); asked for
 /// `projord-auto`, its server decides which answers each request, from the request and the
 /// [`Hint`] sent with it. The reply names the one that answered ([`answered`]).
 pub const OWN_MODEL: &str = "projord-auto";
