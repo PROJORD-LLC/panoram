@@ -2422,6 +2422,105 @@ fn spot_path() -> std::path::PathBuf {
     crate::config::app_dir().join("bar.json")
 }
 
+/// While shown but still, how often to look at the pointer (for hovering): nothing is drawn.
+const REST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// One step of the bar, the same on every platform, after the window's own clicks are handled:
+/// voice commands, moving off what matters, the intro, the usage ring and signals, the animation,
+/// a fresh look at the screen when it opens (`recheck`: the work area and the reduce-motion
+/// setting), the checkout's room, publishing the orb, saving the spot and hovering. `(mx, my)` is
+/// the pointer. Returns whether the window should take the mouse: the bar is being dragged, or
+/// the pointer is over it while Panoram isn't acting.
+#[allow(clippy::too_many_arguments)]
+fn tick(
+    bar: &mut Bar,
+    dt: f32,
+    (mx, my): (f32, f32),
+    busy: bool,
+    voice: &crate::meter::VoiceMeter,
+    captions: &crate::ui_state::Captions,
+    area: &mut Area,
+    recheck: impl FnOnce() -> (Area, bool),
+) -> bool {
+    if let Some(cmd) = captions.take_command() {
+        bar.apply(cmd);
+        if cmd != BarCommand::Clear {
+            bar.placed();
+        }
+    }
+    match take_uncover() {
+        Some(Uncover::Off(r)) => {
+            bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
+        }
+        Some(Uncover::To(top, col)) => {
+            bar.uncover_to(top, col, bar.hit(mx, my));
+        }
+        None => {}
+    }
+    if let Some((hold, first)) = take_intro() {
+        bar.intro(hold, first);
+    }
+    let was_shown = bar.shown();
+    bar.set_usage(crate::orb::usage_left());
+    bar.set_signals(crate::orb::read());
+    bar.leaving = LEAVING.load(std::sync::atomic::Ordering::SeqCst);
+    bar.step(dt, voice.read(), busy, &captions.get_full());
+    if bar.shown() && !was_shown {
+        // Opening: the screen or the motion setting may have changed while hidden.
+        let (a, reduce) = recheck();
+        if (a.l, a.t, a.r, a.b) != (area.l, area.t, area.r, area.b) {
+            *area = a;
+            bar.set_area(a);
+        }
+        bar.reduce = reduce;
+    }
+    // The checkout's window goes where the bar made room for it (checkout.rs).
+    if crate::widgets::checkout::is_open() {
+        crate::widgets::checkout::place(bar.checkout_rect());
+    }
+    publish(bar);
+    if bar.take_spot_changed() {
+        let _ = std::fs::write(spot_path(), bar.saved_spot());
+    }
+    // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
+    let over = bar.hit(mx, my);
+    bar.set_hover(over && !busy);
+    bar.dragging() || (over && !busy)
+}
+
+/// The frame's size in pixels for the bar's `rect`, kept within the buffer's `max_w` x `max_h`.
+fn frame_size(rect: (i32, i32, i32, i32), max_w: usize, max_h: usize) -> (usize, usize) {
+    ((rect.2.max(1) as usize).min(max_w), (rect.3.max(1) as usize).min(max_h))
+}
+
+/// How long the loop sleeps: until the next frame while animating (every frame while `every_frame`,
+/// so a quick click isn't missed), until the bar's next deadline while it's shown but still (looking
+/// at the pointer every REST_POLL), else until the next of `timers` (an hour when there are none).
+/// `started` is when this pass of the loop began.
+fn next_wait<'a>(
+    bar: &Bar,
+    started: std::time::Instant,
+    animating: bool,
+    every_frame: bool,
+    on_screen: bool,
+    timers: impl Iterator<Item = &'a std::time::Instant>,
+) -> std::time::Duration {
+    use std::time::Duration;
+    if animating || every_frame {
+        (if every_frame { FRAME } else { bar.frame_gap(FRAME) }).saturating_sub(started.elapsed())
+    } else if on_screen {
+        let due = bar
+            .next_deadline()
+            .and_then(|s| Duration::try_from_secs_f32(s).ok())
+            .map_or(REST_POLL, |d| d.min(REST_POLL));
+        due.max(Duration::from_millis(1))
+    } else {
+        let next = timers.min().map(|t| t.saturating_duration_since(started));
+        next.unwrap_or(Duration::from_secs(3600))
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{spot_path, Area, Bar};
@@ -2476,9 +2575,6 @@ mod imp {
     /// A game takes exclusive full screen a moment to a few seconds after it comes to the front.
     const CHECK_AFTER: [Duration; 4] =
         [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(12)];
-    /// While shown but still, how often to look at the pointer (for hovering): nothing is drawn.
-    const REST_POLL: Duration = Duration::from_millis(50);
-    const FRAME: Duration = Duration::from_millis(16);
 
     /// The pointer is over the bar (and Panoram isn't acting), or the bar is being dragged: the
     /// window takes the mouse.
@@ -2731,50 +2827,7 @@ mod imp {
                     crate::connect::open_page(url);
                 }
             }
-            if let Some(cmd) = captions.take_command() {
-                bar.apply(cmd);
-                if cmd != crate::ui_state::BarCommand::Clear {
-                    bar.placed();
-                }
-            }
-            match super::take_uncover() {
-                Some(super::Uncover::Off(r)) => {
-                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
-                }
-                Some(super::Uncover::To(top, col)) => {
-                    bar.uncover_to(top, col, bar.hit(mx, my));
-                }
-                None => {}
-            }
-            if let Some((hold, first)) = super::take_intro() {
-                bar.intro(hold, first);
-            }
-            let was_shown = bar.shown();
-            bar.set_usage(crate::orb::usage_left());
-            bar.set_signals(crate::orb::read());
-            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
-            bar.step(dt, voice.read(), busy, &captions.get_full());
-            if bar.shown() && !was_shown {
-                // Opening: the screen or the motion setting may have changed while hidden.
-                let a = work_area();
-                if (a.l, a.t, a.r, a.b) != (area.l, area.t, area.r, area.b) {
-                    area = a;
-                    bar.set_area(a);
-                }
-                bar.reduce = reduce_motion();
-            }
-            // The checkout's window goes where the bar made room for it (checkout.rs).
-            if crate::widgets::checkout::is_open() {
-                crate::widgets::checkout::place(bar.checkout_rect());
-            }
-            super::publish(&bar);
-            if bar.take_spot_changed() {
-                let _ = std::fs::write(spot_path(), bar.saved_spot());
-            }
-            // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
-            let over = bar.hit(mx, my);
-            bar.set_hover(over && !busy);
-            let hot = bar.dragging() || (over && !busy);
+            let hot = super::tick(&mut bar, dt, (mx, my), busy, voice, captions, &mut area, || (work_area(), reduce_motion()));
             if hot != HOT.swap(hot, Ordering::Relaxed) {
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let ex = if hot { ex & !(WS_EX_TRANSPARENT as isize) } else { ex | WS_EX_TRANSPARENT as isize };
@@ -2827,8 +2880,7 @@ mod imp {
                     // Draw only when something changed.
                     if animating || drawn != Some(rect) {
                         let (fx, fy) = (rect.0, rect.1);
-                        let fw = (rect.2.max(1) as usize).min(max_w);
-                        let fh = (rect.3.max(1) as usize).min(max_h);
+                        let (fw, fh) = super::frame_size(rect, max_w, max_h);
                         frame.clear();
                         frame.resize(fw * fh * 4, 0);
                         bar.render(&mut frame, fw, fh, fx as f32, fy as f32);
@@ -2865,18 +2917,8 @@ mod imp {
             }
 
             // Sleep until the next frame, the next check, or a change.
-            let wait = if animating {
-                bar.frame_gap(FRAME).saturating_sub(now.elapsed())
-            } else if on_screen {
-                let due = bar
-                    .next_deadline()
-                    .and_then(|s| Duration::try_from_secs_f32(s).ok())
-                    .map_or(REST_POLL, |d| d.min(REST_POLL));
-                due.max(Duration::from_millis(1))
-            } else {
-                let next = raise_at.iter().chain(check_at.iter()).min().map(|t| t.saturating_duration_since(now));
-                next.unwrap_or(Duration::from_secs(3600))
-            };
+            // Clicks arrive as window messages, so the pointer needn't be watched every frame.
+            let wait = super::next_wait(&bar, now, animating, false, on_screen, raise_at.iter().chain(check_at.iter()));
             if !wait.is_zero() {
                 MsgWaitForMultipleObjects(1, &event, 0, wait.as_millis().min(u32::MAX as u128) as u32, QS_ALLINPUT);
             }
@@ -2936,10 +2978,6 @@ mod other {
         }
     }
 
-    /// While shown but still, how often to look at the pointer (for hovering): nothing is drawn.
-    /// Over the bar, every frame, so a quick click isn't missed between looks.
-    const REST_POLL: Duration = Duration::from_millis(50);
-    const FRAME: Duration = Duration::from_millis(16);
     /// When a program comes to the front, the bar goes back on top then, and again shortly after
     /// (as on Windows: a game often goes full screen a moment after it's in front).
     const RAISE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_millis(300), Duration::from_millis(1500)];
@@ -3098,46 +3136,7 @@ mod other {
                     crate::connect::open_page(url);
                 }
             }
-            if let Some(cmd) = captions.take_command() {
-                bar.apply(cmd);
-                if cmd != crate::ui_state::BarCommand::Clear {
-                    bar.placed();
-                }
-            }
-            match super::take_uncover() {
-                Some(super::Uncover::Off(r)) => {
-                    bar.uncover(r.map(|v| v as f32), bar.hit(mx, my));
-                }
-                Some(super::Uncover::To(top, col)) => {
-                    bar.uncover_to(top, col, bar.hit(mx, my));
-                }
-                None => {}
-            }
-            if let Some((hold, first)) = super::take_intro() {
-                bar.intro(hold, first);
-            }
-            let was_shown = bar.shown();
-            bar.set_usage(crate::orb::usage_left());
-            bar.set_signals(crate::orb::read());
-            bar.leaving = super::LEAVING.load(std::sync::atomic::Ordering::SeqCst);
-            bar.step(dt, voice.read(), busy, &captions.get_full());
-            if bar.shown() && !was_shown {
-                // Opening: the screen or the motion setting may have changed while hidden.
-                let a = win.area();
-                if (a.l, a.t, a.r, a.b) != (area.l, area.t, area.r, area.b) {
-                    area = a;
-                    bar.set_area(a);
-                }
-                bar.reduce = win.reduce_motion();
-            }
-            super::publish(&bar);
-            if bar.take_spot_changed() {
-                let _ = std::fs::write(spot_path(), bar.saved_spot());
-            }
-            // Over the bar and Panoram isn't acting: take clicks there and hold what's shown.
-            let over = bar.hit(mx, my);
-            bar.set_hover(over && !busy);
-            hot = bar.dragging() || (over && !busy);
+            hot = super::tick(&mut bar, dt, (mx, my), busy, voice, captions, &mut area, || (win.area(), win.reduce_motion()));
             // Where the window takes the mouse. A window that learns where the pointer is only
             // while it's over the window (Linux) takes it over the whole bar whenever Panoram
             // isn't acting; the others only once the pointer is there, as on Windows.
@@ -3200,8 +3199,7 @@ mod other {
                     // Draw only when something changed.
                     if animating || drawn != Some(rect) || !on_screen {
                         let (fx, fy) = (rect.0, rect.1);
-                        let fw = (rect.2.max(1) as usize).min(max_w);
-                        let fh = (rect.3.max(1) as usize).min(max_h);
+                        let (fw, fh) = super::frame_size(rect, max_w, max_h);
                         frame.clear();
                         frame.resize(fw * fh * 4, 0);
                         bar.render(&mut frame, fw, fh, fx as f32, fy as f32);
@@ -3220,18 +3218,8 @@ mod other {
             }
 
             // Sleep until the next frame, the next check, or a change.
-            let wait = if animating || hot {
-                (if hot { FRAME } else { bar.frame_gap(FRAME) }).saturating_sub(now.elapsed())
-            } else if on_screen {
-                let due = bar
-                    .next_deadline()
-                    .and_then(|s| Duration::try_from_secs_f32(s).ok())
-                    .map_or(REST_POLL, |d| d.min(REST_POLL));
-                due.max(Duration::from_millis(1))
-            } else {
-                let next = raise_at.iter().min().map(|t| t.saturating_duration_since(now));
-                next.unwrap_or(Duration::from_secs(3600))
-            };
+            // Over the bar, every frame: the pointer is read, so a quick click isn't missed between looks.
+            let wait = super::next_wait(&bar, now, animating, hot, on_screen, raise_at.iter());
             if !wait.is_zero() {
                 sleep(wait);
             }
