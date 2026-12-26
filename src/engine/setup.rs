@@ -531,6 +531,18 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
                 }
             }
         }
+        // "It's pronounced Muhammad" about the name being checked: Pano learns how it sounds and
+        // checks that; kept, it's a yes to the name too.
+        let picked = match (&checking, picked) {
+            (Some((n, _)), None) if profile::corrects_sound(&heard.text, n) => {
+                match learn_name_sound(ui, rx, say, running, n, heard.audio.clone(), &heard.text) {
+                    Learned::Kept => Some(Confirm::Yes),
+                    Learned::Off => return,
+                    Learned::NotKept => Some(Confirm::Unclear),
+                }
+            }
+            (_, p) => p,
+        };
         match checking.clone() {
             Some((n, account)) => match picked.map(Some).unwrap_or_else(|| profile::understood(&heard.text, &n)) {
                 None => {
@@ -563,7 +575,8 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
                         ask(&profile::check_back(&m, &heard.text, checks));
                         checking = Some((m, false));
                     }
-                    Confirm::Unclear => {
+                    // Handled above; reached only through the setup model's own pick.
+                    Confirm::Sound | Confirm::Unclear => {
                         unclear += 1;
                         ask(&if unclear % 2 == 1 {
                             format!("Sorry, I missed that. Should I call you {n}?")
@@ -585,6 +598,137 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
                     ask("Sorry, I didn't catch that. What should I call you? You can spell it if that's easier.")
                 }
             },
+        }
+    }
+}
+
+/// Said once how the user says their name is kept (own_words.rs).
+pub(super) const SOUND_KEPT: &str = "Got it. I'll say it that way from now on.";
+
+#[derive(PartialEq, Eq, Debug)]
+pub(super) enum Learned {
+    /// They said yes to the name said their way: kept.
+    Kept,
+    /// Not kept: they gave up, went quiet, or the name couldn't be heard.
+    NotKept,
+    /// Panoram was turned off meanwhile.
+    Off,
+}
+
+/// Learns how the user says their name from what they just said (`audio`, `text`), with the phone
+/// recognizer (phones/), says the name back that way and asks if it's right. A yes keeps it; a no
+/// asks them to say it again. The spelling never changes.
+pub(super) fn learn_name_sound(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn Fn(&str), running: &Arc<AtomicBool>, name: &str, audio: Vec<f32>, text: &str) -> Learned {
+    use crate::profile::{confirm, Confirm};
+    let ask = |line: &str| {
+        let line = crate::lang::tr(line).into_owned();
+        ui.notice(line.clone(), Tone::Normal, &[]);
+        say(&line);
+    };
+    let listen = Listen { rx, ui, running, setup: false, talked_over: true, doubtful: false };
+    // The next answer, or how this ends without one.
+    let next = || -> Result<ears::Heard, Learned> {
+        loop {
+            match next_answer(&listen, Some(Duration::from_secs(60))) {
+                Next::Heard(h) => {
+                    if base_command(ui, &h.text, say) {
+                        continue;
+                    }
+                    ui.user(h.text.clone());
+                    if router::is_stop_phrase(&h.text) || crate::name::is_cancel(&h.text) {
+                        ui.close_notice();
+                        return Err(Learned::NotKept);
+                    }
+                    return Ok(h);
+                }
+                Next::Idle => {
+                    ui.close_notice();
+                    return Err(Learned::NotKept);
+                }
+                Next::Off(_) => {
+                    sleep_by_voice(running);
+                    return Err(Learned::Off);
+                }
+                Next::Gone => return Err(Learned::Off),
+            }
+        }
+    };
+    let (mut audio, mut text) = (audio, text.to_string());
+    let (mut misses, mut unclear) = (0usize, 0usize);
+    loop {
+        // The name as the speech model spelled it this time ("Mohammed" for "Muhammad").
+        let spelled = crate::profile::heard_name(&text).filter(|h| crate::profile::close_name(h, name)).unwrap_or_else(|| name.to_string());
+        let learned = {
+            let _busy = ui.working("Listening to how you say your name");
+            crate::phones::learn(&audio, &text, &spelled)
+        };
+        let sounds = match learned {
+            Ok(Some(sounds)) => sounds,
+            Ok(None) if misses < 2 => {
+                misses += 1;
+                crate::orb::unclear();
+                ask("Sorry, I didn't catch your name. Could you say just your name?");
+                match next() {
+                    Ok(h) => (audio, text) = (h.audio, h.text),
+                    Err(end) => return end,
+                }
+                continue;
+            }
+            Ok(None) => {
+                ask("Sorry, I couldn't hear it well enough. I'll keep saying it the way I did.");
+                return Learned::NotKept;
+            }
+            Err(e) => {
+                ui.log(format!("Couldn't learn how the name sounds: {e:#}"));
+                ask("Sorry, I can't learn how names sound right now.");
+                return Learned::NotKept;
+            }
+        };
+        ui.log(format!("Heard how the name is said ({} sounds).", sounds.chars().count()));
+        crate::own_words::trial(name, &sounds);
+        ask(&format!("{name}. Did I say it right?"));
+        // The answer to the name said that way.
+        loop {
+            let heard = match next() {
+                Ok(h) => h,
+                Err(end) => {
+                    crate::own_words::end_trial();
+                    return end;
+                }
+            };
+            match confirm(&heard.text, name) {
+                Confirm::Yes => {
+                    crate::own_words::end_trial();
+                    crate::own_words::set(name, &sounds, true);
+                    ui.log("Kept how the name is said, on this computer.");
+                    return Learned::Kept;
+                }
+                // Said again, their way: heard anew.
+                Confirm::Sound => {
+                    crate::own_words::end_trial();
+                    (audio, text) = (heard.audio, heard.text);
+                    break;
+                }
+                Confirm::No | Confirm::Instead(_) => {
+                    crate::own_words::end_trial();
+                    ask("Okay, could you say your name once more?");
+                    match next() {
+                        Ok(h) => (audio, text) = (h.audio, h.text),
+                        Err(end) => return end,
+                    }
+                    break;
+                }
+                Confirm::Unclear => {
+                    unclear += 1;
+                    crate::orb::unclear();
+                    if unclear > 2 {
+                        crate::own_words::end_trial();
+                        ui.close_notice();
+                        return Learned::NotKept;
+                    }
+                    ask(&format!("Sorry, was that a yes or a no for {name}?"));
+                }
+            }
         }
     }
 }
@@ -666,6 +810,11 @@ pub(super) fn rename_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &d
                     ask(&check_back(&m, &heard.text, checks));
                     checks += 1;
                     checking = Some(m);
+                }
+                // Pano's own name said again: checked back the same way.
+                Confirm::Sound => {
+                    ask(&check_back(&n, &heard.text, checks));
+                    checks += 1;
                 }
                 // A new name said on its own ("Maxine") is a correction too.
                 Confirm::Unclear => match name::answer(&heard.text).filter(|m| !m.eq_ignore_ascii_case(&n)) {

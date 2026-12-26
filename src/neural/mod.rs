@@ -8,7 +8,7 @@ pub mod awake;
 mod cpu;
 mod gpu;
 mod graph;
-mod onnx;
+pub(crate) mod onnx;
 pub mod kokoro;
 pub mod quant;
 pub mod speech;

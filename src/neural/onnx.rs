@@ -99,12 +99,19 @@ pub struct Tensor {
     pub dims: Vec<usize>,
     /// Float tensors' values.
     pub floats: Vec<f32>,
-    /// Whole-number tensors' values (shapes and axes).
+    /// Whole-number tensors' values (shapes and axes; also 8-bit unsigned and true/false ones).
     pub ints: Vec<i64>,
+    /// 8-bit signed tensors' values (the weights of a model stored as whole numbers, phones/).
+    pub int8: Vec<i8>,
+    /// ONNX's number type (1 float, 2 uint8, 3 int8, 7 int64, 9 bool).
+    pub kind: u64,
 }
 
 const FLOAT: u64 = 1;
+const UINT8: u64 = 2;
+const INT8: u64 = 3;
 const INT64: u64 = 7;
+const BOOL: u64 = 9;
 
 fn tensor(b: &[u8]) -> Result<Tensor> {
     let mut t = Tensor::default();
@@ -119,6 +126,8 @@ fn tensor(b: &[u8]) -> Result<Tensor> {
             }
             (2, Field::Varint(v)) => kind = v,
             (4, f) => floats(&f, &mut t.floats)?,
+            // int32_data: where small whole numbers (8-bit, true/false) go without raw bytes.
+            (5, f) => ints(&f, &mut t.ints)?,
             (7, f) => ints(&f, &mut t.ints)?,
             (8, Field::Bytes(b)) => t.name = text(b),
             (9, Field::Bytes(b)) => raw = Some(b),
@@ -130,11 +139,16 @@ fn tensor(b: &[u8]) -> Result<Tensor> {
         match kind {
             FLOAT => t.floats = raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
             INT64 => t.ints = raw.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect(),
+            UINT8 | BOOL => t.ints = raw.iter().map(|&b| b as i64).collect(),
+            INT8 => t.int8 = raw.iter().map(|&b| b as i8).collect(),
             k => bail!("unsupported number type {k} in model file"),
         }
-    } else if kind != FLOAT && kind != INT64 {
+    } else if kind == INT8 {
+        t.int8 = t.ints.drain(..).map(|v| v as i8).collect();
+    } else if !matches!(kind, FLOAT | INT64 | UINT8 | BOOL) {
         bail!("unsupported number type {kind} in model file");
     }
+    t.kind = kind;
     Ok(t)
 }
 
@@ -236,7 +250,7 @@ pub struct Io {
     pub dims: Vec<usize>,
 }
 
-fn io(b: &[u8]) -> Result<Io> {
+fn io(b: &[u8], dynamic: bool) -> Result<Io> {
     let mut name = String::new();
     let mut dims = vec![];
     for f in fields(b) {
@@ -254,6 +268,8 @@ fn io(b: &[u8]) -> Result<Io> {
                                         for f in fields(dim) {
                                             match f? {
                                                 (1, Field::Varint(x)) => v = Some(x as usize),
+                                                // A size that changes (dim_param) is 0 where it's allowed.
+                                                (2, Field::Bytes(_)) if dynamic => v = Some(0),
                                                 (2, Field::Bytes(p)) => bail!("{name} has a size that isn't fixed ({})", text(p)),
                                                 _ => {}
                                             }
@@ -281,6 +297,15 @@ pub struct Model {
 }
 
 pub fn parse(b: &[u8]) -> Result<Model> {
+    parse_with(b, false)
+}
+
+/// The same, allowing inputs and outputs whose sizes change from run to run (0 in their dims).
+pub fn parse_dynamic(b: &[u8]) -> Result<Model> {
+    parse_with(b, true)
+}
+
+fn parse_with(b: &[u8], dynamic: bool) -> Result<Model> {
     let mut graph = None;
     for f in fields(b) {
         if let (7, Field::Bytes(g)) = f? {
@@ -293,8 +318,8 @@ pub fn parse(b: &[u8]) -> Result<Model> {
         match f? {
             (1, Field::Bytes(b)) => m.nodes.push(node(b)?),
             (5, Field::Bytes(b)) => m.weights.push(tensor(b)?),
-            (11, Field::Bytes(b)) => m.inputs.push(io(b)?),
-            (12, Field::Bytes(b)) => m.outputs.push(io(b)?),
+            (11, Field::Bytes(b)) => m.inputs.push(io(b, dynamic)?),
+            (12, Field::Bytes(b)) => m.outputs.push(io(b, dynamic)?),
             _ => {}
         }
     }

@@ -639,7 +639,7 @@ impl Fft {
         Fft { n, cos, sin }
     }
 
-    fn run(&self, re: &mut [f64], im: &mut [f64]) {
+    pub(crate) fn run(&self, re: &mut [f64], im: &mut [f64]) {
         let n = self.n;
         let mut j = 0;
         for i in 1..n {

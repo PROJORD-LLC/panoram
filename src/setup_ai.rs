@@ -346,6 +346,8 @@ fn set_phrase(step: &Step, text: &str) -> Option<Tool> {
             Confirm::Yes => Some(Tool::Yes),
             Confirm::No => Some(Tool::No),
             Confirm::Instead(m) => Some(Tool::Name(m)),
+            // The same name said their way (engine.rs learns its sound): the name stands.
+            Confirm::Sound => Some(Tool::Name(n.clone())),
             Confirm::Unclear if profile::is_skip(text) => Some(Tool::SkipName),
             Confirm::Unclear => None,
         },
@@ -613,6 +615,7 @@ mod tests {
                 Some(Confirm::Yes) => "yes".into(),
                 Some(Confirm::No) => "no".into(),
                 Some(Confirm::Instead(m)) => format!("name:{}", m.to_lowercase()),
+                Some(Confirm::Sound) => format!("name:{}", n.to_lowercase()),
                 Some(Confirm::Unclear) => "nothing".into(),
             },
         }
