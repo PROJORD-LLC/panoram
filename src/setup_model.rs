@@ -94,7 +94,34 @@ pub fn model() -> Option<&'static Model> {
     if std::env::var_os("PANORAM_SETUP_MODEL").is_some() {
         return from_file();
     }
-    approved().then(candidate).flatten()
+    from_update().or_else(|| approved().then(candidate).flatten())
+}
+
+/// Whether a setup model has a head for each setup step holding exactly that step's tools.
+pub(crate) fn fits(m: &Model) -> bool {
+    crate::setup_ai::every_step().iter().all(|step| {
+        let allowed = crate::setup_ai::allowed(step);
+        m.labels(crate::setup_ai::head(step)).is_some_and(|l| l.len() == allowed.len() && l.iter().zip(&allowed).all(|(a, b)| a == b))
+    })
+}
+
+/// A newer version from Projord's signed model updates (model_update.rs), taken at the start and
+/// used only when it loads with a head for each setup step holding exactly that step's tools.
+/// Without one, setup uses the version built in, which works offline.
+fn from_update() -> Option<&'static Model> {
+    static M: OnceLock<Option<Model>> = OnceLock::new();
+    M.get_or_init(|| {
+        crate::model_update::take(&crate::model_update::SETUP);
+        let path = crate::model_update::file(&crate::model_update::SETUP, "setup.bin")?;
+        let m = std::fs::read(&path).ok().and_then(|b| Model::parse(&b)).filter(fits);
+        if m.is_none() {
+            crate::model_update::refuse(&crate::model_update::SETUP, &anyhow::anyhow!("setup.bin doesn't have every step's head"));
+        } else {
+            crate::logs::append("setup model", "using a newer version of Pano's setup model from Projord");
+        }
+        m
+    })
+    .as_ref()
 }
 
 #[cfg(test)]

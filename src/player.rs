@@ -798,7 +798,7 @@ impl Seen {
 /// The guard's reads can run back to back while a game's middle keeps moving. At the lowest
 /// priority they use only processor time the game and Panoram's voice leave free, so the guard
 /// never slows the game; a busy processor delays a check instead of the game.
-fn lowest_priority() {
+pub(crate) fn lowest_priority() {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};

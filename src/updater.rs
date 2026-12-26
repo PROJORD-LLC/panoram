@@ -580,7 +580,7 @@ fn update_dir() -> PathBuf {
 }
 
 /// Compares dotted version numbers ("0.10.0" > "0.9.3"). Pre-release suffixes are ignored.
-fn is_newer(candidate: &str, current: &str) -> bool {
+pub(crate) fn is_newer(candidate: &str, current: &str) -> bool {
     let parse = |v: &str| -> Vec<u64> {
         v.split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect()
     };

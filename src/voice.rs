@@ -281,26 +281,52 @@ pub fn old_computer() -> bool {
     OLD_COMPUTER.load(Ordering::Relaxed)
 }
 
-/// The voice model, loaded once for the whole run (it's large, and every voice uses it).
-static MODEL: std::sync::OnceLock<Result<Arc<crate::voices::Model>, String>> = std::sync::OnceLock::new();
+/// The voice model, loaded once (it's large, and every voice uses it) and again only when a newer
+/// version from Projord goes into use (model_update.rs).
+static MODEL: std::sync::Mutex<Option<Result<Arc<crate::voices::Model>, String>>> = std::sync::Mutex::new(None);
 
 /// The model, downloading and loading it the first time. `status` hears progress.
+///
+/// Between replies, a newer version that's ready loads in the background and takes over once it's
+/// loaded. A reply holds the model it started with to its end, so a reply never changes voice
+/// part way, and nothing waits for the new one.
 pub fn model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, String> {
-    MODEL
-        .get_or_init(|| {
-            let dir = crate::voices::dir();
-            crate::voices::ensure(&dir, status).map_err(|e| format!("couldn't download Pano's voice: {e:#}"))?;
-            let lang = crate::lang::current();
-            if lang.code != "en" {
-                crate::voices::ensure_pack(lang.code, status).map_err(|e| format!("couldn't download Pano's {} voice: {e:#}", lang.english_name))?;
+    let loaded = MODEL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.is_ok());
+    if loaded && crate::model_update::take(&crate::model_update::VOICE) {
+        let _ = std::thread::Builder::new().name("voice-update".into()).spawn(|| {
+            if let Ok(m) = load_model(&|_| {}) {
+                *MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(m));
             }
-            let t = Instant::now();
-            let m = crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?;
-            m.warm(&voice());
-            crate::logs::append("voice", &format!("voice model loaded in {:.2} s", t.elapsed().as_secs_f32()));
-            Ok(Arc::new(m))
-        })
-        .clone()
+        });
+    }
+    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    if m.is_none() {
+        *m = Some(load_model(status));
+    }
+    m.clone().unwrap_or_else(|| Err("Pano's voice isn't loaded".into()))
+}
+
+fn load_model(status: &dyn Fn(String)) -> Result<Arc<crate::voices::Model>, String> {
+    let dir = crate::voices::dir();
+    crate::voices::ensure(&dir, status).map_err(|e| format!("couldn't download Pano's voice: {e:#}"))?;
+    let lang = crate::lang::current();
+    if lang.code != "en" {
+        crate::voices::ensure_pack(lang.code, status).map_err(|e| format!("couldn't download Pano's {} voice: {e:#}", lang.english_name))?;
+    }
+    let t = Instant::now();
+    // A newer version of the voice's weights from Projord, else the shipped one.
+    let update = crate::model_update::file(&crate::model_update::VOICE, "kokoro.safetensors");
+    let m = match update.map(|w| crate::voices::Model::load_with(&dir, &w)) {
+        Some(Ok(m)) => m,
+        Some(Err(e)) => {
+            crate::model_update::refuse(&crate::model_update::VOICE, &e);
+            crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?
+        }
+        None => crate::voices::Model::load(&dir).map_err(|e| format!("couldn't load Pano's voice: {e:#}"))?,
+    };
+    m.warm(&voice());
+    crate::logs::append("voice", &format!("voice model loaded in {:.2} s", t.elapsed().as_secs_f32()));
+    Ok(Arc::new(m))
 }
 
 impl Echo {

@@ -323,12 +323,16 @@ fn on_disk(dir: &Path) -> bool {
         .any(|set| set.iter().all(crate::fetch::is_checked))
 }
 
-/// The folder Pano hears with, as things stand: the speech model when it's on the computer;
+/// The folder Pano hears with, as things stand: a newer version from Projord's signed model
+/// updates once it's in use (model_update.rs); else the speech model when it's on the computer;
 /// before that, an older copy's base.en while there is one. PANORAM_SPEECH_DIR picks another
 /// folder (for measurements such as `--wake-check`).
 pub fn hearing_dir() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("PANORAM_SPEECH_DIR") {
         return dir.into();
+    }
+    if let Some(dir) = crate::model_update::active(&crate::model_update::HEARING) {
+        return dir;
     }
     let models = crate::config::models_dir();
     let (dir, old) = (models.join(DIR), models.join(OLD_DIR));
@@ -342,8 +346,12 @@ pub fn hearing_dir() -> std::path::PathBuf {
 /// computer it downloads first (copied from the full build when it carries it). An older copy
 /// still on base.en (English as its default), or on the half-precision copy, hears with that now
 /// while the download runs in the background, and changes over at the next start. base.en and the
-/// half copy are removed only once what replaces them is on disk and checked ([`tidy`]).
+/// half copy are removed only once what replaces them is on disk and checked ([`tidy`]). A newer
+/// version from Projord in use (model_update.rs) is heard with as it is.
 pub fn ready(ui: &UiHandle) -> Result<std::path::PathBuf> {
+    if let Some(dir) = crate::model_update::active(&crate::model_update::HEARING) {
+        return Ok(dir);
+    }
     let dir = crate::config::models_dir().join(DIR);
     std::fs::create_dir_all(&dir)?;
     tidy(&dir);

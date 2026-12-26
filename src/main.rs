@@ -41,6 +41,7 @@ mod settings;
 mod setup_ai;
 mod screen_lock;
 mod setup_model;
+mod model_update;
 mod sleep;
 mod history;
 mod home;
@@ -502,6 +503,18 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--model-check") {
+        let a: Vec<String> = std::env::args().collect();
+        let (name, dir) = (a.get(2).map(String::as_str).unwrap_or(""), a.get(3).map(String::as_str).unwrap_or(""));
+        match model_update::engine_check(name, std::path::Path::new(dir)) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                println!("model check failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--skill-compare") {
         match skill::compare(std::env::args().nth(2).as_deref().unwrap_or("")) {
             Ok(s) => println!("{s}"),
@@ -804,10 +817,15 @@ impl App {
         Self {
             agreeing,
             updater: {
-                // Checked again when the computer is locked or unlocked (screen_lock.rs).
+                // Checked again when the computer is locked or unlocked (screen_lock.rs). Model
+                // updates follow the same events (model_update.rs).
                 let u = updater::Updater::spawn(cc.egui_ctx.clone());
+                model_update::check(true);
                 let again = u.clone();
-                screen_lock::on_change(move || again.check_again());
+                screen_lock::on_change(move || {
+                    again.check_again();
+                    model_update::check(false);
+                });
                 u
             },
             cfg,
@@ -957,6 +975,7 @@ impl App {
         tester::set_asleep(true);
         self.ui.status("Asleep");
         self.updater.check_again();
+        model_update::check(false);
         // A version already installed takes over on the next frame (see update()).
         ctx.request_repaint();
     }
