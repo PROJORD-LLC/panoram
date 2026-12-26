@@ -108,8 +108,17 @@ pub const ROUTER: Kind = Kind { name: "router", shipped: 0, files: &["model.gguf
 /// The setup model: setup-1 ships inside Panoram (setup_model.rs).
 pub const SETUP: Kind = Kind { name: "setup", shipped: 1, files: &["setup.bin"], max_bytes: 50 * MB, swaps: "at the next start" };
 
+/// projord-game, the fast model that plays any game (game.rs): none ships with the app (Panoram
+/// stays small), so it arrives on first use and is checked only once someone has asked Pano to
+/// play ([`wanted`]). Never during a game: a new version goes into use when play next starts.
+pub const PROJORD_GAME: Kind = Kind { name: "projord-game", shipped: 0, files: &["model.bin"], max_bytes: 200 * MB, swaps: "when play next starts" };
+
 /// Every model on this path.
-pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP];
+/// projord-game's gap filler (game.rs `Filler`): a tiny network on the processor, fetched with
+/// projord-game and taken with it when play next starts.
+pub const PROJORD_GAME_FILLER: Kind = Kind { name: "projord-game-filler", shipped: 0, files: &["filler.bin"], max_bytes: 10 * MB, swaps: "when play next starts" };
+
+pub const KINDS: &[&Kind] = &[&HEARING, &VOICE, &VOICEPRINT, &NAME_SOUNDS, &WAKE, &ROUTER, &SETUP, &PROJORD_GAME, &PROJORD_GAME_FILLER];
 
 /// One file of a version.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -563,6 +572,9 @@ pub fn check(first: bool) {
             if crate::neural::awake::playing() {
                 break;
             }
+            if (std::ptr::eq(*kind, &PROJORD_GAME) || std::ptr::eq(*kind, &PROJORD_GAME_FILLER)) && !wanted() {
+                continue;
+            }
             if let Err(e) = s.check(kind, &server, MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
                 log(&format!("{}: {e:#}", kind.name));
             }
@@ -573,6 +585,43 @@ pub fn check(first: bool) {
     if started.is_err() {
         CHECKING.store(false, Ordering::SeqCst);
     }
+}
+
+/// Whether someone on this computer has asked Pano to play a game: only then is projord-game
+/// checked for and downloaded (a mark in the updates folder, kept across starts).
+pub fn wanted() -> bool {
+    !cfg!(test) && crate::config::models_dir().join("updates").join("projord-game.wanted").exists()
+}
+
+/// The first time Pano is asked to play: marks projord-game as wanted and checks for it now, in
+/// the background at low priority, instead of waiting for the next start or sleep. Not while a
+/// game is played, in tests, or while this build has no model key.
+pub fn want_game() -> bool {
+    if cfg!(test) || MODEL_KEYS.is_empty() || crate::neural::awake::playing() {
+        return false;
+    }
+    let dir = crate::config::models_dir().join("updates");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("projord-game.wanted"), b"");
+    if CHECKING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let started = std::thread::Builder::new().name("game model download".into()).spawn(|| {
+        crate::player::lowest_priority();
+        let s = store();
+        for kind in [&PROJORD_GAME, &PROJORD_GAME_FILLER] {
+            if let Err(e) = s.check(kind, &Server::new(), MODEL_KEYS, env!("CARGO_PKG_VERSION")) {
+                log(&format!("{}: {e:#}", kind.name));
+            }
+            s.tidy(kind);
+        }
+        CHECKING.store(false, Ordering::SeqCst);
+    });
+    if started.is_err() {
+        CHECKING.store(false, Ordering::SeqCst);
+        return false;
+    }
+    true
 }
 
 /// `Panoram --model-check <model> <folder>`: loads a candidate's files with this Panoram's own
@@ -625,6 +674,19 @@ pub fn engine_check(name: &str, dir: &Path) -> Result<String> {
                 bail!("setup.bin doesn't have a head with exactly each setup step's tools");
             }
             "every setup step's head has its tools".to_string()
+        }
+        "projord-game" => {
+            let mut net = crate::game::Net::load(&dir.join("model.bin"))?;
+            net.set_instruction("");
+            let m = net.manifest.clone();
+            let frame = vec![128u8; (m.width * m.height * 3) as usize];
+            let d = net.step(&frame)?;
+            format!("one step on a grey frame: {} sub-steps, runs on the {}", d.steps.len(), net.describe())
+        }
+        "projord-game-filler" => {
+            let mut f = crate::game::Filler::load(&dir.join("filler.bin"))?;
+            let v = f.speed(&[(0.1, 0.0); 5], 10.0, 5.0, &[(0.1, 0.0)], &[])?;
+            format!("one step: mouse speed ({:.3}, {:.3}) px/ms, runs on the {}", v.0, v.1, f.describe())
         }
         _ => bail!("no load check for {name}"),
     };
@@ -929,6 +991,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// projord-game: a version that arrives while a game is played goes into use only when play
+    /// next starts (game.rs `model`, called before play begins), never during play.
+    #[test]
+    fn a_game_model_arriving_during_play_is_used_at_the_next_start() {
+        game_flag!(PLAYS, playing);
+        let (k, public) = key(1);
+        let keys = keys(&public);
+        let root = temp();
+        let s = Store::open(root.clone(), playing);
+        let game = |version: u64| {
+            let mut m = manifest(version, version);
+            m["model"] = "projord-game".into();
+            m["files"][0]["name"] = "model.bin".into();
+            doc(&k, "m2", &m)
+        };
+        let fake = Fake::new(game(1));
+        assert!(s.check(&PROJORD_GAME, &fake, &keys, "0.5.2").unwrap());
+        assert!(s.take(&PROJORD_GAME), "the first start takes version 1");
+        // Play starts; version 2 is published meanwhile. Nothing is fetched while it plays.
+        PLAYS.store(true, Ordering::SeqCst);
+        *fake.doc.lock().unwrap() = Some(game(2));
+        let asked = fake.asked.load(Ordering::SeqCst);
+        assert!(!s.check(&PROJORD_GAME, &fake, &keys, "0.5.2").unwrap());
+        assert_eq!(fake.asked.load(Ordering::SeqCst), asked, "the server was asked during play");
+        // Between plays it downloads; a play that has started keeps version 1 to its end.
+        PLAYS.store(false, Ordering::SeqCst);
+        assert!(s.check(&PROJORD_GAME, &fake, &keys, "0.5.2").unwrap());
+        PLAYS.store(true, Ordering::SeqCst);
+        assert!(!s.take(&PROJORD_GAME), "swapped during play");
+        assert_eq!(s.active(&PROJORD_GAME).map(|a| a.0), Some(1));
+        // The next start takes it.
+        PLAYS.store(false, Ordering::SeqCst);
+        assert!(s.take(&PROJORD_GAME));
+        let (v, dir) = s.active(&PROJORD_GAME).unwrap();
+        assert_eq!(v, 2);
+        assert!(dir.join("model.bin").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// The safe points: [`take`] is called only where its model isn't in use, and never from the
     /// play loop (skill.rs, player.rs) or anything a game frame runs.
     #[test]
@@ -942,6 +1043,8 @@ mod tests {
             ("wake.rs", "load", "WAKE"),
             ("router_model/mod.rs", "model", "ROUTER"),
             ("setup_model.rs", "from_update", "SETUP"),
+            ("game.rs", "model", "PROJORD_GAME"),
+            ("game.rs", "model", "PROJORD_GAME_FILLER"),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = vec![];
@@ -970,6 +1073,10 @@ mod tests {
                     }
                     if (rel == "skill.rs" || rel == "player.rs") && line.contains("model_update::") {
                         panic!("{rel} (the play loop) calls into model_update: {}", line.trim());
+                    }
+                    // projord-game takes a new version only where play starts, never in its loop.
+                    if rel == "game.rs" && line.contains("model_update::") && func != "model" && func != "filler" && !t.starts_with("//") {
+                        panic!("game.rs {func}() calls into model_update outside model() and filler(): {}", line.trim());
                     }
                 }
             }

@@ -265,6 +265,7 @@ mod tests {
         let local_only: &[(&str, &str)] = &[
             ("recorder.rs", "the Training Program's and learned models' grabber: tester.rs censors every picture before it's written; skill.rs only feeds it to the model on this computer"),
             ("skill.rs", "a learned model looks at the screen on this computer; nothing is kept or sent"),
+            ("game.rs", "projord-game looks at the game on this computer; nothing is kept or sent"),
             ("eyes.rs", "a 64-pixel thumbnail compared with the last one to notice change; never kept or sent"),
             ("screen_guard/read.rs", "text read around a press on this computer for the check; never kept or sent"),
             ("overlay/windows.rs", "the bar's own see-through background; shown on screen only"),

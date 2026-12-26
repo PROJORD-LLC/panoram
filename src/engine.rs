@@ -1029,6 +1029,8 @@ fn controller(
                 settle(&ui, &tasks);
                 // What was said just before, so a follow-up ("what type?") is about it.
                 q.context = crate::conversation::for_answer(&earlier);
+                // While projord-game plays, the answer knows which game (game.rs).
+                q.context.extend(crate::game::now_playing().map(|g| format!("Playing: {g}")));
                 let asking = crate::give_way::Open::new(&text, spoke_until, heard_mine);
                 let answered = asking.done.clone();
                 crate::give_way::replace(&mut open, asking, was_speaking);

@@ -9,7 +9,8 @@
 //!   named request, so [`ask_for_call`] / [`ask_for_background`] put the same spoken question
 //!   before it runs; [`command_needs_yes`] decides which do.
 //! - The fast game player and learned models, which can't ask: [`fast_press_ok`] (clicks) and
-//!   [`fast_key_press_ok`] (a learned model's keys).
+//!   [`fast_key_press_ok`] (a learned model's keys); before projord-game plays a game anti-cheat
+//!   watches: [`ask_to_play_watched`].
 //!
 //! What decides lives in screen_guard/ (presses, the kinds, permits, the question and the
 //! user's answer) and guard.rs (which commands need a yes). Nothing else asks for a yes before
@@ -54,6 +55,16 @@ pub fn ask_for_call(question: &str, doing: &str) -> anyhow::Result<()> {
 /// (care.rs, a delete: the account switches off at once and is deleted in 30 days).
 pub fn ask_for_background(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, question: &str, doing: &str, timeout: Duration) -> anyhow::Result<()> {
     crate::screen_guard::ask_spoken_from(ui, speak, cancel, question, doing, timeout)
+}
+
+/// Before projord-game plays a game that anti-cheat watches (game.rs): playing is the person's
+/// choice and risk, so it asks once, naming what it found, and only their spoken yes lets it play
+/// that game in that window. Panoram's overlay still never loads into such a game (ingame.rs).
+pub fn ask_to_play_watched(game: &str, found: &str) -> anyhow::Result<()> {
+    crate::screen_guard::ask_spoken(
+        &format!("{game} has anti-cheat ({found}). It may flag or ban your account if I play. Should I play anyway?"),
+        &format!("play {game}, which anti-cheat watches"),
+    )
 }
 
 /// Before the AI opens a page whose address it built (agent.rs `open_page`): asked about only
@@ -170,6 +181,7 @@ mod tests {
             ("hands.rs", "the AI's steps: door::press runs before every one"),
             ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok, and no key is pressed while door::fast_keys_ok says a purchase prompt is up"),
             ("skill.rs", "a learned model: only in its game's window, holding still while that window reads as a checkout, payment, mail or chat window; clicks go through door::fast_press_ok and keys through door::fast_key_press_ok"),
+            ("game.rs", "projord-game: only in its game's window, holding still while that window reads as a checkout, payment, mail or chat window; clicks go through door::fast_press_ok and keys through door::fast_key_press_ok; a game anti-cheat watches only after door::ask_to_play_watched's spoken yes"),
             ("screen_guard/permit.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
             ("stop_signs/look.rs", "Escape and closing a scam page's tab, Panoram's own safety step after the user's yes"),
             ("selftest.rs", "the self-test's Escape"),
