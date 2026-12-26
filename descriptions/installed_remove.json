@@ -72,5 +72,8 @@
   },
   "fact_use": false,
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "approved": true,
+  "rejected": false,
+  "approved_on": "2026-12-25"
 }
