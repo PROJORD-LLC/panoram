@@ -443,7 +443,8 @@ fn controller(
                     ui.clear_caption();
                     continue;
                 }
-                let sure = !h.doubtful && h.mine != Some(false);
+                // Agreeing never counts over Pano's voice (ears.rs talked_over; screen_guard::hear's `sure`).
+                let sure = !h.doubtful && h.mine != Some(false) && !h.over_pano;
                 // Pano answers in the language this was said in (lang/mod.rs).
                 if let Some(l) = h.lang {
                     follow_language(l, &ui);
