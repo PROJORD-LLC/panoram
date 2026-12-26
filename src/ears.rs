@@ -122,11 +122,17 @@ pub(crate) fn is_sound(stt: &mut Stt, pcm16: &[f32], heard: &str, no_speech: f32
 /// How long a short polite word ("thanks") must have a voice's pitch to be taken as said.
 const POLITE_VOICED_MS: usize = 250;
 
-/// A short polite word Whisper also invents from noise ("Thanks."), taken as said when Whisper
-/// rated the sound as speech and it had a voice's pitch long enough: a "thanks" to Pano was
-/// dropped as noise every time (Dec 22, 2026).
-fn said_plainly(heard: &str, pcm16: &[f32], no_speech: f32) -> bool {
-    whisper::is_polite_word(heard) && no_speech < NO_SPEECH_MAX && voiced_ms(pcm16) >= POLITE_VOICED_MS
+/// A short word Whisper also invents from noise ("Thanks.", "Okay."), taken as said when Whisper
+/// rated the sound as speech and either it's a polite word with a voice's pitch long enough (a
+/// "thanks" to Pano was dropped as noise every time, Dec 22, 2026), or one of Pano's timers or
+/// alarms is ringing (`ringing`). A ring waits for a reply, and the routers judge what was said
+/// with the ring in their requests: the owner's "Okay." to a ringing timer, rated 0.16, was
+/// dropped here and the ring kept going (Dec 26, 2026). A sound Whisper rated as no speech, or
+/// wrote as a note ("[Music]"), stays out either way.
+fn said_plainly(heard: &str, pcm16: &[f32], no_speech: f32, ringing: bool) -> bool {
+    let t = heard.trim_start();
+    let note = t.is_empty() || t.starts_with('[') || t.starts_with('(');
+    no_speech < NO_SPEECH_MAX && !note && (ringing || (whisper::is_polite_word(heard) && voiced_ms(pcm16) >= POLITE_VOICED_MS))
 }
 
 /// Whether words heard over Pano's voice are a stop the person said: a stop phrase
@@ -587,7 +593,7 @@ fn run(
         let _busy = ui.busy();
         ui.thinking();
         let done = match heard {
-            Ok(raw) if !whisper::is_hallucination(&raw) || said_plainly(&raw, &pcm16, no_speech) => {
+            Ok(raw) if !whisper::is_hallucination(&raw) || said_plainly(&raw, &pcm16, no_speech, crate::chime::ringing()) => {
                 // Take out anything Panoram itself said that the mic picked up. Not from words
                 // that stopped Pano: the talk-over check already told them from its voice, and
                 // repeating its own words back ("Switch to the American voice.") was dropped as
@@ -946,6 +952,21 @@ pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner's "Okay." to a ringing timer (Dec 26, 2026: 0.7 s, rated 0.16 no speech) was
+    /// dropped as noise. While something rings it goes on to the routers, which judge it with the
+    /// ring; a sound rated as no speech, or a note such as "[Music]", still doesn't. With nothing
+    /// ringing, a short word needs a voice's pitch long enough, as before.
+    #[test]
+    fn a_short_word_reaches_the_gate_while_it_rings() {
+        let quiet = vec![0.0f32; 16_000 * 7 / 10];
+        assert!(whisper::is_hallucination("Okay."));
+        assert!(said_plainly("Okay.", &quiet, 0.16, true));
+        assert!(!said_plainly("Okay.", &quiet, 0.16, false));
+        assert!(!said_plainly("Okay.", &quiet, NO_SPEECH_MAX, true), "rated as no speech");
+        assert!(!said_plainly("[Music]", &quiet, 0.0, true));
+        assert!(!said_plainly("", &quiet, 0.0, true));
+    }
 
     /// Heard again in two languages: settled only when the clearer is clear enough and clearer
     /// by a margin.

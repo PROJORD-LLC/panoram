@@ -1047,7 +1047,7 @@ mod tests {
     /// a level in decibels or the time to the second.
     #[test]
     fn signals_in_the_routers_steps() {
-        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1) };
+        let sig = crate::local_router::Signals { voice: Some(true), other_recent: false, computer_sound: Some(false), since_pano_s: Some(12.5), loudness: Some(-1), ring: None };
         let mut s = make("open my mail", None, "command", None, &Front::Panoram, false, 1);
         assert_eq!(serde_json::to_value(&s).unwrap().get("signals"), None);
         s.signals = Some(Signals::of(&sig));
@@ -1055,6 +1055,11 @@ mod tests {
         assert_eq!(v["signals"], json!({ "voice": true, "other_recent": false, "computer_sound": false, "since_pano": "30", "loudness": "low" }));
         // The same steps the router reads (local_router.rs `describe`, what projord-ai reads back).
         assert_eq!(sig.describe(), "s:voice:yes s:computer_sound:no s:since_pano:30 s:loud:low");
+        // A ring sounding stays in the local log's line only: the Training Terms list the
+        // signals above, not this one.
+        let rang = crate::local_router::Signals { ring: Some(crate::local_router::Ring { kind: "timer", for_s: 11.0 }), ..sig };
+        assert_eq!(serde_json::to_value(Signals::of(&rang)).unwrap(), serde_json::to_value(Signals::of(&sig)).unwrap());
+        assert!(rang.describe().ends_with("s:ringing:timer s:ringing_for:30"));
         // Unknown parts are left out.
         let none = Signals::of(&crate::local_router::Signals::default());
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({ "other_recent": false }));

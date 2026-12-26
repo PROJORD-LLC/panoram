@@ -337,9 +337,9 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
             // Heard once, for a ring or an interruption, whichever is up.
             let up = crate::chime::ringing() || showing.borrow().is_some();
             let heard = if up && voiced >= TALKING_FRAMES { detector.full(&pcm16).unwrap_or_default() } else { String::new() };
-            // A timer or alarm ringing while asleep: a stop word stops it and a snooze word rings
-            // it again later, and Pano stays asleep. Nothing else said is taken until the name.
-            // Clock's interruption, if it's the one showing, ends with it.
+            // A timer or alarm ringing while asleep: a reply to it stops it or rings it again
+            // later ([`ring_reply`]), and Pano stays asleep. Nothing else said is taken until the
+            // name. Clock's interruption, if it's the one showing, ends with it.
             let end_clock = || {
                 let mut sh = showing.borrow_mut();
                 if sh.as_ref().is_some_and(|(s, _, _)| s.item == crate::clock::ITEM) {
@@ -348,14 +348,14 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
                     }
                 }
             };
-            if crate::chime::ringing() {
-                match crate::clock::ring_word(&heard) {
-                    Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
+            if let Some(rang) = crate::clock::ringing() {
+                match ring_reply(&heard, &rang) {
+                    Some(crate::clock::RingControl::Stop) if crate::chime::stop_ring() => {
                         end_clock();
                         ui.log("Stopped the ring; still asleep.");
                         return true;
                     }
-                    Some(crate::clock::RingWord::Snooze(after)) => {
+                    Some(crate::clock::RingControl::Snooze(after)) => {
                         if let Some(d) = crate::clock::snooze(after) {
                             end_clock();
                             ui.log(format!("Snoozed the ring for {} s; still asleep.", d.as_secs()));
@@ -921,6 +921,36 @@ const READY_QUESTION: &str = "What can I help with?";
 /// Said once, at the end of first setup (or at the first start of a copy updated from before
 /// this existed), before Panoram is set to start with the computer. Goes before the setup's last
 /// question when `greeting` ends with it, so Pano ends on the question.
+/// What a ringing timer or alarm takes from what's heard asleep, where nothing heard is sent
+/// anywhere, so this computer is the only gate: a spoken stop (it stops everything, awake too),
+/// the router's phrase for the ring said as it is, or, once this computer's router has learned
+/// lines heard while a ring sounded, what it judges said to Pano with the ring sounding
+/// (local_router.rs `answers_ring`). Such a reply that is only a length of time ("ten minutes",
+/// by the exact parser) rings again after it; any other stops the ring. Clock's interruption,
+/// while it shows, hears its own answers after this (interruptions/answer.rs).
+pub(crate) fn ring_reply(heard: &str, rang: &crate::clock::Ringing) -> Option<crate::clock::RingControl> {
+    use crate::clock::RingControl;
+    if heard.trim().is_empty() {
+        return None;
+    }
+    if crate::router::is_stop_phrase(heard) {
+        return Some(RingControl::Stop);
+    }
+    if let Some(c) = crate::clock::ring_control(heard) {
+        return Some(c);
+    }
+    let signals = crate::local_router::Signals { ring: Some(crate::local_router::Ring::of(rang)), ..Default::default() };
+    let j = crate::local_router::judge(heard, &[], &[], false, false, &signals)?;
+    if !j.answers_ring() {
+        return None;
+    }
+    let time = heard.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    Some(match crate::exact::parse::duration(crate::lang::current().code, &time) {
+        Some(s) => RingControl::Snooze(Some(Duration::from_secs(s))),
+        None => RingControl::Stop,
+    })
+}
+
 pub fn start_notice(greeting: Option<&str>) -> String {
     const LINE: &str = "From now on, I'll start when your computer does, and wait quietly until you say my name. \
          If you'd rather I didn't, just tell me, any time.";
@@ -1058,7 +1088,9 @@ mod tests {
                         let to = (at + near.len() + 4800).min(out.len());
                         let text = stt.transcribe(&out[from..to]).unwrap_or_default();
                         of += 1;
-                        if crate::clock::ring_word(&text) == Some(crate::clock::RingWord::Stop) {
+                        // Heard as it was said: the same words, case and punctuation aside.
+                        let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+                        if words(&text) == words(*p) {
                             heard += 1;
                         } else {
                             missed.push(format!("{p} ({voice}, {offset_ms} ms): {text:?}"));
@@ -1072,6 +1104,25 @@ mod tests {
                     println!("  missed {m}");
                 }
             }
+        }
+    }
+
+    /// Asleep, only a reply to the ring is acted on, and only this computer judges it: a spoken
+    /// stop and the router's own phrase always; anything else once this computer's router has
+    /// learned lines heard while a ring sounded, and never what it doesn't take as said to Pano.
+    #[test]
+    fn asleep_only_a_reply_to_the_ring_acts() {
+        use crate::clock::{RingControl, Ringing, What};
+        let rang = Ringing { id: 1, what: Some(What::Timer(Duration::from_secs(900))), label: None, for_s: 11.0 };
+        assert_eq!(ring_reply("Stop.", &rang), Some(RingControl::Stop));
+        assert_eq!(ring_reply("snooze the ring for 5 minutes", &rang), Some(RingControl::Snooze(Some(Duration::from_secs(300)))));
+        assert_eq!(ring_reply("", &rang), None);
+        let sig = crate::local_router::Signals { ring: Some(crate::local_router::Ring::of(&rang)), ..Default::default() };
+        // The owner's words (Dec 26, 2026), and speech to someone else: acted on exactly when this
+        // computer's router takes them as a reply to the ring.
+        for said in ["Okay.", "App timer.", "hey Sam, thanks for coming"] {
+            let takes = crate::local_router::judge(said, &[], &[], false, false, &sig).is_some_and(|j| j.answers_ring());
+            assert_eq!(ring_reply(said, &rang).is_some(), takes, "{said}");
         }
     }
 

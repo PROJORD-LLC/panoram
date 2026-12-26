@@ -357,9 +357,13 @@ static RINGING: AtomicBool = AtomicBool::new(false);
 static RING_DUCK: AtomicBool = AtomicBool::new(false);
 
 /// Starts the timer's ring: the owner's sound over and over, back to back, until [`stop_ring`]
-/// (a stop word, Esc, cancelling the timer, sleep or quitting). Several timers ending ring as one.
+/// (a reply to it, Esc, cancelling the timer, sleep or quitting). Several timers ending ring as one.
 pub fn ring() {
-    if RINGING.swap(true, Ordering::SeqCst) || cfg!(test) {
+    if RINGING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    *RING_STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((RING_ID.fetch_add(1, Ordering::SeqCst) + 1, std::time::Instant::now()));
+    if cfg!(test) {
         return;
     }
     // Esc stops it too, whatever is in front (the key is only watched, never taken).
@@ -405,6 +409,20 @@ pub fn stop_ring() -> bool {
 
 pub fn ringing() -> bool {
     RINGING.load(Ordering::SeqCst)
+}
+
+/// Each ring's number (counted from 1 since Panoram started) and when it started: what a reply to
+/// it belongs to (engine.rs ties a task started from a reply to the ring it answered).
+static RING_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RING_STARTED: std::sync::Mutex<Option<(u64, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// The ring sounding now: its number and how long it has rung. None when nothing rings.
+pub fn ring_now() -> Option<(u64, Duration)> {
+    if !ringing() {
+        return None;
+    }
+    let started = *RING_STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    started.map(|(id, at)| (id, at.elapsed()))
 }
 
 /// Turns the ring down while someone talks (true), or back up, as a clip Pano plays is.
@@ -550,7 +568,7 @@ fn ring_loop(samples: &[u8]) -> Result<RingEnd, String> {
     let out_rate = config.sample_rate as usize;
     let mut sound = RingSound::new(samples, out_rate, out_ch).ok_or("the ring has no sound")?;
     // What goes to the speakers, for the echo canceller where they can't be recorded
-    // (playback.rs), so a stop word is heard over the ring.
+    // (playback.rs), so a reply to the ring is heard over it.
     let mut tap = crate::playback::own::Tap::new(out_rate, out_ch);
     // Safe listening (safe_listening/guard.rs) holds over the Alert level too.
     let mut guard = crate::safe_listening::Guard::new(out_rate as u32, out_ch);

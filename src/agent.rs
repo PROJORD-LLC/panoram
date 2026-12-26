@@ -480,6 +480,13 @@ fn reply_turn(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, calls: &[Ca
     }
 }
 
+/// What rings now, for the main model's request: a reply to the ring the router wasn't sure of
+/// reaches the main model as a task (engine.rs), and it decides with this and the timer and alarm
+/// tools. Empty when nothing rings.
+fn ringing_note() -> String {
+    crate::clock::ringing().map(|r| format!("<ringing>{}</ringing>\n", r.describe())).unwrap_or_default()
+}
+
 /// The first message of a task: the request, with what the model needs around it (the time, the
 /// previous task and its pages, the open windows, lessons, a learned model, saved jobs and the
 /// spreadsheet, connected services and the tone). Notes in `stats` the windows and lessons sent.
@@ -502,6 +509,9 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     if let Some(others) = crate::lanes::others_note() {
         text.push_str(&others);
     }
+    // One of Pano's timers or alarms ringing now: what it is and how long it has rung. The timer
+    // and alarm tools stop or snooze it.
+    text.push_str(&ringing_note());
     // The pages the previous task looked up, so "open the article" has its address.
     let pages = crate::ask::pages_at_start(h.previous_task.is_some());
     if !pages.is_empty() {
@@ -1425,6 +1435,22 @@ fn spoken(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// While a timer rings, the main model's request says so: what the router let through as
+    /// maybe for Pano ("Okay." said to it) is decided there, with the timer tool.
+    #[test]
+    fn the_main_model_hears_what_rings() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        crate::chime::stop_ring();
+        assert_eq!(ringing_note(), "");
+        crate::chime::ring();
+        let note = ringing_note();
+        assert!(note.starts_with("<ringing>") && note.ends_with(" s</ringing>\n"), "{note}");
+        assert_eq!(crate::clock::tool::run(&serde_json::json!({ "action": "stop" })).unwrap(), "The ring stopped.");
+        assert_eq!(ringing_note(), "");
+    }
+
     use super::{parse_repeat, web_address};
     use serde_json::json;
 

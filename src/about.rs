@@ -327,6 +327,7 @@ pub(crate) fn handled_here(p: &str) -> bool {
         || crate::voiceprint::ask(p).is_some()
         || crate::lang::asks_switch(p).is_some()
         || crate::name::rename(p).is_some()
+        || crate::clock::ring_control(p).is_some()
 }
 
 // ─────────────────────────────── Instant answers ───────────────────────────────

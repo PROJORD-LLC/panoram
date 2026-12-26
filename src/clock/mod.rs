@@ -1,7 +1,7 @@
 //! Clock: Projord's own built-in connector for timers and alarms (connectors.rs `ALWAYS_ON`, part of
 //! Panoram, never removed). Everything that sets, lists or stops them goes through here: the
 //! sentences answered on the computer (exact/), the main model's `timer` and `alarm` tools
-//! ([`tool`]) and the stop and snooze words said while one rings.
+//! ([`tool`]) and the router's phrases for stopping or snoozing one that rings ([`ring_control`]).
 //!
 //! - [`timer`]: timers that count down, kept across a restart by their end time.
 //! - [`alarm`]: alarms at a time of day, once or repeating, kept in clock.json.
@@ -220,71 +220,150 @@ pub fn start() {
 /// How long a snooze lasts when no time is said: the scheduler's own.
 pub const SNOOZE: Duration = crate::interruptions::SNOOZE;
 
-/// What someone said to a ringing timer or alarm, in any of Pano's languages.
+/// The ring sounding now, as the routers and the main model are told it (engine.rs, router.rs,
+/// agent.rs): its number, what rang and how long it has rung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ringing {
+    /// The ring's number (chime.rs `ring_now`): what a reply to it belongs to.
+    pub id: u64,
+    /// What rang, when known (a ring with nothing recorded as rung says only that it rings).
+    pub what: Option<What>,
+    pub label: Option<String>,
+    pub for_s: f32,
+}
+
+/// What rings now, or None.
+pub fn ringing() -> Option<Ringing> {
+    let (id, rung) = crate::chime::ring_now()?;
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Some(Ringing { id, what: last.as_ref().map(|r| r.what), label: last.and_then(|r| r.label), for_s: rung.as_secs_f32() })
+}
+
+impl Ringing {
+    /// "timer" or "alarm" (or "ring" when what rang isn't known), as the routers read it.
+    pub fn kind(&self) -> &'static str {
+        self.what.map_or("ring", alert_of)
+    }
+
+    /// One line for the routers' and the main model's requests, in English like the rest of them:
+    /// "a timer for 15 minutes, ringing for 11 s" or "an alarm set for 7:00 AM (gym), ringing for 3 s".
+    pub fn describe(&self) -> String {
+        let what = match self.what {
+            Some(What::Timer(total)) => format!("a timer for {}", crate::exact::say::span("en", total)),
+            Some(What::Alarm(at)) => format!("an alarm set for {}", at.format("%-I:%M %p")),
+            None => "Pano's ring".to_string(),
+        };
+        let label = self.label.as_ref().map(|l| format!(" ({l})")).unwrap_or_default();
+        format!("{what}{label}, ringing for {:.0} s", self.for_s)
+    }
+}
+
+/// Tasks started while a ring sounded, by the ring's number and their lane (lanes.rs): a reply
+/// to that ring heard as a request ("App timer." for "stop timer", Dec 26, 2026) became one, and it
+/// stops when the ring is answered ([`answered`]).
+static RING_TASKS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// Lane `lane` started from something said while ring `ring` sounded.
+pub fn tie(ring: u64, lane: u64) {
+    let mut t = RING_TASKS.lock().unwrap_or_else(|e| e.into_inner());
+    t.retain(|(_, l)| crate::lanes::running().iter().any(|r| r.id == *l));
+    t.push((ring, lane));
+}
+
+/// Ring `ring` was answered (stopped or snoozed by a reply): the tasks started from earlier
+/// replies to it stop. Returns how many were still running.
+pub fn answered(ring: u64) -> usize {
+    let tied: Vec<u64> = {
+        let mut t = RING_TASKS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, rest): (Vec<_>, Vec<_>) = t.drain(..).partition(|(r, _)| *r == ring);
+        *t = rest;
+        mine.into_iter().map(|(_, l)| l).collect()
+    };
+    tied.into_iter().filter(|l| crate::lanes::stop(*l)).count()
+}
+
+/// The router's phrases for answering a ring (router.rs `CONTROLS`): stop it, or ring again later,
+/// after the time the router filled in (in English) or [`SNOOZE`].
+pub const STOP_RING: &str = "stop the ring";
+pub const SNOOZE_RING: &str = "snooze the ring";
+
+/// What one of the ring's control phrases asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum RingWord {
+pub enum RingControl {
     Stop,
-    /// Ring again later: after the time said, or [`SNOOZE`].
+    /// Ring again later: after this long, or [`SNOOZE`].
     Snooze(Option<Duration>),
 }
 
-/// The words that stop or snooze a ring. Only short sayings count ("okay, stop", "stop the
-/// alarm", "five more minutes"), heard while something rings (engine.rs, and sleep.rs while
-/// asleep), so a sentence that only mentions stopping doesn't.
-pub fn ring_word(text: &str) -> Option<RingWord> {
-    let lower = text.to_lowercase();
-    let norm: String = lower.chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() || c == '\'' { c } else { ' ' }).collect();
-    let words: Vec<&str> = norm.split_whitespace().collect();
-    let chars = norm.chars().filter(|c| !c.is_whitespace()).count();
-    let cjk = norm.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c));
-    if words.is_empty() || (!cjk && words.len() > 6) || (cjk && chars > 14) {
-        return None;
+/// One of the ring's control phrases ([`STOP_RING`], [`SNOOZE_RING`], "snooze the ring for 5
+/// minutes"), as the router hands them back or as said. Whether a reply is one is the routers'
+/// decision, made with the ring in their requests; this only reads the phrase. The time comes from
+/// the exact parser, in English as the router writes it.
+pub fn ring_control(phrase: &str) -> Option<RingControl> {
+    let p = phrase.trim().trim_end_matches(['.', '!', '?']).trim().to_lowercase();
+    if p == STOP_RING {
+        return Some(RingControl::Stop);
     }
-    let spaced = format!(" {} ", words.join(" "));
-    let has = |list: &[&str]| list.iter().any(|w| if cjk { norm.contains(w) } else { spaced.contains(&format!(" {w} ")) });
-    const SNOOZE: &[&str] = &[
-        "snooze", "more minutes", "more minute", "later", // en
-        "pospón", "posponer", "pospon", "minutos más", "minuto más", "más tarde", // es
-        "reporte", "encore", "plus tard", // fr
-        "posponi", "rimanda", "altri", "più tardi", // it
-        "soneca", "adiar", "adia", "mais", "depois", // pt
-        "बाद में", "स्नूज़", "थोड़ी देर", // hi
-        "スヌーズ", "あと", "後で", // ja
-        "贪睡", "再睡", "稍后", "等会", // zh
-    ];
-    const STOP: &[&str] = &[
-        "stop", "cancel", "dismiss", "enough", "off", "quiet", "silence", "shut up", "i'm up", "im up", "i'm awake", // en
-        "para", "pare", "detente", "basta", "apaga", "apágala", "apágalo", "cállate", "silencio", "cancela", // es
-        "arrête", "arrete", "assez", "éteins", "tais toi", "annule", // fr
-        "ferma", "fermati", "spegni", "silenzio", "annulla", // it
-        "chega", "desliga", "silêncio", "cancela", // pt
-        "बंद", "रुको", "रोको", "बस", "स्टॉप", // hi
-        "止め", "とめて", "ストップ", "やめて", "消して", "うるさい", // ja
-        "停", "关掉", "关了", "别响", "闭嘴", "够了", "取消", // zh
-    ];
-    if has(SNOOZE) {
-        let rest: String = words.iter().filter(|w| !matches!(**w, "more" | "más" | "encore" | "ancora" | "altri" | "mais" | "snooze" | "for")).copied().collect::<Vec<_>>().join(" ");
-        let after = crate::lang::LANGUAGES.iter().find_map(|l| crate::exact::parse::duration(l.code, &rest).or_else(|| crate::exact::parse::duration(l.code, &norm)));
-        return Some(RingWord::Snooze(after.map(Duration::from_secs)));
+    let rest = p.strip_prefix(SNOOZE_RING)?.trim();
+    if rest.is_empty() {
+        return Some(RingControl::Snooze(None));
     }
-    has(STOP).then_some(RingWord::Stop)
+    let time = rest.strip_prefix("for ")?;
+    crate::exact::parse::duration("en", time).map(|s| RingControl::Snooze(Some(Duration::from_secs(s))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The ring's control phrases, as the router fills them in. Anything else isn't one: whether
+    /// a reply answers the ring is the routers' decision, not a list of words here.
     #[test]
-    fn stop_and_snooze_words() {
-        for s in ["Stop.", "Okay, stop.", "Stop the alarm.", "Stop it here.", "Turn it off", "Para", "Arrête !", "Basta", "Desliga", "止めて", "关掉", "बंद करो"] {
-            assert_eq!(ring_word(s), Some(RingWord::Stop), "{s}");
+    fn ring_controls() {
+        assert_eq!(ring_control("stop the ring"), Some(RingControl::Stop));
+        assert_eq!(ring_control("Stop the ring."), Some(RingControl::Stop));
+        assert_eq!(ring_control("snooze the ring"), Some(RingControl::Snooze(None)));
+        assert_eq!(ring_control("snooze the ring for 5 minutes"), Some(RingControl::Snooze(Some(Duration::from_secs(300)))));
+        assert_eq!(ring_control("snooze the ring for ten minutes"), Some(RingControl::Snooze(Some(Duration::from_secs(600)))));
+        // The owner's own words to a ringing timer (Dec 26, 2026) are for the routers to judge.
+        for s in ["Okay.", "App timer.", "Stop the timer.", "snooze the ring for a while"] {
+            assert_eq!(ring_control(s), None, "{s}");
         }
-        assert_eq!(ring_word("Snooze"), Some(RingWord::Snooze(None)));
-        assert_eq!(ring_word("Five more minutes."), Some(RingWord::Snooze(Some(Duration::from_secs(300)))));
-        assert_eq!(ring_word("snooze for 10 minutes"), Some(RingWord::Snooze(Some(Duration::from_secs(600)))));
-        for s in ["Open.", "Click the search bar.", "I think we should stop at the store on the way home today"] {
-            assert_eq!(ring_word(s), None, "{s}");
-        }
+    }
+
+    /// A task started from a reply to a ring stops when that ring is answered; one started under
+    /// another ring, or none, carries on.
+    #[test]
+    fn answering_a_ring_stops_its_tasks() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let (a, b) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (la, lb) = (crate::lanes::open("App timer.", a.clone()), crate::lanes::open("open Spotify", b.clone()));
+        tie(9_001, la);
+        tie(9_002, lb);
+        assert_eq!(answered(9_001), 1);
+        assert!(a.load(Ordering::Relaxed) && !b.load(Ordering::Relaxed));
+        assert_eq!(answered(9_001), 0, "answered once");
+        crate::lanes::close(la);
+        crate::lanes::close(lb);
+    }
+
+    /// What rings is told to the routers by its number, kind, length and how long it has rung.
+    #[test]
+    fn ringing_is_described() {
+        let _one = TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        crate::chime::stop_ring();
+        assert_eq!(ringing(), None);
+        *LAST.lock().unwrap() = Some(Rung { what: What::Timer(Duration::from_secs(900)), lang: "en", label: None });
+        crate::chime::ring();
+        let r = ringing().expect("ringing");
+        assert_eq!(r.kind(), "timer");
+        assert!(r.describe().starts_with("a timer for 15 minutes, ringing for "), "{}", r.describe());
+        // A new ring is a new number.
+        crate::chime::stop_ring();
+        crate::chime::ring();
+        assert!(ringing().is_some_and(|n| n.id > r.id));
+        crate::chime::stop_ring();
     }
 
     /// The list: timers and alarms together, soonest first, each with its clock face, time,
