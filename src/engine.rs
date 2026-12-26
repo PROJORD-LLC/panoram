@@ -261,6 +261,7 @@ fn controller(
     }
     ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
     crate::llm::set_endpoint(&crate::projord::relay_url());
+    crate::projord::warm_if_cold("Panoram started listening");
     // Projord's AI: the ring shows what's left of the usage, asked for once now so it's right
     // from the start; each answer updates it after.
     crate::projord::set_active(settings.projord, Some(ui.clone()));
@@ -420,7 +421,7 @@ fn controller(
         }
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
-        let (raw, sure, heard_sig) = match next {
+        let (raw, sure, heard_sig, unclear) = match next {
             // Heard too long ago to act on now (handed back from a question, or queued while
             // Pano was busy): dropped, so nothing old is carried out late.
             Ok(h) if replayed.is_none() && h.stale() => {
@@ -473,7 +474,8 @@ fn controller(
                 last_audio = h.audio;
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
                 crate::tester::said::signals(&sig);
-                (h.text, sure, sig)
+                let unclear = crate::ears::too_doubtful(h.unsure_lang, h.over_pano, h.doubtful);
+                (h.text, sure, sig, unclear)
             }
             Err(RecvTimeoutError::Timeout) => {
                 if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
@@ -558,6 +560,18 @@ fn controller(
             Some(local::Flow::Stop) => break,
             Some(local::Flow::Next) => continue,
             None => {}
+        }
+        // Heard too doubtfully to act on (ears.rs `too_doubtful`): Pano says it didn't catch that
+        // and asks again, here, before anything reaches the AI. Before, "To our blow, I spin you."
+        // (the owner's "tu hablo espanol", said over Pano) went to the AI as said (Dec 25, 2026).
+        if unclear && replayed.is_none() {
+            ui.log(format!("Heard too unclearly to act on: \"{raw}\"; asked again."));
+            crate::orb::unclear();
+            let line = crate::lang::tr(ASK_AGAIN).into_owned();
+            ui.message(line.clone());
+            transcript.pano(&line);
+            let _ = speak.send(line);
+            continue;
         }
 
         // "Open Chrome. Open Chrome. Open Chrome." is one request (said again because it seemed
@@ -681,7 +695,11 @@ fn controller(
         let routed = Instant::now();
         let mut new_topic = false;
         // The router decides (not a plain command, follow-up or a control phrase going round).
-        let by_router = fast.is_none() && replayed.is_none();
+        let mut by_router = fast.is_none() && replayed.is_none();
+        // Projord's router not back within router::DEADLINE: this computer's guess, and which.
+        let mut guessed: Option<crate::local_router::Judged> = None;
+        // Who decided, for the Training Program's record of what was said (tester/said.rs).
+        let mut router_by = crate::llm::simple_answered_by();
         if fast.is_some() && replayed.is_none() {
             crate::projord::count_local(crate::projord::Local::Router);
         }
@@ -697,18 +715,42 @@ fn controller(
             }
             // Plain commands and short follow-ups are quick by definition.
             Some(cmd) => Ok(Intent::Command(cmd, true)),
-            None => router::classify_routed(
-                &settings,
-                &recent,
-                &unfinished,
-                &text,
-                current.as_ref().map(|t| t.request.as_str()),
-                previous.as_ref(),
-            )
-            .map(|r| {
-                new_topic = r.new_topic && !matches!(r.intent, Intent::Ignore | Intent::Stop);
-                r.intent
-            }),
+            None => {
+                let (s, rec, unf, said, running) =
+                    (settings.clone(), recent.clone(), unfinished.clone(), text.clone(), current.as_ref().map(|t| t.request.clone()));
+                let (prev, relay) = (previous.clone(), crate::projord::thread_context());
+                let ask = move || {
+                    crate::projord::adopt(relay);
+                    let r = router::classify_routed(&s, &rec, &unf, &said, running.as_deref(), prev.as_ref());
+                    (r, crate::llm::simple_answered_by())
+                };
+                // With a guess here, Projord's router gets router::DEADLINE; without one (not
+                // English, or no model), it's waited for.
+                let guess = judged.and_then(|j| j.guess().map(|g| (j, g)));
+                let answer = match guess {
+                    Some(_) => router::within(router::DEADLINE, ask),
+                    None => Some(ask()),
+                };
+                match (answer, guess) {
+                    (Some((r, by)), _) => {
+                        crate::llm::set_simple_answered_by(by.clone());
+                        router_by = by;
+                        r.map(|r| {
+                            new_topic = r.new_topic && !matches!(r.intent, Intent::Ignore | Intent::Stop);
+                            r.intent
+                        })
+                    }
+                    (None, Some((j, g))) => {
+                        by_router = false;
+                        guessed = Some(j);
+                        router_by = None;
+                        crate::projord::count_local(crate::projord::Local::Router);
+                        new_topic = j.new_topic && g == crate::local_router::Guess::Command;
+                        Ok(guessed_intent(g, &text, j.quick))
+                    }
+                    (None, None) => unreachable!("waited without a deadline"),
+                }
+            }
         };
         crate::latency::routed();
         if let Some(s) = sure {
@@ -716,6 +758,14 @@ fn controller(
                 "decided on this computer in {:.0} ms ({:.0}% sure){}",
                 local_took.as_secs_f64() * 1000.0,
                 s.chance * 100.0,
+                if new_topic { ", a new topic" } else { "" }
+            ));
+        } else if let Some(j) = guessed {
+            ui.trace(format!(
+                "router not back in {:.1}s: went with this computer's guess ({}, {:.0}% sure){}; its answer is dropped",
+                router::DEADLINE.as_secs_f32(),
+                guess_name(j.guess()),
+                j.best.1 * 100.0,
                 if new_topic { ", a new topic" } else { "" }
             ));
         } else if !obvious && route != "follow_up" {
@@ -798,8 +848,6 @@ fn controller(
             }
         };
         drop(routing);
-        // Who decided, for the Training Program's record of what was said (tester/said.rs).
-        let router_by = crate::llm::simple_answered_by();
         if by_router {
             // The router's own decision, also when the step after it answered in words.
             let decided = if step == crate::local_router::Step::Light { Intent::Ignore } else { intent.clone() };
@@ -1179,6 +1227,28 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 /// Whether a reply worked out while the user went on talking should be dropped: they asked
 /// something newer (`now` isn't what it was when this was asked) or are already waiting to be
 /// heard again (`waiting`).
+/// The intent this computer's guess stands for when Projord's router is late: a command goes to
+/// the main model, which decides whether to answer in words or act, as a router's command does.
+fn guessed_intent(g: crate::local_router::Guess, text: &str, quick: bool) -> Intent {
+    match g {
+        crate::local_router::Guess::Command => Intent::Command(text.to_string(), quick),
+        crate::local_router::Guess::Stop => Intent::Stop,
+        crate::local_router::Guess::Ignore => Intent::Ignore,
+    }
+}
+
+fn guess_name(g: Option<crate::local_router::Guess>) -> &'static str {
+    match g {
+        Some(crate::local_router::Guess::Command) => "for Pano",
+        Some(crate::local_router::Guess::Stop) => "a stop",
+        Some(crate::local_router::Guess::Ignore) => "not for Pano",
+        None => "none",
+    }
+}
+
+/// Said when what was heard is too doubtful to act on.
+const ASK_AGAIN: &str = "Sorry, I didn't catch that. Could you say it again?";
+
 fn stale(asked: u64, now: u64, waiting: bool) -> bool {
     asked != now || waiting
 }
@@ -1296,6 +1366,17 @@ fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
 #[cfg(test)]
 mod tests {
     use super::stale;
+
+    /// A late router's stand-in (router::DEADLINE): a command goes to the main model with the
+    /// words as said; a stop stops; not for Pano is left to the steps after the router.
+    #[test]
+    fn a_guess_stands_for_the_routers_answer() {
+        use super::{guessed_intent, Intent};
+        use crate::local_router::Guess;
+        assert!(matches!(guessed_intent(Guess::Command, "Can you speak Arabic?", true), Intent::Command(t, true) if t == "Can you speak Arabic?"));
+        assert!(matches!(guessed_intent(Guess::Stop, "stop", true), Intent::Stop));
+        assert!(matches!(guessed_intent(Guess::Ignore, "uh huh", false), Intent::Ignore));
+    }
 
     /// "How's it going?" said again while the first was still being answered: the first answer
     /// is dropped, so only the newest is shown and said.

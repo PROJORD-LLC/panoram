@@ -111,6 +111,26 @@ static MOVED: AtomicBool = AtomicBool::new(false);
 pub const SWITCH_AT: f32 = 0.966;
 pub const SWITCH_VOICED_MS: usize = 690;
 
+/// Below this probability for the language a sentence was heard in, language detection counts
+/// as unsure, and a sentence long enough to judge ([`SWITCH_VOICED_MS`]) is heard again in the
+/// next likeliest of Pano's languages, keeping the clearer transcript (ears.rs). Measured on
+/// tests/language/calibration.tsv: no English sentence said in English is below it, and 44 of the
+/// 52 sentences said in another language that detection got wrong are (26 of 364 it got right).
+/// The owner's "tu hablo espanol" (Dec 25, 2026) was heard as English at 0.64.
+pub const UNSURE_BELOW: f32 = 0.8;
+
+/// The language to hear a sentence again in, when detection was unsure of the one it was heard
+/// in (`used`): the likeliest other one of Pano's languages. None when detection was sure, wasn't
+/// asked (`likely` empty), or the sentence is too short to judge.
+pub fn second_try(likely: &[f32], used: &'static Language, voiced_ms: &dyn Fn() -> usize) -> Option<&'static Language> {
+    let p_used = likely.get(index(used)).copied()?;
+    if p_used >= UNSURE_BELOW {
+        return None;
+    }
+    let other = likely.iter().copied().enumerate().filter(|&(i, _)| i != index(used) && i < LANGUAGES.len()).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (voiced_ms() >= SWITCH_VOICED_MS).then(|| LANGUAGES[other.0])
+}
+
 /// The language Pano speaks now.
 pub fn current() -> &'static Language {
     LANGUAGES[CURRENT.load(Ordering::Relaxed).min(LANGUAGES.len() - 1)]
@@ -640,6 +660,25 @@ pub fn router_line() -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The owner's "tu hablo espanol" said over Pano (Dec 25, 2026): heard as English at 0.64 and
+    /// written as "To our blow, I spin you." Detection that unsure, on a sentence long enough to
+    /// judge, hears it again in the next likeliest language; sure detection or a short word doesn't.
+    #[test]
+    fn unsure_detection_tries_the_next_language() {
+        use super::{by_code, second_try, LANGUAGES, SWITCH_VOICED_MS, UNSURE_BELOW};
+        let (en, es) = (by_code("en").unwrap(), by_code("es").unwrap());
+        let mut likely = vec![0.0f32; LANGUAGES.len()];
+        likely[0] = 0.64;
+        likely[1] = 0.30;
+        likely[2] = 0.06;
+        assert_eq!(LANGUAGES[1].code, "es");
+        let long = || SWITCH_VOICED_MS + 300;
+        assert!(second_try(&likely, en, &long).is_some_and(|l| std::ptr::eq(l, es)));
+        assert!(second_try(&likely, en, &|| SWITCH_VOICED_MS - 30).is_none(), "too short to judge");
+        likely[0] = UNSURE_BELOW;
+        assert!(second_try(&likely, en, &long).is_none(), "sure enough");
+        assert!(second_try(&[], en, &long).is_none(), "detection not asked");
+    }
     use super::*;
 
     /// Each language's table is complete and its English targets are phrases the English

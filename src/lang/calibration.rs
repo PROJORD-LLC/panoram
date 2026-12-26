@@ -170,6 +170,22 @@ fn cut_off_is_measured() {
     }
 }
 
+/// lang::UNSURE_BELOW is what its comment says on the file: no English sentence said in English
+/// is below it, and it holds most of the sentences in another language that detection got wrong.
+#[test]
+fn unsure_cut_off_is_measured() {
+    use super::UNSURE_BELOW;
+    let rows = read();
+    let top = |r: &Row| r.p.iter().copied().fold(0f32, f32::max);
+    let english = rows.iter().filter(|r| r.kind == "english");
+    assert_eq!(english.filter(|r| mistake(r).is_none() && top(r) < UNSURE_BELOW).count(), 0);
+    let native: Vec<&Row> = rows.iter().filter(|r| r.kind == "native").collect();
+    let wrong: Vec<&&Row> = native.iter().filter(|r| mistake(r).is_some()).collect();
+    let caught = wrong.iter().filter(|r| top(r) < UNSURE_BELOW).count();
+    let right_below = native.iter().filter(|r| mistake(r).is_none() && top(r) < UNSURE_BELOW).count();
+    assert_eq!((caught, wrong.len(), right_below), (44, 52, 26), "lang::UNSURE_BELOW's comment gives these");
+}
+
 /// Makes tests/language/calibration.tsv from Pano's voices and the multilingual speech model.
 #[test]
 #[ignore]
@@ -471,4 +487,72 @@ fn english_models() {
     super::follow(true);
     run(&mut multi, "base, each sentence's language detected");
     super::follow(false);
+}
+
+/// What hearing a sentence again in the next likeliest language does (lang::second_try, ears.rs):
+/// on each clip whose detection is unsure (below UNSURE_BELOW, long enough), the clip heard in
+/// the language it would be heard in and in the next likeliest, how often the clearer one is the
+/// language it was said in, how often [`crate::ears::settled`] calls it settled, and the time it
+/// adds. Also the owner's "tu hablo espanol" (Dec 25, 2026) in each Spanish voice. The graphics
+/// card with PANORAM_SPEECH=engine, else the processor; PANORAM_LANG_CLIPS keeps the clips.
+///
+/// PANORAM_SPEECH=engine PANORAM_LANG_CLIPS=<folder> cargo test --profile quick
+/// lang::calibration::second_try_measure -- --ignored --nocapture
+#[test]
+#[ignore]
+fn second_try_measure() {
+    use crate::whisper::{Runner, Stt};
+    let runner = match std::env::var("PANORAM_SPEECH").as_deref() {
+        Ok("engine") => Runner::Engine,
+        _ => Runner::EngineCpu,
+    };
+    let dir = crate::config::models_dir().join(crate::whisper::DIR);
+    let mut stt = Stt::load_with(&dir, runner).unwrap();
+    stt.set_language(LANGUAGES[0]).unwrap();
+    super::follow(true);
+    let (mut clips, _) = make_clips();
+    let model = crate::voices::Model::load(&crate::voices::dir()).unwrap();
+    model.add_language("es").unwrap();
+    for v in crate::voices::VOICES.iter().chain(crate::voices::OTHER_VOICES).filter(|v| v.lang == "es") {
+        if let Ok(a) = model.say(v.id, "tu hablo espanol", 1.0) {
+            let pcm = crate::ears::resample_to_16k(&a.samples, crate::neural::kokoro::RATE as usize);
+            clips.push(("es".into(), v.id.into(), "owner".into(), "tu hablo espanol".into(), pcm));
+        }
+    }
+    // (kind, tried, clearer is right, right and settled, wrong and settled, ms added)
+    let mut by_kind: std::collections::BTreeMap<String, (usize, usize, usize, usize, usize, Vec<f32>)> = Default::default();
+    let mut plain_ms = vec![];
+    for (said, voice, kind, words, pcm) in clips.iter().filter(|c| c.2 != "accent-strong") {
+        let t = std::time::Instant::now();
+        let first = stt.transcribe(pcm).unwrap_or_default();
+        plain_ms.push(t.elapsed().as_secs_f32() * 1000.0);
+        let likely = stt.last_languages.clone();
+        let used = stt.last_language;
+        let Some(other) = super::second_try(&likely, used, &|| crate::ears::voiced_ms(pcm)) else { continue };
+        let t = std::time::Instant::now();
+        let (a, ca) = stt.transcribe_in(pcm, used).unwrap();
+        let (b, cb) = stt.transcribe_in(pcm, other).unwrap();
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        let kept = if !b.trim().is_empty() && cb > ca { other } else { used };
+        let right = kept.code == said;
+        let settled = crate::ears::settled(&a, ca, &b, cb);
+        let e = by_kind.entry(kind.clone()).or_default();
+        e.0 += 1;
+        e.1 += right as usize;
+        e.2 += (right && settled) as usize;
+        e.3 += (!right && settled) as usize;
+        e.4 += (right && !settled) as usize;
+        e.5.push(ms);
+        if kind == "owner" || !right {
+            println!("{kind} {voice} [{said}] \"{words}\": first \"{first}\"; {} {ca:.2} \"{a}\" / {} {cb:.2} \"{b}\"; kept {}{}", used.code, other.code, kept.code, if settled { ", settled" } else { "" });
+        }
+    }
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+    println!("a plain transcription: {:.0} ms on average over {} clips", mean(&plain_ms), plain_ms.len());
+    for (kind, (n, right, right_settled, wrong_settled, right_unsettled, ms)) in &by_kind {
+        println!(
+            "{kind}: {n} heard again; the clearer was right in {right}; settled and right {right_settled}, settled and wrong {wrong_settled}, right but unsettled {right_unsettled}; {:.0} ms added on average",
+            mean(ms)
+        );
+    }
 }

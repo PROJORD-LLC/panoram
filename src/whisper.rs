@@ -262,6 +262,12 @@ pub struct Stt {
     pub last_languages: Vec<f32>,
     /// The language the last sentence was heard in.
     pub last_language: &'static crate::lang::Language,
+    /// Set by [`Stt::transcribe_in`]: the language to hear in, with no detection.
+    force: Option<&'static crate::lang::Language>,
+    /// Set by [`Stt::transcribe_in`]: each token's score is read, for [`Stt::clarity`].
+    scoring: bool,
+    /// The last scored transcript's average log-probability per token (its end included).
+    last_clarity: f32,
 }
 
 /// The weights at half precision, which is Whisper's own precision: made from Hugging Face's
@@ -542,6 +548,9 @@ impl Stt {
             lang_prompts: vec![],
             last_languages: vec![],
             last_language: crate::lang::LANGUAGES[0],
+            force: None,
+            scoring: false,
+            last_clarity: f32::NEG_INFINITY,
         })
     }
 
@@ -675,6 +684,23 @@ impl Stt {
         self.text(&tokens)
     }
 
+    /// [`Stt::transcribe`] in `lang`, with no language detection, reading each token's score:
+    /// returns the text and its clarity, Whisper's average log-probability per token, end
+    /// included (higher is clearer; 0 is certain). For hearing a sentence again in the language
+    /// detection found next likeliest (ears.rs), and keeping the clearer. The detection already
+    /// made ([`Stt::last_languages`]) stays as it was.
+    pub fn transcribe_in(&mut self, pcm: &[f32], lang: &'static crate::lang::Language) -> Result<(String, f32)> {
+        let detected = std::mem::take(&mut self.last_languages);
+        self.force = Some(lang);
+        self.scoring = true;
+        self.last_clarity = f32::NEG_INFINITY;
+        let text = self.transcribe(pcm);
+        self.force = None;
+        self.scoring = false;
+        self.last_languages = detected;
+        Ok((text?, self.last_clarity))
+    }
+
     /// [`Stt::transcribe`] with no "previous text": what the sound is heard as without being
     /// nudged towards [`PROMPT`]'s words. A tap on the mic comes out as the start of the prompt
     /// ("Open Chrome.", "Click.") with a high "no speech" rating; so does a real "Open Chrome"
@@ -761,9 +787,13 @@ impl Stt {
         // otherwise, once Pano follows the speaker's language, the one this sentence was said in
         // when Whisper is sure enough, else the conversation's (lang/mod.rs `hear_in`).
         let english = matches!(current_hint(), Some((_, true))) && !self.english_tokens.is_empty();
-        self.last_languages.clear();
+        if self.force.is_none() {
+            self.last_languages.clear();
+        }
         if self.multilingual() && !english {
-            let to = if crate::lang::following() {
+            let to = if let Some(lang) = self.force {
+                lang
+            } else if crate::lang::following() {
                 self.last_languages = self.detect()?;
                 crate::lang::hear_in(&self.last_languages, &|| crate::ears::voiced_ms(pcm))
             } else {
@@ -780,6 +810,8 @@ impl Stt {
         tokens.extend(&lang);
         tokens.push(self.no_timestamps);
         let limit = MAX_TOKENS.min(self.config.max_target_positions.saturating_sub(4 + lang.len()));
+        // Scoring: each chosen token's log-probability, for its average (Stt::clarity).
+        let (mut logprob, mut scored) = (0.0f32, 0usize);
         for i in 0..limit {
             let next = if i == 0 && lang.is_empty() {
                 let scores = self.model.step(&tokens, 0, 2)?;
@@ -801,9 +833,19 @@ impl Stt {
                 let scores = self.model.step(&tokens, sot_at + 1, 1)?;
                 self.last_first_scores = scores[0].clone();
                 best_token(&scores[0], &self.suppress)
+            } else if self.scoring {
+                let scores = self.model.step(&tokens, tokens.len() - 1, 1)?.remove(0);
+                let t = best_token(&scores, &self.suppress);
+                logprob += log_softmax_at(&scores, &self.suppress, t as usize);
+                scored += 1;
+                t
             } else {
                 self.model.next(&tokens, tokens.len() - 1, &self.suppress)?
             };
+            if self.scoring && i == 0 {
+                logprob += log_softmax_at(&self.last_first_scores, &self.suppress, next as usize);
+                scored += 1;
+            }
             if next == self.eot {
                 break;
             }
@@ -823,6 +865,9 @@ impl Stt {
                 tokens.truncate(tokens.len() - (copies - 1) * n);
                 break;
             }
+        }
+        if self.scoring && scored > 0 {
+            self.last_clarity = logprob / scored as f32;
         }
         Ok(Some(tokens[start..].to_vec()))
     }
@@ -845,6 +890,14 @@ fn among(v: &[f32], ids: &[u32]) -> Vec<f32> {
 }
 
 /// The probability softmax gives entry `i`.
+/// The log of the softmax of `v` plus `suppress` (0 or minus infinity per entry) at `i`.
+fn log_softmax_at(v: &[f32], suppress: &[f32], i: usize) -> f32 {
+    let shown = |k: usize| v[k] + suppress.get(k).copied().unwrap_or(0.0);
+    let top = (0..v.len()).map(shown).fold(f32::NEG_INFINITY, f32::max);
+    let sum: f32 = (0..v.len()).map(|k| (shown(k) - top).exp()).sum();
+    shown(i) - top - sum.ln()
+}
+
 fn softmax_at(v: &[f32], i: usize) -> f32 {
     let top = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let sum: f32 = v.iter().map(|x| (x - top).exp()).sum();

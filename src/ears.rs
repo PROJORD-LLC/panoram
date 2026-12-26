@@ -180,12 +180,43 @@ pub struct Heard {
     /// The language it was heard in, once Pano follows the language each sentence is said in
     /// (lang/mod.rs `hear_in`). None: the conversation's, as before.
     pub lang: Option<&'static crate::lang::Language>,
+    /// Language detection was unsure which language it was said in (lang/mod.rs `second_try`),
+    /// and hearing it again in the next likeliest didn't settle it ([`settled`]).
+    pub unsure_lang: bool,
     /// When it was heard: something not handled within [`STALE`] is dropped (engine.rs).
     pub at: std::time::Instant,
     /// When the person stopped talking, the utterance closed and its words were ready, for the
     /// answer's timing (latency.rs).
     pub timing: crate::latency::Timing,
 }
+
+/// Heard again in two languages ([`crate::whisper::Stt::transcribe_in`]), whether the clearer
+/// transcript settles what was said: both give the same words (a name, "YouTube"), or the clearer
+/// is clear enough itself and clearer than the other by a margin. Clarity is Whisper's average
+/// log-probability per token (0 is certain).
+pub fn settled(a: &str, clear_a: f32, b: &str, clear_b: f32) -> bool {
+    let words = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    if !words(a).is_empty() && words(a) == words(b) {
+        return true;
+    }
+    let (best, other) = if clear_a >= clear_b { (clear_a, clear_b) } else { (clear_b, clear_a) };
+    best >= CLEAR_ENOUGH && best - other >= CLEAR_MARGIN
+}
+
+/// Whether what was heard is too doubtful to act on, so Pano asks again (engine.rs): its language
+/// still unsure after hearing it in two ([`settled`]), or Whisper unsure it was words at all
+/// ([`Heard::doubtful`]) while it was said over Pano's voice. Said over Pano alone isn't: that's
+/// how people stop Pano or change what they asked.
+pub fn too_doubtful(unsure_lang: bool, over_pano: bool, no_speech_doubt: bool) -> bool {
+    unsure_lang || (no_speech_doubt && over_pano)
+}
+
+/// See [`settled`]. Measured on 550 spoken clips in Pano's 8 languages (Dec 26, 2026,
+/// `lang::calibration::second_try_measure`): 76 were heard again; English said with an accent
+/// settled right in 21 of 23 and wrong in none; sentences in the other languages that Whisper
+/// mostly hears as English settled wrong in 1 of 44 (6 at -0.6 and 0.2), and the rest are asked again.
+const CLEAR_ENOUGH: f32 = -0.5;
+const CLEAR_MARGIN: f32 = 0.3;
 
 /// Something heard and not handled within this long is dropped rather than acted on late: an
 /// utterance handed back from a question, or one queued while Pano was busy.
@@ -194,7 +225,7 @@ pub const STALE: Duration = Duration::from_secs(30);
 impl Heard {
     /// What the router's phrase for one of Pano's controls, or a wake word's request, is heard as.
     pub fn said_now(text: String) -> Self {
-        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, computer_sound: None, lang: None, at: std::time::Instant::now(), timing: crate::latency::Timing::now() }
+        Heard { text, audio: Vec::new(), over_pano: false, talked_over: false, doubtful: false, mine: None, computer_sound: None, lang: None, unsure_lang: false, at: std::time::Instant::now(), timing: crate::latency::Timing::now() }
     }
 
     /// Heard longer ago than [`STALE`].
@@ -466,13 +497,44 @@ fn run(
         // transcription (nothing when it's off).
         let voice_check = early_check.unwrap_or_else(|| crate::voiceprint::check(&pcm16));
         let began = std::time::Instant::now();
-        let heard = stt.transcribe(&pcm16);
+        let mut heard = stt.transcribe(&pcm16);
         let no_speech = stt.no_speech_prob();
         // The language it was heard in, before anything else heard again changes it.
-        let said_in = (!stt.last_languages.is_empty()).then_some(stt.last_language);
+        let mut said_in = (!stt.last_languages.is_empty()).then_some(stt.last_language);
         if let Some(l) = said_in {
             let p = crate::lang::LANGUAGES.iter().position(|x| x.code == l.code).and_then(|i| stt.last_languages.get(i)).copied().unwrap_or(0.0);
             ui.trace(format!("heard in {} ({:.0}% likely)", l.english_name, p * 100.0));
+        }
+        // Unsure of the language: heard again in the next likeliest of Pano's languages, and the
+        // clearer transcript kept (Whisper's own average log-probability per token).
+        let mut unsure_lang = false;
+        let second = match (&heard, said_in) {
+            (Ok(_), Some(l)) => crate::lang::second_try(&stt.last_languages, l, &|| voiced_ms(&pcm16)).map(|o| (l, o)),
+            _ => None,
+        };
+        if let Some((used, other)) = second {
+            let again = std::time::Instant::now();
+            match (stt.transcribe_in(&pcm16, used), stt.transcribe_in(&pcm16, other)) {
+                (Ok((a, clear_a)), Ok((b, clear_b))) => {
+                    let take_other = !b.trim().is_empty() && clear_b > clear_a;
+                    unsure_lang = !settled(&a, clear_a, &b, clear_b);
+                    ui.trace(format!(
+                        "unsure of the language: heard again in {} (\"{}\", clarity {clear_a:.2}) and {} (\"{}\", clarity {clear_b:.2}) in {:.2}s; kept {}{}",
+                        used.english_name,
+                        a.trim(),
+                        other.english_name,
+                        b.trim(),
+                        again.elapsed().as_secs_f32(),
+                        if take_other { other.english_name } else { used.english_name },
+                        if unsure_lang { ", still unsure" } else { "" }
+                    ));
+                    if take_other {
+                        heard = Ok(b);
+                        said_in = Some(other);
+                    }
+                }
+                (Err(e), _) | (_, Err(e)) => ui.trace(format!("couldn't hear it again in another language: {e:#}")),
+            }
         }
         ui.trace(format!(
             "transcribed {:.1}s of sound in {:.2}s (no speech {:.2})",
@@ -589,7 +651,7 @@ fn run(
                     let computer_sound = playback
                         .as_ref()
                         .map(|pb| crate::playback::audible(&pb.between(started - Duration::from_millis(500), std::time::Instant::now())));
-                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, computer_sound, lang: said_in, at: std::time::Instant::now(), timing });
+                    let _ = out.send(Heard { text, audio: pcm16, over_pano, talked_over, doubtful, mine, computer_sound, lang: said_in, unsure_lang, at: std::time::Instant::now(), timing });
                     true
                 }
             }
@@ -787,6 +849,7 @@ pub(crate) fn vad_loop(
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
                     crate::llm::warm_up();
+                    crate::projord::warm_if_cold("someone started talking");
                     wake(true);
                     silent_run = 0;
                     if !held {
@@ -874,6 +937,30 @@ pub(crate) fn resample_to_16k(input: &[f32], rate: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Heard again in two languages: settled only when the clearer is clear enough and clearer
+    /// by a margin.
+    #[test]
+    fn two_hearings_settle_only_when_one_is_clearly_clearer() {
+        assert!(settled("a", -0.2, "b", -0.2 - CLEAR_MARGIN - 0.05));
+        assert!(settled("a", -0.2 - CLEAR_MARGIN - 0.05, "b", -0.2), "either way round");
+        assert!(!settled("a", -0.2, "b", -0.25), "too close");
+        assert!(!settled("a", CLEAR_ENOUGH - 0.1, "b", CLEAR_ENOUGH - 2.0), "neither clear enough");
+        assert!(settled("YouTube.", -0.9, "YouTube", -0.9), "the same words either way");
+        assert!(!settled("", -0.9, "", -0.9), "nothing heard settles nothing");
+    }
+
+    /// The owner's "To our blow, I spin you." (Dec 25, 2026), its language still unsure: asked
+    /// again. Said over Pano alone is how people stop it or change what they asked: taken.
+    #[test]
+    fn doubtful_hearing_is_asked_again() {
+        assert!(too_doubtful(true, true, false));
+        assert!(too_doubtful(true, false, false));
+        assert!(too_doubtful(false, true, true));
+        assert!(!too_doubtful(false, true, false), "said over Pano alone");
+        assert!(!too_doubtful(false, false, true), "Whisper unsure it was words, not over Pano: as before");
+        assert!(!too_doubtful(false, false, false));
+    }
 
     #[test]
     fn own_words_said_over_pano_are_taken_and_its_own_voice_is_not() {
