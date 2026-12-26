@@ -194,7 +194,8 @@ fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f3
     }
 }
 
-/// The track: a rounded line; the played part in the text colour, the rest as faint as a hairline.
+/// The track: a rounded line; the played part in the text colour, its end round too, the rest as
+/// faint as a hairline.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track_px(x: f32, y: f32, w: f32, h: f32, frac: Option<f32>, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let r = h / 2.0;
@@ -205,13 +206,14 @@ pub(super) fn track_px(x: f32, y: f32, w: f32, h: f32, frac: Option<f32>, c: &mu
         return;
     }
     over(c, a, look().text, look().line * cover * k);
-    // Unknown length: the whole line faint; known: filled up to where it is, smoothly (the edge is
-    // anti-aliased at fractions of a pixel).
+    // Unknown length: the whole line faint; known: filled up to where it is, a rounded line of
+    // its own (anti-aliased at fractions of a pixel).
     if let Some(f) = frac {
-        let end = f * w;
-        let fill = (end - x + 0.5).clamp(0.0, 1.0);
+        let end = f.clamp(0.0, 1.0) * w;
+        let fx = x.clamp(r, (end - r).max(r));
+        let fill = (r + 0.5 - (x - fx).hypot(cy)).clamp(0.0, 1.0);
         if fill > 0.0 && end > 0.5 {
-            over(c, a, look().text, cover * fill * k);
+            over(c, a, look().text, fill * k);
         }
     }
 }

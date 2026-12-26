@@ -478,17 +478,27 @@ fn quitting_closes_it_with_its_animation() {
     assert!(!bar.shown(), "gone after its animation");
 }
 
-/// Shrinking from a bubble back to the circle: the circle ends up in the bubble's middle, not
-/// in its anchored corner, at every spot.
+/// Shrinking from a bubble back to the circle: the circle stays at the spot's anchored corner
+/// (owner, Dec 26, 2026), at every spot.
 #[test]
-fn shrinks_into_its_middle() {
+fn shrinks_into_its_anchored_corner() {
     for (top, col) in [(true, Col::Left), (false, Col::Right), (true, Col::Middle)] {
         let mut bar = Bar::new(1.0, AREA);
         bar.apply(BarCommand::Spot { top, col });
         let m = shown(1, "A longer message that makes the bubble wide and tall enough to notice where it shrinks to.", true, Tone::Normal);
         run(&mut bar, 1.5, QUIET, false, &m);
-        let mid = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
         assert!(bar.w.p > CIRCLE * 2.0, "a bubble first");
+        // The corner it grows from: its left, middle or right, at its top or bottom.
+        let an = bar.anchor;
+        let corner = |b: &Bar| {
+            let x = match an.grow {
+                Grow::Right => b.x.p,
+                Grow::Both => b.x.p + b.w.p / 2.0,
+                Grow::Left => b.x.p + b.w.p,
+            };
+            (x, if an.top { b.y.p } else { b.y.p + b.h.p })
+        };
+        let anchored = corner(&bar);
         bar.leaving = true;
         let mut steps = 0;
         while bar.w.p > CIRCLE + 1.0 && steps < 600 {
@@ -496,8 +506,8 @@ fn shrinks_into_its_middle() {
             steps += 1;
         }
         assert!(bar.shown(), "caught while it's the circle");
-        let now = (bar.x.p + bar.w.p / 2.0, bar.y.p + bar.h.p / 2.0);
-        assert!((now.0 - mid.0).abs() < 4.0 && (now.1 - mid.1).abs() < 4.0, "{top} {col:?}: {now:?} vs {mid:?}");
+        let now = corner(&bar);
+        assert!((now.0 - anchored.0).abs() < 4.0 && (now.1 - anchored.1).abs() < 4.0, "{top} {col:?}: {now:?} vs {anchored:?}");
     }
 }
 

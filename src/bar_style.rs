@@ -87,7 +87,8 @@ pub const GLYPH: f32 = TEXT_PX;
 pub const GLYPH_STROKE: f32 = 2.0;
 /// The thinnest line (a hairline between rows): one pixel at 100%.
 pub const HAIRLINE: f32 = 1.0;
-/// The player's track: as thick as the usage ring round Pano's orb (orb.rs).
+/// Every ring and track (the usage ring round the orb and in a list's picture, a timer's ring, a
+/// clock face's rim, the player's and flight's tracks): one width, the orb's ring's (orb.rs).
 pub const TRACK: f32 = crate::orb::RING_W;
 /// The usage ring round a picture's orb: the orb's own ring, its radius and its width (orb.rs).
 pub const RING_R: f32 = crate::orb::RING_R;

@@ -240,7 +240,8 @@ pub(crate) fn panel(x: f32, y: f32, w: f32, h: f32, d: f32, c: &mut [f32; 3], a:
 }
 
 /// What's left of the usage, as a ring round the orb: a faint full track, and an arc from the top,
-/// clockwise, in the usage ring's colour (overlay.rs). The timer draws its time left the same way.
+/// clockwise, in the usage ring's colour, its ends round, as the bubble's own orb draws it
+/// (orb.rs). The timer draws its time left the same way.
 pub(crate) fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let od = dx.hypot(dy);
     let on = (half + 0.5 - (od - r).abs()).clamp(0.0, 1.0);
@@ -248,12 +249,19 @@ pub(crate) fn ring_px(dx: f32, dy: f32, r: f32, half: f32, f: f32, c: &mut [f32;
         return;
     }
     over(c, a, look().text, on * look().line * k);
+    if f <= 0.0 {
+        return;
+    }
+    let end = f.min(1.0) * std::f32::consts::TAU;
     let mut ang = dx.atan2(-dy);
     if ang < 0.0 {
         ang += std::f32::consts::TAU;
     }
-    if ang <= f * std::f32::consts::TAU {
-        over(c, a, crate::orb::usage_colour(f), on * k);
+    // On the arc, how far from its line; past it, how far from the round end at either side.
+    let dist = if ang <= end { (od - r).abs() } else { dx.hypot(dy + r).min((dx - r * end.sin()).hypot(dy + r * end.cos())) };
+    let arc = (half + 0.5 - dist).clamp(0.0, 1.0);
+    if arc > 0.0 {
+        over(c, a, crate::orb::usage_colour(f), arc * k);
     }
 }
 
