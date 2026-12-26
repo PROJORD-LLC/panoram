@@ -101,6 +101,16 @@ impl Recent {
         }
     }
 
+    /// The person carried on `heard` (give_way.rs): its line comes out, with Pano's replies to it
+    /// since, and the whole request goes in as one line.
+    pub fn withdraw(&self, heard: &str) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = s.lines.iter().rposition(|l| l.text == heard) {
+            let after: Vec<Line> = s.lines.drain(i..).skip(1).filter(|l| !l.text.starts_with(PANO)).collect();
+            s.lines.extend(after);
+        }
+    }
+
     /// The newest line heard wasn't for Pano: it stays for the router, but the conversation ends
     /// [`QUIET_GAP`] after the last line that was.
     pub fn aside_last(&self) {
@@ -249,6 +259,22 @@ fn cut(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// Carried on (give_way.rs): the first part and the reply begun to it come out, other lines stay.
+    #[test]
+    fn a_carried_on_line_is_withdrawn() {
+        let r = super::Recent::default();
+        r.push("What time is it?".into());
+        r.pano("It's noon.");
+        r.push("Open my budget sheet.".into());
+        r.pano("Opening it");
+        r.withdraw("Open my budget sheet.");
+        r.push("Open my budget sheet. And add March.".into());
+        let lines = r.lines();
+        assert!(lines.iter().any(|l| l.contains("It's noon.")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l == "Open my budget sheet." || l.contains("Opening it")), "{lines:?}");
+        assert!(lines.last().is_some_and(|l| l.contains("And add March.")), "{lines:?}");
+    }
 
     #[test]
     fn a_line_shown_and_handed_over_is_kept_once() {
