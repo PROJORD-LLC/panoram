@@ -76,6 +76,7 @@ mod intonation;
 mod keys;
 mod link;
 mod llm;
+mod lanes;
 mod lessons;
 mod lock;
 mod logs;

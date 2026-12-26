@@ -525,6 +525,9 @@ impl Bar {
             // A message Pano is still saying stays: what's being done meanwhile goes on a line
             // under it, until it's been said.
             if self.content.as_ref().is_some_and(|c| c.voice.is_some()) {
+                // Several tasks' lines (plan AA) share the one line under the message.
+                let joined = shown.lines.join(" \u{b7} ");
+                let text = if shown.lines.is_empty() { text } else { joined.as_str() };
                 let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
                 if self.steps.last().map(String::as_str) != Some(text) {
                     self.steps.push(text.to_string());
@@ -547,21 +550,29 @@ impl Bar {
                 Some(c) if self.busy => self.content = Some(c),
                 _ => self.steps.clear(),
             }
-            // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
-            let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
-            if self.steps.last().map(String::as_str) != Some(text) {
-                // The step before it is done: a bright spot runs round the orb once.
-                if !self.steps.is_empty() {
-                    self.orb.step_done(t);
+            // Tasks side by side (plan AA): one line per running task, all bright, none dropped;
+            // past the usual number of lines the text shrinks to fit.
+            let lanes = !shown.lines.is_empty();
+            if lanes {
+                self.steps = shown.lines.clone();
+            } else {
+                // No trailing dots on what it's doing ("Thinking", not "Thinking…"): the orb shows it's busy.
+                let text = text.trim_end_matches(['\u{2026}', '.']).trim_end();
+                if self.steps.last().map(String::as_str) != Some(text) {
+                    // The step before it is done: a bright spot runs round the orb once.
+                    if !self.steps.is_empty() {
+                        self.orb.step_done(t);
+                    }
+                    self.steps.push(text.to_string());
                 }
-                self.steps.push(text.to_string());
+                let extra = self.steps.len().saturating_sub(STEPS);
+                self.steps.drain(..extra);
             }
-            let extra = self.steps.len().saturating_sub(STEPS);
-            self.steps.drain(..extra);
             let n = self.steps.len();
             let lines: Vec<(&str, bool, usize)> =
-                self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), i + 1 < n, 2)).collect();
-            let block = layout(&lines, TEXT_PX * dpi, LINE * dpi, max_w, &[]);
+                self.steps.iter().enumerate().map(|(i, s)| (s.as_str(), !lanes && i + 1 < n, 2)).collect();
+            let fit = lane_scale(n);
+            let block = layout(&lines, TEXT_PX * fit * dpi, LINE * fit * dpi, max_w, &[]);
             self.content = Some(Content {
                 word_at: vec![t; block.words],
                 block,
@@ -1215,5 +1226,15 @@ impl Bar {
         let w = ((CONTENT_X + PAD + MAX_TEXT_W + 4.0).max(CIRCLE * INTRO_ZOOM) * dpi * (1.0 + MAX_STRETCH) + m).ceil() as usize + 2;
         let h = ((area.b - area.t) * 0.6 + 2.0 * PAD * dpi + LINE * dpi + crate::bar_style::CHECKOUT_H * dpi) * (1.0 + MAX_STRETCH) + m;
         (w, h.ceil() as usize + 2)
+    }
+}
+
+/// How much the status text shrinks to fit `n` tasks' lines (plan AA): the usual size up to the
+/// usual number of lines, then smaller so every line fits in the same height.
+pub(crate) fn lane_scale(n: usize) -> f32 {
+    if n <= STEPS {
+        1.0
+    } else {
+        STEPS as f32 / n as f32
     }
 }

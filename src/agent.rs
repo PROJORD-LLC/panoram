@@ -493,6 +493,11 @@ fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     if let Some((req, res)) = &h.previous_task {
         text.push_str(&previous_task_note(req, res));
     }
+    // The other tasks running side by side (plan AA): this one can stop one, hand it words or
+    // wait for it with the task tools.
+    if let Some(others) = crate::lanes::others_note() {
+        text.push_str(&others);
+    }
     // The pages the previous task looked up, so "open the article" has its address.
     let pages = crate::ask::pages_at_start(h.previous_task.is_some());
     if !pages.is_empty() {
@@ -672,7 +677,12 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
 
         acting.set(actor_of(&settings, &turn));
         let failed_before = stats.failed_actions;
-        let outs = execute_batch(ctx, &mut hands, &mut shot, &mut view, &turn.calls, stats, &mut plan, &format!("{} {}", h.request, user_words(h)));
+        let mut outs = execute_batch(ctx, &mut hands, &mut shot, &mut view, &turn.calls, stats, &mut plan, &format!("{} {}", h.request, user_words(h)));
+        // Words another task handed this one (task_tell) reach it with this step's results.
+        if let (Some(told), Some(last)) = (crate::lanes::told_note(), outs.last_mut()) {
+            last.text.push('\n');
+            last.text.push_str(&told);
+        }
         if cancelled(ctx) {
             return Ok(("Stopped.".into(), "stopped"));
         }
@@ -843,6 +853,14 @@ fn execute_batch(
             });
             continue;
         }
+        // What this call needs that only one lane can use at a time (lanes.rs): refused, with the
+        // task that holds it, so the AI can stop that task, wait for it or tell the user.
+        if let Err(busy) = claim_for_call(&call.action, &call.input) {
+            ctx.ui.trace(format!("{}: {busy}", call.action));
+            failed = true;
+            outs.push(ToolOut { text: format!("Not done: {busy}"), images: vec![], is_error: true });
+            continue;
+        }
         let out = match call.action.as_str() {
             "autoplay" => match crate::skill::for_front() {
                 Some((name, path)) => {
@@ -900,6 +918,18 @@ fn execute_batch(
                 }
             }
             "about_pano" => Ok(note(&crate::about::facts())),
+            crate::lanes::STOP_TOOL | crate::lanes::TELL_TOOL | crate::lanes::WAIT_TOOL => {
+                if call.action == crate::lanes::WAIT_TOOL {
+                    ctx.ui.caption("Waiting for another task");
+                }
+                match crate::lanes::run_tool(&call.action, &call.input, &ctx.cancel) {
+                    Ok(said) => {
+                        stats.done.push(crate::truth::Done::Tool(call.action.clone()));
+                        Ok(note(&said))
+                    }
+                    Err(why) => Ok(ToolOut { text: why, images: vec![], is_error: true }),
+                }
+            }
             crate::items::LIST_TOOL => Ok(note(&crate::items::for_model())),
             crate::items::REMOVE_TOOL => match crate::items::remove_named(call.input["name"].as_str().unwrap_or("")) {
                 Ok(said) => {
@@ -1138,9 +1168,10 @@ fn execute_batch(
                 }
                 outs.push(o)
             }
-            // Held for the user's yes and not done (screen_guard/): the rest of the turn
-            // doesn't run either, and the AI is told why. Not a failure of the AI's.
-            Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => {
+            // Held for the user's yes and not done (screen_guard/), or what it needs is another
+            // task's (lanes.rs): the rest of the turn doesn't run either, and the AI is told why.
+            // Not a failure of the AI's.
+            Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() || e.downcast_ref::<crate::lanes::Busy>().is_some() => {
                 failed = true;
                 stats.held += 1;
                 ctx.ui.trace(format!("held: {e}"));
@@ -1159,6 +1190,46 @@ fn execute_batch(
         }
     }
     outs
+}
+
+/// Claims what a tool call needs that only one lane can use at a time (lanes.rs): the keyboard
+/// and mouse for the players and focusing a window (the computer tool's presses claim them in
+/// hands.rs), the workbook a spreadsheet write changes, the service a connector call acts on, and
+/// the speakers for a sound (taken over, never refused). Reading, searching and answering claim
+/// nothing.
+fn claim_for_call(action: &str, input: &serde_json::Value) -> std::result::Result<(), crate::lanes::Busy> {
+    use crate::lanes::{claim, Thing, HANDS};
+    match action {
+        "autoplay" | "play" | "focus_window" | "draw" => claim(HANDS),
+        "fill_confirm" | "undo_fill" | "run_job" => claim(&[Thing::Program(sheet_name(input))]),
+        "connector_call" => {
+            let tool = input["tool"].as_str().unwrap_or("").to_lowercase();
+            let reads = ["get", "list", "search", "read", "find", "show", "fetch", "query", "lookup", "look_up", "describe", "check"]
+                .iter()
+                .any(|v| tool.starts_with(v));
+            match input["service"].as_str().map(str::trim).filter(|s| !s.is_empty() && !reads) {
+                Some(service) => claim(&[Thing::Program(service.to_string())]),
+                None => Ok(()),
+            }
+        }
+        a if a == crate::found_sounds::PLAY_TOOL => {
+            crate::lanes::take_over(Thing::Speakers);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The workbook a spreadsheet tool works on, as named in its input ("Excel's Budget.xlsx").
+fn sheet_name(input: &serde_json::Value) -> String {
+    let named = ["workbook", "file", "path"].iter().find_map(|k| input[*k].as_str().map(str::trim).filter(|s| !s.is_empty()));
+    match named {
+        Some(n) => {
+            let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
+            format!("Excel's {base}")
+        }
+        None => "Excel".to_string(),
+    }
 }
 
 /// The window ids in an <open_windows> list, each with the rest of its line ("app | title").

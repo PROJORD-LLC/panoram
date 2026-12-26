@@ -43,6 +43,16 @@ pub fn task_started(cancel: &Arc<AtomicBool>) {
     start();
 }
 
+/// A lane took the keyboard and mouse (lanes.rs `claim`): from now on your key or click stops
+/// this lane, whichever lane last registered. The lane that was already registered keeps what it
+/// noted (a key you pressed while it was only looking).
+pub fn hands_taken(cancel: &Arc<AtomicBool>) {
+    let mine = TASK.lock().is_ok_and(|t| t.as_ref().is_some_and(|c| Arc::ptr_eq(c, cancel)));
+    if !mine {
+        task_started(cancel);
+    }
+}
+
 /// A task ended. Returns whether it ended because you took over.
 /// A task that ends after a newer one started leaves the newer one's flags alone.
 pub fn task_ended(cancel: &Arc<AtomicBool>) -> bool {
@@ -78,6 +88,7 @@ pub fn may_use_hands() -> bool {
         if let Some(cancel) = t.as_ref() {
             if !cancel.swap(true, Ordering::Relaxed) {
                 TOOK_OVER.store(true, Ordering::Relaxed);
+                crate::lanes::wake();
             }
         }
     }
@@ -95,6 +106,8 @@ fn touched() {
     if let Some(cancel) = t.as_ref() {
         if !cancel.swap(true, Ordering::Relaxed) {
             TOOK_OVER.store(true, Ordering::Relaxed);
+            // Notifying never waits, so the hook stays quick.
+            crate::lanes::wake();
         }
     }
 }

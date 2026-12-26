@@ -4,24 +4,9 @@
 use anyhow::{anyhow, bail, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse};
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::thread::sleep;
 use std::time::Duration;
-
-/// Raised by [`stop_input`]: every [`Hands`] made before it stops typing, holding keys, repeating
-/// keys and drawing at once, so a stopped task can't go on acting in the next task's window.
-static STOP_GEN: AtomicU64 = AtomicU64::new(0);
-
-/// Stops the input of every task started before now (engine.rs, when a new request replaces
-/// the running task, or Pano is stopped or goes to sleep). Tasks started after it act normally.
-pub fn stop_input() {
-    STOP_GEN.fetch_add(1, Ordering::SeqCst);
-}
-
-/// How many times [`stop_input`] has run: a wait that sees it change stops waiting.
-pub fn stop_count() -> u64 {
-    STOP_GEN.load(Ordering::SeqCst)
-}
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -496,8 +481,9 @@ pub struct Hands {
     work: Option<(u32, u32, std::time::Instant)>,
     /// Your window, when you had switched away and Panoram handed focus back to you after typing.
     away: Option<(u32, u32)>,
-    /// [`STOP_GEN`] when this was made: a newer value means this task was stopped.
-    gen: u64,
+    /// The lane this belongs to, stopped by its own cancel switch (lanes.rs): stopping one lane
+    /// stops its typing and held keys at once, and leaves the other lanes' alone.
+    lane_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The left button is down (left_mouse_down without its up yet): released when dropped.
     mouse_down: bool,
 }
@@ -535,7 +521,7 @@ impl Hands {
             ipp: crate::screen::input_per_pixel(),
             work: None,
             away: None,
-            gen: STOP_GEN.load(Ordering::SeqCst),
+            lane_cancel: crate::lanes::here().and_then(crate::lanes::cancel_of),
             mouse_down: false,
         };
         // The window in front when the task starts is the one the AI is about to see.
@@ -543,9 +529,9 @@ impl Hands {
         Ok(hands)
     }
 
-    /// This task was stopped by [`stop_input`] since it started.
+    /// This task's lane was stopped since it started (lanes.rs).
     pub fn stopped(&self) -> bool {
-        STOP_GEN.load(Ordering::SeqCst) != self.gen
+        self.lane_cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
     /// Notes the window in front as the one Panoram is working in. Called when the AI gets a new
@@ -657,6 +643,11 @@ impl Hands {
         let k = self.ipp / scale;
         let to_input = |(x, y): (i64, i64)| (((x as f64) * k).round() as i32, ((y as f64) * k).round() as i32);
         let here = self.last_at.or_else(|| self.location()).unwrap_or((0, 0));
+        // The keyboard, mouse, window in front and clipboard are one lane's at a time (lanes.rs):
+        // taken at this lane's first press, refused with the task holding them otherwise.
+        if !matches!(action, Action::Screenshot | Action::Zoom(_) | Action::CursorPosition | Action::Wait(_) | Action::WaitForScreenChange(_)) {
+            crate::lanes::claim(crate::lanes::HANDS)?;
+        }
         // Safeguard: a security warning on screen (a dangerous site, a scam page, an unknown
         // program, an administrator prompt, an antivirus alert, a lookalike sign-in page) stops
         // the keyboard and mouse until the user's spoken yes (stop_signs.rs).
@@ -936,10 +927,10 @@ impl Hands {
                         }
                     }
                 }
-                let gen = self.gen;
+                let stop = self.lane_cancel.clone();
                 self.borrow_mouse(|e| {
                     for path in &paths {
-                        if STOP_GEN.load(Ordering::SeqCst) != gen {
+                        if stop.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
                             break;
                         }
                         let Some(&(x0, y0)) = path.first() else { continue };

@@ -118,7 +118,53 @@ pub(super) struct Task {
     pub(super) reads: Vec<String>,
 }
 
-pub(super) static TASK: Mutex<Option<Task>> = Mutex::new(None);
+/// Each lane's task (plan AA, lanes.rs): its noes, its unused yeses and who to ask through. A
+/// permit lives in the lane the user said yes to, so one lane's yes can't be spent by another.
+pub(super) static TASK: PerLane = PerLane(Mutex::new(Vec::new()));
+
+/// The tasks of the running lanes, each under its lane's id. Locked like a `Mutex<Option<Task>>`:
+/// the guard reads and writes the task of the lane this thread works for ([`crate::lanes::here`]).
+/// A thread with no lane (the input hook, tests) gets the lane holding the keyboard and mouse,
+/// else the newest task.
+pub(super) struct PerLane(Mutex<Vec<(u64, Option<Task>)>>);
+
+pub(super) struct LaneTask<'a> {
+    all: std::sync::MutexGuard<'a, Vec<(u64, Option<Task>)>>,
+    at: usize,
+}
+
+impl std::ops::Deref for LaneTask<'_> {
+    type Target = Option<Task>;
+    fn deref(&self) -> &Option<Task> {
+        &self.all[self.at].1
+    }
+}
+
+impl std::ops::DerefMut for LaneTask<'_> {
+    fn deref_mut(&mut self) -> &mut Option<Task> {
+        &mut self.all[self.at].1
+    }
+}
+
+impl PerLane {
+    /// This thread's lane's task. Never poisoned: a panic elsewhere leaves the list as it was.
+    pub(super) fn lock(&self) -> std::sync::LockResult<LaneTask<'_>> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let key = crate::lanes::here().unwrap_or_else(|| {
+            let hands = crate::lanes::holder(&crate::lanes::Thing::Keyboard).filter(|h| all.iter().any(|(k, t)| k == h && t.is_some()));
+            hands.or_else(|| all.iter().rev().find(|(_, t)| t.is_some()).map(|(k, _)| *k)).unwrap_or(0)
+        });
+        all.retain(|(k, t)| t.is_some() || *k == key);
+        let at = match all.iter().position(|(k, _)| *k == key) {
+            Some(i) => i,
+            None => {
+                all.push((key, None));
+                all.len() - 1
+            }
+        };
+        Ok(LaneTask { all, at })
+    }
+}
 
 /// A new task (agent.rs): Pano asks through this task's voice and window, and earlier noes and
 /// unused yeses are forgotten, since the user has just asked for something new.

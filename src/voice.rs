@@ -353,12 +353,26 @@ pub fn reply(text: impl Into<String>) -> String {
 /// Put last in a message, before the caption id it was shown as ([`Speak::send`], spoken.rs).
 const CAPTION: char = '\u{6}';
 
+/// Put first in a line from one of the tasks running side by side ([`Speak::for_lane`], plan AA):
+/// it's never cut off or dropped for a newer answer, and lines queue in the order they come.
+const LANE: char = '\u{e}';
+
 /// What the rest of Panoram sends Pano's words through. A message just shown on screen by the
 /// same thread, in the same words, is linked to its caption, so the bar shows it as it's heard.
 #[derive(Clone)]
-pub struct Speak(Sender<String>);
+pub struct Speak {
+    tx: Sender<String>,
+    /// Lines from a task's lane queue behind the others and are never cut off ([`LANE`]).
+    lane: bool,
+}
 
 impl Speak {
+    /// The same voice for one of the tasks running side by side (plan AA): its lines wait their
+    /// turn, none cutting off another, and an answer to something newer doesn't drop them.
+    pub fn for_lane(&self, _id: u64) -> Speak {
+        Speak { tx: self.tx.clone(), lane: true }
+    }
+
     pub fn send(&self, text: String) -> Result<(), crossbeam_channel::SendError<String>> {
         let shown = crate::ui_state::take_shown_here();
         let text = match link(shown, &text, will_speak(&text)) {
@@ -380,7 +394,9 @@ impl Speak {
                 text
             }
         };
-        self.0.send(text)
+        // A task's line never replaces another: its "newest answer" mark goes.
+        let text = if self.lane { format!("{LANE}{}", text.strip_prefix(REPLY).unwrap_or(&text)) } else { text };
+        self.tx.send(text)
     }
 }
 
@@ -395,7 +411,7 @@ fn link(shown: Option<(u64, String)>, text: &str, will_speak: bool) -> Option<u6
 #[cfg(test)]
 pub fn test_channel() -> (Speak, crossbeam_channel::Receiver<String>) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    (Speak(tx), rx)
+    (Speak { tx, lane: false }, rx)
 }
 
 /// Whether the voice will say this message (rather than skip it).
@@ -479,15 +495,26 @@ fn newer_waiting(rx: &crossbeam_channel::Receiver<String>, queue: &mut VecDeque<
 /// how many were dropped.
 fn drop_replaced(current: &mut String, queue: &mut VecDeque<String>) -> usize {
     let Some(last) = queue.iter().rposition(|m| m.starts_with(REPLY)) else { return 0 };
-    // Their captions are never heard, so they don't show (spoken.rs).
-    for m in std::iter::once(&*current).chain(queue.iter().take(last)) {
-        if let (_, Some(id)) = untag(m) {
-            crate::spoken::replaced(id);
+    // A task's lines (plan AA) stay, in their order, before the answer; the rest go, and their
+    // captions are never heard, so they don't show (spoken.rs).
+    let older: Vec<String> = std::iter::once(std::mem::take(current)).chain(queue.drain(..last)).collect();
+    let mut dropped = 0;
+    let mut kept = vec![];
+    for m in older {
+        if m.starts_with(LANE) {
+            kept.push(m);
+        } else {
+            if let (_, Some(id)) = untag(&m) {
+                crate::spoken::replaced(id);
+            }
+            dropped += 1;
         }
     }
-    queue.drain(..last);
+    for m in kept.into_iter().rev() {
+        queue.push_front(m);
+    }
     *current = queue.pop_front().unwrap_or_default();
-    last + 1
+    dropped
 }
 
 /// A reply arriving in pieces. Whatever writes the reply (the AI's stream) calls [`Self::chunk`]
@@ -511,7 +538,7 @@ pub struct Streamed {
 /// spoken replies off.
 #[allow(dead_code)]
 pub fn stream(tx: &Speak, always: bool) -> Streamed {
-    Streamed { tx: tx.0.clone(), always, ended: false }
+    Streamed { tx: tx.tx.clone(), always, ended: false }
 }
 
 impl ReplyStream for Streamed {
@@ -595,7 +622,10 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                         crate::logs::append("voice", &format!("skipped {n} older line{} for the newest answer", if n == 1 { "" } else { "s" }));
                     }
                 }
-                let msg = msg.strip_prefix(REPLY).unwrap_or(&msg).to_string();
+                // A task's line plays to its end: a newer answer waits behind it (plan AA).
+                let from_lane = msg.starts_with(LANE);
+                let msg = msg.strip_prefix(LANE).unwrap_or(&msg);
+                let msg = msg.strip_prefix(REPLY).unwrap_or(msg).to_string();
                 // A stray end of a stream that was skipped.
                 if msg.starts_with(END) {
                     continue;
@@ -683,7 +713,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                         if stopping() || replaced {
                             break;
                         }
-                        if newer_waiting(&rx, &mut queue) {
+                        if !from_lane && newer_waiting(&rx, &mut queue) {
                             replaced = true;
                             ctl.stop();
                             break;
@@ -703,7 +733,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                         // The sentence's end pitch (a yes/no question rises) goes on its last piece.
                         let contour = crate::intonation::contour(crate::intonation::lang_of_voice(&voice), &sentence);
                         for (n, piece) in pieces.iter().enumerate() {
-                            if n > 0 && (stopping() || newer_waiting(&rx, &mut queue)) {
+                            if n > 0 && (stopping() || (!from_lane && newer_waiting(&rx, &mut queue))) {
                                 break;
                             }
                             let shape = if n == last { contour } else { crate::intonation::Contour::Level };
@@ -802,7 +832,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 // Until it's all been played, or it's stopped.
                 let longest = Instant::now() + Duration::from_secs(300);
                 while ctl.playing() && running.load(Ordering::Relaxed) && Instant::now() < longest {
-                    if echo.hush.swap(false, Ordering::Relaxed) || (!replaced && newer_waiting(&rx, &mut queue)) {
+                    if echo.hush.swap(false, Ordering::Relaxed) || (!replaced && !from_lane && newer_waiting(&rx, &mut queue)) {
                         replaced = true;
                         ctl.stop();
                     }
@@ -835,7 +865,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
             }
         })
         .expect("spawn voice thread");
-    Speak(tx)
+    Speak { tx, lane: false }
 }
 
 /// Plays samples made elsewhere (the song) in Pano's place, with the echo check told the words.
@@ -945,6 +975,34 @@ mod stream_tests {
         assert_eq!(drop_replaced(&mut current, &mut queue), 1);
         assert_eq!(current, reply("Sure."));
         assert_eq!(queue.len(), 1);
+    }
+
+    /// Tasks side by side (plan AA): lines from the tasks queue in the order they come, and an
+    /// answer to something newer doesn't drop them; only older answers give way to it.
+    #[test]
+    fn task_lines_queue_and_nothing_cuts_them_off() {
+        use super::{drop_replaced, newer_waiting, reply, test_channel, LANE};
+        use std::collections::VecDeque;
+        let (speak, rx) = test_channel();
+        let game = speak.for_lane(1);
+        game.send("I've started playing Minecraft.".into()).unwrap();
+        game.send(reply("A newest-answer mark from a task is dropped.")).unwrap();
+        let first = rx.recv().unwrap();
+        assert!(first.starts_with(LANE), "{first:?}");
+        let second = rx.recv().unwrap();
+        assert!(second.starts_with(LANE) && !second.contains(super::REPLY), "{second:?}");
+        // A question's answer arrives while the task's line is up and another waits.
+        let (tx, rx) = crossbeam_channel::unbounded::<String>();
+        let mut queue = VecDeque::new();
+        tx.send(format!("{LANE}Found the recipe.")).unwrap();
+        tx.send("An older answer.".into()).unwrap();
+        tx.send(reply("A crafting table takes four planks.")).unwrap();
+        let mut current = format!("{LANE}Playing Minecraft now.");
+        assert!(newer_waiting(&rx, &mut queue));
+        assert_eq!(drop_replaced(&mut current, &mut queue), 1, "only the older answer gives way");
+        assert_eq!(current, format!("{LANE}Playing Minecraft now."));
+        assert_eq!(queue.pop_front().unwrap(), format!("{LANE}Found the recipe."));
+        assert_eq!(queue.pop_front().unwrap(), reply("A crafting table takes four planks."));
     }
 
     /// A reply sent just after it was shown, in the same words, is linked to its caption, so the

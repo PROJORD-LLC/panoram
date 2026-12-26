@@ -4,7 +4,7 @@
 //! ringing timer, stop). Each is a handler in [`HANDLERS`], tried in order; the first that takes
 //! what was said ends the turn. Anything none of them takes goes on to the router.
 
-use super::{offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn, Task};
+use super::{offer_training, rename_by_voice, sign_in_by_voice, voice_print_by_voice, Asked, SignedIn};
 use super::{away_from_what_is_in_front, change_name, learn_name_sound, waiting_for_yes};
 use crate::router;
 use crate::ui_state::UiHandle;
@@ -44,8 +44,8 @@ pub(super) struct Local<'a> {
     pub rx: &'a Receiver<ears::Heard>,
     pub asleep: &'a AtomicBool,
     pub off_reason: &'a Mutex<String>,
-    /// The task running, if any.
-    pub current: Option<&'a Task>,
+    /// Whether any task is running (lanes.rs).
+    pub busy: bool,
     pub transcript: &'a crate::conversation::Recent,
     pub state: &'a mut State,
 }
@@ -152,9 +152,7 @@ fn sleep(l: &mut Local, s: &Said) -> Option<Flow> {
     }
     l.ui.user(raw.to_string());
     l.echo.hush();
-    if let Some(t) = l.current {
-        t.cancel.store(true, Ordering::Relaxed);
-    }
+    crate::lanes::stop_all();
     l.asleep.store(true, Ordering::Relaxed);
     if let Ok(mut r) = l.off_reason.lock() {
         *r = "asleep".into();
@@ -477,9 +475,7 @@ fn training(l: &mut Local, s: &Said) -> Option<Flow> {
         Ask::Join => {
             l.decided(s.raw, "training", None);
             l.keep(s.raw);
-            if let Some(t) = l.current {
-                t.cancel.store(true, Ordering::Relaxed);
-            }
+            crate::lanes::stop_all();
             let say = |text: &str| l.say_always(text);
             l.state.handed_back = offer_training(l.ui, l.rx, &say, l.running, crate::skill::front_program(), None, true);
             return DONE;
@@ -841,7 +837,7 @@ fn ring(l: &mut Local, s: &Said) -> Option<Flow> {
         }
         Some(crate::clock::RingWord::Stop) if crate::chime::stop_ring() => {
             l.ui.log("Stopped the ring.");
-            if (l.current.is_none() && !l.echo.speaking()) || !router::is_stop_phrase(s.raw) {
+            if (!l.busy && !l.echo.speaking()) || !router::is_stop_phrase(s.raw) {
                 l.ui.user(s.raw.to_string());
                 l.decided(s.raw, "stop", Some("timer_ring"));
                 l.keep(s.raw);
@@ -861,14 +857,14 @@ fn stop(l: &mut Local, s: &Said) -> Option<Flow> {
     l.ui.user(s.raw.to_string());
     // Something was stopped (a task, Pano talking, the metronome): the stop chime says it was.
     let clicks = crate::connectors::metronome::stop();
-    if l.current.is_some() || l.echo.speaking() || clicks {
+    if l.busy || l.echo.speaking() || clicks {
         crate::chime::play(crate::chime::Sound::Stopped);
     }
     l.echo.hush();
     l.ui.clear_caption();
-    if let Some(t) = l.current {
-        t.cancel.store(true, Ordering::Relaxed);
-        l.ui.log("Stopping the current task.");
+    // A spoken stop stops every task (owner, Dec 26, 2026).
+    if crate::lanes::stop_all() > 0 {
+        l.ui.log("Stopping every task.");
         l.ui.status("Listening");
     }
     l.decided(s.raw, "stop", None);
