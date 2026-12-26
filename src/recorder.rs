@@ -11,7 +11,9 @@
 //! input, nothing moving) are left out.
 //!
 //! Each session is a folder under `training/<game>/`: `video.ivf`, `frames.jsonl` (one line per
-//! frame in the video, in order, or a `gap` line where recording paused), and `meta.json`.
+//! frame, in order, or a `gap` line where recording paused), and `meta.json`. A frame whose picture
+//! is exactly the one before has `"same": true` on its line and no packet in the video (and
+//! `"same_detail": true` for its detail square); every other line has one.
 
 use anyhow::{anyhow, bail, Result};
 use std::path::PathBuf;
@@ -82,7 +84,7 @@ impl Drop for WantInput {
     }
 }
 
-pub(crate) const INPUTS_NOTE: &str = "frames.jsonl: per frame, keys and mouse buttons held at the frame, every key and button pressed since the previous frame (pressed: catches quick taps), raw mouse movement (dx, dy), wheel (120 per notch), and the cursor (0-1 across the window) when it's showing. A gap line marks where recording paused; the frame after it starts a new clip.";
+pub(crate) const INPUTS_NOTE: &str = "frames.jsonl: per frame, keys and mouse buttons held at the frame, every key and button pressed since the previous frame (pressed: catches quick taps), raw mouse movement (dx, dy), wheel (120 per notch), and the cursor (0-1 across the window) when it's showing. A gap line marks where recording paused; the frame after it starts a new clip. same: true marks a frame whose picture is exactly the one before, which has no packet in the video (same_detail: true, the same for the detail square).";
 
 pub fn status() -> Option<Status> {
     STATUS.lock().ok()?.clone()
@@ -803,14 +805,17 @@ mod imp {
             Some((rgb, detail, captured))
         }
     }
-    /// One recording being written: its video (VIDEO_FILE) and `frames.jsonl`, one line per video
-    /// frame. A picture's packet can come out of the encoder a few pictures later, so its line
-    /// waits for it: on the disk, video and lines always pair frame for frame.
+    /// One recording being written: its video (VIDEO_FILE) and `frames.jsonl`, one line per frame.
+    /// A picture identical to the one before isn't encoded: its line says `"same": true` and the
+    /// video has no packet for it. A picture's packet can come out of the encoder a few pictures
+    /// later, so its line waits for it: on the disk, every line not marked same pairs with its
+    /// packet, in order.
     pub struct Clip {
         video: VideoOut,
         lines: FileOut,
-        /// Lines waiting for their pictures' packets, each with the gap line before it, if any.
-        waiting: VecDeque<String>,
+        /// Lines waiting for their pictures' packets, each with the gap line before it, if any,
+        /// and whether it waits for a video packet and a square's packet.
+        waiting: VecDeque<(String, bool, bool)>,
         /// How its files are written: in the open, or locked with a key held only in memory
         /// (the Training Program's clips, until they're sealed for Projord).
         to: crate::lock::To,
@@ -853,7 +858,16 @@ mod imp {
         size: (u32, u32),
         /// Each frame's time (ms), for the file, until its packet is written.
         times: VecDeque<u64>,
+        /// The last picture encoded, to tell when the next is exactly the same.
+        last: Vec<u8>,
+        /// Pictures in a row exactly the same as `last` so far.
+        run: u32,
     }
+
+    /// Exact repeats of a picture still encoded before the rest are left out. SVT sharpens a still
+    /// picture a little each time it's sent again, so encoding repeats buys sharpness with bytes
+    /// and processor time (optimization-plan.md section 2 has the measurements).
+    const REPEATS_ENCODED: u32 = 0;
 
     impl VideoOut {
         fn create(path: &std::path::Path, to: &crate::lock::To, w: u32, h: u32, q: Quality) -> Result<VideoOut> {
@@ -864,14 +878,27 @@ mod imp {
             }
             let mut file = FileOut::create(path, to)?;
             file.write_all(&panoram_av1::ivf::header(w, h))?;
-            Ok(VideoOut { encoder, file, ready: VecDeque::new(), size: (w, h), times: VecDeque::new() })
+            Ok(VideoOut { encoder, file, ready: VecDeque::new(), size: (w, h), times: VecDeque::new(), last: Vec::new(), run: 0 })
         }
 
-        fn send(&mut self, rgb: &[u8], key: bool, t: u64) -> Result<()> {
+        /// Encodes a picture, unless it's exactly the last one encoded, repeated more than
+        /// REPEATS_ENCODED times in a row, and no key frame is asked for. Whether it was encoded (a
+        /// packet will come for it).
+        fn send(&mut self, rgb: &[u8], key: bool, t: u64) -> Result<bool> {
+            if !key && self.last == rgb {
+                self.run += 1;
+                if self.run > REPEATS_ENCODED {
+                    return Ok(false);
+                }
+            } else {
+                self.run = 0;
+            }
             self.encoder.send_rgb(rgb, key).map_err(|e| anyhow!("video encoder: {e}"))?;
             self.times.push_back(t);
+            self.last.clear();
+            self.last.extend_from_slice(rgb);
             self.ready.extend(self.encoder.packets().map_err(|e| anyhow!("video encoder: {e}"))?);
-            Ok(())
+            Ok(true)
         }
 
         /// Takes the packets the encoder has finished since the last picture sent.
@@ -1053,12 +1080,21 @@ mod imp {
         }
 
         /// Encodes a frame that's kept, and writes what's ready.
-        fn encode(&mut self, f: crate::tester::thin::Frame) -> Result<()> {
+        fn encode(&mut self, mut f: crate::tester::thin::Frame) -> Result<()> {
             let t = f.line["t"].as_u64().unwrap_or(0);
-            // After a gap the picture can be anything: a key frame starts there.
-            self.video.send(&f.rgb, f.gap_before, t)?;
+            // After a gap the picture can be anything: a key frame starts there. The first picture
+            // is encoded too (nothing came before it), so a clip's video always starts with one.
+            let key = f.gap_before || self.frames == 0;
+            let video = self.video.send(&f.rgb, key, t)?;
+            if !video {
+                f.line["same"] = serde_json::json!(true);
+            }
+            let mut square = false;
             if let (Some(d), Some(sq)) = (self.detail.as_mut(), f.square.as_deref()) {
-                d.send(sq, f.gap_before, t)?;
+                square = d.send(sq, key, t)?;
+                if !square {
+                    f.line["same_detail"] = serde_json::json!(true);
+                }
             }
             let mut text = String::new();
             if f.gap_before {
@@ -1066,7 +1102,7 @@ mod imp {
             }
             text.push_str(&f.line.to_string());
             text.push('\n');
-            self.waiting.push_back(text);
+            self.waiting.push_back((text, video, square));
             self.frames += 1;
             self.keep_thumb(&f.rgb);
             self.write_ready()
@@ -1085,14 +1121,20 @@ mod imp {
             self.thumb = None;
         }
 
-        /// Writes each frame whose packets are out: its video packet, its square's, then its line.
+        /// Writes each frame whose packets are out: its video packet, its square's (a picture
+        /// marked same has none), then its line.
         fn write_ready(&mut self) -> Result<()> {
-            while !self.waiting.is_empty() && !self.video.ready.is_empty() && self.detail.as_ref().is_none_or(|d| !d.ready.is_empty()) {
-                self.bytes += self.video.write_next()?;
-                if let Some(d) = self.detail.as_mut() {
+            while let Some(&(_, video, square)) = self.waiting.front() {
+                if (video && self.video.ready.is_empty()) || (square && self.detail.as_ref().is_none_or(|d| d.ready.is_empty())) {
+                    break;
+                }
+                if video {
+                    self.bytes += self.video.write_next()?;
+                }
+                if let (true, Some(d)) = (square, self.detail.as_mut()) {
                     self.bytes += d.write_next()?;
                 }
-                let text = self.waiting.pop_front().unwrap_or_default();
+                let (text, _, _) = self.waiting.pop_front().unwrap_or_default();
                 self.lines.write_all(text.as_bytes())?;
                 self.bytes += text.len() as u64;
                 self.written += 1;
@@ -1635,8 +1677,9 @@ mod tests {
         assert_eq!(voice("open minecraft", &titles), None);
     }
 
-    /// The video holds one picture per frame line, in order, whole on the disk at each checkpoint;
-    /// and where ffmpeg is installed, it decodes to that many pictures.
+    /// The video holds one picture per frame line not marked same, in order, whole on the disk at
+    /// each checkpoint; a still stretch is marked same after its first picture; and where ffmpeg is
+    /// installed, it decodes to that many pictures.
     #[test]
     fn video_pairs_with_its_lines() {
         let dir = std::env::temp_dir().join(format!("panoram-video-pairs-{}", std::process::id()));
@@ -1644,7 +1687,9 @@ mod tests {
         let mut clip = Clip::create(&dir, WIDTH, HEIGHT, QUALITY).unwrap();
         let mut at_checkpoint = None;
         for f in 0..90u32 {
-            let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|i| [((i % WIDTH + f * 7) % 256) as u8, (i / WIDTH % 256) as u8, 90]).collect();
+            // Still from frame 70 to 79; the gap at 50 starts a new clip.
+            let p = if (70..80).contains(&f) { 70 } else { f };
+            let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|i| [((i % WIDTH + p * 7) % 256) as u8, (i / WIDTH % 256) as u8, 90]).collect();
             if f == 50 {
                 clip.gap();
             }
@@ -1659,24 +1704,28 @@ mod tests {
         let frames: Vec<&str> = lines.lines().filter(|l| !l.contains("\"gap\"")).collect();
         assert_eq!(frames.len(), 90);
         assert_eq!(lines.lines().filter(|l| l.contains("\"gap\"")).count(), 1);
+        let same: Vec<usize> = frames.iter().enumerate().filter(|(_, l)| l.contains("\"same\":true")).map(|(i, _)| i).collect();
+        assert_eq!(same, (71..80).collect::<Vec<_>>(), "the still stretch after its first picture");
         let packets = panoram_av1::ivf::packets(&video).unwrap();
-        assert_eq!(packets.len(), 90);
-        // Cut to its checkpoint, the clip still pairs: as many packets as frame lines.
+        assert_eq!(packets.len(), 81);
+        // Cut to its checkpoint, the clip still pairs: a packet for each frame line not marked same.
         let cut = at_checkpoint.unwrap();
         let len = |f: &str| cut.iter().find(|(n, _)| *n == f).unwrap().1 as usize;
         let cut_packets = panoram_av1::ivf::packets(&video[..len(VIDEO_FILE)]).unwrap().len();
-        let cut_lines = lines[..len("frames.jsonl")].lines().filter(|l| !l.contains("\"gap\"")).count();
+        let cut_frames = lines[..len("frames.jsonl")].lines().filter(|l| !l.contains("\"gap\"")).count();
+        let cut_lines = lines[..len("frames.jsonl")].lines().filter(|l| !l.contains("\"gap\"") && !l.contains("\"same\":true")).count();
         assert_eq!(cut_packets, cut_lines);
-        assert!(cut_lines > 0 && cut_lines <= 61, "{cut_lines}");
+        assert!(cut_frames > 0 && cut_frames <= 61, "{cut_frames}");
         if let Some(decoded) = crate::tester::thin::ffmpeg_count(&dir.join(VIDEO_FILE)) {
-            assert_eq!(decoded, 90);
+            assert_eq!(decoded, 81);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A Training Program clip, thinned as it's recorded: 10 s at 40 frames a second, the mouse
     /// moving slowly throughout, a key held from 3 to 3.5 s, a tap at 8 s and a gap at frame 200.
-    /// Every frame written has its video packet, its square's packet and its line; calm stretches
+    /// The picture is still from 1 to 2 s and the square from 7.5 to 8.5 s. Every frame written has
+    /// its line, and its video packet and its square's unless the line marks them same; calm stretches
     /// keep about half their frames, the held key's moment all of them, and the tap and the
     /// movement go to the next frame kept.
     #[test]
@@ -1703,8 +1752,10 @@ mod tests {
                 i.tapped = vec![0x20];
                 i.pressed = true;
             }
-            let rgb: Vec<u8> = (0..256 * 144u64).flat_map(|p| [((p % 256 + f * 3) % 256) as u8, ((p / 256 + f) % 256) as u8, 90]).collect();
-            let sq: Vec<u8> = (0..128 * 128u64).flat_map(|p| [(p % 128) as u8, (f % 256) as u8, 200]).collect();
+            let fp = if (40..80).contains(&f) { 40 } else { f };
+            let fs = if (300..340).contains(&f) { 300 } else { f };
+            let rgb: Vec<u8> = (0..256 * 144u64).flat_map(|p| [((p % 256 + fp * 3) % 256) as u8, ((p / 256 + fp) % 256) as u8, 90]).collect();
+            let sq: Vec<u8> = (0..128 * 128u64).flat_map(|p| [(p % 128) as u8, (fs % 256) as u8, 200]).collect();
             clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &i, None).unwrap();
         }
         clip.flush().unwrap();
@@ -1719,15 +1770,23 @@ mod tests {
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let frames: Vec<&serde_json::Value> = lines.iter().filter(|l| l["gap"] != true).collect();
         let packets = panoram_av1::ivf::packets(&video).unwrap();
-        assert_eq!(packets.len(), written, "video");
-        assert_eq!(panoram_av1::ivf::packets(&detail).unwrap().len(), written, "squares");
+        let squares = panoram_av1::ivf::packets(&detail).unwrap();
+        let same = |l: &&&serde_json::Value, k: &str| l[k] == true;
+        let still: Vec<&&serde_json::Value> = frames.iter().filter(|l| same(l, "same")).collect();
+        let still_sq: Vec<&&serde_json::Value> = frames.iter().filter(|l| same(l, "same_detail")).collect();
+        assert!(!still.is_empty() && still.iter().all(|l| (1000..2000).contains(&l["t"].as_u64().unwrap())), "still pictures marked");
+        assert!(!still_sq.is_empty() && still_sq.iter().all(|l| (7500..8500).contains(&l["t"].as_u64().unwrap())), "still squares marked");
+        assert_eq!(packets.len(), written - still.len(), "video");
+        assert_eq!(squares.len(), written - still_sq.len(), "squares");
         assert_eq!(frames.len(), written, "lines");
         assert!((200..=300).contains(&written), "{written} of 400 kept");
         assert_eq!(lines.iter().filter(|l| l["gap"] == true).count(), 1);
-        for (n, (line, (ms, _))) in frames.iter().zip(&packets).enumerate() {
+        for (n, line) in frames.iter().enumerate() {
             assert_eq!(line["i"], n as u64);
-            assert_eq!(line["t"].as_u64(), Some(*ms), "each packet carries its line's time");
         }
+        let times = |k: &str| frames.iter().filter(|l| l[k] != true).map(|l| l["t"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(times("same"), packets.iter().map(|p| p.0).collect::<Vec<_>>(), "each packet carries its line's time");
+        assert_eq!(times("same_detail"), squares.iter().map(|p| p.0).collect::<Vec<_>>(), "each square's packet too");
         let dx: i64 = frames.iter().map(|l| l["dx"].as_i64().unwrap()).sum();
         // Every movement but that of the frames left out just before the gap and at the end (one
         // each, 2 apiece), which no kept frame follows (thin.rs, as when whole clips were thinned).
@@ -1738,7 +1797,7 @@ mod tests {
         assert_eq!(taps, 1);
         assert!(thumb.exists(), "its picture");
         if let Some(decoded) = crate::tester::thin::ffmpeg_count(&dir.join(VIDEO_FILE)) {
-            assert_eq!(decoded as usize, written);
+            assert_eq!(decoded as usize, packets.len());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1768,8 +1827,9 @@ mod tests {
                 i.tapped = vec![0x20];
                 i.pressed = true;
             }
-            // A dark window with a box that moves right, and a bright stripe.
-            let x0 = (f * 2 % (w as u64 - 40)) as u32;
+            // A dark window with a box that moves right, still from 3 to 4.5 s, and a bright stripe.
+            let fx = if (120..180).contains(&f) { 120 } else { f };
+            let x0 = (fx * 2 % (w as u64 - 40)) as u32;
             let rgb: Vec<u8> = (0..w * h)
                 .flat_map(|p| {
                     let (x, y) = (p % w, p / w);
