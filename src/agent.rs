@@ -530,23 +530,10 @@ fn reply_turn(ctx: &AgentCtx, session: &mut Box<dyn brain::Session>, calls: &[Ca
     }
 }
 
-fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, &'static str)> {
-    let ui = &ctx.ui;
-    // On Projord's AI (every request but a test's).
-    let projord = ctx.settings.projord;
-    // Projord's AI with its usage gone: a new task doesn't start (one that started before
-    // finishes): it gets the out-of-usage line (run_task).
-    if projord && crate::projord::out_now().is_some() {
-        return Err(crate::projord::OutOfUsage { resets_at: None }.into());
-    }
-    // Projord's model gets its own step shape (screen.rs: screenshot size and how many are kept);
-    // every other model today's.
-    screen::use_projord_shape(projord);
-    // Nothing was just clicked, so only wait briefly in case the screen is mid-animation.
-    ctx.eyes.wait_quiet(Duration::from_millis(250), Duration::from_millis(400));
-    let mut shot = screen::capture()?;
-    let mut hands = Hands::new()?.with_pointer(ctx.pointer.clone());
-
+/// The first message of a task: the request, with what the model needs around it (the time, the
+/// previous task and its pages, the open windows, lessons, a learned model, saved jobs and the
+/// spreadsheet, connected services and the tone). Notes in `stats` the windows and lessons sent.
+fn first_message(ui: &UiHandle, h: &Handoff, stats: &mut Stats) -> String {
     let mut text = String::new();
     text.push_str(&format!(
         "<trigger_source>{}</trigger_source>\n",
@@ -604,15 +591,51 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // The tone the person keeps and the moment (tone.rs), as data.
     text.push_str(&crate::tone::request_note(&front));
     text.push_str(&request_line(&h.request));
+    text
+}
 
-    // Auto: quick commands go to the fast model, the rest to the strong one.
+/// Auto: quick commands go to the fast model, the rest to the strong one.
+fn pick_settings(ctx: &AgentCtx, h: &Handoff) -> RunSettings {
     let settings = match (&ctx.settings.fast_model, h.quick) {
         (Some(fast), true) => with_model(&ctx.settings, fast),
         _ => ctx.settings.clone(),
     };
     if ctx.settings.fast_model.is_some() {
-        ui.trace(format!("auto: {} for a {} command", settings.agent_model, if h.quick { "quick" } else { "complex" }));
+        ctx.ui.trace(format!("auto: {} for a {} command", settings.agent_model, if h.quick { "quick" } else { "complex" }));
     }
+    settings
+}
+
+/// Now and then a Training Program member's task tries Projord's own model first, whatever its
+/// place (projord.rs `explores`): its own steps are what it learns from.
+fn explores_first(ui: &UiHandle, projord: bool, level: crate::projord::Level) -> bool {
+    let exploring = projord && crate::projord::explores(level);
+    if exploring {
+        ui.trace("Projord AI goes first for this task (a share of Training Program tasks)");
+    }
+    exploring
+}
+
+fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, &'static str)> {
+    let ui = &ctx.ui;
+    // On Projord's AI (every request but a test's).
+    let projord = ctx.settings.projord;
+    // Projord's AI with its usage gone: a new task doesn't start (one that started before
+    // finishes): it gets the out-of-usage line (run_task).
+    if projord && crate::projord::out_now().is_some() {
+        return Err(crate::projord::OutOfUsage { resets_at: None }.into());
+    }
+    // Projord's model gets its own step shape (screen.rs: screenshot size and how many are kept);
+    // every other model today's.
+    screen::use_projord_shape(projord);
+    // Nothing was just clicked, so only wait briefly in case the screen is mid-animation.
+    ctx.eyes.wait_quiet(Duration::from_millis(250), Duration::from_millis(400));
+    let mut shot = screen::capture()?;
+    let mut hands = Hands::new()?.with_pointer(ctx.pointer.clone());
+
+    let text = first_message(ui, h, stats);
+
+    let settings = pick_settings(ctx, h);
     ui.thinking();
     // What Pano's hands do in this task is the model's choice (actor.rs): recordings say which.
     let acting = crate::actor::acting(crate::actor::for_settings(&settings));
@@ -629,12 +652,7 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     // (projord.rs `Hint`): the step each request decides, and the steps in a row that got nowhere.
     let mut stuck_steps = 0u32;
     crate::projord::set_task_progress(1, 0);
-    // Now and then a Training Program member's task tries Projord's own model first, whatever its
-    // place (projord.rs `explores`): its own steps are what it learns from.
-    let exploring = projord && crate::projord::explores(level);
-    if exploring {
-        ui.trace("Projord AI goes first for this task (a share of Training Program tasks)");
-    }
+    let exploring = explores_first(ui, projord, level);
     let mut chain = if exploring { crate::projord::chain_exploring(level) } else if projord { crate::projord::chain(level) } else { Vec::new() };
     if projord {
         crate::projord::set_step_deadline(Some(level));
@@ -779,9 +797,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
         if !say.is_empty() {
             ui.trace(format!("AI note: {say}"));
         }
-        // What the AI says it's doing is one more reason to ask before a click (screen_guard.rs).
+        // What the AI says it's doing is one more reason to ask before a click (screen_guard/).
         crate::screen_guard::set_described(&say);
-        // A permit the user granted lasts through this turn and the next (screen_guard.rs).
+        // A permit the user granted lasts through this turn and the next (screen_guard/).
         crate::screen_guard::next_turn();
 
         acting.set(actor_of(&settings, &turn));
@@ -1279,7 +1297,7 @@ fn execute_batch(
                 }
                 outs.push(o)
             }
-            // Held for the user's yes and not done (screen_guard.rs): the rest of the turn
+            // Held for the user's yes and not done (screen_guard/): the rest of the turn
             // doesn't run either, and the AI is told why. Not a failure of the AI's.
             Err(e) if e.downcast_ref::<crate::screen_guard::NotDone>().is_some() => {
                 failed = true;
