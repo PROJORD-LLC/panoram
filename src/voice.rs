@@ -111,7 +111,7 @@ impl Echo {
             *q = Some(Instant::now());
         }
         self.speaking.store(false, Ordering::Relaxed);
-        SPEAKING_NOW.store(false, Ordering::Relaxed);
+        went_quiet();
         crate::moments::quiet();
     }
 
@@ -417,6 +417,22 @@ static SPEAKING_NOW: AtomicBool = AtomicBool::new(false);
 
 pub fn speaking_now() -> bool {
     SPEAKING_NOW.load(Ordering::Relaxed)
+}
+
+/// When Pano's voice last went quiet: a question's wait for its answer counts from then.
+static WENT_QUIET: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Pano's voice stopped making sound.
+fn went_quiet() {
+    if let Ok(mut q) = WENT_QUIET.lock() {
+        *q = Some(Instant::now());
+    }
+    SPEAKING_NOW.store(false, Ordering::Relaxed);
+}
+
+/// When Pano's voice last went quiet; None if it hasn't spoken yet.
+pub fn went_quiet_at() -> Option<Instant> {
+    WENT_QUIET.lock().ok().and_then(|q| *q)
 }
 
 /// What's compared to tell that a caption and a spoken line are the same words.
@@ -784,7 +800,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                     *q = Some(Instant::now());
                 }
                 echo.speaking.store(false, Ordering::Relaxed);
-                SPEAKING_NOW.store(false, Ordering::Relaxed);
+                went_quiet();
                 crate::moments::quiet();
                 // The voice has said it (or stopped): a question in it is waiting for its answer.
                 crate::answering::finished_speaking(&said_all);
