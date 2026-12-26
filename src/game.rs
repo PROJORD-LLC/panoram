@@ -61,7 +61,7 @@ const TIMED_STEPS: usize = 12;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Manifest {
     pub arch: u32,
-    pub version: u32,
+    pub version: u64,
     /// How the instruction is read: "hashed-v1", or "none" for a model that takes none.
     #[serde(default)]
     pub instruction: String,
@@ -525,7 +525,7 @@ pub fn may_play(t: &Target) -> Result<()> {
 
 /// A step's time with the model here, measured once per model version and engine while a game
 /// runs (the game shares the card), and measured again after play here ran slow.
-static MEASURED: Mutex<Option<(u32, String, Duration)>> = Mutex::new(None);
+static MEASURED: Mutex<Option<(u64, String, Duration)>> = Mutex::new(None);
 
 /// Whether a step that takes `took` is quick enough to play here: within [`HERE_SHARE`] of the
 /// step, leaving the rest for taking the frame and pressing.
