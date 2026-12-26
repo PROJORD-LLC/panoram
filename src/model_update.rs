@@ -49,12 +49,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Projord's model keys: (key id, Ed25519 public key in base64). A manifest signed by any of them
-/// is trusted. `m1` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` would be
+/// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` would be
 /// Gate's own, sealed on the owner's PC and used only while Gate's signing switch is on
 /// (projord-ai gate/auto_sign.py). Removing a key here in a release revokes it (docs/keys.md).
 /// Empty until the owner makes a key: then nothing is checked or downloaded, and every model stays
 /// the version shipped with the app.
 pub const MODEL_KEYS: &[(&str, &str)] = &[];
+
+/// Key ids never trusted, whatever MODEL_KEYS says: `m1` was an old unsealed key the wake word's
+/// trainer kept on disk (Dec 26, 2026).
+const RETIRED_KEYS: &[&str] = &["m1"];
 
 /// Where the manifests and files are. Nothing else is ever contacted.
 const HOST: &str = "builds.projord.com";
@@ -177,6 +181,9 @@ pub fn signed_bytes(manifest_text: &str) -> Vec<u8> {
 fn signed_with(keys: &[(&str, &str)], manifest_text: &str, signature: &str) -> bool {
     use base64::Engine as _;
     let Some((kid, sig)) = signature.trim().split_once(':') else { return false };
+    if RETIRED_KEYS.contains(&kid) {
+        return false;
+    }
     let Ok(sig) = base64::engine::general_purpose::STANDARD.decode(sig) else { return false };
     keys.iter().any(|(id, public)| {
         *id == kid
@@ -648,6 +655,17 @@ mod tests {
         serde_json::json!({ "manifest": text, "signature": format!("{kid}:{sig}") }).to_string().into_bytes()
     }
 
+    #[test]
+    fn the_retired_key_is_never_trusted() {
+        assert!(MODEL_KEYS.iter().all(|(id, _)| !RETIRED_KEYS.contains(id)));
+        let (k, public) = key(9);
+        let text = manifest(2, 1).to_string();
+        use base64::Engine as _;
+        let sig = B64.encode(k.sign(&signed_bytes(&text)).as_ref());
+        assert!(signed_with(&[("m2", &public)], &text, &format!("m2:{sig}")));
+        assert!(!signed_with(&[("m1", &public)], &text, &format!("m1:{sig}")));
+    }
+
     const BODY: &[u8] = b"weights of a better wake model";
 
     fn manifest(version: u64, serial: u64) -> serde_json::Value {
@@ -713,7 +731,7 @@ mod tests {
     }
 
     fn keys(public: &str) -> Vec<(&'static str, &'static str)> {
-        vec![("m1", Box::leak(public.to_string().into_boxed_str()))]
+        vec![("m2", Box::leak(public.to_string().into_boxed_str()))]
     }
 
     #[test]
@@ -722,22 +740,22 @@ mod tests {
         let (other, _) = key(2);
         let keys = keys(&public);
         let e = Entry::default();
-        assert!(matches!(accept(&doc(&k, "m1", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2"), Ok(Plan::Get(_))));
+        assert!(matches!(accept(&doc(&k, "m2", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2"), Ok(Plan::Get(_))));
         // Another key, an unknown key id, a changed text.
-        assert!(accept(&doc(&other, "m1", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
-        assert!(accept(&doc(&k, "m2", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
-        let mut d: serde_json::Value = serde_json::from_slice(&doc(&k, "m1", &manifest(1, 1))).unwrap();
+        assert!(accept(&doc(&other, "m2", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m3", &manifest(1, 1)), &keys, &WAKE, &e, "0.5.2").is_err());
+        let mut d: serde_json::Value = serde_json::from_slice(&doc(&k, "m2", &manifest(1, 1))).unwrap();
         d["manifest"] = d["manifest"].as_str().unwrap().replace("\"version\":1", "\"version\":9").into();
         assert!(accept(d.to_string().as_bytes(), &keys, &WAKE, &e, "0.5.2").is_err());
         // Signed for another model.
-        assert!(accept(&doc(&k, "m1", &manifest(1, 1)), &keys, &HEARING, &e, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(1, 1)), &keys, &HEARING, &e, "0.5.2").is_err());
         // A skill-style or update-style signature over the bare text doesn't pass: the domain line.
         let text = manifest(1, 1).to_string();
         let bare = { use base64::Engine as _; B64.encode(k.sign(text.as_bytes()).as_ref()) };
-        let d = serde_json::json!({ "manifest": text, "signature": format!("m1:{bare}") }).to_string();
+        let d = serde_json::json!({ "manifest": text, "signature": format!("m2:{bare}") }).to_string();
         assert!(accept(d.as_bytes(), &keys, &WAKE, &e, "0.5.2").is_err());
         // No keys: nothing.
-        assert!(accept(&doc(&k, "m1", &manifest(1, 1)), &[], &WAKE, &e, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(1, 1)), &[], &WAKE, &e, "0.5.2").is_err());
     }
 
     #[test]
@@ -746,10 +764,10 @@ mod tests {
         let keys = keys(&public);
         let mut m = manifest(1, 1);
         m["min_panoram"] = "0.6.0".into();
-        let err = accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").unwrap_err();
+        let err = accept(&doc(&k, "m2", &m), &keys, &WAKE, &Entry::default(), "0.5.2").unwrap_err();
         assert!(format!("{err}").contains("needs Panoram 0.6.0"), "{err}");
-        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.6.0").is_ok());
-        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.10.1").is_ok());
+        assert!(accept(&doc(&k, "m2", &m), &keys, &WAKE, &Entry::default(), "0.6.0").is_ok());
+        assert!(accept(&doc(&k, "m2", &m), &keys, &WAKE, &Entry::default(), "0.10.1").is_ok());
     }
 
     #[test]
@@ -758,25 +776,25 @@ mod tests {
         let keys = keys(&public);
         let have = Entry { serial: 5, active: Some(Version { version: 3, files: vec![] }), ready: None };
         // An older version, newer serial, not marked: refused.
-        assert!(accept(&doc(&k, "m1", &manifest(2, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(2, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
         // The same version again: refused.
-        assert!(accept(&doc(&k, "m1", &manifest(3, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(3, 6)), &keys, &WAKE, &have, "0.5.2").is_err());
         // An old manifest played again (old serial), even a newer version: refused.
-        assert!(accept(&doc(&k, "m1", &manifest(4, 5)), &keys, &WAKE, &have, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &manifest(4, 5)), &keys, &WAKE, &have, "0.5.2").is_err());
         // A rollback, marked, with a newer serial: taken, to that version or to the shipped one.
         let mut back = manifest(2, 6);
         back["rollback"] = true.into();
-        assert!(matches!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &have, "0.5.2"), Ok(Plan::Get(m)) if m.version == 2));
+        assert!(matches!(accept(&doc(&k, "m2", &back), &keys, &WAKE, &have, "0.5.2"), Ok(Plan::Get(m)) if m.version == 2));
         back["version"] = 0.into();
-        assert_eq!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &have, "0.5.2").unwrap(), Plan::Shipped(6));
+        assert_eq!(accept(&doc(&k, "m2", &back), &keys, &WAKE, &have, "0.5.2").unwrap(), Plan::Shipped(6));
         // A marked rollback played again after it was taken: refused by its serial.
         let after = Entry { serial: 6, ..have.clone() };
-        assert!(accept(&doc(&k, "m1", &back), &keys, &WAKE, &after, "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &back), &keys, &WAKE, &after, "0.5.2").is_err());
         // A version at or below the shipped one is never downloaded forward (setup ships 1).
         let mut m = manifest(1, 1);
         m["model"] = "setup".into();
         m["files"][0]["name"] = "setup.bin".into();
-        assert!(accept(&doc(&k, "m1", &m), &keys, &SETUP, &Entry::default(), "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &m), &keys, &SETUP, &Entry::default(), "0.5.2").is_err());
     }
 
     #[test]
@@ -786,11 +804,11 @@ mod tests {
         for (field, value) in [("name", serde_json::json!("../evil.dll")), ("name", "other.onnx".into()), ("sha256", "abc".into()), ("size", 0.into())] {
             let mut m = manifest(1, 1);
             m["files"][0][field] = value;
-            assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err(), "{field}");
+            assert!(accept(&doc(&k, "m2", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err(), "{field}");
         }
         let mut m = manifest(1, 1);
         m["files"][0]["size"] = (WAKE.max_bytes + 1).into();
-        assert!(accept(&doc(&k, "m1", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err());
+        assert!(accept(&doc(&k, "m2", &m), &keys, &WAKE, &Entry::default(), "0.5.2").is_err());
     }
 
     #[test]
@@ -814,7 +832,7 @@ mod tests {
         let keys = keys(&public);
         let root = temp();
         let s = Store::open(root.clone(), not_playing);
-        let mut fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let mut fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
         fake.body = b"weights of a worse wake model!".to_vec();
         assert!(s.check(&WAKE, &fake, &keys, "0.5.2").is_err());
         fake.body = BODY[..10].to_vec();
@@ -834,7 +852,7 @@ mod tests {
         let keys = keys(&public);
         let root = temp();
         let s = Store::open(root.clone(), not_playing);
-        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
         assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
         // Downloaded and ready, but the model in use is still the shipped one.
         assert_eq!(s.active(&WAKE), None);
@@ -852,7 +870,7 @@ mod tests {
         // Rolled back to the shipped version: again only at the safe point.
         let mut back = manifest(0, 2);
         back["rollback"] = true.into();
-        *fake.doc.lock().unwrap() = Some(doc(&k, "m1", &back));
+        *fake.doc.lock().unwrap() = Some(doc(&k, "m2", &back));
         assert!(again.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
         assert_eq!(again.active(&WAKE).map(|a| a.0), Some(1));
         assert!(again.take(&WAKE));
@@ -866,7 +884,7 @@ mod tests {
         let keys = keys(&public);
         let root = temp();
         let s = Store::open(root.clone(), not_playing);
-        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
         assert!(s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
         assert!(s.take(&WAKE));
         s.refuse(&WAKE, "not a model");
@@ -885,7 +903,7 @@ mod tests {
         let keys = keys(&public);
         let root = temp();
         let s = Store::open(root.clone(), playing);
-        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
 
         GAME.store(true, Ordering::SeqCst);
         assert!(!s.check(&WAKE, &fake, &keys, "0.5.2").unwrap());
@@ -895,7 +913,7 @@ mod tests {
         // A game starts mid-download: it stops and nothing is ready.
         game_flag!(GAME2, playing2);
         let s2 = Store::open(root.clone(), playing2);
-        let mut mid = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let mut mid = Fake::new(doc(&k, "m2", &manifest(1, 1)));
         mid.after_block = || GAME2.store(true, Ordering::SeqCst);
         assert!(!s2.check(&WAKE, &mid, &keys, "0.5.2").unwrap());
         assert!(!s2.take(&WAKE));
@@ -976,7 +994,7 @@ mod tests {
         let root = temp();
         let s = Store::open(root.clone(), not_playing);
         let (k, _) = key(1);
-        let fake = Fake::new(doc(&k, "m1", &manifest(1, 1)));
+        let fake = Fake::new(doc(&k, "m2", &manifest(1, 1)));
         assert!(!s.check(&WAKE, &fake, &[], "0.5.2").unwrap());
         assert_eq!(fake.asked.load(Ordering::SeqCst), 0);
         for (id, public) in MODEL_KEYS {
