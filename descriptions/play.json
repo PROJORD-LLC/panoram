@@ -14,7 +14,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool initializes a video player to execute a sequence of visual orders, displays the resulting frames, and sets the system status to indicate active playback.",
+  "fact": "The tool executes a sequence of visual playback commands by validating input, spawning a player instance, and returning the resulting video frames and textual status.",
   "fact_code_sha256": "36a534bb0804808bdeb85e00a07bafaa23a5d03fa6ea5ede35748569d87d4cd7",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
@@ -26,78 +26,33 @@
       "qwen3.5-9b"
     ],
     "tasks": [
-      "check-play-0",
-      "check-play-1",
-      "check-play-2"
+      "check-play-0"
     ],
     "runs": 3,
-    "passed": 1,
-    "out_of": 9,
+    "passed": 0,
+    "out_of": 3,
     "failed": {
       "check-play-0": [
-        "I'm not sure what the 'play' command does in the code. I can tell you what I can do, like play music or sing a song, but I don't know the internal code details. You might find more info on projord.com",
-        "I don't know what the 'play' command does in the code.",
-        "I'm not sure about that specific command in the code. You can find more details on projord.com/panoram."
-      ],
-      "check-play-1": [
-        "Pano doesn't have a specific visual indicator for playing videos, but it can tell you what's currently playing if you ask.",
-        "I'm not sure exactly how the system shows a playing video since those details aren't in my facts. You can check the Panoram help or visit projord.com/panoram for more info."
-      ],
-      "check-play-2": [
-        "I'm not sure about that specific detail. You can check the Panoram settings or the Projord website for more information.",
-        "If parsing an order fails, Pano will likely use a clarification chime to ask for more details or retry with a corrected understanding.",
-        "I'm not sure what that means, so check the help docs or try again."
+        "This tool plays music and video apps, skips ads, and dims sound when people talk. It also shows a screenshot of web pages after they load.",
+        "I can pause, resume, or skip the video currently playing, and I can also control the volume. For visualization, I can draw lines or shapes on the screen using specific coordinates.",
+        "I can pause, resume, or skip video playback, and I can skip ads when I see them. For visualization, I can draw lines and shapes on your screen using coordinates you provide."
       ]
     },
     "answers": [
       {
-        "question": "What does the 'play' command do in the code?",
+        "question": "How does this tool handle video playback and visualization?",
         "said": [
           {
             "right": false,
-            "answer": "I'm not sure what the 'play' command does in the code. I can tell you what I can do, like play music or sing a song, but I don't know the internal code details. You might find more info on projord.com"
+            "answer": "This tool plays music and video apps, skips ads, and dims sound when people talk. It also shows a screenshot of web pages after they load."
           },
           {
             "right": false,
-            "answer": "I don't know what the 'play' command does in the code."
+            "answer": "I can pause, resume, or skip the video currently playing, and I can also control the volume. For visualization, I can draw lines or shapes on the screen using specific coordinates."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific command in the code. You can find more details on projord.com/panoram."
-          }
-        ]
-      },
-      {
-        "question": "How does the system indicate that a video is currently playing?",
-        "said": [
-          {
-            "right": true,
-            "answer": "The orb in the bar ripples with my voice while I'm speaking, or you can see my reply tell you what is playing. I don't show a special icon just for when a video is running in the background."
-          },
-          {
-            "right": false,
-            "answer": "Pano doesn't have a specific visual indicator for playing videos, but it can tell you what's currently playing if you ask."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure exactly how the system shows a playing video since those details aren't in my facts. You can check the Panoram help or visit projord.com/panoram for more info."
-          }
-        ]
-      },
-      {
-        "question": "What happens if parsing the orders fails?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure about that specific detail. You can check the Panoram settings or the Projord website for more information."
-          },
-          {
-            "right": false,
-            "answer": "If parsing an order fails, Pano will likely use a clarification chime to ask for more details or retry with a corrected understanding."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure what that means, so check the help docs or try again."
+            "answer": "I can pause, resume, or skip video playback, and I can skip ads when I see them. For visualization, I can draw lines and shapes on your screen using coordinates you provide."
           }
         ]
       }
@@ -105,25 +60,11 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What does the 'play' command do in the code?",
+        "say": "How does this tool handle video playback and visualization?",
         "answer_has": [
-          "video player",
-          "sequence",
-          "frames"
-        ]
-      },
-      {
-        "say": "How does the system indicate that a video is currently playing?",
-        "answer_has": [
-          "status",
-          "active playback"
-        ]
-      },
-      {
-        "say": "What happens if parsing the orders fails?",
-        "answer_has": [
-          "error",
-          "is_error"
+          "player",
+          "frames",
+          "status"
         ]
       }
     ]

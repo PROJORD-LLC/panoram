@@ -23,5 +23,49 @@
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-projord_account-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "Pano, what information does your Projord account summary tool retrieve and display?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool shows your profile info, linked emails, and usage history for connected apps. You can ask Pano to display this summary right now."
+          },
+          {
+            "right": true,
+            "answer": "I retrieve and show your profile details, linked emails, and usage history for connected apps."
+          },
+          {
+            "right": true,
+            "answer": "I can show you a summary of your Projord account, including your profile details, linked emails, and your usage history for connected apps."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, what information does your Projord account summary tool retrieve and display?",
+        "answer_has": [
+          "profile",
+          "emails",
+          "apps"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

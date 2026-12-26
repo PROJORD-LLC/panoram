@@ -21,7 +21,7 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "The tool permanently disables a specific wake trigger by removing its configuration files and setting its state to turned-off.",
+  "fact": "This tool permanently disables a specific notification source by removing its configuration files and marking its state as inactive to prevent future wake-ups.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
@@ -40,26 +40,26 @@
     "out_of": 3,
     "failed": {
       "check-interrupt_revoke-0": [
-        "You can't permanently disable the wake trigger because Pano only sleeps and listens for its name when you tell it to go to sleep, and it always wakes up when you say its name.",
-        "You can't permanently disable wake triggers, but you can turn off the voice that wakes you or go to sleep so nothing else wakes you until you say my name.",
-        "I don't know how to permanently disable a wake trigger in this version. For details on wake behavior, check the Panoram settings or visit projord.com/panoram."
+        "I'm not sure exactly what that specific tool does, but you can check the Panoram settings or visit projord.com/panoram for more details.",
+        "I'm not sure what the notification revocation tool does. You can find more information at projord.com/panoram.",
+        "I'm not sure what you mean by that tool. Check the Projord website for details."
       ]
     },
     "answers": [
       {
-        "question": "Pano, how do you permanently disable a wake trigger?",
+        "question": "What does the notification revocation tool do?",
         "said": [
           {
             "right": false,
-            "answer": "You can't permanently disable the wake trigger because Pano only sleeps and listens for its name when you tell it to go to sleep, and it always wakes up when you say its name."
+            "answer": "I'm not sure exactly what that specific tool does, but you can check the Panoram settings or visit projord.com/panoram for more details."
           },
           {
             "right": false,
-            "answer": "You can't permanently disable wake triggers, but you can turn off the voice that wakes you or go to sleep so nothing else wakes you until you say my name."
+            "answer": "I'm not sure what the notification revocation tool does. You can find more information at projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "I don't know how to permanently disable a wake trigger in this version. For details on wake behavior, check the Panoram settings or visit projord.com/panoram."
+            "answer": "I'm not sure what you mean by that tool. Check the Projord website for details."
           }
         ]
       }
@@ -67,11 +67,11 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, how do you permanently disable a wake trigger?",
+        "say": "What does the notification revocation tool do?",
         "answer_has": [
-          "revoke",
-          "configuration",
-          "turned-off"
+          "disables",
+          "removes configuration",
+          "prevents wake-ups"
         ]
       }
     ]

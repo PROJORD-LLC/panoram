@@ -19,5 +19,49 @@
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-draw-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the tool do with stroke coordinates?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The tool takes those stroke coordinates to draw a line or shape on your screen."
+          },
+          {
+            "right": true,
+            "answer": "The tool takes a list of stroke coordinates to draw a continuous line or shape on the screen."
+          },
+          {
+            "right": true,
+            "answer": "It renders a continuous line or shape on the screen."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the tool do with stroke coordinates?",
+        "answer_has": [
+          "render",
+          "line",
+          "shape"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

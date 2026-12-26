@@ -21,7 +21,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-23",
-  "fact": "The tool retrieves a specific window by its ID, validates it matches the requested application context, and brings it to the foreground while preventing focus on mismatched or non-existent windows.",
+  "fact": "This tool brings a specific application window into focus by validating the requested window ID against the list of known apps and ensuring the correct application is targeted.",
   "fact_code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
@@ -33,56 +33,33 @@
       "qwen3.5-9b"
     ],
     "tasks": [
-      "check-focus_window-0",
-      "check-focus_window-1"
+      "check-focus_window-0"
     ],
     "runs": 3,
     "passed": 0,
-    "out_of": 6,
+    "out_of": 3,
     "failed": {
       "check-focus_window-0": [
-        "I switch only to windows of the app you asked about, so I won't focus anything else.",
-        "I can only switch to windows that belong to the app you just asked about. If you ask me to focus a different window, I won't be able to do it.",
-        "I only switch to windows I was shown when you asked about an app, so I won't change the focus of others. I'll just tell you what I actually did."
-      ],
-      "check-focus_window-1": [
-        "I don't know how to handle a specific window ID that doesn't exist in the current session.",
-        "I don't have specific details on that scenario from my facts. Check projord.com/panoram for more information.",
-        "I'm not sure how I handle a non-existent window ID, but the official documentation at projord.com/panoram might have more details."
+        "I don't know what that tool does; you can find more details on projord.com/panoram.",
+        "I'm not sure exactly what the focus_window tool does, so I'd suggest checking projord.com/panoram for details.",
+        "I'm not sure exactly what the focus_window tool does, but you can find more details on the project website at projord.com/panoram."
       ]
     },
     "answers": [
       {
-        "question": "Pano, what happens if I ask you to focus a window that doesn't belong to the app I mentioned?",
+        "question": "What does the 'focus_window' tool do?",
         "said": [
           {
             "right": false,
-            "answer": "I switch only to windows of the app you asked about, so I won't focus anything else."
+            "answer": "I don't know what that tool does; you can find more details on projord.com/panoram."
           },
           {
             "right": false,
-            "answer": "I can only switch to windows that belong to the app you just asked about. If you ask me to focus a different window, I won't be able to do it."
+            "answer": "I'm not sure exactly what the focus_window tool does, so I'd suggest checking projord.com/panoram for details."
           },
           {
             "right": false,
-            "answer": "I only switch to windows I was shown when you asked about an app, so I won't change the focus of others. I'll just tell you what I actually did."
-          }
-        ]
-      },
-      {
-        "question": "Pano, how do you handle a window ID that doesn't exist in the current session?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I don't know how to handle a specific window ID that doesn't exist in the current session."
-          },
-          {
-            "right": false,
-            "answer": "I don't have specific details on that scenario from my facts. Check projord.com/panoram for more information."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure how I handle a non-existent window ID, but the official documentation at projord.com/panoram might have more details."
+            "answer": "I'm not sure exactly what the focus_window tool does, but you can find more details on the project website at projord.com/panoram."
           }
         ]
       }
@@ -90,17 +67,9 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "Pano, what happens if I ask you to focus a window that doesn't belong to the app I mentioned?",
+        "say": "What does the 'focus_window' tool do?",
         "answer_has": [
-          "isn't",
-          "running"
-        ]
-      },
-      {
-        "say": "Pano, how do you handle a window ID that doesn't exist in the current session?",
-        "answer_has": [
-          "no open window",
-          "closed"
+          "id"
         ]
       }
     ]

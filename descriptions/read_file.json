@@ -42,103 +42,45 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool reads specified files, validates paths against a list of sensitive file types to trigger security checks, and returns a structured summary of the data including row count and headers.",
+  "fact": "The tool reads data from specified file paths, automatically detecting formats, validating security-sensitive locations before access, and summarizing the contents with row counts and sample data.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "5d45d856327a7083e9344908fae441bf93e01584d222792a86b148c0c169cbc0",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
   "fact_score": {
     "judge": [
       "local",
       "qwen3.5-9b"
     ],
     "tasks": [
-      "check-read_file-0",
-      "check-read_file-1",
-      "check-read_file-2",
-      "check-read_file-3"
+      "check-read_file-0"
     ],
     "runs": 3,
-    "passed": 7,
-    "out_of": 12,
+    "passed": 0,
+    "out_of": 3,
     "failed": {
-      "check-read_file-1": [
-        "I don't know exactly what happens in that specific case, so I can't be sure. You might find more details on the Projord website.",
-        "I'm not sure about that specific behavior, and projord.com/panoram has more details."
-      ],
-      "check-read_file-3": [
-        "Pano shows a preview of the file's contents to confirm what it found.",
-        "I'm not sure what specific tool you are thinking of. I can move data between files and show previews, but I don't have details on every external tool you might use.",
-        "It shows a preview of the file before filling in data."
+      "check-read_file-0": [
+        "I don't know the exact file paths that trigger a security warning, but I ask before running any command that could delete, install, or change files.",
+        "I don't know specific file paths that trigger warnings; I ask before running risky commands like deleting or installing programs, but I can't recall a fixed list.",
+        "I don't know the specific file paths that trigger a security warning."
       ]
     },
     "answers": [
       {
-        "question": "What does the tool do when reading a file that contains sensitive information like passwords or API keys?",
-        "said": [
-          {
-            "right": true,
-            "answer": "Pano reads files to help you manage data, but I don't have specific rules for stopping it from reading passwords or API keys. Since I can't see inside a file before opening it, I can't block sensitive"
-          },
-          {
-            "right": true,
-            "answer": "I don't have specific details on how I handle sensitive data inside files, so I'm not sure exactly what it does. Check the privacy policy on projord.com/panoram for more."
-          },
-          {
-            "right": true,
-            "answer": "Pano doesn't read or share file contents like passwords or API keys, and it asks before doing anything that could expose them."
-          }
-        ]
-      },
-      {
-        "question": "What happens if the tool tries to read a file that matches a sensitive pattern?",
+        "question": "Pano, what specific file paths trigger a security warning before you read them?",
         "said": [
           {
             "right": false,
-            "answer": "I don't know exactly what happens in that specific case, so I can't be sure. You might find more details on the Projord website."
-          },
-          {
-            "right": true,
-            "answer": "I'm not sure about specific file patterns, but I will ask for your permission before doing anything risky like deleting or moving files."
+            "answer": "I don't know the exact file paths that trigger a security warning, but I ask before running any command that could delete, install, or change files."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific behavior, and projord.com/panoram has more details."
-          }
-        ]
-      },
-      {
-        "question": "How does the tool handle different file formats like Excel, JSON, and CSV?",
-        "said": [
-          {
-            "right": true,
-            "answer": "I can read different data files like Excel, CSV, and JSON, then move that data between files and spreadsheets for you."
-          },
-          {
-            "right": true,
-            "answer": "Pano can read and move data in Excel, CSV, and other file formats. It can also fill an Excel sheet from another file after showing a preview."
-          },
-          {
-            "right": true,
-            "answer": "I can find and read those file types, fill an Excel sheet from another file after showing a preview, undo the last fill, and save a fill as a job to run again on a newer file."
-          }
-        ]
-      },
-      {
-        "question": "What information does the tool provide after successfully reading a file?",
-        "said": [
-          {
-            "right": false,
-            "answer": "Pano shows a preview of the file's contents to confirm what it found."
+            "answer": "I don't know specific file paths that trigger warnings; I ask before running risky commands like deleting or installing programs, but I can't recall a fixed list."
           },
           {
             "right": false,
-            "answer": "I'm not sure what specific tool you are thinking of. I can move data between files and show previews, but I don't have details on every external tool you might use."
-          },
-          {
-            "right": false,
-            "answer": "It shows a preview of the file before filling in data."
+            "answer": "I don't know the specific file paths that trigger a security warning."
           }
         ]
       }
@@ -146,35 +88,11 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "What does the tool do when reading a file that contains sensitive information like passwords or API keys?",
+        "say": "Pano, what specific file paths trigger a security warning before you read them?",
         "answer_has": [
-          "security",
-          "check",
-          "ask"
-        ]
-      },
-      {
-        "say": "What happens if the tool tries to read a file that matches a sensitive pattern?",
-        "answer_has": [
-          "ask",
-          "confirm",
-          "stop"
-        ]
-      },
-      {
-        "say": "How does the tool handle different file formats like Excel, JSON, and CSV?",
-        "answer_has": [
-          "extension",
-          "match",
-          "read"
-        ]
-      },
-      {
-        "say": "What information does the tool provide after successfully reading a file?",
-        "answer_has": [
-          "rows",
-          "headers",
-          "sample"
+          ".ssh",
+          ".env",
+          "credentials.json"
         ]
       }
     ]

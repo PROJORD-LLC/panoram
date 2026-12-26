@@ -18,7 +18,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool initiates the Training Program by verifying user eligibility and environment readiness, then triggers a notification to display the program's notice.",
+  "fact": "This tool initiates the training program by checking for user eligibility and environment readiness before displaying the relevant notice.",
   "fact_code_sha256": "1e3df097d5c33d3e62e24c774530500427daaae50e206a593cc52b7854489c6b",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,

@@ -1,6 +1,6 @@
 {
   "tool": "installed_remove",
-  "description": "This function removes a named item after confirming with the user, syncing connectors, and handling potential removal errors.",
+  "description": "This function removes a named tool after validating user consent and deleting its persistent data, reporting success or failure.",
   "use": false,
   "sources": [
     {
@@ -13,15 +13,64 @@
     }
   ],
   "code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "examples_sha256": "67c988f4bee8f20d2139f87996d14ba613a2e310a93ab152e77c150e8e6224c5",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool executes the removal of a specified system item after validating the action against security constraints and obtaining user confirmation.",
+  "fact": "The tool deletes a specified item after confirming the action and syncing connector data, then reports success or failure status to the user.",
   "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-installed_remove-0"
+    ],
+    "runs": 3,
+    "passed": 1,
+    "out_of": 3,
+    "failed": {
+      "check-installed_remove-0": [
+        "I'm not sure how the tool handles deleting items, so check projord.com/panoram for more details.",
+        "I ask you out loud before deleting anything to make sure you agree, and I only go ahead if you say yes."
+      ]
+    },
+    "answers": [
+      {
+        "question": "What happens when the tool deletes a specified item?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Pano asks you for confirmation before deleting anything, and it only goes ahead if you say yes."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure how the tool handles deleting items, so check projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I ask you out loud before deleting anything to make sure you agree, and I only go ahead if you say yes."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What happens when the tool deletes a specified item?",
+        "answer_has": [
+          "confirm",
+          "sync",
+          "success"
+        ]
+      }
+    ]
+  },
+  "fact_use": false,
   "fact_approved": false,
-  "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_rejected": false
 }

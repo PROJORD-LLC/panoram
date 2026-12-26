@@ -22,10 +22,120 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool recursively searches specified system directories for data files matching a user query and file extensions, returning a sorted list of results limited to the most recent 15 entries.",
+  "fact": "This tool searches standard user directories for files matching a query and specific extensions, then returns a sorted list of results with metadata like size and modification date.",
   "fact_code_sha256": "3110d9bb2173da3073ceebabc4f721a67853229faf47eef90732e02a1c4bf1dd",
-  "fact_examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-find_files-0",
+      "check-find_files-1",
+      "check-find_files-2"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 9,
+    "failed": {
+      "check-find_files-0": [
+        "I'm not sure which directories the find_files tool searches in, and projord.com/panoram has more details.",
+        "I'm not sure about the specific directories for that tool. Check the app's documentation or settings for more details.",
+        "I'm not sure which directories the find_files tool searches in. You can check the settings in Panoram to see exactly where it looks."
+      ],
+      "check-find_files-1": [
+        "I don't know the exact limit for that tool.",
+        "I don't know the exact limit for that tool, so I'm not sure. You might find the details on projord.com/panoram.",
+        "I'm not sure about the exact limit for the find_files tool. Check projord.com/panoram for more details."
+      ],
+      "check-find_files-2": [
+        "I don't know exactly what happens in that specific case, so I'm not sure. You might find more details on the Projord website.",
+        "If find_files finds no matching files, I'm not sure what happens in that specific case. You can check the Projord website at projord.com/panoram for more details.",
+        "I'm not sure about that specific situation, so you should check the Projord website for more details."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, what directories does the find_files tool search in?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure which directories the find_files tool searches in, and projord.com/panoram has more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the specific directories for that tool. Check the app's documentation or settings for more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure which directories the find_files tool searches in. You can check the settings in Panoram to see exactly where it looks."
+          }
+        ]
+      },
+      {
+        "question": "How many results does the find_files tool return at most?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I don't know the exact limit for that tool."
+          },
+          {
+            "right": false,
+            "answer": "I don't know the exact limit for that tool, so I'm not sure. You might find the details on projord.com/panoram."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about the exact limit for the find_files tool. Check projord.com/panoram for more details."
+          }
+        ]
+      },
+      {
+        "question": "What happens if find_files finds no matching files?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I don't know exactly what happens in that specific case, so I'm not sure. You might find more details on the Projord website."
+          },
+          {
+            "right": false,
+            "answer": "If find_files finds no matching files, I'm not sure what happens in that specific case. You can check the Projord website at projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific situation, so you should check the Projord website for more details."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "Pano, what directories does the find_files tool search in?",
+        "answer_has": [
+          "Downloads",
+          "Desktop",
+          "Documents"
+        ]
+      },
+      {
+        "say": "How many results does the find_files tool return at most?",
+        "answer_has": [
+          "15",
+          "fifteen"
+        ]
+      },
+      {
+        "say": "What happens if find_files finds no matching files?",
+        "answer_has": [
+          "No matching data files",
+          "empty"
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

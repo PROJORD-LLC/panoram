@@ -26,10 +26,54 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool provides comprehensive system information about the application's build, configuration, and capabilities, while also enabling the user to list and remove installed items.",
+  "fact": "The tool displays comprehensive system facts about Panoram's build, configuration, and capabilities while allowing users to manage installed items or remove specific extensions.",
   "fact_code_sha256": "7dbff6100152c748ce8a10cf914647d3edf7ddff9724bb82daf6b8e49e322bb6",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
+  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "check-about_pano-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "What does the 'facts' function display regarding the software's origin?",
+        "said": [
+          {
+            "right": true,
+            "answer": "I'm not sure about a specific \"facts\" function that shows software origin, but Panoram was built in Rust and made by Projord."
+          },
+          {
+            "right": true,
+            "answer": "I don't know what the 'facts' function displays about the software's origin, so I'm not sure. You can check projord.com/panoram for more details."
+          },
+          {
+            "right": true,
+            "answer": "I'm not sure about a specific \"facts\" function showing the origin, but Panoram was made by PROJORD LLC in Rust. You can check projord.com/panoram for more details."
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "What does the 'facts' function display regarding the software's origin?",
+        "answer_has": [
+          "Rust",
+          "Projord",
+          "LLC"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

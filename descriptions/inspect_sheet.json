@@ -22,7 +22,7 @@
   "model": "Qwen3.5-9B-Q4_K_M.gguf",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool inspects Excel files and previews data filling operations by validating source targets, detecting errors like duplicates or missing values, and reporting row counts before execution.",
+  "fact": "The tool retrieves spreadsheet metadata or simulates a data fill operation to display a preview of rows, headers, and potential issues before execution.",
   "fact_code_sha256": "9a6d01c184dad7608848a6326e20f8b8821b42c4708f4d5ad26f739478a4e863",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
@@ -36,70 +36,118 @@
     "tasks": [
       "check-inspect_sheet-0",
       "check-inspect_sheet-1",
-      "check-inspect_sheet-2"
+      "check-inspect_sheet-2",
+      "check-inspect_sheet-3",
+      "check-inspect_sheet-4"
     ],
     "runs": 3,
-    "passed": 5,
-    "out_of": 9,
+    "passed": 3,
+    "out_of": 15,
     "failed": {
       "check-inspect_sheet-0": [
-        "Pano never performs sensitive actions like deleting or paying without asking you out loud first. It will only go ahead if you clearly say yes, and a moment of silence cancels the action."
+        "I don't have details on what the inspect_sheet tool shows specifically. You might find more information in the app's settings or documentation.",
+        "I'm not sure about the specific details of the inspect_sheet tool, but the Panoram website has more information on that.",
+        "I'm not sure what the inspect_sheet tool provides, and the facts don't cover it. Check projord.com/panoram for more details."
+      ],
+      "check-inspect_sheet-1": [
+        "I am not sure about that specific function, and projord.com/panoram has more details.",
+        "I'm not sure about the specific details of that function's code, but you can find more information on projord.com/panoram.",
+        "I am not sure about that specific function, but you can find more details on projord.com/panoram."
       ],
       "check-inspect_sheet-2": [
-        "I'm not sure how Pano handles that specific file issue, but you can find more details on the project website.",
-        "I'm not sure exactly how Pano reports Excel validation errors like duplicates or missing values, and you can find those details on projord.com/panoram.",
-        "I'm not sure about that specific behavior because the facts don't cover how Pano handles Excel validation errors. You can find more details on the project's website at projord.com/panoram."
+        "I'm not sure about that specific function, and projord.com/panoram has more details.",
+        "I don't know what the preview function does in your app, so I can't say what happens when there are no rows left.",
+        "I'm not sure about that specific scenario, but the preview function details aren't covered in my current facts. Please check projord.com/panoram for more information."
+      ],
+      "check-inspect_sheet-3": [
+        "I'm not sure about that specific message. You can check the Panoram documentation at projord.com/panoram for more details.",
+        "I don't know the exact message, but you can check the Panoram settings or visit projord.com/panoram for more details.",
+        "I don't have the specific code or Outcome text you're asking about, so I'm not sure. Check the code in your project or visit projord.com/panoram for more details."
       ]
     },
     "answers": [
       {
-        "question": "How does Pano handle sensitive actions like deleting or making payments?",
+        "question": "What specific information does the `inspect_sheet` tool provide about a spreadsheet file?",
         "said": [
           {
-            "right": true,
-            "answer": "Pano never performs sensitive actions like deleting files or making payments without first asking you out loud. It will only go ahead if you say yes, but a simple no or a minute of silence cancels the"
-          },
-          {
-            "right": true,
-            "answer": "For actions like deleting files or making payments, Pano stops and asks you out loud to confirm before doing anything. It only goes ahead when you say yes."
+            "right": false,
+            "answer": "I don't have details on what the inspect_sheet tool shows specifically. You might find more information in the app's settings or documentation."
           },
           {
             "right": false,
-            "answer": "Pano never performs sensitive actions like deleting or paying without asking you out loud first. It will only go ahead if you clearly say yes, and a moment of silence cancels the action."
+            "answer": "I'm not sure about the specific details of the inspect_sheet tool, but the Panoram website has more information on that."
+          },
+          {
+            "right": false,
+            "answer": "I'm not sure what the inspect_sheet tool provides, and the facts don't cover it. Check projord.com/panoram for more details."
           }
         ]
       },
       {
-        "question": "Describe the process Pano follows before executing a data fill operation in Excel.",
+        "question": "What does the `fill_preview` function do before executing a data fill operation?",
         "said": [
           {
-            "right": true,
-            "answer": "Pano shows you a preview of the fill action before doing it, lets you undo it, and can save the fill as a job to run again later on newer files."
+            "right": false,
+            "answer": "I am not sure about that specific function, and projord.com/panoram has more details."
           },
           {
-            "right": true,
-            "answer": "Before filling an Excel sheet, Pano shows you a preview of the data from the source file so you can review it. It only completes the fill after you say yes, and you can undo the last fill if you need "
+            "right": false,
+            "answer": "I'm not sure about the specific details of that function's code, but you can find more information on projord.com/panoram."
           },
           {
-            "right": true,
-            "answer": "Pano first shows you a preview of the data it plans to move, then waits for your spoken \"yes\" before actually filling the Excel sheet."
+            "right": false,
+            "answer": "I am not sure about that specific function, but you can find more details on projord.com/panoram."
           }
         ]
       },
       {
-        "question": "How does Pano report errors when an Excel file has duplicates or missing required values?",
+        "question": "What happens if no rows are left after applying a filter or plan in the `preview` function?",
         "said": [
           {
             "right": false,
-            "answer": "I'm not sure how Pano handles that specific file issue, but you can find more details on the project website."
+            "answer": "I'm not sure about that specific function, and projord.com/panoram has more details."
           },
           {
             "right": false,
-            "answer": "I'm not sure exactly how Pano reports Excel validation errors like duplicates or missing values, and you can find those details on projord.com/panoram."
+            "answer": "I don't know what the preview function does in your app, so I can't say what happens when there are no rows left."
           },
           {
             "right": false,
-            "answer": "I'm not sure about that specific behavior because the facts don't cover how Pano handles Excel validation errors. You can find more details on the project's website at projord.com/panoram."
+            "answer": "I'm not sure about that specific scenario, but the preview function details aren't covered in my current facts. Please check projord.com/panoram for more information."
+          }
+        ]
+      },
+      {
+        "question": "What message is included in the `Outcome` text if the destination sheet is empty?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I'm not sure about that specific message. You can check the Panoram documentation at projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I don't know the exact message, but you can check the Panoram settings or visit projord.com/panoram for more details."
+          },
+          {
+            "right": false,
+            "answer": "I don't have the specific code or Outcome text you're asking about, so I'm not sure. Check the code in your project or visit projord.com/panoram for more details."
+          }
+        ]
+      },
+      {
+        "question": "What action must the user take before the `fill_preview` operation actually writes data?",
+        "said": [
+          {
+            "right": true,
+            "answer": "Before filling data, Pano shows a preview and waits for you to confirm or cancel the change."
+          },
+          {
+            "right": true,
+            "answer": "Before writing data, Pano shows you a preview and waits for you to confirm."
+          },
+          {
+            "right": true,
+            "answer": "You must approve the preview that Pano shows before it fills the data."
           }
         ]
       }
@@ -107,27 +155,39 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "How does Pano handle sensitive actions like deleting or making payments?",
+        "say": "What specific information does the `inspect_sheet` tool provide about a spreadsheet file?",
         "answer_has": [
-          "asks",
-          "unsaved",
-          "confirm"
+          "headers",
+          "rows",
+          "sheets"
         ]
       },
       {
-        "say": "Describe the process Pano follows before executing a data fill operation in Excel.",
+        "say": "What does the `fill_preview` function do before executing a data fill operation?",
         "answer_has": [
-          "preview",
-          "validate",
-          "confirm"
+          "rows",
+          "headers"
         ]
       },
       {
-        "say": "How does Pano report errors when an Excel file has duplicates or missing required values?",
+        "say": "What happens if no rows are left after applying a filter or plan in the `preview` function?",
         "answer_has": [
-          "dropped",
-          "filtered",
-          "problems"
+          "bail",
+          "error"
+        ]
+      },
+      {
+        "say": "What message is included in the `Outcome` text if the destination sheet is empty?",
+        "answer_has": [
+          "column names",
+          "headers"
+        ]
+      },
+      {
+        "say": "What action must the user take before the `fill_preview` operation actually writes data?",
+        "answer_has": [
+          "confirm",
+          "call fill_confirm"
         ]
       }
     ]
