@@ -6,6 +6,7 @@
 //! down. The reader can't seek, so a seek starts a new reader at that time.
 
 use super::decode::{scaled, Decoder, Frame, Info, Packet};
+use super::same_language;
 use anyhow::{anyhow, bail, Result};
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::AnyObject;
@@ -185,39 +186,14 @@ fn first_track(asset: &AVAsset, kind: Option<&AVMediaType>) -> Option<Retained<A
 #[allow(deprecated)]
 fn sound_track(asset: &AVAsset, lang: &str) -> Option<Retained<AVAssetTrack>> {
     let all = unsafe { asset.tracksWithMediaType(AVMediaTypeAudio?) }.to_vec();
-    let enabled: Vec<_> = all.iter().filter(|t| unsafe { t.isEnabled() }).cloned().collect();
-    let pool = if enabled.is_empty() { &all } else { &enabled };
-    if pool.len() <= 1 {
-        return pool.first().cloned();
-    }
-    let speaks = |t: &AVAssetTrack| {
+    let enabled: Vec<bool> = all.iter().map(|t| unsafe { t.isEnabled() }).collect();
+    let speaks = |i: usize| {
+        let t: &AVAssetTrack = &all[i];
         let tag = unsafe { t.extendedLanguageTag() }.map(|s| s.to_string());
         let code = unsafe { t.languageCode() }.map(|s| s.to_string());
         [tag, code].into_iter().flatten().any(|c| same_language(&c, lang))
     };
-    pool.iter().find(|t| speaks(t)).or(pool.first()).cloned()
-}
-
-/// Whether a track's language tag ("en", "eng", "en-US", "por") is the same language as Pano's
-/// code ("en", "pt-BR"). Files mostly carry ISO 639-2 three-letter codes, Pano two-letter ones.
-fn same_language(tag: &str, pano: &str) -> bool {
-    let main = |s: &str| s.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
-    let (tag, pano) = (main(tag), main(pano));
-    if tag.is_empty() || tag == "und" {
-        return false;
-    }
-    let two = match tag.as_str() {
-        "eng" => "en",
-        "spa" => "es",
-        "fra" | "fre" => "fr",
-        "hin" => "hi",
-        "ita" => "it",
-        "jpn" => "ja",
-        "por" => "pt",
-        "zho" | "chi" | "cmn" => "zh",
-        other => other,
-    };
-    two == pano
+    super::choose_track(&enabled, speaks).map(|i| all[i].clone())
 }
 
 /// A dictionary of settings for an asset reader's output.
@@ -762,19 +738,6 @@ mod tests {
         println!("one.mp4: decoded pitch {hz:.0} Hz");
         assert!((hz - 440.0).abs() < 30.0, "{hz}");
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
-    }
-
-    #[test]
-    fn knows_language_codes() {
-        assert!(same_language("en", "en"));
-        assert!(same_language("eng", "en"));
-        assert!(same_language("en-US", "en"));
-        assert!(same_language("por", "pt-BR"));
-        assert!(same_language("pt-BR", "pt-BR"));
-        assert!(same_language("zh-Hans", "zh"));
-        assert!(!same_language("fra", "en"));
-        assert!(!same_language("und", "en"));
-        assert!(!same_language("", "en"));
     }
 
     #[test]

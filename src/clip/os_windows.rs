@@ -271,34 +271,8 @@ fn pick_audio(reader: &IMFSourceReader, path: &Path) -> Option<u32> {
 }
 
 fn choose(tracks: &[Track], want: &str) -> Option<u32> {
-    let defaults: Vec<&Track> = tracks.iter().filter(|t| t.default).collect();
-    if defaults.len() == 1 {
-        return Some(defaults[0].stream);
-    }
-    let pool: Vec<&Track> = if defaults.is_empty() { tracks.iter().collect() } else { defaults };
-    let want = primary(want);
-    pool.iter().find(|t| !want.is_empty() && t.lang.as_deref().map(primary) == Some(want)).or(pool.first()).map(|t| t.stream)
-}
-
-/// A language tag's main language as two letters: "en", "eng" and "en-US" are all "en".
-fn primary(tag: &str) -> &'static str {
-    let main = tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
-    const THREE: [(&str, &str); 12] = [
-        ("eng", "en"),
-        ("spa", "es"),
-        ("fra", "fr"),
-        ("fre", "fr"),
-        ("ita", "it"),
-        ("por", "pt"),
-        ("hin", "hi"),
-        ("jpn", "ja"),
-        ("zho", "zh"),
-        ("chi", "zh"),
-        ("deu", "de"),
-        ("ger", "de"),
-    ];
-    const TWO: [&str; 9] = ["en", "es", "fr", "it", "pt", "hi", "ja", "zh", "de"];
-    THREE.iter().find(|(t, _)| *t == main).map(|(_, c)| *c).or_else(|| TWO.iter().find(|c| **c == main).copied()).unwrap_or("")
+    let marked: Vec<bool> = tracks.iter().map(|t| t.default).collect();
+    super::choose_track(&marked, |i| tracks[i].lang.as_deref().is_some_and(|l| super::same_language(l, want))).map(|i| tracks[i].stream)
 }
 
 /// A sound track as the MP4 file describes it.
@@ -315,7 +289,7 @@ struct FileTrack {
 /// Whether the file's track matching this language and rate is marked to play. False when no
 /// track or several differently marked tracks match.
 fn file_default(file: &[FileTrack], lang: Option<&str>, rate: Option<u32>) -> bool {
-    let lang = lang.map_or("", primary);
+    let lang = lang.map_or("", super::primary_language);
     let same_lang: Vec<&FileTrack> = file.iter().filter(|t| t.lang == lang).collect();
     let same_rate: Vec<&FileTrack> = same_lang.iter().copied().filter(|t| Some(t.rate) == rate).collect();
     let pool = if same_rate.is_empty() { same_lang } else { same_rate };
@@ -377,7 +351,7 @@ fn iso_sound_tracks(path: &Path) -> Option<Vec<FileTrack>> {
         let lang_at = at + if mdhd.first() == Some(&1) { 12 } else { 8 };
         let code = mdhd.get(lang_at..lang_at + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
         let letters: String = [10, 5, 0].iter().map(|s| (((code >> s) & 31) as u8 + 0x60) as char).collect();
-        out.push(FileTrack { enabled, lang: primary(&letters), rate });
+        out.push(FileTrack { enabled, lang: super::primary_language(&letters), rate });
     }
     Some(out)
 }
