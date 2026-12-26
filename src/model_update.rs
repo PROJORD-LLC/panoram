@@ -49,10 +49,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Projord's model keys: (key id, Ed25519 public key in base64). A manifest signed by any of them
-/// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` would be
-/// Gate's own, sealed on the owner's PC and used only while Gate's signing switch is on
-/// (projord-ai gate/auto_sign.py). Removing a key here in a release revokes it (docs/keys.md).
-pub const MODEL_KEYS: &[(&str, &str)] = &[("m2", "qjKauob4dbXCk1GUeIRkom0HoFIW6zgWOM50Y09I8i8=")];
+/// is trusted. `m2` is the owner's, kept offline and used by hand (sign_model.mjs); `g1` is Gate's
+/// own, sealed on the owner's PC, used when the owner taps Approve on Gate's page or, with Gate's
+/// signing switch on, for a version that passed its safety check (projord-ai gate/auto_sign.py).
+/// Removing a key here in a release revokes it (docs/keys.md).
+pub const MODEL_KEYS: &[(&str, &str)] = &[
+    ("m2", "qjKauob4dbXCk1GUeIRkom0HoFIW6zgWOM50Y09I8i8="),
+    ("g1", "frMMn/iotniD7lK/KMIaqByNxQZnMfEbkkxl+oTqCC4="),
+];
 
 /// Key ids never trusted, whatever MODEL_KEYS says: `m1` was an old unsealed key the wake word's
 /// trainer kept on disk (Dec 26, 2026).
