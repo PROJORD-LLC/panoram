@@ -8,7 +8,7 @@
         "start": "pub enum Tone {"
       },
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/bar.rs",
         "start": "fn want_colours("
       }
     ],
@@ -28,7 +28,7 @@
         "start": "pub enum Tone {"
       },
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/bar.rs",
         "start": "fn want_colours("
       }
     ],
@@ -45,7 +45,7 @@
     "fact": "The component removes the success tone from its queue and schedules the orb to pop at the current moment.",
     "sources": [
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/bar.rs",
         "start": "if shown.tone == Tone::Success {"
       },
       {
@@ -116,7 +116,7 @@
     "fact": "It records a completion step in a history list and updates the current progress dot position based on the provided value.",
     "sources": [
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/bar.rs",
         "start": "if self.steps.last().map(String::as_str) != Some(text) {"
       },
       {
@@ -289,7 +289,7 @@
         "start": "pub enum Tone {"
       },
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/bar.rs",
         "start": "fn want_colours("
       },
       {
