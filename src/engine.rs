@@ -686,8 +686,10 @@ fn controller(
         // step the task already covers, or a video's audio, and shouldn't replace the task.
         let busy = tasks.iter().any(|t| !t.handle.is_finished());
         // While a timer or alarm rings, what's said may be a reply to it: the routers decide, with
-        // the ring in their requests, as they do for anything said while a task runs.
-        let fast = if unfinished.is_empty() && !busy && rang.is_none() {
+        // the ring in their requests, as they do for anything said while a task runs. In English
+        // the router on this computer decides a plain command below, with the conversation (plan
+        // AE); `obvious_command` speaks for Pano's other languages, which it doesn't read yet.
+        let fast = if unfinished.is_empty() && !busy && rang.is_none() && !crate::lang::is_english() {
             router::obvious_command(&text)
         } else {
             None
@@ -712,7 +714,10 @@ fn controller(
         // Its stepped answer (plan Z) also says what to do with what the router lets go.
         let local_at = Instant::now();
         let judged = crate::local_router::judge(&text, &recent, &unfinished, busy, previous.is_some(), &heard_sig);
-        let sure = (fast.is_none() && replayed.is_none()).then(|| judged.and_then(|j| j.sure())).flatten();
+        // One of Pano's own controls it's sure of (plan AE): its phrase goes to the control's
+        // handler as the router's would, with no network call and no list of set phrases.
+        let control = (fast.is_none() && replayed.is_none()).then(|| judged.and_then(|j| j.sure_control())).flatten();
+        let sure = (fast.is_none() && replayed.is_none() && control.is_none()).then(|| judged.and_then(|j| j.sure())).flatten();
         let local_took = local_at.elapsed();
         let signals = heard_sig.describe();
         if !signals.is_empty() {
@@ -725,6 +730,7 @@ fn controller(
         let fast = fast.or_else(|| sure.map(|_| text.clone()));
         // How the utterance was understood, for (opt-in) usage data.
         let route = match (obvious, follow_up, sure.is_some()) {
+            _ if control.is_some() => "local_control",
             (true, _, _) => "fast",
             (false, true, _) => "follow_up",
             (false, false, true) => "local",
@@ -735,18 +741,20 @@ fn controller(
         let routed = Instant::now();
         let mut new_topic = false;
         // The router decides (not a plain command, follow-up or a control phrase going round).
-        let mut by_router = fast.is_none() && replayed.is_none();
+        let mut by_router = fast.is_none() && replayed.is_none() && control.is_none();
         // Projord's router not back within router::DEADLINE: this computer's guess, and which.
         let mut guessed: Option<crate::local_router::Judged> = None;
         // Who decided, for the Training Program's record of what was said (tester/said.rs).
         let mut router_by = crate::llm::simple_answered_by();
-        if fast.is_some() && replayed.is_none() {
+        if (fast.is_some() || control.is_some()) && replayed.is_none() {
             crate::projord::count_local(crate::projord::Local::Router);
         }
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
             _ if replayed.is_some() => Ok(Intent::Command(replayed.clone().unwrap_or_default(), false)),
+            // The router on this computer is sure which of Pano's controls this is.
+            _ if control.is_some() => Ok(Intent::Pano(control.unwrap_or_default().to_string())),
             // The router on this computer said how much work it is and whether the topic changes.
             Some(cmd) if sure.is_some() => {
                 let s = sure.unwrap_or(crate::local_router::Sure { quick: true, new_topic: false, chance: 0.0 });
@@ -793,7 +801,9 @@ fn controller(
             }
         };
         crate::latency::routed();
-        if let Some(s) = sure {
+        if let Some(c) = control {
+            ui.trace(format!("decided on this computer in {:.0} ms: Pano's control \"{c}\"", local_took.as_secs_f64() * 1000.0));
+        } else if let Some(s) = sure {
             ui.trace(format!(
                 "decided on this computer in {:.0} ms ({:.0}% sure){}",
                 local_took.as_secs_f64() * 1000.0,

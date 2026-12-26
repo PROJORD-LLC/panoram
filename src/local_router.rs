@@ -16,6 +16,11 @@
 //! the highest bar; a reply in words ([`Step::Light`]) less; showing the bubble is listening, with
 //! nothing said ([`Step::Listen`]), less again. train.py picks each bar on lines it never trained
 //! on, for the share of background speech that step may take.
+//!
+//! Pano's own controls (plan AE, Dec 26, 2026): a PLR4 file also has an output that picks which of
+//! Pano's controls (router.rs `CONTROLS`) a line asks for, with its own bar chosen the same way on
+//! kept-back lines. A control it's sure of goes to the control's handler as the router's phrase
+//! would ([`Judged::sure_control`]), in about a millisecond, with no list of set phrases.
 
 use crate::neural::speech::from_half;
 use std::sync::OnceLock;
@@ -25,6 +30,7 @@ static FILE: &[u8] = include_bytes!("../assets/local-router.bin");
 const INTENTS: usize = 6;
 const COMMAND: usize = 0;
 const STOP: usize = 1;
+const PANO: usize = 4;
 const IGNORE: usize = 5;
 const NAMES: [&str; 5] = ["pano", "piano", "pono", "panno", "panorama"];
 const PANO_REPLIED: &str = "(Pano replied)";
@@ -54,6 +60,17 @@ struct Model {
     effort_b: Vec<f32>,
     topic_w: Vec<f32>,
     topic_b: Vec<f32>,
+    /// PLR4 only: which of Pano's controls a line asks for.
+    controls: Option<Controls>,
+}
+
+/// The control output: the phrases it was trained on (router.rs `CONTROLS` then), the bar a
+/// control's chance must reach, and the weights.
+struct Controls {
+    phrases: Vec<String>,
+    bar: f32,
+    w: Vec<f32>,
+    b: Vec<f32>,
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -64,10 +81,12 @@ impl Model {
     fn read(file: &[u8]) -> Option<Model> {
         // PLR1: the act bar only. PLR2: also the light and listen bars and the temperature.
         // PLR3: also whether it trained on lines heard while a ring sounded (1.0) or not (0.0).
-        let floats = match file.get(..4)? {
-            b"PLR1" => 1,
-            b"PLR2" => 4,
-            b"PLR3" => 5,
+        // PLR4: PLR3, then Pano's controls: their phrases, their bar and their output (plan AE).
+        let (floats, with_controls) = match file.get(..4)? {
+            b"PLR1" => (1, false),
+            b"PLR2" => (4, false),
+            b"PLR3" => (5, false),
+            b"PLR4" => (5, true),
             _ => return None,
         };
         let (buckets, dim, hidden, intents) = (u32_at(file, 4)? as usize, u32_at(file, 8)? as usize, u32_at(file, 12)? as usize, u32_at(file, 16)? as usize);
@@ -80,15 +99,16 @@ impl Model {
             return None;
         }
         let mut at = 20 + 4 * floats;
-        let mut next = |len: usize| -> Option<Vec<f32>> {
-            if u32_at(file, at)? as usize != len {
+        let half = |at: &mut usize, len: usize| -> Option<Vec<f32>> {
+            if u32_at(file, *at)? as usize != len {
                 return None;
             }
-            let bytes = file.get(at + 4..at + 4 + len * 2)?;
-            at += 4 + len * 2;
+            let bytes = file.get(*at + 4..*at + 4 + len * 2)?;
+            *at += 4 + len * 2;
             Some(bytes.chunks_exact(2).map(|c| from_half(u16::from_le_bytes([c[0], c[1]]))).collect())
         };
-        let m = Model {
+        let mut next = |len: usize| half(&mut at, len);
+        let mut m = Model {
             buckets,
             dim,
             hidden,
@@ -106,12 +126,30 @@ impl Model {
             effort_b: next(2)?,
             topic_w: next(2 * hidden)?,
             topic_b: next(2)?,
+            controls: None,
         };
+        if with_controls {
+            let count = u32_at(file, at)? as usize;
+            at += 4;
+            let mut phrases = Vec::with_capacity(count);
+            for _ in 0..count {
+                let len = u32_at(file, at)? as usize;
+                phrases.push(String::from_utf8(file.get(at + 4..at + 4 + len)?.to_vec()).ok()?);
+                at += 4 + len;
+            }
+            let bar = f32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?);
+            at += 4;
+            let w = half(&mut at, count * hidden)?;
+            let b = half(&mut at, count)?;
+            m.controls = Some(Controls { phrases, bar, w, b });
+        }
         (at == file.len()).then_some(m)
     }
 
-    /// The chances of each kind, of "complex" and of a new topic.
-    fn run(&self, features: &[String]) -> ([f32; INTENTS], f32, f32) {
+    /// The chances of each kind, of "complex" and of a new topic, with the control it finds
+    /// likeliest and the chance the line asks for exactly it (the chance of a control times its
+    /// share among the controls), when the file has controls.
+    fn run_all(&self, features: &[String]) -> ([f32; INTENTS], f32, f32, Option<(usize, f32)>) {
         let mut mean = vec![0.0f32; self.dim];
         for f in features {
             let row = fnv1a(f) as usize % self.buckets;
@@ -131,7 +169,12 @@ impl Model {
         let topic = softmax(&layer(&self.topic_w, &self.topic_b));
         let mut out = [0.0; INTENTS];
         out.copy_from_slice(&kinds);
-        (out, effort[1], topic[1])
+        let control = self.controls.as_ref().map(|c| {
+            let p = softmax(&layer(&c.w, &c.b));
+            let (k, share) = p.iter().copied().enumerate().fold((0, f32::MIN), |b, (i, v)| if v > b.1 { (i, v) } else { b });
+            (k, out[PANO] * share)
+        });
+        (out, effort[1], topic[1], control)
     }
 }
 
@@ -368,6 +411,9 @@ pub struct Judged {
     pub ringing: bool,
     /// The kind it finds likeliest, and its chance.
     pub best: (usize, f32),
+    /// The control it finds likeliest (its place in the file's phrases) and the chance the line
+    /// asks for exactly it. None for a file without controls.
+    pub control: Option<(usize, f32)>,
 }
 
 /// The router's answer as this computer guesses it, for when Projord's router is slow
@@ -395,10 +441,11 @@ pub fn judge(utterance: &str, recent: &[String], unfinished: &[String], busy: bo
         return None;
     }
     let m = model()?;
-    let (kinds, complex, new_topic) = m.run(&features(utterance, recent, unfinished, busy, last_task, signals));
+    let (kinds, complex, new_topic, control) = m.run_all(&features(utterance, recent, unfinished, busy, last_task, signals));
     let best = kinds.iter().copied().enumerate().fold((COMMAND, f32::MIN), |b, (i, p)| if p > b.1 { (i, p) } else { b });
     Some(Judged {
         best,
+        control,
         command: kinds[COMMAND],
         for_pano: 1.0 - kinds[IGNORE],
         quick: complex < 0.5,
@@ -414,6 +461,19 @@ impl Judged {
     /// the main model as a command, which has every tool.
     pub fn guess(&self) -> Option<Guess> {
         Some(guess_of(self.best.0))
+    }
+
+    /// One of Pano's controls it's sure of, as the router's phrase for it (router.rs `CONTROLS`):
+    /// at or above the file's control bar, a phrase this Panoram still has, and with nothing to
+    /// fill in (a voice, a place, a language: those need the router to read the words). Busy or
+    /// not: the bar was chosen on every kind of kept-back line. While a ring sounds, only once it
+    /// has learned lines heard over one, as [`Judged::sure`].
+    pub fn sure_control(&self) -> Option<&'static str> {
+        let m = model()?;
+        if self.ringing && !m.rings {
+            return None;
+        }
+        sure_control_in(m.controls.as_ref()?, self.control?)
     }
 
     /// A command it's sure enough of to act on without the router: only with Pano idle and no
@@ -464,6 +524,15 @@ fn step_for(for_pano: f32, light: f32, listen: f32, alone: bool) -> Step {
     }
 }
 
+fn sure_control_in(c: &Controls, (k, chance): (usize, f32)) -> Option<&'static str> {
+    if chance < c.bar {
+        return None;
+    }
+    let phrase = c.phrases.get(k)?;
+    let fillable = phrase.split_whitespace().any(|w| w.len() > 1 && w.chars().all(|ch| ch.is_ascii_uppercase()));
+    (!fillable).then(|| crate::router::CONTROLS.iter().copied().find(|p| *p == phrase.as_str())).flatten()
+}
+
 fn guess_of(kind: usize) -> Guess {
     match kind {
         STOP => Guess::Stop,
@@ -505,7 +574,11 @@ mod tests {
         for item in r.as_array().unwrap() {
             let c = &item["case"];
             let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default() };
-            let (kinds, complex, new_topic) = m.run(&features(c["utterance"].as_str().unwrap(), &strs(&c["recent"]), &strs(&c["unfinished"]), !c["busy"].is_null(), !c["last_task"].is_null(), &Signals::default()));
+            let (kinds, complex, new_topic, control) = m.run_all(&features(c["utterance"].as_str().unwrap(), &strs(&c["recent"]), &strs(&c["unfinished"]), !c["busy"].is_null(), !c["last_task"].is_null(), &Signals::default()));
+            if let (Some(want), Some((k, chance))) = (item["control"].as_array(), control) {
+                assert_eq!(k as u64, want[0].as_u64().unwrap(), "{}: control", c["utterance"]);
+                assert!((chance - want[1].as_f64().unwrap() as f32).abs() < 0.01);
+            }
             let want: Vec<f32> = item["intent"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
             for k in 0..INTENTS {
                 assert!((kinds[k] - want[k]).abs() < 0.01, "{}: kind {k} {} against {}", c["utterance"], kinds[k], want[k]);
@@ -601,10 +674,117 @@ mod tests {
         assert!(j.ringing);
         if !model().unwrap().rings {
             assert!(j.sure().is_none(), "decided here while it rang, at {:.2}", j.command);
+            assert!(j.sure_control().is_none());
         }
         // Without a ring it may still decide alone, as before.
         let j = judge("App timer.", &[], &[], false, false, &Signals { ring: None, ..ring }).expect("model");
         assert!(!j.ringing);
+    }
+
+    /// A PLR4 file, written as train.py `write_bin` writes it: one bucket, one hidden unit, and
+    /// biases that make "pano" and its second control likely.
+    fn plr3(phrases: &[&str], bar: f32) -> Vec<u8> {
+        let half = |v: &[f32]| -> Vec<u8> {
+            let mut out = (v.len() as u32).to_le_bytes().to_vec();
+            for x in v {
+                out.extend(to_half(*x).to_le_bytes());
+            }
+            out
+        };
+        let mut f = b"PLR4".to_vec();
+        for n in [1u32, 1, 1, INTENTS as u32] {
+            f.extend(n.to_le_bytes());
+        }
+        for x in [0.9f32, 0.8, 0.3, 1.0, 0.0] {
+            f.extend(x.to_le_bytes());
+        }
+        let mut intent_b = vec![0.0; INTENTS];
+        intent_b[PANO] = 8.0;
+        let parts: [&[f32]; 9] = [&[0.0], &[0.0], &[0.0], &[0.0; INTENTS], &intent_b, &[0.0; 2], &[0.0; 2], &[0.0; 2], &[0.0; 2]];
+        for v in parts {
+            f.extend(half(v));
+        }
+        f.extend((phrases.len() as u32).to_le_bytes());
+        for p in phrases {
+            f.extend((p.len() as u32).to_le_bytes());
+            f.extend(p.as_bytes());
+        }
+        f.extend(bar.to_le_bytes());
+        let mut b = vec![0.0; phrases.len()];
+        b[1] = 8.0;
+        f.extend(half(&vec![0.0; phrases.len()]));
+        f.extend(half(&b));
+        f
+    }
+
+    /// Half precision for the plain numbers these tests write (zero and normal numbers only).
+    fn to_half(x: f32) -> u16 {
+        if x == 0.0 {
+            return 0;
+        }
+        let b = x.to_bits();
+        let sign = ((b >> 16) & 0x8000) as u16;
+        let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;
+        sign | ((exp as u16) << 10) | ((b >> 13) & 0x3ff) as u16
+    }
+
+    /// A control the model is sure of comes back as the router's phrase for it; below the bar, a
+    /// phrase this Panoram no longer has, or one with a word to fill in, it doesn't: those go to
+    /// the router as before.
+    #[test]
+    fn a_sure_control_comes_back_as_its_phrase() {
+        let m = Model::read(&plr3(&["go to sleep", "turn off spoken replies", "speak LANGUAGE"], 0.5)).expect("PLR4 reads");
+        let (kinds, _, _, control) = m.run_all(&features("could you quit talking out loud", &[], &[], false, false, &Signals::default()));
+        assert!(kinds[PANO] > 0.9);
+        let (k, chance) = control.expect("a PLR4 file has controls");
+        assert_eq!(k, 1);
+        let c = m.controls.as_ref().unwrap();
+        assert_eq!(sure_control_in(c, (k, chance)), Some("turn off spoken replies"));
+        assert_eq!(sure_control_in(c, (k, 0.49)), None);
+        assert_eq!(sure_control_in(c, (2, 0.99)), None, "a word to fill in needs the router");
+        let old = Model::read(&plr3(&["go to sleep", "send my log"], 0.5)).unwrap();
+        assert_eq!(sure_control_in(old.controls.as_ref().unwrap(), (1, 0.99)), None, "not a control this Panoram has");
+        // A PLR2 file has none.
+        let plr2: Vec<u8> = {
+            let f = plr3(&["a", "b"], 0.5);
+            let mut g = b"PLR2".to_vec();
+            g.extend(&f[4..20 + 16]);
+            let mut at = 40;
+            for _ in 0..9 {
+                let len = u32::from_le_bytes(f[at..at + 4].try_into().unwrap()) as usize;
+                g.extend(&f[at..at + 4 + len * 2]);
+                at += 4 + len * 2;
+            }
+            g
+        };
+        assert!(Model::read(&plr2).expect("PLR2 still reads").controls.is_none());
+    }
+
+    /// Time per utterance of the fast paths on this computer (plan AE), over the owner's own words
+    /// from his logs, one per line in PANORAM_SPEED_LINES; PANORAM_SPEED_MODEL may name another
+    /// model file (a PLR4 candidate from train.py). `cargo test --profile quick -- --ignored
+    /// fast_path_speed --nocapture`.
+    #[test]
+    #[ignore]
+    fn fast_path_speed() {
+        let Ok(path) = std::env::var("PANORAM_SPEED_LINES") else { return };
+        let lines: Vec<String> = std::fs::read_to_string(path).unwrap().lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
+        let file = std::env::var("PANORAM_SPEED_MODEL").ok().map(|f| std::fs::read(f).unwrap());
+        let m = file.as_deref().map(|f| Model::read(f).expect("model file reads")).unwrap_or_else(|| Model::read(FILE).unwrap());
+        let time = |f: &dyn Fn(&str)| {
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                lines.iter().for_each(|l| f(l));
+            }
+            t.elapsed().as_secs_f64() * 1e6 / (5 * lines.len()) as f64
+        };
+        let phrases = time(&|l| {
+            let _ = (crate::router::obvious_command(l), crate::router::is_stop_phrase(l), crate::about::handled_here(l));
+        });
+        let model = time(&|l| {
+            let _ = m.run_all(&features(l, &[], &[], false, false, &Signals::default()));
+        });
+        println!("{} lines; phrase checks {phrases:.1} µs, router on this computer {model:.1} µs an utterance (controls: {})", lines.len(), m.controls.is_some());
     }
 
     #[test]
