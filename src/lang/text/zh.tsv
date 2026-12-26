@@ -311,7 +311,7 @@ My brother is visiting next month.	我哥哥下个月来看我。
 Turn left at the next light, then keep going straight.	下个路口左转，然后一直往前走。
 I can't believe how fast this year went by.	真不敢相信今年过得这么快。
 Asleep for {wall:.0} s ({woke}): {used:.2} s of processor time, {:.2}% of one core ({:.3}% of all {} threads).	休眠 {wall:.0} 秒（{woke}）：处理器时间 {used:.2} 秒，单核的 {:.2}%（全部线程的 {:.3}%，共 {} 个线程）。
-So, what should we start with?	那么，我们先从什么开始？
+What can I help with?	我能帮你做什么？
 How do you want to start?	你想怎么开始？
 Pano uses Projord's AI, counted against your account's daily usage, unless your own AI is connected.	除非连接了你自己的 AI，否则 Pano 会使用 Projord 的 AI，计入你账户的每日额度。
 With your Projord account: one account for every Projord app.	使用你的 Projord 账户：一个账户通用所有 Projord 应用。

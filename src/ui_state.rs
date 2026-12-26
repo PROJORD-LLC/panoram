@@ -483,6 +483,8 @@ pub fn take_shown_here() -> Option<(u64, String)> {
 /// so a log showed what was heard but not what Pano answered (owner, Dec 25, 2026).
 pub(crate) fn log_said(text: &str) {
     static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    // The same line can arrive with and without trailing spaces (the bubble's copy and the chat's).
+    let text = text.trim();
     if let Ok(mut last) = LAST.lock() {
         if last.as_ref().is_some_and(|(t, at)| t == text && at.elapsed() < std::time::Duration::from_secs(10)) {
             return;
