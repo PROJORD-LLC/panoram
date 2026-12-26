@@ -607,6 +607,7 @@ mod tests {
             ("src/widgets/timer.rs", &[], &["TICK_DRAW"]),
             ("src/widgets/game.rs", &[], &[]),
             ("src/widgets/flight.rs", &[], &[]),
+            ("src/widgets/weather.rs", &["sky_px"], &[]),
             ("src/widgets/picture.rs", &[], &[]),
             ("src/widgets/parts.rs", &[], &[]),
             ("src/widgets/checkout.rs", &[], &[]),

@@ -295,6 +295,8 @@ fn start_session(ctx: &AgentCtx, settings: &RunSettings, system: String, text: &
 
 /// A flight a task looked up, kept with that task (lanes.rs) until its reply goes up.
 static FLIGHT: crate::lanes::Scoped<Option<crate::flights::Found>> = crate::lanes::Scoped::new();
+/// A forecast found during the task, shown with its reply (widgets/weather.rs), as the flight is.
+static WEATHER: crate::lanes::Scoped<Option<crate::weather::Forecast>> = crate::lanes::Scoped::new();
 
 /// Run one task to completion (or until cancelled).
 pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
@@ -661,6 +663,9 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             }
             if let Some(found) = FLIGHT.take() {
                 crate::widgets::flight::offer(&found);
+            }
+            if let Some(w) = WEATHER.take() {
+                crate::widgets::weather::offer(&w);
             }
             // Shown under the bubble, and spoken too if voice replies are on. A reply that used a
             // connected service starts with its icon (part P's source icons).
@@ -1059,6 +1064,20 @@ fn execute_batch(
                         Ok(note(&crate::flights::for_model(&found)))
                     }
                     Err(e) => Ok(ToolOut { text: format!("Couldn't check the flight: {e:#}"), images: vec![], is_error: true }),
+                }
+            }
+            crate::weather::TOOL => {
+                ctx.ui.caption("Checking the weather");
+                match crate::weather::look_up(&call.input) {
+                    Ok(w) => {
+                        stats.done.push(crate::truth::Done::Tool(crate::weather::TOOL.into()));
+                        // The weather widget goes up with this task's answer, kept with the task
+                        // until then, as the flight is.
+                        let text = crate::weather::for_model(&w, crate::weather::fahrenheit());
+                        WEATHER.with(|f| *f = Some(w));
+                        Ok(note(&text))
+                    }
+                    Err(e) => Ok(ToolOut { text: format!("Couldn't check the weather: {e:#}"), images: vec![], is_error: true }),
                 }
             }
             // The AI asks for one action that needs the user's yes; a no or silence comes back

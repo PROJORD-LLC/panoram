@@ -262,6 +262,8 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
         ("about_pano", ABOUT_PANO_DESC.into(), json!({ "type": "object", "properties": {} })),
         // Flight status through Projord (flights.rs): its description is the open model's.
         (crate::flights::TOOL, crate::flights::UNWRITTEN.into(), crate::flights::schema()),
+        // Weather through Projord (weather.rs): its description is the open model's.
+        (crate::weather::TOOL, crate::weather::UNWRITTEN.into(), crate::weather::schema()),
         // Pano's tone, kept for the person (tone.rs): its description is the open model's.
         (crate::tone::TOOL, crate::tone::UNWRITTEN.into(), crate::tone::schema()),
         // Clock's timers and alarms (clock/tool.rs), kept as direct tools for speed; Clock is also

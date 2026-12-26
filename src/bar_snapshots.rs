@@ -397,6 +397,14 @@ fn every_element_in_the_bar() {
         // A flight in the air, half way (its track and dot), with Pano's answer.
         crate::widgets::flight::offer(&crate::widgets::flight::tests::sample_now());
         save("26-flight", &mut shows("UA1234 is in the air, 37 minutes late.", None, &[]));
+        // A forecast: the sky now beside the temperature, then the coming days.
+        crate::widgets::weather::offer(&crate::weather::tests::sample());
+        save("37-weather", &mut shows("It's 38 degrees and partly cloudy in Chicago.", None, &[]));
+        let mut rain = crate::weather::tests::sample();
+        (rain.now.sky, rain.now.night, rain.now.words) = (crate::weather::Sky::Rain, true, "light rain".into());
+        rain.place.name = "Thiruvananthapuram".into();
+        crate::widgets::weather::offer(&rain);
+        save("38-weather-long-place", &mut shows("Light rain tonight.", None, &[]));
         // A long list: compact rows instead of dropping any (scale, don't drop).
         let many: Vec<Item> = (1..=9).map(|i| card(Pic::Tokens((i % 3 + 1) as u8), &[&format!("Pack {i}"), &format!("${}", i * 5), "Never expires"])).collect();
         save("27-long-list", &mut shows("Nine packs match.", Some(many), &[]));

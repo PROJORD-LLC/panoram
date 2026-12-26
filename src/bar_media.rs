@@ -5,6 +5,7 @@
 //! - **Projord Wallet's card** (widgets/wallet_card.rs), centred in the bubble.
 //! - **The list** (widgets/list.rs), in a panel spanning the bubble PAD from both its sides.
 //! - **A flight** (widgets/flight.rs), in a panel too.
+//! - **A forecast** (widgets/weather.rs), in a panel too.
 //! - **The audio player** (widgets/player.rs), in a panel too.
 //! - **A downloaded widget** (widgets/addon/), at its own size, shrunk to fit.
 //! - **The checkout** (widgets/checkout.rs): its room left empty (clear), with the checkout's own
@@ -16,6 +17,7 @@
 use crate::widgets::addon::AddOn;
 use crate::widgets::checkout::Room;
 use crate::widgets::flight::FlightCard;
+use crate::widgets::weather::WeatherCard;
 use crate::widgets::list::{Item, List};
 use crate::widgets::player::Player;
 use crate::widgets::timer::Timer;
@@ -83,6 +85,8 @@ pub(crate) struct Media {
     list: Option<List>,
     /// A flight found, with its message.
     flight: Option<FlightCard>,
+    /// A forecast found, with its message.
+    weather: Option<WeatherCard>,
     player: Option<Player>,
     player_version: u64,
     /// The next timer to end (exact/timer.rs).
@@ -110,6 +114,7 @@ impl Media {
         self.pay = crate::widgets::wallet_card::take().map(|f| WalletCard::new(&f, dpi));
         let now = chrono::Utc::now().fixed_offset();
         self.flight = crate::widgets::flight::take().and_then(|f| FlightCard::new(&f, dpi, max_w, now));
+        self.weather = crate::widgets::weather::take().map(|w| WeatherCard::new(&w, dpi, max_w, crate::weather::fahrenheit()));
         // The list gets the room the other widgets leave (it shrinks its rows to fit).
         self.list = None;
         let others = self.size().1;
@@ -198,10 +203,11 @@ impl Media {
 
     /// Every widget showing, in the order they stack.
     fn widgets(&self) -> impl Iterator<Item = &dyn Widget> {
-        let all: [Option<&dyn Widget>; 7] = [
+        let all: [Option<&dyn Widget>; 8] = [
             self.pay.as_ref().map(|w| w as &dyn Widget),
             self.list.as_ref().map(|w| w as &dyn Widget),
             self.flight.as_ref().map(|w| w as &dyn Widget),
+            self.weather.as_ref().map(|w| w as &dyn Widget),
             self.player.as_ref().map(|w| w as &dyn Widget),
             self.timer.as_ref().map(|w| w as &dyn Widget),
             self.addon.as_ref().map(|(w, _)| w as &dyn Widget),
@@ -425,11 +431,13 @@ mod tests {
         let key = ("5:00".to_string(), 2, "en", Some(long.clone()));
         let timer = Timer::lay_out(sign, key, std::time::Instant::now(), dpi, room);
         let flight = FlightCard::new(&crate::widgets::flight::tests::sample(), dpi, room, chrono::Utc::now().fixed_offset()).unwrap();
+        let weather = WeatherCard::new(&crate::weather::tests::sample(), dpi, room, false);
         Media {
             dpi,
             pay: Some(card),
             list: Some(list),
             flight: Some(flight),
+            weather: Some(weather),
             player: Some(player),
             timer: Some(timer),
             addon: Some((addon, std::time::Instant::now())),
@@ -454,15 +462,18 @@ mod tests {
             swap(&mut a.flight, &mut b.flight);
         }
         if on(3) {
-            swap(&mut a.player, &mut b.player);
+            swap(&mut a.weather, &mut b.weather);
         }
         if on(4) {
-            swap(&mut a.timer, &mut b.timer);
+            swap(&mut a.player, &mut b.player);
         }
         if on(5) {
-            swap(&mut a.addon, &mut b.addon);
+            swap(&mut a.timer, &mut b.timer);
         }
         if on(6) {
+            swap(&mut a.addon, &mut b.addon);
+        }
+        if on(7) {
             swap(&mut a.checkout, &mut b.checkout);
         }
     }
