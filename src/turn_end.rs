@@ -667,9 +667,11 @@ mod tests {
         want: f32,
     }
 
-    /// The reference projord-ai `training/turn_end/export.py export` writes beside the weights:
-    /// Pano's voices and made-up sounds with the original model's chance for each (onnxruntime at
-    /// full precision), and the original's features for the first's last 256 frames (2.56 s).
+    /// The reference written beside the weights: Pano's voices and made-up sounds with the chance
+    /// for each of the model the file was made from (projord-ai `training/turn_end/export.py export`:
+    /// Smart Turn's original, onnxruntime at full precision; a version Gate's End of turn card
+    /// trained, `turn_end/release.py`: its own chance as the file stores it), and the original's
+    /// features for the first's last 256 frames (2.56 s).
     fn reference() -> (Vec<Clip>, Vec<f32>) {
         let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/turn_end/reference.bin")).unwrap();
         let (clips, at) = read_clips(&r);
@@ -971,8 +973,9 @@ mod tests {
     }
 
     /// Panoram's decisions on Smart Turn's held-out test clips (projord-ai `training/turn_end/
-    /// export.py clips`, 3,174 clips in Panoram's eight languages) at ears.rs's threshold: the card's
-    /// against the processor's, and each against the original model's: `PANORAM_TURN_CLIPS_BIN=<clips.bin>
+    /// export.py clips`, 3,174 clips in Panoram's eight languages, with the original model's chance for
+    /// each; Gate's End of turn card writes the same clips with its candidate's) at ears.rs's threshold:
+    /// the card's against the processor's, and each against the chances in the file: `PANORAM_TURN_CLIPS_BIN=<clips.bin>
     /// cargo test --profile quick turn_end::tests::measure -- --ignored --nocapture`.
     #[test]
     #[ignore]

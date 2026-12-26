@@ -2,7 +2,8 @@ Panoram's end-of-turn model (src/turn_end.rs, assets/turn-end.bin) is Smart Turn
 (https://github.com/pipecat-ai/smart-turn), from its published file smart-turn-v3.2-gpu.onnx.
 PROJORD LLC changed it: its weights are stored in Panoram's own format, the encoder's matrices at
 8 bits in blocks of 32 and the rest at half precision, and it runs on Panoram's own engine
-(projord-ai training/turn_end/export.py). Its licence:
+(projord-ai training/turn_end/export.py). Versions in later Panoram releases may be trained further
+by Projord (projord-ai training/turn_end). Its licence:
 
 BSD 2-Clause License
 
