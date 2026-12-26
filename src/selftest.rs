@@ -80,37 +80,11 @@ pub fn run(wav: Option<String>) -> Result<()> {
 
 fn read_wav(path: &str) -> Result<(Vec<f32>, u32)> {
     let b = std::fs::read(path).with_context(|| format!("read {path}"))?;
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
-        bail!("not a WAV file");
+    let w = crate::wav::parse(&b).map_err(|e| anyhow::anyhow!(e))?;
+    if w.bits != 16 {
+        bail!("only 16-bit PCM WAV is supported");
     }
-    let (mut pos, mut channels, mut rate, mut bits) = (12usize, 1u16, 16_000u32, 16u16);
-    while pos + 8 <= b.len() {
-        let id = &b[pos..pos + 4];
-        let len = u32::from_le_bytes(b[pos + 4..pos + 8].try_into()?) as usize;
-        let body = &b[pos + 8..(pos + 8 + len).min(b.len())];
-        if id == b"fmt " {
-            channels = u16::from_le_bytes(body[2..4].try_into()?);
-            rate = u32::from_le_bytes(body[4..8].try_into()?);
-            bits = u16::from_le_bytes(body[14..16].try_into()?);
-        } else if id == b"data" {
-            if bits != 16 {
-                bail!("only 16-bit PCM WAV is supported");
-            }
-            let ch = channels.max(1) as usize;
-            let samples: Vec<f32> = body
-                .chunks_exact(2 * ch)
-                .map(|f| {
-                    f.chunks_exact(2)
-                        .map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0)
-                        .sum::<f32>()
-                        / ch as f32
-                })
-                .collect();
-            return Ok((samples, rate));
-        }
-        pos += 8 + len + (len & 1);
-    }
-    bail!("WAV has no data chunk")
+    Ok((w.mono(), w.rate))
 }
 
 /// Show the voice bubble (driven by a fake "talking" reading) and confirm it never shows up in
