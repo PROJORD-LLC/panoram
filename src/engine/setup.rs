@@ -721,20 +721,6 @@ impl AnswerWait {
     }
 }
 
-/// The training question (training_voice.rs), asked once by itself or when the user asks to
-/// start (`asked`: then said as a notice, not asked as a question): exactly "I agree" starts it,
-/// after Projord checks the answer and signs a receipt; any clear no declines. Something else said
-/// is handed back, so a command given meanwhile isn't lost. Asked by itself at most once a launch;
-/// once answered, never by itself again.
-///
-/// The answer is listened for until two minutes after Pano's voice has finished the question
-/// (not from when it was queued: a question read in full takes half a minute). Whenever listening
-/// ends without an answer, the notice comes down with it, so no notice stays up that "I agree" no
-/// longer works for (owner, Dec 23, 2026).
-///
-/// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
-/// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
-/// they sent, and "not now" leaves recording off until they agree.
 /// When the Training Program question was last left unanswered: an "I agree" heard within
 /// [`LAPSED_FOR`] asks it again, so the agreement goes through its own recorded path. A late "I
 /// agree" was sent to the AI as a task, which typed it into the program in front (Dec 25, 2026).
@@ -761,6 +747,20 @@ pub(super) enum AgreeUnasked {
 /// Said when "I agree" comes with nothing waiting for an agreement.
 pub const NOTHING_TO_AGREE: &str = "There's nothing waiting for your agreement right now.";
 
+/// The training question (training_voice.rs), asked once by itself or when the user asks to
+/// start (`asked`: then said as a notice, not asked as a question): exactly "I agree" starts it,
+/// after Projord checks the answer and signs a receipt; any clear no declines. Something else said
+/// is handed back, so a command given meanwhile isn't lost. Asked by itself at most once a launch;
+/// once answered, never by itself again.
+///
+/// The answer is listened for until two minutes after Pano's voice has finished the question
+/// (not from when it was queued: a question read in full takes half a minute). Whenever listening
+/// ends without an answer, the notice comes down with it, so no notice stays up that "I agree" no
+/// longer works for (owner, Dec 23, 2026).
+///
+/// A member whose Training Terms are out of date is asked about the new ones instead: "I agree"
+/// carries on (Projord is told, with the receipt), a clear no stops training and deletes what
+/// they sent, and "not now" leaves recording off until they agree.
 pub(super) fn offer_training(
     ui: &UiHandle,
     rx: &Receiver<ears::Heard>,
