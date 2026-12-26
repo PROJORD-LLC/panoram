@@ -237,13 +237,9 @@ pub fn post_compat(s: &RunSettings, body: &Value) -> Result<Value> {
     }
 }
 
-/// Settings a request to Projord's own model adds: no thinking before answering (the router's
-/// answer is short), and how hard the request is.
+/// Settings a request to Projord's own model adds: how hard the request is. It answers without
+/// thinking first unless asked, so nothing is sent for that.
 pub fn local_extras(s: &RunSettings, body: &mut Value) {
-    // Projord's own model is a Qwen model served by vLLM, which takes this setting.
-    if s.provider == Provider::Projord {
-        body["chat_template_kwargs"] = json!({ "enable_thinking": false });
-    }
     // Projord's server decides which of its models answers (projord.rs `OWN_MODEL`); this says
     // how hard the request is and where its task stands.
     if s.provider == Provider::Projord {
@@ -471,13 +467,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn projords_own_model_answers_without_thinking() {
+    fn projords_own_model_gets_its_hint_only() {
         let own = crate::projord::settings_for(crate::projord::Route { provider: Provider::Projord, model: crate::projord::OWN_MODEL });
         assert!(own.provider.is_compatible() && own.projord);
-        // Answers without thinking first.
+        // Nothing that only one model family takes: Projord's server turns thinking off itself.
         let mut body = json!({ "model": crate::projord::OWN_MODEL });
         local_extras(&own, &mut body);
-        assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(body.get("chat_template_kwargs").is_none());
         // Tells Projord's server how hard the request is, for its choice of model.
         assert_eq!(body["projord"], crate::projord::hint().json());
         let mut other = json!({});

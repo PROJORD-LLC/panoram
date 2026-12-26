@@ -595,9 +595,9 @@ struct Compat {
 /// Qwen3.5 and later), and Google's Gemini models, direct or through OpenRouter. Measured
 /// 2026-12-18: Qwen3.5 4B and 9B hit 23 of 25 controls on a test screen read as 0-1000, and 1-2
 /// of 25 read as pixels. Gemini 3.8 Flash and 3.5 Flash-Lite answered on the grid in the task set
-/// (December 2026), as Google documents for its models' points and boxes. Projord's own model
-/// (`projord-auto` and the models it picks from) is Qwen3.5 served under Projord's name, so it
-/// points on the grid too.
+/// (December 2026), as Google documents for its models' points and boxes. Projord's models
+/// (`projord-auto` and the ones it picks from) answer on the grid whichever model serves them:
+/// Projord's server promises it.
 fn uses_grid(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
     m.contains("qwen3") || m.contains("gemini") || m.starts_with("projord-")
@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(image_size(&b64), Some((1366.0, 768.0)));
 
         assert!(uses_grid("qwen3.5-4b") && uses_grid("qwen/qwen3.8-27b") && uses_grid("Qwen3-VL-8B"));
-        // Projord's own model is Qwen3.5 under another name.
+        // Projord's server promises the grid for every model it serves.
         assert!(uses_grid(crate::projord::OWN_MODEL));
         assert!(!uses_grid("qwen2.5-vl-7b") && !uses_grid("anthropic/claude-sonnet-5.5"));
 

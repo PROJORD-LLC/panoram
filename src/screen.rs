@@ -13,7 +13,7 @@ pub(crate) const MAX_PIXELS: f64 = 1_150_000.0;
 /// How big a step to Projord's model is: the screenshot's size limits and how many screenshots
 /// the conversation keeps (brain.rs prune_images). Projord's model trains on the same numbers
 /// (projord-ai/training/projord_ai/prompt.py STEP_SHAPES, read from `--dump-request`), so a
-/// shape is only switched on both sides at once. Qwen3.5 reads a picture in 32x32-pixel pieces,
+/// shape is only switched on both sides at once. The model reads a picture in 32x32-pixel pieces,
 /// one token each: 1366x768 is 1,032 tokens, 1120x630 is 700.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StepShape {
