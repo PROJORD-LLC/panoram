@@ -89,14 +89,30 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
     // Safeguard: no request to an AI service before the terms are agreed (agreement.rs).
     crate::agreement::require()?;
     let agent = agent();
-    let mut delay = Duration::from_millis(800);
     let relay = crate::projord::is_relay(url);
     // A task step through the relay that hangs is asked again from the screen instead of waiting.
     let deadline = relay.then(crate::projord::step_deadline).flatten();
+    // What this computer handled with no request since the last one rides along (projord/local.rs);
+    // a request that fails gives the counts back.
+    let local = relay.then(crate::projord::take_local).flatten();
+    let local_value = local.as_ref().map(|l| l.value());
+    let result = send_tries(agent, url, headers, body, relay, deadline, local_value.as_deref());
+    if let (Some(l), false) = (local, result.is_ok()) {
+        l.put_back();
+    }
+    result
+}
+
+/// [`post_json`]'s tries.
+fn send_tries(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &Value, relay: bool, deadline: Option<Duration>, local: Option<&str>) -> Result<Value> {
+    let mut delay = Duration::from_millis(800);
     for attempt in 0..4 {
         let mut req = agent.post(url);
         for (k, v) in headers {
             req = req.header(*k, *v);
+        }
+        if let Some(v) = local {
+            req = req.header(crate::projord::LocalCounts::HEADER, v);
         }
         if let Some(d) = deadline {
             req = req.config().timeout_recv_response(Some(d)).build();

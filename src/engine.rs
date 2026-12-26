@@ -682,6 +682,9 @@ fn controller(
         let mut new_topic = false;
         // The router decides (not a plain command, follow-up or a control phrase going round).
         let by_router = fast.is_none() && replayed.is_none();
+        if fast.is_some() && replayed.is_none() {
+            crate::projord::count_local(crate::projord::Local::Router);
+        }
         let intent = match fast {
             // The router's phrase for one of Pano's controls that nothing here took after all:
             // what the user said goes to the AI, as it would have without the phrase.
@@ -823,6 +826,7 @@ fn controller(
         let pano_last = recent.last().and_then(|l| l.strip_prefix(crate::conversation::PANO));
         if let Some((ask, answer)) = exact.and_then(|rewritten| crate::exact::try_answer(&text, Some(rewritten), pano_last)) {
             crate::tester::said::decided(&raw, "exact", Some(ask.kind()));
+            crate::projord::count_local(crate::projord::Local::Exact);
             let said_id = crate::tester::said::last();
             fragments.clear();
             settle(&ui, &current);
