@@ -73,7 +73,7 @@ mod imp {
     };
     use windows_sys::Win32::System::SystemInformation::GetTickCount64;
     use windows_sys::Win32::System::Threading::{
-        CreateRemoteThread, IsWow64Process, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+        CreateRemoteThread, IsWow64Process, OpenProcess, WaitForSingleObject,
         PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
         PROCESS_VM_READ, PROCESS_VM_WRITE,
     };
@@ -86,9 +86,7 @@ mod imp {
     /// Games already tried (loaded into, or skipped), by process id.
     static TRIED: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
+    use crate::win32::wide;
 
     /// Panoram's side of the shared picture.
     pub struct Writer {
@@ -192,13 +190,7 @@ mod imp {
     ];
 
     fn program_name(process: HANDLE) -> String {
-        let mut buf = [0u16; 1024];
-        let mut n = buf.len() as u32;
-        if unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut n) } == 0 {
-            return String::new();
-        }
-        let path = String::from_utf16_lossy(&buf[..n as usize]);
-        std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        crate::win32::image_path(process).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default()
     }
 
     /// The first anti-cheat module loaded in a process, if any. Err if its modules can't be read

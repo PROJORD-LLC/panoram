@@ -149,6 +149,8 @@ mod fetch;
 mod fonts;
 mod bundle;
 mod widgets;
+#[cfg(windows)]
+mod win32;
 
 use config::Config;
 use eframe::egui;

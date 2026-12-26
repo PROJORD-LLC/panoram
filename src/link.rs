@@ -150,9 +150,7 @@ mod imp {
     const SHOW_MSG: u32 = WM_APP + 1;
     const QUIT_MSG: u32 = WM_APP + 2;
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use crate::win32::wide;
 
     pub fn claim() -> bool {
         let name = wide(MUTEX);

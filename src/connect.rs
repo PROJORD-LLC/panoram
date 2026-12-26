@@ -91,8 +91,7 @@ fn open_page_titled(url: &str, title: Option<&'static str>) -> bool {
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (verb, target) = (wide("open"), wide(url));
+        let (verb, target) = (crate::win32::wide("open"), crate::win32::wide(url));
         let before = browser_windows();
         // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns.
         let done = unsafe {

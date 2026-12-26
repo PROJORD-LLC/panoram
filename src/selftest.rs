@@ -132,7 +132,7 @@ fn pointer_check() {
 #[cfg(windows)]
 fn window_visible(class: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
-    let class: Vec<u16> = class.encode_utf16().chain(Some(0)).collect();
+    let class = crate::win32::wide(class);
     unsafe {
         let h = FindWindowW(class.as_ptr(), std::ptr::null());
         !h.is_null() && IsWindowVisible(h) != 0
@@ -147,7 +147,7 @@ fn window_visible(_class: &str) -> bool {
 #[cfg(windows)]
 fn overlay_window_visible() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
-    let class: Vec<u16> = "PanoramOverlay".encode_utf16().chain(Some(0)).collect();
+    let class = crate::win32::wide("PanoramOverlay");
     unsafe {
         let h = FindWindowW(class.as_ptr(), std::ptr::null());
         !h.is_null() && IsWindowVisible(h) != 0

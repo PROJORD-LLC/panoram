@@ -1075,28 +1075,20 @@ mod imp {
 mod win {
     use super::*;
     use super::imp::{change, touched, Clip, Grabber, INPUTS};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK,
         RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect, GetCursorInfo,
-        GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, EnumWindows, GetCursorInfo,
+        GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
         CURSORINFO, CURSOR_SHOWING, MSG, WM_INPUT, WM_QUIT,
     };
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    pub fn title(h: HWND) -> String {
-        let mut buf = [0u16; 512];
-        let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
-    }
+    pub use crate::win32::{client_rect, exe_path, title};
+    use crate::win32::wide;
 
     /// Titles of the visible top-level windows.
     pub fn titles() -> Vec<String> {
@@ -1113,23 +1105,6 @@ mod win {
         let mut out: Vec<String> = vec![];
         unsafe { EnumWindows(Some(each), &mut out as *mut _ as LPARAM) };
         out
-    }
-
-    /// The program file behind a window.
-    pub fn exe_path(h: HWND) -> Option<PathBuf> {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(h, &mut pid) };
-        let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if proc.is_null() {
-            return None;
-        }
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = unsafe { QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) };
-        unsafe { CloseHandle(proc) };
-        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
     }
 
     /// The name a program file gives itself (its "file description", e.g. "Microsoft Excel").
@@ -1178,18 +1153,6 @@ mod win {
             }
         }
         super::clean_title(title)
-    }
-
-    /// The window's inside (no title bar or border), in screen pixels.
-    pub fn client_rect(h: HWND) -> Option<(i32, i32, u32, u32)> {
-        let mut r: RECT = unsafe { std::mem::zeroed() };
-        if unsafe { GetClientRect(h, &mut r) } == 0 {
-            return None;
-        }
-        let mut p = POINT { x: 0, y: 0 };
-        unsafe { ClientToScreen(h, &mut p) };
-        let (w, hgt) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-        (w >= 64 && hgt >= 64).then_some((p.x, p.y, w, hgt))
     }
 
     /// Raw keyboard and mouse input, received whichever window is in front, on its own thread.
