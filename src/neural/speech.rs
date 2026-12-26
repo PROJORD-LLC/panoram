@@ -464,6 +464,11 @@ impl Tensors {
         self.map.iter()
     }
 
+    /// The same tensors with `prefix` before each name.
+    pub fn prefixed(self, prefix: &str) -> Tensors {
+        Tensors { map: self.map.into_iter().map(|(k, v)| (format!("{prefix}{k}"), v)).collect() }
+    }
+
     pub fn insert(&mut self, name: String, shape: Vec<usize>, halves: Vec<u16>) {
         self.map.insert(name, (shape, halves));
     }
@@ -579,8 +584,45 @@ fn remember(key: &str, verdict: &str) {
     let _ = std::fs::write(&path, keep.join("\n") + "\n");
 }
 
+/// How a model's own check of the card runs: given the engine with its weights uploaded, it compares
+/// the card with the processor and returns how long each took (card ms, processor ms).
+type Check<'a> = Box<dyn FnOnce(&mut Speech, &Tensors) -> Result<(f64, f64)> + 'a>;
+
 impl Speech {
     pub fn new(t: &Tensors, shape: Shape) -> Result<Speech> {
+        // candle's tanh approximation by default: it gives exactly today's transcripts. The exact
+        // GELU (what Whisper was trained with) measured no better on the test clips (Dec 2026).
+        let gelu = match std::env::var("PANORAM_SPEECH_GELU").as_deref() {
+            Ok("erf") => GELU_ERF,
+            _ => GELU_TANH,
+        };
+        Self::open(t, shape, "", gelu, Box::new(|s: &mut Speech, t: &Tensors| s.self_check(t)))
+    }
+
+    /// Whisper's encoder alone, with the exact (erf) GELU, for a model built on it (turn_end.rs):
+    /// weights named as Whisper's (`model.encoder.…`), `shape.dec_layers` 0. `name` keeps its
+    /// remembered verdict apart from speech's. `check` compares the card's encoder with the
+    /// processor's on the same input (bailing with "differ" when they don't match) and returns
+    /// (card ms, processor ms); the processor is used when it's faster.
+    pub fn encoder_only(
+        t: &Tensors,
+        shape: Shape,
+        name: &str,
+        check: impl FnOnce(&mut Speech) -> Result<(f64, f64)>,
+    ) -> Result<Speech> {
+        if shape.dec_layers != 0 {
+            bail!("an encoder alone has no decoder layers");
+        }
+        let check: Check = Box::new(move |s: &mut Speech, _: &Tensors| {
+            s.check_halves()?;
+            let times = check(s)?;
+            s.tune_big()?;
+            Ok(times)
+        });
+        Self::open(t, shape, &format!("{name} "), GELU_ERF, check)
+    }
+
+    fn open(t: &Tensors, shape: Shape, name: &str, gelu: u32, check: Check) -> Result<Speech> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pick_adapter(&instance)?;
         let info = adapter.get_info();
@@ -588,7 +630,7 @@ impl Speech {
             bail!("only a software graphics device ({})", info.name);
         }
         // A card already checked with this driver and this build: reuse its verdict.
-        let key = check_key(&info);
+        let key = format!("{name}{}", check_key(&info));
         let checking = std::env::var_os("PANORAM_SPEECH_NO_CHECK").is_none();
         // For tests: use this card even when the processor is faster, without remembering it.
         let keep_card = std::env::var_os("PANORAM_SPEECH_KEEP_CARD").is_some();
@@ -672,16 +714,10 @@ impl Speech {
         });
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("speech-out"),
-            size: (2 * shape.vocab * 4) as u64,
+            size: (2 * shape.vocab.max(1) * 4) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // candle's tanh approximation by default: it gives exactly today's transcripts. The exact
-        // GELU (what Whisper was trained with) measured no better on the test clips (Dec 2026).
-        let gelu = match std::env::var("PANORAM_SPEECH_GELU").as_deref() {
-            Ok("erf") => GELU_ERF,
-            _ => GELU_TANH,
-        };
         let mut s = Speech {
             device,
             queue,
@@ -757,7 +793,7 @@ impl Speech {
         }
         if checking && known.is_none() {
             let t0 = std::time::Instant::now();
-            let verdict = match s.self_check(t) {
+            let verdict = match check(&mut s, t) {
                 Ok((card, cpu)) if card > cpu && !keep_card => {
                     format!("the processor is faster here ({cpu:.0} ms against {card:.0} ms)")
                 }
@@ -815,9 +851,11 @@ impl Speech {
         let enc = ld.blocks("encoder", sh.enc_layers, false)?;
         let enc_ln = ld.ln("model.encoder.layer_norm")?;
         let dec = ld.blocks("decoder", sh.dec_layers, true)?;
-        let dec_ln = ld.ln("model.decoder.layer_norm")?;
-        let table = t.get("model.decoder.embed_tokens.weight")?.1.clone();
-        let dec_pos = t.f32("model.decoder.embed_positions.weight")?;
+        // An encoder alone (encoder_only) has no decoder: placeholders keep the buffers' places.
+        let decoder = sh.dec_layers > 0;
+        let dec_ln = if decoder { ld.ln("model.decoder.layer_norm")? } else { 0 };
+        let table = if decoder { t.get("model.decoder.embed_tokens.weight")?.1.clone() } else { vec![0; 2] };
+        let dec_pos = if decoder { t.f32("model.decoder.embed_positions.weight")? } else { vec![0.0] };
         let Loader { small, weights, .. } = ld;
 
         // Weights go up first, in order, so a Lin's index is its buffer's.
