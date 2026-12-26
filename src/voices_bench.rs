@@ -4,6 +4,7 @@
 //!
 //! PANORAM_TEST_DOWNLOADS_DIR=<folder holding models/voice> PANORAM_VOICE_BENCH=<out folder>
 //! [PANORAM_VOICE_SENTENCES=<projord-ai/training/pronounce>] [PANORAM_VOICE_EN=<one English sentence a line>]
+//! [PANORAM_VOICE_SETS=en,ja (only these)]
 //! cargo test --profile quick voice_bench -- --ignored --nocapture --test-threads 1
 //!
 //! PANORAM_VOICE_BENCH_A=<out folder> PANORAM_VOICE_BENCH_B=<out folder>
@@ -67,7 +68,11 @@ fn voice_bench() {
     println!("load {load_ms:.0} ms, memory {} -> {} MB", mb(mem0), mb(mem1));
 
     let extra = std::env::var("PANORAM_VOICE_SENTENCES").ok().map(PathBuf::from);
+    let only = std::env::var("PANORAM_VOICE_SETS").unwrap_or_default();
     for (set, voice, folder) in SETS {
+        if !only.is_empty() && !only.split(',').any(|o| o == *set) {
+            continue;
+        }
         let v = info(voice);
         if v.lang != "en" && !pack_dir(v.lang).join("voices.safetensors").exists() {
             println!("{set}: not on this computer");
@@ -304,4 +309,31 @@ fn voice_bench_compare() {
         }
     }
     std::fs::write(b.join("compare.txt"), report).unwrap();
+}
+
+/// An earlier version's voice folder moves to the new files: the download fetches only what
+/// changed, the old files go, and Pano speaks with the new ones. Needs the network.
+/// PANORAM_TEST_DOWNLOADS_DIR=<a copy of a Panoram folder with an earlier version's models/voice>
+/// cargo test --profile quick voice_moves_to_new_files -- --ignored --nocapture
+#[test]
+#[ignore]
+fn voice_moves_to_new_files() {
+    if std::env::var_os(crate::config::TEST_DOWNLOADS).is_none() || !dir().join("kokoro.safetensors").exists() {
+        return;
+    }
+    let root = crate::config::models_dir().parent().unwrap().to_path_buf();
+    ensure(&dir(), &|s| println!("{s}")).unwrap();
+    ensure_pack("ja", &|s| println!("{s}")).unwrap();
+    for (f, _) in FILES.iter().chain(GB_FILES) {
+        if *f != "gb_gold.json.gz" && *f != "guess_gb-q8.bin" {
+            assert!(dir().join(f).is_file(), "{f} not downloaded");
+        }
+    }
+    let gone = crate::items::leftovers_in(&root, None);
+    println!("removed: {gone:?}");
+    let m = Model::load(&dir()).unwrap();
+    let en = m.phonemes("af_heart", "Panoram opened Spotify for you.").unwrap();
+    let ja = m.phonemes("jf_alpha", "クロームを開きました。").unwrap();
+    println!("{en}\n{ja}");
+    assert!(en.contains("pˈænəɹˌæm") && !ja.is_empty());
 }

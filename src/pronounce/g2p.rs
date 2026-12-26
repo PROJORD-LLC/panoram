@@ -153,6 +153,11 @@ impl G2P {
         })
     }
 
+    /// The model for words in no dictionary (loaded beside this one, pronounce/mod.rs).
+    pub fn set_fallback(&mut self, fallback: Option<Box<dyn Fallback>>) {
+        self.fallback = fallback;
+    }
+
     pub fn with_fallback(lang: Language, fallback: Option<Box<dyn Fallback>>) -> Result<Self, String> {
         let mut g2p = Self::new(lang)?;
         g2p.fallback = fallback;

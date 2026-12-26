@@ -34,12 +34,15 @@ pub struct Pronouncer {
 
 impl Pronouncer {
     pub fn load(lang: Language) -> Result<Pronouncer, String> {
-        // Without its model, an unknown word is skipped rather than said wrong.
-        let guess: Option<Box<dyn fallback::Fallback>> = match guess::Guess::load(lang.is_british()) {
-            Ok(g) => Some(Box::new(g)),
-            Err(_) => None,
-        };
-        let mut g2p = G2P::with_fallback(lang, guess)?;
+        // The unknown-word model loads beside the dictionary and the tagger. Without it, an
+        // unknown word is skipped rather than said wrong.
+        let (guess, g2p) = std::thread::scope(|s| {
+            let guess = s.spawn(|| guess::Guess::load(lang.is_british()).ok());
+            let g2p = G2P::new(lang);
+            (guess.join().ok().flatten(), g2p)
+        });
+        let mut g2p = g2p?;
+        g2p.set_fallback(guess.map(|g| Box::new(g) as Box<dyn fallback::Fallback>));
         // Kokoro has no symbol for "unknown": leave such a word out.
         g2p.unk = String::new();
         Ok(Pronouncer { g2p })
