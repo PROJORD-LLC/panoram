@@ -54,6 +54,25 @@ struct Store {
     topic: u64,
 }
 
+/// The conversation of the Pano that's running, for lines shown from anywhere ([`shown`]).
+static CURRENT: Mutex<Option<Recent>> = Mutex::new(None);
+
+/// Makes `r` the running Pano's conversation.
+pub fn set_current(r: &Recent) {
+    if let Ok(mut c) = CURRENT.lock() {
+        *c = Some(r.clone());
+    }
+}
+
+/// Every line Pano shows goes into the conversation (ui_state.rs `put_sources`), not only AI
+/// answers: its own questions, setup lines and errors too, so a reply to one of them ("you need my
+/// account for what?") reaches the models with the line it answers (owner, Dec 25, 2026).
+pub fn shown(text: &str) {
+    if let Some(r) = CURRENT.lock().ok().and_then(|c| c.clone()) {
+        r.pano(text);
+    }
+}
+
 /// The store, shared between the controller and the threads that answer questions and do tasks.
 #[derive(Clone, Default)]
 pub struct Recent(Arc<Mutex<Store>>);
@@ -64,9 +83,14 @@ impl Recent {
         self.push_at(Instant::now(), text);
     }
 
-    /// Something Pano showed or said.
+    /// Something Pano showed or said. The same line again right after (shown, then also handed
+    /// over by the code that made it) is kept once.
     pub fn pano(&self, text: &str) {
-        self.push(format!("{PANO}{text}"));
+        let line = format!("{PANO}{text}");
+        if self.0.lock().unwrap_or_else(|e| e.into_inner()).lines.back().is_some_and(|l| l.text == line) {
+            return;
+        }
+        self.push(line);
     }
 
     /// A task that was stopped (or replaced) and is closed: it's no longer something to do.
@@ -225,6 +249,15 @@ fn cut(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_line_shown_and_handed_over_is_kept_once() {
+        let r = Recent::default();
+        r.push("You need my account for what?".into());
+        r.pano("Sign in to your Projord account first.");
+        r.pano("Sign in to your Projord account first.");
+        assert_eq!(r.lines().iter().filter(|l| l.starts_with(PANO)).count(), 1);
+    }
     use super::*;
 
     #[test]

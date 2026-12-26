@@ -685,11 +685,22 @@ fn signed(mut body: serde_json::Value) -> Result<serde_json::Value> {
 
 /// The agreement ids the account holds: Panoram's terms, and the Training Program's when joined.
 fn agreement_ids(body: &mut serde_json::Value) {
-    if let Some(id) = crate::agreement::record_id() {
+    let terms = crate::agreement::record_id().map(|id| (id, crate::config::Config::load().accepted_terms));
+    let training = crate::tester::agreement_id().zip(crate::tester::agreed_terms());
+    with_agreements(body, terms, training);
+}
+
+/// Puts each agreement's id in `body` with the version it was for: Projord refuses an id sent
+/// without its version (worker/computer.js `agreementsOf`), and setup's account then wasn't made
+/// (owner's log, Dec 25, 2026).
+fn with_agreements(body: &mut serde_json::Value, terms: Option<(String, u32)>, training: Option<(String, u32)>) {
+    if let Some((id, version)) = terms {
         body["agreement_id"] = id.into();
+        body["terms_version"] = version.into();
     }
-    if let Some(id) = crate::tester::agreement_id() {
+    if let Some((id, version)) = training {
         body["training_agreement_id"] = id.into();
+        body["training_terms_version"] = version.into();
     }
 }
 
@@ -1225,6 +1236,16 @@ pub(crate) static TEST_TURN: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn each_agreement_goes_with_its_version() {
+        let mut body = serde_json::json!({});
+        with_agreements(&mut body, Some(("a".into(), 5)), Some(("b".into(), 7)));
+        assert_eq!(body, serde_json::json!({"agreement_id": "a", "terms_version": 5, "training_agreement_id": "b", "training_terms_version": 7}));
+        let mut none = serde_json::json!({"platform": "windows"});
+        with_agreements(&mut none, None, None);
+        assert_eq!(none, serde_json::json!({"platform": "windows"}));
+    }
     use super::*;
 
     #[test]

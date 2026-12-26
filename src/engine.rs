@@ -386,6 +386,7 @@ fn controller(
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
     let mut transcript = crate::conversation::Recent::default();
+    crate::conversation::set_current(&transcript);
     // An item allowed to interrupt (interruptions.rs), while awake: its sound, and Pano shows and
     // says its line into this conversation. Clock's timers and alarms ring this way: Panoram's
     // ring, and which one it was, with what it was for.
@@ -572,7 +573,7 @@ fn controller(
             let answer = crate::truth::what_i_did(&text);
             crate::tester::said::decided(&raw, "what_i_did", None);
             ui.message(answer.clone());
-            push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
+            transcript.pano(&answer);
             let _ = speak.send(answer);
             continue;
         }
@@ -580,7 +581,7 @@ fn controller(
         if let Some(answer) = crate::about::instant(&text) {
             crate::tester::said::decided(&raw, "about", None);
             ui.message(answer.clone());
-            push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
+            transcript.pano(&answer);
             let _ = speak.send(answer);
             continue;
         }
@@ -866,7 +867,7 @@ fn controller(
                 }
                 crate::tester::said::reply(said_id, &reply, router_by.as_deref());
                 ui.message(reply.clone());
-                push_transcript(&mut transcript, format!("(Pano replied) {reply}"));
+                transcript.pano(&reply);
                 let _ = speak.send(voice::reply(reply));
             }
             Intent::Question(mut q) => {
