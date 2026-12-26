@@ -134,7 +134,10 @@ pub fn check_signature(bytes: &[u8], sig: &Signature, keys: &[(&str, &str)]) -> 
     let key = keys.iter().find(|(id, _)| *id == sig.key_id).ok_or_else(|| anyhow!("signed with a key Panoram doesn't know ({})", sig.key_id))?.1;
     let key = B64.decode(key).context("a widget key isn't base64")?;
     let s = B64.decode(sig.sig.trim()).context("the signature isn't base64")?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(bytes, &s).map_err(|_| anyhow!("the signature doesn't match"))
+    if !crate::sign::verify_bytes(bytes, &s, &key) {
+        bail!("the signature doesn't match");
+    }
+    Ok(())
 }
 
 /// What's needed to decide on one widget.
