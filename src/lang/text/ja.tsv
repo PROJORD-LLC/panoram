@@ -43,7 +43,6 @@ Okay, I'll leave the AI service as it is.	わかりました。AIサービスは
 Add credits under Billing first: a Claude subscription doesn't include it.	先にBillingでクレジットを追加してください。Claudeのサブスクリプションには含まれていません。
 Add a payment method under Billing first: ChatGPT Plus doesn't include it.	先にBillingで支払い方法を追加してください。ChatGPT Plusには含まれていません。
 There's a free tier to start with.	最初に使える無料枠があります。
-Add credits for the best models.	いちばん良いモデルを使うには、クレジットを追加してください。
 I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	ブラウザで{}のキー作成ページを開きました。{tip} キーをコピーして、できたら教えてください。
 To get started, sign in to your Projord account, or connect your own AI. Which would you like?	まずはProjordのアカウントにサインインするか、ご自分のAIをつないでください。どちらにしますか？
 You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	Anthropic、OpenAI、Google Gemini、OpenRouterのキーをつなぐか、このパソコンで無料のモデルを使えます。どれにしますか？

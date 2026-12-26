@@ -43,7 +43,6 @@ Okay, I'll leave the AI service as it is.	好的，AI 服务保持不变。
 Add credits under Billing first: a Claude subscription doesn't include it.	请先在 Billing 里充值：Claude 订阅不包含这项。
 Add a payment method under Billing first: ChatGPT Plus doesn't include it.	请先在 Billing 里添加付款方式：ChatGPT Plus 不包含这项。
 There's a free tier to start with.	有免费额度可以先用。
-Add credits for the best models.	想用最好的模型，就充值吧。
 I've opened {}'s page for making a key in your browser. {tip} Copy the key, and let me know when you have it.	我已经在浏览器里打开了 {} 创建密钥的页面。{tip} 复制密钥，好了告诉我。
 To get started, sign in to your Projord account, or connect your own AI. Which would you like?	先登录你的 Projord 账户，或者连接你自己的 AI。你想选哪个？
 You can connect a key from Anthropic, OpenAI, Google Gemini or OpenRouter, or use a free model on this computer. Which one?	你可以连接 Anthropic、OpenAI、Google Gemini 或 OpenRouter 的密钥，或者用这台电脑上的免费模型。选哪个？
