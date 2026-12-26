@@ -804,9 +804,9 @@ mod tests {
             let r = request(&settings(p), "m", "sys", "q", false).unwrap();
             assert!(r.body.get("tools").is_none() && r.body.get("plugins").is_none(), "{p:?}");
         }
-        // Projord's own model answers without thinking first.
+        // Projord's own model gets its hint, and nothing that only one model family takes.
         let r = request(&settings(Provider::Projord), "m", "sys", "q", true).unwrap();
-        assert_eq!(r.body["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(r.body["projord"].is_object() && r.body.get("chat_template_kwargs").is_none());
     }
 
     #[test]
