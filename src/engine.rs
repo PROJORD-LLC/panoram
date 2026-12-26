@@ -389,6 +389,9 @@ fn controller(
     let closed: Arc<Mutex<crate::closed_tasks::Closed>> = Arc::default();
     // The tasks running side by side, one lane each (plan AA), oldest first.
     let mut tasks: Vec<Task> = Vec::new();
+    // The last request that started an answer or a task, while the person may still carry it on
+    // (plan AC, give_way.rs).
+    let mut open: Option<crate::give_way::Open> = None;
     // When the last command was given, for short follow-ups like "a little more".
     let mut last_command_at: Option<Instant> = None;
     // When Pano last said the account isn't ready: said at most once a minute.
@@ -412,7 +415,7 @@ fn controller(
         }
         // Whisper was sure these were words, and they didn't start while Pano was talking: the
         // user's own voice, which alone can answer "Should I place the order?" (screen_guard.rs).
-        let (raw, sure, heard_sig, unclear) = match next {
+        let (raw, sure, heard_sig, unclear, spoke_until, heard_mine) = match next {
             // Heard too long ago to act on now (handed back from a question, or queued while
             // Pano was busy): dropped, so nothing old is carried out late.
             Ok(h) if replayed.is_none() && h.stale() => {
@@ -467,7 +470,7 @@ fn controller(
                 // Kept with the sentence for members whose Training Terms list them (tester/said.rs).
                 crate::tester::said::signals(&sig);
                 let unclear = crate::ears::too_doubtful(h.unsure_lang, h.over_pano, h.doubtful);
-                (h.text, sure, sig, unclear)
+                (h.text, sure, sig, unclear, h.timing.spoke_until, h.mine)
             }
             Err(RecvTimeoutError::Timeout) => {
                 let before = tasks.len();
@@ -517,7 +520,7 @@ fn controller(
         last_heard = Instant::now();
         // Something new was said: answers still being worked out for earlier ones give way. The
         // router says below whether it's for Pano at all.
-        let asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
+        let mut asked_before = ASKED.fetch_add(1, Ordering::Relaxed);
         // Never let a {name} the user said reach the AI as if Pano wrote it (profile.rs).
         let raw = crate::profile::strip_marker(&raw);
         // Renamed (name.rs): the new name said to Pano reads as "Pano" from here on.
@@ -563,6 +566,33 @@ fn controller(
             let _ = speak.send(line);
             continue;
         }
+        // Whether Pano was saying something as this came in (give_way.rs), before anything hushes it.
+        let was_speaking = echo.speaking();
+        // The same person carrying on what they just asked while its answer is still being worked
+        // out or said (plan AC, give_way.rs): the answer gives way at once, with nothing said about
+        // it, and all the words go on as one request. A stop phrase never gets here: the stop gate
+        // above took it, and it stops every lane.
+        let joins = match (&open, &replayed) {
+            (Some(o), None) => crate::give_way::next(o, &raw, heard_mine, was_speaking),
+            _ => crate::give_way::Next::Own,
+        };
+        let raw = match joins {
+            crate::give_way::Next::Join(all) => {
+                if let Some(o) = open.take() {
+                    crate::give_way::give_way(&o, &echo);
+                    transcript.withdraw(&o.said);
+                }
+                ui.log(format!("You carried on: \"{raw}\" goes with what you said before, as one request."));
+                // Shown as said; the joined request isn't shown again.
+                ui.user(raw.clone());
+                ui.skip_next_user(true);
+                // An answer still being worked out for the first part is dropped (`stale`).
+                ASKED.fetch_add(1, Ordering::Relaxed);
+                asked_before += 1;
+                all
+            }
+            crate::give_way::Next::Own => raw,
+        };
 
         // "Open Chrome. Open Chrome. Open Chrome." is one request (said again because it seemed
         // unheard, or a speech-recognition loop). Usage data keeps the raw text to spot these.
@@ -875,6 +905,9 @@ fn controller(
             ui.message(answer.text.clone());
             transcript.pano(&answer.text);
             let _ = speak.send(voice::reply(answer.text));
+            let answered = crate::give_way::Open::new(&text, spoke_until, heard_mine);
+            answered.done.store(true, Ordering::Relaxed);
+            crate::give_way::replace(&mut open, answered, was_speaking);
             continue;
         }
         if no_account {
@@ -951,6 +984,9 @@ fn controller(
                 ui.message(reply.clone());
                 transcript.pano(&reply);
                 let _ = speak.send(voice::reply(reply));
+                let answered = crate::give_way::Open::new(&text, spoke_until, heard_mine);
+                answered.done.store(true, Ordering::Relaxed);
+                crate::give_way::replace(&mut open, answered, was_speaking);
             }
             Intent::Question(mut q) => {
                 // Answered in the background like a chat reply: a running task carries on.
@@ -960,9 +996,14 @@ fn controller(
                 settle(&ui, &tasks);
                 // What was said just before, so a follow-up ("what type?") is about it.
                 q.context = crate::conversation::for_answer(&earlier);
+                let asking = crate::give_way::Open::new(&text, spoke_until, heard_mine);
+                let answered = asking.done.clone();
+                crate::give_way::replace(&mut open, asking, was_speaking);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
                 let said = transcript.clone();
                 let _ = std::thread::Builder::new().name("question".into()).spawn(move || {
+                    // However it ends, its answer is done being worked out (give_way.rs).
+                    let _answered = SetOnDrop(answered);
                     let _busy = ui.busy();
                     if q.web {
                         ui.caption("Searching the web");
@@ -1030,6 +1071,8 @@ fn controller(
             }
             Intent::Stop => {
                 crate::tester::said::decided(&raw, "stop", None);
+                // Nothing stopped is carried on.
+                open = None;
                 settle(&ui, &tasks);
                 let clicks = crate::connectors::metronome::stop();
                 if clicks || tasks.iter().any(|t| !t.handle.is_finished()) {
@@ -1077,6 +1120,12 @@ fn controller(
 
                 let cancel = Arc::new(AtomicBool::new(false));
                 let lane = crate::lanes::open(&request, cancel.clone());
+                // Until it ends, the person may carry on what they said (give_way.rs): then this
+                // task gives way to the whole request and isn't counted as a stopped one.
+                let mut started = crate::give_way::Open::new(&text, spoke_until, heard_mine);
+                started.lane = Some(lane);
+                let (task_done, joined) = (started.done.clone(), started.joined.clone());
+                crate::give_way::replace(&mut open, started, was_speaking);
                 // Your own key press or click stops it (you're taking over), unless another task
                 // has the keyboard and mouse: then it's that one your press stops, and this one
                 // registers when it takes them (lanes.rs `claim`).
@@ -1113,6 +1162,7 @@ fn controller(
                     .spawn(move || {
                         // Ends the lane when the task ends, however it ends, freeing what it held.
                         let _lane = crate::lanes::enter(lane);
+                        let _done = SetOnDrop(task_done);
                         let _busy = task_busy;
                         let started = Instant::now();
                         let task_id = crate::actor::task_begin(&asked_for, None);
@@ -1149,14 +1199,17 @@ fn controller(
                         }
                         // Stopped by the person (voice, Esc, a click or a key) or replaced by a newer
                         // request: closed, in the conversation too.
-                        let was_closed = took_over || ctx.cancel.load(Ordering::Relaxed);
+                        // Given way to the person carrying on (give_way.rs): the whole request runs
+                        // instead, so this one isn't a stopped task or the last task.
+                        let gave_way = joined.load(Ordering::Relaxed);
+                        let was_closed = (took_over || ctx.cancel.load(Ordering::Relaxed)) && !gave_way;
                         if was_closed {
                             if let Ok(mut c) = closed2.lock() {
                                 c.push(&req2);
                             }
                             said.stopped(&req2);
                         }
-                        if let Ok(mut l) = last.lock() {
+                        if let Some(mut l) = last.lock().ok().filter(|_| !gave_way) {
                             *l = Some(crate::closed_tasks::LastTask {
                                 request: req2,
                                 summary: report.summary,
@@ -1182,6 +1235,15 @@ fn controller(
     drop(tasks);
     ui.log("Stopped.");
     ui.status("Idle");
+}
+
+/// Sets its flag when dropped: a task's or an answer's end, however it ends (give_way.rs).
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A task that took this long gets the "done" chime after its reply.

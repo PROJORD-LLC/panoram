@@ -308,6 +308,7 @@ fn listen(running: &AtomicBool, ui: &crate::ui_state::UiHandle, end: &impl Fn(Wo
         rate,
         running,
         &meter,
+        &mut crate::turn_wait::Judge::asleep(rate),
         |_| {},
         |_, _, has_pitch| {
             pitched.set(pitched.get() + has_pitch as usize);
@@ -743,6 +744,7 @@ pub fn wake_bench() -> Result<String> {
             16_000,
             &running,
             &meter,
+            &mut crate::turn_wait::Judge::asleep(16_000),
             |_| {},
             |_, _, p| pitched.set(pitched.get() + p as usize),
             |_: &[f32]| {},
@@ -1002,7 +1004,7 @@ mod tests {
                             let m = meter.clone();
                             let running = &running;
                             sc.spawn(move || {
-                                ears::vad_loop(&from_mic, 16_000, running, &m, |_| {}, |_, _, _| done.send(()).unwrap_or(()), |_| {}, |_, _| true);
+                                ears::vad_loop(&from_mic, 16_000, running, &m, &mut crate::turn_wait::Judge::asleep(16_000), |_| {}, |_, _, _| done.send(()).unwrap_or(()), |_| {}, |_, _| true);
                             });
                             for f in 0..n / frame {
                                 for k in (f * frame / block)..((f + 1) * frame / block) {

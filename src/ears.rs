@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const FRAME_MS: usize = 30;
+pub(crate) const FRAME_MS: usize = 30;
 const START_FRAMES: usize = 3; // ~90 ms of voice to open an utterance
 /// Frames with a voice's steady pitch (about 120 ms) before the bubble shows: a tap on the mic, a
 /// door or a cough is loud but has no pitch, so it doesn't raise the bubble.
@@ -36,12 +36,8 @@ static TAKE_DOUBTFUL: AtomicBool = AtomicBool::new(false);
 pub fn take_doubtful(on: bool) {
     TAKE_DOUBTFUL.store(on, Ordering::Relaxed);
 }
-/// ~360 ms of silence closes an utterance. Pauses mid-request are fine: a piece that sounds
-/// unfinished is held and joined with what follows, and the router joins leftover fragments.
-const END_SILENCE_FRAMES: usize = 12;
-/// A short burst ("stop!", "wait") closes after ~240 ms instead, so emergency words act fast.
-const SHORT_END_FRAMES: usize = 8;
-const SHORT_UTTERANCE_MS: usize = 1200;
+// When an utterance ends is decided by turn_wait.rs (plan AC): from the chance the person has
+// finished, their own pauses and what's going on, with no fixed silence.
 const PREROLL_MS: usize = 300;
 thread_local! {
     /// When the person last spoke, as of the utterance being handed over (latency.rs).
@@ -56,7 +52,7 @@ fn spoke_until() -> std::time::Instant {
 /// short), carries on.
 const HELD_QUIET_FRAMES: usize = 40;
 const MIN_UTTERANCE_MS: usize = 400;
-const MAX_UTTERANCE_S: usize = 20;
+pub(crate) const MAX_UTTERANCE_S: usize = 20;
 /// With the voice print on, whose voice it is is worked out from the first this-much of a longer
 /// stretch of speech while it's still being said, so it's done before the transcription starts
 /// and doesn't share the graphics card with it (voiceprint.rs). Shorter ones are checked at the end.
@@ -69,9 +65,6 @@ const EARLY_CHECK_MS: usize = 2300;
 /// finished ones held) and on people only (3.5%). Higher holds more finished turns than it saves
 /// unfinished ones; lower acts on more unfinished ones.
 pub const FINISHED_FROM: f32 = 0.65;
-/// After a sentence that sounds unfinished ("open Spotify and"), how long to wait for the rest
-/// (~1.5 s) before acting on what was said.
-const CONTINUE_FRAMES: usize = 50;
 
 /// A sound rated as no speech that came out as the start of Whisper's prompt is still taken as
 /// words when at least this much of it has a voice's pitch (a tap or a thud has almost none).
@@ -501,7 +494,18 @@ fn run(
             *early.borrow_mut() = Some(crate::voiceprint::check(&resample_to_16k(so_far, rate)));
         }
     };
-    vad_loop(&rx, rate, running, voice, wake, on_frame, on_early, |utterance, last_chance| {
+    // When each utterance ends (turn_wait.rs): learned from this person's pauses, kept locked on
+    // this computer.
+    let mut judge = crate::turn_wait::Judge::new(true, rate, crate::turn_wait::finished_chance, || {
+        if crate::answering::open().is_some() {
+            crate::turn_wait::Kind::Answer
+        } else if crate::lanes::count() > 0 || echo.speaking() {
+            crate::turn_wait::Kind::Busy
+        } else {
+            crate::turn_wait::Kind::Talk
+        }
+    });
+    vad_loop(&rx, rate, running, voice, &mut judge, wake, on_frame, on_early, |utterance, last_chance| {
         let closed = std::time::Instant::now();
         let early_check = early.borrow_mut().take();
         // When the words began (the audio ended just now and opens with PREROLL_MS kept from
@@ -763,6 +767,7 @@ pub(crate) fn vad_loop(
     rate: usize,
     running: &AtomicBool,
     voice: &VoiceMeter,
+    judge: &mut crate::turn_wait::Judge,
     wake: impl Fn(bool),
     mut on_frame: impl FnMut(f32, bool, bool),
     mut on_early: impl FnMut(&[f32]),
@@ -780,9 +785,8 @@ pub(crate) fn vad_loop(
     let mut voiced_run = 0usize;
     let mut silent_run = 0usize;
     let mut noise = 0.004f32;
-    // Speech kept after an unfinished-sounding sentence, and how long we've waited for more.
+    // Speech kept after an unfinished-sounding sentence, waiting for more.
     let mut held = false;
-    let mut held_frames = 0usize;
     let mut pitch = 0.4f32;
     // Pitched frames in the sound so far: enough of them means someone is talking.
     let mut pitched = 0usize;
@@ -858,6 +862,7 @@ pub(crate) fn vad_loop(
                 }
                 if voiced_run >= START_FRAMES {
                     in_speech = true;
+                    judge.started(voiced_run);
                     crate::llm::warm_up();
                     crate::projord::warm_if_cold("someone started talking");
                     wake(true);
@@ -869,11 +874,12 @@ pub(crate) fn vad_loop(
                     // When continuing a held sentence, the new speech is appended to it.
                     held = false;
                     speech.extend(preroll.drain(..));
-                } else if held {
-                    held_frames += 1;
-                    if held_frames >= CONTINUE_FRAMES {
+                } else {
+                    judge.quiet_frame();
+                    if held && judge.quiet_since_close().is_some_and(|quiet| judge.ended(quiet, &speech)) {
                         // Nothing more came: act on what was said.
                         held = false;
+                        judge.held_ended();
                         SPOKE_UNTIL.with(|c| c.set(Some(last_voiced)));
                         on_utterance(&speech, true);
                         speech.clear();
@@ -885,27 +891,30 @@ pub(crate) fn vad_loop(
                     early_sent = true;
                     on_early(&speech);
                 }
-                silent_run = if voiced { 0 } else { silent_run + 1 };
                 if voiced {
+                    // Voice back after a pause: a mid-thought one (turn_wait.rs learns it).
+                    if silent_run > 0 {
+                        judge.resumed(silent_run, speech.len());
+                    }
+                    silent_run = 0;
                     last_voiced = std::time::Instant::now();
-                }
-                let end_after = if speech.len() < rate * SHORT_UTTERANCE_MS / 1000 {
-                    SHORT_END_FRAMES
                 } else {
-                    END_SILENCE_FRAMES
-                };
-                if silent_run >= end_after || speech.len() >= rate * MAX_UTTERANCE_S {
+                    silent_run += 1;
+                }
+                let too_long = speech.len() >= rate * MAX_UTTERANCE_S;
+                if too_long || (silent_run > 0 && judge.ended(silent_run, &speech)) {
                     in_speech = false;
                     voiced_run = 0;
                     pitched = 0;
                     if speech.len() >= rate * MIN_UTTERANCE_MS / 1000 {
                         let last_chance = speech.len() >= rate * MAX_UTTERANCE_S;
                         SPOKE_UNTIL.with(|c| c.set(Some(last_voiced)));
+                        judge.closed(silent_run, speech.len(), last_voiced);
                         if on_utterance(&speech, last_chance) {
                             speech.clear();
                         } else {
                             held = true;
-                            held_frames = 0;
+                            judge.held();
                             preroll.clear();
                         }
                     } else {
@@ -995,7 +1004,8 @@ mod tests {
         let talking = std::cell::Cell::new(false);
         let mut opened = 0;
         let running = std::sync::atomic::AtomicBool::new(true);
-        super::vad_loop(&rx, 16_000, &running, &meter, |_| {}, |_, _, _| talking.set(talking.get() || meter.read().active), |_| {}, |_, _| {
+        let mut judge = crate::turn_wait::Judge::new(false, 16_000, |_| None, || crate::turn_wait::Kind::Talk);
+        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _| talking.set(talking.get() || meter.read().active), |_| {}, |_, _| {
             opened += 1;
             true
         });
@@ -1015,6 +1025,46 @@ mod tests {
         let loud: Vec<f32> = thumps.repeat(3).iter().map(|s| (s * 2.0).clamp(-1.0, 1.0)).collect();
         assert_eq!(heard(&loud), (0, false), "thumps opened a stretch or the bubble");
         assert_eq!(heard(speech), (1, true));
+    }
+
+    /// How many utterances the voice detection closes in `pcm` (16 kHz, then a second of quiet),
+    /// with `chance` as the sound's chance that the speaker finished.
+    fn closes_with(pcm: &[f32], chance: impl FnMut(&[f32]) -> Option<f32>) -> usize {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for f in pcm.chunks(480) {
+            tx.send(f.to_vec()).unwrap();
+        }
+        tx.send(vec![0.0; 16_000]).unwrap();
+        drop(tx);
+        let meter = crate::meter::VoiceMeter::new();
+        let running = std::sync::atomic::AtomicBool::new(true);
+        let mut judge = crate::turn_wait::Judge::new(false, 16_000, chance, || crate::turn_wait::Kind::Talk);
+        let mut closed = 0;
+        super::vad_loop(&rx, 16_000, &running, &meter, &mut judge, |_| {}, |_, _, _| {}, |_| {}, |_, _| {
+            closed += 1;
+            true
+        });
+        closed
+    }
+
+    /// "Pano, open Chrome." twice with 600 ms between (tests/speaking/reference.bin): with nothing
+    /// known about the sound, the starting point's wait (about 300 ms) ends a turn in the pause;
+    /// when the sound says they haven't finished there, the pause is waited out and it's one turn.
+    /// No fixed silence decides either way (plan AC).
+    #[test]
+    fn the_wait_comes_from_the_chance_not_a_fixed_silence() {
+        crate::turn_wait::reset_for_test();
+        let r = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaking/reference.bin")).unwrap();
+        let n = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
+        let pcm: Vec<f32> = r[8..8 + n * 2].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let speech = &pcm[..n - 16_000];
+        let mut twice = speech.to_vec();
+        twice.extend(std::iter::repeat_n(0.0, 16 * 600));
+        twice.extend_from_slice(speech);
+        assert_eq!(closes_with(&twice, |_| None), 2);
+        // Unfinished while only the first is in, finished once both are.
+        let first = speech.len();
+        assert_eq!(closes_with(&twice, move |s: &[f32]| Some(if s.len() < first + 16 * 700 { 0.05 } else { 0.99 })), 1);
     }
 
     /// A voice has a pitch for most of a word; hiss and a sharp click don't.

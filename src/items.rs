@@ -107,7 +107,7 @@ pub const PANORAM_OWNS: &[&str] = &[
     "said-own-sound-only", "profile.json", "place.json", "panoram.sock", "overlay", "notes.json", "made.json", "jobs", "icons", "home.json",
     "home-network-notice", "forget.json", "counted.json", "corrections.json", "tone.json", "connectors.json", "connections-in-account.json",
     "settings-in-account.json", "bar.json", "backups", "agreement-seal.key", "agreement-pending.json", "catalog-descriptions.json", "heard-fixes.json", "lessons", "interrupts", "interrupts-revoke-all",
-    "safe-listening.json", "own_words.json",
+    "safe-listening.json", "own_words.json", "pauses.json",
 ];
 
 /// What Panoram itself keeps inside `widgets/` (not any one widget's).

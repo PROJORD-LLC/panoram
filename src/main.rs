@@ -119,6 +119,8 @@ mod tester;
 mod truth;
 mod touch;
 mod ui_state;
+mod turn_wait;
+mod give_way;
 mod updater;
 mod usage;
 mod userinput;
