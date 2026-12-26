@@ -207,7 +207,7 @@ pub fn dump_router_spec() -> Result<()> {
             json!({"recent": recent, "unfinished": unfinished, "utterance": utterance, "busy": busy, "expected": expected})
         })
         .chain(crate::router::RING_CASES.iter().map(|(ringing, utterance, expected)| {
-            json!({"recent": [], "unfinished": [], "utterance": utterance, "busy": null, "ringing": ringing, "expected": expected, "request": crate::clock::STOP_RING})
+            json!({"recent": [], "unfinished": [], "utterance": utterance, "busy": null, "ringing": ringing, "expected": expected})
         }))
         .collect();
     let spec = json!({

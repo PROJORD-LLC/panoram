@@ -41,9 +41,9 @@ struct Model {
     listen: f32,
     temperature: f32,
     /// Trained on lines heard while one of Pano's timers or alarms rang (`s:ringing` features):
-    /// only then are its chances for those lines worth acting on alone ([`Judged::sure`],
-    /// [`Judged::answers_ring`]). Until then Projord's router decides them, with the ring in its
-    /// request.
+    /// only then are its chances for those lines worth acting on alone ([`Judged::sure`]). Until
+    /// then Projord's router decides them, with the ring in its request, and can tell a snooze
+    /// from the rest.
     rings: bool,
     emb: Vec<f32>,
     hid_w: Vec<f32>,
@@ -418,20 +418,12 @@ impl Judged {
 
     /// A command it's sure enough of to act on without the router: only with Pano idle and no
     /// earlier pieces waiting.
-    /// Said while a ring sounds, only once it has learned such lines: a reply to the ring heard as
-    /// a request ("App timer." for "stop timer", Dec 26, 2026) started a task at 99% before.
+    /// Said while a ring sounds, only once it has learned such lines: Projord's router, with the
+    /// ring in its request, tells a reply that only stops or snoozes the ring from a request
+    /// ("App timer." for "stop timer", Dec 26, 2026, started a task at 99% here).
     pub fn sure(&self) -> Option<Sure> {
         let m = model()?;
         (self.idle && (!self.ringing || m.rings) && self.command >= m.bar).then_some(Sure { quick: self.quick, new_topic: self.new_topic, chance: self.command })
-    }
-}
-
-impl Judged {
-    /// Heard while a ring sounds and likely enough said to Pano to take as a reply to it: at least
-    /// a reply in words by the model's own bar, and only once it has learned lines heard while a
-    /// ring sounded. Asleep (sleep.rs) this is the only gate, since nothing heard is sent.
-    pub fn answers_ring(&self) -> bool {
-        model().is_some_and(|m| self.ringing && m.rings && self.for_pano >= m.light)
     }
 }
 
@@ -609,7 +601,6 @@ mod tests {
         assert!(j.ringing);
         if !model().unwrap().rings {
             assert!(j.sure().is_none(), "decided here while it rang, at {:.2}", j.command);
-            assert!(!j.answers_ring());
         }
         // Without a ring it may still decide alone, as before.
         let j = judge("App timer.", &[], &[], false, false, &Signals { ring: None, ..ring }).expect("model");

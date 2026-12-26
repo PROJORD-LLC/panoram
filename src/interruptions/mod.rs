@@ -13,9 +13,9 @@
 //!   service sends a signed event to Projord, and Panoram's one connection to Projord hands it
 //!   over ([`live`]). Pano never polls an item.
 //! - **What it does** ([`Shown`]): shows the item, plays the alert's sound from the item's own
-//!   files at the Alert level, says one line of its own naming the item, and listens only for stop,
-//!   snooze and dismiss ([`answer`]). No tools, no input control, no other commands. Pano stays
-//!   asleep afterwards.
+//!   files at the Alert level and says one line of its own naming the item. Pano stays asleep and
+//!   listens only for its name; said with the name, stop, snooze and dismiss answer it ([`answer`],
+//!   sleep.rs `woken`), and the name wakes Pano. No tools, no input control, no other commands.
 //! - **Guards** ([`guard`]): an item that interrupts far more than its own usual, or several times
 //!   within a few minutes, is collapsed into one interruption that asks "<item> keeps waking me.
 //!   Keep allowing it?"; a no turns it off. The person's own alarms are never limited.

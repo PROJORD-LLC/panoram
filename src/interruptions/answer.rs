@@ -1,6 +1,6 @@
-//! What's heard while an interruption shows: only stop, snooze and dismiss (and yes or no when
-//! Pano asked whether to keep allowing the item). Anything else is ignored: no tools, no
-//! commands, nothing goes to the AI, and Pano stays asleep.
+//! What follows Pano's name when it wakes while an interruption shows (sleep.rs `woken`): only
+//! stop, snooze and dismiss (and yes or no when Pano asked whether to keep allowing the item) answer
+//! it. Anything else goes on as a request, awake.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {

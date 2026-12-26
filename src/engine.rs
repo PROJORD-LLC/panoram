@@ -362,6 +362,9 @@ fn controller(
     // What was actually said, when `handed_back` is the router's phrase for one of Pano's own
     // controls (router.rs "pano"). If no phrase here takes it, those words go to the AI as a task.
     let mut replay: Option<String> = None;
+    // Woken by name with a request: that request named Pano, so it's said to Pano whatever the
+    // routers make of it, and it stops a ring (`attention`).
+    let mut by_name = state.handed_back.is_some();
 
     // The recent conversation (conversation.rs), for the router and question answers. It ends
     // with this loop: when Panoram stops or goes to sleep.
@@ -407,6 +410,7 @@ fn controller(
             Some(h) => (Ok(h), replay.take()),
             None => (utt_rx.recv_timeout(Duration::from_millis(200)), None),
         };
+        let woke_named = std::mem::take(&mut by_name);
         // The router's phrase isn't what the user said: the chat keeps their own words.
         ui.skip_next_user(replayed.is_some());
         // Something new was said: an earlier router decision belongs to nothing (tester/said.rs).
@@ -460,7 +464,7 @@ fn controller(
                 }
                 let since_pano = [echo.quiet_for(), last_command_at.map(|t| t.elapsed())].into_iter().flatten().min();
                 // One of Pano's timers or alarms ringing as this was said: both routers read it,
-                // and a reply to it stops it (router.rs, engine/local.rs `ring`).
+                // and it stops once what was said is taken as said to Pano (`attention`).
                 let rang = crate::clock::ringing();
                 let sig = crate::local_router::Signals {
                     voice: h.mine,
@@ -553,7 +557,13 @@ fn controller(
             transcript: &transcript,
             state: &mut state,
         };
-        match local::handle(&mut here, &said) {
+        let handled = local::handle(&mut here, &said);
+        // Taken here, it was said to Pano: a ring has done its job. (A snooze, taken by the ring's
+        // own handler, has already stopped it and set it to ring again.)
+        if handled.is_some() {
+            attention(&ui);
+        }
+        match handled {
             Some(local::Flow::Stop) => break,
             Some(local::Flow::Next) => continue,
             None => {}
@@ -818,10 +828,11 @@ fn controller(
             _ => crate::local_router::Step::Act,
         };
         let intent = match intent {
-            // While a ring sounds, the main model gets it with the ring in its request and the
-            // timer and alarm tools: it decides whether this answers the ring.
+            // While a ring sounds, the main model gets it, told that the ring stopped because the
+            // person spoke to Pano: a plain acknowledgment needs nothing more (agent.rs
+            // `ringing_note`).
             Ok(Intent::Ignore) if step == crate::local_router::Step::Light && rang.is_some() => {
-                ui.log(format!("Maybe for me, while it rings: \"{text}\" ({:.0}% likely); the main model decides.", judged.map_or(0.0, |j| j.for_pano) * 100.0));
+                ui.log(format!("Maybe for me, while it rings: \"{text}\" ({:.0}% likely); the main model answers.", judged.map_or(0.0, |j| j.for_pano) * 100.0));
                 Ok(Intent::Command(text.clone(), true))
             }
             Ok(Intent::Ignore) if step == crate::local_router::Step::Light => {
@@ -830,6 +841,17 @@ fn controller(
             }
             i => i,
         };
+        // Said to Pano: a ring has got the person's attention, so it stops (owner, Dec 26, 2026).
+        // The router's phrase for stopping or snoozing it is left to the ring's own handler, and
+        // without the router's answer this computer's guess decides. Speech not for Pano leaves it
+        // ringing. Running tasks carry on either way.
+        let for_pano = match &intent {
+            Ok(Intent::Ignore) => woke_named,
+            Ok(Intent::Pano(p)) => crate::clock::ring_control(p).is_none(),
+            Ok(_) => true,
+            Err(_) => woke_named || judged.and_then(|j| j.guess()).is_some_and(|g| g != crate::local_router::Guess::Ignore),
+        };
+        let ring_stopped = if for_pano { attention(&ui) } else { None };
         // How far the conversation carries is judged by topic (conversation.rs): a new one leaves
         // what came before behind for questions and tasks. Plain commands and follow-ups, which
         // skip the router, carry on the topic.
@@ -893,11 +915,6 @@ fn controller(
             ASKED.store(asked_before + 1, Ordering::Relaxed);
         }
         let asked_now = ASKED.load(Ordering::Relaxed);
-
-        // The router heard a stop in other words: a ring stops too.
-        if matches!(intent, Intent::Stop) && crate::chime::stop_ring() {
-            ui.log("Stopped the ring.");
-        }
 
         // A request with one exact answer the computer knows (the time, a date, a sum, a unit,
         // a timer, the battery): answered here with no AI call, but only when the whole request
@@ -1142,11 +1159,6 @@ fn controller(
                 started.lane = Some(lane);
                 let (task_done, joined) = (started.done.clone(), started.joined.clone());
                 crate::give_way::replace(&mut open, started, was_speaking);
-                // Said while a ring sounded: it may be a reply to the ring heard as a request, so
-                // it stops when that ring is answered (clock/mod.rs `answered`).
-                if let Some(r) = &rang {
-                    crate::clock::tie(r.id, lane);
-                }
                 // Your own key press or click stops it (you're taking over), unless another task
                 // has the keyboard and mouse: then it's that one your press stops, and this one
                 // registers when it takes them (lanes.rs `claim`).
@@ -1171,6 +1183,7 @@ fn controller(
                     // A new topic doesn't follow on from the last task either, nor does anything
                     // once that task is old or closed (closed_tasks.rs `carried`).
                     previous_task: previous.filter(|_| !new_topic),
+                    ring_stopped: ring_stopped.as_ref().map(|r| r.describe()),
                 };
                 // The task's reply joins the conversation, so what's said next can follow on from it.
                 let said = transcript.clone();
@@ -1273,6 +1286,17 @@ const LONG_TASK: Duration = Duration::from_secs(10);
 /// Counts what the user asks. An answer worked out in the background (a question) is shown and
 /// said only if nothing newer was asked meanwhile, so only the newest answer is heard.
 static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Something was said to Pano: one of its timers or alarms ringing has got the person's attention,
+/// so the ring stops. Returns what was ringing, for the main model's request (agent.rs
+/// `ringing_note`), or None when nothing rang.
+fn attention(ui: &UiHandle) -> Option<crate::clock::Ringing> {
+    let rang = crate::clock::ringing()?;
+    crate::chime::stop_ring().then(|| {
+        ui.log("Stopped the ring: you spoke to me.");
+        rang
+    })
+}
 
 /// Whether a reply worked out while the user went on talking should be dropped: they asked
 /// something newer (`now` isn't what it was when this was asked) or are already waiting to be
@@ -1415,6 +1439,20 @@ fn away_from_what_is_in_front() -> Option<crate::ui_state::BarCommand> {
 
 #[cfg(test)]
 mod tests {
+    /// Anything said to Pano stops a ring (owner, Dec 26, 2026), and says what rang for the main
+    /// model; with nothing ringing it does nothing.
+    #[test]
+    fn speaking_to_pano_stops_the_ring() {
+        let _one = crate::clock::TIMERS_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = crate::ui_state::UiHandle::new(eframe::egui::Context::default());
+        crate::chime::stop_ring();
+        assert!(super::attention(&ui).is_none());
+        crate::chime::ring();
+        let r = super::attention(&ui).expect("it rang");
+        assert!(r.describe().contains("ringing for"), "{}", r.describe());
+        assert!(!crate::chime::ringing());
+    }
+
     use super::stale;
 
     /// A late router's stand-in (router::DEADLINE): a command goes to the main model with the
