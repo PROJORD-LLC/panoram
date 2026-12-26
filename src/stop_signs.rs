@@ -847,7 +847,7 @@ mod tests {
             "<!doctype html><title>Security error</title><h1>Dangerous site</h1><p>Attackers on the site you tried visiting might trick you.</p><button onclick=\"document.title='Went back'\">Back to safety</button>",
         )
         .unwrap();
-        let mut edge = std::process::Command::new("cmd").args(["/c", "start", "msedge", "--new-window", page.to_str().unwrap()]).spawn().unwrap();
+        let mut edge = crate::child::command("cmd").args(["/c", "start", "msedge", "--new-window", page.to_str().unwrap()]).spawn().unwrap();
         let _ = edge.wait();
         let mut scene = None;
         for _ in 0..100 {

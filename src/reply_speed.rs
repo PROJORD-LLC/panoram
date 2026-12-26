@@ -19,7 +19,7 @@ const ES: (&str, &[&str], &[&str]) = (
 
 fn peak_mb() -> String {
     let pid = std::process::id();
-    let out = std::process::Command::new("powershell")
+    let out = crate::child::command("powershell")
         .args(["-NoProfile", "-Command", &format!("$p=Get-Process -Id {pid}; '{{0:N0}} MB now, {{1:N0}} MB at most' -f ($p.WorkingSet64/1MB), ($p.PeakWorkingSet64/1MB)")])
         .output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()

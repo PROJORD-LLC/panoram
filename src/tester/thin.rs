@@ -322,12 +322,7 @@ pub fn ffmpeg_count(path: &Path) -> Option<usize> {
         );
     }
     for probe in candidates {
-        let mut c = std::process::Command::new(&probe);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000);
-        }
+        let mut c = crate::child::command(&probe);
         let args = ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"];
         if let Ok(o) = c.args(args).arg(path).stdin(std::process::Stdio::null()).output() {
             if o.status.success() {

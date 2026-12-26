@@ -84,7 +84,7 @@ mod tests {
     fn shipped_crates() -> BTreeSet<String> {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let run = |offline: bool| {
-            let mut c = std::process::Command::new(&cargo);
+            let mut c = crate::child::command(&cargo);
             c.args(["metadata", "--format-version", "1", "--locked", "--filter-platform", host_target()]).current_dir(ROOT);
             if offline {
                 c.arg("--offline");

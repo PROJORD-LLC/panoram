@@ -647,7 +647,7 @@ mod tests {
         let root = crate::user_dirs::fresh("tester-killed");
         let with = lock::new_key().unwrap();
         let (private, public) = lock::tests::recipient();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = crate::child::command(std::env::current_exe().unwrap())
             .args(["tester::tests::killed_child", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
             .env("PANORAM_KILL_DIR", &root)
             .env("PANORAM_KILL_WITH", b64.encode(with))
