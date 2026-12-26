@@ -18,9 +18,23 @@
 //! made by projord-ai/training/sign_skill.mjs on the owner's computer), it's kept next to the model
 //! (model.sig), and it's checked every time a skill is used. The trainer's upload credentials
 //! can't make one.
+//!
+//! Serials, as for the other models (model_update.rs): sign_skill.mjs writes a `serial` into the
+//! file's own manifest, one higher with every file it signs for that program, and the signature
+//! covers it with the rest of the file. Panoram keeps the highest serial it has taken for each
+//! skill (skills/<program>/serials.json) and refuses a file with a lower one, so an older signed
+//! skill can't be served again. A signed file can also name serials as `revoked`: from then on
+//! Panoram refuses them, kept in the same record. A signed file marked `withdrawn` carries no model
+//! at all: it revokes, and the skill here is removed. Files signed before serials count as 0 until
+//! the next one is signed.
+//!
+//! While it plays, a skill holds still whenever its window reads as a checkout, payment, mail or
+//! chat window (screen_guard's `player_blocked`, as for the fast player), each new click goes
+//! through `door::fast_press_ok` and each new key through `door::fast_key_press_ok` (the same,
+//! and never into a password field).
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -119,10 +133,101 @@ fn signed_with(keys: &[(&str, &str)], slug: &str, model: &[u8], signature: &str)
     keys.iter().any(|(id, public)| *id == kid && crate::sign::verify(&signed_text(slug, model), sig, public))
 }
 
-/// Whether the skill file at `path` carries Projord's signature (model.sig beside it).
-fn signed(slug: &str, path: &std::path::Path) -> bool {
+/// What sign_skill.mjs adds to a skill file's manifest: its place in that program's line of
+/// signed files. Read from any skill file ("PANORAM-<kind>\n", the manifest's length, the manifest).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct Head {
+    /// Higher with every file signed for the program; 0 for files signed before serials.
+    #[serde(default)]
+    serial: u64,
+    /// Serials of this program Panoram must never use again.
+    #[serde(default)]
+    revoked: Vec<u64>,
+    /// No model: the file only revokes, and the skill here is removed.
+    #[serde(default)]
+    withdrawn: bool,
+}
+
+/// A skill file's [`Head`], whatever kind of skill it is.
+fn head(bytes: &[u8]) -> Result<Head> {
+    let rest = bytes.strip_prefix(b"PANORAM-").ok_or_else(|| anyhow!("not a model file"))?;
+    let nl = rest.iter().take(32).position(|b| *b == b'\n').ok_or_else(|| anyhow!("not a model file"))?;
+    let rest = &rest[nl + 1..];
+    let n = u32::from_le_bytes(rest.get(..4).ok_or_else(|| anyhow!("not a model file"))?.try_into()?) as usize;
+    Ok(serde_json::from_slice(rest.get(4..4 + n).ok_or_else(|| anyhow!("not a model file"))?)?)
+}
+
+/// What this computer has taken for one skill: the highest serial and the serials revoked.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+struct Serials {
+    highest: u64,
+    revoked: Vec<u64>,
+}
+
+/// The most revoked serials kept for one skill.
+const MAX_REVOKED: usize = 1000;
+
+/// Whether a signed file with this head may be used after what was taken (`seen`), and the record
+/// after taking it. Err says why it's refused.
+fn admit(head: &Head, seen: &Serials) -> Result<Serials> {
+    if seen.revoked.contains(&head.serial) || head.revoked.contains(&head.serial) {
+        bail!("serial {} was revoked", head.serial);
+    }
+    if head.serial < seen.highest {
+        bail!("serial {} is older than {}, taken already", head.serial, seen.highest);
+    }
+    let mut revoked: Vec<u64> = seen.revoked.iter().chain(&head.revoked).copied().collect();
+    revoked.sort_unstable();
+    revoked.dedup();
+    if revoked.len() > MAX_REVOKED {
+        revoked.drain(..revoked.len() - MAX_REVOKED);
+    }
+    Ok(Serials { highest: head.serial.max(seen.highest), revoked })
+}
+
+/// Checks a skill file and its signature against `keys` and what was taken (`seen`): its head and
+/// the record after taking it. Err says why it's refused.
+fn check_file(keys: &[(&str, &str)], slug: &str, model: &[u8], signature: &str, seen: &Serials) -> Result<(Head, Serials)> {
+    if !signed_with(keys, slug, model, signature) {
+        bail!("it isn't signed by Projord");
+    }
+    let h = head(model)?;
+    let next = admit(&h, seen)?;
+    if !h.withdrawn {
+        manifest(model)?;
+    }
+    Ok((h, next))
+}
+
+fn serials_path(slug: &str) -> Option<PathBuf> {
+    Some(folder(slug)?.join("serials.json"))
+}
+
+/// What this computer has taken for a skill; nothing yet when there's no record.
+fn serials(slug: &str) -> Serials {
+    serials_path(slug).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_serials(slug: &str, s: &Serials) -> Result<()> {
+    let path = serials_path(slug).ok_or_else(|| anyhow!("no data folder"))?;
+    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+    let part = path.with_extension("part");
+    std::fs::write(&part, serde_json::to_vec(s)?)?;
+    std::fs::rename(&part, &path)?;
+    Ok(())
+}
+
+/// Whether the skill file at `path` may run: Projord's signature (model.sig beside it), a model
+/// this Panoram runs, and a serial that isn't revoked or older than one taken.
+fn trusted(slug: &str, path: &std::path::Path) -> bool {
     let (Ok(model), Ok(sig)) = (std::fs::read(path), std::fs::read_to_string(path.with_file_name("model.sig"))) else { return false };
-    signed_with(SKILL_KEYS, slug, &model, &sig)
+    match check_file(SKILL_KEYS, slug, &model, &sig, &serials(slug)) {
+        Ok((h, _)) => !h.withdrawn,
+        Err(e) => {
+            crate::logs::append("skill", &format!("{slug}: the skill here can't run: {e:#}"));
+            false
+        }
+    }
 }
 
 /// Last check per program: when, and the file it found (None: there's no skill).
@@ -143,7 +248,7 @@ pub fn fetch(slug: &str) -> Option<PathBuf> {
         let path = folder(slug)?.join("model.bin");
         path.exists().then_some(path)
     });
-    let found = found.filter(|p| std::fs::read(p).ok().is_some_and(|b| manifest(&b).is_ok()) && signed(slug, p));
+    let found = found.filter(|p| trusted(slug, p));
     if let Ok(mut c) = CHECKED.lock() {
         c.retain(|(s, ..)| s != slug);
         c.push((slug.to_string(), Instant::now(), found.clone()));
@@ -170,15 +275,25 @@ fn download(slug: &str) -> Result<Option<PathBuf>> {
             let etag = res.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
             let sig = res.headers().get("x-panoram-skill-signature").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             let body = res.body_mut().with_config().limit(512 * 1024 * 1024).read_to_vec()?;
-            manifest(&body)?;
-            if !signed_with(SKILL_KEYS, slug, &body, &sig) {
-                bail!("the new model isn't signed by Projord; keeping the one here, if any");
-            }
+            let (h, next) = check_file(SKILL_KEYS, slug, &body, &sig, &serials(slug))
+                .map_err(|e| anyhow!("refused the new model ({e:#}); keeping the one here, if any"))?;
             std::fs::create_dir_all(&dir)?;
+            if h.withdrawn {
+                // Projord withdrew this skill: the record keeps what it revokes, and the copy here goes.
+                save_serials(slug, &next)?;
+                for f in ["model.bin", "model.sig", "etag"] {
+                    let _ = std::fs::remove_file(dir.join(f));
+                }
+                crate::logs::append("skill", &format!("{slug}: withdrawn by Projord (serial {})", h.serial));
+                return Ok(None);
+            }
             let part = dir.join("model.part");
             std::fs::write(&part, &body)?;
+            // The signature file is replaced first: a file left half-swapped fails its signature
+            // check and doesn't run, rather than running unchecked.
             std::fs::write(dir.join("model.sig"), &sig)?;
             std::fs::rename(&part, &path)?;
+            save_serials(slug, &next)?;
             if let Some(e) = etag {
                 std::fs::write(&tag_path, e)?;
             }
@@ -751,10 +866,19 @@ mod imp {
             for k in self.keys.difference(&want) {
                 let _ = enigo.key(key(k).unwrap(), Direction::Release);
             }
+            // A new key goes down only where the door lets a model press (door::fast_key_press_ok):
+            // never into a password field, nor where a click would buy or send. Keys already held
+            // stay held; a refused one is tried again at a later step.
+            let pressing = want.difference(&self.keys).next().is_some();
+            let ok = !pressing || crate::door::fast_key_press_ok(enigo.location().ok());
+            let mut kept = self.keys.intersection(&want).cloned().collect::<HashSet<String>>();
             for k in want.difference(&self.keys) {
-                let _ = enigo.key(key(k).unwrap(), Direction::Press);
+                if ok {
+                    let _ = enigo.key(key(k).unwrap(), Direction::Press);
+                    kept.insert(k.clone());
+                }
             }
-            self.keys = want;
+            self.keys = kept;
             let want: HashSet<String> = buttons.iter().filter(|b| button(b).is_some()).cloned().collect();
             for b in self.buttons.difference(&want) {
                 let _ = enigo.button(button(b).unwrap(), Direction::Release);
@@ -784,8 +908,8 @@ mod imp {
         }
         // Checked again right before it drives the keys: a model only plays with Projord's signature.
         let program = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or_default();
-        if !super::signed(program, path) {
-            bail!("this learned model isn't signed by Projord");
+        if !super::trusted(program, path) {
+            bail!("this learned model isn't signed by Projord, or Projord revoked it");
         }
         let mut net = Net::load(path)?;
         let m = net.manifest.clone();
@@ -799,17 +923,29 @@ mod imp {
         ui.log(format!("Learned model: {} v{}, a step every {} ms", m.program, m.version, step.as_millis()));
         let (mut steps, mut slow, mut last) = (0u64, 0u64, Instant::now());
         let mut paused = false;
+        // The window's title as last judged, and whether it reads as a checkout, payment, mail or
+        // chat window (a browser game's tab can turn into one). Judged again only when it changes.
+        let mut judged: Option<(String, bool)> = None;
         while !cancel.load(Ordering::Relaxed) {
             let started = Instant::now();
             let front = unsafe { GetForegroundWindow() } == target;
             let rect = if front { client_rect(target) } else { None };
-            let Some(rect) = rect else {
-                // The game isn't in front: let go of everything and wait for it.
+            let careful = front && {
+                let t = title(target);
+                if judged.as_ref().is_none_or(|(was, _)| *was != t) {
+                    let window = format!("{} \u{2014} {t}", app_name(exe_path(target).as_deref(), &t));
+                    judged = Some((t, crate::screen_guard::player_blocked(&window).is_some()));
+                }
+                judged.as_ref().is_some_and(|(_, b)| *b)
+            };
+            let Some(rect) = rect.filter(|_| !careful) else {
+                // The game isn't in front, or its window now reads as a checkout or a chat: let go
+                // of everything and wait.
                 if !paused {
                     held.release(&mut enigo);
                     net.reset();
                     paused = true;
-                    ui.status("Paused: the game isn't in front · stop me anytime");
+                    ui.status(if careful { "Paused: this window could buy or send · stop me anytime" } else { "Paused: the game isn't in front · stop me anytime" });
                 }
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
@@ -917,6 +1053,70 @@ mod tests {
         assert!(!signed_with(&[], "terraria", model, &sig), "no keys: nothing runs");
         // projord-ai/training/sign_skill.mjs signs the same text.
         assert_eq!(signed_text("t", b"abc"), "panoram-skill-v1|t|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// A skill file as the trainer writes it, with sign_skill.mjs's fields in its manifest.
+    fn skill_file(extra: serde_json::Value) -> Vec<u8> {
+        let mut m = serde_json::json!({
+            "arch": ARCH, "program": "terraria", "version": 4, "keys": ["w"], "buttons": ["left"],
+            "move_edges": [0.0], "detail": {"size": 96, "share": 0.25}, "move_per_ms": 16.0,
+            "frames": 4, "width": 224, "height": 128, "step_ms": 50,
+        });
+        m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let body = serde_json::to_vec(&m).unwrap();
+        [MAGIC, &(body.len() as u32).to_le_bytes(), &body, b"onnx graph"].concat()
+    }
+
+    #[test]
+    fn older_or_revoked_skills_never_run_again() {
+        use ring::signature::Ed25519KeyPair;
+        let rng = ring::rand::SystemRandom::new();
+        let pair = Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap();
+        let public = crate::sign::public_b64(&pair);
+        let keys = [("s1", public.as_str())];
+        let sign = |f: &[u8]| format!("s1:{}", crate::sign::sign(&pair, &signed_text("terraria", f)));
+        let none = Serials::default();
+
+        // Files signed before serials count as 0, and run while nothing newer was taken.
+        let old = skill_file(serde_json::json!({}));
+        let (h, seen) = check_file(&keys, "terraria", &old, &sign(&old), &none).unwrap();
+        assert_eq!((h.serial, seen.highest), (0, 0));
+
+        let five = skill_file(serde_json::json!({"serial": 5}));
+        let (_, seen) = check_file(&keys, "terraria", &five, &sign(&five), &seen).unwrap();
+        assert_eq!(seen, Serials { highest: 5, revoked: vec![] });
+        // The same file again (the copy here, checked before each use) still runs.
+        assert!(check_file(&keys, "terraria", &five, &sign(&five), &seen).is_ok());
+        // An older signed file served again is refused, the pre-serial one too.
+        let three = skill_file(serde_json::json!({"serial": 3}));
+        assert!(check_file(&keys, "terraria", &three, &sign(&three), &seen).is_err());
+        assert!(check_file(&keys, "terraria", &old, &sign(&old), &seen).is_err());
+        // The serial is part of what's signed: changing it breaks the signature.
+        let forged = skill_file(serde_json::json!({"serial": 9}));
+        assert!(check_file(&keys, "terraria", &forged, &sign(&five), &seen).is_err());
+
+        // A newer file revokes 5; from then on 5 is refused even after a later file forgets it.
+        let six = skill_file(serde_json::json!({"serial": 6, "revoked": [5]}));
+        let (_, seen) = check_file(&keys, "terraria", &six, &sign(&six), &seen).unwrap();
+        assert_eq!(seen, Serials { highest: 6, revoked: vec![5] });
+        assert!(admit(&Head { serial: 5, ..Default::default() }, &Serials { highest: 0, revoked: vec![5] }).is_err());
+        // A file that revokes itself never runs.
+        let self_revoked = skill_file(serde_json::json!({"serial": 7, "revoked": [7]}));
+        assert!(check_file(&keys, "terraria", &self_revoked, &sign(&self_revoked), &seen).is_err());
+
+        // A withdrawal carries no model: accepted, recorded, and it revokes 6.
+        let body = br#"{"program":"terraria","serial":7,"revoked":[5,6],"withdrawn":true}"#;
+        let withdrawal = [MAGIC, &(body.len() as u32).to_le_bytes(), &body[..]].concat();
+        let (h, seen) = check_file(&keys, "terraria", &withdrawal, &sign(&withdrawal), &seen).unwrap();
+        assert!(h.withdrawn);
+        assert_eq!(seen, Serials { highest: 7, revoked: vec![5, 6] });
+        assert!(check_file(&keys, "terraria", &six, &sign(&six), &seen).is_err());
+        // Unsigned withdrawals count for nothing.
+        assert!(check_file(&keys, "terraria", &withdrawal, "", &none).is_err());
+
+        // projord-game's files have their own first line; the head reads the same.
+        let game = [&b"PANORAM-GAME1\n"[..], &(body.len() as u32).to_le_bytes(), &body[..]].concat();
+        assert_eq!(head(&game).unwrap().serial, 7);
     }
 
     #[test]
