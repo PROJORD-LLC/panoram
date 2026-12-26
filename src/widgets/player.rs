@@ -9,7 +9,8 @@
 
 use super::{image_px, panel, rounded, text_px, At, Fitted, Kind, Widget};
 use crate::bar_style::{look, BLOCK_W, CORNER, GAP, HALF, LIGHT, LINE, MIN_TEXT_W, PAD, PIC, TEXT_PX, TRACK, VIDEO_MAX_H};
-use crate::overlay::{layout, mix, over, TextBlock};
+use crate::ease::mix;
+use crate::overlay::{layout, over, TextBlock};
 
 /// A video clip's picture: its box and the latest frame fitted into it.
 pub(crate) struct Video {

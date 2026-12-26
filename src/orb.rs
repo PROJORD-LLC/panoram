@@ -21,7 +21,8 @@
 //! the orb pixel by pixel inside the bar's own pass (overlay.rs), so it's the same on every
 //! platform and costs only the pixels around the orb.
 
-use crate::overlay::{mix, over, smoothstep};
+use crate::ease::{mix, smoothstep};
+use crate::overlay::over;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -754,7 +755,7 @@ impl Frame {
 /// the distance from the shine (in shine radii): deep core, the light colour round the rim, the
 /// third on the other side, white shine top left.
 #[inline]
-fn body([c0, col, c2]: [[f32; 3]; 3], rel: f32, u: f32, hd: f32) -> [f32; 3] {
+pub(crate) fn body([c0, col, c2]: [[f32; 3]; 3], rel: f32, u: f32, hd: f32) -> [f32; 3] {
     let rel = rel.min(1.0);
     let mut bc = mix(col, c0, smoothstep(0.2, 1.0, rel) * (0.35 + 0.65 * u));
     bc = mix(bc, c2, smoothstep(0.5, 1.0, rel) * 0.75 * (1.0 - u));
