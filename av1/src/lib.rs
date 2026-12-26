@@ -5,8 +5,15 @@
 //! the order sent. Packets can come out a few pictures later than their picture went in (the
 //! encoder looks ahead to compress better), and all of them do once [`Encoder::finish`] is called.
 //! [`ivf`] writes and reads the IVF files Panoram keeps them in.
+//!
+//! A stream can instead go to a hardware AV1 encoder when the computer has one that is allowed and
+//! passes a check of its quality (hw.rs); the files are the same either way.
 
 use std::ffi::{c_char, c_int, CStr, CString};
+
+mod hw;
+#[cfg(windows)]
+mod mf;
 
 mod ffi {
     use std::ffi::{c_char, c_int};
@@ -60,25 +67,29 @@ impl Settings {
     }
 }
 
-/// One stream being encoded.
-pub struct Encoder {
+/// What turns a stream's pictures into packets: SVT-AV1, or a hardware encoder (hw.rs).
+pub(crate) trait Backend: Send {
+    /// Adds a picture of 8-bit 4:2:0 planes (Y, then U, then V). `key`: start a key frame with it.
+    fn send(&mut self, yuv: &[u8], key: bool) -> Result<(), String>;
+    /// The packets ready now, in order.
+    fn ready(&mut self) -> Result<Vec<Vec<u8>>, String>;
+    /// No more pictures: every packet not yet given.
+    fn finish(&mut self) -> Result<Vec<Vec<u8>>, String>;
+}
+
+/// SVT-AV1's stream.
+pub(crate) struct Svt {
     raw: *mut ffi::PanoAv1,
     width: usize,
-    height: usize,
-    yuv: Vec<u8>,
     sent: u64,
     received: u64,
-    finished: bool,
 }
 
 // The encoder's handle is used from one thread at a time (it's behind &mut).
-unsafe impl Send for Encoder {}
+unsafe impl Send for Svt {}
 
-impl Encoder {
-    pub fn new(settings: &Settings) -> Result<Encoder, String> {
-        if settings.width % 2 != 0 || settings.height % 2 != 0 || settings.width == 0 || settings.height == 0 {
-            return Err(format!("a picture {}x{} can't be encoded: both sides must be even", settings.width, settings.height));
-        }
+impl Svt {
+    pub(crate) fn new(settings: &Settings) -> Result<Svt, String> {
         let options = settings.options();
         let keys: Vec<CString> = options.iter().map(|(k, _)| CString::new(*k).unwrap()).collect();
         let values: Vec<CString> = options.iter().map(|(_, v)| CString::new(v.as_str()).unwrap()).collect();
@@ -89,65 +100,7 @@ impl Encoder {
         if raw.is_null() {
             return Err(unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned());
         }
-        let (width, height) = (settings.width as usize, settings.height as usize);
-        Ok(Encoder { raw, width, height, yuv: vec![0; width * height * 3 / 2], sent: 0, received: 0, finished: false })
-    }
-
-    /// Adds a picture of RGB bytes (width x height x 3). `key`: start a key frame with it.
-    pub fn send_rgb(&mut self, rgb: &[u8], key: bool) -> Result<(), String> {
-        if rgb.len() != self.width * self.height * 3 {
-            return Err(format!("a picture of {} bytes isn't {}x{} RGB", rgb.len(), self.width, self.height));
-        }
-        let mut yuv = std::mem::take(&mut self.yuv);
-        rgb_to_i420(rgb, self.width, self.height, &mut yuv);
-        let r = self.send_i420(&yuv, key);
-        self.yuv = yuv;
-        r
-    }
-
-    /// Adds a picture of 8-bit 4:2:0 planes, one after another (Y, then U, then V).
-    pub fn send_i420(&mut self, yuv: &[u8], key: bool) -> Result<(), String> {
-        let (w, h) = (self.width, self.height);
-        if self.finished {
-            return Err("the stream is finished".into());
-        }
-        if yuv.len() != w * h * 3 / 2 {
-            return Err(format!("a picture of {} bytes isn't {w}x{h} 4:2:0", yuv.len()));
-        }
-        let (y, uv) = yuv.split_at(w * h);
-        let (u, v) = uv.split_at(w * h / 4);
-        let r = unsafe { ffi::pano_av1_send(self.raw, y.as_ptr(), u.as_ptr(), v.as_ptr(), w as u32, (w / 2) as u32, self.sent as i64, key as c_int) };
-        if r != 0 {
-            return Err("the encoder refused a picture".into());
-        }
-        self.sent += 1;
-        Ok(())
-    }
-
-    /// The packets ready now, in order: one for each picture sent, none twice.
-    pub fn packets(&mut self) -> Result<Vec<Vec<u8>>, String> {
-        self.receive(false)
-    }
-
-    /// No more pictures: every packet not yet taken.
-    pub fn finish(&mut self) -> Result<Vec<Vec<u8>>, String> {
-        if self.finished {
-            return Ok(vec![]);
-        }
-        if self.sent == 0 {
-            self.finished = true;
-            return Ok(vec![]);
-        }
-        if unsafe { ffi::pano_av1_finish(self.raw) } != 0 {
-            return Err("the encoder couldn't finish".into());
-        }
-        self.finished = true;
-        self.receive(true)
-    }
-
-    /// Pictures sent whose packets haven't come out yet.
-    pub fn waiting(&self) -> u64 {
-        self.sent - self.received
+        Ok(Svt { raw, width: settings.width as usize, sent: 0, received: 0 })
     }
 
     fn receive(&mut self, finished: bool) -> Result<Vec<Vec<u8>>, String> {
@@ -171,16 +124,151 @@ impl Encoder {
                 _ => return Err("the encoder failed".into()),
             }
         }
-        if finished && self.received != self.sent {
-            return Err(format!("the encoder ended with {} of {} pictures", self.received, self.sent));
-        }
         Ok(out)
     }
 }
 
-impl Drop for Encoder {
+impl Backend for Svt {
+    fn send(&mut self, yuv: &[u8], key: bool) -> Result<(), String> {
+        let w = self.width;
+        let h = yuv.len() * 2 / 3 / w;
+        let (y, uv) = yuv.split_at(w * h);
+        let (u, v) = uv.split_at(w * h / 4);
+        let r = unsafe { ffi::pano_av1_send(self.raw, y.as_ptr(), u.as_ptr(), v.as_ptr(), w as u32, (w / 2) as u32, self.sent as i64, key as c_int) };
+        if r != 0 {
+            return Err("the encoder refused a picture".into());
+        }
+        self.sent += 1;
+        Ok(())
+    }
+
+    fn ready(&mut self) -> Result<Vec<Vec<u8>>, String> {
+        self.receive(false)
+    }
+
+    fn finish(&mut self) -> Result<Vec<Vec<u8>>, String> {
+        if self.sent == 0 {
+            return Ok(vec![]);
+        }
+        if unsafe { ffi::pano_av1_finish(self.raw) } != 0 {
+            return Err("the encoder couldn't finish".into());
+        }
+        self.receive(true)
+    }
+}
+
+impl Drop for Svt {
     fn drop(&mut self) {
         unsafe { ffi::pano_av1_free(self.raw) };
+    }
+}
+
+/// One stream being encoded.
+pub struct Encoder {
+    backend: Box<dyn Backend>,
+    kind: String,
+    width: usize,
+    height: usize,
+    yuv: Vec<u8>,
+    sent: u64,
+    received: u64,
+    finished: bool,
+}
+
+impl Encoder {
+    /// A stream on a hardware AV1 encoder if one may be used and passes its check (hw.rs),
+    /// otherwise on SVT-AV1.
+    pub fn new(settings: &Settings) -> Result<Encoder, String> {
+        Self::check_size(settings)?;
+        match hw::open(settings) {
+            Some((backend, name)) => Ok(Self::with(backend, format!("hardware: {name}"), settings)),
+            None => Self::processor(settings),
+        }
+    }
+
+    /// A stream on SVT-AV1, on the processor.
+    pub fn processor(settings: &Settings) -> Result<Encoder, String> {
+        Self::check_size(settings)?;
+        Ok(Self::with(Box::new(Svt::new(settings)?), format!("SVT-AV1 {}", version()), settings))
+    }
+
+    fn check_size(settings: &Settings) -> Result<(), String> {
+        if settings.width % 2 != 0 || settings.height % 2 != 0 || settings.width == 0 || settings.height == 0 {
+            return Err(format!("a picture {}x{} can't be encoded: both sides must be even", settings.width, settings.height));
+        }
+        Ok(())
+    }
+
+    fn with(backend: Box<dyn Backend>, kind: String, settings: &Settings) -> Encoder {
+        let (width, height) = (settings.width as usize, settings.height as usize);
+        Encoder { backend, kind, width, height, yuv: vec![0; width * height * 3 / 2], sent: 0, received: 0, finished: false }
+    }
+
+    /// Which encoder the stream is on, for logs: "SVT-AV1 <version>" or "hardware: <name>".
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// Adds a picture of RGB bytes (width x height x 3). `key`: start a key frame with it.
+    pub fn send_rgb(&mut self, rgb: &[u8], key: bool) -> Result<(), String> {
+        if rgb.len() != self.width * self.height * 3 {
+            return Err(format!("a picture of {} bytes isn't {}x{} RGB", rgb.len(), self.width, self.height));
+        }
+        let mut yuv = std::mem::take(&mut self.yuv);
+        rgb_to_i420(rgb, self.width, self.height, &mut yuv);
+        let r = self.send_i420(&yuv, key);
+        self.yuv = yuv;
+        r
+    }
+
+    /// Adds a picture of 8-bit 4:2:0 planes, one after another (Y, then U, then V).
+    pub fn send_i420(&mut self, yuv: &[u8], key: bool) -> Result<(), String> {
+        let (w, h) = (self.width, self.height);
+        if self.finished {
+            return Err("the stream is finished".into());
+        }
+        if yuv.len() != w * h * 3 / 2 {
+            return Err(format!("a picture of {} bytes isn't {w}x{h} 4:2:0", yuv.len()));
+        }
+        self.backend.send(yuv, key)?;
+        self.sent += 1;
+        Ok(())
+    }
+
+    /// The packets ready now, in order: one for each picture sent, none twice.
+    pub fn packets(&mut self) -> Result<Vec<Vec<u8>>, String> {
+        if self.finished {
+            return Ok(vec![]);
+        }
+        let out = self.backend.ready()?;
+        self.count(out)
+    }
+
+    /// No more pictures: every packet not yet taken.
+    pub fn finish(&mut self) -> Result<Vec<Vec<u8>>, String> {
+        if self.finished {
+            return Ok(vec![]);
+        }
+        self.finished = true;
+        let out = self.backend.finish()?;
+        let out = self.count(out)?;
+        if self.received != self.sent {
+            return Err(format!("the encoder ended with {} of {} pictures", self.received, self.sent));
+        }
+        Ok(out)
+    }
+
+    fn count(&mut self, out: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
+        self.received += out.len() as u64;
+        if self.received > self.sent {
+            return Err(format!("the encoder gave {} packets for {} pictures", self.received, self.sent));
+        }
+        Ok(out)
+    }
+
+    /// Pictures sent whose packets haven't come out yet.
+    pub fn waiting(&self) -> u64 {
+        self.sent - self.received
     }
 }
 

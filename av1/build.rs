@@ -1,11 +1,13 @@
 // Builds SVT-AV1's encoder from its source as a static library, and src/shim.c over it.
 //
 // The source is SVT-AV1's release tag, fetched with git and checked against its commit (a hash of
-// the whole tree), then built with CMake in Release. Both are kept in the target folder
-// (svt-av1-<commit>-<target>), so other profiles and later builds reuse them. On x86 its
+// the whole tree), with Panoram's changes in patches/ applied in name order, then built with CMake
+// in Release. Both are kept in the target folder (svt-av1-<commit>-<patches' hash>-<target>), so
+// other profiles and later builds reuse them, and a changed patch builds afresh. On x86 its
 // hand-written vector code needs NASM: on Windows a pinned copy is fetched and checked by hash;
 // on macOS and Linux it comes from the system (brew install nasm, apt install nasm).
-// SVT_AV1_SRC=<folder> builds from a local copy instead (a fork being tuned), unchecked.
+// SVT_AV1_SRC=<folder> builds from a local copy instead (a fork being tuned), unchecked and as it is
+// (no patches applied).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,6 +20,7 @@ const NASM_SHA256: &str = "e0ba5157007abc7b1a65118a96657a961ddf55f7e3f632ee03536
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/shim.c");
+    println!("cargo:rerun-if-changed=patches");
     println!("cargo:rerun-if-env-changed=SVT_AV1_SRC");
     let target = std::env::var("TARGET").unwrap();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -32,15 +35,21 @@ fn main() {
             (src.clone(), build_svt(&src, &build, &target, &cache))
         }
         None => {
-            let root = cache.join(format!("svt-av1-{}-{target}", &COMMIT[..12]));
+            let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+            let patches = patches(&manifest.join("patches"));
+            let name = format!("svt-av1-{}-{}-{target}", &COMMIT[..12], patches_hash(&patches));
+            let root = cache.join(&name);
             let done = root.join("built");
             if !done.exists() {
                 // Built in a folder of its own and renamed when whole, so two builds at once
                 // (other worktrees) never use a half-built one.
-                let part = cache.join(format!("svt-av1-{}-{target}.part-{}", &COMMIT[..12], std::process::id()));
+                let part = cache.join(format!("{name}.part-{}", std::process::id()));
                 let _ = std::fs::remove_dir_all(&part);
                 std::fs::create_dir_all(&part).unwrap();
                 fetch(&part.join("src"));
+                for p in &patches {
+                    run(Command::new("git").arg("-C").arg(part.join("src")).args(["apply", "--whitespace=nowarn"]).arg(p), &format!("applying {}", p.display()));
+                }
                 build_svt(&part.join("src"), &part.join("build"), &target, &cache);
                 std::fs::write(part.join("built"), COMMIT).unwrap();
                 if std::fs::rename(&part, &root).is_err() {
@@ -66,10 +75,38 @@ fn run(cmd: &mut Command, what: &str) {
     assert!(status.success(), "{what} failed ({status})");
 }
 
-/// SVT-AV1's tagged source, checked against the pinned commit.
+/// Panoram's changes to SVT-AV1 (patches/*.patch), in name order.
+fn patches(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch")).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// The first 8 hex digits of a hash over the patches' names and bytes (line endings as LF, so a
+/// checkout that writes CRLF names the same build).
+fn patches_hash(patches: &[PathBuf]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for p in patches {
+        h.update(p.file_name().unwrap().to_string_lossy().as_bytes());
+        h.update([0]);
+        let bytes: Vec<u8> = std::fs::read(p).unwrap().into_iter().filter(|&b| b != b'\r').collect();
+        h.update(&bytes);
+        h.update([0]);
+    }
+    format!("{:x}", h.finalize())[..8].to_string()
+}
+
+/// SVT-AV1's tagged source, checked against the pinned commit. Checked out with LF line endings
+/// whatever git's settings, so the patches apply everywhere.
 fn fetch(src: &Path) {
     run(
-        Command::new("git").args(["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", TAG, REPO]).arg(src),
+        Command::new("git")
+            .args(["-c", "advice.detachedHead=false", "-c", "core.autocrlf=false", "-c", "core.eol=lf"])
+            .args(["clone", "--quiet", "--depth", "1", "--branch", TAG, REPO])
+            .arg(src),
         "fetching SVT-AV1",
     );
     let head = Command::new("git").arg("-C").arg(src).args(["rev-parse", "HEAD"]).output().expect("reading SVT-AV1's commit");

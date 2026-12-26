@@ -3,3 +3,4 @@ scripts/linux-test/Dockerfile text eol=lf
 src/widgets/addon/testdata/** -text
 THIRD-PARTY-NOTICES.txt text eol=lf
 notices/** text eol=lf
+av1/patches/*.patch -text
