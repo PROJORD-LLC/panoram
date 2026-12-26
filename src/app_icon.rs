@@ -1,19 +1,14 @@
-//! Panoram's app icon: Pano's orb in its blue resting state, drawn by orb.rs itself and caught at
-//! a moment of its own idle wobble (`BUBBLY` says which). Every icon file comes from
-//! here: `assets/panoram.ico` (Windows: the program, its shortcut and the tray, through build.rs),
-//! `assets/panoram-256.png` (the window, the Linux desktop icon and tray, the macOS menu bar) and
-//! `assets/panoram-1024.png` (the macOS app's icns, made by release.yml), and
-//! `assets/panoram-bubble.svg`, the same orb as a vector picture for web pages (within a few
-//! levels of the 1024 px picture; only anti-aliased edge pixels differ more).
+//! Pano's orb in its blue resting state as a picture, drawn by orb.rs itself and caught at a moment
+//! of its own idle wobble (`BUBBLY` says which): `assets/panoram-bubble.svg`, a vector picture for
+//! web pages (within a few levels of the orb at 1024 px; only anti-aliased edge pixels differ more).
+//! The app icon is the Panoram mark, not the orb: `assets/panoram.ico`, `panoram-256.png` and
+//! `panoram-1024.png` are kept as drawn files and nothing here writes them.
 //!
 //! Run it after a change to the orb's look or colours:
 //! `PANORAM_ICON_OUT=assets cargo test --profile quick app_icon -- --ignored`.
 
 use crate::orb::{Look, Orb};
-use image::RgbaImage;
 
-/// The sizes in the Windows icon (Explorer, the taskbar, the tray at 100% to 250% scaling).
-const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 /// Half the icon's width, in the orb's own units (its radius is `ORB_R`, 16): from 64 px up the
 /// orb fills about four fifths of the square, with room for its soft glow.
 const HALF: f32 = 20.0;
@@ -57,53 +52,6 @@ fn moment(share: f32) -> f32 {
     times.min_by(|&a, &b| (out_of_round(&orb, a) - want).abs().total_cmp(&(out_of_round(&orb, b) - want).abs())).unwrap()
 }
 
-/// How a size is framed: half its width, and where the glow has faded out by (both in the orb's
-/// units). Small icons drop most of the glow and grow the orb into its room, so they read as a
-/// crisp bubble rather than a blur.
-fn framing(size: u32) -> (f32, f32, f32) {
-    match size {
-        0..=32 => (17.5, 16.8, 17.5),
-        33..=48 => (18.5, 17.0, 18.5),
-        _ => (HALF, HALF - 3.0, HALF - 0.5),
-    }
-}
-
-/// The orb at `t`, `size` pixels square, transparent round it. Each pixel is the average of
-/// `ss` x `ss` samples of the orb's own paint. The bar works its edge out in 128 directions,
-/// plenty at its size; here each sample is moved along its direction so the orb's edge falls
-/// on the same edge smoothed between them.
-fn render(t: f32, size: u32) -> RgbaImage {
-    let ss: u32 = if size <= 64 { 8 } else { 4 };
-    let (half, fade_from, fade_to) = framing(size);
-    let orb = orb_at(t);
-    let px = (size * ss) as f32;
-    let f = orb.frame(&look(t, px, half));
-    let unit = px / (2.0 * half);
-    let centre = px / 2.0;
-    let n = (ss * ss) as f32;
-    RgbaImage::from_fn(size, size, |x, y| {
-        let mut acc = [0f32; 4];
-        for j in 0..ss {
-            for i in 0..ss {
-                let (ox, oy) = ((x * ss + i) as f32 + 0.5 - centre, (y * ss + j) as f32 + 0.5 - centre);
-                let (stepped, smooth) = f.edge_pair(ox, oy);
-                let k = stepped / smooth;
-                let (mut c, mut a) = ([0f32; 3], 0f32);
-                f.paint(centre + ox * k, centre + oy * k, 1.0, &mut c, &mut a);
-                let rho = ox.hypot(oy) / unit;
-                a *= 1.0 - crate::ease::smoothstep(fade_from, fade_to, rho);
-                for k in 0..3 {
-                    acc[k] += c[k] * a;
-                }
-                acc[3] += a;
-            }
-        }
-        let a = acc[3] / n;
-        let ch = |v: f32| if acc[3] > 0.0 { (v / acc[3]).round().clamp(0.0, 255.0) as u8 } else { 0 };
-        image::Rgba([ch(acc[0]), ch(acc[1]), ch(acc[2]), (a * 255.0).round().clamp(0.0, 255.0) as u8])
-    })
-}
-
 /// The resting orb as the bar has it at `t`: stepped frame by frame, so its rim's sweep is where
 /// the bar would have it.
 fn orb_at(t: f32) -> Orb {
@@ -139,15 +87,15 @@ fn stops(colour: &str, r: f32, from: f32, to: f32, n: usize, f: impl Fn(f32) -> 
         .collect()
 }
 
-/// The same orb at `t` as an SVG, 40 x 40 units (HALF each side of the centre, so the large
-/// PNGs' framing), drawn the way orb.rs paints it at rest:
-/// - the outline: the frame's edge, smoothed between directions as [`render`] does;
+/// The same orb at `t` as an SVG, 40 x 40 units (HALF each side of the centre), drawn the way
+/// orb.rs paints it at rest:
+/// - the outline: the frame's edge, smoothed between orb.rs's 128 directions;
 /// - the body: the orb's colour, then its highlight towards the rim and its third colour on the
 ///   rim's far side, each a gradient over one of orb.rs's 128 directions, sized to that
 ///   direction's edge and as strong as the rim's sweep there; then the white shine; all at the
 ///   paint's 96%;
 /// - the glow: each direction's colour, fading out from its edge as orb.rs fades it (a mask),
-///   then faded before the square's edge as [`render`] does. It starts a hair inside the edge,
+///   then faded before the square's edge. It starts a hair inside the edge,
 ///   under the body, so the outline's smoothed pixels sit over it as the paint's do.
 /// Gradients are straight lines between stops, so the smooth curves are sampled finely. The
 /// wedges share their corners exactly and are drawn without smoothing, so no seams show.
@@ -215,42 +163,7 @@ fn svg(t: f32) -> String {
     o + "\n"
 }
 
-/// The smallest PNG the image library makes (best compression, each row's filter chosen),
-/// the same pixels as any other setting. The committed icons were then squeezed further,
-/// pixel for pixel the same, by re-filtering each row and recompressing (Dec 23, 2026).
-fn png(img: &RgbaImage) -> Vec<u8> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::ImageEncoder;
-    let mut out = Vec::new();
-    PngEncoder::new_with_quality(&mut out, CompressionType::Best, FilterType::Adaptive)
-        .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
-        .unwrap();
-    out
-}
-
-/// A Windows icon holding each size as a PNG (Windows Vista and later read these).
-fn ico(images: &[RgbaImage]) -> Vec<u8> {
-    let pngs: Vec<Vec<u8>> = images.iter().map(png).collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0, 0, 1, 0]);
-    out.extend_from_slice(&(images.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * images.len() as u32;
-    for (img, data) in images.iter().zip(&pngs) {
-        let side = |v: u32| if v >= 256 { 0 } else { v as u8 };
-        out.extend_from_slice(&[side(img.width()), side(img.height()), 0, 0]);
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        offset += data.len() as u32;
-    }
-    for data in &pngs {
-        out.extend_from_slice(data);
-    }
-    out
-}
-
-/// Writes every icon file into `PANORAM_ICON_OUT` (the repo's `assets` to replace them).
+/// Writes the orb picture into `PANORAM_ICON_OUT` (the repo's `assets` to replace them).
 #[test]
 #[ignore]
 fn app_icon() {
@@ -259,9 +172,5 @@ fn app_icon() {
     let share = std::env::var("PANORAM_ICON_BUBBLY").ok().and_then(|v| v.parse().ok()).unwrap_or(BUBBLY);
     let t = moment(share);
     println!("the orb at t = {t:.3} s, {:.1}% out of round", out_of_round(&Orb::default(), t) * 100.0);
-    let set: Vec<RgbaImage> = ICO_SIZES.iter().map(|&s| render(t, s)).collect();
-    std::fs::write(out.join("panoram.ico"), ico(&set)).unwrap();
-    std::fs::write(out.join("panoram-256.png"), png(&render(t, 256))).unwrap();
-    std::fs::write(out.join("panoram-1024.png"), png(&render(t, 1024))).unwrap();
     std::fs::write(out.join("panoram-bubble.svg"), svg(t)).unwrap();
 }
