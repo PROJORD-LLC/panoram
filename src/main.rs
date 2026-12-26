@@ -85,6 +85,7 @@ mod looks;
 mod media;
 mod meter;
 mod name;
+mod notices;
 mod now;
 mod input_gate;
 mod other_apps;
@@ -784,6 +785,8 @@ impl App {
         // The one list of what's installed (items.rs): adopted the first time, removals cut short
         // finished, and what nobody owns swept, in the background.
         items::start();
+        // The licences of others' work in Panoram, on disk beside its data (notices.rs).
+        std::thread::spawn(notices::keep);
         // "Can interrupt" (interruptions.rs): scheduled alerts fire, and the one connection to
         // Projord for live ones opens only while an allowed connector needs it.
         interruptions::start();

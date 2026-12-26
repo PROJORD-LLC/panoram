@@ -213,6 +213,10 @@ the files are there. The workflow signs the release list with the `UPDATE_SIGNIN
 
 [MIT](LICENSE) © 2026 PROJORD LLC
 
+Every copy of Panoram carries [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt): the copyright notice
+and licence of each model, dictionary, font and crate in it made by others, made by
+`scripts/third-party-notices.mjs`. Panoram keeps a copy in its data folder.
+
 The app embeds the [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors,
 used under the SIL Open Font License 1.1 (see [assets/fonts/Inter-LICENSE.txt](assets/fonts/Inter-LICENSE.txt)).
 

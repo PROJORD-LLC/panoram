@@ -16,6 +16,10 @@ if [ -d models ]; then
     cp "$f" "$data/$f"
   done)
 fi
+# The licences of others' work in Panoram, in its data folder, where Panoram keeps it current.
+notices="${XDG_DATA_HOME:-$HOME/.local/share}/Panoram"
+mkdir -p "$notices"
+install -m 644 THIRD-PARTY-NOTICES.txt "$notices/THIRD-PARTY-NOTICES.txt"
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 sed "s|^Exec=.*|Exec=$HOME/.local/bin/Panoram %u|" panoram.desktop > "$HOME/.local/share/applications/panoram.desktop"
 # panoram:// links open Panoram.

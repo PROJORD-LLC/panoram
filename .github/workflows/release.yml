@@ -56,7 +56,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]  # paths below don't apply to tags: a tag always builds and ships
-    paths: ["src/**", "Cargo.*", "build.rs", "assets/**", ".github/workflows/release.yml"]
+    paths: ["src/**", "Cargo.*", "build.rs", "assets/**", "notices/**", "THIRD-PARTY-NOTICES.txt", ".github/workflows/release.yml"]
 
 permissions:
   contents: write
@@ -77,6 +77,11 @@ jobs:
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
       - run: cargo build --release --locked
+      # THIRD-PARTY-NOTICES.txt, built into every copy, must be what the script makes from today's
+      # crates and notices/components.json, for all three systems (scripts/third-party-notices.mjs).
+      - name: Third-party notices are current
+        shell: bash
+        run: node scripts/third-party-notices.mjs --check
       # Also the island bar's snapshot gate (src/bar_snapshots.rs): its states, drawn here, must
       # match tests/bar, as on macOS and Linux. What this machine drew is kept below.
       - run: cargo test --release --locked
@@ -142,6 +147,8 @@ jobs:
             target/aarch64-apple-darwin/release/Panoram target/x86_64-apple-darwin/release/Panoram
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > $APP/Contents/Info.plist
+          # The licences of others' work in Panoram (also built into the program, notices.rs).
+          cp THIRD-PARTY-NOTICES.txt $APP/Contents/Resources/
           # The login item SMAppService registers (src/autostart.rs), signed with the app.
           mkdir -p $APP/Contents/Library/LaunchAgents
           cp packaging/macos/com.projord.panoram.agent.plist $APP/Contents/Library/LaunchAgents/
@@ -317,6 +324,7 @@ jobs:
           cp assets/panoram-logo.svg Panoram/panoram.svg
           cp packaging/linux/panoram.desktop packaging/linux/install.sh Panoram/
           cp LICENSE Panoram/ 2>/dev/null || true
+          cp THIRD-PARTY-NOTICES.txt Panoram/
           tar -czf Panoram-Linux-x86_64-update.tar.gz Panoram
           # The full one: the same, with the models beside the program.
           Panoram/Panoram --fetch-models Panoram/models
