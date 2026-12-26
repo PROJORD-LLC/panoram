@@ -935,7 +935,7 @@ fn edit_distance(a: &[String], b: &[String]) -> usize {
 
 /// 16-bit mono WAV samples as numbers from -1 to 1 (the test clips are 16 kHz).
 /// 16 kHz mono 16-bit PCM.
-fn write_wav(path: &Path, pcm: &[f32]) -> Result<()> {
+pub(crate) fn write_wav(path: &Path, pcm: &[f32]) -> Result<()> {
     let data: Vec<u8> = pcm.iter().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
     let mut b = Vec::with_capacity(44 + data.len());
     b.extend_from_slice(b"RIFF");

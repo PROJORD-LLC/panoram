@@ -130,6 +130,7 @@ mod moments;
 mod tone;
 mod usage_notice;
 mod heard_fixes;
+mod hearing_tools;
 mod corrections;
 mod taskbar_thumb;
 mod interrupt;
@@ -567,6 +568,23 @@ fn main() -> eframe::Result {
         match sleep::wake_bench() {
             Ok(s) => println!("{s}"),
             Err(e) => println!("wake bench failed: {e:#}"),
+        }
+        return Ok(());
+    }
+    if matches!(std::env::args().nth(1).as_deref(), Some("--say-lines" | "--hear-list" | "--speech-quantize")) {
+        let a: Vec<String> = std::env::args().collect();
+        let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
+        let r = match arg(1) {
+            "--say-lines" => hearing_tools::say_lines(arg(2), arg(3)),
+            "--hear-list" => hearing_tools::hear_list(arg(2), arg(3)),
+            _ => hearing_tools::quantize(arg(2), arg(3), a.get(4).map(String::as_str).unwrap_or(hearing_tools::DEFAULT_KIND)),
+        };
+        match r {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                println!("{} failed: {e:#}", arg(1));
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
