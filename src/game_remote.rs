@@ -1,9 +1,11 @@
 //! projord-game played from Projord's servers, for a computer whose graphics card can't take a
 //! step in time (game.rs measures it).
 //!
-//! Projord's account service grants a few minutes of play at a time (`POST /api/game/session`,
-//! counted as usage with a paid plan or credits) and answers with the server's address and a
-//! ticket for it. Panoram then keeps one WebSocket open to that server: each step it sends the
+//! Projord's account service starts a session (`POST /api/game/session`) once the account's paid
+//! plan or credits can cover it, and answers with the server's address and a ticket for it. Play is
+//! billed by use: the server counts the steps it answers and reports them to the account service
+//! itself, and when the credits or the budget run out it says so and closes, and play hands back
+//! with its words. Panoram keeps one WebSocket open to that server: each step it sends the
 //! newest small frame (a JPEG at the model's size) and the server sends back the model's outputs
 //! for it, which game.rs turns into keys and mouse moves exactly as it does for the model run here.
 //! The server keeps the frames only in memory while it answers and stores none of them.
@@ -16,7 +18,6 @@ use crate::game::{Decision, Manifest};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::json;
 use std::net::TcpStream;
-use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,20 +25,19 @@ use std::time::{Duration, Instant};
 const SESSION_PATH: &str = "/api/game/session";
 /// How long the server may take to say it's ready (a cold start measured 4 to 6 s).
 const READY_WAIT: Duration = Duration::from_secs(20);
-/// A grant is renewed this long before it ends.
-const RENEW_BEFORE: Duration = Duration::from_secs(45);
-/// A connection kept between autoplay calls is used again only with this long left on its grant.
+/// A connection kept between autoplay calls is used again only within this long of its last frame
+/// (the server closes a session after 30 s without one).
 const KEEP_FOR: Duration = Duration::from_secs(20);
 /// The JPEG quality frames are sent at.
 const QUALITY: u8 = 85;
 
-/// A grant from Projord's account service.
+/// A session from Projord's account service.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grant {
     pub sid: String,
     pub url: String,
     pub ticket: String,
-    /// When the grant ends, in seconds since 1970.
+    /// Until when the ticket opens the session, in seconds since 1970.
     pub exp: i64,
     pub at: String,
     pub cloud: String,
@@ -54,10 +54,6 @@ impl Grant {
         }
         Ok(g)
     }
-
-    fn left(&self) -> Duration {
-        Duration::from_secs(self.exp.saturating_sub(crate::now::secs()).max(0) as u64)
-    }
 }
 
 /// Whether `url` is a game server Projord runs: a secure WebSocket at Modal or at a RunPod pod's
@@ -73,19 +69,12 @@ pub fn server_url(url: &str) -> bool {
     label_ok(&host, ".modal.run") || label_ok(&host, ".proxy.runpod.net")
 }
 
-/// Asks Projord's account service for a grant: a new session, or more minutes for the one in use
-/// (`sid` and the server it's on, `at`).
-fn ask(sid: Option<&str>, at: Option<&str>) -> Result<Grant> {
+/// Asks Projord's account service for a new session.
+fn ask() -> Result<Grant> {
     if !crate::account::is_signed_in() {
         bail!("playing from Projord's servers needs a signed-in Projord account");
     }
-    let mut body = json!({});
-    if let Some(s) = sid {
-        body["sid"] = s.into();
-    }
-    if let Some(a) = at {
-        body["at"] = a.into();
-    }
+    let body = json!({});
     let got = crate::account::api(crate::account::Method::Post, SESSION_PATH, Some(&body))
         .timeout(Duration::from_secs(20))
         .unreachable(|e| anyhow!("Couldn't reach Projord's servers ({e})."))
@@ -133,9 +122,9 @@ fn connect(g: &Grant) -> Result<(Socket, TcpStream)> {
 #[derive(Debug, PartialEq)]
 pub enum Said {
     Ready { manifest: Box<Manifest> },
-    TicketOk,
-    TicketRefused,
-    Expired,
+    /// Play stopped on the server's side (the credits or the budget ran out, or usage couldn't be
+    /// counted), in words for the person.
+    Stopped { message: String },
     Other,
 }
 
@@ -146,9 +135,9 @@ pub fn said(text: &str) -> Said {
             Some(m) => Said::Ready { manifest: Box::new(m) },
             None => Said::Other,
         },
-        Some("ticket_ok") => Said::TicketOk,
-        Some("ticket_refused") => Said::TicketRefused,
-        Some("expired") => Said::Expired,
+        Some("stopped") => Said::Stopped {
+            message: v["message"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or("Play from Projord's servers stopped.").chars().take(300).collect(),
+        },
         _ => Said::Other,
     }
 }
@@ -208,30 +197,31 @@ pub struct Remote {
     /// The newest frame whose answer was used: an older answer arriving late is dropped.
     newest: u32,
     reset: bool,
-    renewing: Option<Receiver<Result<Grant>>>,
-    /// Why the grant couldn't be renewed; play ends with it when the grant runs out.
-    renew_failed: Option<String>,
+    /// When the last frame went out (a kept connection is used again only soon after).
+    used: Instant,
+    /// Why the server stopped play, when it did: final, so play hands back instead of connecting again.
+    stopped: Option<String>,
     picker: crate::game::Picker,
     instruction: String,
 }
 
-/// The connection kept between autoplay calls while its grant lasts, so the next call starts
-/// without a new grant or a server's start.
+/// The connection kept between autoplay calls for a little while, so the next call starts without
+/// a new session or a server's start.
 static KEPT: Mutex<Option<Remote>> = Mutex::new(None);
 
 impl Remote {
-    /// A connection for `instruction`: the one kept from the last call when it still has time,
-    /// else a new grant and server.
+    /// A connection for `instruction`: the one kept from the last call when it was used moments
+    /// ago, else a new session and server.
     pub fn open(instruction: &str) -> Result<Remote> {
         let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(mut r) = kept.filter(|r| r.grant.left() > KEEP_FOR) {
+        if let Some(mut r) = kept.filter(|r| r.used.elapsed() < KEEP_FOR) {
             if r.ws.send(tungstenite::Message::text(json!({ "type": "instruction", "text": instruction }).to_string())).is_ok() {
                 r.reset = true;
                 r.instruction = instruction.to_string();
                 return Ok(r);
             }
         }
-        let g = ask(None, None)?;
+        let g = ask()?;
         Self::start(g, instruction)
     }
 
@@ -245,7 +235,10 @@ impl Remote {
             match ws.read() {
                 Ok(tungstenite::Message::Text(t)) => {
                     if let Said::Ready { manifest } = said(t.as_str()) {
-                        return Ok(Remote { manifest: *manifest, grant: g, ws, clock, seq: 0, newest: 0, reset: true, renewing: None, renew_failed: None, picker: crate::game::Picker::new(), instruction: instruction.to_string() });
+                        return Ok(Remote { manifest: *manifest, grant: g, ws, clock, seq: 0, newest: 0, reset: true, used: Instant::now(), stopped: None, picker: crate::game::Picker::new(), instruction: instruction.to_string() });
+                    }
+                    if let Said::Stopped { message } = said(t.as_str()) {
+                        bail!("{message}");
                     }
                 }
                 Ok(tungstenite::Message::Close(c)) => bail!("{}", closed(c.as_ref().map(|c| u16::from(c.code)))),
@@ -258,13 +251,17 @@ impl Remote {
         }
     }
 
-    /// A new connection for the same session after the old one broke: the earlier frames start
-    /// again.
+    /// A new session after the connection broke: the earlier frames start again.
     pub fn reconnect(&mut self) -> Result<()> {
-        let g = ask(Some(&self.grant.sid), None)?;
+        let g = ask()?;
         let fresh = Self::start(g, &self.instruction)?;
         *self = fresh;
         Ok(())
+    }
+
+    /// Why the server stopped play, when it did (then play hands back rather than connect again).
+    pub fn stopped(&self) -> Option<&str> {
+        self.stopped.as_deref()
     }
 
     /// Which cloud is playing: "modal" or "runpod".
@@ -279,7 +276,6 @@ impl Remote {
 
     /// Sends the newest frame (the model's width x height x 3 bytes).
     pub fn send(&mut self, rgb: &[u8]) -> Result<()> {
-        self.renew()?;
         let (w, h) = (self.manifest.width, self.manifest.height);
         if rgb.len() != (w * h * 3) as usize {
             bail!("frame is {} bytes, not {w}x{h}", rgb.len());
@@ -287,6 +283,7 @@ impl Remote {
         self.seq = self.seq.wrapping_add(1).max(1);
         let msg = frame_message(self.seq, self.reset, &jpeg(rgb, w, h)?);
         self.reset = false;
+        self.used = Instant::now();
         self.ws.send(tungstenite::Message::binary(msg)).map_err(|e| anyhow!("Projord's game server stopped answering: {e}"))
     }
 
@@ -309,15 +306,19 @@ impl Remote {
                     self.newest = seq;
                     return self.picker.decide(&self.manifest, &out).map(Some);
                 }
-                Ok(tungstenite::Message::Text(t)) => match said(t.as_str()) {
-                    Said::TicketOk => self.renew_failed = None,
-                    Said::TicketRefused => self.renew_failed = Some("Projord's game server refused the renewed ticket".into()),
-                    Said::Expired => bail!("{}", self.renew_failed.clone().unwrap_or_else(|| "the time granted on Projord's servers ran out".into())),
-                    _ => {}
-                },
+                Ok(tungstenite::Message::Text(t)) => {
+                    if let Said::Stopped { message } = said(t.as_str()) {
+                        self.stopped = Some(message.clone());
+                        bail!("{message}");
+                    }
+                }
                 Ok(tungstenite::Message::Close(c)) => {
-                    let why = closed(c.as_ref().map(|c| u16::from(c.code)));
-                    bail!("{}", self.renew_failed.clone().unwrap_or(why))
+                    let code = c.as_ref().map(|c| u16::from(c.code));
+                    let why = self.stopped.clone().unwrap_or_else(|| closed(code));
+                    if matches!(code, Some(4006 | 4007)) {
+                        self.stopped = Some(why.clone());
+                    }
+                    bail!("{why}")
                 }
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(None),
@@ -326,50 +327,10 @@ impl Remote {
         }
     }
 
-    /// Renews the grant shortly before it ends, on a thread of its own so play doesn't wait for
-    /// it; the new ticket goes to the server as soon as it's here.
-    fn renew(&mut self) -> Result<()> {
-        if let Some(rx) = &self.renewing {
-            match rx.try_recv() {
-                Ok(Ok(g)) if g.at == self.grant.at && g.sid == self.grant.sid => {
-                    self.renewing = None;
-                    self.ws.send(tungstenite::Message::text(json!({ "type": "ticket", "ticket": g.ticket }).to_string())).map_err(|e| anyhow!("Projord's game server stopped answering: {e}"))?;
-                    self.grant.exp = g.exp;
-                    self.grant.ticket = g.ticket;
-                }
-                // The session moved to another server (the one in use is stopping): play goes on
-                // there, its earlier frames starting again.
-                Ok(Ok(g)) => {
-                    self.renewing = None;
-                    *self = Self::start(g, &self.instruction)?;
-                }
-                Ok(Err(e)) => {
-                    self.renewing = None;
-                    self.renew_failed = Some(format!("{e:#}"));
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.renewing = None,
-            }
-        } else if self.renew_failed.is_none() && self.grant.left() < RENEW_BEFORE {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let (sid, at) = (self.grant.sid.clone(), self.grant.at.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(ask(Some(&sid), Some(&at)));
-            });
-            self.renewing = Some(rx);
-        }
-        if let Some(e) = &self.renew_failed {
-            if self.grant.left().is_zero() {
-                bail!("{e}");
-            }
-        }
-        Ok(())
-    }
-
-    /// Play stopped: the connection is kept for the next autoplay call while its grant has time,
-    /// else closed.
+    /// Play stopped: the connection is kept for the next autoplay call for a little while (the
+    /// server bills only the steps it answers, so a kept connection costs nothing), else closed.
     pub fn finish(mut self) {
-        if self.grant.left() > KEEP_FOR && self.renew_failed.is_none() {
+        if self.used.elapsed() < KEEP_FOR && self.stopped.is_none() {
             *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self);
             return;
         }
@@ -382,10 +343,11 @@ impl Remote {
 fn closed(code: Option<u16>) -> String {
     match code {
         Some(4001) => "Projord's game server refused the ticket".into(),
-        Some(4002) => "the time granted on Projord's servers ran out".into(),
         Some(4003) => "projord-game isn't on Projord's servers yet".into(),
         Some(4004) => "Projord's game server closed an idle connection".into(),
         Some(4005) => "Projord's game server couldn't read a frame".into(),
+        Some(4006) => "play from Projord's servers stopped: the credits or the monthly budget ran out".into(),
+        Some(4007) => "play from Projord's servers stopped: Projord's account service couldn't be reached to count it".into(),
         _ => "Projord's game server closed the connection".into(),
     }
 }
@@ -465,8 +427,12 @@ mod tests {
         assert!(matches!(said(&v.to_string()), Said::Ready { .. }));
         v["manifest"]["arch"] = 99.into();
         assert_eq!(said(&v.to_string()), Said::Other);
-        assert_eq!(said(r#"{"type":"ticket_ok","exp":5}"#), Said::TicketOk);
-        assert_eq!(said(r#"{"type":"expired"}"#), Said::Expired);
+        assert_eq!(
+            said(r#"{"type":"stopped","code":"needs_plan_or_credits","message":"Playing games from Projord's servers comes with a paid plan or credits."}"#),
+            Said::Stopped { message: "Playing games from Projord's servers comes with a paid plan or credits.".into() }
+        );
+        assert_eq!(said(r#"{"type":"stopped","code":"x","message":" "}"#), Said::Stopped { message: "Play from Projord's servers stopped.".into() });
+        assert_eq!(said(r#"{"type":"ticket_ok","exp":5}"#), Said::Other);
         assert_eq!(said("not json"), Said::Other);
     }
 

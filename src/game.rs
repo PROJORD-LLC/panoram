@@ -1094,6 +1094,10 @@ mod imp {
             if let Some(e) = failed {
                 held.release(&mut enigo);
                 chunk = None;
+                // The server stopped play (the credits or the budget ran out): that's final, said as is.
+                if let Some(why) = remote.stopped() {
+                    break Why::Failed(why.to_string());
+                }
                 if reconnected || cancel.load(Ordering::Relaxed) {
                     break Why::Failed(format!("{e:#}"));
                 }
