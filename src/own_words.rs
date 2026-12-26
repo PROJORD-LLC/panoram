@@ -116,6 +116,18 @@ thread_local! {
     static TEST_LIST: std::cell::RefCell<List> = std::cell::RefCell::new(List::default());
 }
 
+/// Forgets every pronunciation kept and the file's key ("Delete my data").
+pub fn forget_all() {
+    end_trial();
+    if cfg!(test) {
+        TEST_LIST.with(|l| *l.borrow_mut() = List::default());
+        return;
+    }
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(List::default());
+    forget_file(&path());
+}
+
 /// Keeps how a word is said, replacing what was kept for it.
 pub fn set(word: &str, sounds: &str, name: bool) {
     let w = Word { word: word.to_string(), sounds: sounds.to_string(), name };
@@ -285,6 +297,10 @@ mod tests {
         keep_name("Omar");
         assert_eq!(sounds_of("Muhammad"), None);
         assert_eq!(sounds_of("priya").as_deref(), Some("pɹˈija"));
+        // "Delete my data" forgets every word.
+        forget_all();
+        assert_eq!(sounds_of("priya"), None);
+        set("Priya", "pɹˈija", false);
         // The name goes first.
         set("Omar", "ʔˈumar", true);
         assert_eq!(TEST_LIST.with(|l| l.borrow().words[0].word.clone()), "Omar");

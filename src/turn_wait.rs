@@ -351,6 +351,20 @@ fn with<T>(save: bool, f: impl FnOnce(&mut Memory) -> T) -> T {
     out
 }
 
+/// Forgets every pause learned, the file and its key ("Delete my data"): waits start again
+/// from the starting point.
+pub fn forget_all() {
+    if cfg!(test) {
+        TEST_MEMORY.with(|m| *m.borrow_mut() = None);
+        return;
+    }
+    let mut g = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(Memory { pauses: Pauses::default(), closes: VecDeque::new(), key: None });
+    lock::shred(&path());
+    lock::shred(&path().with_extension("part"));
+    let _ = crate::vault::delete(KEY_ENTRY);
+}
+
 /// Starts the tests' pauses again from the starting point.
 #[cfg(test)]
 pub fn reset_for_test() {
@@ -801,5 +815,8 @@ mod tests {
             continued(at);
         }
         assert!(wait(Kind::Talk, 1500, None) > before);
+        // "Delete my data" forgets it: the wait is the starting point again.
+        forget_all();
+        assert_eq!(wait(Kind::Talk, 1500, None), before);
     }
 }

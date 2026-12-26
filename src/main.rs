@@ -899,8 +899,8 @@ impl App {
         self.cfg.save();
     }
 
-    /// Deletes everything this computer sent to Projord's usage database and turns sharing off
-    /// ("delete my data" by voice). The terms agreement is kept (by law): it
+    /// Deletes everything this computer sent to Projord's usage database, forgets what Pano
+    /// learned here (pauses, pronunciations) and turns sharing off ("delete my data" by voice). The terms agreement is kept (by law): it
     /// stays tied to the id it was given under.
     fn delete_data(&mut self, ctx: &egui::Context) {
         let (ctx, bar) = (ctx.clone(), self.ui.clone());
@@ -919,6 +919,9 @@ impl App {
         let sent_any = !std::mem::take(&mut self.cfg.install_id).is_empty();
         // Every item's Can interrupt goes too, here and in the account (interruptions.rs).
         interruptions::revoke_all();
+        // What Pano learned on this computer goes too: how they pause and how they say words.
+        turn_wait::forget_all();
+        own_words::forget_all();
         self.set_share_usage(false);
         self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         self.cfg.save();
