@@ -98,7 +98,8 @@ pub fn post_gemini(s: &RunSettings, model: &str, body: &Value) -> Result<Value> 
 }
 
 /// One shared HTTP client for the whole app. It keeps finished connections open, so later
-/// requests skip the DNS lookup and TLS handshake (~100-300 ms each).
+/// requests skip the DNS lookup and TLS handshake (~100-300 ms each). A status that isn't 2xx is
+/// an answer, not an error; requests that want their own time limit use [`timed`].
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
@@ -106,9 +107,15 @@ pub(crate) fn agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(240)))
             .max_idle_age(Duration::from_secs(120))
+            .user_agent(concat!("Panoram/", env!("CARGO_PKG_VERSION")))
             .build();
         ureq::Agent::new_with_config(cfg)
     })
+}
+
+/// A request on the shared client ([`agent`]) with its own time limit.
+pub(crate) fn timed<B>(req: ureq::RequestBuilder<B>, timeout: Duration) -> ureq::RequestBuilder<B> {
+    req.config().timeout_global(Some(timeout)).build()
 }
 
 /// Open (or refresh) a connection to the provider in the background, so the next real request
@@ -127,10 +134,7 @@ static LAST_WARM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 pub fn warm_up() {
     use std::sync::atomic::Ordering;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = crate::now::secs().max(0) as u64;
     if now.saturating_sub(LAST_WARM.load(Ordering::Relaxed)) < 20 {
         return;
     }
