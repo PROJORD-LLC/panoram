@@ -17,7 +17,6 @@ impl Bar {
             target: (0.0, 0.0, circle, circle),
             shown: false,
             closing: false,
-            collapsed: None,
             leaving: false,
             grow_in: 1.0,
             shrink: 0.0,
@@ -971,20 +970,9 @@ impl Bar {
                 Grow::Both => an.ax - tw / 2.0,
                 Grow::Left => an.ax - tw,
             };
+            // Growing and shrinking alike, from its anchored corner (owner, Dec 26, 2026): back to
+            // the circle, it stays where it's anchored.
             let y = if an.top { an.ay } else { an.ay - th };
-            // Shrinking from a bubble to the circle: the circle goes to where the bubble's middle
-            // was, not to its anchored corner. Growing again goes back to the spot.
-            let to_circle = tw <= circle + 0.5 && th <= circle + 0.5;
-            if !to_circle {
-                self.collapsed = None;
-            } else if self.collapsed.is_none_or(|(at, _, _)| at != an) {
-                let bigger = self.w.p > circle * 1.3 || self.h.p > circle * 1.3;
-                self.collapsed = bigger.then(|| (an, self.x.p + self.w.p / 2.0, self.y.p + self.h.p / 2.0));
-            }
-            let (x, y) = match self.collapsed {
-                Some((_, cx, cy)) if to_circle => (cx - tw / 2.0, cy - th / 2.0),
-                _ => (x, y),
-            };
             (x.clamp(a.l + g, (a.r - g - tw).max(a.l + g)), y.clamp(a.t + g, (a.b - g - th).max(a.t + g)))
         };
         // Panoram's start: held in the middle as the circle, then off to its spot on the same
@@ -1048,7 +1036,6 @@ impl Bar {
             if self.fade <= 0.0 || self.shrink >= 1.0 {
                 self.shown = false;
                 self.closing = false;
-                self.collapsed = None;
                 self.backdrop = None;
                 self.content = None;
                 self.held = None;

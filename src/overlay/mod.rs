@@ -561,10 +561,6 @@ pub(crate) struct Bar {
     /// On screen at all (from the circle growing in until it has shrunk away).
     shown: bool,
     closing: bool,
-    /// Where the bubble's middle was when it last shrank back to the circle, for the spot it was
-    /// at: the circle settles there instead of in the bubble's anchored corner. Cleared when it
-    /// grows again or the spot changes.
-    collapsed: Option<(Anchor, f32, f32)>,
     /// Panoram is quitting ([`LEAVING`]): it closes and stays closed.
     leaving: bool,
     /// The circle growing in (0 to 1) and shrinking away (0 to 1).

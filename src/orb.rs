@@ -204,7 +204,7 @@ impl Spring {
 const RING_FROM: f32 = 0.5;
 pub(crate) const RING_SHRINK: f32 = 0.17;
 pub(crate) const RING_R: f32 = 21.0;
-pub(crate) const RING_W: f32 = 3.0;
+pub(crate) const RING_W: f32 = 5.0;
 pub(crate) const ORB_R: f32 = 16.0;
 /// How far the orb's glow and waves draw past 1.25 times its radius.
 pub(crate) const GLOW_REACH: f32 = 14.0;
