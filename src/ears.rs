@@ -57,13 +57,12 @@ pub(crate) const MAX_UTTERANCE_S: usize = 20;
 /// stretch of speech while it's still being said, so it's done before the transcription starts
 /// and doesn't share the graphics card with it (voiceprint.rs). Shorter ones are checked at the end.
 const EARLY_CHECK_MS: usize = 2300;
-/// From this chance that the speaker has finished (turn_end.rs), an utterance is acted on; below
-/// it, it's held for the rest. Chosen on the end-of-turn model's held-out test set in Panoram's
-/// eight languages (3,174 clips, about half finished and half broken off, 1,161 of them people and
-/// the rest speech synthesis; projord-ai training/turn_end/export.py measure): of thresholds 0.1 to
-/// 0.9, the fewest wrong calls on every clip (5.2%: 4.7% of unfinished turns acted on, 5.7% of
-/// finished ones held) and on people only (3.5%). Higher holds more finished turns than it saves
-/// unfinished ones; lower acts on more unfinished ones.
+/// Where the end-of-turn model's chance (turn_end.rs) best splits finished from unfinished turns,
+/// on its held-out test set in Panoram's eight languages (3,174 clips, about half finished and half
+/// broken off, 1,161 of them people and the rest speech synthesis; projord-ai
+/// training/turn_end/export.py measure): of thresholds 0.1 to 0.9, the fewest wrong calls on every
+/// clip (5.2%) and on people only (3.5%). Only a starting point: turn_wait.rs reads a chance here
+/// as even odds before it knows the person, and their own outcomes move it from there.
 pub const FINISHED_FROM: f32 = 0.65;
 
 /// A sound rated as no speech that came out as the start of Whisper's prompt is still taken as
@@ -397,8 +396,6 @@ fn run(
     ui.log("Listening. Speech is transcribed on this computer.");
     ui.status("Listening");
 
-    // Returns false to ask the detector to keep listening: the sentence sounds unfinished, so the
-    // next stretch of speech is joined onto it. `last_chance` means no more is coming.
     // Keeps the graphics card at full speed while someone talks, so their words are transcribed
     // without waiting for it to wake (neural/awake.rs). None when speech runs on the processor.
     // Not while a game is using the card: it keeps the card awake already, so pulses would only
@@ -505,7 +502,7 @@ fn run(
             crate::turn_wait::Kind::Talk
         }
     });
-    vad_loop(&rx, rate, running, voice, &mut judge, wake, on_frame, on_early, |utterance, last_chance| {
+    vad_loop(&rx, rate, running, voice, &mut judge, wake, on_frame, on_early, |utterance, _| {
         let closed = std::time::Instant::now();
         let early_check = early.borrow_mut().take();
         // When the words began (the audio ended just now and opens with PREROLL_MS kept from
@@ -628,17 +625,10 @@ fn run(
                     return true;
                 }
                 settle(true, "");
-                // Whether they sound finished, from their voice (turn_end.rs); when that can't
-                // run, the words are taken as finished.
-                let finished = crate::turn_end::finished_chance(&pcm16);
-                if let Some(p) = finished {
-                    ui.trace(format!("sounds finished: {:.0}% likely", p * 100.0));
-                }
-                if !last_chance && finished.is_some_and(|p| p < FINISHED_FROM) {
-                    ui.log(format!("Heard so far: \"{text}\" (waiting for the rest)"));
-                    ui.clear_caption();
-                    false
-                } else {
+                // Whether they'd finished was weighed while the silence grew, from the chance their
+                // voice sounded finished (turn_end.rs), made true for them, and their own pauses
+                // (turn_wait.rs): what was said is acted on.
+                {
                     let over_pano = echo.overlapped(started);
                     // They stopped Pano by talking over it during these words.
                     let talked_over = over_pano

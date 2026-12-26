@@ -18,8 +18,8 @@
 //! way and joins the words (give_way.rs), and that pause is learned as a mid-thought one.
 //!
 //! **No fixed bound.** The longer the silence, the fewer mid-thought pauses lasted that long, so
-//! any chance above zero ends the turn in time: a chance of 0.02 still ends it after about 4.5 s
-//! with only the starting point known. Past every pause kept for the situation, nothing is left on
+//! any chance above zero ends the turn in time: a chance of 0.02 still ends it within a few
+//! seconds with only the starting point known. Past every pause kept for the situation, nothing is left on
 //! the pause side and it ends whatever the chance says. The starting point's pauses run to
 //! [`MAX_FRAMES`], so a chance of exactly zero is ended only by ears.rs's longest utterance.
 //!
@@ -104,6 +104,28 @@ pub struct Pauses {
     early_new: f32,
     /// The usual length of a turn: an average of ln(ms), None before the first.
     turn_ln: Option<f32>,
+    /// How the sound's chance turns out for this person, by tenths of the chance: how many times
+    /// a chance in that range came before an end, and how many before they carried on.
+    #[serde(default = "calib_start")]
+    calib: Vec<[f32; 2]>,
+}
+
+const CALIB_BINS: usize = 10;
+
+/// The model's chance read with its measured split (`ears::FINISHED_FROM`) as even odds: the
+/// starting point before this person's outcomes are known.
+fn starting_chance(p: f32) -> f32 {
+    let logit = |x: f32| (x / (1.0 - x)).ln();
+    let q = p.clamp(1e-6, 1.0 - 1e-6);
+    1.0 / (1.0 + (-(logit(q) - logit(crate::ears::FINISHED_FROM))).exp())
+}
+
+fn calib_start() -> Vec<[f32; 2]> {
+    vec![[0.0; 2]; CALIB_BINS]
+}
+
+fn calib_bin(p: f32) -> usize {
+    ((p.clamp(0.0, 1.0) * CALIB_BINS as f32) as usize).min(CALIB_BINS - 1)
 }
 
 const CELLS: usize = 6;
@@ -128,7 +150,7 @@ fn seed() -> Pauses {
     let total: f32 = mid.iter().sum();
     let per_turn = HE_PAUSES / HE_ENDS_IN_SILENCE * SEED_TURNS;
     mid.iter_mut().for_each(|m| *m *= per_turn / total);
-    Pauses { cells: vec![Cell { ends: SEED_TURNS, mid }; CELLS], ends_all: 0.0, early_new: 0.0, turn_ln: None }
+    Pauses { cells: vec![Cell { ends: SEED_TURNS, mid }; CELLS], ends_all: 0.0, early_new: 0.0, turn_ln: None, calib: calib_start() }
 }
 
 /// The normal distribution's upper tail.
@@ -214,8 +236,31 @@ impl Pauses {
         c.mid.iter_mut().for_each(|m| *m *= DECAY);
         self.ends_all = self.ends_all * DECAY + 1.0;
         self.early_new *= DECAY;
+        self.calib.iter_mut().for_each(|b| b.iter_mut().for_each(|n| *n *= DECAY));
         let x = (speech_ms.max(1) as f32).ln();
         self.turn_ln = Some(self.turn_ln.map_or(x, |u| u * DECAY + x * (1.0 - DECAY)));
+    }
+
+    /// The sound's chance `p`, made true for this person: what chances in its range came before
+    /// for them (ends against carrying on), with the model's own chance weighing as much as one
+    /// of their outcomes, like the starting point. A give-way (they carried on after Pano acted)
+    /// counts against the chance it acted on, so the same chance waits longer next time; chances
+    /// heard in pauses that turned out to be ends raise it, so it waits less for nothing.
+    pub fn calibrated(&self, p: f32) -> f32 {
+        let [ends, carried] = self.calib[calib_bin(p)];
+        (ends + SEED_TURNS * starting_chance(p)) / (ends + carried + SEED_TURNS)
+    }
+
+    /// A chance `p` was followed by an end (`ended`) or by more words.
+    fn chance_was(&mut self, p: f32, ended: bool) {
+        self.calib[calib_bin(p)][if ended { 0 } else { 1 }] += 1.0;
+    }
+
+    /// A chance `p` taken as an end was followed by more words after all.
+    fn chance_carried_on(&mut self, p: f32) {
+        let b = &mut self.calib[calib_bin(p)];
+        b[0] = (b[0] - 1.0).max(0.0);
+        b[1] += 1.0;
     }
 
     /// What was taken as an end in `cell` was a mid-thought pause `gap` frames long after all.
@@ -261,6 +306,8 @@ struct Close {
     cell: usize,
     silence: usize,
     finished_odds: f32,
+    /// The sound's own chance at the cut, before calibration.
+    chance: Option<f32>,
     /// Frames from its last word to the next stretch of speech, once that came.
     resumed: Option<usize>,
     /// Waiting for the rest (ears.rs held it): the next speech carries it on.
@@ -344,7 +391,7 @@ fn read(at: &Path, k: &[u8; 32]) -> Option<Pauses> {
     let d: OnDisk = serde_json::from_slice(&bytes).ok()?;
     let plain = lock::unlock_bytes(k, &b64().decode(d.locked).ok()?).ok()?;
     let p: Pauses = serde_json::from_slice(&plain).ok()?;
-    (p.cells.len() == CELLS && p.cells.iter().all(|c| c.mid.len() == MAX_FRAMES)).then_some(p)
+    (p.cells.len() == CELLS && p.cells.iter().all(|c| c.mid.len() == MAX_FRAMES) && p.calib.len() == CALIB_BINS).then_some(p)
 }
 
 fn write(at: &Path, k: &[u8; 32], p: &Pauses) {
@@ -389,6 +436,8 @@ pub struct Judge<'a> {
     asked_at: usize,
     next_ask: usize,
     finished_odds: f32,
+    /// The chance last asked in this silence, before calibration.
+    chance_now: Option<f32>,
     /// Frames since the last turn closed, until speech starts again, and its silence then.
     after_close: Option<usize>,
     closed_silence: usize,
@@ -396,7 +445,7 @@ pub struct Judge<'a> {
 
 impl<'a> Judge<'a> {
     pub fn new(learn: bool, rate: usize, chance: impl FnMut(&[f32]) -> Option<f32> + 'a, kind: impl Fn() -> Kind + 'a) -> Self {
-        Judge { learn, rate, chance: Box::new(chance), kind: Box::new(kind), asked_at: 0, next_ask: 1, finished_odds: 1.0, after_close: None, closed_silence: 0 }
+        Judge { learn, rate, chance: Box::new(chance), kind: Box::new(kind), asked_at: 0, next_ask: 1, finished_odds: 1.0, chance_now: None, after_close: None, closed_silence: 0 }
     }
 
     /// Listening for the name asleep: reads the pauses, learns nothing, keeps nothing.
@@ -411,7 +460,9 @@ impl<'a> Judge<'a> {
     fn ask(&mut self, silence: usize, speech: &[f32]) {
         let from = speech.len().saturating_sub(self.rate * CHANCE_WINDOW_S);
         let pcm16 = crate::ears::resample_to_16k(&speech[from..], self.rate);
-        self.finished_odds = odds((self.chance)(&pcm16));
+        let p = (self.chance)(&pcm16);
+        self.chance_now = p.filter(|p| p.is_finite());
+        self.finished_odds = odds(self.chance_now.map(|p| with(false, |m| m.pauses.calibrated(p))));
         self.asked_at = silence;
         // Asked again each time the silence doubles: the sound changes most at its start.
         self.next_ask = silence.max(1) * 2;
@@ -426,6 +477,7 @@ impl<'a> Judge<'a> {
         if silence <= 1 {
             // A new silence: nothing known yet about how it sounds.
             self.finished_odds = 1.0;
+            self.chance_now = None;
             self.asked_at = 0;
             self.next_ask = with(false, |m| m.ask_from(cell)).max(1);
         }
@@ -449,9 +501,14 @@ impl<'a> Judge<'a> {
         self.next_ask = 1;
         if self.learn {
             let ms = self.ms(speech_samples);
+            let heard = self.chance_now.take();
             with(false, |m| {
                 let cell = m.pauses.cell((self.kind)(), ms);
                 m.pauses.paused(cell, silence);
+                // The sound's chance in this pause came before more words.
+                if let Some(p) = heard {
+                    m.pauses.chance_was(p, false);
+                }
             });
         }
     }
@@ -467,10 +524,17 @@ impl<'a> Judge<'a> {
         let ms = self.ms(speech_samples);
         let kind = (self.kind)();
         let finished_odds = self.finished_odds;
+        let chance = self.chance_now;
+        if let Some(p) = chance {
+            crate::logs::append("trace", &format!("turn ended after {} ms of silence; sounded finished: {:.0}% likely", silence * FRAME_MS, p * 100.0));
+        }
         with(true, |m| {
             let cell = m.pauses.cell(kind, ms);
             m.pauses.closed(cell, ms);
-            m.closes.push_back(Close { spoke_until, cell, silence, finished_odds, resumed: None, held: false, settled: false });
+            if let Some(p) = chance {
+                m.pauses.chance_was(p, true);
+            }
+            m.closes.push_back(Close { spoke_until, cell, silence, finished_odds, chance, resumed: None, held: false, settled: false });
             while m.closes.len() > 8 {
                 m.closes.pop_front();
             }
@@ -524,8 +588,11 @@ impl<'a> Judge<'a> {
             c.resumed = Some(gap);
             if c.held && !c.settled {
                 c.settled = true;
-                let cell = c.cell;
+                let (cell, chance) = (c.cell, c.chance);
                 m.pauses.continued(cell, gap);
+                if let Some(p) = chance {
+                    m.pauses.chance_carried_on(p);
+                }
             }
         });
     }
@@ -549,8 +616,11 @@ pub fn continued(spoke_until: Instant) {
         let Some(c) = m.closes.iter_mut().find(|c| c.spoke_until == spoke_until && !c.settled) else { return };
         let Some(gap) = c.resumed else { return };
         c.settled = true;
-        let cell = c.cell;
+        let (cell, chance) = (c.cell, c.chance);
         m.pauses.continued(cell, gap);
+        if let Some(p) = chance {
+            m.pauses.chance_carried_on(p);
+        }
     });
 }
 
@@ -602,7 +672,7 @@ mod tests {
         assert!(done < none && none < open && open < surely_open, "{done} {none} {open} {surely_open}");
         assert_eq!(done, 1, "sure they've finished: the first quiet frame");
         assert!(surely_open <= MAX_FRAMES, "a silent room doesn't wait for ever");
-        assert!(surely_open * FRAME_MS < 6_000, "{surely_open}");
+        assert!(surely_open * FRAME_MS < 8_000, "{surely_open}");
         assert!(wait(Kind::Talk, 1500, Some(0.0)) > MAX_FRAMES, "chance 0: only the longest utterance ends it");
     }
 
@@ -652,6 +722,27 @@ mod tests {
         let stop = wait(Kind::Busy, 400, None);
         let talk = wait(Kind::Busy, 4000, None);
         assert!(stop <= 2 && talk > stop * 4, "stop {stop}, at length {talk}");
+    }
+
+    /// The chance is made true for this person: when Pano acted on a sure-sounding chance and
+    /// they carried on, the same chance waits longer; when middling chances kept turning out to
+    /// be ends, they wait less.
+    #[test]
+    fn the_chance_is_calibrated_to_the_person() {
+        reset_for_test();
+        let sure = wait(Kind::Talk, 1500, Some(0.9));
+        let middling = wait(Kind::Talk, 1500, Some(0.35));
+        with(false, |m| {
+            for _ in 0..10 {
+                m.pauses.chance_was(0.9, true);
+                m.pauses.chance_carried_on(0.9);
+                m.pauses.chance_was(0.35, true);
+            }
+        });
+        assert!(with(false, |m| m.pauses.calibrated(0.9)) < 0.2);
+        assert!(with(false, |m| m.pauses.calibrated(0.35)) > 0.9);
+        assert!(wait(Kind::Talk, 1500, Some(0.9)) > sure, "acted too early before: waits longer");
+        assert!(wait(Kind::Talk, 1500, Some(0.35)) < middling, "waited for nothing before: waits less");
     }
 
     /// Answers to Pano's questions keep their own counts.
