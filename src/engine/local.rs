@@ -168,6 +168,11 @@ fn sleep(l: &mut Local, s: &Said) -> Option<Flow> {
 /// The answer to a click or key press Pano held to ask about (screen_guard.rs): a yes lets it go
 /// ahead; anything else cancels it, and what isn't a plain yes or no is handled after.
 fn guard_answer(l: &mut Local, s: &Said) -> Option<Flow> {
+    // The router's phrase for something said (engine.rs replay) is an AI's words, not the user's:
+    // it never answers the door's question (docs/ACTIONS.md: only the user's spoken yes grants it).
+    if s.replayed {
+        return None;
+    }
     if crate::screen_guard::hear(s.raw, s.sure) != crate::screen_guard::Heard::Answered {
         return None;
     }
@@ -182,6 +187,10 @@ fn guard_answer(l: &mut Local, s: &Said) -> Option<Flow> {
 fn voice_print(l: &mut Local, s: &Said) -> Option<Flow> {
     use crate::voiceprint::{self as vp, Ask};
     let asked = vp::ask(s.raw)?;
+    // Deleting the voice print weakens the door's yes: only the user's own words, never the router's phrase.
+    if s.replayed && matches!(asked, Ask::Off) {
+        return None;
+    }
     l.ui.user(s.raw.to_string());
     l.echo.hush();
     l.decided("(about the voice print)", "voiceprint", None);
@@ -870,4 +879,24 @@ fn stop(l: &mut Local, s: &Said) -> Option<Flow> {
     l.decided(s.raw, "stop", None);
     l.keep(s.raw);
     DONE
+}
+
+#[cfg(test)]
+mod door_answer_tests {
+    /// Only the user's own words answer the door: the router's replayed phrase is turned away before
+    /// `screen_guard::hear`, and before a voice print is deleted (docs/ACTIONS.md, rule 2).
+    #[test]
+    fn the_routers_phrase_never_answers_the_door() {
+        let src = include_str!("local.rs");
+        let body = |f: &str| {
+            let at = src.find(&format!("fn {f}(")).expect(f);
+            &src[at..at + 600.min(src.len() - at)]
+        };
+        let g = body("guard_answer");
+        assert!(g.find("s.replayed").unwrap() < g.find("screen_guard::hear").unwrap());
+        let v = body("voice_print");
+        assert!(v.contains("s.replayed && matches!(asked, Ask::Off)"));
+        let e = include_str!("../engine.rs");
+        assert!(e.contains("let sure = !h.doubtful && h.mine != Some(false) && !h.over_pano;"));
+    }
 }

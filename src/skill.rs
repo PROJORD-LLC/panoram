@@ -660,6 +660,38 @@ pub fn play(path: &std::path::Path, goal: &str, cancel: &std::sync::atomic::Atom
     out
 }
 
+/// Keys a learned model may hold, whatever its signed manifest lists: never the Windows (or
+/// Command) key, and nothing unnamed. A model can't ask, so these never reach the computer from it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn key_allowed(name: &str) -> bool {
+    let n = name.to_lowercase().replace(['-', ' '], "_");
+    !n.starts_with("vk")
+        && !matches!(n.as_str(), "super" | "super_l" | "super_r" | "win" | "windows" | "meta" | "cmd" | "command" | "lwin" | "rwin")
+}
+
+/// Keys held together that close or switch away from the window (Alt+F4, Ctrl+F4, Alt+Tab,
+/// Alt+Esc, Ctrl+Alt+Delete): the key that would finish the shortcut is dropped, so the modifier
+/// alone stays held. Ctrl+W and Ctrl+Q stay: games crouch and walk with them, and play stops when
+/// the window in front changes.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drop_window_shortcuts(keys: &mut std::collections::HashSet<String>) {
+    let held = |k: &[&str], keys: &std::collections::HashSet<String>| k.iter().any(|x| keys.contains(*x));
+    let alt = held(&["alt", "alt_l", "alt_r", "option"], keys);
+    let ctrl = held(&["ctrl", "control", "control_l", "control_r", "ctl"], keys);
+    if alt {
+        for k in ["f4", "tab", "escape", "esc"] {
+            keys.remove(k);
+        }
+    }
+    if ctrl {
+        keys.remove("f4");
+        if alt {
+            keys.remove("delete");
+            keys.remove("del");
+        }
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -686,7 +718,7 @@ mod imp {
 
     fn key(name: &str) -> Option<Key> {
         // Never the Windows key or anything unnamed.
-        if name.starts_with("vk") {
+        if !super::key_allowed(name) {
             return None;
         }
         let one = match name {
@@ -714,7 +746,8 @@ mod imp {
 
     impl Held {
         fn apply(&mut self, enigo: &mut Enigo, keys: &[String], buttons: &[String]) {
-            let want: HashSet<String> = keys.iter().filter(|k| key(k).is_some()).cloned().collect();
+            let mut want: HashSet<String> = keys.iter().filter(|k| key(k).is_some()).cloned().collect();
+            super::drop_window_shortcuts(&mut want);
             for k in self.keys.difference(&want) {
                 let _ = enigo.key(key(k).unwrap(), Direction::Release);
             }
@@ -842,6 +875,30 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_learned_model_never_holds_the_windows_key_or_closes_the_window() {
+        for k in ["win", "Super", "meta", "cmd", "command", "vk_5b"] {
+            assert!(!key_allowed(k), "{k}");
+        }
+        for k in ["w", "a", "space", "shift", "ctrl", "alt"] {
+            assert!(key_allowed(k), "{k}");
+        }
+        let set = |ks: &[&str]| ks.iter().map(|k| k.to_string()).collect::<std::collections::HashSet<String>>();
+        for (held, gone) in [(&["alt", "f4"][..], "f4"), (&["ctrl", "f4"][..], "f4"), (&["alt", "tab"][..], "tab"),
+                             (&["alt", "esc"][..], "esc"), (&["ctrl", "alt", "delete"][..], "delete")] {
+            let mut ks = set(held);
+            drop_window_shortcuts(&mut ks);
+            assert!(!ks.contains(gone), "{held:?}");
+        }
+        // Ordinary play is left alone: W to walk, Shift to run, Ctrl to crouch while walking.
+        let mut ks = set(&["w", "shift", "space", "ctrl"]);
+        drop_window_shortcuts(&mut ks);
+        assert_eq!(ks, set(&["w", "shift", "space", "ctrl"]));
+        let mut ks = set(&["escape"]);
+        drop_window_shortcuts(&mut ks);
+        assert!(ks.contains("escape"));
+    }
 
     #[test]
     fn only_skills_signed_by_projord_run() {
