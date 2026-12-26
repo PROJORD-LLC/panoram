@@ -25,7 +25,9 @@ Panoram --route-check <service> <model>
 
 Keys come from `%LOCALAPPDATA%\Panoram\config.with-keys.json` (or `config.json`) and are never
 shown. A local model is reached at `PANORAM_TASK_LOCAL` (default `http://127.0.0.1:8080/v1`).
-`PANORAM_TASK_GRID=1` reads click positions on a 0-1000 grid, the way Gemini models answer.
+`PANORAM_TASK_GRID=1` says the local model points on a 0-1000 grid; Panoram turns its numbers into
+pixels. Without it, Projord's models are read on the grid and any other model is read from its
+answers: a number above 1000 means pixels, one past the screenshot's edge means the grid.
 
 Each model gets what Panoram really sends: the same instructions, every tool, the request text
 with its notes and a made-up window list, prompt caching as Panoram uses it, and a screenshot.

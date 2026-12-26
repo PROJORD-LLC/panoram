@@ -711,7 +711,7 @@ mod tests {
         let root = PathBuf::from(root);
         let mut f = Fake::new(root.join("20261223-120000-notepad"));
         let a = said::testing::keep("open the downloads folder", "command");
-        said::reply(Some(a), "Opened it.", Some("pano:local:open-model-4b"));
+        said::reply(Some(a), "Opened it.", Some("pano:local:open-4b"));
         said::testing::keep("what's the weather", "question");
         said::testing::stage_to(&root, &lock::To::Key("t9".into(), public));
         loop {

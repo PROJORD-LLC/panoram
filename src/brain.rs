@@ -42,7 +42,10 @@ pub trait Session: Send {
 }
 
 pub fn new_session(s: &RunSettings, system: String) -> Box<dyn Session> {
-    Box::new(Chat { s: s.clone(), messages: vec![json!({ "role": "system", "content": system })], grid: None })
+    // Only the task check's own server (`projord` false) takes PANORAM_TASK_GRID.
+    let grid_asked = !s.projord && std::env::var_os("PANORAM_TASK_GRID").is_some();
+    let scale = scale_for(&s.model, grid_asked);
+    Box::new(Chat { s: s.clone(), messages: vec![json!({ "role": "system", "content": system })], scale, size: None })
 }
 
 const WAIT_DESC: &str = "Sleep until the screen visibly changes (a page finishes loading, a download completes, a reply arrives, a dialog pops up), then return a fresh screenshot. Use this instead of repeatedly taking screenshots whenever you are waiting for something. Returns after timeout_seconds if nothing changes.";
@@ -336,18 +339,52 @@ fn computer_schema() -> Value {
 struct Chat {
     s: RunSettings,
     messages: Vec<Value>,
-    /// For models that answer on a 0-1000 grid instead of in pixels: the screenshot's size, to
-    /// turn their numbers back into screenshot pixels. Set from the first screenshot.
-    grid: Option<(f64, f64)>,
+    /// How this model's pointing numbers are read: in screenshot pixels or on a 0-1000 grid.
+    scale: Scale,
+    /// The first screenshot's size, to turn grid numbers into pixels and to read the evidence.
+    size: Option<(f64, f64)>,
 }
 
-/// Models that point on a 0-1000 grid whatever they're told: Projord's models (`projord-auto`
-/// and the ones it picks from), as Projord's server promises, and the open models the task check
-/// runs on its own server (the open-model family: measured 2026-12-18, open-model 4B and 9B hit 23 of 25
-/// controls on a test screen read as 0-1000, and 1-2 of 25 read as pixels).
-fn uses_grid(model: &str) -> bool {
-    let m = model.to_ascii_lowercase();
-    m.contains("open-model") || m.starts_with("projord-")
+/// How a model points. Some answer on a 0-1000 grid whatever they're told; their numbers are
+/// turned into screenshot pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Scale {
+    Grid,
+    Pixels,
+    /// Not known yet: numbers are read as pixels until an answer shows which ([`evidence`]).
+    Unknown,
+}
+
+/// The scale a session starts with. Projord's models (`projord-auto` and the ones it picks from)
+/// answer on the grid, as Projord's server promises. `grid_asked`: whoever started the task check
+/// says its own server's model answers on the grid (PANORAM_TASK_GRID). Any other model is
+/// decided from its answers.
+fn scale_for(model: &str, grid_asked: bool) -> Scale {
+    if grid_asked || model.to_ascii_lowercase().starts_with("projord-") {
+        Scale::Grid
+    } else {
+        Scale::Unknown
+    }
+}
+
+/// What a call's pointing numbers show about the scale: a number above 1000 is in pixels (the
+/// grid stops at 1000); one past the screenshot's edge but no more than 1000 is on the grid.
+/// None when every number fits both.
+fn evidence(name: &str, args: &Value, (w, h): (f64, f64)) -> Option<Scale> {
+    let mut seen = None;
+    let mut args = args.clone();
+    each_point(name, &mut args, &mut |v: &mut Value| {
+        for (i, n) in v.as_array().into_iter().flatten().enumerate() {
+            let Some(x) = n.as_f64() else { continue };
+            let edge = if i % 2 == 0 { w } else { h };
+            if x > 1000.0 {
+                seen = Some(Scale::Pixels);
+            } else if x > edge && seen.is_none() {
+                seen = Some(Scale::Grid);
+            }
+        }
+    });
+    seen
 }
 
 /// Width and height of a base64 PNG or JPEG, from its header.
@@ -364,23 +401,15 @@ fn image_size(b64: &str) -> Option<(f64, f64)> {
     Some((w as f64, h as f64))
 }
 
-/// Turns 0-1000 grid numbers in a call's arguments into screenshot pixels: the computer tool's
-/// points and zoom region, draw strokes and repeat steps.
-fn grid_to_pixels(name: &str, args: &mut Value, (w, h): (f64, f64)) {
-    let point = |v: &mut Value| {
-        if let Some(a) = v.as_array_mut() {
-            for (i, n) in a.iter_mut().enumerate() {
-                if let Some(x) = n.as_f64() {
-                    let size = if i % 2 == 0 { w } else { h };
-                    *n = json!((x * size / 1000.0).round() as i64);
-                }
-            }
-        }
-    };
+/// Calls `point` on each place a call's arguments point at: the computer tool's points and zoom
+/// region, draw strokes and repeat steps. Each is an array of numbers, x first.
+fn each_point(name: &str, args: &mut Value, point: &mut dyn FnMut(&mut Value)) {
     match name {
         "computer" => {
             for k in ["coordinate", "start_coordinate", "region"] {
-                point(&mut args[k]);
+                if let Some(v) = args.get_mut(k) {
+                    point(v);
+                }
             }
         }
         "draw" => {
@@ -392,11 +421,27 @@ fn grid_to_pixels(name: &str, args: &mut Value, (w, h): (f64, f64)) {
         }
         "repeat" => {
             for s in args["steps"].as_array_mut().into_iter().flatten() {
-                point(&mut s["coordinate"]);
+                if let Some(v) = s.get_mut("coordinate") {
+                    point(v);
+                }
             }
         }
         _ => {}
     }
+}
+
+/// Turns 0-1000 grid numbers in a call's arguments into screenshot pixels.
+fn grid_to_pixels(name: &str, args: &mut Value, (w, h): (f64, f64)) {
+    each_point(name, args, &mut |v: &mut Value| {
+        if let Some(a) = v.as_array_mut() {
+            for (i, n) in a.iter_mut().enumerate() {
+                if let Some(x) = n.as_f64() {
+                    let size = if i % 2 == 0 { w } else { h };
+                    *n = json!((x * size / 1000.0).round() as i64);
+                }
+            }
+        }
+    });
 }
 
 /// Screenshots kept in the conversation. Each costs a local model a lot of memory and time to
@@ -543,6 +588,20 @@ fn save_request(body: &Value) {
 }
 
 impl Chat {
+    /// Reads a call's pointing numbers on this model's scale, settling an unknown scale from the
+    /// first answer that shows it. Pixel evidence always wins: no grid number is above 1000.
+    fn place(&mut self, name: &str, args: &mut Value) {
+        let Some(size) = self.size else { return };
+        match evidence(name, args, size) {
+            Some(Scale::Pixels) if self.scale != Scale::Pixels => self.scale = Scale::Pixels,
+            Some(Scale::Grid) if self.scale == Scale::Unknown => self.scale = Scale::Grid,
+            _ => {}
+        }
+        if self.scale == Scale::Grid {
+            grid_to_pixels(name, args, size);
+        }
+    }
+
     fn call(&mut self) -> Result<Turn> {
         prune_images(&mut self.messages);
         let mut body = json!({
@@ -589,9 +648,7 @@ impl Chat {
                 Value::String(a) => serde_json::from_str(a).unwrap_or(Value::Null),
                 other => other.clone(),
             };
-            if let Some(size) = self.grid {
-                grid_to_pixels(&name, &mut args, size);
-            }
+            self.place(&name, &mut args);
             let action = if name == "computer" {
                 args["action"].as_str().unwrap_or("").to_string()
             } else {
@@ -620,8 +677,8 @@ impl Chat {
 
 impl Session for Chat {
     fn start(&mut self, text: &str, png_b64: &str) -> Result<Turn> {
-        if uses_grid(&self.s.model) {
-            self.grid = image_size(png_b64);
+        if self.size.is_none() {
+            self.size = image_size(png_b64);
         }
         self.messages.push(json!({
             "role": "user",
@@ -699,18 +756,67 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
         assert_eq!(image_size(&b64), Some((1366.0, 768.0)));
 
-        assert!(uses_grid("open-model-4b") && uses_grid("open-model/open-model-27b") && uses_grid("open-model-VL-8B"));
-        // Projord's server promises the grid for every model it serves.
-        assert!(uses_grid(crate::projord::OWN_MODEL));
-        assert!(!uses_grid("open-model-vl-7b"));
+        // Projord's server promises the grid for every model it serves; the task check can say
+        // its own server's model uses it; any other model is decided from its answers.
+        assert_eq!(scale_for(crate::projord::OWN_MODEL, false), Scale::Grid);
+        assert_eq!(scale_for("open-4b", true), Scale::Grid);
+        assert_eq!(scale_for("open-4b", false), Scale::Unknown);
 
-        // The 4B's answer for the Save button (1060-1180, 700-736 on the test screen).
+        // An open model's grid answer for the Save button (1060-1180, 700-736 on the test screen).
         let mut a = json!({ "action": "left_click", "coordinate": [817, 929] });
         grid_to_pixels("computer", &mut a, (1366.0, 768.0));
         assert_eq!(a["coordinate"], json!([1116, 713]));
         let mut d = json!({ "strokes": [{ "points": [[0, 0], [1000, 500]] }] });
         grid_to_pixels("draw", &mut d, (1366.0, 768.0));
         assert_eq!(d["strokes"][0]["points"], json!([[0, 0], [1366, 384]]));
+    }
+
+    fn chat(model: &str) -> Chat {
+        Chat {
+            s: RunSettings { model: model.into(), projord: false },
+            messages: vec![],
+            scale: scale_for(model, false),
+            size: Some((1366.0, 768.0)),
+        }
+    }
+
+    fn click(c: &mut Chat, x: i64, y: i64) -> Value {
+        let mut a = json!({ "action": "left_click", "coordinate": [x, y] });
+        c.place("computer", &mut a);
+        a["coordinate"].clone()
+    }
+
+    /// A model of unknown scale is read in pixels until an answer shows which: past the
+    /// screenshot's edge but within 1000 is the grid, above 1000 is pixels. The choice holds.
+    #[test]
+    fn reads_the_scale_from_the_answers() {
+        // Fits both: read as pixels, still unknown.
+        let mut c = chat("open-4b");
+        assert_eq!(click(&mut c, 500, 500), json!([500, 500]));
+        assert_eq!(c.scale, Scale::Unknown);
+        // 929 is below a 768-high screenshot: the grid, from this answer on.
+        assert_eq!(click(&mut c, 817, 929), json!([1116, 713]));
+        assert_eq!(c.scale, Scale::Grid);
+        assert_eq!(click(&mut c, 500, 500), json!([683, 384]));
+
+        // 1200 is past the grid: pixels, and a later number past the edge doesn't change it.
+        let mut c = chat("open-4b");
+        assert_eq!(click(&mut c, 1200, 300), json!([1200, 300]));
+        assert_eq!(c.scale, Scale::Pixels);
+        assert_eq!(click(&mut c, 500, 900), json!([500, 900]));
+
+        // A grid model answering above 1000 is in pixels after all.
+        let mut c = chat(crate::projord::OWN_MODEL);
+        assert_eq!(click(&mut c, 500, 500), json!([683, 384]));
+        assert_eq!(click(&mut c, 1250, 700), json!([1250, 700]));
+        assert_eq!(c.scale, Scale::Pixels);
+
+        // Draw strokes and zoom regions count as evidence too.
+        let mut c = chat("open-4b");
+        let mut d = json!({ "strokes": [{ "points": [[100, 990]] }] });
+        c.place("draw", &mut d);
+        assert_eq!(c.scale, Scale::Grid);
+        assert_eq!(d["strokes"][0]["points"], json!([[137, 760]]));
     }
 
     #[test]

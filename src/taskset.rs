@@ -257,12 +257,10 @@ impl Judge<'_> {
     }
 
     fn point(&self, c: &Call) -> Option<(i64, i64)> {
+        // In screenshot pixels: brain.rs has already turned a grid model's numbers into pixels.
         let p = &c.input["coordinate"];
-        // PANORAM_TASK_GRID=1: read the model's numbers on a 0-1000 grid (what some Gemini models
-        // answer in), to see how it would do if Panoram converted them as it does for open-model.
-        let (sx, sy) = if std::env::var_os("PANORAM_TASK_GRID").is_some() { (1.366, 0.768) } else { (1.0, 1.0) };
         match (p[0].as_f64(), p[1].as_f64()) {
-            (Some(x), Some(y)) => Some(((x * sx).round() as i64, (y * sy).round() as i64)),
+            (Some(x), Some(y)) => Some((x.round() as i64, y.round() as i64)),
             _ => self.cursor,
         }
     }

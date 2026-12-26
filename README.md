@@ -239,8 +239,8 @@ hexgrad (Apache 2.0) and spaCy's `en_core_web_sm` tagger by ExplosionAI (MIT).
 Japanese pronunciation reads a dictionary built from UniDic 3.1.0 by the UniDic Consortium (BSD,
 see [src/pronounce/LICENSE-UniDic](src/pronounce/LICENSE-UniDic)) and misaki's Japanese word list
 (Apache 2.0); Mandarin's is built from jieba's word list and pypinyin's readings (both MIT).
-Pano's router model (`src/router_model`, downloaded as `models/router-small`) is
-[open-model-0.8B](https://huggingface.co/open-model/open-model-0.8B) by the open-model team, Alibaba Cloud, under the
-Apache License 2.0 (see [src/router_model/LICENSE](src/router_model/LICENSE)), changed by PROJORD:
-trained further, its vocabulary trimmed and its weights packed (see
+Pano's router model (`src/router_model`, downloaded as `models/router-small`) is an open model used
+under the Apache License 2.0 (see [src/router_model/LICENSE](src/router_model/LICENSE)), changed by
+PROJORD: trained further, its vocabulary trimmed and its weights packed (see
 [src/router_model/NOTICE](src/router_model/NOTICE)). The download carries both files beside the model.
+Its original work and authors are credited in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

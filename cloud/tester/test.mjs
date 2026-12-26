@@ -123,7 +123,7 @@ assert.deepEqual(
 );
 
 // Replies kept only from models that may teach (Panoram's said::reply_kept).
-for (const a of ["pano:projord:projord-auto", "pano:local:open-model-4b", "pano:rule"]) assert.ok(replyKept(a), a);
+for (const a of ["pano:projord:projord-auto", "pano:local:open-4b", "pano:rule"]) assert.ok(replyKept(a), a);
 for (const a of ["pano:anthropic:claude-x", "pano:openai:gpt-6-luna", "pano:google:gemini", "pano:projord:claude-x", "pano:local:gpt-oss", "unknown", "mixed", ""])
   assert.ok(!replyKept(a), a);
 assert.equal(conversation({ program: "Panoram", said: [{ text: "hi", decided_by: "pano:rule" }] }, 100), null);

@@ -971,7 +971,7 @@ mod tests {
         assert_eq!(s.decision.as_ref().unwrap()["effort"], "quick");
         assert_eq!(s.answer, "task");
         // Said with no program recording in front: under Panoram.
-        let p = make("hi Pano", None, "chat", routed(Intent::Chat("Hi!".into()), "pano:local:open-model-4b", "hi Pano"), &Front::Panoram, false, 1);
+        let p = make("hi Pano", None, "chat", routed(Intent::Chat("Hi!".into()), "pano:local:open-4b", "hi Pano"), &Front::Panoram, false, 1);
         assert_eq!((p.program.as_str(), p.answer.as_str(), p.clip.as_deref()), ("Panoram", "answered", None));
         // Panoram's own phrases decided it.
         let r = make("turn off spoken replies", None, "voice_toggle", None, &Front::Panoram, false, 1);

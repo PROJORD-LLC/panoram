@@ -315,13 +315,34 @@ pub fn remove_in(root: &Path, id: &str, undo: Undo) -> Result<u64> {
 /// Items earlier versions installed whose feature this version no longer has, each with the folder
 /// it kept its files in: the built-in games' sound packs, and the free model on this computer with
 /// the engine that ran it (all removed Dec 25, 2026). Removed at start with their files, listed
-/// as an item or not.
+/// as an item or not. The free model's folder is found by what it holds ([`free_model_folder`]).
 const RETIRED: &[(&str, &str)] = &[
     ("pack:solitaire", "widgets/solitaire"),
     ("pack:pool", "widgets/pool"),
-    ("model:free", "models/open-model-4b"),
+    ("model:free", ""),
     ("model:engine", "models/llama.cpp"),
 ];
+
+/// The retired free model's folder, when an earlier version left it with no item for it: a folder
+/// in `models/` that no item owns and that holds a model's image part (`mmproj-*.gguf`, finished
+/// or partly downloaded). This version runs no model with one.
+fn free_model_folder(root: &Path, items: &[Item]) -> Option<String> {
+    for e in std::fs::read_dir(root.join("models")).into_iter().flatten().flatten() {
+        let rel = format!("models/{}", e.file_name().to_string_lossy());
+        let owned = items.iter().any(|i| i.paths.iter().any(|p| *p == rel || p.starts_with(&format!("{rel}/"))));
+        if owned || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let image_part = std::fs::read_dir(e.path()).into_iter().flatten().flatten().any(|f| {
+            let name = f.file_name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("mmproj-") && name.contains(".gguf")
+        });
+        if image_part {
+            return Some(rel);
+        }
+    }
+    None
+}
 
 /// Removes the [`RETIRED`] items and folders that are still here. Returns the ids removed.
 pub fn retire_in(root: &Path) -> Vec<String> {
@@ -337,8 +358,11 @@ pub fn retire_in(root: &Path) -> Vec<String> {
         let removed = if have.iter().any(|i| i.id == *id) {
             remove_in(root, id, &undo).is_ok()
         } else {
-            let at = root.join(folder);
-            std::fs::symlink_metadata(&at).is_ok() && delete(&at).is_ok()
+            let folder = if folder.is_empty() { free_model_folder(root, &have) } else { Some(folder.to_string()) };
+            folder.is_some_and(|f| {
+                let at = root.join(f);
+                std::fs::symlink_metadata(&at).is_ok() && delete(&at).is_ok()
+            })
         };
         if removed {
             gone.push(id.to_string());
@@ -877,16 +901,21 @@ pub(crate) mod tests {
             std::fs::write(d.join("a.bin"), b"x").unwrap();
         }
         change(&root, |items| items.iter_mut().filter(|i| i.id == "model:engine").for_each(|i| i.part_of_panoram = true)).unwrap();
-        // The free model's folder, with no item for it.
-        std::fs::create_dir_all(root.join("models/open-model-4b")).unwrap();
-        std::fs::write(root.join("models/open-model-4b/model.gguf"), b"x").unwrap();
+        // The free model's folder, with no item for it, found by its image part; other model
+        // folders (one with a single .gguf, like the router's) stay.
+        std::fs::create_dir_all(root.join("models/open-4b")).unwrap();
+        std::fs::write(root.join("models/open-4b/model.gguf"), b"x").unwrap();
+        std::fs::write(root.join("models/open-4b/mmproj-open-4b.gguf.part"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("models/router-small")).unwrap();
+        std::fs::write(root.join("models/router-small/model.gguf"), b"x").unwrap();
         let mut gone = retire_in(&root);
         gone.sort();
         assert_eq!(gone, vec!["model:engine", "model:free", "pack:solitaire"]);
-        for g in ["widgets/solitaire", "models/llama.cpp", "models/open-model-4b"] {
+        for g in ["widgets/solitaire", "models/llama.cpp", "models/open-4b"] {
             assert!(!root.join(g).exists(), "{g}");
         }
         assert!(root.join("widgets/list/a.bin").exists());
+        assert!(root.join("models/router-small/model.gguf").exists());
         assert_eq!(load(&root).unwrap().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["pack:list"]);
         assert!(retire_in(&root).is_empty(), "nothing left to do");
     }
