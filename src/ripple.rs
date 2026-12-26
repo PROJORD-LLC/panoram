@@ -12,15 +12,7 @@ const BAND: f32 = 2.0;
 /// Its strength at the start.
 const STRENGTH: f32 = 0.9;
 
-/// Eased in and out (cubic): slow to start, quick through the middle, settling at the end.
-pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
+use crate::ease::ease_in_out as ease;
 
 /// How strongly a ripple `age` seconds old shows at `dist` pixels from where it started, growing
 /// to `reach` pixels (at 100%) from [`START`] over [`LIFE`] seconds. 0 before it starts and once

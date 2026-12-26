@@ -296,12 +296,12 @@ fn tile(key: &str, size: usize, dpi: f32) -> Tile {
                     (Some(img), true) => {
                         let p = img.get_pixel(pi as u32, pj as u32).0;
                         let pa = p[3] as f32 / 255.0;
-                        crate::overlay::mix(LIGHT, [p[0] as f32, p[1] as f32, p[2] as f32], pa)
+                        crate::ease::mix(LIGHT, [p[0] as f32, p[1] as f32, p[2] as f32], pa)
                     }
-                    (None, true) => crate::overlay::mix(grey, look().text, letter[pj * size + pi]),
+                    (None, true) => crate::ease::mix(grey, look().text, letter[pj * size + pi]),
                     _ => if pic.is_some() { LIGHT } else { grey },
                 };
-                col = crate::overlay::mix(rim, fill, inner);
+                col = crate::ease::mix(rim, fill, inner);
                 al = outer.max(inner);
             }
             px[j * n + i] = [col[0], col[1], col[2], al];

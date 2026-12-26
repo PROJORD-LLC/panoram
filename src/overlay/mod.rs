@@ -26,6 +26,7 @@
 //! window around it is per platform. tests/bar holds pictures of its states, which every
 //! platform's tests compare against (bar_snapshots.rs).
 
+use crate::ease::{mix, smoothstep};
 use crate::meter::Reading;
 use crate::ui_state::{BarCommand, Col, Links, Shown, Tone};
 
@@ -635,18 +636,6 @@ struct LastFrame {
 
 fn ease_out(x: f32) -> f32 {
     1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
-}
-
-#[inline]
-pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-#[inline]
-pub(crate) fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    let t = t.clamp(0.0, 1.0);
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
 /// Where the bar's spot is saved.

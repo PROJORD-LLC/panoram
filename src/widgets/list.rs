@@ -16,7 +16,8 @@
 use super::{image_px, panel, text_px, At, Fitted, Kind, Picture, Widget};
 use crate::bar_style::{look, GAP, HAIRLINE, HALF, ICON, LIGHT, LINE, MIN_TEXT_W, ORB_R, PAD, PIC, RING_R, TEXT_PX, TRACK};
 use crate::orb::usage_colour;
-use crate::overlay::{layout, mix, over, smoothstep, TextBlock};
+use crate::ease::mix;
+use crate::overlay::{layout, over, TextBlock};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -296,7 +297,7 @@ impl Widget for List {
 /// A plan's orb: Panoram's orb in the plan's colours, with the plan's effects (Plans page).
 #[allow(clippy::too_many_arguments)]
 fn orb_px(dx: f32, dy: f32, r: f32, p: [[f32; 3]; 3], e: Effects, pulse: f32, t: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
-    let [c0, col, c2] = p;
+    let [c0, col, _] = p;
     let od = dx.hypot(dy);
     let base = ORB_R * d;
     // Behind: the glow.
@@ -338,11 +339,8 @@ fn orb_px(dx: f32, dy: f32, r: f32, p: [[f32; 3]; 3], e: Effects, pulse: f32, t:
     let oc = (re - od + 0.5).clamp(0.0, 1.0);
     if oc > 0.0 {
         let u = 0.5 + 0.5 * (th + t * e.sweep).sin();
-        let rel = (od / re.max(1.0)).min(1.0);
-        let mut bc = mix(col, c0, smoothstep(0.2, 1.0, rel) * (0.35 + 0.65 * u));
-        bc = mix(bc, c2, smoothstep(0.5, 1.0, rel) * 0.75 * (1.0 - u));
         let hd = (dx + 0.35 * r).hypot(dy + 0.4 * r) / (0.55 * r);
-        bc = mix(bc, LIGHT, (1.0 - hd).max(0.0).powi(2) * 0.6);
+        let bc = crate::orb::body(p, od / re.max(1.0), u, hd);
         over(c, a, bc, oc * 0.97 * k);
     }
     for (px, py, s) in front {
