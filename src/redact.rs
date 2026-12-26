@@ -284,8 +284,9 @@ mod tests {
                 assert!(local_only.iter().any(|(f, _)| f == file), "{file} captures the screen without going through crate::redact (src/redact.rs)");
             }
         }
-        // Text routes: the log, lessons, usage data and Training Program titles.
-        for file in ["logs.rs", "lessons.rs", "telemetry.rs", "tester/censor.rs"] {
+        // Text routes: the log (which telemetry.rs uploads as written), lessons and Training
+        // Program titles.
+        for file in ["logs.rs", "lessons.rs", "tester/censor.rs"] {
             let text = &files.iter().find(|(f, _)| f == file).unwrap_or_else(|| panic!("{file} moved: update this list")).1;
             assert!(text.contains("crate::redact::"), "{file} writes or sends text and must pass it through crate::redact");
         }

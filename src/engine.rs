@@ -9,7 +9,7 @@ use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::router::{self, Intent};
 use crate::ui_state::{Tone, UiHandle};
-use crate::{ears, telemetry, voice};
+use crate::{ears, voice};
 use crossbeam_channel::RecvTimeoutError;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -1939,7 +1939,7 @@ fn controller(
             }
             ui.log("Going to sleep by voice: listening for Pano's name only.");
             ui.clear_caption();
-            telemetry::utterance(&raw, "sleep", None);
+            crate::tester::said::decided(&raw, "sleep", None);
             running.store(false, Ordering::Relaxed);
             ui.status("Asleep");
             break;
@@ -1960,7 +1960,7 @@ fn controller(
             use crate::voiceprint::{self as vp, Ask};
             ui.user(raw.clone());
             echo.hush();
-            telemetry::utterance("(about the voice print)", "voiceprint", None);
+            crate::tester::said::decided("(about the voice print)", "voiceprint", None);
             let said = match asked {
                 Ask::Off => {
                     if vp::forget() {
@@ -1999,7 +1999,7 @@ fn controller(
                 ui.message("Voice replies off");
             }
             ui.log(if on { "Voice replies turned on by voice." } else { "Voice replies turned off by voice." });
-            telemetry::utterance(&raw, "voice_toggle", None);
+            crate::tester::said::decided(&raw, "voice_toggle", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2009,7 +2009,7 @@ fn controller(
         // starts again on its speech model (main.rs), which says so in the new language.
         if let Some(l) = crate::lang::asks_switch(&raw) {
             ui.user(raw.clone());
-            telemetry::utterance(&raw, "language", None);
+            crate::tester::said::decided(&raw, "language", None);
             push_transcript(&mut transcript, raw);
             // It sets the default too, so "speak Spanish" in a Spanish conversation still counts.
             if l.code == crate::lang::current().code && l.code == crate::lang::default().code {
@@ -2042,7 +2042,7 @@ fn controller(
             ui.message(lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n"));
             let _ = speak.send(voice::in_voices(&lines));
             voices_offered = Some(Instant::now());
-            telemetry::utterance(&raw, "voices", None);
+            crate::tester::said::decided(&raw, "voices", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2053,7 +2053,7 @@ fn controller(
             ui.message(line.clone());
             let _ = speak.send(voice::in_voices(&[(v.id, line)]));
             voices_offered = Some(Instant::now());
-            telemetry::utterance(&raw, "voice_try", None);
+            crate::tester::said::decided(&raw, "voice_try", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2070,7 +2070,7 @@ fn controller(
             // Answered in the new voice, even with spoken replies off: that's what was asked.
             let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
             ui.log(format!("Voice changed by voice to {}.", v.id));
-            telemetry::utterance(&raw, "voice_switch", None);
+            crate::tester::said::decided(&raw, "voice_switch", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2097,7 +2097,7 @@ fn controller(
             } else {
                 ui.message(crate::daisy::LYRICS.join("\n"));
             }
-            telemetry::utterance(&raw, "song", None);
+            crate::tester::said::decided(&raw, "song", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2107,7 +2107,7 @@ fn controller(
             let text = crate::daisy::old_voice_line(&raw, on);
             ui.message(text);
             let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
-            telemetry::utterance(&raw, "old_voice", None);
+            crate::tester::said::decided(&raw, "old_voice", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2166,7 +2166,7 @@ fn controller(
         // offers it; asked, it takes the new name, checks it back and keeps it on this computer.
         if let Some(asked) = crate::name::rename(&raw) {
             ui.user(raw.clone());
-            telemetry::utterance(&raw, "rename", None);
+            crate::tester::said::decided(&raw, "rename", None);
             push_transcript(&mut transcript, raw);
             let say = |text: &str| {
                 let _ = speak.send(text.to_string());
@@ -2181,7 +2181,7 @@ fn controller(
             let said = match asked {
                 Ask::Set(n, part) => {
                     change_name(&ui, &speak, n, part);
-                    telemetry::utterance("(about the user's name)", "name", None);
+                    crate::tester::said::decided("(about the user's name)", "name", None);
                     continue;
                 }
                 Ask::What => match crate::profile::name() {
@@ -2195,7 +2195,7 @@ fn controller(
             };
             ui.message(said.clone());
             let _ = speak.send(said);
-            telemetry::utterance("(about the user's name)", "name", None);
+            crate::tester::said::decided("(about the user's name)", "name", None);
             continue;
         }
         // Training by voice (training_voice.rs).
@@ -2209,7 +2209,7 @@ fn controller(
                 Ask::Join if crate::tester::unsupported().is_some() => crate::tester::unsupported().unwrap_or_default().to_string(),
                 Ask::Join if !tv::open_here() => tv::NOT_HERE.to_string(),
                 Ask::Join => {
-                    telemetry::utterance(&raw, "training", None);
+                    crate::tester::said::decided(&raw, "training", None);
                     push_transcript(&mut transcript, raw);
                     if let Some(t) = &current {
                         t.cancel.store(true, Ordering::Relaxed);
@@ -2231,7 +2231,7 @@ fn controller(
                 pending_leave = waiting_for_yes(&ui);
             }
             let _ = speak.send(said.replace('\u{2022}', ""));
-            telemetry::utterance(&raw, "training", None);
+            crate::tester::said::decided(&raw, "training", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2245,7 +2245,7 @@ fn controller(
                 ui.message(said.clone());
                 let _ = speak.send(said);
             }
-            telemetry::utterance(&raw, "connectors", None);
+            crate::tester::said::decided(&raw, "connectors", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2266,7 +2266,7 @@ fn controller(
                     ui.message(said.clone());
                     let _ = speak.send(said);
                 }
-                telemetry::utterance(&raw, "media", None);
+                crate::tester::said::decided(&raw, "media", None);
                 push_transcript(&mut transcript, raw);
                 continue;
             }
@@ -2276,7 +2276,7 @@ fn controller(
         // builtin.rs). Fetched live, so answered in the background.
         if let Some(asked) = crate::projord::ask(&raw) {
             ui.user(raw.clone());
-            telemetry::utterance(&raw, "plans", None);
+            crate::tester::said::decided(&raw, "plans", None);
             push_transcript(&mut transcript, raw);
             let (ui, speak, heard) = (ui.clone(), speak.clone(), transcript.clone());
             let _ = std::thread::Builder::new().name("plans".into()).spawn(move || {
@@ -2320,7 +2320,7 @@ fn controller(
                 // Deleting the Projord account: the door asks, on a thread of its own so the answer
                 // can be heard here, and the account is deleted only on the spoken yes.
                 Ask::DeleteAccount => {
-                    telemetry::utterance(&raw, "care", None);
+                    crate::tester::said::decided(&raw, "care", None);
                     push_transcript(&mut transcript, raw);
                     let (ui, speak) = (ui.clone(), speak.clone());
                     let _ = std::thread::Builder::new().name("delete-account".into()).spawn(move || {
@@ -2334,7 +2334,7 @@ fn controller(
                     continue;
                 }
                 Ask::KeepAccount => {
-                    telemetry::utterance(&raw, "care", None);
+                    crate::tester::said::decided(&raw, "care", None);
                     push_transcript(&mut transcript, raw);
                     let (ui, speak) = (ui.clone(), speak.clone());
                     let _ = std::thread::Builder::new().name("keep-account".into()).spawn(move || {
@@ -2354,7 +2354,7 @@ fn controller(
             }
             let _ = speak.send(said);
             if asked != Ask::DeleteData {
-                telemetry::utterance(&raw, "care", None);
+                crate::tester::said::decided(&raw, "care", None);
             }
             push_transcript(&mut transcript, raw);
             continue;
@@ -2376,7 +2376,7 @@ fn controller(
                     chat_page = None;
                 }
             }
-            telemetry::utterance(&raw, "chat", None);
+            crate::tester::said::decided(&raw, "chat", None);
             continue;
         }
 
@@ -2387,7 +2387,7 @@ fn controller(
             let text = if crate::settings::wants_advanced(&raw) { crate::settings::advanced() } else { crate::settings::list() };
             ui.message(text.clone());
             let _ = speak.send(text.replace('\u{2022}', ""));
-            telemetry::utterance(&raw, "settings", None);
+            crate::tester::said::decided(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2395,7 +2395,7 @@ fn controller(
         // approved on Projord's page, here in the bar.
         if crate::connect::wants_projord_sign_in(&raw) {
             ui.user(raw.clone());
-            telemetry::utterance(&raw, "settings", None);
+            crate::tester::said::decided(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
             let say = |text: &str| {
                 let _ = speak.send(text.to_string());
@@ -2412,7 +2412,7 @@ fn controller(
             let text = crate::settings::models_text();
             ui.message(text.clone());
             let _ = speak.send(text.replace('\u{2022}', ""));
-            telemetry::utterance(&raw, "settings", None);
+            crate::tester::said::decided(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2438,7 +2438,7 @@ fn controller(
                 ui.warning(said.clone());
             }
             let _ = speak.send(said);
-            telemetry::utterance(&raw, "settings", None);
+            crate::tester::said::decided(&raw, "settings", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2451,7 +2451,7 @@ fn controller(
                 let said = if yes { crate::truth::reopen(&wins) } else { "Okay, I'll leave them closed.".to_string() };
                 ui.message(said.clone());
                 let _ = speak.send(said);
-                telemetry::utterance(&raw, "reopen", None);
+                crate::tester::said::decided(&raw, "reopen", None);
                 push_transcript(&mut transcript, raw);
                 continue;
             }
@@ -2469,7 +2469,7 @@ fn controller(
             .or_else(|| (replayed.is_some() && raw.to_lowercase().starts_with("pano move")).then_some(crate::ui_state::BarCommand::OutOfTheWay));
         if let Some(cmd) = bar {
             ui.user(raw.clone());
-            telemetry::utterance(&raw, "bar", None);
+            crate::tester::said::decided(&raw, "bar", None);
             let cmd = match cmd {
                 crate::ui_state::BarCommand::OutOfTheWay => match away_from_what_is_in_front() {
                     Some(c) => c,
@@ -2529,7 +2529,7 @@ fn controller(
             };
             ui.message(said.clone());
             let _ = speak.send(said);
-            telemetry::utterance(&raw, "record", None);
+            crate::tester::said::decided(&raw, "record", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2541,7 +2541,7 @@ fn controller(
                 Some(crate::clock::RingWord::Snooze(after)) => {
                     if let Some(d) = crate::clock::snooze(after) {
                         ui.user(raw.clone());
-                        telemetry::utterance(&raw, "stop", Some("snooze"));
+                        crate::tester::said::decided(&raw, "stop", Some("snooze"));
                         push_transcript(&mut transcript, raw);
                         let line = crate::clock::say::snoozed(crate::lang::current().code, d);
                         ui.message(line.clone());
@@ -2554,7 +2554,7 @@ fn controller(
                     ui.log("Stopped the ring.");
                     if (current.is_none() && !echo.speaking()) || !router::is_stop_phrase(&raw) {
                         ui.user(raw.clone());
-                        telemetry::utterance(&raw, "stop", Some("timer_ring"));
+                        crate::tester::said::decided(&raw, "stop", Some("timer_ring"));
                         push_transcript(&mut transcript, raw);
                         continue;
                     }
@@ -2577,7 +2577,7 @@ fn controller(
                 ui.log("Stopping the current task.");
                 ui.status("Listening");
             }
-            telemetry::utterance(&raw, "stop", None);
+            crate::tester::said::decided(&raw, "stop", None);
             push_transcript(&mut transcript, raw);
             continue;
         }
@@ -2608,7 +2608,7 @@ fn controller(
         // Pano's last task (truth.rs), with no AI: it can't guess, and no undo picks it up.
         if router::asks_what_pano_did(&text) {
             let answer = crate::truth::what_i_did(&text);
-            telemetry::utterance(&raw, "what_i_did", None);
+            crate::tester::said::decided(&raw, "what_i_did", None);
             ui.message(answer.clone());
             push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
             let _ = speak.send(answer);
@@ -2616,7 +2616,7 @@ fn controller(
         }
         // About Panoram itself ("what version are you?"): answered here, with no network call.
         if let Some(answer) = crate::about::instant(&text) {
-            telemetry::utterance(&raw, "about", None);
+            crate::tester::said::decided(&raw, "about", None);
             ui.message(answer.clone());
             push_transcript(&mut transcript, format!("(Pano replied) {answer}"));
             let _ = speak.send(answer);
@@ -2638,7 +2638,7 @@ fn controller(
         // Projord's AI with its usage used up (the day's or the month's): one line instead of a
         // request that would be refused. Anything already running carries on.
         if let Some(line) = settings.projord.then(crate::projord::out_now).flatten() {
-            telemetry::utterance(&raw, "out_of_usage", None);
+            crate::tester::said::decided(&raw, "out_of_usage", None);
             push_transcript(&mut transcript, text.clone());
             ui.warning(line.clone());
             let _ = speak.send(line);
@@ -2784,7 +2784,7 @@ fn controller(
                 continue;
             }
             Err(e) if crate::projord::is_out(&e) => {
-                telemetry::utterance(&raw, "out_of_usage", None);
+                crate::tester::said::decided(&raw, "out_of_usage", None);
                 settle(&ui, &current);
                 let line = e.to_string();
                 ui.warning(line.clone());
@@ -2793,7 +2793,7 @@ fn controller(
             }
             Err(e) => {
                 ui.error(format!("Router error: {e:#}"));
-                telemetry::utterance(&raw, "router_error", Some(&format!("{e:#}")));
+                crate::tester::said::decided(&raw, "router_error", Some(&format!("{e:#}")));
                 settle(&ui, &current);
                 continue;
             }
@@ -2824,7 +2824,7 @@ fn controller(
         };
         let pano_last = recent.last().and_then(|l| l.strip_prefix(crate::conversation::PANO));
         if let Some((ask, answer)) = exact.and_then(|rewritten| crate::exact::try_answer(&text, Some(rewritten), pano_last)) {
-            telemetry::utterance(&raw, "exact", Some(ask.kind()));
+            crate::tester::said::decided(&raw, "exact", Some(ask.kind()));
             let said_id = crate::tester::said::last();
             fragments.clear();
             settle(&ui, &current);
@@ -2840,7 +2840,7 @@ fn controller(
         if no_account {
             settle(&ui, &current);
             transcript.aside_last();
-            telemetry::utterance(&raw, "no_account", None);
+            crate::tester::said::decided(&raw, "no_account", None);
             if said_no_account.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
                 said_no_account = Some(Instant::now());
                 let line = if crate::account::deletion_pending() {
@@ -2883,7 +2883,7 @@ fn controller(
                 ui.log(format!("Not for me (yet): \"{text}\""));
                 // Heard but not for Pano: it doesn't keep the conversation going (conversation.rs).
                 transcript.aside_last();
-                telemetry::utterance(&raw, "ignore", None);
+                crate::tester::said::decided(&raw, "ignore", None);
                 settle(&ui, &current);
                 fragments.push_back((Instant::now(), text.clone()));
                 while fragments.len() > MAX_FRAGMENTS {
@@ -2892,7 +2892,7 @@ fn controller(
             }
             Intent::Chat(reply) => {
                 // Said to Pano, not a task: answer, and leave whatever is running alone.
-                telemetry::utterance(&raw, "chat", None);
+                crate::tester::said::decided(&raw, "chat", None);
                 let said_id = crate::tester::said::last();
                 fragments.clear();
                 settle(&ui, &current);
@@ -2909,7 +2909,7 @@ fn controller(
             }
             Intent::Question(mut q) => {
                 // Answered in the background like a chat reply: a running task carries on.
-                telemetry::utterance(&raw, "question", None);
+                crate::tester::said::decided(&raw, "question", None);
                 let said_id = crate::tester::said::last();
                 fragments.clear();
                 settle(&ui, &current);
@@ -2953,13 +2953,13 @@ fn controller(
                 handed_back = Some(ears::Heard::said_now(phrase));
             }
             Intent::Name(n, part) => {
-                telemetry::utterance("(about the user's name)", "name", None);
+                crate::tester::said::decided("(about the user's name)", "name", None);
                 settle(&ui, &current);
                 change_name(&ui, &speak, n, part);
             }
             Intent::Training(what) => {
                 use crate::training_voice as tv;
-                telemetry::utterance(&raw, "training", None);
+                crate::tester::said::decided(&raw, "training", None);
                 settle(&ui, &current);
                 let member = crate::tester::joined();
                 let said = match what.as_str() {
@@ -2984,7 +2984,7 @@ fn controller(
                 let _ = speak.send(said.replace('\u{2022}', ""));
             }
             Intent::Stop => {
-                telemetry::utterance(&raw, "stop", None);
+                crate::tester::said::decided(&raw, "stop", None);
                 settle(&ui, &current);
                 let clicks = crate::connectors::metronome::stop();
                 if clicks || current.as_ref().is_some_and(|t| !t.handle.is_finished()) {
@@ -3003,7 +3003,7 @@ fn controller(
                     && closed.lock().ok().and_then(|c| c.restarts(&request, &text)).is_some() =>
             {
                 ui.log(format!("Not starting a stopped task again: \"{text}\" didn't ask for it (understood as \"{request}\")."));
-                telemetry::utterance(&raw, "closed_task", Some(&request));
+                crate::tester::said::decided(&raw, "closed_task", Some(&request));
                 settle(&ui, &current);
                 transcript.aside_last();
             }
@@ -3015,7 +3015,7 @@ fn controller(
                 crate::answering::close();
                 // What the person asked, as said (recordings keep it with the steps: actor.rs).
                 let asked_for = request.clone();
-                telemetry::utterance(&raw, route, Some(&request));
+                crate::tester::said::decided(&raw, route, Some(&request));
                 let said_id = crate::tester::said::last();
                 // Asked to play something (in their words or the router's): the bar's player shows it once
                 // it starts (media.rs).
@@ -3118,14 +3118,6 @@ fn controller(
                                 *l = Some(Instant::now());
                             }
                         }
-                        telemetry::task(
-                            &req2,
-                            outcome,
-                            &report.summary,
-                            started.elapsed(),
-                            report.actions,
-                            report.failed_actions,
-                        );
                         crate::tester::said::task_steps(said_id, report.actions, report.failed_actions);
                         if matches!(outcome, "done" | "repeated" | "autoplayed" | "too_many_steps" | "free_limit") {
                             said.pano(&report.summary);
