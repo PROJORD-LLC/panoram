@@ -1,9 +1,10 @@
 //! Secrets in the system's credential store: Windows Credential Manager, the macOS Keychain, the
-//! Secret Service on Linux (the same place account.rs keeps the Projord sign-in).
+//! Secret Service on Linux.
 //!
-//! Kept here: the person's own AI keys (one entry per service, `api-key-<service>`), and the key
-//! the voice print is locked with (`voiceprint-key`). Each is read from the store at most once a
-//! session and kept in memory after that.
+//! Kept here: the Projord sign-in (`projord-account`, account.rs), connectors' sign-ins
+//! (`connector-<id>-<n>`, connectors/oauth.rs), the person's own AI keys (one entry per service,
+//! `api-key-<service>`), and the key the voice print is locked with (`voiceprint-key`). Each is
+//! read from the store at most once a session and kept in memory after that.
 //!
 //! Some Linux setups have no Secret Service running. Then [`available`] is false for the session,
 //! one line says so in the log, and callers fall back (keys.rs keeps AI keys in config.json as
@@ -14,9 +15,14 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The credential store's service name, as account.rs uses.
+/// The credential store's service name: "Panoram", or the local test copy's own name
+/// (local_servers.rs), so that copy never reads or writes the installed Panoram's entries.
+#[cfg(not(feature = "local-servers"))]
 #[cfg_attr(test, allow(dead_code))]
 const SERVICE: &str = "Panoram";
+#[cfg(feature = "local-servers")]
+#[cfg_attr(test, allow(dead_code))]
+const SERVICE: &str = crate::local_servers::APP_NAME;
 
 /// The store couldn't be used.
 #[derive(Debug, Clone)]
@@ -152,7 +158,7 @@ pub fn reset_session() {
 
 fn went_down(e: &Unavailable) {
     if !down_flag().swap(true, Ordering::Relaxed) {
-        note(&format!("{e}: AI keys stay in config.json and no voice print can be kept this session"));
+        note(&format!("{e}: sign-ins and keys can't be kept in it this session"));
     }
 }
 
