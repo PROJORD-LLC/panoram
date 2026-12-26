@@ -560,16 +560,12 @@ fn plans(l: &mut Local, s: &Said) -> Option<Flow> {
     DONE
 }
 
-/// "Send my log", "delete my data", "show my lessons", "how much have I spent?" (care.rs).
+/// "Delete my data", "show my lessons", "how much have I spent?" (care.rs).
 fn care(l: &mut Local, s: &Said) -> Option<Flow> {
     use crate::care::Ask;
     let asked = crate::care::ask(s.raw)?;
     l.ui.user(s.raw.to_string());
     let said = match asked {
-        Ask::SendLog => {
-            crate::care::queue(crate::care::Request::SendLog);
-            crate::care::SENDING_LOG.to_string()
-        }
         Ask::DeleteData => crate::care::DELETE_QUESTION.to_string(),
         Ask::Lessons => crate::care::open_lessons(),
         Ask::ForgetLast => crate::care::forget_last(),

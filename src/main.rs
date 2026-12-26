@@ -762,14 +762,7 @@ impl App {
         connectors::in_account::start();
         // Settings kept in the Projord account (account_settings.rs): in step from now on.
         account_settings::start();
-        if cfg.dev_upload_logs {
-            if cfg.install_id.is_empty() {
-                cfg.install_id = uuid::Uuid::new_v4().to_string();
-                cfg.save();
-            }
-            logs::start_dev_upload(cfg.install_id.clone(), Vec::new());
-        }
-        telemetry::start_counting(cfg.dev_upload_logs);
+        telemetry::start_counting();
         // A "Delete my data" that didn't go through last time is tried again.
         if telemetry::forget_waiting() {
             std::thread::spawn(|| {
@@ -1052,21 +1045,6 @@ impl App {
         }
     }
 
-    /// Sends this session's log to Projord, once, on purpose ("send my log" by voice).
-    fn send_log(&mut self, ctx: &egui::Context) {
-        let ctx = ctx.clone();
-        let bar = self.ui.clone();
-        let id = self.cfg.install_id.clone();
-        let keys: Vec<String> = Vec::new();
-        std::thread::spawn(move || {
-            bar.message(match logs::send_current(&id, &keys) {
-                Ok(()) => "Log sent. Thank you!".to_string(),
-                Err(e) => format!("Couldn't send: {e}"),
-            });
-            ctx.request_repaint();
-        });
-    }
-
     fn stop(&mut self) {
         if let Some(e) = self.engine.take() {
             e.stop();
@@ -1152,10 +1130,9 @@ impl eframe::App for App {
                 self.agreeing = Some(Engine::start_agreement(self.cfg.install_id.clone(), self.ui.clone(), self.cfg.connected()));
             }
         }
-        // Asked for by voice (care.rs): sending the log, deleting your data.
+        // Asked for by voice (care.rs): deleting your data.
         for request in care::take_requests() {
             match request {
-                care::Request::SendLog => self.send_log(ctx),
                 care::Request::DeleteData => self.delete_data(ctx),
             }
         }

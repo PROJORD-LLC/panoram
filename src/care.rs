@@ -1,7 +1,6 @@
-//! The rest of what the window did, by voice (plan part M): sending this session's log when
-//! something went wrong, deleting your data (after a spoken yes), showing what it learned from corrections,
-//! and what this session has cost. The window carries out sending and deleting (main.rs), since
-//! it holds the settings. Deleting the Projord account itself, and keeping it again, are here too
+//! The rest of what the window did, by voice (plan part M): deleting your data (after a spoken
+//! yes), showing what it learned from corrections, and what this session has cost. The window
+//! carries out deleting (main.rs), since it holds the settings. Deleting the Projord account itself, and keeping it again, are here too
 //! ([`delete_account`], [`keep_account`]): the account is deleted only after the door's spoken yes.
 
 use std::sync::Mutex;
@@ -9,7 +8,6 @@ use std::sync::Mutex;
 /// Something only the window can carry out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Request {
-    SendLog,
     DeleteData,
 }
 
@@ -41,7 +39,6 @@ fn phrase(text: &str) -> String {
 /// What was asked for, if it's one of these.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ask {
-    SendLog,
     DeleteData,
     Lessons,
     /// "Forget what you've learned": clears the store of corrections, after a spoken yes.
@@ -58,14 +55,6 @@ pub enum Ask {
 pub fn ask(text: &str) -> Option<Ask> {
     let p = phrase(text);
     let p = p.as_str();
-    if matches!(
-        p,
-        "send log" | "send my log" | "send logs" | "send your log" | "send log to projord" | "report problem"
-            | "report bug" | "report this" | "report that" | "something went wrong send log"
-            | "send what happened" | "report issue" | "send bug report"
-    ) {
-        return Some(Ask::SendLog);
-    }
     if matches!(
         p,
         "delete my data" | "delete data" | "delete all my data" | "erase my data" | "forget my data"
@@ -133,7 +122,6 @@ pub fn ask(text: &str) -> Option<Ask> {
 /// The question before deleting.
 pub const DELETE_QUESTION: &str = "Delete what this computer sent to Projord? Your terms agreement and training recordings stay.";
 pub const DELETE_CANCELLED: &str = "Okay, nothing was deleted.";
-pub const SENDING_LOG: &str = "Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.";
 
 /// The question before forgetting what was learned from corrections (corrections.rs), or None
 /// when there's nothing to forget.
@@ -282,7 +270,7 @@ mod tests {
 
     #[test]
     fn hears_the_asks() {
-        assert_eq!(ask("Pano, send my log."), Some(Ask::SendLog));
+        assert_eq!(ask("Pano, send my log."), None);
         assert_eq!(ask("Delete my data."), Some(Ask::DeleteData));
         assert_eq!(ask("Show me my lessons"), Some(Ask::Lessons));
         assert_eq!(ask("What do you remember?"), Some(Ask::Lessons));

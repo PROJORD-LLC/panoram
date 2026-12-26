@@ -31,7 +31,6 @@ This session: {asks}. I don't know the prices for this model, so I can't add up 
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	我打开了记录我从你的纠正中学到内容的文件：我听错的名字和关于你的应用的课程。删掉一条或整个文件，我就会忘掉它。
 Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	要删除这台电脑发给 Projord 的内容吗？你对条款的同意和训练录制会保留。
 Okay, nothing was deleted.	好的，什么都没删。
-Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	正在把这次的日志发给 Projord：我听到的话、我做了什么，以及我操作过的窗口名称。不会发送截图、音频或你的密钥。
 Payment done. Thank you! It can take a minute to show on your account.	付款完成。谢谢！可能要一分钟左右才会显示在你的账户里。
 Okay, the checkout's closed and nothing was bought.	好的，结账页面已关闭，没有购买任何东西。
 Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	在这台电脑上运行模型：免费，数据不会离开这台电脑。\n1. 安装 Ollama、LM Studio 或 llama.cpp。\n2. 加载一个能看图、能用工具的模型，比如 Qwen3.5 9B。\n3. Panoram 会自己找到它，或者把它的地址粘贴到这里。\n\n需要约 8 GB 显存的显卡；比在线服务慢，也没那么准确。
@@ -177,7 +176,6 @@ Nothing was ever sent from this computer.	这台电脑从来没有发送过任�
 Your data was deleted.	你的数据已删除。
 Couldn't delete your data yet: {e:#}. I'll try again each time I start.	暂时没能删除你的数据：{e:#}。我每次启动时都会再试。
 Sent. Thank you!	已发送。谢谢！
-Log sent. Thank you!	日志已发送。谢谢！
 Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} 已安装。下次 Panoram 启动时生效。
 Chat: what you said and what Panoram said back. Clicking a caption opens it too.	聊天：你说的话和 Panoram 的回复。点击字幕也能打开。
 Recording {p} for the Training Program. Ctrl+Alt+P pauses.	正在为训练计划录制{p}。按 Ctrl+Alt+P 暂停。

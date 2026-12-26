@@ -31,7 +31,6 @@ This session: {asks}. I don't know the prices for this model, so I can't add up 
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	Ti ho mostrato il file con quello che ho imparato dalle tue correzioni: i nomi che ho capito male e le lezioni sulle tue app. Elimina una voce, o tutto il file, per farmelo dimenticare.
 Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	Elimino quello che questo computer ha inviato a Projord? Il tuo consenso ai termini e le registrazioni di addestramento restano.
 Okay, nothing was deleted.	Ok, non ho eliminato niente.
-Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	Invio il log di questa sessione a Projord: cosa ho sentito, cosa ho fatto e i nomi delle finestre in cui ho lavorato. Mai screenshot, audio o la tua chiave.
 Payment done. Thank you! It can take a minute to show on your account.	Pagamento fatto. Grazie! Può volerci un minuto prima che compaia sul tuo account.
 Okay, the checkout's closed and nothing was bought.	Ok, ho chiuso la pagina di pagamento e non è stato acquistato niente.
 Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	Esegue un modello su questo computer: gratis, e niente esce da qui.\n1. Installa Ollama, LM Studio o llama.cpp.\n2. Carica un modello che sappia vedere le immagini e usare strumenti, come Qwen3.5 9B.\n3. Panoram lo trova da solo, oppure incolla qui il suo indirizzo.\n\nServe una scheda grafica con circa 8 GB; più lento e meno preciso dei servizi online.
@@ -177,7 +176,6 @@ Nothing was ever sent from this computer.	Da questo computer non è mai stato in
 Your data was deleted.	I tuoi dati sono stati eliminati.
 Couldn't delete your data yet: {e:#}. I'll try again each time I start.	Non sono ancora riuscito a eliminare i tuoi dati: {e:#}. Riproverò a ogni avvio.
 Sent. Thank you!	Inviato. Grazie!
-Log sent. Thank you!	Log inviato. Grazie!
 Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} è installato. Partirà al prossimo avvio di Panoram.
 Chat: what you said and what Panoram said back. Clicking a caption opens it too.	Chat: quello che hai detto e quello che ti ha risposto Panoram. Si apre anche facendo clic su un sottotitolo.
 Recording {p} for the Training Program. Ctrl+Alt+P pauses.	Registrazione di {p} per il Programma di addestramento. Ctrl+Alt+P mette in pausa.

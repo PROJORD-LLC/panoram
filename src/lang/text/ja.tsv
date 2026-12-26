@@ -31,7 +31,6 @@ This session: {asks}. I don't know the prices for this model, so I can't add up 
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	あなたの訂正から学んだことのファイルを表示しました。聞き間違えた名前と、アプリについてのレッスンが入っています。項目かファイルごと削除すると、それを忘れます。
 Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	このコンピューターが Projord に送ったものを削除しますか？規約への同意とトレーニングの録画は残ります。
 Okay, nothing was deleted.	わかりました。何も削除していません。
-Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	このセッションのログをProjordに送っています。聞き取った内容、私がしたこと、作業したウィンドウの名前です。スクリーンショット、音声、キーは送りません。
 Payment done. Thank you! It can take a minute to show on your account.	お支払いが完了しました。ありがとうございます！アカウントに反映されるまで1分ほどかかることがあります。
 Okay, the checkout's closed and nothing was bought.	わかりました。購入画面を閉じました。何も購入していません。
 Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	このパソコンでモデルを動かします。無料で、データは外に出ません。\n1. Ollama、LM Studio、llama.cppのどれかをインストールします。\n2. 画像を見てツールを使えるモデル（Qwen3.5 9Bなど）を読み込みます。\n3. Panoramが自動で見つけます。見つからなければ、ここにアドレスを貼り付けてください。\n\n約8 GBのグラフィックカードが必要です。オンラインのサービスより遅く、正確さも劣ります。
@@ -177,7 +176,6 @@ Nothing was ever sent from this computer.	このパソコンからは何も送�
 Your data was deleted.	データを削除しました。
 Couldn't delete your data yet: {e:#}. I'll try again each time I start.	まだデータを削除できませんでした：{e:#}。起動するたびに、もう一度試します。
 Sent. Thank you!	送りました。ありがとうございます！
-Log sent. Thank you!	ログを送りました。ありがとうございます！
 Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v}をインストールしました。次にPanoramを起動したときから使えます。
 Chat: what you said and what Panoram said back. Clicking a caption opens it too.	チャット：あなたが話したことと、Panoramの返事です。字幕をクリックしても開きます。
 Recording {p} for the Training Program. Ctrl+Alt+P pauses.	トレーニングプログラムのために{p}を録画中。Ctrl+Alt+Pで一時停止。

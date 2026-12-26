@@ -31,7 +31,6 @@ This session: {asks}. I don't know the prices for this model, so I can't add up 
 I've shown the file with what I learned from your corrections: names I misheard and lessons about your apps. Delete an entry, or the whole file, to make me forget it.	मैंने वह फ़ाइल दिखा दी है जिसमें आपके सुधारों से सीखी बातें हैं: जो नाम मैंने गलत सुने और आपके ऐप्स के सबक। कोई एंट्री या पूरी फ़ाइल डिलीट करें, तो मैं उसे भूल जाऊँगा।
 Delete what this computer sent to Projord? Your terms agreement and training recordings stay.	क्या मैं वह मिटा दूँ जो इस कंप्यूटर ने Projord को भेजा? शर्तों पर आपकी सहमति और ट्रेनिंग रिकॉर्डिंग बनी रहेंगी।
 Okay, nothing was deleted.	ठीक है, कुछ भी डिलीट नहीं हुआ।
-Sending this session's log to Projord: what I heard, what I did and the names of the windows I worked in. Never screenshots, audio or your key.	इस सेशन का लॉग Projord को भेज रही हूँ: मैंने क्या सुना, क्या किया और जिन विंडो में काम किया उनके नाम। स्क्रीनशॉट, ऑडियो या आपकी key कभी नहीं।
 Payment done. Thank you! It can take a minute to show on your account.	पेमेंट हो गया। शुक्रिया! आपके अकाउंट पर दिखने में एक मिनट लग सकता है।
 Okay, the checkout's closed and nothing was bought.	ठीक है, चेकआउट बंद हो गया और कुछ नहीं खरीदा गया।
 Runs a model on this computer: free, and nothing leaves it.\n1. Install Ollama, LM Studio or llama.cpp.\n2. Load a model that can see images and use tools, such as Qwen3.5 9B.\n3. Panoram finds it by itself, or paste its address here.\n\nNeeds a graphics card with about 8 GB; slower and less accurate than the online services.	इसी कंप्यूटर पर एक मॉडल चलाता है: मुफ़्त, और कुछ भी बाहर नहीं जाता।\n1. Ollama, LM Studio या llama.cpp इंस्टॉल करें।\n2. ऐसा मॉडल लोड करें जो तस्वीरें देख सके और टूल इस्तेमाल कर सके, जैसे Qwen3.5 9B।\n3. Panoram उसे खुद ढूँढ लेता है, या उसका पता यहाँ पेस्ट करें।\n\nलगभग 8 GB वाला ग्राफ़िक्स कार्ड चाहिए; यह ऑनलाइन सेवाओं से धीमा और कम सटीक है।
@@ -177,7 +176,6 @@ Nothing was ever sent from this computer.	इस कंप्यूटर से
 Your data was deleted.	आपका डेटा डिलीट हो गया।
 Couldn't delete your data yet: {e:#}. I'll try again each time I start.	आपका डेटा अभी डिलीट नहीं हो पाया: {e:#}। हर बार शुरू होने पर मैं फिर कोशिश करूँगी।
 Sent. Thank you!	भेज दिया। शुक्रिया!
-Log sent. Thank you!	लॉग भेज दिया। शुक्रिया!
 Panoram {v} is installed. It starts the next time Panoram starts.	Panoram {v} इंस्टॉल हो गया है। यह अगली बार Panoram शुरू होने पर चलेगा।
 Chat: what you said and what Panoram said back. Clicking a caption opens it too.	चैट: आपने क्या कहा और Panoram ने क्या जवाब दिया। किसी कैप्शन पर क्लिक करने से भी यह खुलता है।
 Recording {p} for the Training Program. Ctrl+Alt+P pauses.	ट्रेनिंग प्रोग्राम के लिए {p} रिकॉर्ड हो रहा है। Ctrl+Alt+P से पॉज़ करें।

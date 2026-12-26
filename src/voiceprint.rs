@@ -699,7 +699,6 @@ fn work(rx: Receiver<Job>) {
             let d = dir();
             ensure(&d, &|_| {})?;
             let m = Model::load(&d, false)?;
-            crate::device::note("voiceprint", m.describe());
             *model = Some(m);
         }
         Ok(())

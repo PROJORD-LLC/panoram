@@ -1,5 +1,5 @@
-//! What Panoram sends to its own Supabase project: the anonymous counts of copies and updates,
-//! logs the user sends, and "Delete my data", which deletes what this install sent before.
+//! What Panoram sends to its own Supabase project: the anonymous counts of copies and updates, and
+//! "Delete my data", which deletes what this install sent before.
 //!
 //! Usage data (what was said and how commands turned out) merged into the Training Program
 //! (owner, Dec 22 and 23, 2026): members' conversation recordings keep it (tester/said.rs) under
@@ -61,10 +61,10 @@ const STARTS: &str = rest!("panoram_starts");
 /// bots and our own downloads): one `install` row the first time a copy runs, then one `day` row
 /// for each day (UTC) it's open. Each row carries only its kind, the app version and the OS: no
 /// ID, so rows can't be linked to each other or to a person. Sent only once Projord has confirmed
-/// the agreement to the Privacy Policy that describes it (gate.rs), never from a developer's copy or a debug build. What was
+/// the agreement to the Privacy Policy that describes it (gate.rs), never from a debug build. What was
 /// already counted is remembered in `counted.json` next to config.json. Best effort.
-pub fn start_counting(dev_copy: bool) {
-    if dev_copy || cfg!(debug_assertions) {
+pub fn start_counting() {
+    if cfg!(debug_assertions) {
         return;
     }
     let _ = std::thread::Builder::new().name("count".into()).spawn(|| {
@@ -109,48 +109,10 @@ fn count_once(agent: &ureq::Agent, path: &std::path::Path) {
     }
 }
 
-const LOGS: &str = rest!("panoram_logs");
-
-/// Uploads (part of) a log file to `public.panoram_logs`, also insert-only for this key. `reason`
-/// is `sent` (the user pressed "Send log") or `dev` (a developer's copy uploading its own logs).
-pub fn upload_log(install_id: &str, log_file: &str, part: i32, reason: &str, body: &str) -> anyhow::Result<()> {
-    let mut row = json!({
-        "install_id": clip(install_id, 64),
-        "log_file": clip(log_file, 64),
-        "part": part.max(0),
-        "reason": reason,
-        "app_version": env!("CARGO_PKG_VERSION"),
-        "os": std::env::consts::OS,
-        "body": body,
-    });
-    // Device details (part C), only with a log the user sent: the block at the top of the body,
-    // and the same as JSON so reports can be sorted by card or system.
-    if reason == "sent" {
-        let device = crate::device::json();
-        if !device.is_null() {
-            row["device"] = device;
-        }
-    }
-    let agent = agent(Duration::from_secs(30));
-    crate::gate::check(LOGS)?;
-    let post = |row: &Value| -> anyhow::Result<u16> { Ok(insert(&agent, LOGS, row)?.status().as_u16()) };
-    let mut status = post(&row)?;
-    // A table without the `device` column yet answers 400: send without it (the body has it).
-    if status == 400 && row.get("device").is_some() {
-        if let Some(r) = row.as_object_mut() {
-            r.remove("device");
-        }
-        status = post(&row)?;
-    }
-    if !(200..300).contains(&status) {
-        anyhow::bail!("the server answered {status}");
-    }
-    Ok(())
-}
-
 const FORGET: &str = rest!("rpc/panoram_forget");
 
-/// "Delete my data": deletes everything this install sent (usage events, logs it sent, lessons),
+/// "Delete my data": deletes everything this install sent (usage events, logs sent by versions
+/// before 0.5.3, lessons),
 /// in Panoram's project and in the one it used before. Returns how many rows were deleted.
 pub fn forget(install_id: &str) -> anyhow::Result<u64> {
     let id = uuid::Uuid::parse_str(install_id).map_err(|_| anyhow::anyhow!("this copy of Panoram never sent anything"))?;

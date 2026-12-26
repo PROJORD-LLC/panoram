@@ -1,10 +1,7 @@
 //! The log files: what was heard and done, one file per session in `%LOCALAPPDATA%\Panoram\logs`
 //! (the same folder as config.json on macOS and Linux), to see afterwards why a command was slow or
 //! didn't happen. They stay on this computer. Files older than [`KEEP_DAYS`] go, and the oldest go
-//! first once all of them pass [`MAX_TOTAL`].
-//!
-//! A log leaves the computer only when the user presses "Send log" in settings, or, for a developer's
-//! own copy, when `dev_upload_logs` is set by hand in config.json (no setting in the window).
+//! first once all of them pass [`MAX_TOTAL`]. Panoram never sends them anywhere.
 
 use chrono::Local;
 use std::io::Write;
@@ -14,8 +11,6 @@ use std::time::{Duration, SystemTime};
 
 const KEEP_DAYS: u64 = 30;
 const MAX_TOTAL: u64 = 100 * 1024 * 1024;
-/// The most of one log sent at once (its end, the part that matters after a problem).
-pub const MAX_SEND: usize = 1_000_000;
 
 /// The file being written to, once there is one.
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -249,65 +244,6 @@ fn prune() {
     }
 }
 
-/// The text to send from `path`, from byte `from` on: at most [`MAX_SEND`] bytes (the newest),
-/// with the API keys taken out. Also returns the file's length, the `from` for next time.
-pub fn read_from(path: &PathBuf, from: u64, keys: &[String]) -> Option<(String, u64)> {
-    let bytes = std::fs::read(path).ok()?;
-    let len = bytes.len() as u64;
-    let start = (from.min(len) as usize).max(bytes.len().saturating_sub(MAX_SEND));
-    let mut text = scrub(&String::from_utf8_lossy(&bytes[start..]));
-    for k in keys.iter().filter(|k| k.len() >= 8) {
-        text = text.replace(k.as_str(), "[api key]");
-    }
-    Some((text, len))
-}
-
-/// The log's file name (its start time), which ties together the parts of one session.
-pub fn file_name(path: &std::path::Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-/// Sends the current log, for "Send log". Blocks: call it off the UI thread.
-pub fn send_current(install_id: &str, keys: &[String]) -> anyhow::Result<()> {
-    // Only this session's log goes, and only once the terms are agreed: a log from before them
-    // (an older version's, or an earlier session's) is never sent.
-    if !agreed() {
-        anyhow::bail!("the terms aren't agreed yet");
-    }
-    let path = current().ok_or_else(|| anyhow::anyhow!("nothing logged yet"))?;
-    let (body, _) = read_from(&path, 0, keys).ok_or_else(|| anyhow::anyhow!("couldn't read the log"))?;
-    if body.trim().is_empty() {
-        anyhow::bail!("nothing logged yet");
-    }
-    // Device details (part C) at the top of a sent log.
-    let device = crate::device::report();
-    let body = if device.is_empty() { body } else { format!("{device}\n\n{body}") };
-    crate::telemetry::upload_log(install_id, &file_name(&path), 0, "sent", &body)
-}
-
-/// For a developer's own copy (`dev_upload_logs` in config.json): every 30 seconds, uploads what
-/// was added to the log since the last upload.
-pub fn start_dev_upload(install_id: String, keys: Vec<String>) {
-    let _ = std::thread::Builder::new().name("log-upload".into()).spawn(move || {
-        let mut sent: Option<(PathBuf, u64, i32)> = None;
-        loop {
-            std::thread::sleep(Duration::from_secs(30));
-            let Some(path) = current() else { continue };
-            let (from, part) = match &sent {
-                Some((p, n, part)) if *p == path => (*n, *part + 1),
-                _ => (0, 0),
-            };
-            let Some((body, len)) = read_from(&path, from, &keys) else { continue };
-            if body.trim().is_empty() {
-                continue;
-            }
-            if crate::telemetry::upload_log(&install_id, &file_name(&path), part, "dev", &body).is_ok() {
-                sent = Some((path, len, part));
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     /// Before the terms nothing said reaches the log: not what was heard, not Pano's replies, not
@@ -322,15 +258,13 @@ mod tests {
         assert_eq!(kept("event", "setup: step key reached, 3 ms", false).as_deref(), Some("setup: step key reached, 3 ms"));
         assert_eq!(kept("heard", "qx zz", true).as_deref(), Some("qx zz"));
         // The whole path, with the terms not agreed on this thread whatever other tests set:
-        // speech never reaches the file, and no log goes out through "Send log".
+        // speech never reaches the file.
         super::AGREED_FOR_TEST.with(|c| c.set(Some(false)));
         super::append("event", "pre-terms check starts");
         super::append("heard", "qxpretermsmarker");
         super::append("event", "Heard \"qxpretermsmarker2\"");
         let text = std::fs::read_to_string(super::current().expect("a log file")).unwrap();
         assert!(text.contains("Heard [speech]") && !text.contains("qxpretermsmarker"), "{text}");
-        let sent = super::send_current("test", &[]);
-        assert!(sent.as_ref().is_err_and(|e| e.to_string().contains("terms")), "{sent:?}");
         super::AGREED_FOR_TEST.with(|c| c.set(None));
     }
 
@@ -360,18 +294,5 @@ mod tests {
         // Ordinary words stay.
         let plain = "the token refreshed fine. Open eyJ docs and the ghp_ page; bearer of news.";
         assert_eq!(super::scrub(plain), plain);
-    }
-
-    #[test]
-    fn sends_only_new_text_without_keys() {
-        let path = std::env::temp_dir().join(format!("panoram-log-test-{}.log", std::process::id()));
-        std::fs::write(&path, "first line\nkey sk-ant-abcdefgh123 used\n").unwrap();
-        let keys = vec!["sk-ant-abcdefgh123".to_string()];
-        let (all, len) = super::read_from(&path, 0, &keys).unwrap();
-        assert_eq!(all, "first line\nkey [api key] used\n");
-        std::fs::write(&path, format!("{}more\n", std::fs::read_to_string(&path).unwrap())).unwrap();
-        let (rest, _) = super::read_from(&path, len, &keys).unwrap();
-        assert_eq!(rest, "more\n");
-        let _ = std::fs::remove_file(&path);
     }
 }

@@ -260,7 +260,6 @@ pub(crate) fn open_mic() -> Result<Mic> {
             first
         };
         if first {
-            crate::device::note("hears_computer", playback.is_some());
             if let Some(tell) = HEARS_COMPUTER.lock().ok().and_then(|mut t| t.take()) {
                 let _ = tell.send(playback.is_some());
             }
@@ -346,7 +345,6 @@ fn run(
     ui.status("Loading speech model…");
     let mut stt = Stt::load(&dir)?;
     stt.set_language(lang)?;
-    crate::device::note("speech", stt.describe());
 
     let Mic { rx, rate, playback, held } = open_mic()?;
     if playback.is_some() {
