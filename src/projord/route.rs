@@ -167,11 +167,98 @@ pub fn warm_if_cold(why: &'static str) {
             *w = Some(now);
         }
         let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(10)).header("authorization", &format!("Bearer {token}"));
-        match req.send_json(serde_json::json!({ "effort": "quick" })) {
+        match req.send_json(serde_json::json!({ "effort": "quick", "conversation": conversation() })) {
             Ok(r) => crate::logs::append("trace", &format!("woke Projord's AI ahead ({why}): HTTP {}", r.status().as_u16())),
             Err(e) => crate::logs::append("trace", &format!("couldn't wake Projord's AI ahead ({why}): {e}")),
         }
     });
+}
+
+/// After this long with nothing sent to Projord's AI, the next request starts a new conversation
+/// id: Panoram's conversation has started afresh by then (conversation.rs `QUIET_GAP`).
+pub const CONVERSATION_GAP: Duration = crate::conversation::QUIET_GAP;
+
+/// The open conversation as Projord's server knows it: a random id (32 hex digits) and when it was
+/// last used. Nothing about the person or what was said goes with it.
+static CONVERSATION: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+/// The open conversation's id, made now when none is open or the last one went quiet for
+/// [`CONVERSATION_GAP`]. Projord's server keeps its model's card up while a conversation is open
+/// and lets it sleep when the last one closes (projord-ai serve.py, conversations.py).
+pub fn conversation() -> String {
+    let now = std::time::Instant::now();
+    let mut c = CONVERSATION.lock().unwrap_or_else(|e| e.into_inner());
+    match c.as_mut() {
+        Some((id, last)) if now.saturating_duration_since(*last) < CONVERSATION_GAP => {
+            *last = now;
+            id.clone()
+        }
+        _ => {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            *c = Some((id.clone(), now));
+            id
+        }
+    }
+}
+
+/// A relay request's body with the open conversation in its hints (`"projord": {"conversation"}`),
+/// so each request keeps the conversation open. Added as the request goes, so copies of the body
+/// kept elsewhere (the task set's saved requests) never hold it. Other addresses are left as they are.
+pub fn with_conversation(url: &str, body: &Value) -> Option<Value> {
+    if !is_relay(url) || !body["projord"].is_object() {
+        return None;
+    }
+    let mut out = body.clone();
+    out["projord"]["conversation"] = Value::String(conversation());
+    Some(out)
+}
+
+/// Ends the open conversation, if any (Pano went to sleep, was quit or turned off): Projord's
+/// server is told, with only the id, so its card can sleep when no one else's conversation is open
+/// (the relay's `POST /api/ai/projord/close`). The next warm-up goes at once rather than after
+/// [`WARM_AFTER`], as the card may be stopping. Returns a receiver that gets a message when the
+/// close was sent (or couldn't be), for quitting to wait on briefly; None when nothing was open.
+pub fn end_conversation(why: &'static str) -> Option<std::sync::mpsc::Receiver<()>> {
+    let id = CONVERSATION.lock().unwrap_or_else(|e| e.into_inner()).take()?.0;
+    if let Ok(mut c) = CONTACT.lock() {
+        *c = None;
+    }
+    if !crate::account::is_signed_in() {
+        return None;
+    }
+    let (done, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("conversation-close".into()).spawn(move || {
+        let url = format!("{ACCOUNTS_URL}/api/ai/projord/close");
+        if crate::gate::check(&url).is_ok() {
+            if let Ok(Some(token)) = crate::account::access_token() {
+                let req = crate::llm::timed(crate::llm::agent().post(&url), Duration::from_secs(5)).header("authorization", &format!("Bearer {token}"));
+                match req.send_json(serde_json::json!({ "conversation": id })) {
+                    Ok(r) => crate::logs::append("trace", &format!("told Projord's AI the conversation ended ({why}): HTTP {}", r.status().as_u16())),
+                    Err(e) => crate::logs::append("trace", &format!("couldn't tell Projord's AI the conversation ended ({why}): {e}")),
+                }
+            }
+        }
+        let _ = done.send(());
+    });
+    Some(rx)
+}
+
+/// Ends the conversation when dropped: held by the part of Panoram that listens and acts while Pano
+/// is awake (engine.rs `controller`), so going to sleep or being turned off closes it.
+pub struct ConversationGuard {
+    why: &'static str,
+}
+
+impl ConversationGuard {
+    pub fn new(why: &'static str) -> Self {
+        ConversationGuard { why }
+    }
+}
+
+impl Drop for ConversationGuard {
+    fn drop(&mut self) {
+        end_conversation(self.why);
+    }
 }
 
 /// The plans page, where paying happens.
@@ -270,5 +357,29 @@ mod warm_tests {
         assert_eq!(cold_extra_at(Some(now - Duration::from_secs(3)), now), COLD_START);
         assert_eq!(cold_extra_at(Some(now - COLD_START), now), Duration::ZERO);
         assert!(STEP_DEADLINE_QUICK + COLD_START > Duration::from_secs(35), "the owner's 35 s cold start fits");
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_id_is_32_hex_digits_and_stays_while_in_use() {
+        let a = conversation();
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{a}");
+        assert_eq!(conversation(), a, "the same conversation while it's in use");
+    }
+
+    #[test]
+    fn only_relay_requests_with_hints_carry_the_conversation() {
+        let body = serde_json::json!({ "model": OWN_MODEL, "messages": [], "projord": { "effort": "quick", "stuck": 0 } });
+        let marked = with_conversation(&relay_url(), &body).expect("a relay request");
+        assert_eq!(marked["projord"]["conversation"].as_str().map(str::len), Some(32));
+        assert_eq!(marked["projord"]["effort"], "quick");
+        assert!(body["projord"].get("conversation").is_none(), "the caller's copy stays as it was");
+        assert!(with_conversation("https://example.com/v1/chat/completions", &body).is_none());
+        assert!(with_conversation(&relay_url(), &serde_json::json!({ "model": OWN_MODEL })).is_none());
     }
 }
