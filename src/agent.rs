@@ -329,8 +329,10 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
                 (summary.into(), "out_of_usage")
             } else {
                 ctx.ui.error(format!("AI error: {e:#}"));
-                ctx.ui.warning("Something went wrong talking to Projord's AI.");
-                let _ = ctx.speak.send("Sorry, something went wrong talking to Projord's AI.".into());
+                // One line, shown and spoken (it was two slightly different ones, both in the chat).
+                let line = "Sorry, something went wrong talking to Projord's AI.";
+                ctx.ui.warning(line);
+                let _ = ctx.speak.send(line.into());
                 (format!("error: {e}"), "error")
             }
         }

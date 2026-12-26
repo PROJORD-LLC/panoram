@@ -14,8 +14,7 @@ No change seen before the timeout.	टाइमआउट से पहले क
 Nothing on screen changed since the last image you saw.	पिछली तस्वीर के बाद से स्क्रीन पर कुछ नहीं बदला।
 The terms haven't been agreed to yet.	शर्तों पर अभी सहमति नहीं दी गई है।
 Stopped: out of Projord usage.	रुक गई: Projord यूसेज खत्म हो गया।
-Something went wrong talking to the AI service.	AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
-Sorry, something went wrong talking to the AI service.	माफ़ कीजिए, AI सेवा से बात करते समय कुछ गड़बड़ हो गई।
+Sorry, something went wrong talking to Projord's AI.	माफ़ कीजिए, Projord की AI से बात करते समय कुछ गड़बड़ हो गई।
 {text}\n\nAnother model started this task. The screenshot attached is the screen as it is now: check what was already done, then finish the request.	{text}\n\nयह काम किसी दूसरे मॉडल ने शुरू किया था। साथ लगा स्क्रीनशॉट स्क्रीन की अभी की हालत है: देखें कि क्या हो चुका है, फिर अनुरोध पूरा करें।
 I stopped because the task was taking too many steps.	मैं रुक गई, क्योंकि इस काम में बहुत ज़्यादा स्टेप लग रहे थे।
 There's no learned model for the program in front. Use play or keep_going instead.	सामने वाले प्रोग्राम के लिए कोई सीखा हुआ मॉडल नहीं है। इसकी जगह play या keep_going इस्तेमाल करें।
