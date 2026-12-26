@@ -16,8 +16,9 @@
     "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-25",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-25"
   },
   "Asking": {
     "look": "Asking",
@@ -362,8 +363,9 @@
     "examples_sha256": "22fb39466ad50d7af04dda4bf77db93da9f110891b5b510f9bab3e92ca3d61fa",
     "model": "Qwen3.5-9B-Q4_K_M.gguf",
     "made": "2026-12-25",
-    "approved": false,
-    "rejected": false
+    "approved": true,
+    "rejected": false,
+    "approved_on": "2026-12-25"
   },
   "PlayerWidget": {
     "look": "PlayerWidget",

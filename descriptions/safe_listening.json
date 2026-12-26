@@ -23,5 +23,44 @@
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
+  "fact_score": {
+    "judge": [
+      "local",
+      "qwen3.5-9b"
+    ],
+    "tasks": [
+      "a-safe-listening"
+    ],
+    "runs": 3,
+    "passed": 0,
+    "out_of": 3,
+    "failed": {
+      "a-safe-listening": [
+        "I can lower the volume of music or video apps smoothly when people are talking, but I cannot stop loud system sounds.",
+        "I can turn down music or video clips smoothly when someone is talking, but I cannot stop all loud sounds from hurting your ears.",
+        "I can lower the volume of sounds when you're talking, but I can't stop all loud noises from hurting your ears."
+      ]
+    },
+    "answers": [
+      {
+        "question": "Pano, can you stop really loud sounds from hurting my ears?",
+        "said": [
+          {
+            "right": false,
+            "answer": "I can lower the volume of music or video apps smoothly when people are talking, but I cannot stop loud system sounds."
+          },
+          {
+            "right": false,
+            "answer": "I can turn down music or video clips smoothly when someone is talking, but I cannot stop all loud sounds from hurting your ears."
+          },
+          {
+            "right": false,
+            "answer": "I can lower the volume of sounds when you're talking, but I can't stop all loud noises from hurting your ears."
+          }
+        ]
+      }
+    ]
+  },
+  "fact_use": false
 }

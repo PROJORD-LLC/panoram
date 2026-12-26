@@ -21,7 +21,7 @@
   "fact": "This tool retrieves and formats a comprehensive summary of the user's Projord account details, including profile information, associated emails, and usage history for linked applications.",
   "fact_code_sha256": "37f3d805d572c1f1ae76ec452a191ec1e1627435bb130c81536e9f24093726d9",
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
   "fact_score": {
@@ -67,5 +67,6 @@
       }
     ]
   },
-  "fact_use": true
+  "fact_use": true,
+  "fact_approved_on": "2026-12-25"
 }
