@@ -548,10 +548,22 @@ fn respell_part(text: &str, name: &str) -> Option<String> {
     let at = lower.rfind(&old)?;
     let mut out = if name.is_ascii() { name.to_string() } else { lower.clone() };
     out.replace_range(at..at + old.len(), &new);
-    if at == 0 {
-        let mut c = out.chars();
-        out = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    }
+    // Each word starts with a capital where the name's word did: "Muhammad Ali", "not Ali, it's
+    // Bobby" gives "Muhammad Bobby" (Dec 25, 2026), not "Muhammad bobby".
+    let capitals: Vec<bool> = name.split(' ').map(|w| w.chars().next().is_some_and(char::is_uppercase)).collect();
+    let out = out
+        .split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) if capitals.get(i).copied().unwrap_or(i == 0) => f.to_uppercase().collect::<String>() + c.as_str(),
+                Some(f) => f.to_string() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     clean(&out)
 }
 
@@ -914,6 +926,14 @@ mod tests {
         assert_eq!(confirm("I said call me Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
         assert_eq!(confirm("It's pronounced Muhammad.", "Jordan"), Confirm::Instead("Muhammad".into()));
         assert_eq!(confirm("Yes.", "Jordan"), Confirm::Yes);
+    }
+
+    #[test]
+    fn a_replaced_part_keeps_its_capital() {
+        assert_eq!(respell_part("Actually, it's not Ali. It's Bobby.", "Muhammad Ali").as_deref(), Some("Muhammad Bobby"));
+        assert_eq!(respell_part("No, it's not AED. It's AD.", "Muhammaed").as_deref(), Some("Muhammad"));
+        assert_eq!(respell_part("It's not Muhammad, it's David.", "Muhammad Ali").as_deref(), Some("David Ali"));
+        assert_eq!(respell_part("Not José, it's Jorge.", "José García").as_deref(), Some("Jorge García"));
     }
 
     #[test]

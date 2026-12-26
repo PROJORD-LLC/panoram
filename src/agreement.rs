@@ -904,8 +904,8 @@ pub fn agreed_line() -> String {
 /// name once accounts have one.
 pub fn ready_line(name: Option<&str>) -> String {
     match name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(n) => format!("Thanks, {n}! So, what should we start with?"),
-        None => "Thanks! So, what should we start with?".to_string(),
+        Some(n) => format!("Thanks, {n}! What can I help with?"),
+        None => "Thanks! What can I help with?".to_string(),
     }
 }
 

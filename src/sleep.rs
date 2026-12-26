@@ -910,7 +910,7 @@ pub fn resident() -> Option<u64> {
 // Pano's lines (drafts for the owner)
 
 /// The question that ends the line said when setup is done (agreement.rs `ready_line`).
-const READY_QUESTION: &str = "So, what should we start with?";
+const READY_QUESTION: &str = "What can I help with?";
 
 /// Said once, at the end of first setup (or at the first start of a copy updated from before
 /// this existed), before Panoram is set to start with the computer. Goes before the setup's last
@@ -1093,7 +1093,7 @@ mod tests {
     fn start_notice_ends_on_the_question() {
         let said = start_notice(Some(&crate::agreement::ready_line(None)));
         assert!(said.starts_with("Thanks! One more thing. From now on, I'll start"), "{said}");
-        assert!(said.ends_with("just tell me, any time. So, what should we start with?"), "{said}");
+        assert!(said.ends_with("just tell me, any time. What can I help with?"), "{said}");
         assert!(start_notice(None).starts_with("Just so you know: from now on, I'll start"));
     }
 
