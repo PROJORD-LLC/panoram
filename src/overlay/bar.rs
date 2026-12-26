@@ -1238,3 +1238,15 @@ pub(crate) fn lane_scale(n: usize) -> f32 {
         STEPS as f32 / n as f32
     }
 }
+
+#[cfg(test)]
+mod lane_tests {
+    /// Past the usual number of lines, every task's line still shows: the text shrinks instead.
+    #[test]
+    fn many_task_lines_shrink_rather_than_drop() {
+        assert_eq!(super::lane_scale(1), 1.0);
+        assert_eq!(super::lane_scale(super::STEPS), 1.0);
+        let six = super::lane_scale(super::STEPS * 2);
+        assert!((six * (super::STEPS * 2) as f32 - super::STEPS as f32).abs() < 1e-4, "six lines fill three lines' height");
+    }
+}

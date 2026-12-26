@@ -658,4 +658,35 @@ mod tests {
         c.set("Thinking\u{2026}".into());
         assert_eq!(c.get_full().text, "Thinking\u{2026}");
     }
+
+    /// Tasks side by side (plan AA): with two or more running, each has its own line in the
+    /// bubble, none dropped; Panoram's own status goes under them; a lane that ends takes only its
+    /// own line away.
+    #[test]
+    fn one_bubble_line_per_running_task() {
+        let _t = crate::lanes::TEST_LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let c = ui.captions();
+        let ids: Vec<u64> = ["play Minecraft", "search the web", "fill the March sheet", "tidy my inbox"]
+            .iter()
+            .map(|r| crate::lanes::open(r, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))
+            .collect();
+        let others: Vec<u64> = crate::lanes::running().iter().map(|r| r.id).filter(|i| !ids.contains(i)).collect();
+        assert!(others.is_empty(), "another test's lanes are running");
+        ui.for_lane(ids[0]).caption("Playing Minecraft");
+        assert!(c.get_full().lines.is_empty(), "one line so far: a plain status line");
+        assert_eq!(c.get_full().text, "Playing Minecraft");
+        ui.for_lane(ids[1]).caption("Searching the web\u{2026}");
+        ui.for_lane(ids[2]).caption("Spreadsheet: fill confirm");
+        ui.for_lane(ids[3]).caption("Reading your inbox");
+        assert_eq!(c.get_full().lines, ["Playing Minecraft", "Searching the web", "Spreadsheet: fill confirm", "Reading your inbox"]);
+        ui.caption("Thinking\u{2026}");
+        assert_eq!(c.get_full().lines.last().map(String::as_str), Some("Thinking\u{2026}"));
+        ui.for_lane(ids[1]).lane_ended();
+        crate::lanes::close(ids[1]);
+        assert_eq!(c.get_full().lines, ["Playing Minecraft", "Spreadsheet: fill confirm", "Reading your inbox"]);
+        for id in ids {
+            crate::lanes::close(id);
+        }
+    }
 }
