@@ -326,6 +326,7 @@ fn stream_into(url: &str, headers: &[(String, String)], body: Value, tx: &Sender
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
     }
+    let body = crate::projord::with_conversation(url, &body).unwrap_or(body);
     let mut resp = req.send_json(&body).map_err(|e| {
         crate::orb::online(false);
         anyhow!("network error: {e}")

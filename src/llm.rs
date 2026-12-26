@@ -96,6 +96,9 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
     // a request that fails gives the counts back.
     let local = relay.then(crate::projord::take_local).flatten();
     let local_value = local.as_ref().map(|l| l.value());
+    // The open conversation rides in the hints, so Projord's server keeps its card up (route.rs).
+    let marked = crate::projord::with_conversation(url, body);
+    let body = marked.as_ref().unwrap_or(body);
     let result = send_tries(agent, url, headers, body, relay, deadline, local_value.as_deref());
     if let (Some(l), false) = (local, result.is_ok()) {
         l.put_back();

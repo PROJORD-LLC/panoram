@@ -248,6 +248,9 @@ fn controller(
     }
     ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
     crate::llm::set_endpoint(&crate::projord::relay_url());
+    // Projord's server keeps its card up while this conversation is open; going to sleep or being
+    // turned off ends this function and tells it the conversation closed (projord/route.rs).
+    let _conversation = crate::projord::ConversationGuard::new("Pano stopped listening");
     crate::projord::warm_if_cold("Panoram started listening");
     // Projord's AI: the ring shows what's left of the usage, asked for once now so it's right
     // from the start; each answer updates it after.

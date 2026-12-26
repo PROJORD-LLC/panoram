@@ -1310,6 +1310,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        // Projord's server hears the conversation ended (its card can sleep), sent while the rest
+        // closes and waited on briefly at the end.
+        let closing = projord::end_conversation("Panoram quit");
         tray::remove();
         self.cfg.save();
         if let Some(s) = self.sleeper.take() {
@@ -1325,6 +1328,9 @@ impl eframe::App for App {
         // played while the bar closed.
         if self.leaving.is_none() && !self.quiet_quit {
             chime::play_and_wait(chime::Sound::Quit);
+        }
+        if let Some(rx) = closing {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
         }
     }
 }
