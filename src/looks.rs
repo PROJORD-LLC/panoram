@@ -21,15 +21,15 @@ pub struct Look {
 }
 
 pub const LOOKS: &[Look] = &[
-    Look { name: "Calm", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay.rs", "fn want_colours(")] },
-    Look { name: "Warning", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay.rs", "fn want_colours("), ("src/orb.rs", "pub fn wants_orange(")] },
-    Look { name: "Asking", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay.rs", "fn want_colours(")] },
-    Look { name: "Done", sources: &[("src/overlay.rs", "if shown.tone == Tone::Success {"), ("src/orb.rs", "pub fn pop(")] },
+    Look { name: "Calm", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay/bar.rs", "fn want_colours(")] },
+    Look { name: "Warning", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay/bar.rs", "fn want_colours("), ("src/orb.rs", "pub fn wants_orange(")] },
+    Look { name: "Asking", sources: &[("src/ui_state.rs", "pub enum Tone {"), ("src/overlay/bar.rs", "fn want_colours(")] },
+    Look { name: "Done", sources: &[("src/overlay/bar.rs", "if shown.tone == Tone::Success {"), ("src/orb.rs", "pub fn pop(")] },
     Look { name: "Transfer", sources: &[("src/orb.rs", "pub fn transfer()")] },
     Look { name: "Searching", sources: &[("src/orb.rs", "pub fn searching()")] },
     Look { name: "UsageRing", sources: &[("src/orb.rs", "pub fn key_usage("), ("src/orb.rs", "pub fn usage_left()"), ("src/orb.rs", "pub(crate) fn usage_colour(")] },
     Look { name: "Speaking", sources: &[("src/orb.rs", "pub fn speaking(")] },
-    Look { name: "StepDone", sources: &[("src/overlay.rs", "if self.steps.last().map(String::as_str) != Some(text) {"), ("src/orb.rs", "pub fn step_done(")] },
+    Look { name: "StepDone", sources: &[("src/overlay/bar.rs", "if self.steps.last().map(String::as_str) != Some(text) {"), ("src/orb.rs", "pub fn step_done(")] },
     Look { name: "Retrying", sources: &[("src/orb.rs", "pub fn retrying()")] },
     Look { name: "Unclear", sources: &[("src/orb.rs", "pub fn unclear()")] },
     Look { name: "Offline", sources: &[("src/orb.rs", "pub fn online(")] },

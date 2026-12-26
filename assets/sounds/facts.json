@@ -6,7 +6,7 @@
     "notes": "D4 B3 G3 D3",
     "sources": [
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/mod.rs",
         "start": "pub fn opening() -> bool {"
       },
       {
@@ -37,7 +37,7 @@
         "start": "Step::Wake(text) => {"
       },
       {
-        "file": "src/overlay.rs",
+        "file": "src/overlay/mod.rs",
         "start": "pub fn opening() -> bool {"
       },
       {

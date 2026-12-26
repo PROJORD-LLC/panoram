@@ -170,7 +170,7 @@ fn orb_start() -> Option<(f32, f32)> {
     }
 }
 
-use crate::ripple::ease;
+use crate::ease::ease_in_out as ease;
 
 fn position(m: &Motion, now: Instant) -> (f32, f32) {
     let k = ease(now.duration_since(m.start).as_secs_f32() / GLIDE);
@@ -376,8 +376,8 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
                 // The orb's colouring: the light colour where it faces up, deep where it turns
                 // away, the third on the shadowed rim, and a white shine.
                 let rim = 1.0 - n.2;
-                let mut bc = crate::overlay::mix(deep, light, lit.powf(1.4));
-                bc = crate::overlay::mix(bc, third, (rim * (1.0 - lit)).clamp(0.0, 1.0) * 0.6);
+                let mut bc = crate::ease::mix(deep, light, lit.powf(1.4));
+                bc = crate::ease::mix(bc, third, (rim * (1.0 - lit)).clamp(0.0, 1.0) * 0.6);
                 let half = {
                     let (x, y, z) = (light_dir.0, light_dir.1, light_dir.2 + 1.0);
                     let l = (x * x + y * y + z * z).sqrt();
@@ -386,7 +386,7 @@ fn render(buf: &mut [u8], size: usize, dpi: f32, m: &Motion, now: Instant) {
                 let spec = (n.0 * half.0 + n.1 * half.1 + n.2 * half.2).max(0.0).powi(40);
                 // No shine on the outermost pixel, where the slope is only half seen.
                 let inner = (-d / (1.2 * dpi)).clamp(0.0, 1.0);
-                bc = crate::overlay::mix(bc, [255.0; 3], (spec * 0.85 * inner).min(1.0));
+                bc = crate::ease::mix(bc, [255.0; 3], (spec * 0.85 * inner).min(1.0));
                 over(&mut a, &mut col, fill * 0.97, bc);
             }
             let a = (a * alpha).min(1.0);

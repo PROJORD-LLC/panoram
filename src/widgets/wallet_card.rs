@@ -11,7 +11,8 @@
 
 use super::{At, Kind, Widget};
 use crate::bar_style::HALF;
-use crate::overlay::{layout, mix, over, smoothstep};
+use crate::ease::{ease_in_out, mix, smoothstep};
+use crate::overlay::{layout, over};
 use crate::wallet::Face;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -125,10 +126,6 @@ fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
 }
 
-fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
-}
 
 impl Shown {
     pub fn new(face: &Face, dpi: f32) -> Shown {
