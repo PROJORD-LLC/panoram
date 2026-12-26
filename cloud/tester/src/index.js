@@ -10,7 +10,7 @@ import { testerCheck } from "../../shared/health-checks.js";
 //
 //   POST   /v1/join                      join with Projord's receipt -> { tester, token }
 //   GET    /v1/me                        still allowed here? how much sent today
-//   PUT    /v1/upload/<session>/<file>   one file of one recording (video.h264, detail.h264 and keyframes.bin if any, frames.jsonl, then meta.json)
+//   PUT    /v1/upload/<session>/<file>   one file of one recording (video.ivf, detail.ivf and keyframes.bin if any, frames.jsonl, then meta.json; video.h264 and detail.h264 from Panoram before 0.5.3)
 //                                         or a conversation recording's meta.json alone
 //   DELETE /v1/recording/<session>       delete one recording the member sent
 //   DELETE /v1/me                        leave: delete the member and every recording they sent
@@ -91,7 +91,8 @@ const BLOCKED = new Set([
   "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU",
   "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH", "T1", "XX",
 ]);
-const FILES = new Set(["video.h264", "detail.h264", "keyframes.bin", "frames.jsonl", "meta.json"]);
+// Videos are AV1 in IVF; H.264 from recordings made before Panoram 0.5.3.
+const FILES = new Set(["video.ivf", "detail.ivf", "video.h264", "detail.h264", "keyframes.bin", "frames.jsonl", "meta.json"]);
 const SESSION = /^\d{8}-\d{6}-[a-z0-9-]{1,48}$/;
 const MAX_FILE = 64 * 1024 * 1024;
 // A conversation recording's meta.json, and its sentences (Panoram writes at most 200 of up to
@@ -781,11 +782,12 @@ export default {
           body = JSON.stringify(meta);
         } else {
           // The recording comes before its description: a meta.json alone is refused.
-          const [video, frames] = await Promise.all([
+          const [av1, h264, frames] = await Promise.all([
+            env.BUCKET.head(`recordings/${id}/${session}/video.ivf`),
             env.BUCKET.head(`recordings/${id}/${session}/video.h264`),
             env.BUCKET.head(`recordings/${id}/${session}/frames.jsonl`),
           ]);
-          if (!video || !frames) return fail(409, "send the recording before its meta.json");
+          if (!(av1 || h264) || !frames) return fail(409, "send the recording before its meta.json");
         }
       } else {
         // The first bytes say whether it's sealed; the stream goes on from them either way.

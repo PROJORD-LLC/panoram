@@ -219,7 +219,7 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
   // Uploads: sealed only, and the recording before its description.
   const put = (file, bytes) =>
     worker.fetch(Object.assign(new Request(`https://x/v1/upload/20270101-120000-paint/${file}`, { method: "PUT", body: bytes, headers: { authorization: `Bearer ${token}`, "content-length": String(bytes.length) }, duplex: "half" }), { cf: { country: "US" } }), env);
-  let r = await put("video.h264", new Uint8Array(100).fill(1));
+  let r = await put("video.ivf", new Uint8Array(100).fill(1));
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /isn't sealed/);
   r = await put("meta.json", new TextEncoder().encode("{}"));
@@ -376,7 +376,7 @@ assert.deepEqual(actors({ kind: "conversation", actor_version: 1, said: [{}, {}]
     globalThis.FixedLengthStream ??= class { constructor() { const t = new TransformStream(); this.readable = t.readable; this.writable = t.writable; } };
     // A version 4 member's screen recording: stored and sent to the trainer, as before.
     const screen = "20270102-090000-paint";
-    assert.equal((await up(screen, "video.h264", new Uint8Array(5000).fill(3))).status, 200);
+    assert.equal((await up(screen, "video.ivf", new Uint8Array(5000).fill(3))).status, 200);
     assert.equal((await up(screen, "frames.jsonl", new TextEncoder().encode('{"t":0}\n'))).status, 200);
     r = await up(screen, "meta.json", json({ program: "Paint", seconds_recorded: 60 }));
     assert.deepEqual(await r.json(), { stored: true, kept: true });

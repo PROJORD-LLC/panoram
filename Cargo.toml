@@ -7,8 +7,9 @@ license = "MIT"
 authors = ["PROJORD LLC"]
 
 [workspace]
-# The overlay drawn inside full-screen games, built by build.rs and carried inside Panoram.exe.
-members = ["overlay-hook"]
+# The overlay drawn inside full-screen games, built by build.rs and carried inside Panoram.exe;
+# the AV1 encoder for Training Program recordings (av1/, SVT-AV1 built from source).
+members = ["overlay-hook", "av1"]
 
 [[bin]]
 name = "Panoram"
@@ -70,9 +71,9 @@ calamine = "0.40"
 csv = "1"
 umya-spreadsheet = "2.3"
 raw-window-handle = "0.6"
-openh264 = "0.9.10"
-# Clips a connected service sends (clip.rs): sound in MP3, AAC, WAV, Ogg Vorbis or FLAC, and the
-# MP4 a video comes in (its picture is H.264, decoded by openh264 above).
+# Recordings' video (recorder.rs, the Training Program's): AV1 through SVT-AV1, built from
+# source (av1/).
+panoram-av1 = { path = "av1" }
 # Clips from connectors (src/clip): the formats free to decode. AAC, H.264, HEVC and the MP4 and
 # MOV containers go to the system's own decoders instead (licensed by the OS maker).
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac"] }

@@ -60,11 +60,11 @@ jobs:
             libasound2-dev libspeechd-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
             libxrandr-dev libxkbcommon-dev libxi-dev libxtst-dev libx11-dev libdbus-1-dev \
             libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev \
-            xvfb xauth dbus ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            cmake nasm xvfb xauth dbus ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
             gstreamer1.0-plugins-ugly gstreamer1.0-libav
-      - name: ffmpeg (macOS, for the clip tests)
+      - name: ffmpeg (macOS, for the clip tests) and NASM (SVT-AV1's Intel code, av1/build.rs)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: brew install ffmpeg nasm
       - name: Tests
         env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
         run: cargo test --profile quick --locked ${{ env.FILTER }}

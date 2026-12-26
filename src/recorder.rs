@@ -1,7 +1,7 @@
 //! Training recorder: records you playing a game, as data to teach Panoram's game models.
 //!
 //! Panoram captures the game's window itself, 20 times a second, shrinks each frame to 640x360
-//! and adds it to an H.264 video. In the same step it writes down what you were doing for that
+//! and adds it to an AV1 video (panoram-av1: SVT-AV1, royalty-free). In the same step it writes down what you were doing for that
 //! frame: the keys and mouse buttons held, how far the mouse moved (raw movement, so turning the
 //! camera with a locked cursor counts), the scroll wheel, and where the cursor is when a menu or
 //! inventory shows it. Frames and inputs come from one loop, so they line up exactly.
@@ -10,7 +10,7 @@
 //! and recording pauses, so nothing else you do ends up in the data. Long idle stretches (no
 //! input, nothing moving) are left out.
 //!
-//! Each session is a folder under `training/<game>/`: `video.h264`, `frames.jsonl` (one line per
+//! Each session is a folder under `training/<game>/`: `video.ivf`, `frames.jsonl` (one line per
 //! frame in the video, in order, or a `gap` line where recording paused), and `meta.json`.
 
 use anyhow::{anyhow, bail, Result};
@@ -24,8 +24,21 @@ pub const WIDTH: u32 = 640;
 pub const HEIGHT: u32 = 360;
 /// No input for this long and nothing moving on screen: frames are left out until either changes.
 const IDLE_AFTER: Duration = Duration::from_secs(5);
-/// Video bitrate: about 270 MB an hour.
-const BITRATE: u32 = 600_000;
+/// The video's quality: at the same quality as the 600 kb/s H.264 it replaced, or better, in the
+/// same size or smaller (docs/optimization-plan.md, section 2).
+const QUALITY: Quality = Quality { crf: 42, max_kbps: 480 };
+/// The files a recording's pictures are kept in: the video, and the detail squares' video (the
+/// Training Program's). Recordings from before 0.5.3 have H.264 ones (`video.h264`).
+pub const VIDEO_FILE: &str = "video.ivf";
+pub const DETAIL_FILE: &str = "detail.ivf";
+
+/// How a recording's video is encoded (panoram_av1::Settings without the size): constant quality
+/// `crf` (lower is better), never more than `max_kbps` for long, counting 20 pictures a second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    pub crf: u32,
+    pub max_kbps: u32,
+}
 
 /// What the window shows about a recording.
 #[derive(Clone, Default)]
@@ -528,9 +541,7 @@ const BUTTON_NAMES: [&str; 5] = ["left", "right", "middle", "back", "forward"];
 /// layer for every platform is tester/os.
 mod imp {
     use super::*;
-    use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
-    use openh264::formats::{RgbSliceU8, YUVBuffer};
-    use openh264::OpenH264API;
+    use std::collections::VecDeque;
     use std::io::Write;
     use crate::lock::FileOut;
 
@@ -792,22 +803,34 @@ mod imp {
             Some((rgb, detail, captured))
         }
     }
-    /// One recording being written: `video.h264` and `frames.jsonl`, one line per video frame.
+    /// One recording being written: its video (VIDEO_FILE) and `frames.jsonl`, one line per video
+    /// frame. A picture's packet can come out of the encoder a few pictures later, so its line
+    /// waits for it: on the disk, video and lines always pair frame for frame.
     pub struct Clip {
-        encoder: Encoder,
-        video: FileOut,
+        video: VideoOut,
         lines: FileOut,
+        /// Lines waiting for their pictures' packets, each with the gap line before it, if any.
+        waiting: VecDeque<String>,
         /// How its files are written: in the open, or locked with a key held only in memory
         /// (the Training Program's clips, until they're sealed for Projord).
         to: crate::lock::To,
-        yuv: YUVBuffer,
-        size: (u32, u32),
-        /// The detail squares' video (`detail.h264`), one square per frame, when recorded.
-        detail: Option<Detail>,
-        fps: f64,
+        /// The detail squares' video (DETAIL_FILE), one square per frame, when recorded.
+        detail: Option<VideoOut>,
+        /// Frames left out before they're encoded (the Training Program's, crate::tester::thin).
+        thin: Option<crate::tester::thin::Thinner>,
+        /// Where the picture about five seconds in is kept, once there is one (thumb.jpg).
+        thumb: Option<(std::path::PathBuf, Option<Vec<u8>>)>,
         t0: Instant,
+        /// Tests set the clock by hand: milliseconds since the clip started.
+        #[cfg(test)]
+        pub clock: Option<u64>,
         gap: bool,
+        /// Frames in the video so far (on the disk or on their way there).
         pub frames: u64,
+        /// Pictures taken: with thinning, more than the frames kept.
+        pub captured: u64,
+        /// Frames written whole (video, square and line): what a checkpoint holds.
+        pub written: u64,
         pub bytes: u64,
         /// Time actually recorded, in ms: the time between kept frames, not counting gaps.
         pub active_ms: u64,
@@ -822,11 +845,50 @@ mod imp {
         correction_frames: u64,
     }
 
-    struct Detail {
-        encoder: Encoder,
-        video: FileOut,
-        yuv: YUVBuffer,
-        size: u32,
+    /// One video file being written: the encoder, the file and the packets not yet written.
+    struct VideoOut {
+        encoder: panoram_av1::Encoder,
+        file: FileOut,
+        ready: VecDeque<Vec<u8>>,
+        size: (u32, u32),
+        /// Each frame's time (ms), for the file, until its packet is written.
+        times: VecDeque<u64>,
+    }
+
+    impl VideoOut {
+        fn create(path: &std::path::Path, to: &crate::lock::To, w: u32, h: u32, q: Quality) -> Result<VideoOut> {
+            let settings = panoram_av1::Settings { width: w, height: h, crf: q.crf, max_kbps: q.max_kbps };
+            let encoder = panoram_av1::Encoder::new(&settings).map_err(|e| anyhow!("video encoder: {e}"))?;
+            let mut file = FileOut::create(path, to)?;
+            file.write_all(&panoram_av1::ivf::header(w, h))?;
+            Ok(VideoOut { encoder, file, ready: VecDeque::new(), size: (w, h), times: VecDeque::new() })
+        }
+
+        fn send(&mut self, rgb: &[u8], key: bool, t: u64) -> Result<()> {
+            self.encoder.send_rgb(rgb, key).map_err(|e| anyhow!("video encoder: {e}"))?;
+            self.times.push_back(t);
+            self.ready.extend(self.encoder.packets().map_err(|e| anyhow!("video encoder: {e}"))?);
+            Ok(())
+        }
+
+        /// Takes the packets the encoder has finished since the last picture sent.
+        fn poll(&mut self) -> Result<()> {
+            self.ready.extend(self.encoder.packets().map_err(|e| anyhow!("video encoder: {e}"))?);
+            Ok(())
+        }
+
+        fn end(&mut self) -> Result<()> {
+            self.ready.extend(self.encoder.finish().map_err(|e| anyhow!("video encoder: {e}"))?);
+            Ok(())
+        }
+
+        /// Writes the next packet. Its size.
+        fn write_next(&mut self) -> Result<u64> {
+            let (Some(p), Some(t)) = (self.ready.pop_front(), self.times.pop_front()) else { bail!("no packet to write") };
+            self.file.write_all(&panoram_av1::ivf::frame_header(p.len(), t))?;
+            self.file.write_all(&p)?;
+            Ok(p.len() as u64 + 12)
+        }
     }
 
     impl Clip {
@@ -837,6 +899,10 @@ mod imp {
 
         /// Milliseconds since the clip started: the clock of frames.jsonl's "t".
         pub fn now_ms(&self) -> u64 {
+            #[cfg(test)]
+            if let Some(ms) = self.clock {
+                return ms;
+            }
             self.t0.elapsed().as_millis() as u64
         }
 
@@ -851,38 +917,29 @@ mod imp {
     }
 
     impl Clip {
-        pub fn create(folder: &std::path::Path, w: u32, h: u32, bitrate: u32) -> Result<Clip> {
-            Clip::create_at(folder, w, h, bitrate, FPS)
-        }
-
-        /// A clip recorded at `fps` frames a second.
-        pub fn create_at(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64) -> Result<Clip> {
-            Clip::create_to(folder, w, h, bitrate, fps, crate::lock::To::Plain)
+        pub fn create(folder: &std::path::Path, w: u32, h: u32, q: Quality) -> Result<Clip> {
+            Clip::create_to(folder, w, h, q, crate::lock::To::Plain)
         }
 
         /// A clip whose files are written as `to` says (locked with a key in memory, for the
         /// Training Program).
-        pub fn create_to(folder: &std::path::Path, w: u32, h: u32, bitrate: u32, fps: f64, to: crate::lock::To) -> Result<Clip> {
+        pub fn create_to(folder: &std::path::Path, w: u32, h: u32, q: Quality, to: crate::lock::To) -> Result<Clip> {
             std::fs::create_dir_all(folder)?;
-            let config = EncoderConfig::new()
-                .bitrate(BitRate::from_bps(bitrate))
-                .max_frame_rate(FrameRate::from_hz(fps as f32))
-                // Never drop frames: every frame must stay paired with its inputs line.
-                .rate_control_mode(RateControlMode::Quality)
-                .skip_frames(false);
-            let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
             Ok(Clip {
-                encoder,
-                video: FileOut::create(&folder.join("video.h264"), &to)?,
+                video: VideoOut::create(&folder.join(VIDEO_FILE), &to, w, h, q)?,
                 lines: FileOut::create(&folder.join("frames.jsonl"), &to)?,
+                waiting: VecDeque::new(),
                 to,
-                yuv: YUVBuffer::new(w as usize, h as usize),
-                size: (w, h),
                 detail: None,
-                fps,
+                thin: None,
+                thumb: None,
                 t0: Instant::now(),
+                #[cfg(test)]
+                clock: None,
                 gap: false,
                 frames: 0,
+                captured: 0,
+                written: 0,
                 bytes: 0,
                 active_ms: 0,
                 last_t: None,
@@ -893,21 +950,28 @@ mod imp {
             })
         }
 
-        /// Also records a detail square (`size`x`size`) with every frame, in `detail.h264`.
-        pub fn with_detail(mut self, folder: &std::path::Path, size: u32, bitrate: u32) -> Result<Clip> {
-            let config = EncoderConfig::new()
-                .bitrate(BitRate::from_bps(bitrate))
-                .max_frame_rate(FrameRate::from_hz(self.fps as f32))
-                .rate_control_mode(RateControlMode::Quality)
-                .skip_frames(false);
-            let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| anyhow!("video encoder: {e}"))?;
-            self.detail = Some(Detail {
-                encoder,
-                video: FileOut::create(&folder.join("detail.h264"), &self.to)?,
-                yuv: YUVBuffer::new(size as usize, size as usize),
-                size,
-            });
+        /// Also records a detail square (`size`x`size`) with every frame, in DETAIL_FILE.
+        pub fn with_detail(mut self, folder: &std::path::Path, size: u32, q: Quality) -> Result<Clip> {
+            self.detail = Some(VideoOut::create(&folder.join(DETAIL_FILE), &self.to, size, size, q)?);
             Ok(self)
+        }
+
+        /// Leaves out frames of calm stretches before they're encoded (crate::tester::thin).
+        pub fn thinned(mut self) -> Clip {
+            self.thin = Some(crate::tester::thin::Thinner::default());
+            self
+        }
+
+        /// Keeps the picture about five seconds in (the 100th frame kept, or the last of a shorter
+        /// clip) at `path` as a JPEG.
+        pub fn with_thumb(mut self, path: std::path::PathBuf) -> Clip {
+            self.thumb = Some((path, None));
+            self
+        }
+
+        /// Frames taken and kept by the thinning, and the kept ones that were busy, if it's on.
+        pub fn thin_counts(&self) -> Option<(u64, u64)> {
+            self.thin.as_ref().map(|t| (self.captured, t.busy_kept))
         }
 
         /// Something was left out here (paused, idle, excluded): the next frame starts a new clip.
@@ -922,35 +986,25 @@ mod imp {
         /// A frame and, for a clip with detail squares, its square and where its center was (0-1
         /// in the window).
         pub fn add_with(&mut self, rgb: &[u8], square: Option<(&[u8], [f64; 2])>, inputs: &Inputs, cursor: Option<[f64; 2]>) -> Result<()> {
-            if self.gap && self.frames > 0 {
-                let gap = format!("{{\"gap\":true,\"t\":{}}}", self.t0.elapsed().as_millis());
-                writeln!(self.lines, "{gap}")?;
-                self.encoder.force_intra_frame();
-                if let Some(d) = self.detail.as_mut() {
-                    d.encoder.force_intra_frame();
-                }
+            if rgb.len() != (self.video.size.0 * self.video.size.1 * 3) as usize {
+                bail!("a picture of {} bytes for a {}x{} clip", rgb.len(), self.video.size.0, self.video.size.1);
             }
             let mut detail_at = None;
-            if let Some(d) = self.detail.as_mut() {
-                let (sq, at) = square.ok_or_else(|| anyhow!("this clip needs a detail square with each frame"))?;
-                d.yuv.read_rgb8(RgbSliceU8::new(sq, (d.size as usize, d.size as usize)));
-                let encoded = d.encoder.encode(&d.yuv).map_err(|e| anyhow!("video encoder: {e}"))?;
-                let chunk = encoded.to_vec();
-                d.video.write_all(&chunk)?;
-                self.bytes += chunk.len() as u64;
-                detail_at = Some([(at[0] * 1000.0).round() / 1000.0, (at[1] * 1000.0).round() / 1000.0]);
-            }
-            let now = self.t0.elapsed().as_millis() as u64;
+            let square = match (self.detail.as_ref(), square) {
+                (Some(_), Some((sq, at))) => {
+                    detail_at = Some([(at[0] * 1000.0).round() / 1000.0, (at[1] * 1000.0).round() / 1000.0]);
+                    Some(sq)
+                }
+                (Some(_), None) => bail!("this clip needs a detail square with each frame"),
+                (None, _) => None,
+            };
+            let now = self.now_ms();
             if let (Some(prev), false) = (self.last_t, self.gap) {
                 self.active_ms += now - prev;
             }
             self.last_t = Some(now);
-            self.gap = false;
-            self.yuv.read_rgb8(RgbSliceU8::new(rgb, (self.size.0 as usize, self.size.1 as usize)));
-            let encoded = self.encoder.encode(&self.yuv).map_err(|e| anyhow!("video encoder: {e}"))?;
-            let chunk = encoded.to_vec();
-            self.video.write_all(&chunk)?;
-            self.bytes += chunk.len() as u64;
+            let gap = std::mem::take(&mut self.gap);
+            self.captured += 1;
             let keys: Vec<String> = inputs.keys.iter().map(|k| key_name(*k)).collect();
             let buttons: Vec<&str> = (0..5).filter(|i| inputs.buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i]).collect();
             let pressed: Vec<String> = inputs
@@ -959,9 +1013,9 @@ mod imp {
                 .map(|k| key_name(*k))
                 .chain((0..5).filter(|i| inputs.tapped_buttons & (1 << i) != 0).map(|i| BUTTON_NAMES[i].to_string()))
                 .collect();
-            self.last_line_t = self.t0.elapsed().as_millis() as u64;
-            let line = serde_json::json!({
-                "i": self.frames,
+            self.last_line_t = now;
+            let mut line = serde_json::json!({
+                "i": 0,
                 "t": self.last_line_t,
                 "keys": keys,
                 "buttons": buttons,
@@ -971,7 +1025,6 @@ mod imp {
                 "wheel": inputs.wheel,
                 "cursor": cursor,
             });
-            let mut line = line;
             if let Some(at) = detail_at {
                 line["detail"] = serde_json::json!(at);
             }
@@ -979,16 +1032,67 @@ mod imp {
                 line[m] = serde_json::json!(true);
             }
             self.mark_actor(&mut line, inputs);
-            let line = line.to_string();
-            writeln!(self.lines, "{line}")?;
-            self.bytes += 80;
-            self.frames += 1;
-            if self.frames % (FPS as u64 * 5) == 0 {
-                self.video.flush()?;
-                self.lines.flush()?;
-                if let Some(d) = self.detail.as_mut() {
-                    d.video.flush()?;
+            let frame = crate::tester::thin::Frame { line, rgb: rgb.to_vec(), square: square.map(<[u8]>::to_vec), gap_before: gap };
+            let kept = match self.thin.as_mut() {
+                Some(t) => t.push(frame),
+                None => {
+                    // Kept as it is: a gap line before it when something was left out.
+                    let mut f = frame;
+                    f.line["i"] = serde_json::json!(self.frames);
+                    f.gap_before = gap && self.frames > 0;
+                    vec![f]
                 }
+            };
+            for f in kept {
+                self.encode(f)?;
+            }
+            Ok(())
+        }
+
+        /// Encodes a frame that's kept, and writes what's ready.
+        fn encode(&mut self, f: crate::tester::thin::Frame) -> Result<()> {
+            let t = f.line["t"].as_u64().unwrap_or(0);
+            // After a gap the picture can be anything: a key frame starts there.
+            self.video.send(&f.rgb, f.gap_before, t)?;
+            if let (Some(d), Some(sq)) = (self.detail.as_mut(), f.square.as_deref()) {
+                d.send(sq, f.gap_before, t)?;
+            }
+            let mut text = String::new();
+            if f.gap_before {
+                text.push_str(&format!("{{\"gap\":true,\"t\":{t}}}\n"));
+            }
+            text.push_str(&f.line.to_string());
+            text.push('\n');
+            self.waiting.push_back(text);
+            self.frames += 1;
+            self.keep_thumb(&f.rgb);
+            self.write_ready()
+        }
+
+        /// The picture about five seconds in, kept once. A picture that can't be saved is
+        /// skipped: the clip goes on without it.
+        fn keep_thumb(&mut self, rgb: &[u8]) {
+            let (w, h) = self.video.size;
+            let Some((path, last)) = self.thumb.as_mut() else { return };
+            if self.frames < 100 {
+                *last = Some(rgb.to_vec());
+                return;
+            }
+            let _ = save_jpeg(path, rgb, w, h);
+            self.thumb = None;
+        }
+
+        /// Writes each frame whose packets are out: its video packet, its square's, then its line.
+        fn write_ready(&mut self) -> Result<()> {
+            while !self.waiting.is_empty() && !self.video.ready.is_empty() && self.detail.as_ref().is_none_or(|d| !d.ready.is_empty()) {
+                self.bytes += self.video.write_next()?;
+                if let Some(d) = self.detail.as_mut() {
+                    self.bytes += d.write_next()?;
+                }
+                let text = self.waiting.pop_front().unwrap_or_default();
+                self.lines.write_all(text.as_bytes())?;
+                self.bytes += text.len() as u64;
+                self.written += 1;
             }
             Ok(())
         }
@@ -1037,25 +1141,62 @@ mod imp {
             self.to.local_key().copied()
         }
 
-        /// Makes the clip whole on the disk up to its last frame, and returns each file's length
-        /// there: cut to those lengths, video and inputs still pair frame for frame (the
-        /// Training Program keeps a clip cut so when Panoram ends suddenly).
+        /// Makes the clip whole on the disk up to its last written frame, and returns each file's
+        /// length there: cut to those lengths, video and inputs still pair frame for frame (the
+        /// Training Program keeps a clip cut so when Panoram ends suddenly). Frames still in the
+        /// encoder or the thinning aren't in it yet.
         pub fn checkpoint(&mut self) -> Result<Vec<(&'static str, u64)>> {
-            let mut out = vec![("video.h264", self.video.checkpoint()?), ("frames.jsonl", self.lines.checkpoint()?)];
+            self.video.poll()?;
             if let Some(d) = self.detail.as_mut() {
-                out.push(("detail.h264", d.video.checkpoint()?));
+                d.poll()?;
+            }
+            self.write_ready()?;
+            let mut out = vec![(VIDEO_FILE, self.video.file.checkpoint()?), ("frames.jsonl", self.lines.checkpoint()?)];
+            if let Some(d) = self.detail.as_mut() {
+                out.push((DETAIL_FILE, d.file.checkpoint()?));
             }
             Ok(out)
         }
 
-        pub fn finish(self) -> Result<()> {
-            self.video.finish()?;
-            self.lines.finish()?;
-            if let Some(d) = self.detail {
-                d.video.finish()?;
+        /// Encodes and writes every frame still waiting: after it, `written` is the whole clip.
+        /// No frame can be added after it.
+        pub fn flush(&mut self) -> Result<()> {
+            if let Some(mut t) = self.thin.take() {
+                for f in t.finish() {
+                    self.encode(f)?;
+                }
+                self.thin = Some(t);
+            }
+            self.video.end()?;
+            if let Some(d) = self.detail.as_mut() {
+                d.end()?;
+            }
+            self.write_ready()?;
+            if !self.waiting.is_empty() {
+                bail!("{} frames had no video", self.waiting.len());
             }
             Ok(())
         }
+
+        /// Encodes and writes every frame still waiting, and closes the files.
+        pub fn finish(mut self) -> Result<()> {
+            self.flush()?;
+            if let Some((path, Some(rgb))) = self.thumb.take() {
+                let _ = save_jpeg(&path, &rgb, self.video.size.0, self.video.size.1);
+            }
+            self.video.file.finish()?;
+            self.lines.finish()?;
+            if let Some(d) = self.detail {
+                d.file.finish()?;
+            }
+            Ok(())
+        }
+    }
+
+    fn save_jpeg(path: &std::path::Path, rgb: &[u8], w: u32, h: u32) -> Result<()> {
+        let img = image::RgbImage::from_raw(w, h, rgb.to_vec()).ok_or_else(|| anyhow!("a picture of the wrong size"))?;
+        img.save(path)?;
+        Ok(())
     }
 
     /// Whether anyone touched the keyboard or mouse in these inputs.
@@ -1315,7 +1456,7 @@ mod win {
         let _want = WantInput::new();
         let _owner = INPUT_OWNER.lock().unwrap_or_else(|e| e.into_inner());
         let _raw = RawInput::start()?;
-        let mut clip = Clip::create(&folder, WIDTH, HEIGHT, BITRATE)?;
+        let mut clip = Clip::create(&folder, WIDTH, HEIGHT, QUALITY)?;
         let mut grab = Grabber::new();
 
         let step = Duration::from_secs_f64(1.0 / FPS);
@@ -1394,7 +1535,7 @@ mod win {
             "idle_frames_left_out": idle_skipped,
             "frames": frames,
             "fps": FPS,
-            "video": { "file": "video.h264", "codec": "h264", "width": WIDTH, "height": HEIGHT },
+            "video": { "file": VIDEO_FILE, "codec": "av1", "width": WIDTH, "height": HEIGHT },
             "captured_size": [capture_size.0, capture_size.1],
             "inputs": INPUTS_NOTE,
             "panoram_version": env!("CARGO_PKG_VERSION"),
@@ -1491,39 +1632,171 @@ mod tests {
         assert_eq!(voice("open minecraft", &titles), None);
     }
 
-    /// The video decodes back to one picture per frame recorded, so frames.jsonl lines up with it.
-    #[cfg(windows)]
+    /// The video holds one picture per frame line, in order, whole on the disk at each checkpoint;
+    /// and where ffmpeg is installed, it decodes to that many pictures.
     #[test]
-    fn video_round_trips() {
-        use openh264::decoder::Decoder;
-        use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
-        use openh264::formats::{RgbSliceU8, YUVBuffer};
-        use openh264::OpenH264API;
-        let config = EncoderConfig::new()
-            .bitrate(BitRate::from_bps(BITRATE))
-            .max_frame_rate(FrameRate::from_hz(FPS as f32))
-            .rate_control_mode(RateControlMode::Quality)
-            .skip_frames(false);
-        let mut enc = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
-        let mut yuv = YUVBuffer::new(WIDTH as usize, HEIGHT as usize);
-        let mut stream = vec![];
-        for f in 0..30u32 {
+    fn video_pairs_with_its_lines() {
+        let dir = std::env::temp_dir().join(format!("panoram-video-pairs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut clip = Clip::create(&dir, WIDTH, HEIGHT, QUALITY).unwrap();
+        let mut at_checkpoint = None;
+        for f in 0..90u32 {
             let rgb: Vec<u8> = (0..WIDTH * HEIGHT).flat_map(|i| [((i % WIDTH + f * 7) % 256) as u8, (i / WIDTH % 256) as u8, 90]).collect();
-            yuv.read_rgb8(RgbSliceU8::new(&rgb, (WIDTH as usize, HEIGHT as usize)));
-            enc.encode(&yuv).unwrap().write_vec(&mut stream);
-        }
-        let mut dec = Decoder::new().unwrap();
-        let mut pictures = 0;
-        for nal in openh264::nal_units(&stream) {
-            if let Ok(Some(_)) = dec.decode(nal) {
-                pictures += 1;
+            if f == 50 {
+                clip.gap();
+            }
+            clip.add(&rgb, &Default::default(), None).unwrap();
+            if f == 60 {
+                at_checkpoint = Some(clip.checkpoint().unwrap());
             }
         }
-        if let Ok(rest) = dec.flush_remaining() {
-            pictures += rest.len();
+        clip.finish().unwrap();
+        let video = std::fs::read(dir.join(VIDEO_FILE)).unwrap();
+        let lines = std::fs::read_to_string(dir.join("frames.jsonl")).unwrap();
+        let frames: Vec<&str> = lines.lines().filter(|l| !l.contains("\"gap\"")).collect();
+        assert_eq!(frames.len(), 90);
+        assert_eq!(lines.lines().filter(|l| l.contains("\"gap\"")).count(), 1);
+        let packets = panoram_av1::ivf::packets(&video).unwrap();
+        assert_eq!(packets.len(), 90);
+        // Cut to its checkpoint, the clip still pairs: as many packets as frame lines.
+        let cut = at_checkpoint.unwrap();
+        let len = |f: &str| cut.iter().find(|(n, _)| *n == f).unwrap().1 as usize;
+        let cut_packets = panoram_av1::ivf::packets(&video[..len(VIDEO_FILE)]).unwrap().len();
+        let cut_lines = lines[..len("frames.jsonl")].lines().filter(|l| !l.contains("\"gap\"")).count();
+        assert_eq!(cut_packets, cut_lines);
+        assert!(cut_lines > 0 && cut_lines <= 61, "{cut_lines}");
+        if let Some(decoded) = crate::tester::thin::ffmpeg_count(&dir.join(VIDEO_FILE)) {
+            assert_eq!(decoded, 90);
         }
-        assert_eq!(pictures, 30);
+        let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A Training Program clip, thinned as it's recorded: 10 s at 40 frames a second, the mouse
+    /// moving slowly throughout, a key held from 3 to 3.5 s, a tap at 8 s and a gap at frame 200.
+    /// Every frame written has its video packet, its square's packet and its line; calm stretches
+    /// keep about half their frames, the held key's moment all of them, and the tap and the
+    /// movement go to the next frame kept.
+    #[test]
+    fn thinned_while_recorded() {
+        let dir = std::env::temp_dir().join(format!("panoram-thinned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let thumb = dir.join("thumb.jpg");
+        let mut clip = Clip::create(&dir, 256, 144, Quality { crf: 40, max_kbps: 128 })
+            .and_then(|c| c.with_detail(&dir, 128, Quality { crf: 37, max_kbps: 64 }))
+            .unwrap()
+            .thinned()
+            .with_thumb(thumb.clone());
+        for f in 0..400u64 {
+            let t = f * 25;
+            clip.clock = Some(t);
+            if f == 200 {
+                clip.gap();
+            }
+            let mut i = Inputs { dx: 2, ..Default::default() };
+            if (3000..3500).contains(&t) {
+                i.keys = vec![0x44];
+            }
+            if t == 8000 {
+                i.tapped = vec![0x20];
+                i.pressed = true;
+            }
+            let rgb: Vec<u8> = (0..256 * 144u64).flat_map(|p| [((p % 256 + f * 3) % 256) as u8, ((p / 256 + f) % 256) as u8, 90]).collect();
+            let sq: Vec<u8> = (0..128 * 128u64).flat_map(|p| [(p % 128) as u8, (f % 256) as u8, 200]).collect();
+            clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &i, None).unwrap();
+        }
+        clip.flush().unwrap();
+        let (captured, busy) = clip.thin_counts().unwrap();
+        let written = clip.written as usize;
+        clip.finish().unwrap();
+        assert_eq!(captured, 400);
+        assert!(busy > 0);
+        let video = std::fs::read(dir.join(VIDEO_FILE)).unwrap();
+        let detail = std::fs::read(dir.join(DETAIL_FILE)).unwrap();
+        let text = std::fs::read_to_string(dir.join("frames.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let frames: Vec<&serde_json::Value> = lines.iter().filter(|l| l["gap"] != true).collect();
+        let packets = panoram_av1::ivf::packets(&video).unwrap();
+        assert_eq!(packets.len(), written, "video");
+        assert_eq!(panoram_av1::ivf::packets(&detail).unwrap().len(), written, "squares");
+        assert_eq!(frames.len(), written, "lines");
+        assert!((200..=300).contains(&written), "{written} of 400 kept");
+        assert_eq!(lines.iter().filter(|l| l["gap"] == true).count(), 1);
+        for (n, (line, (ms, _))) in frames.iter().zip(&packets).enumerate() {
+            assert_eq!(line["i"], n as u64);
+            assert_eq!(line["t"].as_u64(), Some(*ms), "each packet carries its line's time");
+        }
+        let dx: i64 = frames.iter().map(|l| l["dx"].as_i64().unwrap()).sum();
+        // Every movement but that of the frames left out just before the gap and at the end (one
+        // each, 2 apiece), which no kept frame follows (thin.rs, as when whole clips were thinned).
+        assert_eq!(dx, 796, "movement kept");
+        let held = frames.iter().filter(|l| l["keys"].as_array().is_some_and(|k| !k.is_empty())).count();
+        assert_eq!(held, 20, "the held key's moment kept whole");
+        let taps = frames.iter().filter(|l| l["pressed"].as_array().is_some_and(|p| p.iter().any(|k| k == "space"))).count();
+        assert_eq!(taps, 1);
+        assert!(thumb.exists(), "its picture");
+        if let Some(decoded) = crate::tester::thin::ffmpeg_count(&dir.join(VIDEO_FILE)) {
+            assert_eq!(decoded as usize, written);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Writes a Training Program recording made the way Panoram makes one (thinned, AV1 video and
+    /// squares, frames.jsonl, meta.json), in the open, into PANORAM_SAMPLE_DIR: for checking that
+    /// the trainer reads it (projord-ai/training).
+    /// `PANORAM_SAMPLE_DIR=<folder> cargo test sample_recording -- --ignored`
+    #[test]
+    #[ignore]
+    fn sample_recording() {
+        let Ok(dir) = std::env::var("PANORAM_SAMPLE_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let (w, h, size) = (crate::tester::WIDTH, crate::tester::HEIGHT, crate::tester::DETAIL_SIZE);
+        let mut clip = Clip::create(&dir, w, h, Quality { crf: 40, max_kbps: 128 })
+            .and_then(|c| c.with_detail(&dir, size, Quality { crf: 37, max_kbps: 64 }))
+            .unwrap()
+            .thinned();
+        for f in 0..240u64 {
+            let t = f * 25;
+            clip.clock = Some(t);
+            let mut i = Inputs { dx: if f % 3 == 0 { 3 } else { 0 }, ..Default::default() };
+            if (2000..2600).contains(&t) {
+                i.keys = vec![0x57];
+            }
+            if t == 4000 {
+                i.tapped = vec![0x20];
+                i.pressed = true;
+            }
+            // A dark window with a box that moves right, and a bright stripe.
+            let x0 = (f * 2 % (w as u64 - 40)) as u32;
+            let rgb: Vec<u8> = (0..w * h)
+                .flat_map(|p| {
+                    let (x, y) = (p % w, p / w);
+                    if (x0..x0 + 40).contains(&x) && (50..90).contains(&y) { [230, 180, 40] } else if y < 12 { [200, 200, 210] } else { [30, 32, 40] }
+                })
+                .collect();
+            let sq: Vec<u8> = (0..size * size).flat_map(|p| [((p % size) * 2) as u8, (f % 256) as u8, 120]).collect();
+            clip.add_with(&rgb, Some((&sq, [0.5, 0.5])), &i, Some([0.5, 0.5])).unwrap();
+        }
+        clip.flush().unwrap();
+        let (captured, busy) = clip.thin_counts().unwrap();
+        let (frames, seconds) = (clip.written, clip.seconds());
+        let actors = clip.actor_meta(0, 0);
+        clip.finish().unwrap();
+        let mut meta = serde_json::json!({
+            "tester": true, "program": "Sample", "window_title": "Sample", "started": "2026-12-26T12:00:00-06:00",
+            "seconds_recorded": seconds, "frames": frames, "fps": 40, "fps_kept": frames as f64 / seconds,
+            "quality": { "input_share": 0.5, "changing_share": 1.0 },
+            "thinned": { "captured_frames": captured, "captured_fps": 40, "busy_frames": busy },
+            "video": { "file": VIDEO_FILE, "codec": "av1", "width": w, "height": h },
+            "detail": { "file": DETAIL_FILE, "codec": "av1", "size": size, "share": crate::tester::DETAIL_SHARE },
+            "inputs": INPUTS_NOTE, "os": std::env::consts::OS, "panoram_version": env!("CARGO_PKG_VERSION"),
+        });
+        if let (Some(m), Some(a)) = (meta.as_object_mut(), actors.as_object()) {
+            m.extend(a.clone());
+        }
+        std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap()).unwrap();
+        println!("{frames} frames of {captured} in {}", dir.display());
+    }
+
     #[test]
     fn names_programs() {
         assert_eq!(clean_title("Minecraft* 1.21.4 - Singleplayer"), "Minecraft");

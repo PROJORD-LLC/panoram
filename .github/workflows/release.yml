@@ -82,6 +82,11 @@ jobs:
       - name: Third-party notices are current
         shell: bash
         run: node scripts/third-party-notices.mjs --check
+      # Recordings' video is AV1 (av1/): no OpenH264, Cisco's or built from source, is in any
+      # build. Cargo.lock lists every crate of every system and every kind of build.
+      - name: No OpenH264
+        shell: bash
+        run: if grep -qi 'name = "openh264' Cargo.lock; then echo "OpenH264 is in Cargo.lock"; exit 1; fi
       # Also the island bar's snapshot gate (src/bar_snapshots.rs): its states, drawn here, must
       # match tests/bar, as on macOS and Linux. What this machine drew is kept below.
       - run: cargo test --release --locked
@@ -125,6 +130,8 @@ jobs:
           home="${CARGO_HOME:-$HOME/.cargo}"; ws="$GITHUB_WORKSPACE"
           if command -v cygpath >/dev/null; then home="$(cygpath -w "$home")"; ws="$(cygpath -w "$ws")"; sep='\'; else sep=/; fi
           echo "RUSTFLAGS=--remap-path-prefix=$home=~ --remap-path-prefix=$home${sep}registry${sep}src${sep}index.crates.io-1949cf8c6b5b557f=r --remap-path-prefix=$ws=." >> "$GITHUB_ENV"
+      # NASM for SVT-AV1's Intel code (av1/build.rs); cmake is on the runner.
+      - run: brew install nasm
       - name: Build (Apple silicon and Intel)
         env: { MACOSX_DEPLOYMENT_TARGET: "11.0" }
         run: |
@@ -302,7 +309,7 @@ jobs:
             libasound2-dev libspeechd-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
             libxrandr-dev libxkbcommon-dev libxi-dev libxtst-dev libx11-dev libdbus-1-dev \
             libpipewire-0.3-dev libspa-0.2-dev libwayland-dev libegl-dev libgbm-dev libgl-dev \
-            xvfb xauth dbus
+            cmake nasm xvfb xauth dbus
       - run: cargo build --release --locked
       - run: cargo test --release --locked
         env: { PANORAM_SNAPSHOT_OUT: bar-linux }
