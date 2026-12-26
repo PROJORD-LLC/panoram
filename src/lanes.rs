@@ -49,6 +49,8 @@ struct Lane {
     /// Words the main model handed it (`task_tell`), read at its next step.
     told: Vec<String>,
     started: Instant,
+    /// What its line's icon shows (icons.rs key): the service, site or program it works with.
+    icon: Option<String>,
 }
 
 #[derive(Default)]
@@ -80,12 +82,14 @@ pub struct Running {
     pub holds: Vec<Thing>,
     pub line: String,
     pub seconds: u64,
+    /// Its line's icon (icons.rs key, see [`icon_of`]).
+    pub icon: String,
 }
 
 /// A new lane for `request`, stopped by `cancel`. Its thread calls [`enter`] with the id.
 pub fn open(request: &str, cancel: Arc<AtomicBool>) -> u64 {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    state().lanes.push(Lane { id, request: request.trim().chars().take(300).collect(), cancel, line: String::new(), told: vec![], started: Instant::now() });
+    state().lanes.push(Lane { id, request: request.trim().chars().take(300).collect(), cancel, line: String::new(), told: vec![], started: Instant::now(), icon: None });
     id
 }
 
@@ -145,6 +149,7 @@ pub fn running() -> Vec<Running> {
             holds: s.held.iter().filter(|(_, by)| *by == l.id).map(|(t, _)| t.clone()).collect(),
             line: l.line.clone(),
             seconds: l.started.elapsed().as_secs(),
+            icon: icon_of(l),
         })
         .collect()
 }
@@ -199,13 +204,35 @@ pub fn take_told() -> Vec<String> {
     state().lanes.iter_mut().find(|l| l.id == id).map(|l| std::mem::take(&mut l.told)).unwrap_or_default()
 }
 
-/// Sets lane `id`'s line in the bubble. Returns every running lane's line, oldest first.
-pub fn set_line(id: u64, line: &str) -> Vec<(u64, String)> {
+/// Sets lane `id`'s line in the bubble. Returns every running lane's (id, line, icon), oldest
+/// first.
+pub fn set_line(id: u64, line: &str) -> Vec<(u64, String, String)> {
     let mut s = state();
     if let Some(l) = s.lanes.iter_mut().find(|l| l.id == id) {
         l.line = line.trim().to_string();
     }
-    s.lanes.iter().map(|l| (l.id, l.line.clone())).collect()
+    s.lanes.iter().map(|l| (l.id, l.line.clone(), icon_of(l))).collect()
+}
+
+/// This thread's lane now works with what icons.rs `key` shows (a service, a site, a program):
+/// its bubble line starts with that icon.
+pub fn set_icon(key: &str) {
+    let Some(id) = here() else { return };
+    if let Some(l) = state().lanes.iter_mut().find(|l| l.id == id) {
+        l.icon = Some(key.to_string());
+    }
+}
+
+/// Whether this thread's lane has an icon yet.
+pub fn has_icon() -> bool {
+    let Some(id) = here() else { return false };
+    state().lanes.iter().any(|l| l.id == id && l.icon.is_some())
+}
+
+/// A lane's icon: what it works with, else its number on Projord's stand-in tile (the id the
+/// main model and `<running_tasks>` know it by).
+fn icon_of(l: &Lane) -> String {
+    l.icon.clone().unwrap_or_else(|| crate::icons::connection_key(&l.id.to_string()))
 }
 
 /// The lane holding `thing`, if any.

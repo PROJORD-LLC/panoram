@@ -467,6 +467,10 @@ struct Content {
     pinned: bool,
     /// Where it came from (icons.rs keys): its icons start the text.
     sources: Vec<String>,
+    /// Tasks side by side (plan AA): each line's icon (icons.rs key; empty: none) and the lines'
+    /// scale (`bar::lane_scale`). Empty for anything else.
+    line_icons: Vec<String>,
+    fit: f32,
     /// A message's words as given (to lay out again when it's cut, or gets a status line).
     text: String,
     /// The caption id of a message Pano is still to say or saying (spoken.rs): its words show as
@@ -612,6 +616,8 @@ pub(crate) struct Bar {
     pub(crate) orb: crate::orb::Orb,
     /// The icons of where a message came from (part P).
     sources: crate::icons::Row,
+    /// The icons starting each task's line, when tasks run side by side (plan AA).
+    lane_icons: crate::icons::Column,
     /// The widgets (the list, the audio player, the checkout, the Wallet card), under the words
     /// (bar_media.rs, widgets/).
     media: crate::bar_media::Media,

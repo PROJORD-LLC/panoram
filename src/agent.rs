@@ -1209,15 +1209,33 @@ fn execute_batch(
 fn claim_for_call(action: &str, input: &serde_json::Value) -> std::result::Result<(), crate::lanes::Busy> {
     use crate::lanes::{claim, Thing, HANDS};
     match action {
-        "autoplay" | "play" | "focus_window" | "draw" => claim(HANDS),
-        "fill_confirm" | "undo_fill" | "run_job" => claim(&[Thing::Program(sheet_name(input))]),
+        "autoplay" | "play" | "focus_window" | "draw" => {
+            claim(HANDS)?;
+            // The task's bubble line shows the program it works in, the first time it acts.
+            if !crate::lanes::has_icon() {
+                let front = crate::desktop::front_window();
+                if let Some(app) = front.split(" \u{2014} ").next().map(str::trim).filter(|a| !a.is_empty()) {
+                    crate::lanes::set_icon(&crate::icons::connection_key(app));
+                }
+            }
+            Ok(())
+        }
+        "fill_confirm" | "undo_fill" | "run_job" => {
+            claim(&[Thing::Program(sheet_name(input))])?;
+            crate::lanes::set_icon(&crate::icons::connection_key("excel"));
+            Ok(())
+        }
         "connector_call" => {
             let tool = input["tool"].as_str().unwrap_or("").to_lowercase();
             let reads = ["get", "list", "search", "read", "find", "show", "fetch", "query", "lookup", "look_up", "describe", "check"]
                 .iter()
                 .any(|v| tool.starts_with(v));
             match input["service"].as_str().map(str::trim).filter(|s| !s.is_empty() && !reads) {
-                Some(service) => claim(&[Thing::Program(service.to_string())]),
+                Some(service) => {
+                    claim(&[Thing::Program(service.to_string())])?;
+                    crate::lanes::set_icon(&crate::icons::connection_key(service));
+                    Ok(())
+                }
                 None => Ok(()),
             }
         }

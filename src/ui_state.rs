@@ -67,11 +67,11 @@ impl UiHandle {
     /// running stay.
     pub fn lane_ended(&self) {
         let Some(me) = self.lane else { return };
-        let left: Vec<(u64, String)> = crate::lanes::running().into_iter().filter(|r| r.id != me).map(|r| (r.id, r.line)).collect();
+        let left: Vec<(u64, String, String)> = crate::lanes::running().into_iter().filter(|r| r.id != me).map(|r| (r.id, r.line, r.icon)).collect();
         let lines = lines_of(&left);
         match lines.len() {
             0 => {}
-            1 => self.captions.set(lines[0].clone()),
+            1 => self.captions.set(lines[0].0.clone()),
             _ => self.captions.set_lines(lines),
         }
         self.ctx.request_repaint();
@@ -143,19 +143,20 @@ impl UiHandle {
     /// Panoram's own status (a question being looked up) shows under them.
     pub fn caption(&self, text: impl Into<String>) {
         let text = text.into();
-        let lanes: Vec<(u64, String)> = match self.lane {
+        let lanes: Vec<(u64, String, String)> = match self.lane {
             Some(id) => crate::lanes::set_line(id, &text),
-            None => crate::lanes::running().into_iter().map(|r| (r.id, r.line)).collect(),
+            None => crate::lanes::running().into_iter().map(|r| (r.id, r.line, r.icon)).collect(),
         };
         let mut lines = lines_of(&lanes);
         if lanes.len() >= 2 && !lines.is_empty() {
+            // Panoram's own status, under the tasks' lines, has no icon.
             if self.lane.is_none() && !text.trim().is_empty() {
-                lines.push(text);
+                lines.push((text, String::new()));
             }
             if lines.len() >= 2 {
                 self.captions.set_lines(lines);
             } else {
-                self.captions.set(lines.remove(0));
+                self.captions.set(lines.remove(0).0);
             }
         } else {
             self.captions.set(text);
@@ -321,6 +322,8 @@ pub struct Shown {
     /// One line per running task (plan AA), when two or more run: each shows, scaled to fit,
     /// none dropped. Empty for any other status line.
     pub lines: Vec<String>,
+    /// Each of [`Self::lines`]' icon (icons.rs key; empty: none), the same length.
+    pub line_icons: Vec<String>,
     /// Where a message came from (icons.rs keys: a website's or a connection's): their icons
     /// start the text. Empty for Pano's own replies.
     pub sources: Vec<String>,
@@ -424,14 +427,15 @@ impl Captions {
 
     /// One status line per running task (plan AA, [`Shown::lines`]). A notice waiting for an
     /// answer stays, as with [`Self::set`].
-    pub fn set_lines(&self, lines: Vec<String>) {
+    /// Each line comes with its icon (icons.rs key; empty: none).
+    pub fn set_lines(&self, lines: Vec<(String, String)>) {
         if self.latest.lock().is_ok_and(|l| l.pinned) {
             return;
         }
         // Each line in the current language, as a single status line is (lang/mod.rs).
-        let lines: Vec<String> = lines.iter().map(|l| no_dashes(&crate::lang::tr(l))).collect();
+        let (lines, icons): (Vec<String>, Vec<String>) = lines.into_iter().map(|(l, i)| (no_dashes(&crate::lang::tr(&l)), i)).unzip();
         let text = lines.join("\n");
-        self.put_all(text, false, Tone::Normal, &[], false, Vec::new(), lines);
+        self.put_all(text, false, Tone::Normal, &[], false, Vec::new(), (lines, icons));
     }
 
     /// The notice waiting for an answer was answered: the next status line may replace it.
@@ -463,11 +467,11 @@ impl Captions {
     }
 
     pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
-        self.put_all(text, message, tone, links, pinned, sources, Vec::new());
+        self.put_all(text, message, tone, links, pinned, sources, (Vec::new(), Vec::new()));
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn put_all(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>, lines: Vec<String>) {
+    fn put_all(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>, (lines, line_icons): (Vec<String>, Vec<String>)) {
         let raw = (message && !text.trim().is_empty()).then(|| text.clone());
         if let Some(r) = &raw {
             self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -496,6 +500,7 @@ impl Captions {
             l.pinned = pinned;
             l.sources = sources;
             l.lines = lines;
+            l.line_icons = line_icons;
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());
@@ -528,9 +533,14 @@ impl Captions {
     }
 }
 
-/// The lanes' lines that say something, in the bubble's words (lanes.rs `set_line`).
-fn lines_of(lanes: &[(u64, String)]) -> Vec<String> {
-    lanes.iter().map(|(_, l)| l.trim().trim_end_matches(['\u{2026}', '.']).trim_end().to_string()).filter(|l| !l.is_empty()).collect()
+/// The lanes' lines that say something, in the bubble's words, each with its icon (lanes.rs
+/// `set_line`).
+fn lines_of(lanes: &[(u64, String, String)]) -> Vec<(String, String)> {
+    lanes
+        .iter()
+        .map(|(_, l, icon)| (l.trim().trim_end_matches(['\u{2026}', '.']).trim_end().to_string(), icon.clone()))
+        .filter(|(l, _)| !l.is_empty())
+        .collect()
 }
 
 thread_local! {
@@ -688,5 +698,27 @@ mod tests {
         for id in ids {
             crate::lanes::close(id);
         }
+    }
+
+    /// Each task's line has its own icon: what it works with once known (a service, a site, a
+    /// program), else its number on the stand-in tile; Panoram's own status under them has none.
+    #[test]
+    fn each_task_line_has_its_own_icon() {
+        let _t = crate::lanes::TEST_LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let c = ui.captions();
+        let open = |r: &str| crate::lanes::open(r, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let (mail, web) = (open("tidy my inbox"), open("search the web"));
+        crate::lanes::as_lane(Some(mail), || crate::lanes::set_icon(&crate::icons::connection_key("gmail")));
+        ui.for_lane(mail).caption("Reading your inbox");
+        ui.for_lane(web).caption("Searching the web");
+        assert_eq!(c.get_full().line_icons, [crate::icons::connection_key("gmail"), crate::icons::connection_key(&web.to_string())]);
+        crate::lanes::as_lane(Some(web), || crate::lanes::set_icon("example.org"));
+        ui.caption("Thinking");
+        let shown = c.get_full();
+        assert_eq!(shown.line_icons, [crate::icons::connection_key("gmail"), "example.org".to_string(), String::new()]);
+        assert_eq!(shown.lines.len(), shown.line_icons.len());
+        crate::lanes::close(mail);
+        crate::lanes::close(web);
     }
 }

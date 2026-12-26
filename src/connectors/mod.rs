@@ -764,6 +764,8 @@ static USED: crate::lanes::Scoped<Vec<String>> = crate::lanes::Scoped::new();
 pub(crate) fn note_used(id: &str) {
     USED.with(|u| {
         let key = crate::icons::connection_key(id);
+        // The task's bubble line shows the service it's using now.
+        crate::lanes::set_icon(&key);
         if !u.contains(&key) && u.len() < 3 {
             u.push(key);
         }
