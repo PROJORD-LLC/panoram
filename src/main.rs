@@ -82,7 +82,6 @@ mod logs;
 mod looks;
 mod media;
 mod meter;
-mod model_stops;
 mod name;
 mod now;
 mod input_gate;
@@ -310,12 +309,6 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // What projord-ai's route comparison measures Projord's own model against.
-    if std::env::args().nth(1).as_deref() == Some("--dump-routes") {
-        println!("{}", projord::dump_routes());
-        return Ok(());
-    }
-
     // What Projord's router model is trained on: the router request Panoram sends (projord-ai/training/gate).
     if std::env::args().nth(1).as_deref() == Some("--dump-router-spec") {
         if let Err(e) = taskset::dump_router_spec() {
@@ -344,13 +337,11 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    // Checks that the AI service accepts Panoram's tools: `Panoram --tool-check`.
+    // Checks that Projord's AI accepts Panoram's tools: `Panoram --tool-check`.
     if std::env::args().nth(1).as_deref() == Some("--tool-check") {
-        let cfg = Config::load();
-        projord::set_own_model(!cfg.projord_model_off);
-        let s = cfg.run_settings();
+        let s = Config::load().run_settings();
         match agent::tool_check(&s) {
-            Ok(r) => println!("{} accepted the tools. {r}", s.provider.label()),
+            Ok(r) => println!("Projord's AI accepted the tools. {r}"),
             Err(e) => eprintln!("tool check failed: {e:#}"),
         }
         return Ok(());
@@ -741,8 +732,6 @@ impl App {
         settings::publish(&cfg);
         // Turned on before the one-time question existed: that's already a yes.
         cfg.usage_asked |= cfg.share_usage;
-        projord::set_own_model(!cfg.projord_model_off);
-        projord::start_places();
         voice::set_enabled(cfg.speak_replies);
         lang::set(&cfg.language);
         voice::set_voice(&cfg.voice);
@@ -1247,7 +1236,7 @@ impl eframe::App for App {
             tray::State::Off
         });
         // Settings changed by voice (settings.rs): save them, and restart the engine in the same
-        // bar for a different AI service.
+        // bar when a change needs it.
         // Pano told someone who shared usage data that it's part of the Training Program now.
         if usage_notice::take_told() {
             self.cfg.usage_merge_told = true;

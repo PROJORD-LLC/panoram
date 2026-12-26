@@ -640,11 +640,10 @@ fn add_keyframe(
     pointer: Option<[f64; 2]>,
     line_t: u64,
 ) {
-    // Training can't use steps by models whose makers don't allow it: no keyframe.
     let who = inputs.step_actors(crate::actor::current());
     let picture = if kind.after() { None } else { shown.clone() };
     let picture = picture.or_else(|| now_full.clone().map(|f| (f, line_t)));
-    if let Some((img, shown_t)) = picture.filter(|_| !who.iter().any(|a| crate::actor::restricted(a))) {
+    if let Some((img, shown_t)) = picture {
         let mut entry = serde_json::json!({
             "t": line_t,
             "shown_t": shown_t,

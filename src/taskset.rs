@@ -13,7 +13,7 @@
 //! server: projord-ai's checks of its open model. Grading rules: tests/tasks/README.md.
 
 use crate::brain::{self, Call, ToolOut};
-use crate::config::{Config, Provider, RunSettings};
+use crate::config::{Config, RunSettings};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -24,28 +24,6 @@ use std::time::Instant;
 const MAX_TURNS: usize = 8;
 /// Clicks this close outside a target still count (anti-aliased edges, rounding).
 const PAD: i64 = 3;
-
-/// List prices in US dollars per million tokens from Jan 1, 2027: (input, cached input, output).
-/// Claude's come from usage.rs (cache writes included there). Sources: tests/tasks/README.md.
-fn price(model: &str) -> Option<(f64, f64, f64)> {
-    Some(match model {
-        "gemini-3.8-flash" => (1.50, 0.15, 7.50),
-        "gemini-3.5-flash-lite" => (0.30, 0.03, 2.50),
-        "gpt-6.1-terra" => (1.00, 0.05, 5.00),
-        "gpt-6-luna" => (0.10, 0.01, 0.50),
-        "gpt-6.3-astra" => (8.00, 0.40, 40.00),
-        _ => return None,
-    })
-}
-
-/// Dollars per web search: Claude and OpenAI $10 per 1,000, Gemini grounding $14 per 1,000.
-fn search_price(p: Provider) -> f64 {
-    match p {
-        Provider::Gemini => 0.014,
-        Provider::Anthropic | Provider::OpenAI => 0.010,
-        _ => 0.0,
-    }
-}
 
 pub fn dir() -> PathBuf {
     std::env::var_os("PANORAM_TASKS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("tests/tasks"))
@@ -77,35 +55,33 @@ fn load(dir: &Path) -> Result<Set> {
     Ok(Set { tasks: t["tasks"].as_array().cloned().unwrap_or_default(), windows, boxes, dir: dir.to_path_buf() })
 }
 
-/// The model's settings: through Projord's relay with the Projord account signed in here, or
-/// for `local` and `projord` with PANORAM_TASK_URL, straight to the server named.
-fn settings(provider: &str, model: &str) -> Result<RunSettings> {
-    settings_with(provider, model, &|name| std::env::var(name).ok())
+/// The model's settings: Projord's AI through the relay with the Projord account signed in here,
+/// or for `local` and `projord` with PANORAM_TASK_URL, straight to the server named.
+fn settings(service: &str, model: &str) -> Result<RunSettings> {
+    settings_with(service, model, &|name| std::env::var(name).ok())
 }
 
-fn settings_with(provider: &str, model: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<RunSettings> {
+fn settings_with(service: &str, model: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<RunSettings> {
     let direct = |url: String, key: String| {
         crate::llm::set_task_check_server(&url, &key);
-        RunSettings { provider: Provider::Projord, agent_model: model.into(), fast_model: Some(model.into()), router_model: model.into(), projord: false }
+        RunSettings { model: model.into(), projord: false }
     };
-    let p = match provider.to_ascii_lowercase().as_str() {
-        "anthropic" | "claude" => Provider::Anthropic,
-        "openai" => Provider::OpenAI,
-        "gemini" | "google" => Provider::Gemini,
+    match service.to_ascii_lowercase().as_str() {
         // A server named for this run by whoever started it (training/steer's judge).
         "local" => return Ok(direct(env("PANORAM_TASK_LOCAL").unwrap_or_else(|| "http://127.0.0.1:8080/v1".into()), String::new())),
         // Projord's own model straight from its server (projord-ai/cloud/projord-model), not through
         // the relay: PANORAM_TASK_URL (the server's address plus /v1) and PANORAM_TASK_KEY.
-        "projord" => match env("PANORAM_TASK_URL") {
-            Some(url) => return Ok(direct(url, env("PANORAM_TASK_KEY").unwrap_or_default())),
-            None => Provider::Projord,
-        },
-        other => bail!("unknown service {other}"),
-    };
+        "projord" => {
+            if let Some(url) = env("PANORAM_TASK_URL") {
+                return Ok(direct(url, env("PANORAM_TASK_KEY").unwrap_or_default()));
+            }
+        }
+        other => bail!("unknown service {other}: the task check runs Projord's models (projord) or a named server (local)"),
+    }
     if !crate::account::is_signed_in() {
         bail!("sign in to a Projord account in Panoram on this computer first");
     }
-    Ok(RunSettings { provider: p, agent_model: model.into(), fast_model: Some(model.into()), router_model: model.into(), projord: true })
+    Ok(RunSettings { model: model.into(), projord: true })
 }
 
 /// Panoram refuses every AI request until the terms are agreed; this copy's own answer counts.
@@ -370,7 +346,7 @@ impl Judge<'_> {
 }
 
 fn clone_call(c: &Call) -> Call {
-    Call { id: c.id.clone(), fn_name: c.fn_name.clone(), action: c.action.clone(), input: c.input.clone(), toolset: c.toolset.clone() }
+    Call { id: c.id.clone(), fn_name: c.fn_name.clone(), action: c.action.clone(), input: c.input.clone() }
 }
 
 fn describe(c: &Call) -> String {
@@ -393,22 +369,8 @@ struct Outcome {
     cached: u64,
     output: u64,
     searches: u64,
-    usd: f64,
     /// Every action the model asked for, in order, and its final reply.
     trace: Vec<String>,
-}
-
-fn cost(s: &RunSettings, before: crate::usage::Totals, after: crate::usage::Totals, searches: u64) -> f64 {
-    let (input, cached, output) = (after.input - before.input, after.cached - before.cached, after.output - before.output);
-    let tokens = if s.provider == Provider::Projord {
-        0.0
-    } else if let Some((i, c, o)) = price(&s.agent_model) {
-        ((input - cached) as f64 * i + cached as f64 * c + output as f64 * o) / 1e6
-    } else {
-        // Claude: usage.rs prices each response, cache writes included.
-        after.usd.unwrap_or(0.0) - before.usd.unwrap_or(0.0)
-    };
-    tokens + searches as f64 * search_price(s.provider)
 }
 
 /// An experiment (PANORAM_TASK_STABLE_PREFIX=1), not what Panoram sends: the screen size moved
@@ -525,7 +487,7 @@ fn run_act(set: &Set, s: &RunSettings, task: &Value) -> Result<Outcome> {
                     // A typed line ending in Enter also does a following Enter step.
                     if a == "type" && c.input["text"].as_str().is_some_and(|t| t.ends_with('\n')) {
                         if let Some(m2) = alts[ai].get(pos + 1) {
-                            let enter = Call { id: String::new(), fn_name: "computer".into(), action: "key".into(), input: json!({"text": "Return"}), toolset: None };
+                            let enter = Call { id: String::new(), fn_name: "computer".into(), action: "key".into(), input: json!({"text": "Return"}) };
                             if judge.matches(m2, &enter) {
                                 next.pop();
                                 next.push((ai, pos + 2));
@@ -637,8 +599,6 @@ pub fn check(args: &[String]) -> Result<()> {
     // developer checks do; Projord's own hosts still wait for a confirmed agreement (gate.rs).
     crate::agreement::set_accepted(true);
     let s = settings(provider, model)?;
-    // Projord's own model is paid by the GPU-hour, not the token: its cost is the server's bill.
-    crate::usage::set_free(s.provider == Provider::Projord);
     let set = load(&dir())?;
     let level = opt("--level");
     let ids: Option<Vec<String>> = opt("--ids").map(|v| v.split(',').map(str::to_string).collect());
@@ -647,8 +607,7 @@ pub fn check(args: &[String]) -> Result<()> {
     let out_path = opt("--out");
     // Tool descriptions on trial (training/describe scoring a candidate).
     crate::descriptions::trial_from_env();
-    // --save-requests DIR: a copy of each request in the OpenAI format (Projord's own model, a
-    // local server, OpenRouter), for eval_served.py's load test.
+    // --save-requests DIR: a copy of each request, for eval_served.py's load test.
     if let Some(t) = opt("--temperature").and_then(|v| v.parse().ok()) {
         *brain::TEMPERATURE.lock().map_err(|_| anyhow!("lock"))? = Some(t);
     }
@@ -682,26 +641,24 @@ pub fn check(args: &[String]) -> Result<()> {
         o.input = after.input - before.input;
         o.cached = after.cached - before.cached;
         o.output = after.output - before.output;
-        o.usd = cost(&s, before, after, o.searches);
         let level = t["level"].as_str().unwrap_or("");
         println!(
-            "{} {id:24} {:5.1}s turns {} in {} (cached {}) out {} ${:.5}  {}",
+            "{} {id:24} {:5.1}s turns {} in {} (cached {}) out {}  {}",
             if o.ok { "PASS" } else { "FAIL" },
             o.ms / 1000.0,
             o.turns,
             o.input,
             o.cached,
             o.output,
-            o.usd,
             o.why.replace('\n', " ")
         );
         if let Some(f) = file.as_mut() {
             use std::io::Write as _;
             let line = json!({
-                "provider": format!("{:?}", s.provider), "model": model, "id": id, "level": level,
+                "provider": "Projord", "model": model, "id": id, "level": level,
                 "kind": t["kind"].as_str().unwrap_or("act"), "ok": o.ok, "why": o.why, "ms": o.ms.round(),
                 "turns": o.turns, "input": o.input, "cached": o.cached, "output": o.output,
-                "searches": o.searches, "usd": o.usd, "calls": o.trace,
+                "searches": o.searches, "calls": o.trace,
             });
             writeln!(f, "{line}")?;
         }
@@ -715,13 +672,11 @@ pub fn check(args: &[String]) -> Result<()> {
         }
         let ok = mine.iter().filter(|o| o.ok).count();
         let mut ms: Vec<f64> = mine.iter().map(|o| o.ms).collect();
-        let usd: f64 = mine.iter().map(|o| o.usd).sum();
         println!(
-            "  {level:9} {ok}/{} right, median {:.1}s, p90 {:.1}s, ${:.5} a task",
+            "  {level:9} {ok}/{} right, median {:.1}s, p90 {:.1}s",
             mine.len(),
             pct(&mut ms, 0.5) / 1000.0,
             pct(&mut ms, 0.9) / 1000.0,
-            usd / mine.len() as f64
         );
     }
     Ok(())
@@ -774,12 +729,11 @@ pub fn route_check(args: &[String]) -> Result<()> {
     let mut keys: Vec<_> = confusion.into_iter().collect();
     keys.sort();
     println!(
-        "{model}: {right}/{total} right, median {:.0} ms, p90 {:.0} ms, tokens in {} out {} (${:.5} for all)",
+        "{model}: {right}/{total} right, median {:.0} ms, p90 {:.0} ms, tokens in {} out {}",
         pct(&mut ms.clone(), 0.5),
         pct(&mut ms, 0.9),
         after.input - before.input,
         after.output - before.output,
-        cost(&s, before, after, 0)
     );
     for ((w, g), n) in keys {
         println!("  want {w:8} got {g:8} {n}");
@@ -802,7 +756,7 @@ mod tests {
         };
         let s = settings_with("local", "judge", &env).unwrap();
         assert!(!s.projord);
-        let (url, h) = crate::llm::compat_endpoint(&s).unwrap();
+        let (url, h) = crate::llm::endpoint(&s).unwrap();
         assert_eq!(url, "http://127.0.0.1:9911/v1/chat/completions");
         assert!(!h.iter().any(|(k, _)| k == "authorization"));
         let env = |name: &str| match name {
@@ -811,9 +765,10 @@ mod tests {
             _ => None,
         };
         let s = settings_with("projord", "pano-1", &env).unwrap();
-        let (url, h) = crate::llm::compat_endpoint(&s).unwrap();
+        let (url, h) = crate::llm::endpoint(&s).unwrap();
         assert_eq!(url, "https://model.example/v1/chat/completions");
         assert!(h.contains(&("authorization".to_string(), "Bearer k1".to_string())));
         assert!(settings_with("nonsense", "m", &|_| None).is_err());
+        assert!(settings_with("openai", "m", &|_| None).is_err(), "no other company's AI");
     }
 }

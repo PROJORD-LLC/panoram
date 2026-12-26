@@ -228,13 +228,7 @@ pub fn facts() -> String {
     if cfg.connected() {
         let s = cfg.run_settings();
         let mut ai = projord_ai_fact(crate::descriptions::subject_fact(PROJORD_AI));
-        match &s.fast_model {
-            Some(fast) => ai.push_str(&format!(
-                "Models: {} for quick commands, {} for longer tasks, {} to understand what was said.",
-                fast, s.agent_model, s.router_model
-            )),
-            None => ai.push_str(&format!("Models: {} for commands, {} to understand what was said.", s.agent_model, s.router_model)),
-        }
+        ai.push_str(&format!("Model asked for: {}.", s.model));
         line(ai);
     } else {
         line("AI service: none connected yet.".into());
@@ -297,7 +291,7 @@ const PROJORD_AI: &str = "projord_ai";
 fn projord_ai_fact(fact: Option<String>) -> String {
     match fact {
         Some(f) => format!("{f} "),
-        None => "AI service: Projord's AI, with the user's Projord account. It picks a model for each request by how hard it is: a model from Google, Anthropic or OpenAI through Projord, moving to another company's if one is down. Projord's models count against the account's daily usage, and Pano can say how much is left.".to_string(),
+        None => "AI service: Projord's AI, with the user's Projord account: Projord's own models, which Projord runs, and no other company's AI. Projord picks which of its models answers each request. Its use counts against the account's daily usage, and Pano can say how much is left.".to_string(),
     }
 }
 

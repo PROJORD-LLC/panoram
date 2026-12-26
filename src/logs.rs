@@ -51,40 +51,16 @@ pub fn current() -> Option<PathBuf> {
     CURRENT.lock().ok()?.clone()
 }
 
-/// Keys Panoram has been given this session, kept out of the log (see [`hide`]).
-static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Keeps `secret` (an API key) out of every log line from now on.
-pub fn hide(secret: &str) {
-    let s = secret.trim();
-    if s.len() < 8 {
-        return;
-    }
-    if let Ok(mut v) = SECRETS.lock() {
-        if !v.iter().any(|x| x == s) {
-            v.push(s.to_string());
-        }
-    }
-}
-
-/// Whether a word looks like an AI service's key: Anthropic (`sk-ant-`), OpenAI (`sk-`,
-/// `sk-proj-`), OpenRouter (`sk-or-`) or Google (`AIza`), long enough not to be a word.
+/// Whether a word looks like an API key (`sk-…` or `AIza…` shapes, long enough not to be a word).
 fn looks_like_key(word: &str) -> bool {
     let ok_chars = word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     ok_chars && ((word.starts_with("sk-") && word.len() >= 20) || (word.starts_with("AIza") && word.len() >= 30))
 }
 
-/// `text` with every API key taken out: the ones Panoram was given, and anything shaped like one
-/// (a key just pasted, or one inside an error's web address).
+/// `text` with anything shaped like an API key taken out (a key someone said or pasted, or one
+/// inside an error's web address).
 pub fn scrub(text: &str) -> String {
     let mut out = text.to_string();
-    if let Ok(v) = SECRETS.lock() {
-        for k in v.iter() {
-            if out.contains(k.as_str()) {
-                out = out.replace(k.as_str(), "[api key]");
-            }
-        }
-    }
     let mut found: Vec<String> = Vec::new();
     for w in out.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
         if looks_like_key(w) && !found.iter().any(|f| f == w) {
@@ -270,10 +246,9 @@ mod tests {
 
     #[test]
     fn keeps_keys_out_of_the_log() {
-        super::hide("my-custom-key-12345");
-        let t = super::scrub("tried my-custom-key-12345 then sk-ant-api03-abcdefghijklmnop and https://x/v1beta/models?key=AIzaSyA1234567890abcdefghijklmnopq failed");
-        assert!(!t.contains("my-custom-key") && !t.contains("sk-ant") && !t.contains("AIza"), "{t}");
-        assert_eq!(t.matches("[api key]").count(), 3);
+        let t = super::scrub("tried sk-ant-api03-abcdefghijklmnop and https://x/v1beta/models?key=AIzaSyA1234567890abcdefghijklmnopq failed");
+        assert!(!t.contains("sk-ant") && !t.contains("AIza"), "{t}");
+        assert_eq!(t.matches("[api key]").count(), 2);
         // Ordinary words and short dashed names stay.
         assert_eq!(super::scrub("Ask Pano to open sk-learn docs"), "Ask Pano to open sk-learn docs");
     }

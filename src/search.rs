@@ -1,34 +1,23 @@
 //! Projord's own web search for questions (plan part A2). When the router marks a question as
 //! needing the web, Panoram asks accounts.projord.com/api/search straight away (no AI call to
 //! decide), gets back only the lines of the results that answer it (about 1,500 tokens, grouped
-//! by site), and one fast-model call answers from them.
+//! by site), and one call to Projord's AI answers from them (ask.rs).
 //!
-//! - **Who uses it.** A model on this computer, when the person is signed in to Projord: it had
-//!   no search before (A1 said "I couldn't check the web"). Projord's AI only once it measures at
-//!   least as accurate as the AI companies' own search and faster on the question set
-//!   ([`ON_PROJORD_AI`]); until then Projord's AI keeps its built-in search. Someone using their
-//!   own AI key keeps their service's search, which Projord doesn't pay for.
 //! - **Counted** against the person's Projord usage like Projord's AI (each answer carries
 //!   what's left, for the ring), and refused with the usual line when it's out. A question asked
 //!   again soon is answered from Projord's cache and isn't counted.
 //! - **When it fails** (Projord or the search companies unreachable), the question is answered
-//!   the way it was before: the built-in search on Projord's AI, or from what the local model
-//!   knows.
+//!   from what Projord's AI knows, saying it couldn't check the web.
 //!
-//! The service: projord-accounts repo, worker/search.js.
+//! The service: projord-accounts repo, worker/search.js. The search companies behind it return
+//! web results, not written answers.
 
-use crate::config::RunSettings;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// Projord's AI uses Projord's search instead of the AI companies' own when this is true. Off
-/// until the question set measures it at least as accurate and faster (plan part A2, step 5).
-/// `PANORAM_SEARCH=projord` turns it on for that measurement; `PANORAM_SEARCH=own` turns it off.
-const ON_PROJORD_AI: bool = false;
-
 /// The search gets this long. Its companies answer in about a second; past this the question is
-/// answered the old way rather than wait.
+/// answered without it rather than wait.
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 /// A page the search found, with the lines kept from it.
@@ -73,22 +62,9 @@ impl Found {
     }
 }
 
-/// Whether a web question goes to Projord's search with these settings: on Projord's AI once
-/// [`ON_PROJORD_AI`] (or `PANORAM_SEARCH`) says so.
-pub fn used_for(s: &RunSettings) -> bool {
-    if !s.projord {
-        return false;
-    }
-    match std::env::var("PANORAM_SEARCH").unwrap_or_default().to_lowercase().as_str() {
-        "projord" => true,
-        "own" => false,
-        _ => ON_PROJORD_AI,
-    }
-}
-
 /// Searches the web for a question through Projord. Errors: out of usage
 /// ([`crate::projord::OutOfUsage`]), terms to agree to first, signed out, or the search couldn't
-/// be done (the caller then answers the old way).
+/// be done (the caller then answers without it).
 pub fn search(question: &str) -> Result<Found> {
     crate::agreement::require()?;
     let body = json!({ "query": question.chars().take(400).collect::<String>() });
@@ -146,7 +122,6 @@ fn read(v: &Value) -> Found {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Provider;
 
     fn found() -> Found {
         read(&json!({
@@ -178,18 +153,5 @@ mod tests {
         assert!(p.starts_with("[1] wikipedia.org: Hugging Face - Wikipedia\nHugging Face was founded"), "{p}");
         assert!(p.contains("[2] reuters.com, 2023-08-24: Hugging Face valued"), "{p}");
         assert!(!p.contains("http"), "no addresses for the model to read out");
-    }
-
-    #[test]
-    fn who_uses_it() {
-        let mut s = crate::projord::settings_for(crate::projord::route(crate::projord::Level::Everyday));
-        // Projord's AI keeps its built-in search until Projord's measures better.
-        if std::env::var("PANORAM_SEARCH").is_err() {
-            assert_eq!(used_for(&s), ON_PROJORD_AI);
-        }
-        // Someone's own key never uses it.
-        s.projord = false;
-        s.provider = Provider::Anthropic;
-        assert!(!used_for(&s));
     }
 }

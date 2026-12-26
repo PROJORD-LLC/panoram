@@ -817,9 +817,8 @@ mod imp {
         /// Marks written on the next frame's line as `"<mark>": true`, then cleared (the Training
         /// Program's "autoplay" and "after_takeover").
         pub marks: Vec<&'static str>,
-        /// Frames per actor (crate::actor), and frames training leaves out by default.
+        /// Frames per actor (crate::actor).
         actor_frames: std::collections::BTreeMap<String, u64>,
-        restricted_frames: u64,
         correction_frames: u64,
     }
 
@@ -890,7 +889,6 @@ mod imp {
                 last_line_t: 0,
                 marks: Vec::new(),
                 actor_frames: Default::default(),
-                restricted_frames: 0,
                 correction_frames: 0,
             })
         }
@@ -1021,18 +1019,14 @@ mod imp {
             for a in &who {
                 *self.actor_frames.entry(a.clone()).or_insert(0) += 1;
             }
-            if who.iter().any(|a| crate::actor::restricted(a)) {
-                self.restricted_frames += 1;
-            }
         }
 
-        /// The clip's actor fields for meta.json: who acted in how many frames, how many frames
-        /// training leaves out by default, and the requests made while it was recorded (unix ms).
+        /// The clip's actor fields for meta.json: who acted in how many frames, and the requests
+        /// made while it was recorded (unix ms).
         pub fn actor_meta(&self, from_ms: i64, to_ms: i64) -> serde_json::Value {
             serde_json::json!({
                 "actor_version": crate::actor::VERSION,
                 "actor_frames": self.actor_frames,
-                "restricted_frames": self.restricted_frames,
                 "correction_frames": self.correction_frames,
                 "tasks": crate::actor::tasks_between(from_ms, to_ms),
             })

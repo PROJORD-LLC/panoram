@@ -17,7 +17,7 @@
 //!
 //! The rest of Panoram reports what's happening through the small functions at the top
 //! ([`transfer`], [`searching`], [`speaking`], [`retrying`], [`unclear`], [`online`],
-//! [`key_usage`]); the bar reads them once a frame ([`read`]). [`Orb`] keeps the motion and draws
+//! [`usage_left`]); the bar reads them once a frame ([`read`]). [`Orb`] keeps the motion and draws
 //! the orb pixel by pixel inside the bar's own pass (overlay.rs), so it's the same on every
 //! platform and costs only the pixels around the orb.
 
@@ -39,7 +39,6 @@ static RETRIES: AtomicU64 = AtomicU64::new(0);
 static UNCLEAR: AtomicU64 = AtomicU64::new(0);
 static OFFLINE_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
-static KEY_USAGE: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
 
 /// "No internet" shows for at most this long after the last failed request (a later request
 /// that works ends it sooner).
@@ -134,46 +133,9 @@ pub fn online(ok: bool) {
     });
 }
 
-/// What's left of a service's own limit on the user's key (0 to 1), counted for `good_for`
-/// (a per-minute rate limit is soon out of date; a credit balance lasts until the next reading).
-pub fn key_usage(left: f32, good_for: Duration) {
-    if !left.is_finite() {
-        return;
-    }
-    if let Ok(mut k) = KEY_USAGE.lock() {
-        *k = Some((left.clamp(0.0, 1.0), Instant::now() + good_for));
-    }
-    crate::overlay::wake();
-}
-
-/// What's left from a service's rate-limit headers on the user's own key: Anthropic's
-/// `anthropic-ratelimit-tokens-*`, OpenAI's `x-ratelimit-*-tokens`. None when it sends neither.
-pub fn rate_limit_left(header: &dyn Fn(&str) -> Option<String>) -> Option<f32> {
-    let num = |n: &str| header(n).and_then(|v| v.trim().parse::<f64>().ok());
-    let pairs = [
-        ("anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-tokens-limit"),
-        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens"),
-    ];
-    pairs.iter().find_map(|(left, limit)| match (num(left), num(limit)) {
-        (Some(l), Some(m)) if m > 0.0 => Some((l / m).clamp(0.0, 1.0) as f32),
-        _ => None,
-    })
-}
-
-/// Reads [`rate_limit_left`] into the ring, counted for a minute (the limits are per minute).
-pub fn read_rate_limits(header: &dyn Fn(&str) -> Option<String>) {
-    if let Some(left) = rate_limit_left(header) {
-        key_usage(left, Duration::from_secs(60));
-    }
-}
-
-/// What's left to show on the ring: the least of Projord's usage and the user's own service's.
+/// What's left to show on the ring: what's left of the Projord account's usage.
 pub fn usage_left() -> Option<f32> {
-    let own = KEY_USAGE.lock().ok().and_then(|k| *k).filter(|(_, until)| Instant::now() < *until).map(|(f, _)| f);
-    match (crate::projord::ring_fraction(), own) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    crate::projord::ring_fraction()
 }
 
 /// A snapshot of the signals above, read by the bar once a frame.
@@ -820,19 +782,6 @@ fn from_oklab(o: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rate_limit_headers() {
-        let h = |pairs: &'static [(&'static str, &'static str)]| {
-            move |n: &str| pairs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string())
-        };
-        let anthropic = h(&[("anthropic-ratelimit-tokens-remaining", "30000"), ("anthropic-ratelimit-tokens-limit", "80000")]);
-        assert_eq!(rate_limit_left(&anthropic), Some(0.375));
-        let openai = h(&[("x-ratelimit-remaining-tokens", "900"), ("x-ratelimit-limit-tokens", "1000")]);
-        assert_eq!(rate_limit_left(&openai), Some(0.9));
-        assert_eq!(rate_limit_left(&h(&[])), None);
-        assert_eq!(rate_limit_left(&h(&[("x-ratelimit-remaining-tokens", "5"), ("x-ratelimit-limit-tokens", "0")])), None);
-    }
 
     #[test]
     fn speaking_level_from_rms() {

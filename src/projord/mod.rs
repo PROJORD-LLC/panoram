@@ -1,13 +1,9 @@
-//! Projord's AI: the AI Panoram uses, counted against the person's Projord usage. It picks a
-//! model for each request by how hard it is ([`Level`], [`ROUTES`], [`route`]), and says which
-//! only when asked.
+//! Projord's AI: the AI Panoram uses, Projord's own models, counted against the person's Projord
+//! usage. Projord's server picks which of its models answers each request ([`OWN_MODEL`]).
 //!
-//! - **The relay.** Requests go to accounts.projord.com/api/ai/<service>/... instead of the AI
-//!   company, with the Projord sign-in in place of a key. The body and the answer are the
-//!   service's own; only the address and the sign-in header change ([`relay`]). Gemini, Anthropic
-//!   and OpenAI are carried, and Projord's own model ([`OWN_MODEL`], off until it's hosted and
-//!   measured). Each answer carries what's left of the person's usage (the day's or the month's,
-//!   whichever runs out first), which the bar's ring shows (overlay.rs).
+//! - **The relay.** Requests go to accounts.projord.com/api/ai/projord/v1/chat/completions with
+//!   the Projord sign-in ([`relay`]). Each answer carries what's left of the person's usage (the
+//!   day's or the month's, whichever runs out first), which the bar's ring shows (overlay.rs).
 //! - **Usage.** "How much usage do I have left?" asks accounts.projord.com/api/usage. Shown as a
 //!   share of the day's or the month's limit, never in dollars (projord-accounts docs/USAGE.md);
 //!   credit packs in credits.
@@ -18,11 +14,11 @@
 //!   list, fetched live each time, so nothing about plans or prices is built into the app.
 
 use crate::account::ACCOUNTS_URL; // gate: an import
-use crate::config::{Provider, RunSettings};
+use crate::config::RunSettings;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -221,144 +217,14 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
     }
 
     #[test]
-    fn picks_a_model_by_level() {
-        assert_eq!(Level::Everyday.step_up(), Some(Level::Hard));
-        assert_eq!(Level::Hard.step_up(), None);
-        // Each level has a model at more than one company, and the step up follows its own list.
-        for (level, list) in ROUTES {
-            let companies: std::collections::HashSet<_> = list.iter().map(|r| r.provider).collect();
-            assert!(companies.len() >= 2, "{level:?} has a second company to fail over to");
-            assert_eq!(&chain(level)[..list.len()].iter().map(|s| s.agent_model.as_str()).collect::<Vec<_>>(), &list.iter().map(|r| r.model).collect::<Vec<_>>());
-        }
-        let everyday = chain(Level::Everyday);
-        assert!(everyday.iter().all(|s| s.projord && s.fast_model.as_deref() == Some(s.agent_model.as_str())));
-        assert!(chain(Level::Everyday).iter().any(|s| s.agent_model == "claude-haiku-5-5"), "steps up to the hard models");
-        assert_eq!(route(Level::Hard).model, LUNA);
-        assert!(ROUTES.iter().all(|(_, l)| l.last().unwrap().provider == Provider::Gemini), "Gemini last until its grid is read");
-        let models: Vec<&str> = everyday.iter().map(|s| s.agent_model.as_str()).collect();
-        assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len(), "each model once");
-    }
-
-    #[test]
-    fn own_model_goes_where_projord_measured_it() {
-        let v = serde_json::json!({ "levels": { "simple": { "before": SONNET }, "everyday": { "before": null } }, "refresh_s": 60 });
-        let (places, refresh) = parse_places(&v).unwrap();
-        assert_eq!(places, [Some(SONNET.to_string()), None, None], "a level it doesn't name stays last");
-        assert_eq!(refresh, 300, "asked again no sooner than every 5 minutes");
-        let base = ROUTES[0].1;
-        assert_eq!(place_before(places[0].as_deref(), base), 1, "just before the model it beat");
-        assert_eq!(place_before(None, base), usize::MAX);
-        assert_eq!(place_before(Some("a-model-panoram-no-longer-lists"), base), usize::MAX, "unknown: last");
-        for bad in [serde_json::json!({}), serde_json::json!({ "levels": { "hard": { "before": 3 } } })] {
-            assert!(parse_places(&bad).is_none(), "{bad}");
-        }
-        assert_eq!(parse_places(&serde_json::json!({ "levels": {} })).unwrap().1, 3600, "an hour unless the server says");
-    }
-
-    #[test]
-    fn explores_a_share_of_members_tasks_only() {
-        let v = serde_json::json!({ "levels": { "everyday": { "before": null, "explore": 0.1 }, "hard": { "before": null, "explore": 7 },
-            "simple": { "before": null, "explore": "lots" } }, "refresh_s": 60 });
-        assert_eq!(parse_explore(&v), [0.0, 0.1, MOST_EXPLORE], "capped; anything but a number is none");
-        assert!(explores_with(0.1, true, true, 0.05));
-        assert!(!explores_with(0.1, true, true, 0.5), "over the share: the usual order");
-        assert!(!explores_with(0.1, true, false, 0.0), "not a Training Program member");
-        assert!(!explores_with(0.1, false, true, 0.0), "Projord's own model off");
-        assert!(!explores_with(0.0, true, true, 0.0));
-    }
-
-    #[test]
-    fn dump_routes_lists_every_level_without_projords_own() {
-        let v = dump_routes();
-        for (level, list) in ROUTES {
-            let got = v["levels"][level_name(level)].as_array().unwrap();
-            assert_eq!(got.len(), list.len());
-            for (g, r) in got.iter().zip(list) {
-                assert_eq!(g["model"], r.model);
-                assert_ne!(g["service"], "projord");
-            }
-        }
-    }
-
-    #[test]
-    fn projords_own_model_only_when_switched_on() {
-        // Off: the measured lists, unchanged.
-        for (level, list) in ROUTES {
-            assert_eq!(routes_with(level, false), list.to_vec(), "{level:?}");
-            assert!(chain_with(level, false).iter().all(|s| s.provider != Provider::Projord));
-        }
-        assert!(OWN_MODEL_ON.load(Ordering::Relaxed), "on from launch unless config.json turns it off");
-        // On: in its measured place for simple and everyday requests; until it's compared, after
-        // the measured models.
-        for level in [Level::Simple, Level::Everyday] {
-            let list = routes_with(level, true);
-            let n = list.len() - 1;
-            assert_eq!(list[n], Route { provider: Provider::Projord, model: OWN_MODEL });
-            assert_eq!(&list[..n], routes_with(level, false).as_slice(), "the measured models come first");
-            let chain = chain_with(level, true);
-            let own = chain.iter().position(|s| s.provider == Provider::Projord).unwrap();
-            assert_eq!(chain[own].agent_model, OWN_MODEL);
-            assert!(chain[own].projord, "through the relay, with the sign-in");
-        }
-        // Hard tasks get it last too, but a web question never does (no web search of its own).
-        let hard = routes_with(Level::Hard, true);
-        assert_eq!(hard.last(), Some(&Route { provider: Provider::Projord, model: OWN_MODEL }));
-        assert!(question_chain_with(true, true).iter().all(|s| s.provider != Provider::Projord));
-        assert!(question_chain_with(false, true).iter().any(|s| s.provider == Provider::Projord));
-        // Each model once, however many levels a request steps up through.
-        let models: Vec<String> = chain_with(Level::Simple, true).into_iter().map(|s| s.agent_model).collect();
-        assert_eq!(models.len(), models.iter().collect::<std::collections::HashSet<_>>().len());
-        // Its failures move on like any other company's.
-        let chain = chain_with(Level::Everyday, true);
-        let own = chain.iter().position(|s| s.provider == Provider::Projord).unwrap();
-        let (i, _) = failover(&chain[own..], |s| if s.provider == Provider::Projord { Err(anyhow!("HTTP 503: down")) } else { Ok(()) }).unwrap();
-        assert_eq!(i, 1, "its failures move on like any other company's");
-    }
-
-    #[test]
-    fn fails_over_to_the_next_company() {
-        let chain = chain(Level::Everyday);
-        let mut tried = vec![];
-        let (i, v) = failover(&chain, |s| {
-            tried.push(s.provider);
-            if tried.len() < 2 { Err(anyhow!("HTTP 503: down")) } else { Ok(s.agent_model.clone()) }
-        })
-        .unwrap();
-        assert_eq!((i, v.as_str()), (1, chain[1].agent_model.as_str()));
-        assert_ne!(tried[0], tried[1], "the next one is at another company");
-        let out = failover(&chain, |_| -> Result<()> { Err(OutOfUsage { resets_at: None }.into()) });
-        assert!(is_out(&out.unwrap_err()), "out of usage isn't moved on");
-        let mut n = 0;
-        let signed_out = failover(&chain, |_| -> Result<()> {
-            n += 1;
-            Err(anyhow!("{NOT_SIGNED_IN} Sign in again."))
-        });
-        assert!(signed_out.is_err() && n == 1, "signed out isn't moved on");
-    }
-
-    #[test]
-    fn races_a_slow_model() {
-        let chain = chain(Level::Everyday);
-        let slow = chain[0].agent_model.clone();
-        let f = std::sync::Arc::new(move |s: &RunSettings| -> Result<String> {
-            if s.agent_model == slow {
-                std::thread::sleep(Duration::from_secs(3));
-            }
-            Ok(s.agent_model.clone())
-        });
-        let t = std::time::Instant::now();
-        let (i, got) = race(&chain, Duration::from_millis(100), f).unwrap();
-        assert_eq!((i, got), (1, chain[1].agent_model.clone()));
-        assert!(t.elapsed() < Duration::from_secs(2));
-        // A model that fails moves on at once, without waiting.
-        let failing = chain[0].agent_model.clone();
-        let f = std::sync::Arc::new(move |s: &RunSettings| -> Result<String> {
-            if s.agent_model == failing {
-                anyhow::bail!("HTTP 503: down");
-            }
-            Ok(s.agent_model.clone())
-        });
-        assert_eq!(race(&chain, Duration::from_secs(30), f).unwrap().0, 1);
+    fn every_request_asks_for_projords_ai() {
+        let s = settings();
+        assert_eq!(s.model, OWN_MODEL);
+        assert!(s.projord, "through the relay, with the sign-in");
+        let out = || -> Result<()> { Err(OutOfUsage { resets_at: None }.into()) };
+        assert!(!fails_over(&out().unwrap_err()), "out of usage isn't asked again");
+        assert!(!fails_over(&anyhow!("{NOT_SIGNED_IN} Sign in again.")));
+        assert!(fails_over(&anyhow!("HTTP 503: down")));
     }
 
     #[test]
@@ -382,11 +248,12 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
         {
             let _task = task_scope();
             set_task_progress(1, 0);
-            set_step_deadline(Some(Level::Everyday));
+            set_task(Some(false));
+            assert_eq!(step_deadline(), Some(STEP_DEADLINE_QUICK));
             assert_eq!(hint(), Hint { complex: false, stuck: 0, step: 1 });
             set_task_progress(4, 2);
-            // Stepping up to the hard level keeps the count.
-            set_step_deadline(Some(Level::Hard));
+            // Turning complex keeps the count.
+            set_task(Some(true));
             assert_eq!(hint().json(), serde_json::json!({ "effort": "complex", "stuck": 2, "step": 4 }));
             // A helper thread making the request carries the same hint.
             let c = thread_context();
@@ -411,21 +278,8 @@ Max is $60 a month, or $600 a year, with 20 times. Enterprise is priced for your
 
     #[test]
     fn knows_the_relay() {
-        let url = relay_url(Provider::Gemini, "gemini-3.8-flash");
-        assert_eq!(url, "https://accounts.projord.com/api/ai/gemini/gemini-3.8-flash:generateContent");
-        assert!(is_relay(&url));
-        for (_, list) in ROUTES {
-            for r in list {
-                assert!(relay_url(r.provider, r.model).starts_with("https://accounts.projord.com/api/ai/"), "{r:?}");
-            }
-        }
-        assert_eq!(relay_url(Provider::Projord, OWN_MODEL), "https://accounts.projord.com/api/ai/projord/v1/chat/completions");
-        for level in [Level::Simple, Level::Everyday, Level::Hard] {
-            for r in routes_with(level, true) {
-                assert!(is_relay(&relay_url(r.provider, r.model)), "{r:?}");
-            }
-        }
+        assert_eq!(relay_url(), "https://accounts.projord.com/api/ai/projord/v1/chat/completions");
+        assert!(is_relay(&relay_url()));
         assert!(!is_relay("https://accounts.projord.com/api/usage"));
-        assert!(!is_relay("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"));
     }
 }

@@ -118,7 +118,7 @@ mod tests {
             "https://builds.projord.com/models/kokoro.bin".to_string(),
             format!("{}/v1/me", crate::tester::SERVICE),
             "https://asjkxwosqbjttagtycwv.supabase.co/rest/v1/rpc/panoram_forget".to_string(),
-            "https://api.anthropic.com/v1/messages".to_string(),
+            "https://api.github.com/repos".to_string(),
         ] {
             assert!(check(&ok).is_ok(), "{ok}");
         }

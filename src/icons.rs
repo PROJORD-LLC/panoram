@@ -48,7 +48,6 @@ pub fn site_key(url_or_host: &str) -> Option<String> {
         && !host.split('.').all(|l| l.chars().all(|c| c.is_ascii_digit()))
         && host != "localhost"
         && !host.ends_with(".local")
-        && !host.contains("vertexaisearch")
         && !host.contains("googleapis");
     ok.then(|| host.to_string())
 }
@@ -340,7 +339,6 @@ mod tests {
         assert_eq!(site_key("https://www.reuters.com/world/x?y=1").as_deref(), Some("reuters.com"));
         assert_eq!(site_key("bbc.co.uk").as_deref(), Some("bbc.co.uk"));
         assert_eq!(site_key("HTTPS://En.Wikipedia.org:443/wiki/X").as_deref(), Some("en.wikipedia.org"));
-        assert_eq!(site_key("https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc"), None);
         assert_eq!(site_key("http://localhost:8080/"), None);
         assert_eq!(site_key("http://192.168.1.4/"), None);
         assert_eq!(site_key("not a host"), None);

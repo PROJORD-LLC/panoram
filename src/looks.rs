@@ -27,7 +27,7 @@ pub const LOOKS: &[Look] = &[
     Look { name: "Done", sources: &[("src/overlay/bar.rs", "if shown.tone == Tone::Success {"), ("src/orb.rs", "pub fn pop(")] },
     Look { name: "Transfer", sources: &[("src/orb.rs", "pub fn transfer()")] },
     Look { name: "Searching", sources: &[("src/orb.rs", "pub fn searching()")] },
-    Look { name: "UsageRing", sources: &[("src/orb.rs", "pub fn key_usage("), ("src/orb.rs", "pub fn usage_left()"), ("src/orb.rs", "pub(crate) fn usage_colour(")] },
+    Look { name: "UsageRing", sources: &[("src/orb.rs", "pub fn usage_left()"), ("src/orb.rs", "pub(crate) fn usage_colour(")] },
     Look { name: "Speaking", sources: &[("src/orb.rs", "pub fn speaking(")] },
     Look { name: "StepDone", sources: &[("src/overlay/bar.rs", "if self.steps.last().map(String::as_str) != Some(text) {"), ("src/orb.rs", "pub fn step_done(")] },
     Look { name: "Retrying", sources: &[("src/orb.rs", "pub fn retrying()")] },
@@ -131,7 +131,7 @@ mod tests {
         let section = text.split("// --- What the rest of Panoram tells the orb").nth(1).unwrap();
         let section = section.split("// --- Motion").next().unwrap();
         // Helpers that read or convert, and show nothing themselves.
-        let helpers = ["level_of", "rate_limit_left", "read_rate_limits", "read"];
+        let helpers = ["level_of", "read"];
         let starts: Vec<&str> = LOOKS.iter().flat_map(|l| l.sources.iter().map(|(_, s)| *s)).collect();
         for line in section.lines() {
             let Some(rest) = line.strip_prefix("pub fn ") else { continue };

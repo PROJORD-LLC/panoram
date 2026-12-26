@@ -179,13 +179,12 @@ pub fn meant(step: Step, text: &str, rules: Option<&'static str>) -> Option<&'st
         return rules.filter(|l| *l != "none");
     }
     match model_scores(step, &english) {
-        Some((label, p)) if p >= SURE && label != "none" => LABELS.iter().copied().find(|l| *l == label),
+        Some((label, p)) if p >= SURE && LABELS.contains(&label.as_str()) => LABELS.iter().copied().find(|l| *l == label),
         _ => rules.filter(|l| *l != "none"),
     }
 }
 
 const LABELS: &[&str] = &[
-    "sign_in", "local", "own_ai", "anthropic", "openai", "gemini", "openrouter", "other", "copied", "done", "cancel", "ask_key", "ask_local",
     "yes", "no", "correction", "skip", "repeat", "ask", "decline",
 ];
 
