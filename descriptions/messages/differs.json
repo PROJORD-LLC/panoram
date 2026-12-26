@@ -2,11 +2,11 @@
   "message": "differs",
   "sources": [
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/mod.rs",
       "start": "fn hold_at("
     },
     {
-      "file": "src/screen_guard.rs",
+      "file": "src/screen_guard/mod.rs",
       "start": "fn take_permit("
     }
   ],
