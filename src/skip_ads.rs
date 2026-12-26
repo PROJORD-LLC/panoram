@@ -798,7 +798,7 @@ mod tests {
 b.innerHTML='<div>Skip</div>';b.onclick=function(){document.title='skipped'};document.getElementById('player').appendChild(b)},3000)</script>"#,
         )
         .unwrap();
-        std::process::Command::new("cmd").args(["/C", "start", "msedge", "--new-window", page.to_str().unwrap()]).spawn().unwrap();
+        crate::child::command("cmd").args(["/C", "start", "msedge", "--new-window", page.to_str().unwrap()]).spawn().unwrap();
         let find = |t: &str| xcap::Window::all().ok()?.into_iter().find(|w| w.title().is_ok_and(|x| x.contains(t)));
         let start = std::time::Instant::now();
         let w = loop {

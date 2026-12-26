@@ -151,9 +151,7 @@ fn run_ps_json(script: &str, input: &Value) -> Result<Value> {
 
 #[cfg(windows)]
 pub(super) fn run_ps(script: &str, args: &[&str]) -> Result<Value> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    use std::process::Stdio;
     let path = std::env::temp_dir().join(format!("panoram-excel-{}.ps1", uuid::Uuid::new_v4()));
     // A BOM so Windows PowerShell reads the script as UTF-8.
     // param(...) has to come first in a script, before the shared helpers.
@@ -163,9 +161,9 @@ pub(super) fn run_ps(script: &str, args: &[&str]) -> Result<Value> {
         None => ("", script),
     };
     std::fs::write(&path, format!("\u{feff}{params}\n{PS_COMMON}\n{body}"))?;
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = crate::child::command("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&path).args(args);
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = cmd.spawn().context("can't start PowerShell")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

@@ -628,11 +628,9 @@ mod tests {
     /// A command that opens no console window (tests run without one, so each ffmpeg would
     /// otherwise pop up its own) and whose output is captured.
     fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
-        use std::os::windows::process::CommandExt;
         use std::process::Stdio;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut c = Command::new(program);
-        c.creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut c = crate::child::command(program);
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         c
     }
 

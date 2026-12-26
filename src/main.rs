@@ -29,6 +29,9 @@ mod bar_media;
 mod bar_style;
 mod brain;
 mod chime;
+mod child;
+#[cfg(test)]
+mod waits;
 mod ripple;
 mod ease;
 mod clip;

@@ -38,9 +38,7 @@ fn once() -> anyhow::Result<()> {
 #[cfg(all(windows, not(debug_assertions)))]
 fn make(exe: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::{bail, Context};
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    use std::process::Stdio;
 
     let programs = crate::user_dirs::data_dir()
         .context("no AppData folder")?
@@ -54,14 +52,13 @@ fn make(exe: &std::path::Path) -> anyhow::Result<()> {
                   $s.IconLocation = \"$env:PANORAM_EXE,0\"; \
                   $s.Description = 'Panoram'; \
                   $s.Save()";
-    let status = Command::new("powershell.exe")
+    let status = crate::child::command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
         .env("PANORAM_LINK", &link)
         .env("PANORAM_EXE", exe)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .context("can't start PowerShell")?;
     if !status.success() || !link.exists() {

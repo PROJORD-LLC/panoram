@@ -255,7 +255,7 @@ mod imp {
                 signs(task)
             };
             for (icon, want) in [("Error", "error_box"), ("Warning", "warning_box"), ("Information", "message_box")] {
-                let mut child = std::process::Command::new("powershell")
+                let mut child = crate::child::command("powershell")
                     .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('x','failure signs test','OK','{icon}')")])
                     .spawn()
                     .unwrap();

@@ -97,10 +97,10 @@ mod imp {
         #[ignore]
         fn sets_and_cancels_a_wake() {
             super::set(Some(chrono::Utc::now() + chrono::Duration::minutes(3))).unwrap();
-            let out = std::process::Command::new("powercfg").arg("/waketimers").output().unwrap();
+            let out = crate::child::command("powercfg").arg("/waketimers").output().unwrap();
             println!("{} {}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             super::set(None).unwrap();
-            let after = std::process::Command::new("powercfg").arg("/waketimers").output().unwrap();
+            let after = crate::child::command("powercfg").arg("/waketimers").output().unwrap();
             println!("after cancelling: {}", String::from_utf8_lossy(&after.stdout));
         }
     }
