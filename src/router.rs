@@ -538,64 +538,18 @@ pub fn check(rounds: usize) -> Result<String> {
     ))
 }
 
-/// Local, zero-latency check for a plain spoken command ("open Chrome", "scroll down", "please
-/// click the first result"). Those skip the router's network call entirely; anything less
-/// obvious still goes to the router. Returns the command without any polite lead-in.
+/// A plain spoken command ("open Chrome", "scroll down") decided on this computer, which skips the
+/// router's network call. In English, the router on this computer decides, when it's sure
+/// (local_router.rs, with its bar from kept-back lines; plan AE replaced the verb list it had). In
+/// Pano's other languages, which that router doesn't read yet, their command verbs (lang/*.rs).
+/// engine.rs asks the router on this computer itself, with the conversation; this is for setup's
+/// question loops and the checks that time it.
 pub fn obvious_command(text: &str) -> Option<String> {
     let t = text.trim().trim_end_matches(['.', '!', '。', '！', '।']).trim();
-    // In another of Pano's languages: its own list of command verbs (lang/*.rs).
     if !crate::lang::is_english() {
         return (crate::lang::is_obvious_command(t) && !t.ends_with(['?', '？'])).then(|| t.to_string());
     }
-    if t.ends_with('?') || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') {
-        return None;
-    }
-    let lower = t.to_lowercase();
-    let mut rest = lower.as_str();
-    for lead in ["hey panoram", "hey pano", "panoram", "pano", "okay", "ok", "please", "can you", "could you", "now"] {
-        if let Some(r) = rest.strip_prefix(lead) {
-            if r.is_empty() || r.starts_with([' ', ',']) {
-                rest = r.trim_start_matches([' ', ',']);
-            }
-        }
-    }
-    let words: Vec<&str> = rest
-        .split(|c: char| c.is_whitespace())
-        .filter(|w| !w.is_empty())
-        .collect();
-    if words.len() < 2 || words.len() > 25 {
-        return None;
-    }
-    let verb = words[0].trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-    const VERBS: &[&str] = &[
-        "open", "close", "click", "double-click", "right-click", "scroll", "type", "search",
-        "go", "switch", "play", "pause", "press", "select", "copy", "paste", "minimize",
-        "maximize", "launch", "start", "find", "navigate", "refresh", "reload", "mute",
-        "unmute", "save", "undo", "redo", "zoom", "send", "reply", "skip", "highlight", "drag",
-        "exit", "quit", "visit", "google",
-    ];
-    if !VERBS.contains(&verb) {
-        return None;
-    }
-    // About Pano's own voice, settings, chat or recording ("switch off your voice", "send the
-    // logs"): the router decides, as it may be one of Pano's own controls ("pano").
-    const PANO_WORDS: &[&str] = &[
-        "voice", "voices", "talking", "speaking", "settings", "replies", "log", "logs", "plans", "usage", "projord", "lessons",
-        "recording", "training", "yourself", "song",
-    ];
-    if words.iter().any(|w| PANO_WORDS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()))) {
-        return None;
-    }
-    // "Find out who won", "search up the weather": a question to answer in words (the router).
-    if matches!(verb, "find" | "search" | "google") && matches!(words.get(1).copied(), Some("out" | "up")) {
-        return None;
-    }
-    // Keep the user's own wording (and capitalization) after any lead-in.
-    let skip = t.len() - rest.len();
-    let cmd = t.get(skip..).unwrap_or(t).trim();
-    let mut c = cmd.chars();
-    let first = c.next()?;
-    Some(first.to_uppercase().chain(c).collect())
+    crate::local_router::sure_command(t, &[], &[], false, false).map(|_| t.to_string())
 }
 
 /// "More", "a little more", "again", "keep going", "a bit further": a short follow-up that only
@@ -1004,18 +958,25 @@ mod tests {
     }
 
     #[test]
-    fn obvious_commands_skip_the_router() {
-        assert_eq!(obvious_command("Open Chrome.").as_deref(), Some("Open Chrome"));
+    fn follow_ups_repeat_the_last_task() {
         for t in ["Little more. Little more.", "More.", "Again", "Keep going", "a bit further please", "Do it again"] {
             assert!(super::is_follow_up(t), "{t}");
         }
         for t in ["No more.", "I want more coffee", "Little Mark."] {
             assert!(!super::is_follow_up(t), "{t}");
         }
-        assert_eq!(obvious_command("Please, scroll down").as_deref(), Some("Scroll down"));
-        assert_eq!(obvious_command("hey Panoram, go to YouTube").as_deref(), Some("Go to YouTube"));
-        for t in ["Find out who won the game", "Pano, search up the weather in Paris", "Open", "I think we should open a bakery?", "Can we talk later", "So, click,", "Yes"] {
-            assert_eq!(obvious_command(t), None, "{t}");
+    }
+
+    /// A plain command in English is the router on this computer's call (plan AE): exactly what
+    /// `local_router::sure_command` says, with no list of verbs beside it.
+    #[test]
+    fn plain_commands_are_the_router_on_this_computers_call() {
+        if !crate::lang::is_english() {
+            return;
+        }
+        for t in ["Set a timer for 15 minutes.", "Sorry."] {
+            let t = t.trim_end_matches('.');
+            assert_eq!(obvious_command(t).is_some(), crate::local_router::sure_command(t, &[], &[], false, false).is_some(), "{t}");
         }
     }
 
@@ -1046,10 +1007,6 @@ mod tests {
         }
         // Described voices too.
         assert!(crate::voices::asks_switch("switch to the voice British man").is_some_and(|v| v.id == "bm_fable"));
-        // Plain commands about Pano's own things wait for the router.
-        for t in ["Switch off your voice", "Open my settings", "Play me a song"] {
-            assert_eq!(obvious_command(t), None, "{t}");
-        }
     }
 
     /// While a timer rings, the router's request says what rang and for how long, and its answer
