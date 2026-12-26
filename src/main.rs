@@ -62,6 +62,7 @@ mod clock;
 mod closed_tasks;
 mod exact;
 mod flights;
+mod weather;
 mod found_sounds;
 mod game;
 mod game_remote;

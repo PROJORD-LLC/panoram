@@ -63,6 +63,7 @@ pub const CHECKED: &[Known] = &[
     // Built in too: flight status (flights.rs). Its tool stays a direct one for speed; this entry
     // puts it in the installed items as part of Panoram, with the connectors' permissions.
     Known { id: crate::flights::ID, name: "Flight status", url: "", about: crate::flights::UNWRITTEN, heard: &["flight status", "flights", "flight"], ask_always: &[] },
+    Known { id: crate::weather::ID, name: "Weather", url: "", about: crate::weather::UNWRITTEN, heard: &["weather", "forecast", "weather forecast"], ask_always: &[] },
     // Built in too: timers and alarms (clock/). Its tools stay direct ones (brain.rs); what it's for is the open model's to write.
     Known { id: crate::clock::ID, name: "Clock", url: "", about: crate::clock::tool::UNWRITTEN, heard: &["clock", "the clock", "alarm clock", "clock connector"], ask_always: &[] },
     // Made by Projord, working on this computer: Ad Skipper turns on and off ([`MADE`]); the
@@ -172,6 +173,7 @@ const ALWAYS_ON: &[AlwaysOn] = &[
     AlwaysOn { id: "projord", tools: builtin::tools, call: projord_call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: crate::home::ID, tools: crate::home::tools, call: crate::home::call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: crate::flights::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
+    AlwaysOn { id: crate::weather::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: crate::clock::ID, tools: no_tools, call: no_call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: metronome::ID, tools: metronome::tools, call: metronome::call, files: &[], clear: nothing_to_clear },
     AlwaysOn { id: sounds::ID, tools: crate::found_sounds::tools, call: crate::found_sounds::call, files: &[sounds::DIR], clear: crate::found_sounds::clear },
@@ -1222,6 +1224,16 @@ mod tests {
         assert!(built_in_items().iter().any(|(id, name)| id == "connector:flights" && name == "Flight status"));
         assert!(own(crate::flights::ID).is_some_and(|(tools, _)| tools.is_empty()), "one way to call it: the direct tool");
         assert_eq!(disconnect(&Target::Checked(crate::flights::ID)), "Flight status is built in, so it can't be disconnected.");
+    }
+
+    /// Weather is built in the same way: always on, its widget the same thing to the person.
+    #[test]
+    fn weather_is_a_built_in_connector() {
+        assert!(built_in_items().iter().any(|(id, name)| id == "connector:weather" && name == "Weather"));
+        assert!(own(crate::weather::ID).is_some_and(|(tools, _)| tools.is_empty()), "one way to call it: the direct tool");
+        for said in ["weather widget", "a weather connector", "forecast"] {
+            assert_eq!(target(said), Some(Target::Checked(crate::weather::ID)), "{said}");
+        }
     }
 
     /// Projord's connectors that need no account are part of Panoram (owner, Dec 23, 2026): Sound
