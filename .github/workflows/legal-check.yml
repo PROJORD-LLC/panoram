@@ -23,7 +23,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD~1; fi
-          changed=$(git diff --name-only "$BASE" HEAD | grep -E '^(src/(telemetry|tester|recorder|logs|lessons|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|overlay-hook/|cloud/)' || true)
+          changed=$(git diff --name-only "$BASE" HEAD | grep -E '^(src/(telemetry|tester|recorder|logs|lessons|usage|updater|llm|screen|ingame|skill|whisper|models|config)\.rs|src/tester/|overlay-hook/|cloud/)' || true)
           if [ -z "$changed" ]; then echo "Nothing that usually affects the legal pages changed."; exit 0; fi
           {
             echo "## Legal check"
