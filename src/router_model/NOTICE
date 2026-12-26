@@ -1,0 +1,6 @@
+Pano's router model (model.gguf)
+
+PROJORD LLC changed the files of this model: trained it further on Projord's own examples, trimmed
+its vocabulary to the languages Panoram uses, and packed it, with its weights quantized, into
+model.gguf. The original work and its licence are credited in Panoram's README (License section)
+and in LICENSE beside this file.
