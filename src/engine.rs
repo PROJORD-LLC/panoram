@@ -1,5 +1,6 @@
-//! Orchestrator: starts the three tiers, routes each utterance, and makes sure only one task
-//! drives the mouse and keyboard at a time.
+//! Orchestrator: starts the three tiers, routes each utterance, and runs each task in a lane of
+//! its own beside the others (plan AA, lanes.rs), where only one lane at a time holds the mouse
+//! and keyboard.
 
 use crate::agent::{self, AgentCtx, Handoff, TriggerSource};
 use crate::config::RunSettings;
@@ -64,18 +65,16 @@ pub struct Engine {
     handing_over: AtomicBool,
     pointer: Arc<Pointer>,
     running: Arc<AtomicBool>,
-    current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// Why it turned itself off: "Escape pressed", or the words that turned it off.
     off_reason: Arc<Mutex<String>>,
     /// It stopped because "go to sleep" was said (part K, sleep.rs), not to turn off.
     asleep: Arc<AtomicBool>,
 }
 
+/// A running task: one lane (lanes.rs). Its cancel switch lives in the lane list, where "stop",
+/// Esc and `task_stop` reach it.
 struct Task {
     handle: JoinHandle<()>,
-    cancel: Arc<AtomicBool>,
-    /// Set when a newer command replaced this task (rather than the user saying "stop").
-    interrupted: Arc<AtomicBool>,
     request: String,
 }
 
@@ -110,33 +109,27 @@ impl Engine {
         };
         let pointer = Pointer::show();
         let running = Arc::new(AtomicBool::new(true));
-        let current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
         let engine = Engine {
             meter: voice_meter.clone(),
             handing_over: AtomicBool::new(false),
             _overlay: overlay.clone(),
             pointer: pointer.clone(),
             running: running.clone(),
-            current_cancel: current_cancel.clone(),
             off_reason: Arc::new(Mutex::new("turned off".into())),
             asleep: Arc::new(AtomicBool::new(false)),
         };
         let off_reason = engine.off_reason.clone();
         let asleep = engine.asleep.clone();
 
-        // Escape, pressed anywhere while Pano is acting, stops what it's doing mid-action, as
-        // "stop" does (hotkey.rs); Panoram stays on.
+        // Escape, pressed anywhere while Pano is acting, stops every task mid-action, as "stop"
+        // does (hotkey.rs); Panoram stays on.
         {
-            let (cancel, ui) = (current_cancel.clone(), ui.clone());
+            let ui = ui.clone();
             crate::hotkey::watch_escape(running.clone(), move || {
-                if let Ok(c) = cancel.lock() {
-                    if let Some(flag) = c.as_ref() {
-                        if !flag.swap(true, Ordering::Relaxed) {
-                            crate::chime::play(crate::chime::Sound::Stopped);
-                        }
-                    }
+                if crate::lanes::stop_all() > 0 {
+                    crate::chime::play(crate::chime::Sound::Stopped);
                 }
-                ui.log("Escape pressed: stopping the task.");
+                ui.log("Escape pressed: stopping every task.");
                 // The metronome stops with it, as with "stop".
                 crate::connectors::metronome::stop();
             });
@@ -144,7 +137,7 @@ impl Engine {
 
         std::thread::Builder::new()
             .name("controller".into())
-            .spawn(move || controller(settings, ui, running, current_cancel, voice_meter, pointer, off_reason, greeting, first, asleep))
+            .spawn(move || controller(settings, ui, running, voice_meter, pointer, off_reason, greeting, first, asleep))
             .expect("spawn controller");
         engine
     }
@@ -170,7 +163,6 @@ impl Engine {
             _overlay: overlay,
             pointer,
             running: running.clone(),
-            current_cancel: Arc::new(Mutex::new(None)),
             off_reason: Arc::new(Mutex::new(String::new())),
             asleep: Arc::new(AtomicBool::new(false)),
         };
@@ -208,11 +200,7 @@ impl Engine {
         }
         self.pointer.hide();
         self.running.store(false, Ordering::Relaxed);
-        if let Ok(c) = self.current_cancel.lock() {
-            if let Some(flag) = c.as_ref() {
-                flag.store(true, Ordering::Relaxed);
-            }
-        }
+        crate::lanes::stop_all();
     }
 }
 
@@ -238,7 +226,6 @@ fn controller(
     settings: RunSettings,
     ui: UiHandle,
     running: Arc<AtomicBool>,
-    current_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     voice_meter: Arc<VoiceMeter>,
     pointer: Arc<Pointer>,
     off_reason: Arc<Mutex<String>>,
@@ -397,7 +384,8 @@ fn controller(
     // task never starts again unless the person asks for it.
     let last_task: Arc<Mutex<Option<crate::closed_tasks::LastTask>>> = Arc::new(Mutex::new(None));
     let closed: Arc<Mutex<crate::closed_tasks::Closed>> = Arc::default();
-    let mut current: Option<Task> = None;
+    // The tasks running side by side, one lane each (plan AA), oldest first.
+    let mut tasks: Vec<Task> = Vec::new();
     // When the last command was given, for short follow-ups like "a little more".
     let mut last_command_at: Option<Instant> = None;
     // When Pano last said the account isn't ready: said at most once a minute.
@@ -478,13 +466,14 @@ fn controller(
                 (h.text, sure, sig, unclear)
             }
             Err(RecvTimeoutError::Timeout) => {
-                if current.as_ref().is_some_and(|t| t.handle.is_finished()) {
-                    current = None;
+                let before = tasks.len();
+                tasks.retain(|t| !t.handle.is_finished());
+                if before > 0 && tasks.is_empty() {
                     ui.status("Listening");
                 }
                 // The main model asked to start joining the Training Program (its tool,
                 // training_voice.rs): the notice, once its reply is done.
-                if current.is_none() && !echo.speaking() && crate::training_voice::take_join_request() {
+                if tasks.is_empty() && !echo.speaking() && crate::training_voice::take_join_request() {
                     let say = |text: &str| {
                         let _ = speak.send(format!("{}{}", voice::ALWAYS, text));
                     };
@@ -494,7 +483,7 @@ fn controller(
                 }
                 // The training question: after a task or two went well (training_moment), quiet
                 // for a while, nothing running, Pano not talking, and another program in front.
-                let idle = current.is_none() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
+                let idle = tasks.is_empty() && last_heard.elapsed() > Duration::from_secs(8) && !echo.speaking();
                 if idle && training_check.elapsed() > Duration::from_secs(2) {
                     training_check = Instant::now();
                     let member = crate::tester::joined();
@@ -536,10 +525,7 @@ fn controller(
         // Working on what was heard: keeps the bubble up and "Thinking…" showing while routing.
         let routing = ui.busy();
 
-        let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
-        if !busy {
-            current = None;
-        }
+        tasks.retain(|t| !t.handle.is_finished());
 
         // Going to sleep, Pano's own controls, answers to its yes-or-no questions and requests
         // with set phrases, handled on this computer before the router (engine/local.rs).
@@ -552,7 +538,7 @@ fn controller(
             rx: &utt_rx,
             asleep: &asleep,
             off_reason: &off_reason,
-            current: current.as_ref(),
+            busy: !tasks.is_empty(),
             transcript: &transcript,
             state: &mut state,
         };
@@ -650,7 +636,7 @@ fn controller(
         // speech that may continue earlier pieces, waits for the router's network call.
         // While a task or automation runs, even a plain command goes to the router: it may be a
         // step the task already covers, or a video's audio, and shouldn't replace the task.
-        let busy = current.as_ref().is_some_and(|t| !t.handle.is_finished());
+        let busy = tasks.iter().any(|t| !t.handle.is_finished());
         let fast = if unfinished.is_empty() && !busy {
             router::obvious_command(&text)
         } else {
@@ -658,8 +644,8 @@ fn controller(
         };
         let obvious = fast.is_some();
         // "A little more" / "again" right after a command means: do the last thing again.
-        let last_request = current
-            .as_ref()
+        let last_request = tasks
+            .last()
             .map(|t| t.request.clone())
             .or_else(|| previous.as_ref().map(|(r, _)| r.clone()));
         let fast = fast.or_else(|| {
@@ -717,7 +703,7 @@ fn controller(
             Some(cmd) => Ok(Intent::Command(cmd, true)),
             None => {
                 let (s, rec, unf, said, running) =
-                    (settings.clone(), recent.clone(), unfinished.clone(), text.clone(), current.as_ref().map(|t| t.request.clone()));
+                    (settings.clone(), recent.clone(), unfinished.clone(), text.clone(), tasks.last().map(|t| t.request.clone()));
                 let (prev, relay) = (previous.clone(), crate::projord::thread_context());
                 let ask = move || {
                     crate::projord::adopt(relay);
@@ -805,9 +791,9 @@ fn controller(
         push_transcript(&mut transcript, text.clone());
 
         // Back to what was showing before this utterance, when it didn't start anything new.
-        let settle = |ui: &UiHandle, current: &Option<Task>| {
+        let settle = |ui: &UiHandle, tasks: &Vec<Task>| {
             ui.clear_caption();
-            if current.as_ref().is_none_or(|t| t.handle.is_finished()) {
+            if tasks.iter().all(|t| t.handle.is_finished()) {
                 ui.status("Listening");
             }
         };
@@ -821,7 +807,7 @@ fn controller(
             }
             // Projord asked to agree to its updated pages first: asked now; said again after.
             Err(e) if crate::account::is_agreement_needed(&e) => {
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 if let Some(a) = crate::account::agreement_needed() {
                     let say = |t: &str| {
                         let _ = speak.send(t.to_string());
@@ -834,7 +820,7 @@ fn controller(
             }
             Err(e) if crate::projord::is_out(&e) => {
                 crate::tester::said::decided(&raw, "out_of_usage", None);
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 let line = e.to_string();
                 ui.warning(line.clone());
                 let _ = speak.send(line);
@@ -843,7 +829,7 @@ fn controller(
             Err(e) => {
                 ui.error(format!("Router error: {e:#}"));
                 crate::tester::said::decided(&raw, "router_error", Some(&format!("{e:#}")));
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 continue;
             }
         };
@@ -877,7 +863,7 @@ fn controller(
             crate::projord::count_local(crate::projord::Local::Exact);
             let said_id = crate::tester::said::last();
             fragments.clear();
-            settle(&ui, &current);
+            settle(&ui, &tasks);
             if let crate::exact::Then::StartTimer(total) = answer.then {
                 crate::clock::timer::start(total, crate::lang::current().code, None);
             }
@@ -888,7 +874,7 @@ fn controller(
             continue;
         }
         if no_account {
-            settle(&ui, &current);
+            settle(&ui, &tasks);
             transcript.aside_last();
             crate::tester::said::decided(&raw, "no_account", None);
             if said_no_account.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
@@ -909,7 +895,7 @@ fn controller(
         // "I agree" outside a question is never a task: the Training Program question it was
         // meant for is asked again, or there's nothing to agree to.
         if crate::voiceprint::is_agreement(&raw) && !matches!(intent, Intent::Ignore) {
-            settle(&ui, &current);
+            settle(&ui, &tasks);
             match agreement_unasked() {
                 AgreeUnasked::AskAgain => {
                     ui.log("\"I agree\" after the Training Program question lapsed: asking it again.");
@@ -934,7 +920,7 @@ fn controller(
                 // Heard but not for Pano: it doesn't keep the conversation going (conversation.rs).
                 transcript.aside_last();
                 crate::tester::said::decided(&raw, "ignore", None);
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 // Maybe for Pano: the bubble shows it's listening, and says nothing.
                 if step == crate::local_router::Step::Listen {
                     ui.trace("maybe for me: showing I'm listening");
@@ -950,7 +936,7 @@ fn controller(
                 crate::tester::said::decided(&raw, "chat", None);
                 let said_id = crate::tester::said::last();
                 fragments.clear();
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 // They spoke again while this was worked out (asked again, or something else):
                 // that gets the answer, and this one is neither shown nor said.
                 if stale(asked_now, ASKED.load(Ordering::Relaxed), !utt_rx.is_empty()) {
@@ -967,7 +953,7 @@ fn controller(
                 crate::tester::said::decided(&raw, "question", None);
                 let said_id = crate::tester::said::last();
                 fragments.clear();
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 // What was said just before, so a follow-up ("what type?") is about it.
                 q.context = crate::conversation::for_answer(&earlier);
                 let (ui, speak, settings) = (ui.clone(), speak.clone(), settings.clone());
@@ -1003,19 +989,19 @@ fn controller(
             // router's phrase for it goes back through the phrases above, next time round.
             Intent::Pano(phrase) => {
                 ui.log(format!("Understood as \"{phrase}\"."));
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 replay = Some(text.clone());
                 state.handed_back = Some(ears::Heard::said_now(phrase));
             }
             Intent::Name(n, part) => {
                 crate::tester::said::decided("(about the user's name)", "name", None);
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 change_name(&ui, &speak, n, part);
             }
             Intent::Training(what) => {
                 use crate::training_voice as tv;
                 crate::tester::said::decided(&raw, "training", None);
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 let member = crate::tester::joined();
                 let said = match what.as_str() {
                     "start" if member && crate::tester::terms_current() => crate::training_voice::ALREADY.to_string(),
@@ -1040,14 +1026,15 @@ fn controller(
             }
             Intent::Stop => {
                 crate::tester::said::decided(&raw, "stop", None);
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 let clicks = crate::connectors::metronome::stop();
-                if clicks || current.as_ref().is_some_and(|t| !t.handle.is_finished()) {
+                if clicks || tasks.iter().any(|t| !t.handle.is_finished()) {
                     crate::chime::play(crate::chime::Sound::Stopped);
                 }
-                if let Some(t) = &current {
-                    t.cancel.store(true, Ordering::Relaxed);
-                    ui.log("Stopping the task.");
+                // A spoken stop stops every task (owner, Dec 26, 2026); one task by name goes to
+                // the main model, which calls task_stop.
+                if crate::lanes::stop_all() > 0 {
+                    ui.log("Stopping every task.");
                 }
             }
             // The router read this as a closed task (stopped or replaced) starting again, but
@@ -1059,10 +1046,10 @@ fn controller(
             {
                 ui.log(format!("Not starting a stopped task again: \"{text}\" didn't ask for it (understood as \"{request}\")."));
                 crate::tester::said::decided(&raw, "closed_task", Some(&request));
-                settle(&ui, &current);
+                settle(&ui, &tasks);
                 transcript.aside_last();
             }
-            Intent::Command(mut request, quick) => {
+            Intent::Command(request, quick) => {
                 let task_settings = settings.clone();
                 // Busy until this task finishes (the guard moves into its thread).
                 let task_busy = ui.busy();
@@ -1079,43 +1066,27 @@ fn controller(
                 last_command_at = Some(Instant::now());
                 // You talked over Panoram with a new request: stop speaking and get to it.
                 echo.hush();
-                // A new command while busy is a correction or a change of plan: stop the old task.
-                if let Some(old) = current.take() {
-                    if !old.handle.is_finished() {
-                        old.interrupted.store(true, Ordering::Relaxed);
-                        old.cancel.store(true, Ordering::Relaxed);
-                        request = format!(
-                            "{request}\n(This interrupts the task you were doing: \"{}\". Check the screen for where it was left.)",
-                            old.request
-                        );
-                        // Its typing, held keys, drawing and screen waits stop at once (hands.rs),
-                        // and the new task starts only once the old one has let go of the mouse
-                        // and keyboard, so their steps never interleave. A task stuck past 10 s
-                        // (an AI call that won't end) can no longer act, so the new one goes ahead.
-                        crate::hands::stop_input();
-                        let deadline = Instant::now() + Duration::from_secs(10);
-                        while !old.handle.is_finished() && Instant::now() < deadline {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        if !old.handle.is_finished() {
-                            ui.log("The task before this one hadn't finished stopping after 10 s; its input is stopped.");
-                        }
-                    }
-                }
+                // A new command starts a lane of its own beside any running (plan AA). The main
+                // model sees the running tasks in its request and stops one (task_stop), hands it
+                // words (task_tell) or waits for it (task_wait) when that's what was meant.
                 ui.log(format!("On it: {request}"));
 
                 let cancel = Arc::new(AtomicBool::new(false));
-                if let Ok(mut c) = current_cancel.lock() {
-                    *c = Some(cancel.clone());
+                let lane = crate::lanes::open(&request, cancel.clone());
+                // Your own key press or click stops it (you're taking over), unless another task
+                // has the keyboard and mouse: then it's that one your press stops, and this one
+                // registers when it takes them (lanes.rs `claim`).
+                if crate::lanes::holder(&crate::lanes::Thing::Keyboard).is_none() {
+                    crate::takeover::task_started(&cancel);
                 }
-                // Your own key press or click stops it (you're taking over).
-                crate::takeover::task_started(&cancel);
+                // Its lines in the bubble and its words to the voice are this lane's: one line
+                // per running task, and its speech queues behind the others' (ui_state.rs, voice.rs).
                 let ctx = AgentCtx {
                     settings: task_settings,
                     eyes: eyes.clone(),
                     cancel: cancel.clone(),
-                    ui: ui.clone(),
-                    speak: speak.clone(),
+                    ui: ui.for_lane(lane),
+                    speak: speak.for_lane(lane),
                     pointer: pointer.clone(),
                 };
                 let handoff = Handoff {
@@ -1131,26 +1102,20 @@ fn controller(
                 let said = transcript.clone();
                 let last = last_task.clone();
                 let closed2 = closed.clone();
-                let ui2 = ui.clone();
+                let ui2 = ctx.ui.clone();
                 let req2 = request.clone();
-                let interrupted = Arc::new(AtomicBool::new(false));
-                let interrupted2 = interrupted.clone();
                 let handle = std::thread::Builder::new()
                     .name("task".into())
                     .spawn(move || {
+                        // Ends the lane when the task ends, however it ends, freeing what it held.
+                        let _lane = crate::lanes::enter(lane);
                         let _busy = task_busy;
                         let started = Instant::now();
                         let task_id = crate::actor::task_begin(&asked_for, None);
                         crate::tester::said::task(said_id, task_id);
                         let mut report = agent::run_task(&ctx, handoff);
                         let took_over = crate::takeover::task_ended(&ctx.cancel);
-                        let outcome = if took_over {
-                            "taken_over"
-                        } else if interrupted2.load(Ordering::Relaxed) {
-                            "interrupted"
-                        } else {
-                            report.outcome
-                        };
+                        let outcome = if took_over { "taken_over" } else { report.outcome };
                         crate::actor::task_end(task_id, outcome);
                         if took_over {
                             // Said so, and noted for a later "keep going".
@@ -1195,24 +1160,22 @@ fn controller(
                                 closed: was_closed,
                             });
                         }
-                        if !ctx.cancel.load(Ordering::Relaxed) {
+                        // Its line leaves the bubble; the other tasks' lines stay.
+                        ui2.lane_ended();
+                        // The last task running: back to listening. Its own line leaves the
+                        // bubble as its lane ends.
+                        if !ctx.cancel.load(Ordering::Relaxed) && crate::lanes::count() <= 1 {
                             ui2.status("Listening");
                         }
                     })
                     .expect("spawn task");
-                current = Some(Task {
-                    handle,
-                    cancel,
-                    interrupted,
-                    request,
-                });
+                tasks.push(Task { handle, request });
             }
         }
     }
 
-    if let Some(t) = current {
-        t.cancel.store(true, Ordering::Relaxed);
-    }
+    crate::lanes::stop_all();
+    drop(tasks);
     ui.log("Stopped.");
     ui.status("Idle");
 }

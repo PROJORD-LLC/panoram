@@ -460,8 +460,48 @@ pub fn ask_spoken_from(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<
     ask_on(ui, speak, cancel, question.to_string(), doing, "a connected service", timeout)
 }
 
-/// Questions take turns: one is up at a time, and the next waits until it's answered.
-static TURN: Mutex<()> = Mutex::new(());
+/// Questions take turns: one is up at a time (true while one is), and the next waits until it's
+/// answered. Freed questions notify [`DOOR_FREE`]: the wait is an event, never a timer.
+static DOOR: Mutex<bool> = Mutex::new(false);
+static DOOR_FREE: Condvar = Condvar::new();
+
+/// The door's turn, held while a question is up.
+struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *DOOR.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        DOOR_FREE.notify_all();
+    }
+}
+
+/// Waits for the door to be free, then takes it. None when `cancel` is set first (the asking lane
+/// was stopped), which [`wake`] makes the wait notice.
+fn take_turn(cancel: &AtomicBool) -> Option<Turn> {
+    let mut up = DOOR.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !*up {
+            *up = true;
+            return Some(Turn);
+        }
+        up = DOOR_FREE.wait(up).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// Something was stopped (lanes.rs): every wait at the door looks again at its cancel switch.
+pub fn wake() {
+    DOOR_FREE.notify_all();
+    ANSWERED.notify_all();
+}
+
+/// Whether a question is up now (tests).
+#[cfg(test)]
+pub(crate) fn door_busy() -> bool {
+    *DOOR.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn ask_with(q: String, doing: &str, why: &str) -> anyhow::Result<()> {
     let Some((ui, speak, cancel)) = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| (t.ui.clone(), t.speak.clone(), t.cancel.clone()))) else {
@@ -483,20 +523,9 @@ fn ask_timeout() -> Duration {
 static TEST_TIMEOUT: Mutex<Option<Duration>> = Mutex::new(None);
 
 fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, q: String, doing: &str, why: &str, timeout: Duration) -> anyhow::Result<()> {
-    let waited = Instant::now();
-    let _turn = loop {
-        match TURN.try_lock() {
-            Ok(t) => break t,
-            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {}
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return Err(NotDone("Not done: the user stopped the task.".into()).into());
-        }
-        if waited.elapsed() >= timeout {
-            return Err(NotDone(format!("Not done: this would {doing}, and another question was still waiting for the user.")).into());
-        }
-        std::thread::sleep(Duration::from_millis(50));
+    // One spoken question at a time (plan AA): a lane that needs to ask waits for the door.
+    let Some(_turn) = take_turn(cancel) else {
+        return Err(NotDone("Not done: the user stopped the task.".into()).into());
     };
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut a) = ASK.lock() {
@@ -526,7 +555,8 @@ fn ask_on(ui: &UiHandle, speak: &crate::voice::Speak, cancel: &Arc<AtomicBool>, 
         if started.elapsed() >= timeout {
             break Some(false);
         }
-        ask = ANSWERED.wait_timeout(ask, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+        // Woken by the answer, or by a stop (wake); otherwise at the end of the silence.
+        ask = ANSWERED.wait_timeout(ask, timeout.saturating_sub(started.elapsed())).unwrap_or_else(|e| e.into_inner()).0;
     };
     *ask = None;
     drop(ask);
@@ -1605,5 +1635,63 @@ mod tests {
         assert!(purchase_prompt("Purchase Battle Pass for 950 V-Bucks"));
         assert!(!purchase_prompt("Health 100  Ammo 30"));
         assert!(!purchase_prompt("Shop"), "a shop's name alone isn't a prompt");
+    }
+
+    /// Tasks side by side (plan AA): one spoken question at a time, the next lane waiting for the
+    /// door (an event, no timer), and a yes is spent only by the lane it was given to.
+    #[test]
+    fn one_question_at_a_time_and_a_yes_stays_in_its_lane() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let _lanes = crate::lanes::TEST_LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak_a, said_a) = crate::voice::test_channel();
+        let (speak_b, said_b) = crate::voice::test_channel();
+        let (ca, cb) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let a = crate::lanes::open("buy the blue mug", ca.clone());
+        let b = crate::lanes::open("buy the red mug", cb.clone());
+        *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), "chrome \u{2014} Example Store".into(), None));
+        crate::lanes::as_lane(Some(a), || begin(&ui, &speak_a, &ca));
+        crate::lanes::as_lane(Some(b), || begin(&ui, &speak_b, &cb));
+        for l in [a, b] {
+            crate::lanes::as_lane(Some(l), || set_described("Clicking Place order to finish the purchase."));
+        }
+
+        // Lane A asks; lane B's request waits for the door, with nothing said for it yet.
+        let asking_a = std::thread::spawn(move || crate::lanes::as_lane(Some(a), || request("order", "place the order for the blue mug", None)));
+        let q = question_asked();
+        assert!(q.contains("blue mug"), "{q}");
+        assert!(said_a.recv_timeout(Duration::from_secs(1)).is_ok());
+        let asking_b = std::thread::spawn(move || crate::lanes::as_lane(Some(b), || request("order", "place the order for the red mug", None)));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(door_busy() && !asking_b.is_finished());
+        assert!(said_b.try_recv().is_err(), "two questions were up at once");
+
+        // A's yes: A's question comes down, and only then is B's asked.
+        assert_eq!(hear("yes", true), Heard::Answered);
+        assert!(asking_a.join().unwrap().is_ok());
+        let q = question_asked();
+        assert!(q.contains("red mug"), "{q}");
+        assert_eq!(hear("no", true), Heard::Answered);
+        assert!(asking_b.join().unwrap().is_err());
+
+        // The yes is lane A's: B's press of the same kind is refused, A's goes through once.
+        let to = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
+        let click = Action::Click { button: enigo::Button::Left, count: 1, at: Some((160, 120)), mods: vec![] };
+        assert!(crate::lanes::as_lane(Some(b), || check(&click, &to, (0, 0))).is_err(), "lane B spent lane A's yes");
+        assert!(crate::lanes::as_lane(Some(a), || check(&click, &to, (0, 0))).is_ok());
+
+        // Stopping a lane that waits at the door ends its wait at once.
+        let busy = take_turn(&AtomicBool::new(false)).unwrap();
+        let waiting = std::thread::spawn(move || crate::lanes::as_lane(Some(b), || request("delete", "delete the draft", None)));
+        std::thread::sleep(Duration::from_millis(100));
+        crate::lanes::stop(b);
+        assert!(waiting.join().unwrap().unwrap_err().to_string().contains("stopped"));
+        drop(busy);
+
+        crate::lanes::as_lane(Some(a), || end(&ca));
+        crate::lanes::as_lane(Some(b), || end(&cb));
+        crate::lanes::close(a);
+        crate::lanes::close(b);
+        *probe::FAKE.lock().unwrap() = None;
     }
 }

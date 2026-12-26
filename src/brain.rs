@@ -277,6 +277,9 @@ fn extra_tools() -> Vec<(&'static str, String, Value)> {
             "required": ["url"]
         })),
     ];
+    // Tasks side by side (lanes.rs): stopping one, handing it words, waiting for it. Their
+    // descriptions are the open model's.
+    tools.extend(crate::lanes::tools());
     // Spreadsheet work done in code: reading files, mapping rows, writing to Excel.
     tools.extend(crate::sheets::tools());
     // Connected services (connectors/mod.rs): two tools to use any of them, two to connect and

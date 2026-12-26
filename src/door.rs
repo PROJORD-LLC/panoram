@@ -26,6 +26,12 @@ pub const ASK_TIMEOUT: Duration = crate::screen_guard::ASK_TIMEOUT;
 
 pub use crate::screen_guard::{fast_keys_ok, fast_press_ok, request, request_schema, set_repeating, REQUEST_DESC, REQUEST_TOOL};
 
+/// Something was stopped or let go (lanes.rs): a lane waiting for the door, or for an answer,
+/// looks again at once. One spoken question is up at a time; the next lane waits for it.
+pub fn wake() {
+    crate::screen_guard::wake()
+}
+
 /// Before any click, key or typing the AI asks for (hands.rs).
 pub fn press(action: &Action, to_input: &dyn Fn((i64, i64)) -> (i32, i32), here: (i32, i32)) -> anyhow::Result<()> {
     crate::screen_guard::check(action, to_input, here)

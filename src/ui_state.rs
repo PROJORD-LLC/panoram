@@ -10,6 +10,9 @@ pub struct UiHandle {
     inner: Arc<Mutex<UiData>>,
     captions: Arc<Captions>,
     ctx: eframe::egui::Context,
+    /// The lane this handle reports for (plan AA, lanes.rs): its status lines are that lane's one
+    /// line in the bubble. None: Panoram's own (routing, questions, setup).
+    lane: Option<u64>,
 }
 
 /// Who a log entry is from, which decides how the window draws it.
@@ -50,7 +53,28 @@ impl UiHandle {
             })),
             captions: Arc::new(Captions::default()),
             ctx,
+            lane: None,
         }
+    }
+
+    /// The same window and bubble, reporting for lane `id`: what it's doing is its own line, shown
+    /// beside the other running tasks' lines.
+    pub fn for_lane(&self, id: u64) -> UiHandle {
+        UiHandle { lane: Some(id), ..self.clone() }
+    }
+
+    /// This handle's lane ended: its line leaves the bubble, and the lines of the tasks still
+    /// running stay.
+    pub fn lane_ended(&self) {
+        let Some(me) = self.lane else { return };
+        let left: Vec<(u64, String)> = crate::lanes::running().into_iter().filter(|r| r.id != me).map(|r| (r.id, r.line)).collect();
+        let lines = lines_of(&left);
+        match lines.len() {
+            0 => {}
+            1 => self.captions.set(lines[0].clone()),
+            _ => self.captions.set_lines(lines),
+        }
+        self.ctx.request_repaint();
     }
 
     /// Shows a message under the bubble (a reply, a question, a preview). Messages stack and each
@@ -114,9 +138,28 @@ impl UiHandle {
         self.clear_caption();
     }
 
-    /// Shows a status line under the voice bubble (the newest replaces the last).
+    /// Shows a status line under the voice bubble (the newest replaces the last). With two or
+    /// more tasks running, each has its own line (plan AA): a lane's handle sets its line, and
+    /// Panoram's own status (a question being looked up) shows under them.
     pub fn caption(&self, text: impl Into<String>) {
-        self.captions.set(text.into());
+        let text = text.into();
+        let lanes: Vec<(u64, String)> = match self.lane {
+            Some(id) => crate::lanes::set_line(id, &text),
+            None => crate::lanes::running().into_iter().map(|r| (r.id, r.line)).collect(),
+        };
+        let mut lines = lines_of(&lanes);
+        if lanes.len() >= 2 && !lines.is_empty() {
+            if self.lane.is_none() && !text.trim().is_empty() {
+                lines.push(text);
+            }
+            if lines.len() >= 2 {
+                self.captions.set_lines(lines);
+            } else {
+                self.captions.set(lines.remove(0));
+            }
+        } else {
+            self.captions.set(text);
+        }
         // Wakes eframe's loop, which runs `App::logic`.
         self.ctx.request_repaint();
     }
@@ -275,6 +318,9 @@ pub struct Shown {
     pub links: Links,
     /// Stays up until replaced, however long it takes to answer (the terms notice).
     pub pinned: bool,
+    /// One line per running task (plan AA), when two or more run: each shows, scaled to fit,
+    /// none dropped. Empty for any other status line.
+    pub lines: Vec<String>,
     /// Where a message came from (icons.rs keys: a website's or a connection's): their icons
     /// start the text. Empty for Pano's own replies.
     pub sources: Vec<String>,
@@ -376,6 +422,18 @@ impl Captions {
         self.put(text, false, Tone::Normal);
     }
 
+    /// One status line per running task (plan AA, [`Shown::lines`]). A notice waiting for an
+    /// answer stays, as with [`Self::set`].
+    pub fn set_lines(&self, lines: Vec<String>) {
+        if self.latest.lock().is_ok_and(|l| l.pinned) {
+            return;
+        }
+        // Each line in the current language, as a single status line is (lang/mod.rs).
+        let lines: Vec<String> = lines.iter().map(|l| no_dashes(&crate::lang::tr(l))).collect();
+        let text = lines.join("\n");
+        self.put_all(text, false, Tone::Normal, &[], false, Vec::new(), lines);
+    }
+
     /// The notice waiting for an answer was answered: the next status line may replace it.
     pub fn unpin(&self) {
         if let Ok(mut l) = self.latest.lock() {
@@ -405,6 +463,11 @@ impl Captions {
     }
 
     pub(crate) fn put_sources(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>) {
+        self.put_all(text, message, tone, links, pinned, sources, Vec::new());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn put_all(&self, text: String, message: bool, tone: Tone, links: Links, pinned: bool, sources: Vec<String>, lines: Vec<String>) {
         let raw = (message && !text.trim().is_empty()).then(|| text.clone());
         if let Some(r) = &raw {
             self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -432,6 +495,7 @@ impl Captions {
             l.links = links;
             l.pinned = pinned;
             l.sources = sources;
+            l.lines = lines;
         }
         if let Ok(mut t) = self.put_at.lock() {
             *t = Some(std::time::Instant::now());
@@ -462,6 +526,11 @@ impl Captions {
     pub fn get_full(&self) -> Shown {
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
     }
+}
+
+/// The lanes' lines that say something, in the bubble's words (lanes.rs `set_line`).
+fn lines_of(lanes: &[(u64, String)]) -> Vec<String> {
+    lanes.iter().map(|(_, l)| l.trim().trim_end_matches(['\u{2026}', '.']).trim_end().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
 thread_local! {

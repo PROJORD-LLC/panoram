@@ -175,6 +175,10 @@ pub struct Task {
     pub actors: Vec<String>,
     pub started_unix_ms: i64,
     pub ended_unix_ms: Option<i64>,
+    /// The lane it ran in (plan AA, lanes.rs), when tasks run side by side: steps and signs are
+    /// the lane's own. None for a task outside a lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane: Option<u64>,
     /// done, repeated, autoplayed, stopped (the person said stop), taken_over (the person used
     /// the keyboard or mouse), interrupted (a new request replaced it), error, too_many_steps,
     /// out_of_usage.
@@ -214,6 +218,7 @@ pub fn task_begin(request: &str, actor: Option<&str>) -> u64 {
         t.push(Task {
             id,
             request: request.trim().chars().take(500).collect(),
+            lane: crate::lanes::here(),
             actors: actor.map(|a| vec![a.to_string()]).unwrap_or_default(),
             started_unix_ms: unix_ms(),
             ended_unix_ms: None,
@@ -248,8 +253,16 @@ pub fn note_task_actor(id: u64, actor: &str) {
     });
 }
 
-/// The request being worked on now, if any.
+/// The request being worked on now, if any: this thread's lane's (plan AA); on a thread with no
+/// lane (the input hook, the recorder), the lane's holding the keyboard and mouse, else the newest.
 pub fn running_task() -> Option<u64> {
+    let lane = crate::lanes::here().or_else(|| crate::lanes::holder(&crate::lanes::Thing::Keyboard));
+    if let Some(lane) = lane {
+        let found = TASKS.lock().ok().and_then(|t| t.iter().rev().find(|t| t.lane == Some(lane) && t.ended.is_none()).map(|t| t.id));
+        if found.is_some() {
+            return found;
+        }
+    }
     Some(RUNNING.load(Ordering::SeqCst)).filter(|i| *i != 0)
 }
 
@@ -260,7 +273,9 @@ pub fn task_end(id: u64, outcome: &str) {
         t.ended = Some(Instant::now());
         t.outcome = Some(outcome.to_string());
     });
-    let _ = RUNNING.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    // Another task still running side by side becomes the newest (plan AA).
+    let newest = TASKS.lock().ok().and_then(|t| t.iter().rev().find(|t| t.ended.is_none()).map(|t| t.id)).unwrap_or(0);
+    let _ = RUNNING.compare_exchange(id, newest, Ordering::SeqCst, Ordering::SeqCst);
 }
 
 /// A sign from the system, after one of Pano's steps (stop_signs::KINDS).
