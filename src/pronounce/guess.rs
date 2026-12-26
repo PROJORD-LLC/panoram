@@ -1,7 +1,7 @@
 //! Panoram's unknown-word model: says a word that's in no dictionary ("Spotify", "Vulkan") from
-//! its letters. A small transformer (2 encoder and 2 decoder layers, 128 wide, about 950,000
+//! its letters. A small transformer (3 encoder and 3 decoder layers, 256 wide, about 5.6 million
 //! weights) trained by Projord on misaki's gold dictionary only, so nothing in it comes from
-//! espeak-ng. Read from `guess_us.bin` / `guess_gb.bin` in the voice's folder.
+//! espeak-ng. Read from `guess_us-q8.bin` / `guess_gb-q8.bin` in the voice's folder.
 
 use super::fallback::{Fallback, FallbackError};
 use super::spacy_tagger::dot;
@@ -96,9 +96,14 @@ fn gelu(x: f32) -> f32 {
 }
 
 impl Guess {
+    /// Reads the 8-bit `guess_us-q8.bin` / `guess_gb-q8.bin`, or the half-precision file earlier
+    /// versions downloaded while it isn't here.
     pub fn load(british: bool) -> Result<Guess, String> {
-        let name = if british { "guess_gb.bin" } else { "guess_us.bin" };
-        let bytes = super::data::read(name)?;
+        let accent = if british { "gb" } else { "us" };
+        let (name, bytes) = match super::data::read(&format!("guess_{accent}-q8.bin")) {
+            Ok(b) => (format!("guess_{accent}-q8.bin"), b),
+            Err(_) => (format!("guess_{accent}.bin"), super::data::read(&format!("guess_{accent}.bin"))?),
+        };
         Self::parse(&bytes).map_err(|e| format!("{name}: {e}"))
     }
 
@@ -113,6 +118,15 @@ impl Guess {
         let floats: Vec<f32> = match header["dtype"].as_str().unwrap_or("f32") {
             "f16" => data.chunks_exact(2).map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect(),
             "f32" => data.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
+            // 8-bit in blocks of 32 (neural/quant.rs): every block's scale, then its numbers.
+            "q8_0" => {
+                let scheme = crate::neural::quant::Scheme::parse("q8_0").map_err(|e| e.to_string())?;
+                let n = data.len() / 34 * 32;
+                let (scales, packed) = data.split_at(n / 32 * 2);
+                let scales: Vec<u16> = scales.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let halves = crate::neural::quant::expand(&scheme, packed, &scales, None, n).map_err(|e| e.to_string())?;
+                halves.into_iter().map(f16_to_f32).collect()
+            }
             other => return Err(format!("unknown number type {other}")),
         };
         let mut tensors: HashMap<String, (Vec<usize>, usize)> = HashMap::new();
@@ -359,6 +373,70 @@ mod tests {
         assert_eq!(f16_to_f32(0x7bff), 65504.0);
         assert_eq!(f16_to_f32(0x0001), 5.960_464_5e-8);
         assert_eq!(f16_to_f32(0x8000).to_bits(), (-0.0f32).to_bits());
+    }
+
+    /// Writes an 8-bit copy (q8_0, neural/quant.rs) of a half-precision guess file, the same
+    /// header with `dtype` "q8_0". PANORAM_GUESS_FROM=<file> PANORAM_GUESS_TO=<file>
+    /// cargo test --profile quick write_guess_q8 -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn write_guess_q8() {
+        let (Ok(from), Ok(to)) = (std::env::var("PANORAM_GUESS_FROM"), std::env::var("PANORAM_GUESS_TO")) else { return };
+        let bytes = std::fs::read(&from).unwrap();
+        let hlen = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let mut header: serde_json::Value = serde_json::from_slice(&bytes[12..12 + hlen]).unwrap();
+        assert_eq!(header["dtype"], "f16");
+        let all: Vec<u16> = bytes[12 + hlen..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        // Each tensor starts a block of its own, padded with zeros to whole blocks, so no block
+        // mixes two tensors' numbers.
+        let mut halves = vec![];
+        for t in header["tensors"].as_array_mut().unwrap() {
+            let n: usize = t["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).product();
+            let off = t["offset"].as_u64().unwrap() as usize;
+            t["offset"] = halves.len().into();
+            halves.extend_from_slice(&all[off..off + n]);
+            halves.resize(halves.len().div_ceil(32) * 32, 0);
+        }
+        let (packed, scales, _) = crate::neural::quant::store(&halves, &crate::neural::quant::Scheme::parse("q8_0").unwrap());
+        header["dtype"] = "q8_0".into();
+        let h = serde_json::to_vec(&header).unwrap();
+        let mut out = b"PGUESS1\0".to_vec();
+        out.extend((h.len() as u32).to_le_bytes());
+        out.extend(h);
+        out.extend(scales);
+        out.extend(packed);
+        std::fs::write(&to, &out).unwrap();
+        println!("{from}: {} bytes; {to}: {} bytes", bytes.len(), out.len());
+    }
+
+    /// The 8-bit copy says every word as the half-precision one does: every word in the gold
+    /// dictionary and PANORAM_GUESS_WORDS (one a line). PANORAM_GUESS_A, PANORAM_GUESS_B=<files>
+    /// cargo test --profile quick guess_files_agree -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn guess_files_agree() {
+        use rayon::prelude::*;
+        let (Ok(a), Ok(b)) = (std::env::var("PANORAM_GUESS_A"), std::env::var("PANORAM_GUESS_B")) else { return };
+        let ga = Guess::parse(&std::fs::read(&a).unwrap()).unwrap();
+        let gb = Guess::parse(&std::fs::read(&b).unwrap()).unwrap();
+        let british = a.contains("gb");
+        let mut words: Vec<String> = crate::pronounce::data::load_gold(british).unwrap().into_keys().collect();
+        if let Ok(p) = std::env::var("PANORAM_GUESS_WORDS") {
+            words.extend(std::fs::read_to_string(p).unwrap().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()));
+        }
+        words.sort();
+        let t = std::time::Instant::now();
+        let differ: Vec<(String, String, String)> = words
+            .par_iter()
+            .filter_map(|w| {
+                let (x, y) = (ga.say(w).unwrap_or_default(), gb.say(w).unwrap_or_default());
+                (x != y).then(|| (w.clone(), x, y))
+            })
+            .collect();
+        for (w, x, y) in differ.iter().take(40) {
+            println!("{w}: {x} | {y}");
+        }
+        println!("{} of {} words the same ({:?})", words.len() - differ.len(), words.len(), t.elapsed());
     }
 
     /// The Rust copy says what PyTorch says: PANORAM_GUESS_TEST=<folder with guess_us.bin and

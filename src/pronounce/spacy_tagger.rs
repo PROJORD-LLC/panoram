@@ -7,8 +7,8 @@
 //! tagger agreed with spaCy on ~89% of tokens and is no longer shipped.
 //!
 //! The model is small: MultiHashEmbed + 4x residual MaxoutWindowEncoder +
-//! softmax over 50 tags, 1,570,514 f32 (6.3 MB) in `data/tagger.bin`, written
-//! by `tools/extract_tagger.py`. Every operation below was first reproduced in
+//! softmax over 50 tags, 1,570,514 weights, stored as halves in [`FILE`] (3.1 MB;
+//! `tools/extract_tagger.py` writes them as f32, `write_tagger_f16` halves them). Every operation below was first reproduced in
 //! numpy and checked against spaCy's own output before being written here.
 
 const NO: usize = 96; // tok2vec width
@@ -198,6 +198,10 @@ struct LayerNorm {
     b: Vec<f32>,
 }
 
+/// The tagger's weights at half precision (3.1 MB; the arithmetic stays 32-bit). Every tag and
+/// phoneme matched the 32-bit file's on the test sentences (optimization-plan.md, voice).
+pub const FILE: &str = "tagger-f16.bin";
+
 /// The loaded model. `Tagger::load` reads `data/tagger.bin` positionally in the
 /// order `tools/extract_tagger.py` writes it.
 pub struct Tagger {
@@ -210,17 +214,23 @@ pub struct Tagger {
 }
 
 impl Tagger {
+    /// Reads [`FILE`], or the 32-bit `tagger.bin` earlier versions downloaded while it isn't here.
     pub fn load() -> Result<Self, String> {
-        let blob = crate::pronounce::data::read("tagger.bin")?;
+        let blob = crate::pronounce::data::read(FILE).or_else(|_| crate::pronounce::data::read("tagger.bin"))?;
         let labels = crate::pronounce::data::read("tagger_labels.txt")?;
-        let labels_txt = String::from_utf8_lossy(&labels);
-        if blob.len() != EXPECTED_FLOATS * 4 {
-            return Err(format!("tagger.bin is {} bytes, not {}", blob.len(), EXPECTED_FLOATS * 4));
-        }
-        let f32s: Vec<f32> = blob
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
-            .collect();
+        Self::parse(&blob, &labels)
+    }
+
+    /// The weights as half-precision numbers ([`FILE`]) or 32-bit ones, in the same order.
+    pub fn parse(blob: &[u8], labels: &[u8]) -> Result<Self, String> {
+        let labels_txt = String::from_utf8_lossy(labels);
+        let f32s: Vec<f32> = if blob.len() == EXPECTED_FLOATS * 2 {
+            blob.chunks_exact(2).map(|c| crate::neural::speech::from_half(u16::from_le_bytes([c[0], c[1]]))).collect()
+        } else if blob.len() == EXPECTED_FLOATS * 4 {
+            blob.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+        } else {
+            return Err(format!("the tagger is {} bytes, not {} or {}", blob.len(), EXPECTED_FLOATS * 2, EXPECTED_FLOATS * 4));
+        };
         let mut at = 0usize;
         let mut take = |n: usize| -> Vec<f32> {
             let v = f32s[at..at + n].to_vec();
@@ -383,5 +393,53 @@ impl Tagger {
                 self.labels[best].as_str()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes the half-precision copy of a 32-bit tagger.bin.
+    /// PANORAM_TAGGER_FROM=<file> PANORAM_TAGGER_TO=<file> cargo test --profile quick write_tagger_f16 -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn write_tagger_f16() {
+        let (Ok(from), Ok(to)) = (std::env::var("PANORAM_TAGGER_FROM"), std::env::var("PANORAM_TAGGER_TO")) else { return };
+        let b = std::fs::read(&from).unwrap();
+        assert_eq!(b.len(), EXPECTED_FLOATS * 4);
+        let out: Vec<u8> = b.chunks_exact(4).flat_map(|c| crate::neural::quant::round_half(f32::from_le_bytes(c.try_into().unwrap())).to_le_bytes()).collect();
+        std::fs::write(&to, &out).unwrap();
+        println!("{from}: {} bytes; {to}: {} bytes", b.len(), out.len());
+    }
+
+    /// Two tagger files give every token of every sentence the same tag.
+    /// PANORAM_TAGGER_A, PANORAM_TAGGER_B=<files> PANORAM_TAGGER_SENTENCES=<one a line>
+    /// cargo test --profile quick tagger_files_agree -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn tagger_files_agree() {
+        let (Ok(a), Ok(b), Ok(s)) = (std::env::var("PANORAM_TAGGER_A"), std::env::var("PANORAM_TAGGER_B"), std::env::var("PANORAM_TAGGER_SENTENCES")) else { return };
+        let labels = crate::pronounce::data::read("tagger_labels.txt").unwrap();
+        let ta = Tagger::parse(&std::fs::read(a).unwrap(), &labels).unwrap();
+        let tb = Tagger::parse(&std::fs::read(b).unwrap(), &labels).unwrap();
+        let tok = crate::pronounce::spacy_tokenizer::SpacyTokenizer::new();
+        let (mut tokens, mut differ) = (0, 0);
+        for line in std::fs::read_to_string(s).unwrap().lines() {
+            let input: Vec<(String, String, bool)> = tok
+                .tokenize(line)
+                .iter()
+                .map(|t| (t.text.clone(), t.norm.clone().unwrap_or_else(|| crate::pronounce::norms::norm_of(&t.text, hash_string)), !t.whitespace.is_empty()))
+                .collect();
+            let (x, y) = (ta.tag(&input), tb.tag(&input));
+            tokens += x.len();
+            for (i, (p, q)) in x.iter().zip(&y).enumerate() {
+                if p != q {
+                    differ += 1;
+                    println!("{line:?} token {i} {:?}: {p} | {q}", input[i].0);
+                }
+            }
+        }
+        println!("{} of {tokens} tokens tagged the same", tokens - differ);
     }
 }
