@@ -10,7 +10,7 @@
 //!   before it runs; [`command_needs_yes`] decides which do.
 //! - The fast game player and learned models, which can't ask: [`fast_press_ok`].
 //!
-//! What decides lives in screen_guard.rs (presses, the kinds, permits, the question and the
+//! What decides lives in screen_guard/ (presses, the kinds, permits, the question and the
 //! user's answer) and guard.rs (which commands need a yes). Nothing else asks for a yes before
 //! an AI action, and nothing else sends input for the AI: the `one_door` test below fails when a
 //! new path does.
@@ -163,7 +163,7 @@ mod tests {
             ("hands.rs", "the AI's steps: door::press runs before every one"),
             ("player.rs", "the fast player: stops in checkout, mail and chat windows, keys that close or fill are refused, clicks go through door::fast_press_ok, and no key is pressed while door::fast_keys_ok says a purchase prompt is up"),
             ("skill.rs", "a learned model: only in its game's window, presses go through door::fast_press_ok"),
-            ("screen_guard.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
+            ("screen_guard/permit.rs", "the password manager's own fill shortcut, after the user's spoken yes"),
             ("stop_signs/look.rs", "Escape and closing a scam page's tab, Panoram's own safety step after the user's yes"),
             ("selftest.rs", "the self-test's Escape"),
             ("engine.rs", "reads where the pointer is; sends nothing"),
@@ -172,7 +172,7 @@ mod tests {
         ];
         for (file, text) in sources() {
             let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&text);
-            if !matches!(file.as_str(), "door.rs" | "screen_guard.rs" | "guard.rs") {
+            if !matches!(file.as_str(), "door.rs" | "guard.rs" | "screen_guard/mod.rs" | "screen_guard/what.rs" | "screen_guard/judge.rs" | "screen_guard/task.rs" | "screen_guard/permit.rs") {
                 for call in inner {
                     let bare = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(call));
                     assert!(!bare, "{file} calls {call} directly: go through crate::door");

@@ -112,7 +112,7 @@ setup-model = []
 [target.'cfg(windows)'.dependencies]
 uiautomation = { version = "0.26.0", features = ["event"] }
 # Windows' own text recognition, to read the words on a button before Panoram presses it
-# (screen_guard.rs). The same version other libraries already bring in.
+# (screen_guard/). The same version other libraries already bring in.
 # Also: what's playing and its controls (Media_Control), and turning the playing app down while
 # people talk (Win32 audio sessions), for the audio player (media.rs).
 # Also: Windows' own decoders for clips' AAC, H.264 and HEVC (Media Foundation, with

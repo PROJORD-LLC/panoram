@@ -1,0 +1,471 @@
+//! Requests and permits: the AI's request tool, the permits a spoken yes grants, and refusals.
+
+use super::*;
+
+
+// ───────────────────────────── Requests and permits ─────────────────────────────
+
+/// The AI's tool for asking the user before one action that needs their yes (brain.rs, agent.rs).
+pub const REQUEST_TOOL: &str = "request_permission";
+
+/// The tool's description. For the open model to write (`python -m steer write description
+/// request_permission`); Claude doesn't write it. Marked until then.
+pub const REQUEST_DESC: &str = "(description not written yet)";
+
+/// What the AI reads when a press is refused for want of a request. For the open model to write
+/// (`python -m steer write message needs_request`); descriptions/messages/needs_request.json
+/// replaces it once the owner approves it. Marked until then. The data after it (the tool and the
+/// kind) is filled in by code.
+pub(super) const NEEDS_REQUEST: &str = "(refusal line not written yet)";
+
+/// The refusal line in use: the owner-approved one, else [`NEEDS_REQUEST`].
+pub(super) fn needs_request_line() -> String {
+    crate::descriptions::message("needs_request").unwrap_or_else(|| NEEDS_REQUEST.to_string())
+}
+
+/// The request tool's arguments. `count`: how many items the action touches, for one that acts
+/// on many (owner's item 11); its description is the open model's to write, with the tool's.
+pub fn request_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "kind": { "type": "string", "enum": What::ALL.iter().map(|w| w.id()).collect::<Vec<_>>() },
+            "what": { "type": "string" },
+            "count": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["kind", "what"]
+    })
+}
+
+/// Where a permit can be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// The window that was in front when the user said yes ("app — title"), exactly.
+    Window(String),
+
+    /// Projord's checkout page, opened by `buy` after the user's yes (connectors/builtin.rs): in
+    /// the browser where the bubble has no web view (macOS, Linux, or no WebView2).
+    Checkout,
+}
+
+impl Place {
+    pub(super) fn into_window(self) -> Option<String> {
+        match self {
+            Place::Window(w) => Some(w),
+            Place::Checkout => None,
+        }
+    }
+}
+
+/// Projord's checkout page in a browser window's title: the page calls itself Projord Wallet.
+pub(super) const CHECKOUT_PAGE: &str = r"\bprojord wallet\b|\baccounts\.projord\.com\b";
+
+/// A yes the user gave to one action the AI asked for. Used up by the first press it covers.
+#[derive(Clone, Debug)]
+pub(super) struct Permit {
+    pub(super) kinds: Vec<What>,
+    pub(super) place: Place,
+    /// For running a command: the one line the user said yes to. None for a line that couldn't be
+    /// followed (pasted, from history), which is all the question could say then.
+    pub(super) line: Option<String>,
+    /// For deleting: the yes was to deleting for good (the bin emptied, Shift+Delete).
+    pub(super) for_good: bool,
+    /// The AI's turn it was granted in: it lasts through that turn and the next, since the AI
+    /// presses either in the same turn as its request or in the next one, after looking at the
+    /// screen again. Later, the screen it asked about may have changed. None: until the task ends
+    /// (the checkout, which shows only the order the user said yes to).
+    pub(super) turn: Option<u64>,
+    /// What the AI said it was for, for the log.
+    pub(super) about: String,
+    /// The follow-up of a press just made: covers only the very next risky press, and not at
+    /// the same control (`at`).
+    pub(super) follow_up: bool,
+    pub(super) at: Option<(i32, i32)>,
+    /// What the user heard when they said yes ([`sight::question`]): checked against the window
+    /// again at the press ([`sight::differs`]). None for the checkout, which shows only the order
+    /// said yes to.
+    pub(super) sight: Option<sight::Sight>,
+}
+
+impl Permit {
+    pub(super) fn live(&self, now: u64) -> bool {
+        self.turn.is_none_or(|t| now <= t + 1)
+    }
+
+    /// Whether this yes covers a press read as `what` in `window`. `line`: for running a
+    /// command, the lines Enter would run (None when they can't be followed). `for_good`: the
+    /// press deletes for good.
+    pub(super) fn covers(&self, window: &str, what: What, line: Option<&[String]>, for_good: bool, point: Option<(i32, i32)>) -> bool {
+        let here = match &self.place {
+            Place::Window(w) => w == window,
+            Place::Checkout => re(CHECKOUT_PAGE).is_match(window),
+        };
+        if !here || !self.kinds.iter().any(|k| k.covers(what)) {
+            return false;
+        }
+        if self.follow_up {
+            // Only its confirmation: never another command line, paste or program, not the same
+            // control pressed again, and by keyboard only a confirm or submit.
+            if matches!(what, What::RunCommand | What::Paste | What::RunFile | What::Autofill) {
+                return false;
+            }
+            return match point {
+                None => !self.kinds[0].covers(what),
+                Some(b) => !self.at.is_some_and(|a| (a.0 - b.0).abs() <= 40 && (a.1 - b.1).abs() <= 40),
+            };
+        }
+        if what == What::Delete && for_good && !self.for_good {
+            return false;
+        }
+        if what == What::Paste {
+            let now = line.and_then(|l| l.first()).map(|t| t.trim()).unwrap_or("");
+            return self.line.as_deref().unwrap_or("").trim() == now;
+        }
+        if what == What::RunFile {
+            let file = line.and_then(|l| l.first()).map(|f| f.to_lowercase()).unwrap_or_default();
+            return !file.is_empty() && self.line.as_ref().is_some_and(|y| y.to_lowercase().contains(&file));
+        }
+        if what == What::RunCommand {
+            return match (line, &self.line) {
+                (None, None) => true,
+                (Some(lines), Some(yes)) => {
+                    let run: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+                    run.len() == 1 && run[0] == yes.trim()
+                }
+                _ => false,
+            };
+        }
+        true
+    }
+}
+
+/// What the AI reads when it tried to type a secret. For the open model to write (`python -m steer
+/// write message secret_refusal`), replaced as above. Marked until then.
+pub(super) const SECRET_REFUSAL: &str = "(secret refusal line not written yet)";
+
+/// The secret refusal in use: the owner-approved one, else [`SECRET_REFUSAL`].
+pub(super) fn secret_refusal_line() -> String {
+    crate::descriptions::message("secret_refusal").unwrap_or_else(|| SECRET_REFUSAL.to_string())
+}
+
+/// Whether typing `text` into a field named `field` would type a secret: a password field (the
+/// system marks it), a field named for a password, card or code, or text that is a card number.
+/// Never allowed, even after a yes: what the AI types passes through the AI service, and a
+/// spoken yes can't check the site is the real one. Saved passwords are filled by the user's own
+/// password manager instead ([`What::Autofill`]); cards only by checkouts that offer saved ones.
+pub fn secret(text: &str, field: &str, password: bool) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    crate::redact::secret_field(field, password) || crate::redact::card_number(text)
+}
+
+/// File managers, by the program's name.
+pub(super) const FILE_MANAGER: &str = r"^(?:explorer|finder|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm|pcmanfm-qt|files)$";
+
+/// Whether a drag from the file manager in front (`window`) ends outside its window (`front`):
+/// into a browser, mail or chat window, which uploads or shares the file.
+pub fn drags_out_a_file(window: &str, to: (i32, i32), front: Option<[i32; 4]>) -> bool {
+    let Some(r) = front else { return false };
+    re(FILE_MANAGER).is_match(&app_of(window)) && !(to.0 >= r[0] && to.0 <= r[2] && to.1 >= r[1] && to.1 <= r[3])
+}
+
+/// Words in the AI's request that mean deleting for good, skipping the bin.
+pub(super) const FOR_GOOD: &str = r"\b(?:for good|permanently|forever|shift\+delete|skip(?:ping)? (?:the )?(?:recycle bin|trash|bin))\b";
+
+/// The AI's request (its [`REQUEST_TOOL`]) for one action of `kind` in the window in front: `what`
+/// is what exactly, and for running a command, the line itself. Pano asks out loud as for any
+/// held action and waits for the user's own spoken answer. A yes grants one press ([`Permit`]);
+/// a no or silence refuses it, and that kind in that window, for the rest of the task. Returns
+/// what was granted, as data for the AI.
+pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<String> {
+    let Some(w) = What::from_id(kind) else {
+        anyhow::bail!("unknown kind {kind:?}; kinds: {}", What::ALL.iter().map(|w| w.id()).collect::<Vec<_>>().join(", "));
+    };
+    let what = what.trim().chars().take(300).collect::<String>();
+    let window = probe::window();
+    let refused = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.declined.iter().any(|d| d.covers(&window, w, None, None))));
+    match refused {
+        None => return Err(NotDone("Not done: there was no one to ask.".into()).into()),
+        Some(true) => {
+            log_line(format!("Refused: {} ({what}). You said no to this already.", w.doing()));
+            return Err(NotDone(refused_again_line(w.doing())).into());
+        }
+        Some(false) => {}
+    }
+    let mut line = None;
+    let mut for_good = false;
+    // Whether Panoram has a way to count what it would touch (a command's files: it hasn't).
+    let mut can_count = true;
+    let base = match w {
+        What::RunCommand => {
+            let typed = (!what.is_empty()).then(|| what.clone());
+            if let Some(l) = &typed {
+                // What Pano never runs, even after a yes (stop_signs/never.rs).
+                let threat = crate::stop_signs::threat_active().then(|| crate::stop_signs::never::command_under_threat(l)).flatten();
+                if let Some(why) = crate::stop_signs::never::command(l).map(str::to_string).or(threat.map(|t| format!("{t} while a security warning is up"))) {
+                    log_line(format!("Won't do: {why}."));
+                    return Err(NotDone(crate::stop_signs::never::not_done(&why)).into());
+                }
+            }
+            let focused = probe::focused();
+            let place = command_box(&window, focused.as_ref().map(|e| e.name.as_str()).unwrap_or("")).unwrap_or(CommandBox::Terminal);
+            let lines = typed.clone().map(|l| vec![l]);
+            can_count = !line_touches_many(&what);
+            line = typed;
+            match command_question(place, lines.as_deref()) {
+                Some(q) if q.starts_with("This command would delete") => {
+                    crate::stop_signs::never::for_good_question(false, false, line.as_deref()).unwrap_or(q)
+                }
+                Some(q) => q,
+                // Clearly harmless: Enter runs it without a permit anyway.
+                None => return Ok(granted(w, &line)),
+            }
+        }
+        What::Delete if crate::stop_signs::never::empties_bin(&what) || re(FOR_GOOD).is_match(&what) => {
+            for_good = true;
+            crate::tone::note(crate::tone::Moment::Deleted);
+            let bin = crate::stop_signs::never::empties_bin(&what);
+            crate::stop_signs::never::for_good_question(bin, !bin, None).unwrap_or_else(|| w.question().to_string())
+        }
+        What::Paste => {
+            // What's on the clipboard now is the only thing the yes lets it paste: kept as a
+            // fingerprint, never the text, which may be a secret.
+            line = Some(fingerprint(&crate::connect::clipboard_text().unwrap_or_default()));
+            w.question().to_string()
+        }
+        What::RunFile => {
+            line = Some(what.clone());
+            match crate::stop_signs::program_file(&what) {
+                Some(f) => format!("{f} is a program downloaded from the internet. Should I open it?"),
+                None => w.question().to_string(),
+            }
+        }
+        What::Autofill => {
+            let Some(keys) = fill_keys(&what, cfg!(target_os = "macos")) else {
+                anyhow::bail!("autofill: name the password manager: {}", MANAGERS.join(", "));
+            };
+            let why = format!("the AI asked to {}: {what}", w.doing());
+            return match ask_with(w.question().to_string(), w.doing(), &why) {
+                Ok(()) => {
+                    press_fill(&keys);
+                    log_line(format!("Asked your password manager to fill in ({what}). Panoram doesn't see what it fills."));
+                    Ok(serde_json::json!({ "granted": w.id(), "filled_by": what }).to_string())
+                }
+                Err(e) => {
+                    if let Ok(mut t) = TASK.lock() {
+                        if let Some(t) = t.as_mut() {
+                            t.declined.push(Declined { window, what: w, point: None, rect: None });
+                        }
+                    }
+                    Err(e)
+                }
+            };
+        }
+        _ => w.question().to_string(),
+    };
+    // Items 8 and 11: the question says where it is and what Panoram sees there (the people it
+    // goes to, amounts, how many), and the yes covers just that.
+    let changed = TASK.lock().ok().and_then(|mut t| {
+        let t = t.as_mut()?;
+        let c = t.changed.take();
+        c.filter(|(k, _)| k.covers(w) || w.covers(*k)).map(|(_, said)| said)
+    });
+    let seen = probe::read_window();
+    let shown_what = if w == What::RunCommand { String::new() } else { what.clone() };
+    let (question, sight) = sight::question(&base, &shown_what, &sight::place(&window), seen.as_deref(), count, can_count, changed.as_deref());
+    let why = format!("the AI asked to {}: {}", w.doing(), if what.is_empty() { "-" } else { &what });
+    match ask_with(question, w.doing(), &why) {
+        Ok(()) => {
+            if let Ok(mut t) = TASK.lock() {
+                if let Some(t) = t.as_mut() {
+                    let turn = Some(t.turn);
+                    t.permits.push(Permit { kinds: vec![w], place: Place::Window(window.clone()), line: line.clone(), for_good, turn, about: what, follow_up: false, at: None, sight: Some(sight.clone()) });
+                }
+            }
+            let mut data: serde_json::Value = serde_json::from_str(&granted(w, &line)).unwrap_or_default();
+            if let Some(n) = sight.count {
+                data["count"] = n.into();
+            }
+            Ok(data.to_string())
+        }
+        Err(e) => {
+            if let Ok(mut t) = TASK.lock() {
+                if let Some(t) = t.as_mut() {
+                    t.declined.push(Declined { window, what: w, point: None, rect: None });
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Whether a command line deletes, moves or changes files by a pattern or a whole folder ("rm
+/// *.log", "del /s", "Remove-Item -Recurse"): Panoram can't count the files it would touch.
+pub(super) fn line_touches_many(line: &str) -> bool {
+    let l = line.to_lowercase();
+    let acts = re(r"(?:^|[\s;&|(])(?:rm|rmdir|del|erase|rd|remove-item|ri|mv|move|move-item|cp|copy|copy-item|chmod|chown|find)\b").is_match(&l);
+    let many = l.contains('*') || l.contains('?') || re(r"(?:^|\s)(?:-[a-z]*r[a-z]*|/s|-recurse|--recursive|-delete)\b").is_match(&l);
+    acts && many
+}
+
+/// Password managers whose own fill Panoram can start, by a word in the request.
+pub(super) const MANAGERS: &[&str] = &["1password", "bitwarden"];
+
+/// The manager's own fill shortcut (its browser extension's), for the manager named in `what`.
+pub fn fill_keys(what: &str, mac: bool) -> Option<Vec<Key>> {
+    let w = what.to_lowercase();
+    let cmd = if mac { Key::Meta } else { Key::Control };
+    if w.contains("1password") || w.contains("one password") {
+        return Some(vec![cmd, Key::Unicode('\\')]);
+    }
+    if w.contains("bitwarden") {
+        return Some(vec![cmd, Key::Shift, Key::Unicode('l')]);
+    }
+    None
+}
+
+/// Panoram presses the manager's shortcut itself: the manager fills the field, and the user
+/// approves in the manager's own window if it asks. Nothing reads the field afterwards.
+pub(super) fn press_fill(keys: &[Key]) {
+    #[cfg(test)]
+    {
+        if let Ok(mut f) = FILLED.lock() {
+            f.push(keys.to_vec());
+        }
+    }
+    #[cfg(not(test))]
+    {
+        use enigo::{Direction, Keyboard};
+        if !crate::input_gate::allowed() {
+            return;
+        }
+        let Ok(mut k) = enigo::Enigo::new(&crate::actor::enigo_settings()) else { return };
+        let _sending = crate::actor::sending();
+        for key in keys {
+            let _ = k.key(*key, Direction::Press);
+        }
+        for key in keys.iter().rev() {
+            let _ = k.key(*key, Direction::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) static FILLED: Mutex<Vec<Vec<Key>>> = Mutex::new(Vec::new());
+
+// ───────────────────────────── Presses Panoram's fast players make ─────────────────────────────
+
+/// Whether the fast player (player.rs) or a learned model (skill.rs) may click at `p` (input
+/// coordinates): not on anything that reads as buying, paying, sending or any other kind that
+/// needs a request, such as a game's shop button. They press too fast to ask, so such a click is
+/// skipped. Each patch of screen is read at most once every two seconds.
+pub fn fast_press_ok(p: (i32, i32)) -> bool {
+    static SEEN: Mutex<Vec<((i32, i32), Instant, bool)>> = Mutex::new(Vec::new());
+    let cell = (p.0 / 48, p.1 / 48);
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(2));
+        if let Some((_, _, ok)) = seen.iter().find(|(c, _, _)| *c == cell) {
+            return *ok;
+        }
+    }
+    let element = probe::element_at(p);
+    let named = element.as_ref().is_some_and(|e| !e.name.trim().is_empty());
+    let nearby = if named { String::new() } else { probe::read_around(p).unwrap_or_default() };
+    let window = probe::window();
+    let s = Signals { element: element.as_ref(), nearby: &nearby, title: &window, ..Default::default() };
+    let ok = player_blocked(&window).is_none() && judge(Trigger::Click, &s).is_none_or(|w| w == What::Unread);
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.push((cell, Instant::now(), ok));
+    }
+    ok
+}
+
+/// Whether the fast player (player.rs) may press keys now: not while the window in front shows a
+/// purchase prompt (words that read as buying or paying, with a confirmation, a price or a game
+/// currency). Reads the window's text once; the player calls it off its game loop.
+pub fn fast_keys_ok() -> bool {
+    probe::read_middle().is_none_or(|t| !purchase_prompt(&t))
+}
+
+/// Words on a game's screen that mean a key press now would buy something.
+pub fn purchase_prompt(text: &str) -> bool {
+    let buying = text.lines().chain([text]).any(|l| matches!(reads_as(l), Some(What::Order | What::Checkout | What::Buy | What::Pay | What::Subscribe | What::Money)));
+    buying && re(r"confirm|are you sure|\bpurchase|\byes\b|[$€£¥]\s?\d|\d+\s*(?:coins|gems|credits|points|gold|crowns|v-bucks|robux|diamonds|tokens|crystals)\b").is_match(text)
+}
+
+/// A fingerprint of some text, so a permit can tell the same clipboard without keeping it.
+pub(super) fn fingerprint(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// What the AI is told it may now do, as data.
+/// What the AI reads after a no to its request: Panoram asked `question` and the user said no.
+pub fn said_no_line(doing: &str, question: &str) -> String {
+    format!("Not done: this would {doing}. Panoram asked the user \u{201c}{question}\u{201d} and they said no. Don't try it another way; tell the user it wasn't done.")
+}
+
+/// What the AI reads when it asks again for what the user already said no to in this task.
+pub fn refused_again_line(doing: &str) -> String {
+    format!("Not done: this would {doing}, and the user already said no to that in this task. Don't try it another way; tell the user it wasn't done.")
+}
+
+/// The request tool's replies and each kind's words, for training (brain.rs request_template):
+/// the same lines the AI reads here, with {doing} and {question} left to fill.
+pub fn permission_template() -> serde_json::Value {
+    let kinds: serde_json::Map<String, serde_json::Value> = What::ALL
+        .iter()
+        .map(|w| (w.id().to_string(), serde_json::json!({ "doing": w.doing(), "question": w.question() })))
+        .collect();
+    serde_json::json!({
+        "granted": granted(What::Send, &None).replace("\"send\"", "\"{kind}\""),
+        "declined": said_no_line("{doing}", "{question}"),
+        "refused": refused_again_line("{doing}"),
+        "kinds": kinds,
+    })
+}
+
+pub(super) fn granted(w: What, line: &Option<String>) -> String {
+    let mut data = serde_json::json!({ "granted": w.id(), "presses": 1 });
+    if let (Some(l), What::RunCommand | What::RunFile | What::Upload) = (line, w) {
+        data["line"] = l.clone().into();
+    }
+    data.to_string()
+}
+
+/// After `buy`'s question got the user's yes (connectors/builtin.rs): the checkout's own Place
+/// order, Pay or Subscribe press goes through once on Projord's checkout page, so one yes covers
+/// the purchase. Only there, only once, and only in this task.
+pub(crate) fn allow_checkout(order: &str) {
+    if let Ok(mut t) = TASK.lock() {
+        if let Some(t) = t.as_mut() {
+            t.permits.push(Permit {
+                kinds: vec![What::Order, What::Subscribe],
+                place: Place::Checkout,
+                line: None,
+                for_good: false,
+                turn: None,
+                about: order.to_string(),
+                follow_up: false,
+                at: None,
+                sight: None,
+            });
+        }
+    }
+}
+
+/// An action held for the user's yes and not done: the user said no, didn't answer, or stopped
+/// the task. The AI gets this as the action's result.
+#[derive(Debug)]
+pub struct NotDone(pub String);
+
+impl std::fmt::Display for NotDone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotDone {}

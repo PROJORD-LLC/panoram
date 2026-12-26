@@ -1,4 +1,4 @@
-//! Reading the screen for the check (screen_guard.rs): what the control under a point, or the
+//! Reading the screen for the check (screen_guard/mod.rs): what the control under a point, or the
 //! one with the keyboard, is called and what kind it is, and the words on screen around it. The
 //! same on every system, each through its own interfaces:
 //!
