@@ -35,7 +35,6 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -719,8 +718,7 @@ fn connect_now(id: &str, name: &str, url: &str, checked: bool) -> Result<usize> 
         Ok(t) => t,
         Err(e) => match e.downcast_ref::<mcp::Unauthorized>() {
             Some(u) => {
-                let stop = AtomicBool::new(false);
-                oauth::sign_in(id, url, u, &stop)?;
+                oauth::sign_in(id, url, u)?;
                 c.set_token(oauth::access(id, false)?);
                 c.list_tools()?
             }

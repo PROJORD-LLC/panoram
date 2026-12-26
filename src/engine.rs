@@ -200,6 +200,9 @@ impl Engine {
         }
         self.pointer.hide();
         self.running.store(false, Ordering::Relaxed);
+        // What waits for a line to be said, or for a task, ends now (engine/setup.rs, eyes.rs).
+        crate::voice::SPEECH.notify();
+        crate::actor::TASKS_CHANGED.notify();
         crate::lanes::stop_all();
     }
 }

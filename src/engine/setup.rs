@@ -93,6 +93,7 @@ pub(super) fn next_answer(l: &Listen, wait: Option<Duration>) -> Next {
 fn sleep_by_voice(running: &AtomicBool) {
     SLEEP_ASKED.store(true, Ordering::Relaxed);
     running.store(false, Ordering::Relaxed);
+    crate::voice::SPEECH.notify();
 }
 
 /// At the first setup, on a computer set to one of Pano's other languages: Pano asks, in that
@@ -169,6 +170,9 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
     // said aloud), ending on the question, which stays. Anything said meanwhile is dropped: the
     // answer only counts once the whole notice has been given. Talking over Pano doesn't stop it
     // here: the notice is read whole, the question included.
+    // Pano's voice starting or stopping, or Pano turned off, wakes these waits (voice::SPEECH).
+    let speech = &crate::voice::SPEECH;
+    let off = || !running.load(Ordering::Relaxed);
     let show_notice = |steps: Vec<String>| {
         let _hold = crate::interrupt::hold();
         // In another language: the terms are agreed to in English (plan part I, until the legal
@@ -189,28 +193,19 @@ pub(super) fn agree_by_voice(install_id: &str, ui: &UiHandle, running: &Arc<Atom
                 say(&step);
                 // Held until the question has been said too (what's said over it never counts).
                 let started = Instant::now();
-                while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_millis(1500) && !echo.speaking() {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                while running.load(Ordering::Relaxed) && echo.speaking() && started.elapsed() < Duration::from_secs(30) {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
+                speech.wait_timeout_until(Duration::from_millis(1500), || off() || echo.speaking());
+                speech.wait_timeout_until(Duration::from_secs(30).saturating_sub(started.elapsed()), || off() || !echo.speaking());
                 break;
             }
             say(&step);
             let words = step.split_whitespace().count() as u64;
             let started = Instant::now();
             let read = Duration::from_millis(1200 + words * 260);
-            // Wait for the voice to start (it may be busy with the previous line), then to finish.
-            while running.load(Ordering::Relaxed) && started.elapsed() < Duration::from_millis(1500) && !echo.speaking() {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            while running.load(Ordering::Relaxed) && echo.speaking() && started.elapsed() < read * 3 {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            while running.load(Ordering::Relaxed) && started.elapsed() < read.min(Duration::from_millis(1500 + words * 120)) {
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            // Wait for the voice to start (it may be busy with the previous line), then to finish,
+            // and for the line's reading time.
+            speech.wait_timeout_until(Duration::from_millis(1500), || off() || echo.speaking());
+            speech.wait_timeout_until((read * 3).saturating_sub(started.elapsed()), || off() || !echo.speaking());
+            speech.wait_timeout_until(read.min(Duration::from_millis(1500 + words * 120)).saturating_sub(started.elapsed()), off);
             std::thread::sleep(Duration::from_millis(250));
         }
         while rx.try_recv().is_ok() {}
@@ -376,10 +371,8 @@ pub(super) fn name_by_voice(ui: &UiHandle, rx: &Receiver<ears::Heard>, say: &dyn
         ui.message(line.to_string());
         say(line);
         let words = line.split_whitespace().count() as u64;
-        let until = Instant::now() + Duration::from_millis(1500 + words * 350);
-        while running.load(Ordering::Relaxed) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // Turning Pano off ends it at once (voice::SPEECH).
+        crate::voice::SPEECH.wait_timeout_until(Duration::from_millis(1500 + words * 350), || !running.load(Ordering::Relaxed));
     };
     let ask = |text: &str| {
         ui.notice(text.to_string(), Tone::Normal, &[]);

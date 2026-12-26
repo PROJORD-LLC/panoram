@@ -38,8 +38,10 @@ mod tests {
             "SetMute(",
         ];
         // (file, marker, why)
-        const ALLOWED: &[(&str, &str, &str)] =
-            &[("desktop.rs", "Command::new(\"osascript\")", "brings a window to the front; no sound or playback")];
+        const ALLOWED: &[(&str, &str, &str)] = &[
+            ("desktop.rs", "Command::new(\"osascript\")", "brings a window to the front; no sound or playback"),
+            ("audio_devices.rs", "MMDeviceEnumerator, None", "takes Windows' notice that the default device changed; no other program's sound, and not built under tests"),
+        ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut bad = vec![];
         let mut stack = vec![src.clone()];

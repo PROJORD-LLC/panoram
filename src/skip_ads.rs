@@ -16,12 +16,12 @@
 //! |---|---|---|
 //! | Windows | while an app plays (Windows' media controls say so), when UI Automation says part of that app's window appeared | Invoke |
 //! | Linux | while an app plays (MPRIS, followed through `playerctl --follow`), when AT-SPI says part of that app appeared | the button's own action |
-//! | macOS | once a second while the speakers are in use and a browser is in front | AXPress |
+//! | macOS | once a second while the speakers are in use (Core Audio says when they start and stop) and a browser is in front | AXPress |
 //!
-//! macOS gets the once-a-second look because it has no notice that says what a browser is
-//! playing, and browsers don't reliably tell the accessibility interface when part of a page
-//! appears. A Skip button stays up until the ad ends, so a look each second presses it within a
-//! second of showing, the same rate media.rs reads what's playing there.
+//! macOS gets the once-a-second look while sound plays because it has no notice that says what a
+//! browser is playing, and browsers don't reliably tell the accessibility interface when part of
+//! a page appears. A Skip button stays up until the ad ends, so a look each second presses it
+//! within a second of showing. While nothing plays it doesn't look at all.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -65,7 +65,7 @@ fn start() {
     let (tx, rx) = std::sync::mpsc::channel();
     *w = Some(tx.clone());
     drop(w);
-    // What's playing changing wakes it, where the system says (Windows).
+    // What's playing changing wakes it (media.rs).
     if let Some(changes) = crate::media::changes() {
         let tx = tx.clone();
         let _ = std::thread::Builder::new().name("skip-ads-media".into()).spawn(move || {
@@ -345,8 +345,7 @@ mod sys {
 #[cfg(all(unix, not(target_os = "macos")))]
 mod sys {
     use std::collections::{HashMap, HashSet};
-    use std::io::BufRead;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::Mutex;
     use zbus::blocking::Connection;
@@ -417,31 +416,6 @@ mod sys {
             .collect()
     }
 
-    /// A message each time a player starts, pauses or stops: playerctl follows MPRIS's own
-    /// notices, so nothing is read on a timer.
-    fn follow(tx: Sender<()>) {
-        if !crate::other_apps::reachable() {
-            return;
-        }
-        let _ = std::thread::Builder::new().name("skip-ads-players".into()).spawn(move || {
-            let Ok(mut child) = Command::new("playerctl")
-                .args(["--all-players", "--follow", "status"])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
-                return;
-            };
-            let Some(out) = child.stdout.take() else { return };
-            for _ in std::io::BufReader::new(out).lines() {
-                if tx.send(()).is_err() {
-                    break;
-                }
-            }
-            let _ = child.kill();
-        });
-    }
-
     /// Listens for parts of programs appearing, and searches what appeared in a playing one.
     fn listen(bus: &'static Connection) {
         let _ = std::thread::Builder::new().name("skip-ads-events".into()).spawn(move || {
@@ -497,9 +471,9 @@ mod sys {
         let _ = bus.call_method(Some("org.a11y.atspi.Registry"), "/org/a11y/atspi/registry", Some("org.a11y.atspi.Registry"), method, &(EVENT,));
     }
 
-    pub fn run(wake: Receiver<()>, tx: Sender<()>) {
+    /// Players starting, pausing or stopping wake it through media.rs's notice (start).
+    pub fn run(wake: Receiver<()>, _tx: Sender<()>) {
         let Some(bus) = crate::screen_guard::read::atspi_bus() else { return };
-        follow(tx);
         let (mut registered, mut listening) = (false, false);
         while wake.recv().is_ok() {
             while wake.try_recv().is_ok() {}
@@ -572,9 +546,12 @@ mod sys {
         scope: u32,
         element: u32,
     }
+    type Listener = unsafe extern "C" fn(object: u32, count: u32, addresses: *const Address, data: *mut c_void) -> i32;
     #[link(name = "CoreAudio", kind = "framework")]
     extern "C" {
         fn AudioObjectGetPropertyData(id: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+        fn AudioObjectAddPropertyListener(id: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
+        fn AudioObjectRemovePropertyListener(id: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
     }
 
     /// See the module's notes for why once a second.
@@ -588,19 +565,56 @@ mod sys {
         u32::from_be_bytes(*s)
     }
 
-    /// Whether any app is using the speakers (the default output device is running).
-    fn sound_playing() -> bool {
+    /// The default speakers (kAudioHardwarePropertyDefaultOutputDevice on the system object, 1);
+    /// 0 when there are none.
+    fn speakers() -> u32 {
         let mut device = 0u32;
         let mut size = 4u32;
         let addr = Address { selector: code(b"dOut"), scope: code(b"glob"), element: 0 };
-        // kAudioObjectSystemObject is 1.
-        if unsafe { AudioObjectGetPropertyData(1, &addr, 0, std::ptr::null(), &mut size, &mut device as *mut u32 as *mut c_void) } != 0 || device == 0 {
+        if unsafe { AudioObjectGetPropertyData(1, &addr, 0, std::ptr::null(), &mut size, &mut device as *mut u32 as *mut c_void) } != 0 {
+            return 0;
+        }
+        device
+    }
+
+    /// kAudioDevicePropertyDeviceIsRunningSomewhere: some app is using the device.
+    const IN_USE: Address = Address { selector: code(b"gone"), scope: code(b"glob"), element: 0 };
+
+    /// Whether any app is using the speakers (the default output device is running).
+    fn sound_playing() -> bool {
+        let device = speakers();
+        if device == 0 {
             return false;
         }
         let mut running = 0u32;
         let mut size = 4u32;
-        let addr = Address { selector: code(b"gone"), scope: code(b"glob"), element: 0 };
-        unsafe { AudioObjectGetPropertyData(device, &addr, 0, std::ptr::null(), &mut size, &mut running as *mut u32 as *mut c_void) == 0 && running != 0 }
+        unsafe { AudioObjectGetPropertyData(device, &IN_USE, 0, std::ptr::null(), &mut size, &mut running as *mut u32 as *mut c_void) == 0 && running != 0 }
+    }
+
+    /// Core Audio's notice: the default speakers changed, or started or stopped being used.
+    unsafe extern "C" fn speakers_changed(_object: u32, _count: u32, _addresses: *const Address, _data: *mut c_void) -> i32 {
+        super::recheck();
+        0
+    }
+
+    /// Keeps Core Audio's notices coming: on the system object for a change of default speakers,
+    /// and on the default speakers for being used, moved when the default changes. Whether both
+    /// are in place.
+    fn follow_speakers(system: &mut bool, on: &mut Option<u32>) -> bool {
+        if !*system {
+            let addr = Address { selector: code(b"dOut"), scope: code(b"glob"), element: 0 };
+            *system = unsafe { AudioObjectAddPropertyListener(1, &addr, speakers_changed, std::ptr::null_mut()) } == 0;
+        }
+        let now = speakers();
+        if *on != Some(now) {
+            if let Some(old) = on.take() {
+                unsafe { AudioObjectRemovePropertyListener(old, &IN_USE, speakers_changed, std::ptr::null_mut()) };
+            }
+            if now != 0 && unsafe { AudioObjectAddPropertyListener(now, &IN_USE, speakers_changed, std::ptr::null_mut()) } == 0 {
+                *on = Some(now);
+            }
+        }
+        *system && on.is_some()
     }
 
     fn retained(v: CFTypeRef) -> Cf {
@@ -720,8 +734,12 @@ mod sys {
 
     pub fn run(wake: Receiver<()>, _tx: Sender<()>) {
         let mut kept: Option<(Cf, Cf)> = None;
+        let (mut system, mut on) = (false, None);
         loop {
-            if !super::on() {
+            // Asleep while it's off, or while nothing plays (where Core Audio's notice can be had:
+            // otherwise it looks every second, and each look first checks for sound).
+            let heard = follow_speakers(&mut system, &mut on);
+            if !super::on() || (heard && !sound_playing()) {
                 kept = None;
                 if wake.recv().is_err() {
                     return;

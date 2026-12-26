@@ -757,7 +757,7 @@ pub(crate) fn flush(force: bool) {
     // Today's count is kept on disk.
     super::with(true, |_| {});
     super::forget_pending();
-    super::UPLOAD_NOW.store(true, Ordering::Relaxed);
+    super::UPLOAD_NOW.notify();
 }
 
 /// Forgets every sentence not yet in a recording (the member left), on the disk too.
@@ -872,7 +872,7 @@ pub(crate) fn recover(root: &std::path::Path) {
     if let Some(id) = recover_in(root, kept) {
         crate::logs::append("train", &format!("kept the sentences said before Panoram ended suddenly, as {id}"));
         super::forget_pending();
-        super::UPLOAD_NOW.store(true, Ordering::Relaxed);
+        super::UPLOAD_NOW.notify();
     }
 }
 

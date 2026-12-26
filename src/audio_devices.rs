@@ -81,24 +81,33 @@ pub fn changes(on: On) -> u64 {
     }
 }
 
-/// How often the defaults are checked: a switch reaches every stream within about this.
-#[cfg(not(test))]
-const EVERY: Duration = Duration::from_millis(300);
+/// Notified when the default speakers or microphone change, a held stream loses its device, or
+/// one is let go: what [`hold`] keeps waits on it.
+static DEVICES: crate::waits::Signal = crate::waits::Signal::new();
 
-/// Watches which speakers and microphone are the default, on its own thread, once.
+/// Watches which speakers and microphone are the default, on its own thread, once. The system's
+/// notice that its audio devices changed wakes it (Windows: an IMMNotificationClient; macOS: Core
+/// Audio's property listeners), and it compares the defaults then. Linux needs no watch: cpal
+/// opens ALSA's "default" device there, which the sound server (PipeWire or PulseAudio) moves to
+/// the new speakers or microphone by itself.
 fn watch() {
-    #[cfg(not(test))]
+    #[cfg(all(not(test), any(windows, target_os = "macos")))]
     {
         static STARTED: std::sync::Once = std::sync::Once::new();
         STARTED.call_once(|| {
             let _ = std::thread::Builder::new().name("audio devices".into()).spawn(|| {
                 use cpal::traits::DeviceTrait;
+                let Some((_kept, notices)) = notice::start() else {
+                    crate::logs::append("audio", "the system's notice of a device change couldn't be had: streams stay on the device they opened on");
+                    return;
+                };
                 let id = |d: Option<cpal::Device>| d.and_then(|d| d.id().ok());
                 let name = |d: Option<cpal::Device>| d.and_then(|d| d.description().ok()).map_or_else(|| "none".to_string(), |d| d.name().to_string());
                 let host = cpal::default_host();
                 let mut last = (id(host.default_output_device()), id(host.default_input_device()));
-                loop {
-                    std::thread::sleep(EVERY);
+                for () in notices.iter() {
+                    // One look for a burst of notices (a headset brings several).
+                    while notices.try_recv().is_ok() {}
                     let now = (id(host.default_output_device()), id(host.default_input_device()));
                     if now.0 != last.0 {
                         SPEAKERS.fetch_add(1, Ordering::SeqCst);
@@ -108,10 +117,122 @@ fn watch() {
                         MICROPHONE.fetch_add(1, Ordering::SeqCst);
                         crate::logs::append("audio", &format!("microphone now: {}", name(host.default_input_device())));
                     }
+                    if now != last {
+                        DEVICES.notify();
+                    }
                     last = now;
                 }
             });
         });
+    }
+}
+
+/// Windows' notice that an audio device was added, removed, turned off or made the default.
+#[cfg(all(windows, not(test)))]
+mod notice {
+    use crossbeam_channel::{Receiver, Sender};
+    use windows::core::{implement, Result, PCWSTR};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::{EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+
+    #[implement(IMMNotificationClient)]
+    struct Client(Sender<()>);
+
+    impl IMMNotificationClient_Impl for Client_Impl {
+        fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+        fn OnDeviceAdded(&self, _id: &PCWSTR) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+        fn OnDeviceRemoved(&self, _id: &PCWSTR) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+        fn OnDefaultDeviceChanged(&self, _flow: EDataFlow, _role: ERole, _id: &PCWSTR) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+        /// A device's volume or name: not a change of device.
+        fn OnPropertyValueChanged(&self, _id: &PCWSTR, _key: &PROPERTYKEY) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Keeps the notices coming while held.
+    pub struct Kept(IMMDeviceEnumerator, IMMNotificationClient);
+
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = self.0.UnregisterEndpointNotificationCallback(&self.1);
+            }
+        }
+    }
+
+    pub fn start() -> Option<(Kept, Receiver<()>)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let client: IMMNotificationClient = Client(tx).into();
+            devices.RegisterEndpointNotificationCallback(&client).ok()?;
+            Some((Kept(devices, client), rx))
+        }
+    }
+}
+
+/// Core Audio's notice that the default speakers or microphone, or the list of devices, changed.
+#[cfg(all(target_os = "macos", not(test)))]
+mod notice {
+    use crossbeam_channel::{Receiver, Sender};
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    type Listener = unsafe extern "C" fn(object: u32, count: u32, addresses: *const Address, data: *mut c_void) -> i32;
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectAddPropertyListener(object: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
+    }
+
+    static TX: OnceLock<Sender<()>> = OnceLock::new();
+
+    unsafe extern "C" fn changed(_object: u32, _count: u32, _addresses: *const Address, _data: *mut c_void) -> i32 {
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(());
+        }
+        0
+    }
+
+    const fn code(s: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*s)
+    }
+
+    /// The listeners stay for as long as Panoram runs.
+    pub struct Kept;
+
+    pub fn start() -> Option<(Kept, Receiver<()>)> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        TX.set(tx).ok()?;
+        // The default output and input devices, and the device list, on the system object (1),
+        // in the global scope, main element.
+        let mut any = false;
+        for selector in [b"dOut", b"dIn ", b"dev#"] {
+            let address = Address { selector: code(selector), scope: code(b"glob"), element: 0 };
+            any |= unsafe { AudioObjectAddPropertyListener(1, &address, changed, std::ptr::null_mut()) } == 0;
+        }
+        any.then_some((Kept, rx))
     }
 }
 
@@ -125,6 +246,7 @@ pub fn lost_on(lost: &Lost, name: &'static str) -> impl FnMut(cpal::Error) + Sen
     move |e: cpal::Error| {
         if ended(&e) && !lost.swap(true, Ordering::SeqCst) {
             crate::logs::append("audio", &format!("{name}: its device stopped ({e})"));
+            DEVICES.notify();
         }
     }
 }
@@ -142,12 +264,13 @@ pub struct Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        DEVICES.notify();
     }
 }
 
-/// How often a held stream checks whether to move, and how long it waits between tries when the
-/// new device won't open.
-const CHECK: Duration = Duration::from_millis(100);
+/// How long a held stream waits after losing its device, for the system to settle on what's
+/// next, and between tries when the new device won't open.
+const SETTLE: Duration = Duration::from_millis(100);
 const RETRY: Duration = Duration::from_secs(2);
 
 /// Every stream Panoram keeps open goes through here. `open` makes the streams (on the default
@@ -171,9 +294,14 @@ pub fn hold<T: 'static>(name: &'static str, on: On, open: impl FnMut(&Lost) -> R
 fn keep<T>(name: &str, on: On, mut open: impl FnMut(&Lost) -> Result<T, String>, stop: &AtomicBool, first: std::sync::mpsc::SyncSender<Result<(), String>>) {
     let mut first = Some(first);
     let mut failed_at = None;
+    // Until the device changes, the stream loses it, it's let go, or `until` (DEVICES).
     let wait_while = |until: Option<Instant>, at: u64, lost: &AtomicBool| {
-        while !stop.load(Ordering::SeqCst) && !lost.load(Ordering::SeqCst) && changes(on) == at && until.is_none_or(|u| Instant::now() < u) {
-            std::thread::sleep(CHECK);
+        let moved = || stop.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst) || changes(on) != at;
+        match until {
+            Some(u) => {
+                DEVICES.wait_timeout_until(u.saturating_duration_since(Instant::now()), moved);
+            }
+            None => DEVICES.wait_until(moved),
         }
     };
     while !stop.load(Ordering::SeqCst) {
@@ -192,7 +320,7 @@ fn keep<T>(name: &str, on: On, mut open: impl FnMut(&Lost) -> Result<T, String>,
                 drop(kept);
                 if lost.load(Ordering::SeqCst) {
                     // A moment for the system to settle on what's next.
-                    std::thread::sleep(CHECK);
+                    std::thread::sleep(SETTLE);
                 }
             }
             Err(e) => {
@@ -263,10 +391,12 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1);
         // Other speakers: closed, and opened on them.
         super::SPEAKERS.fetch_add(1, Ordering::SeqCst);
+        super::DEVICES.notify();
         assert_eq!(until(2, &opened), 2);
         assert_eq!(closed.load(Ordering::SeqCst), 1);
         // Its device gone: the same.
         last_lost.lock().unwrap().as_ref().unwrap().store(true, Ordering::SeqCst);
+        super::DEVICES.notify();
         assert_eq!(until(3, &opened), 3);
         // Dropped: closed, and not opened again.
         drop(held);

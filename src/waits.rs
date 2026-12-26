@@ -3,8 +3,103 @@
 //! and fails unless `LOOPS` gives the reason no event can wake it.
 //!
 //! A loop that waits on a timer is a `loop`, a `while` or a `for` over a range (`for i in 0..n`)
-//! whose body calls `sleep(..)`, `.recv_timeout(..)` or `.wait_timeout(..)`. Test code is left out.
+//! whose body calls `sleep(..)`, `.recv_timeout(..)` or `.wait_timeout(..)` (a [`Signal`]'s
+//! timed waits too). Test code is left out.
 //! Loops are listed by file and function, so one entry covers every such loop in that function.
+//!
+//! [`Signal`] is the plain event: the code that changes some state calls `notify`, and whoever
+//! waits for that state wakes at once.
+
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+/// An event other threads wait for: each [`notify`](Signal::notify) wakes every waiter at once.
+/// It counts notices, so one given between a waiter's look and its wait still wakes it.
+pub struct Signal {
+    count: Mutex<u64>,
+    cv: Condvar,
+}
+
+impl Default for Signal {
+    fn default() -> Self {
+        Signal::new()
+    }
+}
+
+impl Signal {
+    pub const fn new() -> Signal {
+        Signal { count: Mutex::new(0), cv: Condvar::new() }
+    }
+
+    /// Wakes every waiter.
+    pub fn notify(&self) {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.cv.notify_all();
+    }
+
+    /// The notices so far: [`wait`](Signal::wait) from this number ends at the next one.
+    pub fn seen(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits for a notice after `seen` (from [`seen`](Signal::seen)). Returns the notices so
+    /// far, to wait from next.
+    pub fn wait(&self, seen: u64) -> u64 {
+        let g = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        *self.cv.wait_while(g, |c| *c == seen).unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until `done()` holds, looking again at each notice. `done` runs with the signal's
+    /// lock held: it must only read (atomics, or a quick lock of something
+    /// [`notify`](Signal::notify) is never called under).
+    pub fn wait_until(&self, done: impl Fn() -> bool) {
+        let g = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.cv.wait_while(g, |_| !done()));
+    }
+
+    /// As [`wait`](Signal::wait), for at most `timeout`.
+    pub fn wait_timeout(&self, seen: u64, timeout: Duration) -> u64 {
+        let g = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        *self.cv.wait_timeout_while(g, timeout, |c| *c == seen).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0)
+    }
+
+    /// Waits until `done()` holds, looking again at each notice, for at most `timeout`. Whether
+    /// it holds. `done` runs with the signal's lock held: it must only read (atomics, or a quick
+    /// lock of something [`notify`](Signal::notify) is never called under).
+    pub fn wait_timeout_until(&self, timeout: Duration, done: impl Fn() -> bool) -> bool {
+        let g = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.cv.wait_timeout_while(g, timeout, |_| !done()));
+        done()
+    }
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::Signal;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_notice_wakes_the_waiter_at_once() {
+        static S: Signal = Signal::new();
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let seen = S.seen();
+        let t = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            FLAG.store(true, Ordering::SeqCst);
+            S.notify();
+        });
+        let started = Instant::now();
+        assert!(S.wait(seen) > seen);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(S.wait_timeout_until(Duration::from_secs(10), || FLAG.load(Ordering::SeqCst)));
+        t.join().unwrap();
+        // Nothing comes: the time limit ends it.
+        let seen = S.seen();
+        assert_eq!(S.wait_timeout(seen, Duration::from_millis(20)), seen);
+        assert!(!S.wait_timeout_until(Duration::from_millis(20), || false));
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -13,30 +108,27 @@ mod tests {
 
     /// (file, function, why it waits on a timer)
     const LOOPS: &[(&str, &str, &str)] = &[
-        ("account_settings.rs", "start", "wakes every 5 s to check sign-in, a change made here and the 5-minute sync; plain poll of flags, nothing wakes it early"),
+        ("account_settings.rs", "start", "waits for account::SYNC (someone signs in or out, a change made here); the timeout is the 5-minute sync, since the account sends no notice when a setting changes on another device"),
         ("agent.rs", "cancellable", "a recv_timeout wakes every 50 ms to check the task's stop flag; the AI's answer arrives on the channel"),
         ("agent.rs", "sleep_cancellable", "a wait the AI asked for, in 100 ms steps so a stopped task ends it at once"),
         ("agreement.rs", "send_in_background", "backs off resending the kept agreement while Projord can't be reached (retry_delay)"),
-        ("audio_devices.rs", "keep", "checks every 100 ms for stop, a lost stream or a device change, and retries a device that won't open; plain poll"),
-        ("audio_devices.rs", "watch", "polls the default speakers and microphone every 300 ms; no device-change notice is used"),
+        ("audio_devices.rs", "keep", "waits for DEVICES (the device notice, a lost stream, letting go); pauses 100 ms after a lost stream for the system to settle, and retries a device that won't open every 2 s"),
         ("bar_window/wayland.rs", "show", "pumps Wayland events every 1 ms, for at most 0.5 s, until the compositor's first configure arrives"),
-        ("chime.rs", "after_speech", "polls every 20 ms for Pano's voice to start, then for a quiet moment after it, before the sound plays"),
+        ("chime.rs", "after_speech", "waits on voice::SPEECH for Pano's voice to start, then for a quiet moment after it; the limits are the most it waits before the sound plays anyway"),
         ("chime.rs", "play_bytes", "checks every 20 ms that the device has taken every frame, then waits a fixed tail so Bluetooth plays the end"),
         ("chime.rs", "ring", "pauses 200 to 300 ms before reopening the ring after the speakers change or fail to open, for a few seconds at most"),
         ("chime.rs", "ring_loop", "checks the ringing flag every 20 ms while the stream plays, then waits out the fade and the device delay"),
         ("clip/player.rs", "run", "the playback clock: decodes ahead and shows each frame on time, waking every 8 to 15 ms"),
         ("connect.rs", "bring_browser_forward", "checks the browser's windows every 250 ms, for up to 5 s, for the one the sign-in page opened in"),
         ("connectors/in_account.rs", "access", "waits while another computer renews the token, then reads the renewed one, a few tries at most"),
-        ("connectors/in_account.rs", "start", "wakes every 15 s to check sign-in, a sync request and the 5-minute sync; plain poll of flags"),
-        ("connectors/oauth.rs", "sign_in", "non-blocking accept checked every 100 ms so cancel and the sign-in time limit are noticed"),
-        ("e2e.rs", "run_handoff", "asks the server every 5 s whether another device has answered the key request; plain poll of the server"),
+        ("connectors/in_account.rs", "start", "waits for account::SYNC (someone signs in or out, a sync asked for); the timeout is the 5-minute sync, since the account sends no notice when a connection changes on another device"),
+        ("e2e.rs", "run_handoff", "asks Projord every 5 s whether another device has answered the key request: the account server sends no notice of it (its one connection, interruptions/live.rs, carries connector events only)"),
         ("ears.rs", "vad_loop", "a recv_timeout wakes every 200 ms to check the running flag; audio arrives on the channel"),
         ("engine.rs", "controller", "recv_timeout wakes the utterance loop to check running; the profile thread wakes every 500 ms for its few-minute sync"),
-        ("engine/setup.rs", "agree_by_voice", "polls every 50 ms for each notice line's voice to start and end, and for its reading time"),
-        ("engine/setup.rs", "name_by_voice", "a line's reading time, in 50 ms steps so turning off is noticed"),
+        ("engine/setup.rs", "agree_by_voice", "after \"I agree\", leaves the confirmation up for its reading time (3.5 s) before the next step; the notice's own lines wait on voice::SPEECH"),
         ("engine/setup.rs", "offer_language", "a recv_timeout bounds the 20 s wait for an answer; answers arrive on the channel"),
         ("engine/setup.rs", "offer_training", "backs off asking again while Projord can't be reached (retry_delay, 3 tries)"),
-        ("eyes.rs", "run", "captures the screen every 350 ms to spot changes; no screen-change notice is used"),
+        ("eyes.rs", "run", "only while a task runs (actor::TASKS_CHANGED wakes it): captures the screen every 350 ms to spot changes, since a second desktop-capture stream for change notices would compete with the recorder's and the game's"),
         ("eyes.rs", "wait_for_change", "a condvar wakes on a screen change; the 250 ms cap lets it check cancel and the deadline"),
         ("eyes.rs", "wait_quiet", "waits for the screen to stay unchanged for a while, sleeping at most 100 ms between checks for stop"),
         ("game.rs", "run", "waits on the screen stream for its next picture; sleeps briefly only where there is no stream, and paces play steps"),
@@ -47,9 +139,7 @@ mod tests {
         ("home/discover.rs", "survey", "measuring tool run only by hand (--home-scan): a recv_timeout bounds the search window"),
         ("home/drivers/hue.rs", "pair", "asks the bridge every second until its link button is pressed; the bridge only answers when asked"),
         ("home/drivers/nanoleaf.rs", "pair", "asks the panel every 1.5 s until its pairing button is held; the device only answers when asked"),
-        ("home/mod.rs", "wait_until_said", "polls every 50 ms for Pano's voice to start and end on a line, and for its reading time"),
-        ("hotkey.rs", "watch", "reads the Escape key's state every 15 ms, so the key is watched without taking it from the program in front"),
-        ("hotkey.rs", "watch_escape_while", "reads the Escape key's state every 15 ms while a ring sounds, watching the key without taking it"),
+        ("hotkey.rs", "read_key", "only where the system's notice of Escape can't be had (macOS before Input Monitoring is allowed, Linux without XInput 2.1): reads the key every 15 ms while Pano acts or a ring sounds, asleep otherwise"),
         ("ingame.rs", "check", "check run only by hand: draws a test picture in the overlay every 16 ms for the seconds asked"),
         ("interruptions/mod.rs", "start", "a condvar wakes the scheduler on changes; it sleeps until the next alert, a minute at most, so a clock change is noticed"),
         ("link.rs", "quit_running", "pings the other copy's socket every 200 ms until it stops answering, meaning that copy has ended"),
@@ -57,7 +147,6 @@ mod tests {
         ("llm.rs", "send_tries", "backs off a failed or rate-limited request, doubling the delay, 3 retries at most"),
         ("main.rs", "main", "hand-run commands only: --record waits for the recorder to finish, --frame-bench times captures"),
         ("media.rs", "duck_while_talking", "steps the fade every 40 ms while sound is turned down; otherwise parked until a clip or the player wakes it"),
-        ("media.rs", "show_when_anything_plays", "on Windows waits for the system's media notice; elsewhere reads what's playing once a second"),
         ("media.rs", "show_when_it_plays", "reads what's playing every 0.7 s, for a short while after a task asks to play something"),
         ("media.rs", "watch", "reads what's playing every second while the player shows, for its line and to close it when sound ends"),
         ("neural/awake.rs", "pulses", "submits small graphics work every 5 ms while someone speaks to keep the card's clock up; parked otherwise"),
@@ -72,13 +161,13 @@ mod tests {
         ("selftest.rs", "tap_test", "self-test run only by hand (--tap-test): prints the cursor every 50 ms after a click"),
         ("skill.rs", "bench", "measuring tool run only by hand: times captures and waits 2 ms for a fresh picture"),
         ("skill.rs", "play", "paces game steps to the skill's step time; while paused, looks every 200 ms for the game to be in front"),
-        ("skip_ads.rs", "run", "on macOS looks at the front app's buttons every second for a skip button; the wake channel starts and stops it"),
+        ("skip_ads.rs", "run", "on macOS, while sound plays (Core Audio's notice wakes it) and a browser is in front, looks for a Skip button every second: browsers don't reliably say when part of a page appears"),
         ("stop_signs/look.rs", "close_tab", "holds Escape until the window leaves full screen, checking every 100 ms, 3 s at most"),
         ("stream.rs", "run", "a recv_timeout is the stall deadline; the model's pieces arrive on the channel"),
         ("takeover.rs", "check", "check run only by hand (--takeover-check): waits the seconds asked for a real key press"),
         ("telemetry.rs", "start_counting", "Panoram can stay open for days: looks every 15 minutes whether a new day needs counting"),
         ("tester/censor.rs", "run", "a condvar wakes on a new picture to censor; the 250 ms timeout rechecks stop and the request"),
-        ("tester/events.rs", "watch_loop", "polls running programs and windows every 1 s (100 ms just after input); every 500 ms while not recording"),
+        ("tester/events.rs", "watch_loop", "while recording, lists running programs every 1 s (100 ms just after input): no notice of a program starting without administrator rights; asleep on member::CHANGED while not recording"),
         ("tester/keyframes.rs", "write_loop", "a recv_timeout wakes every 500 ms to answer a checkpoint request; frames arrive on the channel"),
         ("tester/mod.rs", "shutdown", "as Panoram closes, checks every 20 ms for the clip to finish (2 s at most) and sealing to end (10 s)"),
         ("tester/os/linux.rs", "start", "checks the X connection for events every 2 ms (non-blocking, to see quit); checks the keyboard's field 10 times a second"),
@@ -86,16 +175,14 @@ mod tests {
         ("tester/os/windows.rs", "watch_focus", "backup check of the field with the keyboard every 250 ms, beside the focus hooks"),
         ("tester/record.rs", "record_loop", "paces captures at the monitor's rate (or a slower look when idle); retries input or a clip after 5 s"),
         ("tester/upload.rs", "dry_run", "tool run only by hand (--tester-dry): waits up to 120 s for clips to finish sealing"),
-        ("tester/upload.rs", "upload_loop", "waits out the retry interval in 500 ms steps, ending early when the upload-now flag is set; plain poll of a flag"),
+        ("tester/upload.rs", "upload_loop", "waits for UPLOAD_NOW (a clip sealed, sentences kept, terms agreed); the timeout retries a failed or held-back upload after 30 s, or prunes sent clips after 30 minutes"),
         ("touch.rs", "keep_cursor", "Windows parks the cursor a few ms after a gesture: watches 200 ms for that, then puts the cursor back"),
         ("touch.rs", "pen_taps", "paces pen hover, down and up so the target program sees each tap"),
         ("touch.rs", "post_scroll", "paces posted wheel messages 20 ms apart so the window sees each notch"),
         ("uncover.rs", "spawn", "looks about every 0.9 s whether the bar covers the sign-in code or the text box being typed in"),
         ("updater.rs", "remove_leftovers", "retries deleting the old version's files every 500 ms while its process may still be exiting, 10 tries"),
         ("voice.rs", "spawn", "recv_timeout checks running and bounds a streamed reply; every 15 ms while playing, checks for a hush or newer answer"),
-        ("voices.rs", "voice_now", "checks every 50 ms whether the British voice download is done, for a few seconds at most; plain poll of a flag"),
         ("whisper.rs", "compare", "measuring tool run only by hand (--speech-compare): idle pauses and pokes as the listener does"),
-        ("widgets/checkout.rs", "run", "drains the window's messages and sleeps 16 ms; plain poll of the message queue"),
     ];
 
     /// The text with comments, strings and character literals blanked (newlines kept), so braces
@@ -214,7 +301,7 @@ mod tests {
         let mut found: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut stack: Vec<(Block, usize)> = vec![];
         let (mut head, mut line) = (0, 1);
-        let waits = ["sleep(", ".recv_timeout(", ".wait_timeout(", ".wait_timeout_while("];
+        let waits = ["sleep(", ".recv_timeout(", ".wait_timeout(", ".wait_timeout_while(", ".wait_timeout_until("];
         for i in 0..b.len() {
             match b[i] {
                 b'\n' => line += 1,

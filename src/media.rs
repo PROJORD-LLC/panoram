@@ -135,20 +135,17 @@ pub fn close() {
 static DISMISSED: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 /// Brings the player up by itself whenever something with a start and an end starts playing in
-/// any app. On Windows it waits for the system to say what's playing changed; elsewhere it reads
-/// what's playing once a second (the same rate the player reads it while showing). Runs until
-/// `running` goes false.
+/// any app. It waits for the system's notice that what's playing changed ([`changes`]), and runs
+/// until `running` goes false (seen at the next notice).
 pub fn show_when_anything_plays(running: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new().name("media-start".into()).spawn(move || {
-        let changes = sys::changes();
+        let Some(changes) = sys::changes() else {
+            crate::logs::append("media", "no notice of what's playing here: the player shows only when asked");
+            return;
+        };
         while running.load(Ordering::Relaxed) {
-            match &changes {
-                Some(rx) => {
-                    if rx.recv().is_err() {
-                        return;
-                    }
-                }
-                None => std::thread::sleep(Duration::from_secs(1)),
+            if changes.recv().is_err() {
+                return;
             }
             if !running.load(Ordering::Relaxed) || crate::clip::active() {
                 continue;
@@ -463,7 +460,8 @@ pub fn playing_app() -> Option<String> {
     sys::now(false).filter(|n| n.playing).map(|n| n.app)
 }
 
-/// A message each time what's playing changes, where the system says (Windows); None elsewhere.
+/// A message each time what's playing changes: Windows' media sessions, MPRIS through playerctl
+/// on Linux, Music's and Spotify's own notices on macOS. None when that can't be had.
 pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
     sys::changes()
 }
@@ -878,9 +876,31 @@ mod sys {
         let _ = run(&args);
     }
 
-    /// No event for changes here: what's playing is read once a second instead.
+    /// A message each time a player starts, pauses, stops or plays something else: playerctl
+    /// follows MPRIS's own notices. None without playerctl.
     pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
-        None
+        use std::io::BufRead;
+        if !crate::other_apps::reachable() {
+            return None;
+        }
+        let mut child = Command::new("playerctl")
+            .args(["--all-players", "--follow", "metadata", "--format", "{{playerName}}\t{{status}}\t{{title}}"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let out = child.stdout.take()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("media-follow".into()).spawn(move || {
+            for _ in std::io::BufReader::new(out).lines() {
+                if tx.send(()).is_err() {
+                    break;
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        });
+        Some(rx)
     }
 
     pub fn duck(app: &str, share: f32) -> bool {
@@ -964,9 +984,42 @@ mod sys {
         let _ = osa(&format!("tell application \"{a}\" to {cmd}"));
     }
 
-    /// No event for changes here: what's playing is read once a second instead.
+    /// A message each time Music or Spotify starts, pauses, stops or plays something else: each
+    /// posts a distributed notice then, taken on the main thread's run loop.
     pub fn changes() -> Option<std::sync::mpsc::Receiver<()>> {
-        None
+        use std::ffi::{c_char, c_void};
+        type Callback = extern "C" fn(center: *const c_void, observer: *mut c_void, name: *const c_void, object: *const c_void, info: *const c_void);
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFNotificationCenterGetDistributedCenter() -> *const c_void;
+            fn CFNotificationCenterAddObserver(center: *const c_void, observer: *const c_void, callback: Callback, name: *const c_void, object: *const c_void, behavior: isize);
+            fn CFStringCreateWithCString(alloc: *const c_void, text: *const c_char, encoding: u32) -> *const c_void;
+            fn CFRelease(v: *const c_void);
+        }
+        /// kCFStringEncodingUTF8, CFNotificationSuspensionBehaviorDeliverImmediately
+        const UTF8: u32 = 0x0800_0100;
+        const DELIVER_IMMEDIATELY: isize = 4;
+        extern "C" fn changed(_center: *const c_void, observer: *mut c_void, _name: *const c_void, _object: *const c_void, _info: *const c_void) {
+            // The observer is the sender, kept for as long as Panoram runs.
+            let tx = unsafe { &*(observer as *const std::sync::mpsc::Sender<()>) };
+            let _ = tx.send(());
+        }
+        if !crate::other_apps::reachable() {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let observer = Box::into_raw(Box::new(tx)) as usize;
+        dispatch2::DispatchQueue::main().exec_async(move || unsafe {
+            let center = CFNotificationCenterGetDistributedCenter();
+            for name in [c"com.apple.Music.playerInfo", c"com.spotify.client.PlaybackStateChanged"] {
+                let name = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8);
+                if !name.is_null() {
+                    CFNotificationCenterAddObserver(center, observer as *const c_void, changed, name, std::ptr::null(), DELIVER_IMMEDIATELY);
+                    CFRelease(name);
+                }
+            }
+        });
+        Some(rx)
     }
 
     pub fn duck(app: &str, share: f32) -> bool {

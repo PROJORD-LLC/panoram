@@ -307,24 +307,16 @@ pub fn after_speech(sound: Sound, expect_speech: bool) {
     }
     let _ = std::thread::Builder::new().name("chime-after".into()).spawn(move || {
         let speaking = crate::voice::speaking_now;
+        let speech = &crate::voice::SPEECH;
         if expect_speech && crate::voice::live() {
             // The first sentence is made before it's heard.
-            let until = std::time::Instant::now() + SPEECH_START;
-            while !speaking() && std::time::Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            speech.wait_timeout_until(SPEECH_START, speaking);
         }
-        // Quiet for a moment, not just a gap between two lines.
+        // Quiet for a moment, not just a gap between two lines: words starting again within it
+        // start the wait over.
         let until = std::time::Instant::now() + SPEECH_MAX;
-        let mut quiet = std::time::Instant::now();
-        while std::time::Instant::now() < until {
-            if speaking() {
-                quiet = std::time::Instant::now();
-            } else if quiet.elapsed() >= QUIET {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let left = || until.saturating_duration_since(std::time::Instant::now());
+        while speech.wait_timeout_until(left(), || !speaking()) && speech.wait_timeout_until(QUIET.min(left()), speaking) && !left().is_zero() {}
         let _ = play_now(sound);
     });
 }

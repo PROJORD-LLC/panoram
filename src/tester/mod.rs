@@ -169,7 +169,7 @@ static LEFT: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 static SHUT_DONE: AtomicBool = AtomicBool::new(false);
 /// A clip was just finished: upload it now.
-static UPLOAD_NOW: AtomicBool = AtomicBool::new(false);
+static UPLOAD_NOW: crate::waits::Signal = crate::waits::Signal::new();
 
 /// Called as Panoram closes: waits (up to two seconds) for the clip being recorded to be finished.
 pub fn shutdown() {
@@ -211,7 +211,7 @@ fn queue_prepare(dir: PathBuf, meta: serde_json::Value, key: [u8; 32]) {
                 }
                 PREPARING.fetch_sub(1, Ordering::Relaxed);
                 forget_pending();
-                UPLOAD_NOW.store(true, Ordering::Relaxed);
+                UPLOAD_NOW.notify();
             }
         });
         tx

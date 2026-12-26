@@ -60,7 +60,7 @@ pub fn renew(agreement: &crate::agreement::Receipt) -> Result<()> {
             s.terms = TERMS_VERSION;
         }
     });
-    UPLOAD_NOW.store(true, Ordering::Relaxed);
+    UPLOAD_NOW.notify();
     Ok(())
 }
 
@@ -148,8 +148,16 @@ pub(super) fn with<R>(save: bool, f: impl FnOnce(&mut Option<State>) -> R) -> R 
             }
         }
     }
+    drop(g);
+    if save {
+        CHANGED.notify();
+    }
     r
 }
+
+/// Notified when the member's state changes (joined, terms, paused), and when Panoram sleeps,
+/// wakes, or is turned on or off: what waits for recording to be possible wakes (events.rs).
+pub(super) static CHANGED: crate::waits::Signal = crate::waits::Signal::new();
 
 pub fn joined() -> bool {
     with(false, |s| s.as_ref().is_some_and(|s| !s.token.is_empty() || s.token_stored))
@@ -191,6 +199,7 @@ pub(super) static ASLEEP: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 pub fn set_asleep(on: bool) {
     ASLEEP.store(on, std::sync::atomic::Ordering::Relaxed);
+    CHANGED.notify();
 }
 
 /// Asleep, or not on at all: recording holds. The terms promise recording only while Panoram is
@@ -207,12 +216,14 @@ pub struct Awake;
 
 pub fn awake() -> Awake {
     AWAKE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    CHANGED.notify();
     Awake
 }
 
 impl Drop for Awake {
     fn drop(&mut self) {
         AWAKE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        CHANGED.notify();
     }
 }
 

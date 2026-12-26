@@ -66,8 +66,16 @@ static SESSION: Mutex<Option<Access>> = Mutex::new(None);
 static SIGNED_IN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn set_signed_in(on: bool) {
-    SIGNED_IN.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    let was = SIGNED_IN.swap(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    if was != 0 && (was == 2) != on {
+        SYNC.notify();
+    }
 }
+
+/// Wakes the threads that keep this computer in step with the Projord account
+/// (account_settings.rs, connectors/in_account.rs): someone signed in or out here, or a change
+/// here should go up now.
+pub static SYNC: crate::waits::Signal = crate::waits::Signal::new();
 
 /// Whether someone is signed in on this computer. Cheap after the first call.
 pub fn is_signed_in() -> bool {

@@ -90,11 +90,22 @@ pub(crate) fn open_for_test(on: bool) {
 
 /// The bar made room for it here (screen pixels), or None while the bar is moving.
 pub fn place(rect: Option<(i32, i32, i32, i32)>) {
-    if let Ok(mut o) = OPEN.lock() {
-        if let Some(o) = o.as_mut() {
+    let moved = OPEN.lock().is_ok_and(|mut o| match o.as_mut() {
+        Some(o) if o.rect != rect => {
             o.rect = rect;
+            true
         }
+        _ => false,
+    });
+    if moved {
+        nudge();
     }
+}
+
+/// Wakes the checkout's window to look at what changed: its room, or closing.
+fn nudge() {
+    #[cfg(windows)]
+    imp::nudge();
 }
 
 fn rect() -> Option<(i32, i32, i32, i32)> {
@@ -106,6 +117,7 @@ pub fn close() -> bool {
     let was = OPEN.lock().ok().and_then(|mut o| o.take());
     if let Some(o) = &was {
         o.closed.store(true, Ordering::SeqCst);
+        nudge();
     }
     crate::overlay::wake();
     was.is_some()
@@ -160,6 +172,17 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     struct Win(HWND);
+
+    /// The checkout's window while it's up, for [`nudge`].
+    static WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    /// Posts the window a message, so its loop wakes and looks again.
+    pub fn nudge() {
+        let h = WINDOW.load(Ordering::SeqCst);
+        if h != 0 {
+            unsafe { PostMessageW(h as HWND, WM_APP, 0, 0) };
+        }
+    }
 
     impl HasWindowHandle for Win {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
@@ -242,11 +265,8 @@ mod imp {
                 .map_err(|e| anyhow!("{e}"))?;
             let mut shown: Option<(i32, i32, i32, i32)> = None;
             let mut msg: MSG = std::mem::zeroed();
+            WINDOW.store(hwnd as isize, Ordering::SeqCst);
             loop {
-                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
                 if closed.load(Ordering::SeqCst) {
                     break;
                 }
@@ -278,8 +298,19 @@ mod imp {
                     }
                     shown = want;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                // Asleep until a message comes: the web view's own (a page loaded, a key typed),
+                // or a nudge (a new room, closing).
+                if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
             }
+            WINDOW.store(0, Ordering::SeqCst);
             drop(view);
             DestroyWindow(hwnd);
             Ok(())

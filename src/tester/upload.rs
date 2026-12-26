@@ -276,106 +276,114 @@ pub(super) fn upload(p: &Pending, token: &str) -> std::result::Result<Option<Str
     Ok(None)
 }
 
-/// Sends each finished clip as soon as it's ready (and retries failed ones every half minute).
-/// Afterwards only its picture and description stay here, for a week.
+/// Sends each finished clip as soon as it's ready (UPLOAD_NOW: a clip sealed, sentences kept,
+/// the terms agreed to), and retries failed ones every half minute. Afterwards only its picture
+/// and description stay here, for a week.
 pub(super) fn upload_loop() {
-    let mut wait = Duration::ZERO;
     loop {
-        let t = Instant::now();
-        while t.elapsed() < wait && !UPLOAD_NOW.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(500));
+        let seen = UPLOAD_NOW.seen();
+        let wait = upload_round();
+        UPLOAD_NOW.wait_timeout(seen, wait);
+    }
+}
+
+/// How long [`upload_loop`] waits for UPLOAD_NOW before trying again: after a failure or while
+/// something holds uploads back, the retry time; with nothing to send, long enough only to
+/// prune sent clips in time.
+const RETRY: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(30 * 60);
+
+/// Sends what's due, once. Returns how long to wait before the next round.
+fn upload_round() -> Duration {
+    prune_sent();
+    let Some((token, refused)) = with(false, |s| s.as_ref().map(|s| (s.token.clone(), s.refused.clone()))) else {
+        set_upload(None);
+        return IDLE;
+    };
+    // Nothing goes up under terms the member hasn't agreed to; it waits here until they do.
+    // Nor without the token (the credential store can't be read this session).
+    // Nor while the account is set to be deleted: it waits here until the account is kept.
+    if refused.is_some() || !terms_current() || token.is_empty() || account_held() {
+        return RETRY;
+    }
+    let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
+    if due.is_empty() {
+        set_upload(None);
+        return IDLE;
+    }
+    for p in due {
+        set_upload(Some(format!("sending {}", p.program)));
+        let dir = folder().join(&p.id);
+        // A clip from before locking is sealed first, like a new one.
+        if !sealed(&dir) {
+            let plain = std::fs::read_to_string(dir.join("meta.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+            let done = match plain {
+                Some(meta) => lock::To::projord().and_then(|to| prepare(&dir, meta, None, &to)),
+                None => Err(anyhow!("its description can't be read")),
+            };
+            forget_pending();
+            if let Err(e) = done {
+                crate::logs::append("train", &format!("couldn't seal {}: {e:#}", p.id));
+                continue;
+            }
         }
-        UPLOAD_NOW.store(false, Ordering::Relaxed);
-        wait = Duration::from_secs(30);
-        prune_sent();
-        let Some((token, refused)) = with(false, |s| s.as_ref().map(|s| (s.token.clone(), s.refused.clone()))) else {
-            set_upload(None);
-            continue;
-        };
-        // Nothing goes up under terms the member hasn't agreed to; it waits here until they do.
-        // Nor without the token (the credential store can't be read this session).
-        // Nor while the account is set to be deleted: it waits here until the account is kept.
-        if refused.is_some() || !terms_current() || token.is_empty() || account_held() {
-            continue;
-        }
-        let due: Vec<Pending> = pending().into_iter().filter(|p| !p.sent).collect();
-        if due.is_empty() {
-            set_upload(None);
-            continue;
-        }
-        for p in due {
-            set_upload(Some(format!("sending {}", p.program)));
-            let dir = folder().join(&p.id);
-            // A clip from before locking is sealed first, like a new one.
-            if !sealed(&dir) {
-                let plain = std::fs::read_to_string(dir.join("meta.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
-                let done = match plain {
-                    Some(meta) => lock::To::projord().and_then(|to| prepare(&dir, meta, None, &to)),
-                    None => Err(anyhow!("its description can't be read")),
-                };
+        let p = pending().into_iter().find(|q| q.id == p.id).unwrap_or(p);
+        match upload(&p, &token) {
+            Ok(kept) => {
                 forget_pending();
-                if let Err(e) = done {
-                    crate::logs::append("train", &format!("couldn't seal {}: {e:#}", p.id));
+                if !dir.exists() {
+                    // Deleted while it was uploading: delete it from the service too.
+                    if let Err(e) = unsend(&p.id) {
+                        crate::logs::append("train", &format!("couldn't delete {} after its upload: {e:#}", p.id));
+                    }
                     continue;
                 }
-            }
-            let p = pending().into_iter().find(|q| q.id == p.id).unwrap_or(p);
-            match upload(&p, &token) {
-                Ok(kept) => {
-                    forget_pending();
-                    if !dir.exists() {
-                        // Deleted while it was uploading: delete it from the service too.
-                        if let Err(e) = unsend(&p.id) {
-                            crate::logs::append("train", &format!("couldn't delete {} after its upload: {e:#}", p.id));
-                        }
-                        continue;
+                match kept {
+                    Some(reason) => {
+                        // Couldn't teach anything: the service didn't keep it.
+                        let _ = std::fs::remove_dir_all(&dir);
+                        crate::logs::append("train", &format!("{} wasn't kept: {reason}", p.id));
                     }
-                    match kept {
-                        Some(reason) => {
-                            // Couldn't teach anything: the service didn't keep it.
-                            let _ = std::fs::remove_dir_all(&dir);
-                            crate::logs::append("train", &format!("{} wasn't kept: {reason}", p.id));
+                    None => {
+                        for f in FILES.into_iter().filter(|f| *f != "meta.json") {
+                            let _ = std::fs::remove_file(dir.join(f));
                         }
-                        None => {
-                            for f in FILES.into_iter().filter(|f| *f != "meta.json") {
-                                let _ = std::fs::remove_file(dir.join(f));
+                        let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
+                        let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
+                        with(true, |s| {
+                            if let Some(s) = s.as_mut() {
+                                s.sent_bytes += p.bytes;
+                                s.sent_clips += 1;
                             }
-                            let marker = serde_json::json!({ "bytes": p.bytes, "sent_unix": now_s() });
-                            let _ = std::fs::write(dir.join("sent.json"), marker.to_string());
-                            with(true, |s| {
-                                if let Some(s) = s.as_mut() {
-                                    s.sent_bytes += p.bytes;
-                                    s.sent_clips += 1;
-                                }
-                            });
-                            crate::logs::append("train", &format!("sent {} ({} bytes)", p.id, p.bytes));
-                        }
+                        });
+                        crate::logs::append("train", &format!("sent {} ({} bytes)", p.id, p.bytes));
                     }
-                    forget_pending();
                 }
-                Err((status, msg)) => {
-                    crate::logs::append("train", &format!("upload of {} failed: {status} {msg}", p.id));
-                    match status {
-                        // Not a member any more, or not accepted from where the computer is now.
-                        401 | 451 => {
-                            with(true, |s| {
-                                if let Some(s) = s.as_mut() {
-                                    s.refused = Some(msg.clone());
-                                }
-                            });
-                        }
-                        // Today's limit: try again later.
-                        429 => set_upload(Some(msg)),
-                        _ => set_upload(Some(format!("sending failed, trying again soon ({msg})"))),
-                    }
-                    break;
-                }
+                forget_pending();
             }
-        }
-        if live().upload.as_deref().is_some_and(|u| u.starts_with("sending ")) {
-            set_upload(None);
+            Err((status, msg)) => {
+                crate::logs::append("train", &format!("upload of {} failed: {status} {msg}", p.id));
+                match status {
+                    // Not a member any more, or not accepted from where the computer is now.
+                    401 | 451 => {
+                        with(true, |s| {
+                            if let Some(s) = s.as_mut() {
+                                s.refused = Some(msg.clone());
+                            }
+                        });
+                    }
+                    // Today's limit: try again later.
+                    429 => set_upload(Some(msg)),
+                    _ => set_upload(Some(format!("sending failed, trying again soon ({msg})"))),
+                }
+                break;
+            }
         }
     }
+    if live().upload.as_deref().is_some_and(|u| u.starts_with("sending ")) {
+        set_upload(None);
+    }
+    RETRY
 }
 
 /// Sent clips older than a week leave the list.

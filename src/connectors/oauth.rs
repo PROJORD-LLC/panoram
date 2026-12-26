@@ -449,7 +449,7 @@ const PAGE_HEAD: &str = "<!doctype html><meta charset=utf-8><title>Panoram</titl
 
 /// The whole browser sign-in for a service whose server answered `challenge`. Saves the tokens
 /// under `id`. `cancel` stops the wait.
-pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized) -> Result<()> {
     let mut plan = discover(server_url, challenge)?;
     // More access asked for: what was granted before, and what's asked for now.
     if challenge.insufficient_scope {
@@ -471,24 +471,22 @@ pub fn sign_in(id: &str, server_url: &str, challenge: &Unauthorized, cancel: &st
     let state = random_text(24);
     crate::connect::open_page(&authorize_url(&plan, &client_id, &redirect, &challenge_hash, &state));
 
-    listener.set_nonblocking(true)?;
+    // Waits on the return address until the browser comes back to it. At the time limit a
+    // connection of Panoram's own wakes the wait, which then ends; finishing first ends that timer.
     let started = Instant::now();
-    let code = loop {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            bail!("stopped");
+    let (_finished, limit) = std::sync::mpsc::channel::<()>();
+    let address = listener.local_addr()?;
+    let _ = std::thread::Builder::new().name("sign-in-limit".into()).spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = limit.recv_timeout(SIGN_IN_WAIT) {
+            let _ = std::net::TcpStream::connect(address);
         }
-        if started.elapsed() > SIGN_IN_WAIT {
+    });
+    let code = loop {
+        let accepted = listener.accept();
+        if started.elapsed() >= SIGN_IN_WAIT {
             bail!("the sign-in wasn't finished in time");
         }
-        let (mut stream, _) = match listener.accept() {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        stream.set_nonblocking(false)?;
+        let (mut stream, _) = accepted?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut line = String::new();
         let _ = BufReader::new(&stream).read_line(&mut line);

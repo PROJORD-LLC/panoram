@@ -1,6 +1,7 @@
-//! Tier 1 "Eyes": non-AI frame-change detection. Captures a tiny grayscale thumbnail of the
-//! primary screen a few times a second and diffs it against the previous frame. No tokens, no
-//! network: it only tells the rest of the program *when* the screen changed.
+//! Tier 1 "Eyes": non-AI frame-change detection. While a task runs, captures a tiny grayscale
+//! thumbnail of the primary screen a few times a second and diffs it against the previous frame;
+//! otherwise it sleeps until a task begins (actor.rs `TASKS_CHANGED`). No tokens, no network: it
+//! only tells the rest of the program *when* the screen changed. Only tasks ask it (agent.rs).
 
 use crate::screen;
 use crate::ui_state::UiHandle;
@@ -68,6 +69,13 @@ impl Eyes {
         ui.log("Watching the screen for changes (on this computer, no AI).");
 
         while running.load(Ordering::Relaxed) {
+            let seen = crate::actor::TASKS_CHANGED.seen();
+            if !crate::actor::any_running() {
+                // A change from before the task isn't one the task made.
+                prev = None;
+                crate::actor::TASKS_CHANGED.wait(seen);
+                continue;
+            }
             let t0 = Instant::now();
             if let Ok(mut img) = monitor.capture_image() {
                 crate::screen::leave_out_bar(&mut img, monitor.x().unwrap_or(0), monitor.y().unwrap_or(0));

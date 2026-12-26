@@ -137,6 +137,7 @@ pub fn step(local: impl FnOnce() -> Values) -> Vec<(String, Value)> {
         if observe(&mut s.kept, &local, &skip, crate::now::millis()) {
             save(&s.kept);
             SOON.store(true, Ordering::SeqCst);
+            crate::account::SYNC.notify();
         }
         incoming
     })
@@ -248,6 +249,7 @@ pub fn start() {
         let mut last: Option<Instant> = None;
         let mut was_in = false;
         loop {
+            let seen = crate::account::SYNC.seen();
             let signed_in = crate::account::is_signed_in();
             let due = last.is_none_or(|t| t.elapsed() >= SYNC_EVERY) || (signed_in && !was_in) || SOON.swap(false, Ordering::SeqCst);
             if signed_in && due {
@@ -257,7 +259,9 @@ pub fn start() {
                 last = Some(Instant::now());
             }
             was_in = signed_in;
-            std::thread::sleep(Duration::from_secs(5));
+            // Until the next sync is due, or someone signs in or out, or a change here should go up.
+            let next = last.map_or(SYNC_EVERY, |t| SYNC_EVERY.saturating_sub(t.elapsed()));
+            crate::account::SYNC.wait_timeout(seen, next);
         }
     });
 }

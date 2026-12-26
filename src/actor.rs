@@ -212,6 +212,15 @@ pub struct Task {
 static TASKS: Mutex<Vec<Task>> = Mutex::new(Vec::new());
 static RUNNING: AtomicU64 = AtomicU64::new(0);
 
+/// Notified when a task begins or ends, and when Pano is turned off (eyes.rs watches the screen
+/// only while a task runs).
+pub static TASKS_CHANGED: crate::waits::Signal = crate::waits::Signal::new();
+
+/// Whether any task is running now, on any lane.
+pub fn any_running() -> bool {
+    RUNNING.load(Ordering::SeqCst) != 0
+}
+
 fn unix_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -239,6 +248,7 @@ pub fn task_begin(request: &str, actor: Option<&str>) -> u64 {
         });
     }
     RUNNING.store(id, Ordering::SeqCst);
+    TASKS_CHANGED.notify();
     crate::hotkey::task_started();
     id
 }
@@ -282,6 +292,7 @@ pub fn task_end(id: u64, outcome: &str) {
     // Another task still running side by side becomes the newest (plan AA).
     let newest = TASKS.lock().ok().and_then(|t| t.iter().rev().find(|t| t.ended.is_none()).map(|t| t.id)).unwrap_or(0);
     let _ = RUNNING.compare_exchange(id, newest, Ordering::SeqCst, Ordering::SeqCst);
+    TASKS_CHANGED.notify();
 }
 
 /// A sign from the system, after one of Pano's steps (stop_signs::KINDS).

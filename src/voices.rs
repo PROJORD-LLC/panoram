@@ -236,7 +236,9 @@ pub struct Model {
     dir: PathBuf,
     /// When British pronunciation was last asked for while missing, and whether its download is
     /// running ([`GB_FILES`]).
-    gb_fetch: Arc<Mutex<(Option<std::time::Instant>, bool)>>,
+    /// When the British pronunciation's download last started and whether it's running; the
+    /// condvar wakes a line waiting for it when it ends.
+    gb_fetch: Arc<(Mutex<(Option<std::time::Instant>, bool)>, std::sync::Condvar)>,
 }
 
 /// A sentence turned into sound.
@@ -417,7 +419,7 @@ impl Model {
             gb: OnceLock::new(),
             others: Mutex::new(HashMap::new()),
             dir: dir.to_path_buf(),
-            gb_fetch: Arc::new(Mutex::new((None, false))),
+            gb_fetch: Arc::new((Mutex::new((None, false)), std::sync::Condvar::new())),
         })
     }
 
@@ -429,7 +431,7 @@ impl Model {
         if !info(voice).british || GB_FILES.iter().all(|(f, _)| self.dir.join(f).is_file()) {
             return voice;
         }
-        if let Ok(mut f) = self.gb_fetch.lock() {
+        if let Ok(mut f) = self.gb_fetch.0.lock() {
             let (last, running) = *f;
             if !running && last.is_none_or(|t| t.elapsed() > GB_RETRY) {
                 *f = (Some(std::time::Instant::now()), true);
@@ -442,9 +444,10 @@ impl Model {
                         Ok(()) => "British pronunciation downloaded".to_string(),
                         Err(e) => format!("British pronunciation not downloaded yet: {e:#}"),
                     });
-                    if let Ok(mut f) = state.lock() {
+                    if let Ok(mut f) = state.0.lock() {
                         f.1 = false;
                     }
+                    state.1.notify_all();
                 });
             }
         }
@@ -452,14 +455,11 @@ impl Model {
         if gb_ready(&self.dir) {
             return voice;
         }
-        loop {
-            let started = match self.gb_fetch.lock() {
-                Ok(f) if f.1 => f.0,
-                _ => None,
-            };
-            match started {
-                Some(t) if t.elapsed() < GB_WAIT => std::thread::sleep(std::time::Duration::from_millis(50)),
-                _ => break,
+        // Until the download ends, or GB_WAIT after it started.
+        if let Ok(f) = self.gb_fetch.0.lock() {
+            if let (Some(t), true) = *f {
+                let left = GB_WAIT.saturating_sub(t.elapsed());
+                let _ = self.gb_fetch.1.wait_timeout_while(f, left, |f| f.1);
             }
         }
         if gb_ready(&self.dir) {

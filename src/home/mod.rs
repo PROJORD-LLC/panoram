@@ -271,16 +271,11 @@ fn wait_until_said(line: &str) {
     let words = line.split_whitespace().count() as u64;
     let read = Duration::from_millis(1200 + words * 260);
     let started = Instant::now();
-    while started.elapsed() < Duration::from_millis(1500) && !crate::voice::speaking_now() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let speech = &crate::voice::SPEECH;
+    speech.wait_timeout_until(Duration::from_millis(1500), crate::voice::speaking_now);
     // A voice that never stops can't hold the search for ever.
-    while crate::voice::speaking_now() && started.elapsed() < read * 3 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    while started.elapsed() < read {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    speech.wait_timeout_until((read * 3).saturating_sub(started.elapsed()), || !crate::voice::speaking_now());
+    std::thread::sleep(read.saturating_sub(started.elapsed()));
 }
 
 /// Where the person lets Panoram on the network again, if they turned it down.

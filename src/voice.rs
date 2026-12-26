@@ -481,6 +481,10 @@ pub fn speaking_now() -> bool {
     SPEAKING_NOW.load(Ordering::Relaxed)
 }
 
+/// Notified whenever Pano's voice starts or stops making sound, and when Pano is turned off, so
+/// what waits for a line to be said wakes at once (chime.rs, engine/setup.rs, home/mod.rs).
+pub static SPEECH: crate::waits::Signal = crate::waits::Signal::new();
+
 /// When Pano's voice last went quiet: a question's wait for its answer counts from then.
 static WENT_QUIET: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -490,6 +494,7 @@ fn went_quiet() {
         *q = Some(Instant::now());
     }
     SPEAKING_NOW.store(false, Ordering::Relaxed);
+    SPEECH.notify();
 }
 
 /// When Pano's voice last went quiet; None if it hasn't spoken yet.
@@ -699,6 +704,7 @@ pub fn spawn(running: Arc<AtomicBool>, echo: Arc<Echo>) -> Speak {
                 echo.cut.store(false, Ordering::Relaxed);
                 echo.speaking.store(true, Ordering::Relaxed);
                 SPEAKING_NOW.store(true, Ordering::Relaxed);
+                SPEECH.notify();
                 let ctl = &sp.ctl;
                 // Full loudness, in case the last reply ended while it was faded down.
                 ctl.fade_to(1.0, 1.0);
@@ -901,6 +907,7 @@ pub fn play(echo: &Echo, samples: &[f32], words: &str) -> bool {
     echo.hush.store(false, Ordering::Relaxed);
     echo.cut.store(false, Ordering::Relaxed);
     echo.speaking.store(true, Ordering::Relaxed);
+    SPEECH.notify();
     ctl.fade_to(1.0, 1.0);
     ctl.push(samples, &[]);
     true

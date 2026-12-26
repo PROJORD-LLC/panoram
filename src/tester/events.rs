@@ -3,8 +3,9 @@
 //! window; the event says what connects them ("Photos opened a .jpg from Pictures"), which the
 //! trainer can't read from pixels.
 //!
-//! A thread lists the person's running programs (procs.rs): every second, and every 100 ms for
-//! the three seconds after a click or key the recorder kept. A program that wasn't running before
+//! While recording, a thread lists the person's running programs (procs.rs): every second, and
+//! every 100 ms for the three seconds after a click or key the recorder kept. Windows and Linux
+//! give no notice of a program starting without administrator rights, so the list is read. A program that wasn't running before
 //! becomes an event only when all of these hold:
 //!
 //! - it started within [`AFTER_INPUT`] of a click or key in a recorded frame (so never while
@@ -96,10 +97,12 @@ pub fn start() {
 fn watch_loop() {
     let mut t = Tracker::new(std::process::id());
     loop {
-        // Not recording at all: nothing is watched, and what's running is forgotten.
+        let seen = super::member::CHANGED.seen();
+        // Not recording at all: nothing is watched, and what's running is forgotten, until the
+        // member's state or Panoram's changes (member.rs CHANGED).
         if !super::active() || !super::events_agreed() || super::paused() || super::asleep() {
             t = Tracker::new(std::process::id());
-            std::thread::sleep(Duration::from_millis(500));
+            super::member::CHANGED.wait(seen);
             continue;
         }
         let input = LAST_INPUT.lock().unwrap_or_else(|e| e.into_inner()).clone();
