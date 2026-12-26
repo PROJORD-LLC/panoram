@@ -148,6 +148,7 @@ fn send_tries(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &V
             let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
             if relay {
                 crate::projord::read_headers(header("x-projord-usage-left").as_deref(), header("x-projord-usage-resets").as_deref());
+                crate::projord::note_answer();
             }
         }
         let text = resp
@@ -235,6 +236,11 @@ thread_local! {
 /// Training Program records as having decided what a sentence was (tester/said.rs).
 pub fn simple_answered_by() -> Option<String> {
     SIMPLE_BY.with(|b| b.borrow().clone())
+}
+
+/// Sets this thread's [`simple_answered_by`]: the answer came from a request made on another thread.
+pub fn set_simple_answered_by(by: Option<String>) {
+    SIMPLE_BY.with(|b| *b.borrow_mut() = by);
 }
 
 /// A simple request (understanding what was said, a short line) on Projord's AI.

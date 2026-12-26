@@ -91,6 +91,27 @@ fn fill(text: &str) -> String {
     text.replace("CONTROL_LIST", &list.join(", ")).replace("LANGUAGE_LIST", &langs).replace("VOICE_LIST", &voices)
 }
 
+/// How long the router on Projord's AI may take before this computer's router's best guess
+/// (local_router.rs [`Judged::guess`](crate::local_router::Judged::guess)) is taken instead and the
+/// late answer dropped (owner, Dec 25, 2026: "Can you speak Arabic?" waited 35 s while Projord's
+/// model started from cold). In the owner's logs to Dec 25 the router answered in 1.49 s at the
+/// median and 2.01 s at the 75th percentile, so about a quarter of its answers come too late and
+/// go to the guess.
+pub const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Runs `work` on its own thread and waits up to `deadline` for it. None: it was late, and its
+/// answer, when it comes, is dropped.
+pub fn within<T: Send + 'static>(deadline: std::time::Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let spawned = std::thread::Builder::new().name("router".into()).spawn(move || {
+        let _ = tx.send(work());
+    });
+    if spawned.is_err() {
+        return None;
+    }
+    rx.recv_timeout(deadline).ok()
+}
+
 pub fn classify(
     s: &RunSettings,
     recent: &[String],
@@ -376,6 +397,9 @@ pub(crate) const CASES: &[(&[&str], &[&str], &str, Option<&str>, &str)] = &[
 /// `--router-check [rounds]`: sends a fixed set of sentences (CASES) to Projord's AI with the
 /// router's instructions, as the app does after this computer's router. Prints right answers,
 /// times and token counts, and how many this computer's router is sure of on its own.
+/// `--router-check [rounds] [warm]`. With `warm`, Projord's model is woken first as Panoram wakes
+/// it when someone starts talking (projord/route.rs `warm_if_cold`), and the first sentence goes
+/// 2 seconds later, about when a spoken one would.
 pub fn check(rounds: usize) -> Result<String> {
     use crate::config::Config;
     fn label(i: &Intent) -> &'static str {
@@ -415,6 +439,14 @@ pub fn check(rounds: usize) -> Result<String> {
             local_sure += 1;
         }
     }
+    if std::env::args().nth(3).as_deref() == Some("warm") {
+        crate::projord::warm_if_cold("router check");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    let mut first_ms = None;
+    // Answers later than DEADLINE, which Panoram would replace with this computer's guess, and
+    // how many of those guesses would have been right.
+    let (mut late, mut late_guess_right, mut no_guess) = (0usize, 0usize, 0usize);
     for _ in 0..rounds {
         for (recent, unf, utt, busy, want) in CASES.iter() {
             let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
@@ -423,6 +455,23 @@ pub fn check(rounds: usize) -> Result<String> {
             let t = std::time::Instant::now();
             let r = llm::complete_text_reply(&s, &gate_system(), &user);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
+            first_ms.get_or_insert(ms);
+            if ms > DEADLINE.as_secs_f64() * 1000.0 {
+                late += 1;
+                let guess = crate::local_router::judge(utt, &recent, &unf, busy.is_some(), false, &Default::default()).and_then(|j| j.guess().map(|g| (g, j.quick)));
+                match guess {
+                    Some((g, quick)) => {
+                        let got = match g {
+                            crate::local_router::Guess::Command if quick => "quick",
+                            crate::local_router::Guess::Command => "complex",
+                            crate::local_router::Guess::Stop => "stop",
+                            crate::local_router::Guess::Ignore => "ignore",
+                        };
+                        late_guess_right += right(got, want) as usize;
+                    }
+                    None => no_guess += 1,
+                }
+            }
             total += 1;
             match r {
                 Ok((text, v)) => {
@@ -450,10 +499,12 @@ pub fn check(rounds: usize) -> Result<String> {
     let med = times.get(times.len() / 2).copied().unwrap_or(0.0);
     let p90 = times.get(times.len() * 9 / 10).copied().unwrap_or(0.0);
     Ok(format!(
-        "Projord's AI ({}), {} sentences x {rounds}:\n  right {ok}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call, errors {errors}\n  answered by: {models:?}\n  this computer's router sure of {local_sure}/{} on its own\n{diffs}\n",
+        "Projord's AI ({}), {} sentences x {rounds}:\n  right {ok}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call, errors {errors}\n  first answer in {:.0} ms\n  later than {:.1} s: {late} (this computer's guess taken instead; right in {late_guess_right}, no guess {no_guess})\n  answered by: {models:?}\n  this computer's router sure of {local_sure}/{} on its own\n{diffs}\n",
         s.model,
         CASES.len(),
         out_tokens as f64 / n as f64,
+        first_ms.unwrap_or(0.0),
+        DEADLINE.as_secs_f32(),
         CASES.len(),
     ))
 }
@@ -849,6 +900,20 @@ pub fn collapse_repeats(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Projord's router answering in time is used; a late one isn't waited for past the deadline.
+    #[test]
+    fn a_late_router_is_not_waited_for() {
+        use std::time::{Duration, Instant};
+        assert_eq!(super::within(Duration::from_millis(500), || 7), Some(7));
+        let at = Instant::now();
+        let late = super::within(Duration::from_millis(50), || {
+            std::thread::sleep(Duration::from_millis(400));
+            7
+        });
+        assert_eq!(late, None);
+        assert!(at.elapsed() < Duration::from_millis(300), "waited {:?}", at.elapsed());
+    }
+
     use super::{collapse_repeats, is_stop_phrase, obvious_command};
 
     /// The router sees what Pano just said, and is told a follow-up is about it.
