@@ -362,9 +362,7 @@ mod sys {
 
     const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
+    use crate::win32::wide;
 
     fn reg_string(root: HKEY, key: &str, name: &str) -> Option<String> {
         let (k, n) = (wide(key), wide(name));

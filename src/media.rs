@@ -815,19 +815,7 @@ mod sys {
     }
 
     pub fn process_name(pid: u32) -> String {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return String::new();
-            }
-            let mut buf = [0u16; 512];
-            let mut n = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n) != 0;
-            CloseHandle(h);
-            if ok { String::from_utf16_lossy(&buf[..n as usize]).rsplit('\\').next().unwrap_or("").to_string() } else { String::new() }
-        }
+        crate::win32::process_path(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default()
     }
 }
 

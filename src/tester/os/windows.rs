@@ -48,11 +48,11 @@ pub fn pid(w: Wid) -> u32 {
 }
 
 pub fn title(w: Wid) -> String {
-    crate::recorder::title(hwnd(w))
+    crate::win32::title(hwnd(w))
 }
 
 pub fn exe_path(w: Wid) -> Option<PathBuf> {
-    crate::recorder::exe_path(hwnd(w))
+    crate::win32::exe_path(hwnd(w))
 }
 
 pub fn app_name(exe: Option<&Path>, title: &str) -> String {
@@ -60,7 +60,7 @@ pub fn app_name(exe: Option<&Path>, title: &str) -> String {
 }
 
 pub fn client_rect(w: Wid) -> Option<Rect> {
-    crate::recorder::client_rect(hwnd(w))
+    crate::win32::client_rect(hwnd(w))
 }
 
 pub fn cursor_in(rect: Rect) -> Option<[f64; 2]> {
@@ -73,7 +73,7 @@ pub fn visible() -> Vec<Wid> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> i32 {
         let out = &mut *(l as *mut Vec<isize>);
-        if IsWindowVisible(h) != 0 && !crate::recorder::title(h).is_empty() {
+        if IsWindowVisible(h) != 0 && !crate::win32::title(h).is_empty() {
             out.push(h as isize);
         }
         1

@@ -108,7 +108,7 @@ mod imp {
     /// The key's name in Windows' key storage, for this user.
     fn name() -> Vec<u16> {
         let name = if CHECK.load(std::sync::atomic::Ordering::Relaxed) { "Panoram computer key check" } else { "Panoram computer key" };
-        name.encode_utf16().chain(std::iter::once(0)).collect()
+        crate::win32::wide(name)
     }
 
     struct Handle(usize);

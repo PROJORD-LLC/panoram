@@ -310,19 +310,7 @@ mod tests {
     }
 
     /// Linear resampling, to make the speakers' sound at the microphone's rate.
-    fn resample(x: &[f32], from: usize, to: usize) -> Vec<f32> {
-        let n = x.len() * to / from;
-        (0..n)
-            .map(|i| {
-                let p = i as f64 * from as f64 / to as f64;
-                let j = p as usize;
-                let f = (p - j as f64) as f32;
-                let a = x[j.min(x.len() - 1)];
-                let b = x[(j + 1).min(x.len() - 1)];
-                a + (b - a) * f
-            })
-            .collect()
-    }
+    use crate::playback::own::resample;
 
     fn power(x: &[f32]) -> f64 {
         x.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / x.len().max(1) as f64

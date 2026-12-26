@@ -2575,9 +2575,7 @@ mod imp {
         }
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use crate::win32::wide;
 
     unsafe fn work_area() -> Area {
         let mut r: RECT = std::mem::zeroed();

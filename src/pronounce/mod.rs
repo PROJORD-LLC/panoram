@@ -6,10 +6,6 @@
 //! tagger are read from the voice's folder instead of being built into the program, and unknown
 //! words go to Panoram's own small model.
 
-// Not used by the voice yet: the Kokoro engine comes next (part N).
-#![allow(dead_code, unused_imports)]
-
-pub mod abbrev;
 pub mod data;
 pub mod fallback;
 pub mod g2p;
