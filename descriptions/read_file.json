@@ -42,60 +42,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool reads data from specified file paths, automatically detecting formats, validating security-sensitive locations before access, and summarizing the contents with row counts and sample data.",
+  "fact": "This tool securely reads and summarizes the contents of a file by detecting sensitive paths, validating permissions, and returning a formatted preview of its data.",
   "fact_code_sha256": "257b35f12e82fa400f9ed5f686001b289157b8a9ac949b889713c2dd8bd182d4",
-  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
+  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-read_file-0"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "check-read_file-0": [
-        "I don't know the exact file paths that trigger a security warning, but I ask before running any command that could delete, install, or change files.",
-        "I don't know specific file paths that trigger warnings; I ask before running risky commands like deleting or installing programs, but I can't recall a fixed list.",
-        "I don't know the specific file paths that trigger a security warning."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, what specific file paths trigger a security warning before you read them?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I don't know the exact file paths that trigger a security warning, but I ask before running any command that could delete, install, or change files."
-          },
-          {
-            "right": false,
-            "answer": "I don't know specific file paths that trigger warnings; I ask before running risky commands like deleting or installing programs, but I can't recall a fixed list."
-          },
-          {
-            "right": false,
-            "answer": "I don't know the specific file paths that trigger a security warning."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Pano, what specific file paths trigger a security warning before you read them?",
-        "answer_has": [
-          ".ssh",
-          ".env",
-          "credentials.json"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }

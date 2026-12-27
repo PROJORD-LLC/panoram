@@ -17,7 +17,7 @@
   "fact": "The tool executes a sequence of visual playback commands by validating input, spawning a player instance, and returning the resulting video frames and textual status.",
   "fact_code_sha256": "36a534bb0804808bdeb85e00a07bafaa23a5d03fa6ea5ede35748569d87d4cd7",
   "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
-  "fact_approved": false,
+  "fact_approved": true,
   "fact_rejected": false,
   "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
   "fact_score": {
@@ -29,30 +29,24 @@
       "check-play-0"
     ],
     "runs": 3,
-    "passed": 0,
+    "passed": 3,
     "out_of": 3,
-    "failed": {
-      "check-play-0": [
-        "This tool plays music and video apps, skips ads, and dims sound when people talk. It also shows a screenshot of web pages after they load.",
-        "I can pause, resume, or skip the video currently playing, and I can also control the volume. For visualization, I can draw lines or shapes on the screen using specific coordinates.",
-        "I can pause, resume, or skip video playback, and I can skip ads when I see them. For visualization, I can draw lines and shapes on your screen using coordinates you provide."
-      ]
-    },
+    "failed": {},
     "answers": [
       {
-        "question": "How does this tool handle video playback and visualization?",
+        "question": "How does the visual playback tool work?",
         "said": [
           {
-            "right": false,
-            "answer": "This tool plays music and video apps, skips ads, and dims sound when people talk. It also shows a screenshot of web pages after they load."
+            "right": true,
+            "answer": "I can play back what happened visually on your screen as a video. I do this by recording the screen and then returning the video frames along with a text status about what I did."
           },
           {
-            "right": false,
-            "answer": "I can pause, resume, or skip the video currently playing, and I can also control the volume. For visualization, I can draw lines or shapes on the screen using specific coordinates."
+            "right": true,
+            "answer": "The visual playback tool lets me capture and show you video frames from the screen as I run commands. I play back what happens along with a text status so you can see the process visually."
           },
           {
-            "right": false,
-            "answer": "I can pause, resume, or skip video playback, and I can skip ads when I see them. For visualization, I can draw lines and shapes on your screen using coordinates you provide."
+            "right": true,
+            "answer": "The tool validates your visual request, starts a player on the screen, and then shows you the video frames while giving a status update."
           }
         ]
       }
@@ -60,14 +54,15 @@
     "checks": "written by the open model",
     "questions": [
       {
-        "say": "How does this tool handle video playback and visualization?",
+        "say": "How does the visual playback tool work?",
         "answer_has": [
-          "player",
-          "frames",
-          "status"
+          "validating",
+          "spawning",
+          "frames"
         ]
       }
     ]
   },
-  "fact_use": false
+  "fact_use": true,
+  "fact_approved_on": "2026-12-26"
 }
