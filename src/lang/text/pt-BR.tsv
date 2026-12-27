@@ -427,8 +427,6 @@ Okay, could you say your name once more?	Tudo bem, você pode dizer seu nome mai
 Got it. I'll say it that way from now on.	Entendi. A partir de agora vou falar assim.
 Sorry, I didn't catch that. Could you say it again?	Desculpe, não entendi. Pode repetir?
 Waiting for another task	Esperando outra tarefa
-This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	A conta deste computador tem {}, e sua outra conta tem {}. Qual plano devo manter? O outro para de renovar e funciona até acabar o que você pagou.
-Should I keep this computer's plan, or your other account's?	Mantenho o plano deste computador ou o da sua outra conta?
 I've opened the page to add your email.	Abri a página para adicionar seu e-mail.
 I've opened the page to add a passkey.	Abri a página para adicionar uma chave de acesso.
 I couldn't open a browser.	Não consegui abrir um navegador.
@@ -445,3 +443,5 @@ Paused until {}	Pausado até {}
 {} left, resets at {}	Resta {}, renova às {}
 {} left, resets tomorrow at {}	Resta {}, renova amanhã às {}
 {} left, back on {}	Resta {}, volta em {}
+You're signed in to Projord as {}. If that isn't you, I can use a different account.	Você entrou no Projord como {}. Se não for você, posso usar outra conta.
+This computer now uses your Projord account, {}. Your plan and credits moved with it.	Este computador agora usa sua conta do Projord, {}. Seu plano e seus créditos foram junto.

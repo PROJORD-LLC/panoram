@@ -175,6 +175,16 @@ pub fn device_key(account_id: &str, expected_id: &str) -> Option<[u8; 32]> {
     (key_id(&key) == expected_id).then_some(key)
 }
 
+/// Whether this computer holds a key for an account.
+pub fn has_key(account_id: &str) -> bool {
+    matches!(crate::vault::get(&vault_name(account_id)), Ok(Some(_)))
+}
+
+/// Forgets an account's key, once nothing needs it (one_account.rs `carry`).
+pub fn drop_key(account_id: &str) {
+    let _ = crate::vault::delete(&vault_name(account_id));
+}
+
 fn keep_key(account_id: &str, key: &[u8; 32]) -> Result<()> {
     crate::vault::set(&vault_name(account_id), &b64(key)).map_err(|e| anyhow!("{e}"))
 }
@@ -453,13 +463,15 @@ fn run_handoff(account_id: &str) -> Result<()> {
 
 // --- Telling the person ---------------------------------------------------------------------------
 
-/// What Pano says about the key.
+/// What Pano says about the key, or about this computer's account.
 #[derive(Debug, Clone, PartialEq)]
 enum Line {
     /// The account's first key was made here: its recovery code, shown once.
     Recovery(String),
     /// Connections wait for the key: the handoff's code, to check on the device that allows it.
     Waiting(String),
+    /// This computer moved to another account (one_account.rs).
+    Account(String),
 }
 
 /// Said when the account's first key is made here. The code shows under it.
@@ -470,8 +482,9 @@ pub const WAITING_LINE: &str =
     "To use your connections here, open wallet.projord.com on a device that has your key, and allow this code.";
 
 impl Line {
-    fn said(&self) -> &'static str {
+    fn said(&self) -> &str {
         match self {
+            Line::Account(line) => line,
             Line::Recovery(_) => RECOVERY_LINE,
             Line::Waiting(_) => WAITING_LINE,
         }
@@ -479,6 +492,7 @@ impl Line {
 
     fn shown(&self) -> String {
         match self {
+            Line::Account(line) => line.clone(),
             Line::Recovery(code) | Line::Waiting(code) => format!("{}\n{code}", self.said()),
         }
     }
@@ -502,6 +516,11 @@ fn tell(line: Line) {
     if TELLER.load(Ordering::SeqCst) {
         crate::moments::quiet();
     }
+}
+
+/// Says that this computer moved to another account, at the next quiet moment.
+pub fn say_soon(line: String) {
+    tell(Line::Account(line));
 }
 
 /// Called with the engine's voice (engine.rs, at start): lines about the key are shown and said

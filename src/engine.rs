@@ -252,7 +252,10 @@ fn controller(
     ui.log(format!("Started · Projord AI ({}) · router: this computer's, then Projord AI", settings.model));
     crate::llm::set_endpoint(&crate::projord::relay_url());
     // An account this computer made before the person signed in to their own joins it.
-    std::thread::spawn(crate::account::join_this_computer);
+    std::thread::spawn(|| {
+        crate::one_account::at_start();
+        crate::account::join_this_computer();
+    });
     // Projord's server keeps its card up while this conversation is open; going to sleep or being
     // turned off ends this function and tells it the conversation closed (projord/route.rs).
     let _conversation = crate::projord::ConversationGuard::new("Pano stopped listening");

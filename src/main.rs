@@ -98,6 +98,7 @@ mod input_gate;
 mod other_apps;
 mod audio_devices;
 mod user_dirs;
+mod one_account;
 mod orb;
 mod overlay;
 mod aec;

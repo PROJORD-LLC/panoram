@@ -427,8 +427,6 @@ Okay, could you say your name once more?	ठीक है, क्या आप �
 Got it. I'll say it that way from now on.	समझ गई। अब से मैं इसे ऐसे ही बोलूँगी।
 Sorry, I didn't catch that. Could you say it again?	माफ़ कीजिए, मैं समझ नहीं पाई। क्या आप फिर से कह सकते हैं?
 Waiting for another task	दूसरे काम का इंतज़ार
-This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	इस कंप्यूटर के खाते में {} है, और आपके दूसरे खाते में {} है। कौन सा प्लान रखूँ? दूसरा आगे रिन्यू नहीं होगा, और जितने का भुगतान हुआ है उतने समय तक चलेगा।
-Should I keep this computer's plan, or your other account's?	इस कंप्यूटर का प्लान रखूँ, या आपके दूसरे खाते का?
 I've opened the page to add your email.	मैंने आपका ईमेल जोड़ने का पेज खोल दिया है।
 I've opened the page to add a passkey.	मैंने पासकी जोड़ने का पेज खोल दिया है।
 I couldn't open a browser.	मैं ब्राउज़र नहीं खोल पाई।
@@ -445,3 +443,5 @@ Paused until {}	{} तक रुका हुआ
 {} left, resets at {}	{} बचा है, {} पर रीसेट होगा
 {} left, resets tomorrow at {}	{} बचा है, कल {} पर रीसेट होगा
 {} left, back on {}	{} बचा है, {} को वापस आएगा
+You're signed in to Projord as {}. If that isn't you, I can use a different account.	आप Projord में {} के रूप में साइन इन हैं। अगर यह आप नहीं हैं, तो मैं कोई दूसरा खाता इस्तेमाल कर सकती हूँ।
+This computer now uses your Projord account, {}. Your plan and credits moved with it.	यह कंप्यूटर अब आपका Projord खाता इस्तेमाल करता है, {}। आपका प्लान और क्रेडिट भी वहाँ चले गए हैं।

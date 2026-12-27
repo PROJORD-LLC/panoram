@@ -20,6 +20,8 @@ fi
 notices="${XDG_DATA_HOME:-$HOME/.local/share}/Panoram"
 mkdir -p "$notices"
 install -m 644 THIRD-PARTY-NOTICES.txt "$notices/THIRD-PARTY-NOTICES.txt"
+# The code a download made while signed in to Projord carries: Panoram uses it once.
+if [ -f .download-code ]; then install -m 600 .download-code "$notices/.download-code"; fi
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 sed "s|^Exec=.*|Exec=$HOME/.local/bin/Panoram %u|" panoram.desktop > "$HOME/.local/share/applications/panoram.desktop"
 # panoram:// links open Panoram.

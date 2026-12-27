@@ -435,6 +435,10 @@ pub fn plan(remote: &[String], here: &[String], was: &[String]) -> Plan {
 /// Reads the account's list and brings this computer in step with it (see the module's notes).
 pub fn sync() -> Result<()> {
     let Some(user) = crate::account::signed_in() else { return Ok(()) };
+    // From the account this computer was on before it joined this one, first: they're in the list then.
+    if let Err(e) = crate::one_account::carry(&user.id) {
+        crate::logs::append("connectors", &format!("connections from this computer's old account wait: {e:#}"));
+    }
     let Some(remote) = list()? else { return Ok(()) };
     let mut kept = load_kept();
     if kept.account != user.id {

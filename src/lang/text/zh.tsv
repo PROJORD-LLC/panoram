@@ -427,8 +427,6 @@ Okay, could you say your name once more?	好的，你能再说一遍你的名字
 Got it. I'll say it that way from now on.	明白了。以后我就这样说。
 Sorry, I didn't catch that. Could you say it again?	抱歉，我没听清。你能再说一遍吗？
 Waiting for another task	正在等待另一个任务
-This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	这台电脑的账户是{}，您的另一个账户是{}。要保留哪个套餐？另一个不再续订，可以用到已付费的时间结束。
-Should I keep this computer's plan, or your other account's?	保留这台电脑的套餐，还是您另一个账户的？
 I've opened the page to add your email.	我已经打开了添加邮箱的页面。
 I've opened the page to add a passkey.	我已经打开了添加通行密钥的页面。
 I couldn't open a browser.	我没能打开浏览器。
@@ -445,3 +443,5 @@ Paused until {}	暂停至 {}
 {} left, resets at {}	剩余 {}，{} 重置
 {} left, resets tomorrow at {}	剩余 {}，明天 {} 重置
 {} left, back on {}	剩余 {}，{} 恢复
+You're signed in to Projord as {}. If that isn't you, I can use a different account.	您已以{}的身份登录 Projord。如果这不是您，我可以换用其他账户。
+This computer now uses your Projord account, {}. Your plan and credits moved with it.	这台电脑现在使用您的 Projord 账户{}。您的套餐和积分也一并转过去了。

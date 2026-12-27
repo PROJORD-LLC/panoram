@@ -542,7 +542,7 @@ fn recent_lines(text: &str, now: u64) -> String {
 
 /// The Panoram.app this program runs from, if it runs from one.
 #[cfg(target_os = "macos")]
-fn app_bundle() -> Option<PathBuf> {
+pub(crate) fn app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bundle = exe.parent()?.parent()?.parent()?.to_path_buf();
     (bundle.extension()? == "app").then_some(bundle)

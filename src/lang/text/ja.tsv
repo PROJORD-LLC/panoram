@@ -427,8 +427,6 @@ Okay, could you say your name once more?	わかりました。もう一度お名
 Got it. I'll say it that way from now on.	わかりました。これからはそう言いますね。
 Sorry, I didn't catch that. Could you say it again?	すみません、聞き取れませんでした。もう一度言っていただけますか？
 Waiting for another task	ほかのタスクを待っています
-This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	このコンピューターのアカウントは{}、もう一つのアカウントは{}です。どちらのプランを残しますか？もう一方は更新されなくなり、お支払い済みの期間が終わるまで使えます。
-Should I keep this computer's plan, or your other account's?	このコンピューターのプランと、もう一つのアカウントのプラン、どちらを残しますか？
 I've opened the page to add your email.	メールアドレスを追加するページを開きました。
 I've opened the page to add a passkey.	パスキーを追加するページを開きました。
 I couldn't open a browser.	ブラウザを開けませんでした。
@@ -445,3 +443,5 @@ Paused until {}	{}まで停止中
 {} left, resets at {}	残り{}、{}にリセット
 {} left, resets tomorrow at {}	残り{}、明日{}にリセット
 {} left, back on {}	残り{}、{}に戻ります
+You're signed in to Projord as {}. If that isn't you, I can use a different account.	Projordに{}としてサインインしています。ご本人でなければ、別のアカウントを使えます。
+This computer now uses your Projord account, {}. Your plan and credits moved with it.	このコンピューターは、あなたのProjordアカウント{}を使うようになりました。プランとクレジットも移りました。
