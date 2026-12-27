@@ -23,5 +23,47 @@
   "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf"
+  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_score": {
+    "judge": [
+      "local",
+      "open-model-28c38ce3"
+    ],
+    "tasks": [
+      "check-alarm-0"
+    ],
+    "runs": 3,
+    "passed": 3,
+    "out_of": 3,
+    "failed": {},
+    "answers": [
+      {
+        "question": "How does the alarm scheduling tool handle different actions like setting, canceling, or snoozing alarms?",
+        "said": [
+          {
+            "right": true,
+            "answer": "The alarm tool treats every request the same way: it checks the details you give, makes sure the action is allowed, and then carries out setting, canceling, snoozing, or running it. If it can't use th"
+          },
+          {
+            "right": true,
+            "answer": "The alarm scheduling tool validates your request to ensure it works correctly, then executes the action you asked for, such as setting, listing, canceling, stopping, or snoozing alarms based on the ti"
+          },
+          {
+            "right": true,
+            "answer": "The tool checks the alarm details you provide, makes sure everything is valid, and then sets, cancels, snoozes, stops, or repeats the alarm exactly as you requested. It only takes these actions after "
+          }
+        ]
+      }
+    ],
+    "checks": "written by the open model",
+    "questions": [
+      {
+        "say": "How does the alarm scheduling tool handle different actions like setting, canceling, or snoozing alarms?",
+        "answer_has": [
+          "snooze"
+        ]
+      }
+    ]
+  },
+  "fact_use": true
 }

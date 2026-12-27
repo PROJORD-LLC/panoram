@@ -21,9 +21,9 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "The tool locates a specific item by name, requests user confirmation for removal, and executes the deletion while handling any errors that occur during the process.",
+  "fact": "The tool deletes a specified item from the system by verifying its existence, confirming the action with the user, and executing the removal while handling any potential errors.",
   "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
-  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"

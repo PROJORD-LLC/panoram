@@ -21,9 +21,9 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool grants permission for a specific item to interrupt the user while the system is in sleep mode, validating eligibility and securing approval before enabling the alert.",
+  "fact": "The tool grants permission for a specific service to interrupt the user while the system is in sleep mode, verifying eligibility and security approvals before allowing the request.",
   "fact_code_sha256": "986f671de83f911573fac7d104d31cf03b0bf88b1ac7c3f7e3fb61ed3907cfc5",
-  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
   "fact_rejected": false,
   "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"

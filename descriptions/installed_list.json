@@ -22,10 +22,10 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "This tool manages installed items by listing them with details like size and permissions, and safely removes selected items after confirming with the user.",
+  "fact": "This tool lists all installed items with their sizes and permissions, and safely removes specific items after user confirmation.",
   "fact_code_sha256": "33f138519dee01ca06776bd47f786e726e731050c4d4a9e72742062ee96c2c6e",
-  "fact_examples_sha256": "5143c89eb56796219efc586201985587df08f9c0da23dc4f1de8258b0c321493",
-  "fact_instruction_sha256": "309cf8080aa471c04e31861c632d0edf114bcf3f385c07bd00fa8f2b3858c2cf",
+  "fact_examples_sha256": "e7ba51355828545eb42bc7fe43fb48e675ef8466e600d8e3b403a9df10fe3fbc",
   "fact_approved": false,
-  "fact_rejected": false
+  "fact_rejected": false,
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }
