@@ -36,8 +36,9 @@ pub fn sync_soon() {
 const SYNC_EVERY: Duration = Duration::from_secs(300);
 
 /// The settings kept in the account (pa-launch worker/settings.js `SETTINGS`, each `{ value }`).
-/// `tone` is the profile Pano learned (tone.rs): changed only by Panoram, merged when it comes in.
-pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name", "tone"];
+/// Pano's learned tone is kept in the account too, but as one profile every computer adds to
+/// (tone.rs `send`, `from_account`), with the same checks.
+pub const KEYS: &[&str] = &["speak_replies", "takeover", "language", "voice", "safe_listening", "pano_name"];
 
 /// Setting → value, as JSON.
 pub type Values = BTreeMap<String, Value>;
@@ -102,7 +103,6 @@ pub fn local(cfg: &crate::config::Config) -> Values {
     v.insert("voice".into(), json!(cfg.voice));
     v.insert("safe_listening".into(), json!(crate::safe_listening::on()));
     v.insert("pano_name".into(), json!(crate::name::custom().unwrap_or_default()));
-    v.insert("tone".into(), crate::tone::value());
     v
 }
 
@@ -146,10 +146,7 @@ pub fn step(local: impl FnOnce() -> Values) -> Vec<(String, Value)> {
         let before = s.kept.seen.clone();
         if observe(&mut s.kept, &local, &skip, crate::now::millis()) {
             save(&s.kept);
-            // The learned tone changes after most replies: it goes with the regular sync, so the
-            // account's limit on changes an hour is never reached. A change the person made goes
-            // up soon.
-            if s.kept.seen.iter().any(|(k, v)| k != "tone" && before.get(k) != Some(v)) {
+            if s.kept.seen.iter().any(|(k, v)| before.get(k) != Some(v)) {
                 SOON.store(true, Ordering::SeqCst);
                 crate::account::SYNC.notify();
             }
@@ -210,12 +207,11 @@ fn merge(k: &mut Kept, sent: &BTreeMap<String, Pending>, remote: &BTreeMap<Strin
     incoming
 }
 
-/// One call to the account's settings API (pa-launch worker/settings.js): a PUT with `put`, else a
-/// GET. Ok(None) when nobody is signed in.
-fn call(path: &str, put: Option<Value>) -> anyhow::Result<Option<Value>> {
-    use crate::account::{api, ApiError, Method};
-    let method = if put.is_some() { Method::Put } else { Method::Get };
-    api(method, path, put.as_ref())
+/// One call to the account's settings API (projord-accounts worker/settings.js). Ok(None) when
+/// nobody is signed in.
+fn call(method: crate::account::Method, path: &str, body: Option<Value>) -> anyhow::Result<Option<Value>> {
+    use crate::account::{api, ApiError};
+    api(method, path, body.as_ref())
         .unreachable(|e| anyhow::anyhow!("couldn't reach your Projord account ({e})"))
         .json()
         .map_err(|e| match e.downcast_ref::<ApiError>() {
@@ -224,22 +220,29 @@ fn call(path: &str, put: Option<Value>) -> anyhow::Result<Option<Value>> {
         })
 }
 
-/// Sends the changes made here, one setting at a time, then reads all of the account's.
+/// Sends the changes made here, one setting at a time, and what Pano learned of its tone
+/// (tone.rs), then reads all of the account's.
 fn sync() -> anyhow::Result<()> {
+    use crate::account::Method;
     let Some(user) = crate::account::signed_in() else { return Ok(()) };
     let pending = with(|s| {
         begin_account(&mut s.kept, &user.id);
+        // A setting no longer on the list (the tone, kept by tone.rs since Dec 26, 2026) isn't sent.
+        s.kept.pending.retain(|k, _| KEYS.contains(&k.as_str()));
+        s.kept.seen.retain(|k, _| KEYS.contains(&k.as_str()));
         save(&s.kept);
         s.kept.pending.clone()
     });
     let mut sent = BTreeMap::new();
     for (key, p) in pending {
-        if call(&format!("/api/settings/{key}"), Some(json!({ "value": p.value, "updated_at": iso(p.at) })))?.is_none() {
+        if call(Method::Put, &format!("/api/settings/{key}"), Some(json!({ "value": p.value, "updated_at": iso(p.at) })))?.is_none() {
             return Ok(());
         }
         sent.insert(key, p);
     }
-    let Some(answer) = call("/api/settings", None)? else { return Ok(()) };
+    crate::tone::send(&user.id, &call)?;
+    let Some(answer) = call(Method::Get, "/api/settings", None)? else { return Ok(()) };
+    crate::tone::from_account(&user.id, &answer["settings"]["tone"]);
     let remote: BTreeMap<String, Remote> = answer["settings"]
         .as_object()
         .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), remote_of(v)?))).collect())

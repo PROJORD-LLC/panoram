@@ -156,6 +156,7 @@ pub enum Method {
     Get,
     Post,
     Put,
+    Delete,
 }
 
 /// One signed-in call to accounts.projord.com, made by [`api`].
@@ -220,6 +221,7 @@ impl Call<'_> {
             let agent = crate::llm::agent();
             let sent = match self.method {
                 Method::Get => crate::llm::timed(agent.get(&url), self.timeout).header("authorization", &auth).call(),
+                Method::Delete => crate::llm::timed(agent.delete(&url), self.timeout).header("authorization", &auth).call(),
                 Method::Post | Method::Put => {
                     let req = if self.method == Method::Post { agent.post(&url) } else { agent.put(&url) };
                     let req = crate::llm::timed(req, self.timeout).header("authorization", &auth);

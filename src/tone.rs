@@ -13,11 +13,22 @@
 //!   stay is newest first, taking turns between the reactions, while their text fits in
 //!   [`EXAMPLES_CHARS`] (the size every request carries); the counts are every reply's. These
 //!   limits are sizes, not judgements: nothing weighs, scores or labels a reply.
-//! - **Where it's kept**: `tone.json` here, and the Projord account as the Panoram setting `tone`
-//!   (projord-accounts worker/settings.js), sealed there, through [`value`] and [`apply`]. Each
-//!   computer counts under its own random key and the examples have ids, so values from several
-//!   computers merge ([`merge`]) instead of one overwriting another: every computer signed in
-//!   follows the same profile. A value from before (a tone tag and words) is dropped.
+//! - **Where it's kept** (owner, Dec 26, 2026: one copy, in the Projord account): the account
+//!   keeps the one profile, sealed, as setting `tone` (projord-accounts worker/settings.js,
+//!   shared/tone-profile.js), and every computer signed in reads it. Each computer sends what it
+//!   learned ([`send`], with the regular settings check in account_settings.rs, never on its own
+//!   timer): its replies with their reactions since the last send, and its own counts so far
+//!   (`POST /api/settings/tone/learned`), and the account chooses which replies stay by the same
+//!   rule as [`select`]. `tone.json` keeps a read-only copy of the account's profile for offline
+//!   use, and what this computer learned that the account hasn't taken yet; once taken, it leaves
+//!   the queue. What the main model sees ([`current`]) is the copy with the queue added.
+//! - **Clearing** ([`forget_all`], "Delete my data"): the copy and the queue go here at once,
+//!   and the account's profile is deleted at the next check (`DELETE /api/settings/tone`), which
+//!   notes when (`cleared_at`). Every other computer sends the `cleared_at` it last read with
+//!   what it learned; the account refuses a batch from before a clear, and a computer that reads
+//!   a newer clear drops its copy, its queue and its counts, so nothing learned before the
+//!   delete comes back. Deleting the account deletes the profile with it; another account
+//!   signing in here starts from nothing.
 //! - **Moment** ([`moment`]): errors, money, deleted files and safety warnings, worked out by
 //!   code from what Panoram knows.
 //! - [`request_note`] gives the main model the profile and the moment on every request, as bare
@@ -119,7 +130,8 @@ pub struct Example {
     pub reply: String,
 }
 
-/// The learned profile: what the account keeps as setting `tone`.
+/// The learned profile: what the account keeps as setting `tone` (projord-accounts
+/// shared/tone-profile.js, the same shape).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     /// Computer key → its counts.
@@ -128,6 +140,9 @@ pub struct Profile {
     /// Newest first.
     #[serde(default)]
     pub examples: Vec<Example>,
+    /// When "Delete my data" last emptied it, in milliseconds since 1970 (0: never).
+    #[serde(default)]
+    pub cleared_at: i64,
 }
 
 impl Profile {
@@ -144,7 +159,8 @@ impl Profile {
     }
 }
 
-/// What `tone.json` holds.
+/// What `tone.json` holds. A file from before the account kept the one copy (a merged
+/// `profile`) reads as nothing kept but the computer's key.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Kept {
     /// This computer's random key (not linked to anything else).
@@ -153,8 +169,37 @@ struct Kept {
     /// The last number given to a reply here.
     #[serde(default)]
     seq: u64,
+    /// The Projord account the rest belongs to ("" before the first sign-in).
     #[serde(default)]
-    profile: Profile,
+    account: String,
+    /// The account's profile as last read: a read-only copy for offline use.
+    #[serde(default)]
+    cache: Profile,
+    /// The account's `cleared_at` last read (None: not read from this account yet).
+    #[serde(default)]
+    known_clear: Option<i64>,
+    /// Replies learned here that the account hasn't taken yet, chosen by [`select`].
+    #[serde(default)]
+    queue: Vec<Example>,
+    /// This computer's counts since the last clear it read.
+    #[serde(default)]
+    counts: Counts,
+    /// The counts the account last took.
+    #[serde(default)]
+    counts_sent: Counts,
+    /// "Delete my data" was said: the account's profile is deleted at the next check.
+    #[serde(default)]
+    delete_pending: bool,
+}
+
+/// What one computer sends: its replies not yet taken and its counts, after the clear it last
+/// read (projord-accounts shared/tone-profile.js `readLearned`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Batch {
+    since: i64,
+    computer: String,
+    counts: Counts,
+    examples: Vec<Example>,
 }
 
 /// A moment that overrides the tone.
@@ -229,14 +274,24 @@ fn save(k: &Kept) {
     }
 }
 
-/// The profile kept.
+/// The profile the main model sees: the account's, with what this computer learned that the
+/// account hasn't taken yet.
 pub fn current() -> Profile {
-    with(|k| k.profile.clone())
+    with(|k| view(k))
+}
+
+fn view(k: &Kept) -> Profile {
+    let mut counts = k.cache.counts.clone();
+    if k.counts != Counts::default() {
+        counts.entry(k.device.clone()).or_default().max(&k.counts);
+    }
+    Profile { counts, examples: select(k.cache.examples.iter().chain(&k.queue).cloned().collect()), cleared_at: k.cache.cleared_at }
 }
 
 /// The examples to keep: newest first, taking turns between the reactions, while their text fits
-/// in [`EXAMPLES_CHARS`] (and at most [`EXAMPLES_MAX`] of them). Always in the same order for the same examples, so two computers holding
-/// the same ones hold the same value.
+/// in [`EXAMPLES_CHARS`] (and at most [`EXAMPLES_MAX`] of them). Always in the same order for
+/// the same examples. The account chooses by the same rule (projord-accounts
+/// shared/tone-profile.js `selectExamples`).
 fn select(all: Vec<Example>) -> Vec<Example> {
     let mut seen = BTreeSet::new();
     let mut all: Vec<Example> = all.into_iter().filter(|e| seen.insert(e.id.clone())).collect();
@@ -265,30 +320,19 @@ fn select(all: Vec<Example>) -> Vec<Example> {
     out
 }
 
-/// Two computers' profiles as one: each computer's counts the larger, the examples of both.
-pub fn merge(a: &Profile, b: &Profile) -> Profile {
-    let mut counts = a.counts.clone();
-    for (key, c) in &b.counts {
-        counts.entry(key.clone()).or_default().max(c);
-    }
-    Profile { counts, examples: select(a.examples.iter().chain(&b.examples).cloned().collect()) }
-}
-
-/// Adds one reply and the reaction it drew (None: no reaction) to `k`.
+/// Adds one reply and the reaction it drew (None: no reaction) to what this computer will send.
 fn learn(k: &mut Kept, text: &str, at_ms: i64, reaction: Option<Reaction>) {
-    let device = k.device.clone();
-    let c = k.profile.counts.entry(device.clone()).or_default();
-    c.replies += 1;
+    k.counts.replies += 1;
     let Some(r) = reaction else { return };
-    *c.of(r) += 1;
+    *k.counts.of(r) += 1;
     let reply: String = text.trim().replace(['<', '>'], "").chars().take(REPLY_MAX).collect();
     if reply.is_empty() {
         return;
     }
     k.seq += 1;
-    let mut all = std::mem::take(&mut k.profile.examples);
-    all.push(Example { id: format!("{device}-{}", k.seq), at: at_ms, reaction: r.tag().into(), reply });
-    k.profile.examples = select(all);
+    let mut all = std::mem::take(&mut k.queue);
+    all.push(Example { id: format!("{}-{}", k.device, k.seq), at: at_ms, reaction: r.tag().into(), reply });
+    k.queue = select(all);
 }
 
 /// What the next sentence shows about the reply before it. `soon`: it came within the time a
@@ -355,26 +399,128 @@ pub fn replied(turn: u64, text: &str, by: Option<&str>) {
     }
 }
 
-/// The value the account keeps for setting `tone`: the profile, or null while there's none.
-pub fn value() -> Value {
-    let p = current();
-    if p.is_empty() {
-        return Value::Null;
+/// The account `account` signs in here: what was kept for another account goes (what was learned
+/// before any sign-in stays, to be sent to this one).
+fn begin(k: &mut Kept, account: &str) {
+    if k.account == account {
+        return;
     }
-    serde_json::to_value(p).unwrap_or(Value::Null)
+    if !k.account.is_empty() {
+        k.queue.clear();
+        k.counts = Counts::default();
+    }
+    k.account = account.to_string();
+    k.cache = Profile::default();
+    k.known_clear = None;
+    k.counts_sent = Counts::default();
+    k.delete_pending = false;
 }
 
-/// The account's value for `tone` (from another computer, or this one earlier): merged into the
-/// profile kept here. Null, or a value from before (a tone tag and words), adds nothing.
-pub fn apply(v: &Value) {
-    let Some(theirs) = profile_of(v) else { return };
+/// What to send now: nothing until the account's profile has been read once (so a clear made
+/// elsewhere is known first), or when nothing is new.
+fn outgoing(k: &Kept) -> Option<Batch> {
+    let since = k.known_clear?;
+    if k.delete_pending || (k.queue.is_empty() && k.counts == k.counts_sent) {
+        return None;
+    }
+    Some(Batch { since, computer: k.device.clone(), counts: k.counts.clone(), examples: k.queue.clone() })
+}
+
+/// The account took `b`: its replies leave the queue (those learned since stay).
+fn taken(k: &mut Kept, b: &Batch) {
+    k.queue.retain(|e| !b.examples.iter().any(|s| s.id == e.id));
+    k.counts_sent = b.counts.clone();
+}
+
+/// The account's profile, read: it becomes the copy here. When it was cleared since the clear
+/// last read, everything this computer held from before goes, never to be sent.
+fn read_account(k: &mut Kept, v: &Value) {
+    if k.delete_pending {
+        return;
+    }
+    let p = profile_of(v).unwrap_or_default();
+    if p.cleared_at > k.known_clear.unwrap_or(0) {
+        k.queue.clear();
+        k.counts = Counts::default();
+        k.counts_sent = Counts::default();
+    }
+    k.known_clear = Some(p.cleared_at);
+    k.cache = p;
+}
+
+/// The account deleted its profile at this computer's request (`v`: what it keeps now).
+fn cleared(k: &mut Kept, v: &Value) {
+    k.cache = profile_of(v).unwrap_or_default();
+    k.known_clear = Some(k.cache.cleared_at);
+    k.delete_pending = false;
+}
+
+/// One call to the account's settings API (account_settings.rs `call`).
+pub type Call<'a> = &'a dyn Fn(crate::account::Method, &str, Option<Value>) -> anyhow::Result<Option<Value>>;
+
+/// Keeps the profile in step with the account `account` signed in here, with the regular
+/// settings check (account_settings.rs): first the delete asked for here, then what this
+/// computer learned. The account's profile itself comes with the check's read ([`from_account`]).
+pub fn send(account: &str, call: Call) -> anyhow::Result<()> {
+    use crate::account::Method;
+    let delete = with(|k| {
+        begin(k, account);
+        save(k);
+        k.delete_pending
+    });
+    if delete {
+        let Some(answer) = call(Method::Delete, "/api/settings/tone", None)? else { return Ok(()) };
+        with(|k| {
+            if k.account == account {
+                cleared(k, &answer["setting"]);
+                save(k);
+            }
+        });
+    }
+    let Some(batch) = with(|k| outgoing(k)) else { return Ok(()) };
+    let Some(answer) = call(Method::Post, "/api/settings/tone/learned", Some(serde_json::to_value(&batch)?))? else { return Ok(()) };
     with(|k| {
-        let merged = merge(&k.profile, &theirs);
-        if merged != k.profile {
-            k.profile = merged;
+        if k.account != account {
+            return;
+        }
+        if answer["taken"] == Value::Bool(true) {
+            taken(k, &batch);
+        }
+        read_account(k, &answer["setting"]);
+        save(k);
+    });
+    Ok(())
+}
+
+/// The account's value for `tone` from the regular settings read (null: none yet).
+pub fn from_account(account: &str, v: &Value) {
+    with(|k| {
+        if k.account == account {
+            read_account(k, v);
             save(k);
         }
     });
+}
+
+/// "Delete my data": the profile goes from this computer now, and from the account at the next
+/// check (sent soon), and from every other computer when it next reads the account.
+pub fn forget_all() {
+    if let Ok(mut t) = TURN.lock() {
+        *t = None;
+    }
+    with(|k| {
+        forget(k);
+        save(k);
+    });
+    crate::account_settings::sync_soon();
+}
+
+fn forget(k: &mut Kept) {
+    k.queue.clear();
+    k.counts = Counts::default();
+    k.counts_sent = Counts::default();
+    k.cache = Profile::default();
+    k.delete_pending = true;
 }
 
 fn profile_of(v: &Value) -> Option<Profile> {
@@ -483,11 +629,11 @@ mod tests {
         learn(&mut k, "Sure, opening it.", 1_000, None);
         learn(&mut k, "Why did the cursor cross the road?", 2_000, Some(Reaction::Laughed));
         learn(&mut k, "Here is a long explanation of every setting in the panel...", 3_000, Some(Reaction::CutOff));
-        let c = k.profile.total();
+        let c = view(&k).total();
         assert_eq!((c.replies, c.laughed, c.cut_off, c.re_asked, c.ignored), (3, 1, 1, 0, 0));
-        assert_eq!(k.profile.examples.len(), 2, "a reply with no reaction is counted, not kept");
-        assert_eq!(k.profile.examples[0].reaction, "cut_off", "newest first");
-        assert_eq!(k.profile.examples[1].reply, "Why did the cursor cross the road?");
+        assert_eq!(view(&k).examples.len(), 2, "a reply with no reaction is counted, not kept");
+        assert_eq!(view(&k).examples[0].reaction, "cut_off", "newest first");
+        assert_eq!(view(&k).examples[1].reply, "Why did the cursor cross the road?");
     }
 
     #[test]
@@ -508,38 +654,139 @@ mod tests {
             learn(&mut k, &long, 100 + i, Some(Reaction::CutOff));
         }
         learn(&mut k, "ha, nice", 0, Some(Reaction::Laughed));
-        let chars: usize = k.profile.examples.iter().map(|e| e.reply.chars().count()).sum();
+        let chars: usize = view(&k).examples.iter().map(|e| e.reply.chars().count()).sum();
         assert!(chars <= EXAMPLES_CHARS);
-        assert!(k.profile.examples.iter().any(|e| e.reaction == "laughed"), "the old laugh keeps its turn");
-        assert_eq!(k.profile.examples[0].at, 139, "the newest cut-off stays");
-        assert_eq!(k.profile.total().cut_off, 40, "every reply is counted");
+        assert!(view(&k).examples.iter().any(|e| e.reaction == "laughed"), "the old laugh keeps its turn");
+        assert_eq!(view(&k).examples[0].at, 139, "the newest cut-off stays");
+        assert_eq!(view(&k).total().cut_off, 40, "every reply is counted");
+    }
+
+    /// The account's side of a batch (projord-accounts shared/tone-profile.js `applyLearned`).
+    fn account_takes(p: &mut Profile, b: &Batch) -> bool {
+        if p.cleared_at > b.since {
+            return false;
+        }
+        p.counts.entry(b.computer.clone()).or_default().max(&b.counts);
+        p.examples = select(p.examples.iter().chain(&b.examples).cloned().collect());
+        true
+    }
+
+    /// One regular check on computer `k` against the account `acc`: the delete asked for, the
+    /// batch, then the read.
+    fn check(k: &mut Kept, acc: &mut Profile, now: i64) {
+        begin(k, "acct");
+        if k.delete_pending {
+            *acc = Profile { cleared_at: now.max(acc.cleared_at + 1), ..Profile::default() };
+            cleared(k, &serde_json::to_value(&*acc).unwrap());
+        }
+        if let Some(b) = outgoing(k) {
+            if account_takes(acc, &b) {
+                taken(k, &b);
+            }
+        }
+        read_account(k, &serde_json::to_value(&*acc).unwrap());
     }
 
     #[test]
-    fn computers_merge_without_losing_either() {
-        let (mut a, mut b) = (kept("a"), kept("b"));
+    fn two_computers_sending_lose_nothing() {
+        let (mut a, mut b, mut acc) = (kept("a"), kept("b"), Profile::default());
+        check(&mut a, &mut acc, 0);
+        check(&mut b, &mut acc, 0);
         learn(&mut a, "one", 10, Some(Reaction::Laughed));
         learn(&mut b, "two", 20, Some(Reaction::ReAsked));
         learn(&mut b, "three", 30, None);
-        let ab = merge(&a.profile, &b.profile);
-        let ba = merge(&b.profile, &a.profile);
-        assert_eq!(ab, ba, "the same either way round");
-        assert_eq!(ab.total().replies, 3);
-        assert_eq!(ab.examples.len(), 2);
-        assert_eq!(merge(&ab, &a.profile), ab, "merging again changes nothing");
-        // An older copy of a computer's counts doesn't lower them.
-        learn(&mut a, "four", 40, None);
-        assert_eq!(merge(&a.profile, &ab).counts["a"].replies, 2);
+        // Both build their batch before either reaches the account.
+        let (ba, bb) = (outgoing(&a).unwrap(), outgoing(&b).unwrap());
+        assert!(account_takes(&mut acc, &bb) && account_takes(&mut acc, &ba));
+        assert!(account_takes(&mut acc, &ba), "sent twice (the answer was lost)");
+        taken(&mut a, &ba);
+        taken(&mut b, &bb);
+        read_account(&mut a, &serde_json::to_value(&acc).unwrap());
+        read_account(&mut b, &serde_json::to_value(&acc).unwrap());
+        assert_eq!(acc.total().replies, 3, "each computer counted once");
+        assert_eq!(acc.examples.len(), 2);
+        assert_eq!(view(&a), view(&b), "every computer follows the one copy");
+        assert!(a.queue.is_empty() && outgoing(&a).is_none(), "taken: nothing left to send");
+    }
+
+    #[test]
+    fn offline_reactions_arrive_later() {
+        let (mut a, mut acc) = (kept("a"), Profile::default());
+        check(&mut a, &mut acc, 0);
+        // Offline: learned and used here, waiting to be sent.
+        learn(&mut a, "offline joke", 50, Some(Reaction::Laughed));
+        assert_eq!(view(&a).examples.len(), 1, "used here before the account has it");
+        assert!(acc.examples.is_empty());
+        // Back online, the next check sends it, and it leaves the queue.
+        let b = outgoing(&a).unwrap();
+        learn(&mut a, "said meanwhile", 60, Some(Reaction::CutOff));
+        assert!(account_takes(&mut acc, &b));
+        taken(&mut a, &b);
+        assert_eq!(a.queue.len(), 1, "what was learned during the send waits for the next");
+        check(&mut a, &mut acc, 0);
+        assert!(a.queue.is_empty());
+        assert_eq!(acc.examples.len(), 2);
+        // Nothing is sent before this account's profile was read once.
+        let mut fresh = kept("c");
+        learn(&mut fresh, "hi", 1, Some(Reaction::Laughed));
+        assert!(outgoing(&fresh).is_none());
+    }
+
+    #[test]
+    fn deleted_data_never_comes_back() {
+        let (mut a, mut b, mut acc) = (kept("a"), kept("b"), Profile::default());
+        check(&mut a, &mut acc, 0);
+        check(&mut b, &mut acc, 0);
+        learn(&mut a, "a before", 10, Some(Reaction::Laughed));
+        learn(&mut b, "b sent before", 11, Some(Reaction::Laughed));
+        check(&mut a, &mut acc, 12);
+        check(&mut b, &mut acc, 12);
+        // b learns more before it hears of the delete.
+        learn(&mut b, "b learned before the delete", 20, Some(Reaction::CutOff));
+        // "Delete my data" on a: gone here at once, from the account at its next check.
+        forget(&mut a);
+        assert_eq!(view(&a), Profile::default());
+        learn(&mut a, "a after", 40, Some(Reaction::Ignored));
+        check(&mut a, &mut acc, 30);
+        assert!(acc.cleared_at == 30 && acc.examples.iter().all(|e| e.reply == "a after"), "only what came after: {acc:?}");
+        // b's next check: its batch is refused, and it drops its copy, queue and counts.
+        check(&mut b, &mut acc, 50);
+        assert!(acc.examples.iter().all(|e| !e.reply.starts_with("b ")));
+        assert!(view(&b).examples.iter().all(|e| !e.reply.starts_with("b ")), "b's copy follows");
+        assert_eq!(b.counts, Counts::default());
+        assert!(outgoing(&b).is_none(), "nothing from before is ever sent");
+        assert_eq!(acc.counts.get("b"), None);
+        // What b learns from now on is sent.
+        learn(&mut b, "b after", 60, Some(Reaction::Laughed));
+        check(&mut b, &mut acc, 61);
+        assert!(acc.examples.iter().any(|e| e.reply == "b after"));
+    }
+
+    #[test]
+    fn another_account_starts_from_nothing() {
+        let mut k = kept("a");
+        learn(&mut k, "before signing in", 1, Some(Reaction::Laughed));
+        begin(&mut k, "first");
+        assert_eq!(k.queue.len(), 1, "learned before any sign-in goes to the first account");
+        read_account(&mut k, &Value::Null);
+        begin(&mut k, "second");
+        assert!(k.queue.is_empty() && k.known_clear.is_none() && view(&k) == Profile::default());
     }
 
     #[test]
     fn account_value_round_trips_and_old_values_drop() {
         let mut k = kept("a");
         learn(&mut k, "Done <now>", 5, Some(Reaction::Laughed));
-        let v = serde_json::to_value(&k.profile).unwrap();
-        assert_eq!(profile_of(&v), Some(k.profile.clone()));
+        let v = serde_json::to_value(&view(&k)).unwrap();
+        assert_eq!(profile_of(&v), Some(view(&k)));
         assert_eq!(profile_of(&serde_json::json!({ "tag": "playful", "words": "be funnier" })), None);
         assert_eq!(profile_of(&Value::Null), None);
+        // A profile merged by computers before the account kept the one copy: never cleared.
+        let merged = serde_json::json!({ "counts": { "b": { "replies": 2 } }, "examples": [{ "id": "b-1", "at": 1, "reaction": "laughed", "reply": "hi" }] });
+        assert_eq!(profile_of(&merged).unwrap().cleared_at, 0);
+        // tone.json from before: only the computer's key stays.
+        let old: Kept = serde_json::from_value(serde_json::json!({ "device": "abc", "seq": 4, "profile": merged })).unwrap();
+        assert_eq!((old.device.as_str(), old.seq, view(&old)), ("abc", 4, Profile::default()));
         let odd = serde_json::json!({ "examples": [{ "id": "z-1", "at": 1, "reaction": "funny", "reply": "hi" }] });
         assert!(profile_of(&odd).unwrap().examples.is_empty(), "only reactions code decides are kept");
     }
@@ -573,14 +820,15 @@ mod tests {
                 t.reply = Some(Reply { text: text.to_string(), at_ms: *at as i64 * 1000, asked: text.ends_with('?'), learn: true });
             }
         }
-        let c = k.profile.total();
+        let c = view(&k).total();
         assert_eq!((c.replies, c.laughed, c.cut_off, c.re_asked, c.ignored), (7, 1, 1, 1, 1));
-        let kept: Vec<(&str, &str)> = k.profile.examples.iter().map(|e| (e.reaction.as_str(), e.reply.as_str())).collect();
+        let p = view(&k);
+        let kept: Vec<(&str, &str)> = p.examples.iter().map(|e| (e.reaction.as_str(), e.reply.as_str())).collect();
         assert_eq!(kept[0], ("re_asked", "When should I remind you?"), "newest first");
         assert!(kept.contains(&("laughed", "Opening Spotify. Prepare for bangers.")));
         assert!(kept.contains(&("ignored", "Any time. Want me to set reminders?")));
         assert!(kept.iter().any(|(r, t)| *r == "cut_off" && t.starts_with("You have three things today.")));
-        println!("{}", note_for(&k.profile, None, None, 400_000));
+        println!("{}", note_for(&view(&k), None, None, 400_000));
     }
 
     #[test]
@@ -596,7 +844,7 @@ mod tests {
     fn note_is_bare_data() {
         let mut k = kept("a");
         learn(&mut k, "Want the <short> version?", 0, Some(Reaction::Ignored));
-        let note = note_for(&k.profile, Some("error"), None, 2 * 86_400_000);
+        let note = note_for(&view(&k), Some("error"), None, 2 * 86_400_000);
         assert_eq!(
             note,
             "<tone_profile replies=\"1\" laughed=\"0\" cut_off=\"0\" re_asked=\"0\" ignored=\"1\">\n\

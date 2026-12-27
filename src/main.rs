@@ -898,7 +898,7 @@ impl App {
     }
 
     /// Deletes everything this computer sent to Projord's usage database, forgets what Pano
-    /// learned here (pauses, pronunciations) and turns sharing off ("delete my data" by voice). The terms agreement is kept (by law): it
+    /// learned (pauses, pronunciations, and Pano's tone, here and in the account) and turns sharing off ("delete my data" by voice). The terms agreement is kept (by law): it
     /// stays tied to the id it was given under.
     fn delete_data(&mut self, ctx: &egui::Context) {
         let (ctx, bar) = (ctx.clone(), self.ui.clone());
@@ -920,6 +920,8 @@ impl App {
         // What Pano learned on this computer goes too: how they pause and how they say words.
         turn_wait::forget_all();
         own_words::forget_all();
+        // Pano's tone: here now, from the account at the next check, then every computer (tone.rs).
+        tone::forget_all();
         self.set_share_usage(false);
         self.cfg.install_id = uuid::Uuid::new_v4().to_string();
         self.cfg.save();
@@ -1089,8 +1091,6 @@ impl App {
                 self.cfg.save();
             }
             ("safe_listening", Value::Bool(on)) => safe_listening::set(*on),
-            // Merged with the profile learned here (tone.rs).
-            ("tone", v) => tone::apply(v),
             ("pano_name", Value::String(n)) if n.is_empty() => name::set(None),
             ("pano_name", Value::String(n)) => {
                 if let Some(n) = name::clean(n) {
