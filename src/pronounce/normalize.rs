@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 struct Rules {
     url: Regex,
+    site: Regex,
     email: Regex,
     file: Regex,
     time: Regex,
@@ -18,6 +19,9 @@ struct Rules {
     degrees: Regex,
     unit: Regex,
     month: Regex,
+    day_month: Regex,
+    month_alone: Regex,
+    weekday: Regex,
     keys: Regex,
     per: Regex,
     slash: Regex,
@@ -27,6 +31,8 @@ fn rules() -> &'static Rules {
     static R: OnceLock<Rules> = OnceLock::new();
     R.get_or_init(|| Rules {
         url: Regex::new(r"\bhttps?://([^\s<>()]+[^\s<>().,;:!?'\x22])").unwrap(),
+        // A site with a path and no scheme: "projord.com/panoram/terms".
+        site: Regex::new(r"\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,4}/[^\s<>()]*[^\s<>().,;:!?'\x22])").unwrap(),
         email: Regex::new(r"\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b").unwrap(),
         // A word, a dot and a short ending: "projord.com", "Budget.xlsx", "main.rs".
         file: Regex::new(r"\b([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\.([A-Za-z]{2,4})\b").unwrap(),
@@ -37,12 +43,18 @@ fn rules() -> &'static Rules {
         about: Regex::new(r"(?:~|≈)\s*(\d)").unwrap(),
         arrow: Regex::new(r"\s*(?:→|⇒|->)\s*").unwrap(),
         degrees: Regex::new(r"(\d)\s*°\s*([CF])?\b").unwrap(),
-        unit: Regex::new(r"(\d)\s*(ms|px|fps|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kb|km|kg|cm|mm|mph|kbps|Mbps)\b").unwrap(),
+        unit: Regex::new(r"(\d)\s*(km/h|ms|px|fps|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kb|km|kg|cm|mm|mph|kbps|Mbps)\b").unwrap(),
         month: Regex::new(r"\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?(\s+\d)").unwrap(),
+        // "27 Dec", "27th Dec." (day first).
+        day_month: Regex::new(r"(\d(?:st|nd|rd|th)?\s+)(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b\.?").unwrap(),
+        // "since Dec." with its dot; without one, "Jan" and "Mar" are also a name and a word.
+        month_alone: Regex::new(r"\b(Feb|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.").unwrap(),
+        // "Mon, Dec 27", "Fri. 3".
+        weekday: Regex::new(r"\b(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)\.?(,?\s+)(\d|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)").unwrap(),
         keys: Regex::new(r"\b(Ctrl|Alt|Shift|Cmd|Win|Fn|Option|Esc|Del)\s*\+\s*").unwrap(),
         per: Regex::new(r"(\d[^\s/]*)\s*/\s*(month|mo|year|yr|week|day|hour|hr|minute|min)\b").unwrap(),
-        // Between two words or names: "Vulkan/Metal", "TCP/IP", "projord dot com/panoram".
-        slash: Regex::new(r"([A-Za-z])/([A-Za-z])").unwrap(),
+        // Words with slashes between them: "brown/gray", "TCP/IP", "red/green/blue".
+        slash: Regex::new(r"[A-Za-z][A-Za-z'-]*(?:/[A-Za-z][A-Za-z'-]*)+").unwrap(),
     })
 }
 
@@ -94,6 +106,7 @@ fn unit_word(u: &str, one: bool) -> &'static str {
         "GB" => ("gigabyte", "gigabytes"),
         "TB" => ("terabyte", "terabytes"),
         "km" => ("kilometer", "kilometers"),
+        "km/h" => ("kilometer per hour", "kilometers per hour"),
         "kg" => ("kilogram", "kilograms"),
         "cm" => ("centimeter", "centimeters"),
         "mm" => ("millimeter", "millimeters"),
@@ -121,6 +134,33 @@ fn month(m: &str) -> &'static str {
     }
 }
 
+fn weekday(d: &str) -> &'static str {
+    match d {
+        "Mon" => "Monday",
+        "Tue" | "Tues" => "Tuesday",
+        "Wed" => "Wednesday",
+        "Thu" | "Thur" | "Thurs" => "Thursday",
+        "Fri" => "Friday",
+        "Sat" => "Saturday",
+        _ => "Sunday",
+    }
+}
+
+/// Words joined by slashes, as a person reads them: choices are "or" ("brown/gray" → "brown or
+/// gray", "red/green/blue" → "red, green or blue"), "and/or" stays both words, and short
+/// capitals read as letters with no word between ("TCP/IP", "I/O").
+fn slashed(words: &str) -> String {
+    let parts: Vec<&str> = words.split('/').collect();
+    if parts.iter().all(|p| p.len() <= 4 && p.chars().all(|c| c.is_ascii_uppercase())) {
+        return parts.join(" ");
+    }
+    if parts.len() == 2 && parts[0].eq_ignore_ascii_case("and") && parts[1].eq_ignore_ascii_case("or") {
+        return format!("{} {}", parts[0], parts[1]);
+    }
+    let (last, rest) = parts.split_last().unwrap();
+    format!("{} or {last}", rest.join(", "))
+}
+
 fn key(k: &str) -> &'static str {
     match k {
         "Ctrl" => "Control",
@@ -140,6 +180,7 @@ pub fn normalize(text: &str) -> String {
     let r = rules();
     let mut t = text.replace("e.g.", "for example").replace("i.e.", "that is");
     t = r.url.replace_all(&t, |c: &Captures| address(&c[1])).into_owned();
+    t = r.site.replace_all(&t, |c: &Captures| address(&c[1])).into_owned();
     t = r.email.replace_all(&t, |c: &Captures| format!("{} at {}", address(&c[1]), address(&c[2]))).into_owned();
     // After the time and number rules would be too late: "3.5" must not become "3 dot 5", so the
     // file rule only takes a name that starts with a letter.
@@ -194,7 +235,10 @@ pub fn normalize(text: &str) -> String {
             format!("{} {}", &c[1], unit_word(&c[2], one))
         })
         .into_owned();
+    t = r.weekday.replace_all(&t, |c: &Captures| format!("{}{}{}", weekday(&c[1]), &c[2], &c[3])).into_owned();
     t = r.month.replace_all(&t, |c: &Captures| format!("{}{}", month(&c[1]), &c[2])).into_owned();
+    t = r.day_month.replace_all(&t, |c: &Captures| format!("{}{}", &c[1], month(&c[2]))).into_owned();
+    t = r.month_alone.replace_all(&t, |c: &Captures| month(&c[1]).to_string()).into_owned();
     t = r.keys.replace_all(&t, |c: &Captures| format!("{} ", key(&c[1]))).into_owned();
     t = r.per.replace_all(&t, |c: &Captures| {
         let unit = match &c[2] {
@@ -207,11 +251,18 @@ pub fn normalize(text: &str) -> String {
         format!("{} a {unit}", &c[1])
     })
     .into_owned();
-    // Twice, so "a/b/c" gets both.
-    for _ in 0..2 {
-        t = r.slash.replace_all(&t, "$1 slash $2").into_owned();
-    }
-    t
+    // A path such as "/home/user" or "src/main" isn't a choice: only words with nothing joined
+    // before them.
+    let text = t.clone();
+    r.slash
+        .replace_all(&text, |c: &Captures| {
+            let m = c.get(0).unwrap();
+            match text[..m.start()].chars().next_back() {
+                Some('/' | '.' | '\\') => m.as_str().to_string(),
+                _ => slashed(m.as_str()),
+            }
+        })
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -244,7 +295,18 @@ mod tests {
             ("Use e.g. this.", "Use for example this."),
             ("Version 2.1.3 is out.", "Version 2.1.3 is out."),
             ("It costs $4.99 a month.", "It costs $4.99 a month."),
-            ("Use Vulkan/Metal.", "Use Vulkan slash Metal."),
+            ("Use Vulkan/Metal.", "Use Vulkan or Metal."),
+            ("Light brown/gray stone.", "Light brown or gray stone."),
+            ("It looks orange/green/speckled.", "It looks orange, green or speckled."),
+            ("Check the TCP/IP and I/O settings.", "Check the TCP IP and I O settings."),
+            ("Email and/or call.", "Email and or call."),
+            ("Since Dec. it rained.", "Since December it rained."),
+            ("On 27 Dec. we left.", "On 27 December we left."),
+            ("On 27th Dec we left.", "On 27th December we left."),
+            ("It's Mon, Dec 27.", "It's Monday, December 27."),
+            ("It ends Fri. 3 pm.", "It ends Friday 3 pm."),
+            ("Going 60 km/h.", "Going 60 kilometers per hour."),
+            ("Jan said hi.", "Jan said hi."),
             ("See projord.com/panoram/terms.", "See projord dot com slash panoram slash terms."),
             ("It costs $5/month.", "It costs $5 a month."),
         ] {
