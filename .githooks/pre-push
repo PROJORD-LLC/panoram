@@ -34,6 +34,11 @@ if ! printf '%s\n' "$refs" | "$py" "$top/scripts/commit-rules.py" --pre-push --f
   exit 1
 fi
 
+# Private names in any commit the push sends (scripts/private-history.py): a branch from before
+# the history rewrite would bring them back.
+if ! printf '%s\n' "$refs" | "$py" "$top/scripts/private-history.py" "$names"; then
+  exit 1
+fi
 # Private names in this public repo's files (scripts/private-names.py; the list and its allowlist
 # live in the private docs repo).
 if ! (cd "$top" && "$py" scripts/private-names.py "$names" "$main/docs/private-names-allow.txt"); then
