@@ -377,6 +377,8 @@ const VOICE_WAIT: f32 = 1.5;
 const LINK_WAIT: f32 = 0.1;
 /// Longest a message waits behind what Pano is still saying, whatever happens to the voice.
 const NEXT_MAX: f32 = 30.0;
+/// Most messages waiting at once: past it, the oldest goes.
+const NEXT_QUEUE: usize = 4;
 const MESSAGE_PER_WORD: f32 = 0.4;
 /// A question before something destructive stays until answered, or this long.
 const CONFIRM_HOLD: f32 = 120.0;
@@ -579,8 +581,9 @@ pub(crate) struct Bar {
     busy: bool,
     seen: u64,
     content: Option<Content>,
-    /// A message that comes up once Pano's voice says it, or once it's known not to be said.
-    next: Option<Next>,
+    /// Messages that come up in turn, each once Pano's voice says it, or once it's known not to
+    /// be said.
+    next: std::collections::VecDeque<Next>,
     /// Whether Pano's voice plays replies; None: as voice.rs says (tests set it).
     voice_live: Option<bool>,
     /// A message a status line covered: back if the status line is cleared within its time.

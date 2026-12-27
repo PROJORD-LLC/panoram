@@ -41,7 +41,7 @@ impl Bar {
             media_goal: 0.0,
             last: std::sync::Mutex::new(None),
             content: None,
-            next: None,
+            next: std::collections::VecDeque::new(),
             voice_live: None,
             held: None,
             clicked_link: None,
@@ -307,7 +307,7 @@ impl Bar {
         match cmd {
             BarCommand::Clear => {
                 self.content = None;
-                self.next = None;
+                self.next.clear();
                 self.held = None;
                 self.steps.clear();
                 self.media.set_widgets(None, self.dpi, 0.0);
@@ -525,7 +525,7 @@ impl Bar {
             if shown.message {
                 // "Clear": everything goes.
                 self.content = None;
-                self.next = None;
+                self.next.clear();
                 self.held = None;
                 self.steps.clear();
                 self.media.set_widgets(None, dpi, 0.0);
@@ -544,7 +544,12 @@ impl Bar {
             // With Pano's voice on, a message may be said: it comes up as it's heard, and until
             // then what's showing stays (spoken.rs). Without a voice it comes up now.
             if self.voice_live.unwrap_or_else(crate::voice::live) {
-                self.next = Some(Next { shown: shown.clone(), at: t });
+                // Queued, not replacing what waits: a reply waiting for its first sound stays
+                // first, and a notice that isn't said (the usage left) comes after it.
+                self.next.push_back(Next { shown: shown.clone(), at: t });
+                if self.next.len() > NEXT_QUEUE {
+                    self.next.pop_front();
+                }
                 self.resolve_next();
             } else {
                 self.show_message(shown, None);
@@ -717,11 +722,16 @@ impl Bar {
         }
     }
 
-    /// A message waiting to come up: up now if Pano is saying it, or if it isn't to be said and
-    /// nothing being said is in its way.
+    /// The first message waiting to come up: up now if Pano is saying it, or if it isn't to be
+    /// said and nothing being said is in its way. Those behind it wait their turn.
     fn resolve_next(&mut self) {
         let t = self.t;
-        let Some(n) = &self.next else { return };
+        // A later message the voice is already saying: what was queued before it is past.
+        if let Some(i) = self.next.iter().rposition(|n| matches!(crate::spoken::show(n.shown.id, &n.shown.text), crate::spoken::Show::Words { .. })) {
+            self.next.drain(..i);
+        }
+        loop {
+            let Some(n) = self.next.front() else { return };
         let (id, waited) = (n.shown.id, t - n.at);
         let saying = self.content.as_ref().is_some_and(|c| c.voice.is_some());
         let urgent = n.shown.pinned || n.shown.tone == Tone::Confirm;
@@ -732,15 +742,17 @@ impl Bar {
             crate::spoken::Show::Wait { taken_for } => taken_for.is_some_and(|w| w > VOICE_WAIT).then_some(Some(id)),
             crate::spoken::Show::Words { .. } => Some(Some(id)),
             crate::spoken::Show::Drop => {
-                self.next = None;
-                return;
+                    self.next.pop_front();
+                    continue;
             }
         };
         let go = go.or((waited > NEXT_MAX).then_some(None));
         if let Some(voice) = go {
-            if let Some(n) = self.next.take() {
+                if let Some(n) = self.next.pop_front() {
                 self.show_message(&n.shown, voice);
             }
+        }
+            return;
         }
     }
 
@@ -903,7 +915,7 @@ impl Bar {
         let in_use = t < self.voice_until
             || busy
             || self.content.is_some()
-            || self.next.is_some()
+            || !self.next.is_empty()
             || self.hovered
             || self.drag.is_some()
             || self.intro_until.is_some()
@@ -1120,7 +1132,7 @@ impl Bar {
         let moving = !(self.x.resting(tx, d) && self.y.resting(ty, d) && self.w.resting(tw, d) && self.h.resting(th, d) && self.media_top.resting(self.media_goal, d));
         let popping = self.grow_in < 1.0 || self.shrink > 0.0 || self.fade < 1.0 || self.closing;
         // Words still coming in, or to come in as Pano says them.
-        let revealing = self.content.as_ref().is_some_and(|c| (c.reveal && self.t < c.revealed_at) || c.voice.is_some()) || self.next.is_some();
+        let revealing = self.content.as_ref().is_some_and(|c| (c.reveal && self.t < c.revealed_at) || c.voice.is_some()) || !self.next.is_empty();
         let want = self.want_colours();
         let recolouring = self.colors.iter().zip(want).any(|(c, w)| c.iter().zip(w).any(|(a, b)| (a - b).abs() > 0.5));
         let waves = self.voice_on || self.level > 0.01;

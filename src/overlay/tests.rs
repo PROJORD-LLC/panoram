@@ -88,7 +88,7 @@ fn the_screen_follows_the_voice() {
     // Replaced before a word was heard: never shown.
     spoken::replaced(c.id);
     run(&mut bar, 0.1, QUIET, false, &c);
-    assert!(bar.next.is_none());
+    assert!(bar.next.is_empty());
     assert_eq!(text(&bar), "Found it. Opening\u{2026}");
 
     // A message that isn't said: up once it's had time to be linked.
@@ -96,6 +96,24 @@ fn the_screen_follows_the_voice() {
     run(&mut bar, 0.2, QUIET, false, &d);
     assert_eq!(text(&bar), d.text);
     assert_eq!(words(&bar), 3);
+
+    // A notice that isn't said (the usage left) coming while a reply waits for its first sound:
+    // the reply still comes up and is said in full, and the notice follows it.
+    let e = shown(900_006, "Here's what I found.", true, Tone::Normal);
+    spoken::queued(e.id);
+    spoken::taken(e.id, 4);
+    spoken::played(e.id, 4, 5000, 6000);
+    run(&mut bar, 0.1, QUIET, true, &e);
+    let f = shown(900_007, "20% of today's usage left.", true, Tone::Normal);
+    run(&mut bar, 0.3, QUIET, true, &f);
+    assert_eq!(text(&bar), d.text, "neither before the reply's sound");
+    spoken::set_test_position(5100);
+    run(&mut bar, 0.2, QUIET, true, &f);
+    assert_eq!(text(&bar), e.text, "the reply as it's heard, not the notice");
+    spoken::set_test_position(6000);
+    spoken::ended(e.id, false);
+    run(&mut bar, 0.2, QUIET, true, &f);
+    assert_eq!(text(&bar), f.text, "the notice once the reply is said");
 }
 
 /// Under half of the usage left: the ring springs in and the orb shrinks; above half,

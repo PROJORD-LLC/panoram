@@ -2,6 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+/// The status line while Panoram works out what to do.
+const THINKING: &str = "Thinking\u{2026}";
+
 /// Kept for the chat window; most entries are steps, so this is a long session's worth of messages.
 const MAX_LOG_LINES: usize = 2000;
 
@@ -152,6 +155,7 @@ impl UiHandle {
             // Panoram's own status, under the tasks' lines, has no icon.
             if self.lane.is_none() && !text.trim().is_empty() {
                 lines.push((text, String::new()));
+                lines = tidy(lines);
             }
             if lines.len() >= 2 {
                 self.captions.set_lines(lines);
@@ -179,8 +183,8 @@ impl UiHandle {
     /// Panoram heard something and is working out what to do (transcribing, routing, or waiting
     /// on the AI): says so under the bubble and in the window.
     pub fn thinking(&self) {
-        self.caption("Thinking…");
-        self.status("Thinking…");
+        self.caption(THINKING);
+        self.status(THINKING);
     }
 
     /// Hides the caption under the bubble (e.g. when what was heard wasn't meant for Panoram).
@@ -540,11 +544,25 @@ impl Captions {
 /// The lanes' lines that say something, in the bubble's words, each with its icon (lanes.rs
 /// `set_line`).
 fn lines_of(lanes: &[(u64, String, String)]) -> Vec<(String, String)> {
-    lanes
-        .iter()
-        .map(|(_, l, icon)| (l.trim().trim_end_matches(['\u{2026}', '.']).trim_end().to_string(), icon.clone()))
-        .filter(|(l, _)| !l.is_empty())
-        .collect()
+    tidy(lanes.iter().map(|(_, l, icon)| (l.clone(), icon.clone())).collect())
+}
+
+/// The bubble's lines, each said once: trimmed, empty ones gone, a line another already says
+/// gone, and a bare "Thinking" gone while another line says what's being done. Two tasks that
+/// are both only thinking show one "Thinking", not a stack of them.
+fn tidy(lines: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (l, icon) in lines {
+        let l = l.trim().trim_end_matches(['\u{2026}', '.']).trim_end().to_string();
+        if !l.is_empty() && !out.iter().any(|(o, _)| o.eq_ignore_ascii_case(&l)) {
+            out.push((l, icon));
+        }
+    }
+    let thinking = |l: &str| l.eq_ignore_ascii_case(THINKING.trim_end_matches('\u{2026}'));
+    if out.iter().any(|(l, _)| !thinking(l)) {
+        out.retain(|(l, _)| !thinking(l));
+    }
+    out
 }
 
 thread_local! {
@@ -840,6 +858,17 @@ mod tests {
         assert_eq!(ui.captions().get_full().text, "Done");
     }
 
+    /// Tasks side by side: each thing is said once, and a bare "Thinking" makes way for a line
+    /// saying what's being done (the owner saw "Thinking / Searching / Thinking", Dec 27, 2026).
+    #[test]
+    fn task_lines_say_each_thing_once() {
+        let l = |s: &[&str]| s.iter().map(|x| (x.to_string(), String::new())).collect::<Vec<_>>();
+        let words = |v: Vec<(String, String)>| v.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(words(super::tidy(l(&["Thinking\u{2026}", "Searching the web", "Thinking\u{2026}"]))), ["Searching the web"]);
+        assert_eq!(words(super::tidy(l(&["Thinking\u{2026}", "Thinking"]))), ["Thinking"]);
+        assert_eq!(words(super::tidy(l(&["Opening Excel", "Searching the web", " "]))), ["Opening Excel", "Searching the web"]);
+    }
+
     #[test]
     fn thinking_never_hides_the_terms() {
         let c = Captions::default();
@@ -875,8 +904,11 @@ mod tests {
         ui.for_lane(ids[2]).caption("Spreadsheet: fill confirm");
         ui.for_lane(ids[3]).caption("Reading your inbox");
         assert_eq!(c.get_full().lines, ["Playing Minecraft", "Searching the web", "Spreadsheet: fill confirm", "Reading your inbox"]);
+        ui.caption("Looking up the weather\u{2026}");
+        assert_eq!(c.get_full().lines.last().map(String::as_str), Some("Looking up the weather"));
+        // A bare "Thinking" says nothing the tasks' lines don't: it isn't stacked under them.
         ui.caption("Thinking\u{2026}");
-        assert_eq!(c.get_full().lines.last().map(String::as_str), Some("Thinking\u{2026}"));
+        assert_eq!(c.get_full().lines.len(), 4);
         ui.for_lane(ids[1]).lane_ended();
         crate::lanes::close(ids[1]);
         assert_eq!(c.get_full().lines, ["Playing Minecraft", "Spreadsheet: fill confirm", "Reading your inbox"]);
@@ -899,7 +931,7 @@ mod tests {
         ui.for_lane(web).caption("Searching the web");
         assert_eq!(c.get_full().line_icons, [crate::icons::connection_key("gmail"), crate::icons::connection_key(&web.to_string())]);
         crate::lanes::as_lane(Some(web), || crate::lanes::set_icon("example.org"));
-        ui.caption("Thinking");
+        ui.caption("Checking the date");
         let shown = c.get_full();
         assert_eq!(shown.line_icons, [crate::icons::connection_key("gmail"), "example.org".to_string(), String::new()]);
         assert_eq!(shown.lines.len(), shown.line_icons.len());
