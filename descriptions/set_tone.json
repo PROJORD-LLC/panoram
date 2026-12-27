@@ -15,7 +15,7 @@
   "code_sha256": "cf6e7a91e24c4ad97fd5932e2a1d73ddafb32d0312677dc2c2720d9944c4f2eb",
   "examples_sha256": "35007af26a28ddb91411e80f079722c94be101621afb08bf02e1cf9d326970a3",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
   "fact": "The tool captures a new visual tone configuration from input and broadcasts the updated style settings to the system and testing modules for immediate application.",
@@ -25,7 +25,7 @@
   "fact_score": {
     "judge": [
       "local",
-      "open-model-9b"
+      "open-model-28c38ce3"
     ],
     "tasks": [
       "check-set_tone-0"

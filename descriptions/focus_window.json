@@ -18,7 +18,7 @@
   ],
   "code_sha256": "99f8908d010484406b5c908e9c9c3a0180af523d48e1bad61d3071feb8e18731",
   "instruction_sha256": "a9f84c2aeb8b6eb5b859e7371bbe7b7fe9e28b51057f12f8286ae0fd8ea80998",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-23",
   "fact": "This tool brings a specific application window into focus by validating the requested window ID against the list of known apps and ensuring the correct application is targeted.",
@@ -30,7 +30,7 @@
   "fact_score": {
     "judge": [
       "local",
-      "open-model-9b"
+      "open-model-28c38ce3"
     ],
     "tasks": [
       "check-focus_window-0"

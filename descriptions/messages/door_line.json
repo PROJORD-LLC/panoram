@@ -16,7 +16,7 @@
   ],
   "code_sha256": "be6a6792e57daa487700d0d18b08397ccc35dbec4d9cb167c7789247f2720a7b",
   "text": "The code validates and processes user requests for various tool actions like running commands or pasting text to determine if they should be granted, ensuring that previously declined actions are rejected and security threats are blocked.",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "made": "2026-12-23",
   "approved": false,
   "rejected": false,

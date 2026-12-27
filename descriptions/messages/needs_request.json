@@ -16,7 +16,7 @@
   ],
   "code_sha256": "1d1158a6ebfb0d5cd60f984c137e0c73fc5e99bcec42400bac246103588435a4",
   "text": "The code validates user requests against security constraints and prior refusals to determine if an action should be granted, ensuring that dangerous operations like deleting files or running untrusted commands are only permitted after explicit user confirmation.",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "made": "2026-12-23",
   "approved": false,
   "rejected": false,

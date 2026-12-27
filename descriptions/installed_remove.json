@@ -15,7 +15,7 @@
   "code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
   "examples_sha256": "67c988f4bee8f20d2139f87996d14ba613a2e310a93ab152e77c150e8e6224c5",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
   "fact": "The tool deletes a specified item after confirming the action and syncing connector data, then reports success or failure status to the user.",
@@ -25,7 +25,7 @@
   "fact_score": {
     "judge": [
       "local",
-      "open-model-9b"
+      "open-model-28c38ce3"
     ],
     "tasks": [
       "check-installed_remove-0"

@@ -27,7 +27,7 @@
   "code_sha256": "2d72f61be1626ff6f93840149176b5d3aec4acb46b7c7930630fd12066d2c836",
   "examples_sha256": "d6fc5a16419d5616e68632bc475657771726bc06843a3abf9993d99b5bd3d33c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
   "fact": "The tool manages spreadsheet data operations by allowing users to undo recent fill actions, save current configurations as reusable jobs, and execute saved jobs against new files while tracking file history.",
@@ -39,7 +39,7 @@
   "fact_score": {
     "judge": [
       "local",
-      "open-model-9b"
+      "open-model-28c38ce3"
     ],
     "tasks": [
       "check-undo_fill-0"

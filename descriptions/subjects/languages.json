@@ -19,7 +19,7 @@
     }
   ],
   "code_sha256": "bae0688cb135b80bd9d11d55b6f69ade86e4e98ce7ef24305765f3e1c4efc6a3",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "made": "2026-12-24",
   "fact": "This component manages language switching by validating user requests, downloading necessary voice packs, and updating system settings while providing real-time progress feedback and error handling for connectivity issues.",
   "fact_code_sha256": "bae0688cb135b80bd9d11d55b6f69ade86e4e98ce7ef24305765f3e1c4efc6a3",
@@ -30,7 +30,7 @@
   "fact_score": {
     "judge": [
       "local",
-      "open-model-9b"
+      "open-model-28c38ce3"
     ],
     "tasks": [
       "check-languages-0"

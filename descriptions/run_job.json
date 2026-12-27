@@ -19,7 +19,7 @@
   "code_sha256": "5526c6a4a08666211dfafba35f91bdaebfa87194635a96bfec040db622360165",
   "examples_sha256": "98861ca3b3f0f0a3b517fdba200d92a42c045adfeb2c1ec0ee7c76d99b13310b",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-23",
   "fact": "This tool executes a predefined job by locating a matching saved configuration, resolving the required source file (either provided or inferred), and generating a preview while updating the job's stored metadata with the latest source path.",

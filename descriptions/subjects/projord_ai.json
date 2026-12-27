@@ -43,7 +43,7 @@
     }
   ],
   "code_sha256": "f29807cc598b4a105e7c6c2dd7e015d8647e0bb5983dafdc33ab979ed0a87840",
-  "model": "open-model-9B-Q4_K_M.gguf",
+  "model": "open-model-28c38ce3",
   "made": "2026-12-25",
   "fact": "This component configures and selects AI model routing strategies by defining provider options for different difficulty levels and dynamically integrating local models into the execution chain.",
   "fact_code_sha256": "f29807cc598b4a105e7c6c2dd7e015d8647e0bb5983dafdc33ab979ed0a87840",
