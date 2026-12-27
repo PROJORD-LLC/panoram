@@ -228,7 +228,7 @@ impl List {
                 // The usage ring alone: the orb is Pano itself, so it isn't drawn again here.
                 ring_px(x - cx, y - cy, RING_R * d, TRACK / 2.0 * d, *f, c, a, k);
             }
-            PicView::Tokens(n) => tokens_px(x - cx, y - cy - 4.0 * d, *n, d, c, a, k),
+            PicView::Tokens(n) => tokens_px(x - cx, y - cy + 4.0 * d, *n, d, c, a, k),
             PicView::Clock(min) => clock_px(x - cx, y - cy, *min, RING_R * d, TRACK / 2.0 * d, c, a, k),
         }
     }

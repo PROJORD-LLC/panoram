@@ -437,3 +437,11 @@ Added. It'll use your account in a moment.	已添加。它马上就会使用您�
 Add the {} computer showing {} to your Projord account?	要把这台 {} 电脑（显示 {}）添加到您的 Projord 账户吗？
 I couldn't add it: {}	我没能添加它：{}
 Downloading	正在下载
+Today's usage	今日额度
+This month's usage	本月额度
+Free usage	免费额度
+Credits	点数
+Paused until {}	暂停至 {}
+{} left, resets at {}	剩余 {}，{} 重置
+{} left, resets tomorrow at {}	剩余 {}，明天 {} 重置
+{} left, back on {}	剩余 {}，{} 恢复

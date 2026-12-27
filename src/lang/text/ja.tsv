@@ -437,3 +437,11 @@ Added. It'll use your account in a moment.	追加しました。まもなくあ�
 Add the {} computer showing {} to your Projord account?	{}のコンピューター（表示は{}）を Projord アカウントに追加しますか？
 I couldn't add it: {}	追加できませんでした: {}
 Downloading	ダウンロード中
+Today's usage	今日の利用枠
+This month's usage	今月の利用枠
+Free usage	無料の利用枠
+Credits	クレジット
+Paused until {}	{}まで停止中
+{} left, resets at {}	残り{}、{}にリセット
+{} left, resets tomorrow at {}	残り{}、明日{}にリセット
+{} left, back on {}	残り{}、{}に戻ります

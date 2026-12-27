@@ -109,32 +109,33 @@ pub fn pack_items(p: &Plans) -> Vec<Item> {
         .collect()
 }
 
-pub fn usage_item(u: &projord::Usage) -> Item {
-    if u.free_paused {
-        let mut lines = vec!["Free usage".to_string(), format!("Paused until {}", projord::pause_until(u.resets_at))];
-        if u.pack_credits > 0 {
-            lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
-        }
-        return Item { pic: Pic::Usage(0.0), lines };
+/// What's left, a row each: the day's (or month's) usage with when it's back, and the credits from
+/// packs when there are any. One line a side, so the rows stay even.
+pub fn usage_items(u: &projord::Usage) -> Vec<Item> {
+    let tr = |s: String| crate::lang::tr(&s).into_owned();
+    let left = projord::percent(u.left);
+    let at = u.resets_at.map(|at| at.with_timezone(&chrono::Local));
+    let (name, line, ring) = if u.free_paused {
+        ("Free usage", format!("Paused until {}", projord::pause_until(u.resets_at)), 0.0)
+    } else if u.month {
+        let line = at.map_or(format!("{left} left"), |at| format!("{left} left, back on {}", projord::spoken_date(at)));
+        ("This month's usage", line, u.left)
+    } else {
+        let line = at.map_or(format!("{left} left"), |at| {
+            let time = projord::spoken_time(at, chrono::Local::now());
+            // "tomorrow at 4 pm" already has its "at".
+            let on = if time.contains(" at ") { "" } else { "at " };
+            format!("{left} left, resets {on}{time}")
+        });
+        ("Today's usage", line, u.left)
+    };
+    let mut rows = vec![Item { pic: Pic::Usage(ring), lines: vec![tr(name.into()), tr(line)] }];
+    if u.pack_credits > 0 {
+        let n = projord::credits(u.pack_credits);
+        let n = n.split(' ').next().unwrap_or(&n).to_string();
+        rows.push(Item { pic: Pic::Tokens(3), lines: vec![tr("Credits".into()), n] });
     }
-    if u.month {
-        let mut lines = vec!["This month's usage".to_string(), format!("{} left", projord::percent(u.left))];
-        if let Some(at) = u.resets_at {
-            lines.push(format!("Back on {}", projord::spoken_date(at.with_timezone(&chrono::Local))));
-        }
-        if u.pack_credits > 0 && lines.len() < 3 {
-            lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
-        }
-        return Item { pic: Pic::Usage(u.left), lines };
-    }
-    let mut lines = vec!["Today's usage".to_string(), format!("{} left", projord::percent(u.left))];
-    if let Some(at) = u.resets_at {
-        lines.push(format!("Resets {}", projord::spoken_time(at.with_timezone(&chrono::Local), chrono::Local::now())).replace("Resets at tomorrow", "Resets tomorrow"));
-    }
-    if u.pack_credits > 0 && lines.len() < 3 {
-        lines.push(format!("{} from packs", projord::credits(u.pack_credits)));
-    }
-    Item { pic: Pic::Usage(u.left), lines }
+    rows
 }
 
 /// "What plans are there?" by voice: what Pano says, the shorter line the bar shows above the
@@ -143,7 +144,7 @@ pub fn plans_by_voice(asked: &projord::Ask) -> (String, Option<String>, Vec<Item
     use projord::Ask;
     match asked {
         Ask::UsageLeft => match projord::fetch_usage() {
-            Ok(u) => (projord::usage_line(&u), Some("Your usage".into()), vec![usage_item(&u)]),
+            Ok(u) => (projord::usage_line(&u), Some("Your usage".into()), usage_items(&u)),
             Err(_) => (projord::usage_answer(), None, vec![]),
         },
         Ask::Plans | Ask::Packs | Ask::Price(_) => match projord::fetch_plans() {
@@ -218,7 +219,7 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
         }
         "usage" => {
             let u = projord::fetch_usage()?;
-            stash(vec![usage_item(&u)]);
+            stash(usage_items(&u));
             ok(projord::usage_line(&u))
         }
         "buy" => {
@@ -384,14 +385,40 @@ mod tests {
         let k = pack_items(&plans());
         assert_eq!(k[0].lines, vec!["$5 pack", "5,000 credits"]);
         assert!(matches!(k[1].pic, Pic::Tokens(2)));
-        let u = usage_item(&projord::Usage { left: 0.2, resets_at: None, pack_credits: 300, free_paused: false, month: false });
-        assert_eq!(u.lines, vec!["Today's usage", "20% left", "300 credits from packs"]);
-        let jan1 = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
-        let p = usage_item(&projord::Usage { left: 0.0, resets_at: Some(jan1), pack_credits: 300, free_paused: true, month: false });
-        assert_eq!(p.lines, vec!["Free usage", "Paused until January 1", "300 credits from packs"]);
-        let jan5 = chrono::DateTime::parse_from_rfc3339("2027-01-05T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
-        let m = usage_item(&projord::Usage { left: 0.2, resets_at: Some(jan5), pack_credits: 300, free_paused: false, month: true });
-        assert_eq!(m.lines, vec!["This month's usage", "20% left", "Back on January 5"]);
+        let lines = |u: &projord::Usage| usage_items(u).into_iter().map(|i| i.lines.join(" | ")).collect::<Vec<_>>();
+        let day = projord::Usage { left: 0.2, resets_at: None, pack_credits: 0, free_paused: false, month: false };
+        assert_eq!(lines(&day), vec!["Today's usage | 20% left"]);
+        // The reset time never takes the credits' place.
+        let six = projord::Usage { left: 0.0, resets_at: Some(chrono::Utc::now()), pack_credits: 100_000, ..day.clone() };
+        let l = lines(&six);
+        assert!(l[0].starts_with("Today's usage | 0% left, resets at "), "{l:?}");
+        assert_eq!(l[1], "Credits | 100,000");
+        let on = |s: &str| Some(chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc));
+        let paused = projord::Usage { left: 0.0, resets_at: on("2027-01-01T00:00:00Z"), pack_credits: 300, free_paused: true, month: false };
+        assert_eq!(lines(&paused), vec!["Free usage | Paused until January 1", "Credits | 300"]);
+        let month = projord::Usage { left: 0.2, resets_at: on("2027-01-05T12:00:00Z"), pack_credits: 300, free_paused: false, month: true };
+        assert_eq!(lines(&month), vec!["This month's usage | 20% left, back on January 5", "Credits | 300"]);
+        assert!(usage_items(&six).iter().all(|i| i.lines.len() == 2), "one line a side");
+    }
+
+    /// The usage card as a PNG, for a look (not a check): `cargo test --profile quick usage_card_frame
+    /// -- --ignored`; PANORAM_CARD_FRAMES sets the folder.
+    #[test]
+    #[ignore]
+    fn usage_card_frame() {
+        use crate::widgets::{At, Widget};
+        let dir = std::env::var("PANORAM_CARD_FRAMES").unwrap_or_else(|_| std::env::temp_dir().join("panoram-card").display().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let u = projord::Usage { left: 0.2, resets_at: Some(chrono::Utc::now()), pack_credits: 100_000, free_paused: false, month: false };
+        let list = crate::widgets::list::List::new(usage_items(&u), 2.0, 1120.0, f32::INFINITY).unwrap();
+        let (w, h) = list.size();
+        let at = At { t: 0.0, room: w, reduce: false };
+        let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+            let (mut c, mut a) = ([28.0, 30.0, 36.0], 1.0);
+            list.paint(x as f32 + 0.5, y as f32 + 0.5, &at, &mut c, &mut a, 1.0);
+            image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255])
+        });
+        img.save(format!("{dir}/usage.png")).unwrap();
     }
 
     /// Asked to buy before choosing: nothing opens, and the choice comes with both prices.

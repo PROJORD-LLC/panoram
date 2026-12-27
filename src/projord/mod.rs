@@ -45,6 +45,13 @@ mod tests {
     fn hears_usage_and_plans() {
         assert_eq!(ask("How much usage do I have left?"), Some(Ask::UsageLeft));
         assert_eq!(ask("Pano, what's my usage?"), Some(Ask::UsageLeft));
+        for own in ["How many credits do I have?", "Can you check how many credits I have left?", "What's my credit balance?", "How many credits are left?", "Check my credits."] {
+            assert_eq!(ask(own), Some(Ask::UsageLeft), "{own}");
+        }
+        for other in ["How many GitHub credits do I have?", "What's half of my credits?", "Buy credits", "How many credits do I need to graduate?"] {
+            assert_eq!(ask(other), None, "{other}");
+        }
+        assert_eq!(ask("How much are credits?"), Some(Ask::Packs));
         assert_eq!(ask("What plans are there?"), Some(Ask::Plans));
         assert_eq!(ask("How much is Pro?"), Some(Ask::Price("pro".into())));
         assert_eq!(ask("How much is the Max plan?"), Some(Ask::Price("max".into())));

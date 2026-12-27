@@ -437,3 +437,11 @@ Added. It'll use your account in a moment.	जोड़ दिया। वह �
 Add the {} computer showing {} to your Projord account?	क्या मैं {} कंप्यूटर को, जिस पर {} दिख रहा है, आपके Projord खाते में जोड़ूँ?
 I couldn't add it: {}	मैं उसे जोड़ नहीं पाई: {}
 Downloading	डाउनलोड हो रहा है
+Today's usage	आज का यूसेज
+This month's usage	इस महीने का यूसेज
+Free usage	मुफ़्त यूसेज
+Credits	क्रेडिट
+Paused until {}	{} तक रुका हुआ
+{} left, resets at {}	{} बचा है, {} पर रीसेट होगा
+{} left, resets tomorrow at {}	{} बचा है, कल {} पर रीसेट होगा
+{} left, back on {}	{} बचा है, {} को वापस आएगा

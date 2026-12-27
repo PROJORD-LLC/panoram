@@ -437,3 +437,11 @@ Added. It'll use your account in a moment.	Añadido. Usará tu cuenta en un mome
 Add the {} computer showing {} to your Projord account?	¿Añado a tu cuenta de Projord el ordenador {} que muestra {}?
 I couldn't add it: {}	No pude añadirlo: {}
 Downloading	Descargando
+Today's usage	Uso de hoy
+This month's usage	Uso de este mes
+Free usage	Uso gratuito
+Credits	Créditos
+Paused until {}	En pausa hasta el {}
+{} left, resets at {}	Queda {}, se renueva a las {}
+{} left, resets tomorrow at {}	Queda {}, se renueva mañana a las {}
+{} left, back on {}	Queda {}, vuelve el {}

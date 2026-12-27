@@ -32,6 +32,19 @@ fn phrase(text: &str) -> String {
 /// the answer always comes from Projord's live list.
 const PLAN_WORDS: &[&str] = &["free", "plus", "pro", "max", "enterprise"];
 
+/// "How many credits do I have (left)?", "check my credit balance": the person's own credits. Every
+/// word has to belong to the question, so half a sentence, a sum about credits or another service's
+/// credits goes to the main model.
+fn asks_own_credits(p: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "how", "many", "much", "credit", "credits", "do", "does", "i", "i've", "have", "got", "still", "left", "remaining", "are",
+        "is", "there", "what", "what's", "my", "balance", "check", "show", "see", "of", "the", "in", "account", "projord",
+    ];
+    let w: Vec<&str> = p.split(' ').collect();
+    let has = |any: &[&str]| w.iter().any(|x| any.contains(x));
+    w.iter().all(|x| WORDS.contains(x)) && has(&["credit", "credits"]) && has(&["i", "i've", "my", "left", "remaining", "balance"])
+}
+
 /// What was asked, if it's about usage or plans.
 pub fn ask(text: &str) -> Option<Ask> {
     let p = phrase(text);
@@ -43,7 +56,8 @@ pub fn ask(text: &str) -> Option<Ask> {
             | "what is my usage" | "check my usage" | "how much do i have left" | "how much have i got left"
             | "how much is left" | "how much usage i have left" | "what's left of my usage" | "is my usage running out"
             | "when does my usage reset" | "when does usage reset"
-    ) {
+    ) || asks_own_credits(p)
+    {
         return Some(Ask::UsageLeft);
     }
     if matches!(
