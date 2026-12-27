@@ -123,8 +123,9 @@ fn keep_going_schema() -> Value {
     })
 }
 
-/// autoplay's description is the open model's (descriptions/autoplay.json); until it passes, this.
-const AUTOPLAY_DESC: &str = "(description not written yet)";
+/// The owner wrote this (Dec 27, 2026). The open model's description (descriptions/autoplay.json)
+/// replaces it once one is in use.
+const AUTOPLAY_DESC: &str = "Plays a video game in real time until told to stop, allowing other tasks to continue in tandem.";
 
 fn autoplay_schema() -> Value {
     json!({
