@@ -169,6 +169,9 @@ impl What {
         }
     }
 
+    /// Kinds that name no action of their own: the door holds them only by a control's words.
+    pub const GENERIC: [What; 2] = [What::Confirm, What::Submit];
+
     pub fn from_id(id: &str) -> Option<What> {
         let id = id.trim().to_ascii_lowercase();
         What::ALL.into_iter().find(|w| w.id() == id)
@@ -308,6 +311,12 @@ pub fn reads_as(text: &str) -> Option<What> {
     }
     let text = text.replace(['\u{2019}', '\u{2018}'], "'");
     words().iter().find(|(r, _)| r.is_match(&text)).map(|(_, w)| *w)
+}
+
+/// Whether any words in `text` (a window's) read as `what`, or as a kind a yes to it covers.
+pub(super) fn window_shows(what: What, text: &str) -> bool {
+    let text = text.replace(['\u{2019}', '\u{2018}'], "'");
+    words().iter().any(|(r, w)| (w.covers(what) || what.covers(*w)) && r.is_match(&text))
 }
 
 pub(super) fn title_reads_as(title: &str) -> Option<What> {

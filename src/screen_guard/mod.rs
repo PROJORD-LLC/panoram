@@ -1046,6 +1046,37 @@ mod tests {
         *probe::FAKE.lock().unwrap() = None;
     }
 
+    /// A question for the user isn't a risky action (owner's log, Dec 26, 2026): asked to
+    /// "confirm" with nothing in the window that reads as confirming, the door asks nothing,
+    /// tells the AI to ask in words, and refuses nothing after it. A window that shows something
+    /// to confirm still gets the question.
+    #[test]
+    fn a_question_isnt_a_request() {
+        let _one = QUESTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = UiHandle::new(eframe::egui::Context::default());
+        let (speak, said) = crate::voice::test_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let code = "Visual Studio Code \u{2014} projord-game Creation / \u{2026} - panoram - Visual Studio Code";
+        let at = |window: &str, text: &str| *probe::FAKE.lock().unwrap() = Some((Some(el("", Role::Action)), window.into(), Some(text.into())));
+        at(code, "File Edit Selection View Go Run Terminal Help\nfn look_up(args: &Value) -> Result<Forecast> {\nlet body = request_body(args);");
+        begin(&ui, &speak, &cancel);
+        let e = request("confirm", "City to check weather for (not Chicago)", None).unwrap_err();
+        assert!(e.downcast_ref::<NotDone>().is_none(), "{e}");
+        assert!(e.to_string().contains("asked in words"), "{e}");
+        assert!(said.try_recv().is_err(), "Pano asked a question for a request with nothing to press");
+        assert!(ASK.lock().unwrap().is_none());
+        // Nothing was refused: a window showing something to confirm gets the question.
+        at(code, "Do you trust the authors of the files in this folder?\nYes, I trust the authors   No, I don't trust the authors\nAccept");
+        let q = answered("confirm", "trust the folder's authors", "yes");
+        assert!(q.starts_with("Should I confirm it?"), "{q}");
+        // A kind that names its own action is asked about wherever it's requested.
+        at(code, "nothing to see here");
+        let q = answered("send", "send the message to Dana", "no");
+        assert!(q.starts_with("Should I send it?"), "{q}");
+        end_any();
+        *probe::FAKE.lock().unwrap() = None;
+    }
+
     /// After `buy`'s yes, Projord's checkout page's own Pay or Subscribe press goes through once,
     /// there only: one yes for one purchase.
     #[test]

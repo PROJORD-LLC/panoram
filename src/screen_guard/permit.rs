@@ -184,6 +184,20 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
     };
     let what = what.trim().chars().take(300).collect::<String>();
     let window = probe::window();
+    // A request is for a press the door would hold in the window in front. A kind that names no
+    // action of its own (confirm, submit) is held only by a control's words; with none of them in
+    // the window, there's nothing on the screen to ask about: a question for the user is talk,
+    // asked in the reply (owner's log, Dec 26, 2026: "Should I confirm it? City to check weather
+    // for (not Chicago)"). Not asked, so nothing is refused after it.
+    let seen = probe::read_window();
+    if What::GENERIC.contains(&w) && seen.as_deref().is_some_and(|s| !s.trim().is_empty() && !window_shows(w, s)) {
+        crate::logs::append("trace", &format!("Not asked: {} ({what}): nothing in the window reads as that.", w.doing()));
+        anyhow::bail!(
+            "Nothing in {} reads as something to {}, so there's nothing on the screen to ask permission for. A question for the user is asked in words, in your reply.",
+            sight::place(&window),
+            w.doing()
+        );
+    }
     let refused = TASK.lock().ok().and_then(|t| t.as_ref().map(|t| t.declined.iter().any(|d| d.covers(&window, w, None, None))));
     match refused {
         None => return Err(NotDone("Not done: there was no one to ask.".into()).into()),
@@ -271,7 +285,6 @@ pub fn request(kind: &str, what: &str, count: Option<u64>) -> anyhow::Result<Str
         let c = t.changed.take();
         c.filter(|(k, _)| k.covers(w) || w.covers(*k)).map(|(_, said)| said)
     });
-    let seen = probe::read_window();
     let shown_what = if w == What::RunCommand { String::new() } else { what.clone() };
     let (question, sight) = sight::question(&base, &shown_what, &sight::place(&window), seen.as_deref(), count, can_count, changed.as_deref());
     let why = format!("the AI asked to {}: {}", w.doing(), if what.is_empty() { "-" } else { &what });
