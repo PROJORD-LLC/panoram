@@ -4242,6 +4242,7 @@ dependencies = [
  "fancy-regex 0.19.2",
  "flate2",
  "gemm",
+ "harfrust",
  "iana-time-zone",
  "idna",
  "image",

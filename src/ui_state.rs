@@ -593,12 +593,59 @@ fn append_log_file(kind: Kind, text: &str) {
     crate::logs::append(tag, text);
 }
 
+/// Whether `c` is an emoji or part of one: pictographs and their flags and skin tones, the
+/// symbol and dingbat blocks, and the marks that join or style emoji (owner, Dec 27, 2026: Pano
+/// uses no emoji; the bubble's fonts drew them as rectangles).
+fn emoji_part(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF // pictographs, emoticons, transport, flags, skin tones
+        | 0x2600..=0x27BF // miscellaneous symbols and dingbats
+        | 0x2B00..=0x2BFF // arrows, stars and shapes drawn as emoji
+        | 0xFE0F | 0x20E3 // emoji style, keycap
+        | 0xE0020..=0xE007F) // a flag's tags
+}
+
+/// `text` with its emoji taken out, and the spaces they leave tidied. A zero-width joiner goes
+/// only beside an emoji: Hindi uses it inside words.
+pub fn no_emoji(text: &str) -> String {
+    if !text.chars().any(emoji_part) {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let joins_emoji = c == '\u{200D}'
+            && (i > 0 && emoji_part(chars[i - 1]) || chars.get(i + 1).is_some_and(|&n| emoji_part(n)));
+        if !emoji_part(c) && !joins_emoji {
+            kept.push(c);
+        }
+    }
+    // "💃 Ta-da!" leaves "Ta-da!"; "fun 🎉 today" leaves one space; "done 👍." leaves "done.".
+    kept.split('\n')
+        .map(|l| {
+            let words = l.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+            let mut out = String::with_capacity(words.len());
+            for (i, w) in words.split(' ').enumerate() {
+                let punct = w.chars().all(|c| matches!(c, '.' | ',' | '!' | '?' | ';' | ':'));
+                if i > 0 && !(punct && !w.is_empty()) {
+                    out.push(' ');
+                }
+                out.push_str(w);
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Pano's words without machine output in them: a JSON object (or a list of them) written into
 /// a reply, such as a tool's result the model copied out (owner's log, Dec 26, 2026: a reply
 /// ending in `{"Celsius": 2.2222222222222223, "Fahrenheit": 28.0}`, read aloud for 18 seconds).
 /// It's never said or shown; the words around it stay. Text in a code block is left alone, and
 /// braces that don't hold JSON ("{name}" before it's filled) stay too.
 pub fn no_raw_output(text: &str) -> String {
+    let plain = no_emoji(text);
+    let text = plain.as_str();
     // A tool call written in the model's markup (brain.rs `text_calls` reads it as the call).
     let calls;
     let text = if text.contains("<tool_call>") || text.contains("<function=") || text.contains("<toolcall>") {
@@ -721,6 +768,20 @@ mod tests {
         // The model's call markup (owner's log, 23:24:20), and the "<toolcall>" echo after it.
         assert_eq!(no_raw_output("<tool_call>\n<function=play>\n<parameter=area>\n[0, 0, 1366, 768]\n</parameter>\n</function>\n</tool_call>"), "");
         assert_eq!(no_raw_output("<toolcall>"), "");
+    }
+
+    /// Pano uses no emoji: they're taken out of what's shown and said (owner's log, Dec 24, 2026).
+    #[test]
+    fn emoji_are_never_shown_or_said() {
+        assert_eq!(no_raw_output("💃 Ta-da! A little desk-side dance for you."), "Ta-da! A little desk-side dance for you.");
+        assert_eq!(no_emoji("Fun 🎉 today"), "Fun today");
+        assert_eq!(no_emoji("Done 👍."), "Done.");
+        assert_eq!(no_emoji("Family 👨\u{200D}👩\u{200D}👧 and ❤\u{FE0F} and 👋🏽 and 🇫🇷!"), "Family and and and!");
+        assert_eq!(no_emoji("Line one ✅\nline two"), "Line one\nline two");
+        // Text without emoji stays as it was, Hindi's joiners and other scripts included.
+        for kept in ["क्\u{200D}ष", "こんにちは、元気？", "你好。", "28°F, 2² and → stay", "Two  spaces stay"] {
+            assert_eq!(no_emoji(kept), kept);
+        }
     }
 
     use super::*;

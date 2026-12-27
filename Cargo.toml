@@ -17,6 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 ab_glyph = "0.2"
+# Shapes Hindi in the bubble's backup font (fonts.rs): already built in for egui, so no new code.
+harfrust = "0.15.0"
 # The event loop and the hidden window behind the taskbar button; the bubble draws itself
 # (overlay.rs), so none of egui's fonts, clipboard, links or accessibility. wgpu is already built
 # in for neural/.

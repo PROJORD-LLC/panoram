@@ -63,6 +63,72 @@ pub(crate) fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
     FONT.get_or_init(|| ab_glyph::FontRef::try_from_slice(crate::fonts::inter_semibold()).ok()).as_ref()
 }
 
+/// A backup font (fonts.rs) or None for Inter.
+type Face = Option<&'static crate::fonts::Fallback>;
+
+/// The font that draws `c`: Inter when it has it, else the backup font for its script. A joiner
+/// stays in the font of the letters around it (Hindi uses them inside words).
+fn face_for(c: char, japanese: bool, current: Option<Face>) -> Face {
+    use crate::fonts::{fallback, script_of, Script::*};
+    use ab_glyph::Font;
+    if matches!(c, '\u{200C}' | '\u{200D}') {
+        if let Some(Some(f)) = current {
+            return Some(f);
+        }
+    }
+    if font().is_none_or(|f| f.glyph_id(c).0 != 0) {
+        return None;
+    }
+    let order = match script_of(c, japanese)? {
+        Devanagari => [Devanagari, Chinese, Japanese],
+        Japanese => [Japanese, Chinese, Devanagari],
+        Chinese => [Chinese, Japanese, Devanagari],
+    };
+    order.into_iter().filter_map(fallback).find(|f| f.has(c))
+}
+
+/// `word` cut into pieces each drawn in one font.
+fn runs(word: &str, japanese: bool) -> Vec<(Face, &str)> {
+    let mut out: Vec<(Face, &str)> = Vec::new();
+    let (mut start, mut current): (usize, Option<Face>) = (0, None);
+    for (i, c) in word.char_indices() {
+        let f = face_for(c, japanese, current);
+        match current {
+            Some(cur) if cur.map(|x| x as *const _) == f.map(|x| x as *const _) => {}
+            Some(cur) => {
+                out.push((cur, &word[start..i]));
+                start = i;
+            }
+            None => {}
+        }
+        current = Some(f);
+    }
+    if let Some(cur) = current {
+        out.push((cur, &word[start..]));
+    }
+    out
+}
+
+/// `text` shaped in a backup font at `px`: each glyph's id and place from the piece's start (y
+/// down), and the piece's width. The same scale ab_glyph draws with, so the two agree.
+fn shaped(f: &crate::fonts::Fallback, text: &str, px: f32) -> (Vec<(u16, f32, f32)>, f32) {
+    use ab_glyph::{Font, PxScale, ScaleFont};
+    let k = f.glyphs.as_scaled(PxScale::from(px)).h_scale_factor();
+    let mut b = harfrust::Buffer::new();
+    b.push_str(text);
+    b.guess_segment_properties();
+    if harfrust::shape(&harfrust::ShaperFont::new(&f.shaper), &mut b, harfrust::ShapeOptions::new()).is_err() {
+        return (Vec::new(), 0.0);
+    }
+    let mut x = 0.0;
+    let mut out = Vec::with_capacity(b.glyph_infos().len());
+    for (info, p) in b.glyph_infos().iter().zip(b.glyph_positions()) {
+        out.push((info.glyph_id as u16, x + p.x_offset as f32 * k, -(p.y_offset as f32) * k));
+        x += p.x_advance as f32 * k;
+    }
+    (out, x)
+}
+
 /// Lays out `lines` (text, dimmed, most lines it may wrap to) left-aligned in Inter SemiBold at
 /// `px`, `line_h` apart, wrapping at `max_w`. A line cut short ends in an ellipsis.
 /// Lays out lines of text, left-aligned and wrapped at `max_w`, cut with "…" past each line's
@@ -73,16 +139,23 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
     let empty = TextBlock { w: 0, h: 0, alpha: Vec::new(), word: Vec::new(), words: 0, link: Vec::new() };
     let Some(font) = font() else { return empty };
     let sf = font.as_scaled(PxScale::from(px));
+    let japanese = lines.iter().any(|(t, _, _)| crate::fonts::has_kana(t));
     let width = |s: &str| -> f32 {
         let mut x = 0.0;
-        let mut prev = None;
-        for c in s.chars() {
-            let id = font.glyph_id(c);
-            if let Some(p) = prev {
-                x += sf.kern(p, id);
+        for (face, piece) in runs(s, japanese) {
+            if let Some(f) = face {
+                x += shaped(f, piece, px).1;
+                continue;
             }
-            x += sf.h_advance(id);
-            prev = Some(id);
+            let mut prev = None;
+            for c in piece.chars() {
+                let id = font.glyph_id(c);
+                if let Some(p) = prev {
+                    x += sf.kern(p, id);
+                }
+                x += sf.h_advance(id);
+                prev = Some(id);
+            }
         }
         x
     };
@@ -310,17 +383,76 @@ pub(crate) fn layout(lines: &[(&str, bool, usize)], px: f32, line_h: f32, max_w:
                 }
                 None => text.as_str(),
             };
-            let mut prev = None;
-            for c in rest.chars() {
-                let id = font.glyph_id(c);
-                if let Some(p) = prev {
-                    x += sf.kern(p, id);
+            for (face, piece) in runs(rest, japanese) {
+                if let Some(f) = face {
+                    // A backup font's piece, shaped: Hindi's letters joined and in their order.
+                    let (glyphs, w) = shaped(f, piece, px);
+                    for (id, gx, gy) in glyphs {
+                        let g = ab_glyph::GlyphId(id).with_scale_and_position(PxScale::from(px), point(x + gx, baseline + gy));
+                        if let Some(o) = f.glyphs.outline_glyph(g) {
+                            let b = o.px_bounds();
+                            o.draw(|ox, oy, cov| put(b.min.x as i32 + ox as i32, b.min.y as i32 + oy as i32, cov, shade));
+                        }
+                    }
+                    x += w;
+                    continue;
                 }
-                glyph_at(c, x, &mut put);
-                x += sf.h_advance(id);
-                prev = Some(id);
+                let mut prev = None;
+                for c in piece.chars() {
+                    let id = font.glyph_id(c);
+                    if let Some(p) = prev {
+                        x += sf.kern(p, id);
+                    }
+                    glyph_at(c, x, &mut put);
+                    x += sf.h_advance(id);
+                    prev = Some(id);
+                }
             }
         }
     }
     TextBlock { w, h, alpha, word, words: index, link: link_of }
+}
+
+#[cfg(test)]
+mod backup_fonts {
+    use super::*;
+    use crate::fonts::{fallback, Script};
+
+    /// Hindi, Japanese and Chinese letters are drawn by a font that has them, not as boxes, on a
+    /// computer that has the backup font (Docker's Linux may not: then there's nothing to check).
+    #[test]
+    fn other_scripts_draw_without_boxes() {
+        for (script, text, japanese) in [
+            (Script::Devanagari, "नमस्ते, आप कैसे हैं?", false),
+            (Script::Japanese, "こんにちは、元気ですか？", true),
+            (Script::Chinese, "你好，今天怎么样？", false),
+        ] {
+            if fallback(script).is_none() {
+                continue;
+            }
+            for c in text.chars().filter(|c| !c.is_ascii()) {
+                let face = face_for(c, japanese, None);
+                assert!(face.is_some_and(|f| f.has(c)) || ab_glyph::Font::glyph_id(font().unwrap(), c).0 != 0, "{c:?} in {script:?} has no font");
+            }
+            let b = layout(&[(text, false, 3)], 18.0, 26.0, 900.0, &[]);
+            assert!(b.alpha.iter().filter(|a| **a > 0).count() > 100, "{script:?} drew nothing");
+        }
+    }
+
+    /// Hindi is shaped: in "कि" the vowel sign is drawn before the letter it follows in the text.
+    #[test]
+    fn hindi_is_shaped() {
+        let Some(f) = fallback(Script::Devanagari) else { return };
+        let (glyphs, w) = shaped(f, "कि", 18.0);
+        let ka = ab_glyph::Font::glyph_id(&f.glyphs, 'क').0;
+        assert!(w > 0.0 && glyphs.len() >= 2);
+        assert_ne!(glyphs[0].0, ka, "the vowel sign comes first");
+    }
+
+    /// Latin text stays in Inter, as before.
+    #[test]
+    fn latin_stays_in_inter() {
+        assert!(runs("Hello, café!", false).iter().all(|(f, _)| f.is_none()));
+        assert_eq!(runs("Hi你好", false).len(), 2);
+    }
 }
