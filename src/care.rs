@@ -50,6 +50,11 @@ pub enum Ask {
     DeleteAccount,
     /// "Keep my account": undoes deleting it, within its 30 days.
     KeepAccount,
+    /// "Add my email", "add a passkey": that page of the account, opened signed in.
+    AddEmail,
+    AddPasskey,
+    /// "Add my other computer": one waiting nearby joins this account, after the door's spoken yes.
+    AddComputer,
 }
 
 pub fn ask(text: &str) -> Option<Ask> {
@@ -83,6 +88,31 @@ pub fn ask(text: &str) -> Option<Ask> {
             | "i changed my mind keep my account" | "stop deleting my account"
     ) {
         return Some(Ask::KeepAccount);
+    }
+    if matches!(
+        p,
+        "add my email" | "add email" | "add an email" | "add my email address" | "add an email address" | "add email address"
+            | "add my email to my account" | "add email to my account" | "add an email to my account" | "add my email to my projord account"
+            | "add email to my projord account" | "put my email on my account" | "i want to add my email" | "i want to add my email to my account"
+    ) {
+        return Some(Ask::AddEmail);
+    }
+    if matches!(
+        p,
+        "add passkey" | "add my passkey" | "make passkey" | "create passkey" | "set up passkey" | "add passkey to my account"
+            | "add passkey to my projord account" | "i want to add passkey" | "i want passkey"
+    ) {
+        return Some(Ask::AddPasskey);
+    }
+    if matches!(
+        p,
+        "add my other computer" | "add my new computer" | "add another computer" | "add new computer" | "add other computer"
+            | "add my laptop" | "add my other laptop" | "add my new laptop" | "add my other computer to my account"
+            | "add my new computer to my account" | "add another computer to my account" | "add computer to my account"
+            | "add my laptop to my account" | "connect my other computer" | "connect my new computer" | "link my other computer"
+            | "link my new computer" | "approve my other computer" | "approve my new computer" | "approve other computer"
+    ) {
+        return Some(Ask::AddComputer);
     }
     if matches!(
         p,
@@ -220,7 +250,7 @@ pub fn delete_account(ui: &crate::ui_state::UiHandle, speak: &crate::voice::Spea
         Deletes::NoAccount if account::deletion_pending() => return already_deleting(),
         Deletes::NoAccount => return NO_ACCOUNT_TO_DELETE.to_string(),
         Deletes::OnTheWeb => {
-            let opened = crate::connect::open_page(account::DELETE_PAGE); // gate: the browser opens it; Panoram sends nothing
+            let opened = crate::connect::open_page(&account::web_page(account::DELETE_PAGE)); // gate: the browser opens it; Panoram sends nothing
             return if opened { DELETE_ON_WEB } else { DELETE_ON_WEB_NO_BROWSER }.to_string();
         }
         Deletes::ByVoice => {}
@@ -258,6 +288,48 @@ pub fn keep_account() -> String {
     }
 }
 
+pub const EMAIL_PAGE_OPEN: &str = "I've opened the page to add your email.";
+pub const PASSKEY_PAGE_OPEN: &str = "I've opened the page to add a passkey.";
+pub const NO_BROWSER: &str = "I couldn't open a browser.";
+pub const NO_COMPUTER_WAITING: &str = "I don't see another computer waiting. Ask Pano on that one to use your account first, with both on the same internet connection.";
+pub const COMPUTER_ADDED: &str = "Added. It'll use your account in a moment.";
+
+/// A page of the account, opened in the browser already signed in. Returns what Pano says.
+pub fn open_account_page(page: &str, line: &str) -> String {
+    if crate::account::signed_in().is_none() {
+        return crate::connect::ACCOUNT_SIGNED_OUT.to_string();
+    }
+    let opened = crate::connect::open_page(&crate::account::web_page(page)); // gate: the browser opens it
+    if opened { line } else { NO_BROWSER }.to_string()
+}
+
+/// "Add my other computer": the ones waiting on this internet connection, newest first, each
+/// named with the code it shows. Only the person's spoken yes adds one.
+pub fn add_computer(ui: &crate::ui_state::UiHandle, speak: &crate::voice::Speak, cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+    let waiting = match crate::account::computers_waiting() {
+        Ok(Some(w)) if w.is_empty() => return NO_COMPUTER_WAITING.to_string(),
+        Ok(Some(w)) => w,
+        Ok(None) => return crate::connect::ACCOUNT_SIGNED_OUT.to_string(),
+        Err(_) => return crate::connect::SIGN_IN_FAILED.to_string(),
+    };
+    for w in waiting {
+        let question = add_computer_question(&w);
+        if crate::door::ask_for_background(ui, speak, cancel, &question, "add a computer to your Projord account", crate::door::ASK_TIMEOUT).is_ok() {
+            return match crate::account::approve_computer(&w) {
+                Ok(()) => COMPUTER_ADDED.to_string(),
+                Err(e) => format!("I couldn't add it: {e}"),
+            };
+        }
+    }
+    String::new() // the door has said its own "Okay, I won't."
+}
+
+/// The code is spelled out, so it's heard letter by letter as the other computer shows it.
+fn add_computer_question(w: &crate::account::Waiting) -> String {
+    let code = w.user_code.split('-').map(|half| half.chars().map(String::from).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", ");
+    format!("Add the {} computer showing {code} to your Projord account?", w.system)
+}
+
 /// Shows the store of corrections (corrections.rs): names misheard and lessons, in one file.
 pub fn open_lessons() -> String {
     crate::corrections::show();
@@ -281,6 +353,12 @@ mod tests {
         assert!(confirms_forget("Yes, forget them."));
         assert!(!confirms_forget("No, keep them."));
         assert!(!confirms_forget("wait"));
+        assert_eq!(ask("Pano, can you add my email?"), Some(Ask::AddEmail));
+        assert_eq!(ask("Add a passkey"), Some(Ask::AddPasskey));
+        assert_eq!(ask("Add my other computer to my account."), Some(Ask::AddComputer));
+        assert_eq!(ask("Add my email to the form"), None);
+        let w = crate::account::Waiting { user_code: "WDJB-MJHT".into(), system: "Mac" };
+        assert_eq!(add_computer_question(&w), "Add the Mac computer showing W D J B, M J H T to your Projord account?");
         assert_eq!(ask("How much have I spent?"), Some(Ask::Spending));
         assert_eq!(ask("Delete this file"), None);
         assert_eq!(ask("Send an email to Sam"), None);

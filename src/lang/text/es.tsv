@@ -427,3 +427,12 @@ Okay, could you say your name once more?	Vale, ¿puedes decir tu nombre una vez 
 Got it. I'll say it that way from now on.	Entendido. A partir de ahora lo diré así.
 Sorry, I didn't catch that. Could you say it again?	Perdona, no te he entendido. ¿Puedes repetirlo?
 Waiting for another task	Esperando a otra tarea
+This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	La cuenta de este ordenador tiene {}, y tu otra cuenta tiene {}. ¿Qué plan conservo? El otro deja de renovarse y funciona hasta que se acabe lo que pagaste.
+Should I keep this computer's plan, or your other account's?	¿Conservo el plan de este ordenador o el de tu otra cuenta?
+I've opened the page to add your email.	Abrí la página para añadir tu correo.
+I've opened the page to add a passkey.	Abrí la página para añadir una clave de acceso.
+I couldn't open a browser.	No pude abrir un navegador.
+I don't see another computer waiting. Ask Pano on that one to use your account first, with both on the same internet connection.	No veo otro ordenador esperando. Pídele primero a Pano en ese ordenador que use tu cuenta, con los dos en la misma conexión a internet.
+Added. It'll use your account in a moment.	Añadido. Usará tu cuenta en un momento.
+Add the {} computer showing {} to your Projord account?	¿Añado a tu cuenta de Projord el ordenador {} que muestra {}?
+I couldn't add it: {}	No pude añadirlo: {}

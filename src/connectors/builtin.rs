@@ -256,7 +256,7 @@ pub fn call(tool: &str, args: &Value, ui: &UiHandle) -> Result<Out> {
                     ok("The checkout is open in the bubble for the user to pay there. Tell them in one short sentence; it closes by itself when they're done.".into())
                 }
                 Checkout::Page(why) => {
-                    crate::connect::open_page(projord::PLANS_PAGE); // gate: a page opened in the browser
+                    crate::connect::open_page(&crate::account::web_page(projord::PLANS_PAGE)); // gate: a page opened in the browser
                     ok(format!("{why} Panoram opened the plans page in the browser instead; tell the user."))
                 }
             }
@@ -306,7 +306,7 @@ fn open_team_page(p: &Plans, page: Option<&str>, ui: &UiHandle) -> String {
             "Enterprise's price page is open in the bubble, for the user to work out their team's price and buy there.".into()
         }
         None => {
-            crate::connect::open_page(projord::PLANS_PAGE); // gate: a page opened in the browser
+            crate::connect::open_page(&crate::account::web_page(projord::PLANS_PAGE)); // gate: a page opened in the browser
             "Enterprise can't be bought in Panoram yet. Panoram opened the plans page in the browser instead.".into()
         }
     }

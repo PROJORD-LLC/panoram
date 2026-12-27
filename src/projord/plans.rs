@@ -204,7 +204,7 @@ pub fn answer(asked: &Ask) -> String {
     match asked {
         Ask::UsageLeft => usage_answer(),
         Ask::ShowPlans => {
-            crate::connect::open_page(PLANS_PAGE); // gate: a page opened in the browser
+            crate::connect::open_page(&crate::account::web_page(PLANS_PAGE)); // gate: a page opened in the browser
             "I've opened the plans page.".to_string()
         }
         Ask::Plans | Ask::Price(_) | Ask::Packs => match fetch_plans() {

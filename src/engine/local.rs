@@ -604,6 +604,24 @@ fn care(l: &mut Local, s: &Said) -> Option<Flow> {
             });
             return DONE;
         }
+        // Off this thread: each asks Projord first, and adding a computer waits for the door's answer.
+        Ask::AddEmail | Ask::AddPasskey | Ask::AddComputer => {
+            l.decided(s.raw, "care", None);
+            l.keep(s.raw);
+            let (ui, speak) = (l.ui.clone(), l.speak.clone());
+            let _ = std::thread::Builder::new().name("account-page".into()).spawn(move || {
+                let said = match asked {
+                    Ask::AddEmail => crate::care::open_account_page(crate::account::EMAILS_PAGE, crate::care::EMAIL_PAGE_OPEN), // gate: the browser opens it
+                    Ask::AddPasskey => crate::care::open_account_page(crate::account::PASSKEYS_PAGE, crate::care::PASSKEY_PAGE_OPEN), // gate: the browser opens it
+                    _ => crate::care::add_computer(&ui, &speak, &Arc::new(AtomicBool::new(false))),
+                };
+                if !said.is_empty() {
+                    ui.message(said.clone());
+                    let _ = speak.send(said);
+                }
+            });
+            return DONE;
+        }
         Ask::KeepAccount => {
             l.decided(s.raw, "care", None);
             l.keep(s.raw);

@@ -229,6 +229,40 @@ pub fn waiting_sign_in_line(code: &str) -> (String, String) {
     with_code(line.to_string(), line.to_string(), code)
 }
 
+/// Both accounts have a paid plan: which one stays (account.rs `ChoosePlan`).
+pub fn which_plan_line(this: &str, other: &str) -> String {
+    format!("This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.", plan_name(this), plan_name(other))
+}
+pub const WHICH_PLAN_AGAIN: &str = "Should I keep this computer's plan, or your other account's?";
+
+fn plan_name(id: &str) -> &str {
+    match id {
+        "plus" => "Plus",
+        "pro" => "Pro",
+        "max" => "Max",
+        other => other,
+    }
+}
+
+/// Which plan they said to keep: by its name when the two differ, or by whose it is. None when it
+/// isn't clear, so it's asked again.
+pub fn chosen_plan(heard: &str, this: &str, other: &str) -> Option<crate::account::Keep> {
+    use crate::account::Keep;
+    let w = words(heard);
+    let has = |list: &[&str]| list.iter().any(|p| w.contains(&format!(" {p} ")));
+    let named = |plan: &str| this != other && w.contains(&format!(" {plan} "));
+    let mine = named(this) || has(&["this computer", "this computer s", "this one", "this account"]);
+    let theirs = named(other) || has(&["other account", "other account s", "other one", "the other", "my other"]);
+    if has(&["not", "don t", "cancel", "drop"]) {
+        return None;
+    }
+    match (mine, theirs) {
+        (true, false) => Some(Keep::ThisComputer),
+        (false, true) => Some(Keep::OtherAccount),
+        _ => None,
+    }
+}
+
 pub const SIGN_IN_EXPIRED: &str = "The sign-in page timed out. We can try again whenever you like.";
 pub const SIGN_IN_DENIED: &str = "The sign-in was turned down on the page. We can try again whenever you like.";
 pub const SIGN_IN_FAILED: &str = "I can't reach Projord to sign in right now. Try again in a moment.";
@@ -237,6 +271,18 @@ pub const SIGN_IN_CANCELLED: &str = "Okay, I won't sign in.";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hears_which_plan_to_keep() {
+        use crate::account::Keep;
+        assert_eq!(chosen_plan("Keep Pro.", "plus", "pro"), Some(Keep::OtherAccount));
+        assert_eq!(chosen_plan("the Plus one", "plus", "pro"), Some(Keep::ThisComputer));
+        assert_eq!(chosen_plan("this computer's", "pro", "pro"), Some(Keep::ThisComputer));
+        assert_eq!(chosen_plan("My other account's", "pro", "pro"), Some(Keep::OtherAccount));
+        for unclear in ["pro", "yes", "not this computer's", "this one or the other one"] {
+            assert_eq!(chosen_plan(unclear, "pro", "pro"), None, "{unclear}");
+        }
+    }
 
     #[test]
     fn hears_that_signing_in_is_done() {

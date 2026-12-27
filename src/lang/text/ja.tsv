@@ -427,3 +427,12 @@ Okay, could you say your name once more?	わかりました。もう一度お名
 Got it. I'll say it that way from now on.	わかりました。これからはそう言いますね。
 Sorry, I didn't catch that. Could you say it again?	すみません、聞き取れませんでした。もう一度言っていただけますか？
 Waiting for another task	ほかのタスクを待っています
+This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	このコンピューターのアカウントは{}、もう一つのアカウントは{}です。どちらのプランを残しますか？もう一方は更新されなくなり、お支払い済みの期間が終わるまで使えます。
+Should I keep this computer's plan, or your other account's?	このコンピューターのプランと、もう一つのアカウントのプラン、どちらを残しますか？
+I've opened the page to add your email.	メールアドレスを追加するページを開きました。
+I've opened the page to add a passkey.	パスキーを追加するページを開きました。
+I couldn't open a browser.	ブラウザを開けませんでした。
+I don't see another computer waiting. Ask Pano on that one to use your account first, with both on the same internet connection.	待っているコンピューターが見つかりません。両方を同じインターネット接続につないで、先にそのコンピューターの Pano にあなたのアカウントを使うよう頼んでください。
+Added. It'll use your account in a moment.	追加しました。まもなくあなたのアカウントを使います。
+Add the {} computer showing {} to your Projord account?	{}のコンピューター（表示は{}）を Projord アカウントに追加しますか？
+I couldn't add it: {}	追加できませんでした: {}

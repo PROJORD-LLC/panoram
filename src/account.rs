@@ -99,6 +99,8 @@ pub struct ApiError {
     pub delete_on: Option<String>,
     /// Seconds to wait before asking again (`renewing`), when the service said.
     pub retry_after: Option<u64>,
+    /// The plans to choose between (`choose_plan`): this computer's account's, and the other's.
+    pub plans: Option<(String, String)>,
 }
 
 impl ApiError {
@@ -112,6 +114,7 @@ impl ApiError {
             message: err["message"].as_str().unwrap_or(fallback).to_string(),
             delete_on: err["delete_on"].as_str().map(str::to_string),
             retry_after: err["retry_after"].as_u64(),
+            plans: err["plans"]["this_computer"].as_str().zip(err["plans"]["other_account"].as_str()).map(|(a, b)| (a.to_string(), b.to_string())),
         }
     }
 }
@@ -524,6 +527,25 @@ pub enum DevicePoll {
     /// Signed in, but Projord's updated terms must be agreed to first ([`accept_agreement`]
     /// with this sign-in, then ask again).
     AgreementNeeded(Agreement),
+    /// Approved, but this computer's account and the other both have a paid plan: ask again with
+    /// the one to keep ([`Keep`]). This computer's plan, then the other's.
+    ChoosePlan(String, String),
+}
+
+/// Which plan stays when two accounts with paid plans become one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    ThisComputer,
+    OtherAccount,
+}
+
+impl Keep {
+    fn as_str(self) -> &'static str {
+        match self {
+            Keep::ThisComputer => "this_computer",
+            Keep::OtherAccount => "other_account",
+        }
+    }
 }
 
 fn parse_device_start(v: &serde_json::Value) -> Option<DeviceSignIn> {
@@ -561,10 +583,16 @@ fn platform() -> &'static str {
 
 /// Asks whether the browser sign-in or the link was approved: `POST /api/device/token`, or
 /// `/api/computer/link/finish` signed with this computer's key. When it was, the account replaces
-/// the one on this computer (which is signed out), and is kept as `sign_in` keeps one.
-pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
+/// the one on this computer (which is signed out), and is kept as `sign_in` keeps one. For a link,
+/// the account this computer made joins the other: its plan, credits and records move there.
+/// `keep`: the plan to keep, after [`DevicePoll::ChoosePlan`].
+pub fn device_poll(d: &DeviceSignIn, keep_plan: Option<Keep>) -> Result<DevicePoll> {
     let answer = if d.link {
-        signed(serde_json::json!({ "link_id": d.device_code })).and_then(|body| post("/api/computer/link/finish", body))
+        let mut body = serde_json::json!({ "link_id": d.device_code });
+        if let Some(k) = keep_plan {
+            body["keep"] = k.as_str().into();
+        }
+        signed(body).and_then(|body| post("/api/computer/link/finish", body))
     } else {
         post("/api/device/token", serde_json::json!({ "device_code": d.device_code }))
     };
@@ -585,6 +613,10 @@ pub fn device_poll(d: &DeviceSignIn) -> Result<DevicePoll> {
             Some("expired_token") => Ok(DevicePoll::Expired),
             Some("access_denied") => Ok(DevicePoll::Denied),
             Some("agreement_needed") => agreement_needed().map(DevicePoll::AgreementNeeded).ok_or(e),
+            Some("choose_plan") => match e.downcast_ref::<ApiError>().and_then(|a| a.plans.clone()) {
+                Some((this, other)) => Ok(DevicePoll::ChoosePlan(this, other)),
+                None => Err(e),
+            },
             _ => Err(e),
         },
     }
@@ -817,6 +849,81 @@ pub fn note_agreements() {
     }
 }
 
+/// Joins the account this computer made to the one signed in here, when they differ: someone who
+/// signed in before accounts joined by themselves has a plan or credits left on the old one. The
+/// key proves the old account and the session the new one. Once a launch, off the main thread; an
+/// account with an email keeps itself, and nothing changes while both have a paid plan (asking
+/// Pano to use their account asks which to keep).
+pub fn join_this_computer() {
+    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(before) = load().filter(|s| !s.user.email.is_empty()) else { return };
+    if !crate::computer_key::exists() || TRIED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    join_now(&before);
+}
+
+fn join_now(before: &Stored) {
+    let joined = signed(serde_json::json!({})).and_then(|body| api(Method::Post, "/api/computer/join", Some(&body)).json());
+    match joined {
+        Ok(Some(b)) if b["user"]["id"].as_str() == Some(before.user.id.as_str()) => {
+            let old = load();
+            if keep(&b, &mut lock()).is_ok() {
+                // The session it replaces ends here.
+                if let Some(old) = old {
+                    let _ = post("/api/sign-out", serde_json::json!({ "refresh_token": old.refresh_token }));
+                }
+            }
+        }
+        Ok(_) => {}
+        // A key Projord doesn't know has no account to join.
+        Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 404) => {}
+        Err(e) => crate::logs::append("account", &format!("this computer's own account wasn't joined: {e}")),
+    }
+}
+
+/// `page` on accounts.projord.com, opened already signed in to this computer's account: a link
+/// that works once, for a minute, on this computer (`POST /api/web-link`). The plain address when
+/// nobody is signed in or Projord doesn't answer. Talks to Projord: call it off the main thread.
+pub fn web_page(page: &str) -> String {
+    let path = page.strip_prefix(ACCOUNTS_URL).unwrap_or("/account"); // gate: reads an address
+    let link = api(Method::Post, "/api/web-link", Some(&serde_json::json!({ "platform": platform(), "to": path }))).timeout(Duration::from_secs(6)).json();
+    match link {
+        Ok(Some(v)) => v["url"].as_str().filter(|u| u.starts_with(&format!("{ACCOUNTS_URL}/open#"))).unwrap_or(page).to_string(), // gate: compares an address
+        _ => page.to_string(),
+    }
+}
+
+/// A computer waiting to be added to an account, asked for from this internet connection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiting {
+    /// The code it shows, such as "WDJB-MJHT".
+    pub user_code: String,
+    pub system: &'static str,
+}
+
+/// The computers waiting nearby, newest first. Ok(None) when nobody is signed in here.
+pub fn computers_waiting() -> Result<Option<Vec<Waiting>>> {
+    let Some(v) = api(Method::Get, "/api/device/nearby", None).json()? else { return Ok(None) };
+    let list = v["computers"].as_array().cloned().unwrap_or_default();
+    Ok(Some(list.iter().filter_map(|c| {
+        let user_code = c["user_code"].as_str().filter(|c| c.len() <= 12 && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))?.to_string();
+        let system = match c["platform"].as_str()? {
+            "windows" => "Windows",
+            "macos" => "Mac",
+            "linux" => "Linux",
+            _ => return None,
+        };
+        Some(Waiting { user_code, system })
+    }).collect()))
+}
+
+/// Adds a waiting computer to the account signed in here, after the person's spoken yes
+/// (care.rs `add_computer`).
+pub fn approve_computer(w: &Waiting) -> Result<()> {
+    api(Method::Post, "/api/device/approve", Some(&serde_json::json!({ "user_code": w.user_code }))).json()?.map(|_| ()).ok_or_else(|| anyhow!(NO_MESSAGE))
+}
+
 /// Starts linking this computer to an account the person already has: `POST
 /// /api/computer/link/start`, signed with this computer's key. The person approves it at the page
 /// it names (accounts.projord.com/device); [`device_poll`] then finishes it.
@@ -965,6 +1072,8 @@ pub fn deletes() -> Deletes {
 
 /// Where an account with an email is deleted.
 pub const DELETE_PAGE: &str = "https://accounts.projord.com/account/delete";
+pub const EMAILS_PAGE: &str = "https://accounts.projord.com/account/emails";
+pub const PASSKEYS_PAGE: &str = "https://accounts.projord.com/account/passkeys";
 
 /// Starts deleting this computer's account, after the person's spoken yes: `POST
 /// /api/computer/delete`, signed with this computer's key. On success this computer is signed out
@@ -1217,7 +1326,7 @@ pub(crate) mod fake {
 
     /// An error as the service sends it.
     pub fn error(status: u16, code: &str, message: &str, delete_on: Option<&str>) -> anyhow::Error {
-        ApiError { status, code: code.into(), message: message.into(), delete_on: delete_on.map(str::to_string), retry_after: None }.into()
+        ApiError { status, code: code.into(), message: message.into(), delete_on: delete_on.map(str::to_string), retry_after: None, plans: None }.into()
     }
 
     /// A session as sign-in, refresh and keep send it, for an account with no email.
@@ -1369,6 +1478,28 @@ mod tests {
         assert!(is_signed_in() && !deletion_pending() && deletion_day().is_none());
         assert!(!crate::tester::account_held(), "the Training Program goes on as before");
         assert_eq!(fake::calls(), ["/api/computer/delete", "/api/computer/keep"]);
+        forget();
+        *lock() = None;
+        fake::clear();
+    }
+
+    /// Two paid plans: the link asks which to keep, then says so when it asks again.
+    #[test]
+    fn a_link_with_two_plans_asks_which_to_keep() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        fake::set(|path, body| match path {
+            "/api/computer/link/finish" if body["keep"] == "this_computer" => Ok((200, fake::session("mine"))),
+            "/api/computer/link/finish" => Err(ApiError::from_body(
+                409,
+                &serde_json::json!({ "error": { "code": "choose_plan", "message": "Choose.", "plans": { "this_computer": "plus", "other_account": "pro" } } }),
+                "",
+            ).into()),
+            "/api/sign-out" => Ok((200, serde_json::json!({}))),
+            other => panic!("unexpected call {other}"),
+        });
+        let d = parse_link_start(&serde_json::json!({ "link_id": "l1", "user_code": "WDJB-MJHT", "verify_url": format!("{ACCOUNTS_URL}/device?code=WDJB-MJHT") })).unwrap();
+        assert_eq!(device_poll(&d, None).unwrap(), DevicePoll::ChoosePlan("plus".into(), "pro".into()));
+        assert!(matches!(device_poll(&d, Some(Keep::ThisComputer)).unwrap(), DevicePoll::Done(u) if u.id == "mine"));
         forget();
         *lock() = None;
         fake::clear();

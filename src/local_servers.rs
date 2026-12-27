@@ -104,7 +104,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status().as_u16(), 200, "approve");
         let user = loop {
-            match account::device_poll(&d).expect("device poll") {
+            match account::device_poll(&d, None).expect("device poll") {
                 account::DevicePoll::Done(u) => break u,
                 account::DevicePoll::AgreementNeeded(a) => {
                     println!("agreeing to {:?}", a.documents.iter().map(|x| (&x.id, &x.version)).collect::<Vec<_>>());

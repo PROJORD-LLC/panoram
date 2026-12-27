@@ -427,3 +427,12 @@ Okay, could you say your name once more?	ठीक है, क्या आप �
 Got it. I'll say it that way from now on.	समझ गई। अब से मैं इसे ऐसे ही बोलूँगी।
 Sorry, I didn't catch that. Could you say it again?	माफ़ कीजिए, मैं समझ नहीं पाई। क्या आप फिर से कह सकते हैं?
 Waiting for another task	दूसरे काम का इंतज़ार
+This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	इस कंप्यूटर के खाते में {} है, और आपके दूसरे खाते में {} है। कौन सा प्लान रखूँ? दूसरा आगे रिन्यू नहीं होगा, और जितने का भुगतान हुआ है उतने समय तक चलेगा।
+Should I keep this computer's plan, or your other account's?	इस कंप्यूटर का प्लान रखूँ, या आपके दूसरे खाते का?
+I've opened the page to add your email.	मैंने आपका ईमेल जोड़ने का पेज खोल दिया है।
+I've opened the page to add a passkey.	मैंने पासकी जोड़ने का पेज खोल दिया है।
+I couldn't open a browser.	मैं ब्राउज़र नहीं खोल पाई।
+I don't see another computer waiting. Ask Pano on that one to use your account first, with both on the same internet connection.	मुझे कोई दूसरा कंप्यूटर इंतज़ार करता नहीं दिख रहा। पहले उस कंप्यूटर पर Pano से आपका खाता इस्तेमाल करने को कहें, और दोनों एक ही इंटरनेट कनेक्शन पर हों।
+Added. It'll use your account in a moment.	जोड़ दिया। वह थोड़ी देर में आपका खाता इस्तेमाल करेगा।
+Add the {} computer showing {} to your Projord account?	क्या मैं {} कंप्यूटर को, जिस पर {} दिख रहा है, आपके Projord खाते में जोड़ूँ?
+I couldn't add it: {}	मैं उसे जोड़ नहीं पाई: {}

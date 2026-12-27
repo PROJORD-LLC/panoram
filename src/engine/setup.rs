@@ -1507,14 +1507,17 @@ pub(super) fn sign_in_by_voice(
     let mut gap = d.interval;
     let mut next = Instant::now() + gap;
     let mut failures = 0u32;
+    // Both accounts have a paid plan: the two, while Pano waits to hear which to keep; then the choice.
+    let mut choosing: Option<(String, String)> = None;
+    let mut keep_plan = None;
     let listen = Listen { rx, ui, running, setup: true, talked_over: true, doubtful: false };
     loop {
         if Instant::now() >= until {
             warn(connect::SIGN_IN_EXPIRED);
             return SignedIn::No;
         }
-        if Instant::now() >= next {
-            match account::device_poll(&d) {
+        if choosing.is_none() && Instant::now() >= next {
+            match account::device_poll(&d, keep_plan) {
                 Ok(DevicePoll::Done(_)) => {
                     ui.log("Signed in to Projord by voice.");
                     return SignedIn::Yes;
@@ -1532,6 +1535,17 @@ pub(super) fn sign_in_by_voice(
                 }
                 Ok(DevicePoll::Denied) => {
                     warn(connect::SIGN_IN_DENIED);
+                    return SignedIn::No;
+                }
+                Ok(DevicePoll::ChoosePlan(this, other)) => {
+                    let line = connect::which_plan_line(&this, &other);
+                    tell((line.clone(), line), Tone::Normal);
+                    choosing = Some((this, other));
+                    continue;
+                }
+                // Projord won't join them (a plan billed by Apple, an account being deleted): it says why.
+                Err(e) if e.downcast_ref::<account::ApiError>().is_some_and(|a| a.status == 409) => {
+                    warn(&e.to_string());
                     return SignedIn::No;
                 }
                 // Signed in on the page, with Projord's updated pages still to agree to.
@@ -1556,7 +1570,8 @@ pub(super) fn sign_in_by_voice(
             next = Instant::now() + gap;
         }
         // Listened to until Projord is asked again (the sign-in's own interval) or it expires.
-        let heard = match next_answer(&listen, Some(next.min(until).saturating_duration_since(Instant::now()))) {
+        let wait = if choosing.is_some() { until } else { next.min(until) };
+        let heard = match next_answer(&listen, Some(wait.saturating_duration_since(Instant::now()))) {
             Next::Heard(h) => h,
             Next::Idle => continue,
             Next::Off(_) => {
@@ -1569,6 +1584,17 @@ pub(super) fn sign_in_by_voice(
             continue;
         }
         ui.user(heard.text.clone());
+        if let Some((this, other)) = choosing.as_ref().filter(|_| !connect::is_cancel(&heard.text)) {
+            match connect::chosen_plan(&heard.text, this, other) {
+                Some(k) => {
+                    keep_plan = Some(k);
+                    choosing = None;
+                    next = Instant::now();
+                }
+                None => tell((connect::WHICH_PLAN_AGAIN.to_string(), connect::WHICH_PLAN_AGAIN.to_string()), Tone::Normal),
+            }
+            continue;
+        }
         if connect::is_cancel(&heard.text) || connect::wants_other(&heard.text) {
             tell((connect::SIGN_IN_CANCELLED.to_string(), connect::SIGN_IN_CANCELLED.to_string()), Tone::Normal);
             return SignedIn::Cancelled;

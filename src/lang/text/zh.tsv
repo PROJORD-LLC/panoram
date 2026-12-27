@@ -427,3 +427,12 @@ Okay, could you say your name once more?	好的，你能再说一遍你的名字
 Got it. I'll say it that way from now on.	明白了。以后我就这样说。
 Sorry, I didn't catch that. Could you say it again?	抱歉，我没听清。你能再说一遍吗？
 Waiting for another task	正在等待另一个任务
+This computer's account has {}, and your other account has {}. Which plan should I keep? The other one stops renewing, and works until what you paid for runs out.	这台电脑的账户是{}，您的另一个账户是{}。要保留哪个套餐？另一个不再续订，可以用到已付费的时间结束。
+Should I keep this computer's plan, or your other account's?	保留这台电脑的套餐，还是您另一个账户的？
+I've opened the page to add your email.	我已经打开了添加邮箱的页面。
+I've opened the page to add a passkey.	我已经打开了添加通行密钥的页面。
+I couldn't open a browser.	我没能打开浏览器。
+I don't see another computer waiting. Ask Pano on that one to use your account first, with both on the same internet connection.	我没有看到其他在等待的电脑。请先在那台电脑上让 Pano 使用您的账户，并让两台电脑连接同一个网络。
+Added. It'll use your account in a moment.	已添加。它马上就会使用您的账户。
+Add the {} computer showing {} to your Projord account?	要把这台 {} 电脑（显示 {}）添加到您的 Projord 账户吗？
+I couldn't add it: {}	我没能添加它：{}
