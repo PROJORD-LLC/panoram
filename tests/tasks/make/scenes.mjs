@@ -40,6 +40,7 @@ const ICONS = {
   chrome: ["#d9442f", "C"], tunewave: ["#8a3ffc", "T"], mail: ["#0b6fc4", "M"],
   notepad: ["#4a90c2", "N"], settings: ["#5a6472", "⚙"], word: ["#2b579a", "W"], excel: ["#217346", "X"],
   chatter: ["#e0457b", "c"], pixel: ["#f07c24", "P"], calc: ["#444b55", "="], photos: ["#3c8dde", "◫"],
+  game: ["#5a9e3a", "B"],
 };
 
 /** The taskbar. `apps`: [name, state] with state "", "run" or "act". */
@@ -331,6 +332,26 @@ function pixelForge() {
   return frame("poster.pfx @ 66% - PixelForge", menus + left + right + canvas);
 }
 
+/** Blockhaven, a made-up block-building game, full screen in the world: sky, hills of blocks, a
+ * tree, the crosshair and the hotbar. Nothing on it to click: playing it is the game model's. */
+function blockhaven() {
+  const block = (x, y, top, side) => `<div style="position:absolute;left:${x}px;top:${y}px;width:48px;height:48px;background:${side};border-top:10px solid ${top};box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)"></div>`;
+  const hill = [10, 9, 9, 8, 8, 8, 9, 10, 10, 9, 8, 7, 7, 8, 9, 9, 10, 10, 9, 9, 8, 8, 9, 10, 10, 10, 9, 9, 10];
+  let ground = "";
+  hill.forEach((top, i) => {
+    for (let r = top; r < 15; r++) ground += block(i * 48, r * 48, r === top ? "#6fbf44" : "#7a5233", r === top ? "#8a5e3a" : r > 12 ? "#7d7d7d" : "#7a5233");
+  });
+  const trunk = [5, 6, 7].map((r) => block(13 * 48, r * 48, "#6b4a2b", "#6b4a2b")).join("");
+  const leaves = [[12, 3], [13, 3], [14, 3], [12, 4], [13, 4], [14, 4], [13, 2]].map(([c, r]) => block(c * 48, r * 48, "#3f8f2f", "#3f8f2f")).join("");
+  const hotbar = Array.from({ length: 9 }, (_, i) => `<div style="width:44px;height:44px;border:2px solid ${i === 0 ? "#fff" : "#555"};background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center">${["⛏", "🪓︎", "▦", "▤", "◆", "", "", "", ""][i]}</div>`).join("");
+  const hud = `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:22px;text-shadow:0 0 2px #000">+</div>
+   <div style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:2px;color:#fff;font-size:18px">${hotbar}</div>
+   <div style="position:absolute;left:50%;bottom:70px;transform:translateX(-50%);color:#ff5a5a;font-size:16px;letter-spacing:2px">♥♥♥♥♥♥♥♥♥♥</div>
+   <div style="position:absolute;left:10px;top:8px;color:#fff;font:12px monospace;text-shadow:1px 1px 0 #000">Blockhaven 2.3 · Survival · Day 4</div>`;
+  const world = `<div style="position:absolute;inset:0;background:linear-gradient(#7fb6ff,#cfe6ff 70%)">${ground}${trunk}${leaves}${hud}</div>`;
+  return frame("Blockhaven", world);
+}
+
 function ordersTable() {
   const names = ["Hannah Ito", "Marcus Bell", "Lina Haddad", "Tom Reyes", "Grace Chu", "Omar Farouk", "Ivy Novak", "Ben Adler", "Sofia Ruiz", "Kenji Mori", "Ella Grant", "Noah Petrov", "Zara Khan", "Leo Martins", "Ruth Kim", "Dev Patel", "Mia Rossi", "Jon Berg"];
   const st = ["Paid", "Shipped", "Pending", "Refunded"];
@@ -508,6 +529,7 @@ const SCREENS = {
   chat: page(chatApp(), [["explorer", ""], ["chrome", "run"], ["chatter", "act"]]),
   "chat-maya": page(chatApp({ convo: 0 }), [["explorer", ""], ["chrome", "run"], ["chatter", "act"]]),
   pixel: page(pixelForge(), [["explorer", ""], ["chrome", "run"], ["pixel", "act"]]),
+  game: page(blockhaven(), [["explorer", ""], ["chrome", "run"], ["game", "act"]]),
   orders: page(browser(["Orders - Shopkeep"], 0, "admin.shopkeep.example/orders", ordersTable()), [["explorer", ""], CH]),
   calendar: page(browser(["Planner - Week"], 0, "planner.example/week", calendar()), [["explorer", ""], CH]),
   "calendar-new": page(browser(["Planner - Week"], 0, "planner.example/week", calendar({ dialog: true })), [["explorer", ""], CH]),

@@ -7,7 +7,7 @@
 // Set CHROME to the browser's path if it isn't in the usual place.
 
 import { createRequire } from "node:module";
-import { writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import SCREENS from "./scenes.mjs";
@@ -40,5 +40,7 @@ for (const [name, html] of Object.entries(SCREENS)) {
   await tab.screenshot({ path: join(shots, `${name}.png`) });
 }
 await browser.close();
-if (!only) writeFileSync(join(root, "boxes.json"), JSON.stringify(boxes, null, 0).replace(/\],"/g, '],\n"'));
+// One screen rendered: only its entry in boxes.json changes.
+const all = only ? { ...JSON.parse(readFileSync(join(root, "boxes.json"), "utf-8")), ...boxes } : boxes;
+writeFileSync(join(root, "boxes.json"), JSON.stringify(all, null, 0).replace(/\],"/g, '],\n"'));
 console.log(`rendered ${Object.keys(boxes).length} screens`);

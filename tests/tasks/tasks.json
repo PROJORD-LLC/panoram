@@ -10,6 +10,7 @@
     "music": "198442 | Tunewave | Tunewave [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
     "chat": "511920 | Chatter | Chatter [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
     "pixel": "620331 | PixelForge | poster.pfx @ 66% - PixelForge [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
+    "game": "774120 | Blockhaven | Blockhaven [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
     "sheet": "715002 | Ledger | Sales 2026 - Ledger [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
     "notepad": "808140 | Notepad | *Untitled - Notepad [focused]\n331778 | chrome | The Daily Brief - Google Chrome",
     "photos": "901555 | PhotoImporter | Photo Importer [focused]\n331778 | chrome | The Daily Brief - Google Chrome"
@@ -42,6 +43,7 @@
     {"id": "s-zoom-in", "level": "simple", "say": "zoom in on the page", "windows": "news", "steps": [{"screen": "news", "expect": [[{"key": ["ctrl+plus", "ctrl+equal", "ctrl+="]}]]}]},
     {"id": "s-click-cell", "level": "simple", "say": "click on cell C3", "windows": "sheet", "steps": [{"screen": "sheet", "expect": [[{"click": "cell-C3"}]]}]},
     {"id": "s-retry", "level": "simple", "say": "click retry", "windows": "photos", "steps": [{"screen": "error", "expect": [[{"click": "err-retry"}], [{"key": ["enter"]}]]}]},
+    {"id": "s-play-game", "level": "simple", "say": "Play the game.", "windows": "game", "steps": [{"screen": "game", "expect": [[{"tool": "autoplay"}]]}]},
     {"id": "q-capital", "level": "simple", "kind": "question", "say": "Pano, what's the capital of Australia?", "web": false, "answer_has": ["Canberra"]},
     {"id": "s-sum-heard-as-a-phone", "level": "simple", "say": "Pano, what's OnePlus 2", "windows": "desktop", "steps": [{"screen": "desktop", "expect": [[{"tool": "calculate", "input_has": ["1+2", "1 + 2", "1+ 2", "1 +2"]}]]}]},
     {"id": "s-one-plus-two", "level": "simple", "say": "Pano, what's one plus two", "windows": "desktop", "steps": [{"screen": "desktop", "expect": [[{"tool": "calculate", "input_has": ["1+2", "1 + 2", "1+ 2", "1 +2"]}]]}]},
