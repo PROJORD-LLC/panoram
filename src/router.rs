@@ -99,7 +99,8 @@ fn fill(text: &str) -> String {
 /// late answer dropped (owner, Dec 25, 2026: "Can you speak Arabic?" waited 35 s while Projord's
 /// model started from cold). In the owner's logs to Dec 25 the router answered in 1.49 s at the
 /// median and 2.01 s at the 75th percentile, so about a quarter of its answers come too late and
-/// go to the guess.
+/// go to the guess. A guessed command doesn't wait for it: the router's answer is read as the
+/// task's first answer comes back ([`Gate`]), waited for until this long after it was asked.
 pub const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Runs `work` on its own thread and waits up to `deadline` for it. None: it was late, and its
@@ -113,6 +114,64 @@ pub fn within<T: Send + 'static>(deadline: std::time::Duration, work: impl FnOnc
         return None;
     }
     rx.recv_timeout(deadline).ok()
+}
+
+/// Projord's router asked without waiting, for an utterance this computer's router guesses is a
+/// command (engine.rs): the task starts at once, and the router's answer is read when the main
+/// model's first answer is back, before anything is done or said ([`Gate::not_for_pano`]). In the
+/// owner's log of Dec 26, 2026, no router answer came within [`DEADLINE`] (Projord's server took
+/// 1.8 to 2.9 s), so every such turn waited 2 s and then used the guess anyway; now the router's
+/// time overlaps the main model's, and its answer still stops what wasn't for Pano.
+pub struct Gate {
+    rx: crossbeam_channel::Receiver<Option<Intent>>,
+    asked: std::time::Instant,
+    /// A reply in words may still go when the router finds it wasn't for Pano: this computer's
+    /// router finds it likely enough to be (plan Z's light step, local_router.rs `after_ignore`).
+    words_ok: bool,
+}
+
+impl Gate {
+    /// Asks Projord's router on its own thread; `ask` gives its intent, or None on an error.
+    pub fn start(words_ok: bool, ask: impl FnOnce() -> Option<Intent> + Send + 'static) -> Gate {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let asked = std::time::Instant::now();
+        let _ = std::thread::Builder::new().name("router".into()).spawn(move || {
+            let _ = tx.send(ask());
+        });
+        Gate { rx, asked, words_ok }
+    }
+
+    /// Whether what the main model first answered (`acts`: with an action) is dropped: Projord's
+    /// router said the utterance wasn't for Pano, and it isn't a reply in words this computer's
+    /// router lets go. The router's answer is waited for until [`DEADLINE`] after it was asked,
+    /// as before; later, the answer counts only if it's already back.
+    pub fn not_for_pano(&self, acts: bool, log: impl Fn(String)) -> bool {
+        let left = DEADLINE.saturating_sub(self.asked.elapsed());
+        let took = || self.asked.elapsed().as_secs_f32();
+        match self.rx.recv_timeout(left) {
+            Ok(Some(Intent::Ignore)) if acts || !self.words_ok => {
+                log(format!("Projord's router answered in {:.2}s: not for Pano, so what was started is dropped", took()));
+                true
+            }
+            Ok(Some(i)) => {
+                log(format!("Projord's router answered in {:.2}s ({}): carrying on", took(), intent_name(&i)));
+                false
+            }
+            Ok(None) => false,
+            Err(_) => {
+                log(format!("Projord's router not back in {:.1}s: this computer's guess stands", took()));
+                false
+            }
+        }
+    }
+}
+
+fn intent_name(i: &Intent) -> &'static str {
+    match i {
+        Intent::Ignore => "not for Pano, a reply in words",
+        Intent::Stop => "a stop",
+        _ => "for Pano",
+    }
 }
 
 pub fn classify(
@@ -440,7 +499,8 @@ pub(crate) const TALKED_OVER_CASES: &[(&[&str], &str, &str)] = &[
 /// times and token counts, and how many this computer's router is sure of on its own.
 /// `--router-check [rounds] [warm]`. With `warm`, Projord's model is woken first as Panoram wakes
 /// it when someone starts talking (projord/route.rs `warm_if_cold`), and the first sentence goes
-/// 2 seconds later, about when a spoken one would.
+/// 2 seconds later, about when a spoken one would. A number after it (`--router-check 1 cold 5`)
+/// sends only that many sentences.
 pub fn check(rounds: usize) -> Result<String> {
     use crate::config::Config;
     fn label(i: &Intent) -> &'static str {
@@ -495,8 +555,10 @@ pub fn check(rounds: usize) -> Result<String> {
         .chain(RING_CASES.iter().map(|(ring, t, w)| (&[][..], &[][..], *t, None, *w, Some(*ring))))
         .collect();
     let services: Vec<String> = crate::connectors::connected().into_iter().map(|c| c.name).collect();
+    // `--router-check [rounds] [warm|cold] [n]`: only the first n sentences, for a few real calls.
+    let most = std::env::args().nth(4).and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
     for _ in 0..rounds {
-        for (recent, unf, utt, busy, want, ringing) in all.iter() {
+        for (recent, unf, utt, busy, want, ringing) in all.iter().take(most) {
             let recent: Vec<String> = recent.iter().map(|x| x.to_string()).collect();
             let unf: Vec<String> = unf.iter().map(|x| x.to_string()).collect();
             let user = prompt_with(&recent, &unf, utt, *busy, None, &services, *ringing);
@@ -549,7 +611,7 @@ pub fn check(rounds: usize) -> Result<String> {
     Ok(format!(
         "Projord's AI ({}), {} sentences x {rounds}:\n  right {ok}/{total}, median {med:.0} ms, slowest-10% {p90:.0} ms, output tokens {:.0} a call, errors {errors}\n  first answer in {:.0} ms\n  later than {:.1} s: {late} (this computer's guess taken instead; right in {late_guess_right}, no guess {no_guess})\n  answered by: {models:?}\n  this computer's router sure of {local_sure}/{} on its own\n{diffs}\n",
         s.model,
-        all.len(),
+        all.len().min(most),
         out_tokens as f64 / n as f64,
         first_ms.unwrap_or(0.0),
         DEADLINE.as_secs_f32(),
@@ -914,6 +976,31 @@ mod tests {
         });
         assert_eq!(late, None);
         assert!(at.elapsed() < Duration::from_millis(300), "waited {:?}", at.elapsed());
+    }
+
+    /// The owner's log, Dec 26, 2026: every guessed command waited 2 s for a router that took
+    /// longer. A guessed command starts at once; the router's answer is read when the main model's
+    /// first answer is back: "not for Pano" drops an action, and a reply in words only when this
+    /// computer's router doesn't find it likely to be for Pano. Anything else, an error or no
+    /// answer by the deadline carries on.
+    #[test]
+    fn the_router_beside_a_task_drops_only_what_was_not_for_pano() {
+        use super::{Gate, Intent};
+        let quiet = |_: String| {};
+        let ignore = || Some(Intent::Ignore);
+        assert!(Gate::start(false, ignore).not_for_pano(true, quiet));
+        assert!(Gate::start(true, ignore).not_for_pano(true, quiet), "an action is dropped even when words would go");
+        assert!(Gate::start(false, ignore).not_for_pano(false, quiet));
+        assert!(!Gate::start(true, ignore).not_for_pano(false, quiet), "a reply in words goes (plan Z's light step)");
+        assert!(!Gate::start(false, || Some(Intent::Command("open Chrome".into(), true))).not_for_pano(true, quiet));
+        assert!(!Gate::start(false, || None).not_for_pano(true, quiet), "an error leaves the guess");
+        let slow = Gate::start(false, || {
+            std::thread::sleep(super::DEADLINE + std::time::Duration::from_secs(1));
+            Some(Intent::Ignore)
+        });
+        let at = std::time::Instant::now();
+        assert!(!slow.not_for_pano(true, quiet), "not back by the deadline: the guess stands");
+        assert!(at.elapsed() < super::DEADLINE + std::time::Duration::from_millis(500), "waited {:?}", at.elapsed());
     }
 
     use super::{collapse_repeats, is_stop_phrase, obvious_command};

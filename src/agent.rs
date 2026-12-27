@@ -30,7 +30,14 @@ pub struct Handoff {
     /// One of Pano's timers or alarms was ringing and stopped because this was said to Pano
     /// (engine.rs `attention`): what it was, as clock/mod.rs `Ringing::describe` says it.
     pub ring_stopped: Option<String>,
+    /// Projord's router, asked beside this task when this computer's router only guessed it was
+    /// a command (router.rs `Gate`): read once the first answer is back, before anything is done.
+    pub gate: Option<crate::router::Gate>,
 }
+
+/// A task's outcome when Projord's router found the request wasn't for Pano before the task did
+/// or said anything (router.rs `Gate`).
+pub const NOT_FOR_PANO: &str = "not_for_pano";
 
 pub struct AgentCtx {
     pub settings: RunSettings,
@@ -350,7 +357,7 @@ pub fn run_task(ctx: &AgentCtx, handoff: Handoff) -> Report {
     // undone, failed, relearned, refused or untruly claimed on the way; among those, fewer steps
     // and less time count for more.
     let how = crate::lessons::Outcome::new(went_well(outcome, &stats), stats.actions, seconds);
-    if !stats.lessons_sent.is_empty() {
+    if !stats.lessons_sent.is_empty() && outcome != NOT_FOR_PANO {
         crate::lessons::record_task(&stats.lessons_sent, how);
     }
     Report {
@@ -607,6 +614,11 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     crate::projord::set_task_progress(1, 0);
     crate::projord::set_task(Some(complex));
     let (mut session, mut turn) = start_session(ctx, &settings, system_prompt(shot.width, shot.height), &text, &shot.png_b64)?;
+    // Nothing has been done or said yet: Projord's router, asked beside the task, may still find
+    // it wasn't for Pano (router.rs `Gate`).
+    if h.gate.as_ref().is_some_and(|g| g.not_for_pano(!turn.calls.is_empty(), |line| ui.trace(line))) {
+        return Ok((String::new(), NOT_FOR_PANO));
+    }
     let mut view = View::default();
     view.saw_full(&shot);
     let mut plan = Plan::default();

@@ -206,6 +206,14 @@ impl Recent {
         }
     }
 
+    /// The newest line that reads `heard` wasn't for Pano after all ([`Recent::aside_last`]).
+    pub fn aside(&self, heard: &str) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = s.lines.iter_mut().rev().find(|l| l.text == heard) {
+            l.aside = true;
+        }
+    }
+
     /// What's said from now on starts a new topic: questions and tasks no longer get what came
     /// before.
     pub fn new_topic(&self) {

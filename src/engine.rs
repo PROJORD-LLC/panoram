@@ -748,6 +748,8 @@ fn controller(
         let mut by_router = fast.is_none() && replayed.is_none() && control.is_none();
         // Projord's router not back within router::DEADLINE: this computer's guess, and which.
         let mut guessed: Option<crate::local_router::Judged> = None;
+        // Projord's router asked beside a task this computer's guess started (router::Gate).
+        let mut gate: Option<router::Gate> = None;
         // Who decided, for the Training Program's record of what was said (tester/said.rs).
         let mut router_by = crate::llm::simple_answered_by();
         if (fast.is_some() || control.is_some()) && replayed.is_none() {
@@ -776,10 +778,18 @@ fn controller(
                     let r = router::classify_routed(&s, &rec, &unf, &said, running.as_deref(), prev.as_ref());
                     (r, crate::llm::simple_answered_by())
                 };
-                // With a guess here, Projord's router gets router::DEADLINE; without one (not
-                // English, or no model), it's waited for.
+                // A command guessed here starts at once, and Projord's router answers beside it:
+                // its answer is read before the task does or says anything (router::Gate). Any
+                // other guess gives Projord's router router::DEADLINE; without one (not English,
+                // or no model), it's waited for.
                 let guess = judged.and_then(|j| j.guess().map(|g| (j, g)));
                 let answer = match guess {
+                    Some((j, crate::local_router::Guess::Command)) => {
+                        let words = crate::local_router::word_count(&text);
+                        let words_ok = crate::local_router::after_ignore(Some(&j), words, &heard_sig) == crate::local_router::Step::Light;
+                        gate = Some(router::Gate::start(words_ok, move || ask().0.ok().map(|r| r.intent)));
+                        None
+                    }
                     Some(_) => router::within(router::DEADLINE, ask),
                     None => Some(ask()),
                 };
@@ -812,6 +822,13 @@ fn controller(
                 "decided on this computer in {:.0} ms ({:.0}% sure){}",
                 local_took.as_secs_f64() * 1000.0,
                 s.chance * 100.0,
+                if new_topic { ", a new topic" } else { "" }
+            ));
+        } else if let (Some(j), true) = (guessed, gate.is_some()) {
+            ui.trace(format!(
+                "went with this computer's guess at once ({}, {:.0}% sure){}; Projord's router answers beside it",
+                guess_name(j.guess()),
+                j.best.1 * 100.0,
                 if new_topic { ", a new topic" } else { "" }
             ));
         } else if let Some(j) = guessed {
@@ -1212,6 +1229,7 @@ fn controller(
                     // once that task is old or closed (closed_tasks.rs `carried`).
                     previous_task: previous.filter(|_| !new_topic),
                     ring_stopped: ring_stopped.as_ref().map(|r| r.describe()),
+                    gate: gate.take(),
                 };
                 // The task's reply joins the conversation, so what's said next can follow on from it.
                 let said = transcript.clone();
@@ -1219,6 +1237,7 @@ fn controller(
                 let closed2 = closed.clone();
                 let ui2 = ctx.ui.clone();
                 let req2 = request.clone();
+                let heard2 = text.clone();
                 let handle = std::thread::Builder::new()
                     .name("task".into())
                     .spawn(move || {
@@ -1265,6 +1284,12 @@ fn controller(
                         // Given way to the person carrying on (give_way.rs): the whole request runs
                         // instead, so this one isn't a stopped task or the last task.
                         let gave_way = joined.load(Ordering::Relaxed);
+                        // Projord's router found it wasn't for Pano before anything was done or
+                        // said (router::Gate): it's left as an aside, not a task.
+                        let not_for_pano = outcome == agent::NOT_FOR_PANO;
+                        if not_for_pano {
+                            said.aside(&heard2);
+                        }
                         let was_closed = (took_over || ctx.cancel.load(Ordering::Relaxed)) && !gave_way;
                         if was_closed {
                             // Whatever it still had waiting to be said goes unsaid (voice.rs).
@@ -1274,7 +1299,7 @@ fn controller(
                             }
                             said.stopped(&req2);
                         }
-                        if let Some(mut l) = last.lock().ok().filter(|_| !gave_way) {
+                        if let Some(mut l) = last.lock().ok().filter(|_| !gave_way && !not_for_pano) {
                             *l = Some(crate::closed_tasks::LastTask {
                                 request: req2,
                                 summary: report.summary,
