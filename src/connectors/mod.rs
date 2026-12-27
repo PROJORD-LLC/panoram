@@ -93,14 +93,6 @@ pub const CHECKED: &[Known] = &[
         ask_always: &[],
     },
     Known {
-        id: "panomus",
-        name: "Panomus",
-        url: "https://mcp.panomus.com/mcp",
-        about: "your Panomus calls, contacts and interests, and setting up calls",
-        heard: &["panomus", "pano mus", "panamus", "pan omus", "panomas"],
-        ask_always: &[],
-    },
-    Known {
         id: "stripe",
         name: "Stripe",
         url: "https://mcp.stripe.com",
@@ -243,8 +235,24 @@ fn set_made(m: &Made, on: bool) -> String {
     (if on { m.on_line } else { m.off_line }).to_string()
 }
 
-/// At start: Projord's own connectors that were on are turned on again.
+/// Connectors Projord no longer offers, by id and the address it checked: a copy that connected one
+/// drops it, with its sign-in, at the next start. Panomus became Callsies' normal calling (Dec 26, 2026).
+const RETIRED: &[(&str, &str)] = &[("panomus", "https://mcp.panomus.com/mcp")];
+
+fn retired(s: &Saved) -> bool {
+    RETIRED.iter().any(|(id, url)| s.id == *id && s.url == *url)
+}
+
+/// At start: Projord's own connectors that were on are turned on again, and retired ones go.
 pub fn start_made() {
+    let list = connected();
+    if list.iter().any(retired) {
+        for s in list.iter().filter(|s| retired(s)) {
+            oauth::forget(&s.id);
+            crate::logs::append("connectors", &format!("removed {} ({}): Projord no longer offers it", s.name, s.url));
+        }
+        let _ = save_list(&list.into_iter().filter(|s| !retired(s)).collect::<Vec<_>>());
+    }
     let on = made_on();
     for m in MADE.iter().filter(|m| on.iter().any(|i| i == m.id)) {
         (m.set)(true);
@@ -1310,7 +1318,7 @@ mod tests {
         assert_eq!(ask("connect Stripe"), Some(Ask::Connect(Target::Checked("stripe"))));
         assert_eq!(ask("Pano, can you connect my Notion account"), Some(Ask::Connect(Target::Checked("notion"))));
         assert_eq!(ask("hook up todoist please"), Some(Ask::Connect(Target::Checked("todoist"))));
-        assert_eq!(ask("connect to Panomus"), Some(Ask::Connect(Target::Checked("panomus"))));
+        assert!(known("panomus").is_none() && retired(&Saved { id: "panomus".into(), name: "Panomus".into(), url: "https://mcp.panomus.com/mcp".into(), checked: true }));
         assert!(matches!(ask("connect Slack"), Some(Ask::Connect(Target::NotYet(_)))));
         // Not on the checked list: the AI looks it up in the public catalog (connector_connect).
         assert_eq!(ask("connect Spotify"), None);
