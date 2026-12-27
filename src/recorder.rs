@@ -336,6 +336,16 @@ impl Inputs {
         self.wheel
     }
 
+    /// A key that walks in games is held: W, A, S, D, or Z and Q, their places on a French keyboard.
+    pub(crate) fn walking(&self) -> bool {
+        self.keys.iter().any(|k| b"WASDZQ".iter().any(|w| *k == *w as u16))
+    }
+
+    /// The mouse moved since the last frame.
+    pub(crate) fn mouse_moved(&self) -> bool {
+        self.dx != 0 || self.dy != 0
+    }
+
     /// Records typing without what was typed: every key that types a character becomes "typed"
     /// (HIDDEN_KEY). Enter, Tab, Backspace, arrows, function keys and shortcuts (with Ctrl, Alt
     /// or the Windows key held, but not Ctrl+Alt, which types characters on some keyboards) stay.

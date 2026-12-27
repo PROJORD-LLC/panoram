@@ -12,6 +12,9 @@
 //! most two a second and MAX_PER_CLIP a clip, and the file stays under MAX_BYTES (the service
 //! takes files up to 64 MB).
 //!
+//! None are taken while a game is being played (`Policy::playing`): a click there is a hit or a
+//! shot, not a button with a label to read, and they'd be most of the recording's size.
+//!
 //! Only frames the recorder kept are used, so everything that leaves frames out leaves keyframes
 //! out too: pausing, sleep, password fields and managers, private windows, blocked programs.
 //! Steps by AI models whose makers don't allow training on their output (crate::actor) get none,
@@ -44,6 +47,12 @@ const MIN_GAP_MS: u64 = 500;
 pub const MAX_PER_CLIP: u32 = 400;
 /// The file stops growing here, under the service's 64 MB a file.
 pub const MAX_BYTES: u64 = 48 * 1024 * 1024;
+
+/// A walking key held this long with the mouse moving is play: nobody types or uses a menu so.
+const PLAY_MS: u64 = 500;
+/// No keyframes until this long after the last play, so a game's own menus get none either, and a
+/// browser that had a game in it gets them again.
+const AFTER_PLAY_MS: u64 = 120_000;
 
 pub const NOTE: &str = "keyframes.bin: full-size JPEG pictures of the window, one after another; keyframes.list says where each starts (offset, length), its size, when (t: the frames.jsonl line of the event; shown_t: when the picture was on screen; picture: before or after the event), what happened (click with buttons, scroll, type_start, type_end), who did it (actor, actors), and the pointer (cursor: 0-1 in the window; at: pixels in the picture).";
 
@@ -79,10 +88,29 @@ pub struct Policy {
     burst: usize,
     last_wheel: Option<u64>,
     last_shot: Option<u64>,
+    /// When the walking key held now went down, the frames since and how many of them the mouse
+    /// moved in.
+    walk: Option<(u64, u32, u32)>,
+    last_play: Option<u64>,
     pub taken: u32,
 }
 
 impl Policy {
+    /// Notes this step's play: `walking` a walking key is held, `moved` the mouse moved. Play is
+    /// both for PLAY_MS, the mouse in at least half of its frames.
+    pub fn playing(&mut self, now: u64, walking: bool, moved: bool) {
+        if !walking {
+            self.walk = None;
+            return;
+        }
+        let (since, frames, moves) = self.walk.unwrap_or((now, 0, 0));
+        let (frames, moves) = (frames + 1, moves + moved as u32);
+        self.walk = Some((since, frames, moves));
+        if now.saturating_sub(since) >= PLAY_MS && moves * 2 >= frames {
+            self.last_play = Some(now);
+        }
+    }
+
     /// This step's keyframe, if it gets one: `clicked` a mouse button went down, `keys` key presses,
     /// `wheel` the wheel turned.
     pub fn decide(&mut self, now: u64, clicked: bool, keys: usize, wheel: bool) -> Option<Kind> {
@@ -112,6 +140,9 @@ impl Policy {
             kind = Some(Kind::Click);
         }
         let kind = kind?;
+        if self.last_play.is_some_and(|p| now.saturating_sub(p) < AFTER_PLAY_MS) {
+            return None;
+        }
         if self.taken >= MAX_PER_CLIP || self.last_shot.is_some_and(|s| now.saturating_sub(s) < MIN_GAP_MS) {
             return None;
         }
@@ -125,6 +156,7 @@ impl Policy {
         self.last_key = None;
         self.burst = 0;
         self.last_wheel = None;
+        self.walk = None;
     }
 }
 
@@ -331,6 +363,34 @@ mod tests {
         assert_eq!(p.decide(9000, false, 0, true), Some(Kind::Scroll));
         assert_eq!(p.decide(9600, false, 0, true), None);
         assert_eq!(p.decide(11000, false, 0, true), Some(Kind::Scroll));
+    }
+
+    #[test]
+    fn none_while_a_game_is_played() {
+        let mut p = Policy::default();
+        assert_eq!(p.decide(0, true, 0, false), Some(Kind::Click), "the launcher's Play button");
+        // Walking and looking around, then hitting something.
+        for t in (1000..2000).step_by(25) {
+            p.playing(t, true, t % 50 == 0);
+        }
+        p.playing(2000, false, false);
+        assert_eq!(p.decide(2100, true, 0, false), None);
+        assert_eq!(p.decide(60_000, true, 0, false), None, "a game's menu");
+        assert_eq!(p.decide(125_000, true, 0, false), Some(Kind::Click), "two minutes without play");
+    }
+
+    #[test]
+    fn typing_and_shortcuts_arent_play() {
+        let mut p = Policy::default();
+        // "was", typed with the mouse nudged: each key held a tenth of a second.
+        for t in (0..1200).step_by(25) {
+            p.playing(t, t % 200 < 100, true);
+        }
+        // A letter held down with the mouse still.
+        for t in (2000..4000).step_by(25) {
+            p.playing(t, true, false);
+        }
+        assert_eq!(p.decide(5000, true, 0, false), Some(Kind::Click));
     }
 
     #[test]

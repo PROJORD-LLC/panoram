@@ -891,6 +891,7 @@ pub fn record_loop() {
         let t_encode = Instant::now();
         let auto = note_autoplay(o);
         let clicked = inputs.clicked();
+        o.policy.playing(o.clip.now_ms(), inputs.walking(), inputs.mouse_moved());
         let keyframe = o.policy.decide(o.clip.now_ms(), !clicked.is_empty(), inputs.key_presses(), inputs.wheel() != 0);
         if let Err(e) = o.clip.add_with(&rgb, Some((&square, square_at)), &inputs, pointer) {
             crate::logs::append("train", &format!("recording failed: {e:#}"));
