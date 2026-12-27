@@ -282,6 +282,43 @@ impl View {
     }
 }
 
+/// What the AI reads when it replies without acting while keep_going is on: the task carries on
+/// (only the user ends it). The open model writes its replacement (projord-ai `python -m steer
+/// write message ongoing_nudge`), used once the owner approves it.
+const ONGOING_NUDGE_LINE: &str = "keep_going is on, and only the user ends this task: they haven't said stop. Your reply wasn't said to them. Keep acting from the screen attached. To ask the user something, reply with just the question: it is said aloud and the task carries on.";
+
+fn ongoing_nudge() -> String {
+    crate::descriptions::message("ongoing_nudge").unwrap_or_else(|| ONGOING_NUDGE_LINE.to_string())
+}
+
+/// Replies in a row without an action that an ongoing task takes before it ends: each nudge is an
+/// AI request, so one that keeps answering without acting isn't asked forever.
+const ONGOING_IDLE_REPLIES: u32 = 3;
+
+/// Said when an ongoing task ends because the AI kept answering without acting.
+const ONGOING_GAVE_UP: &str = "I stopped: the AI kept answering without doing anything.";
+
+/// What a reply with no action does while a task is ongoing.
+#[derive(Debug, PartialEq)]
+enum IdleReply {
+    /// A question to the user: said aloud, and the task carries on.
+    Ask,
+    /// Anything else: not said, and the task carries on.
+    Quiet,
+    /// Too many in a row: the task ends.
+    End,
+}
+
+fn idle_reply(say: &str, in_a_row: u32) -> IdleReply {
+    if in_a_row > ONGOING_IDLE_REPLIES {
+        IdleReply::End
+    } else if say.trim_end().ends_with('?') {
+        IdleReply::Ask
+    } else {
+        IdleReply::Quiet
+    }
+}
+
 /// In an ongoing task, start a fresh AI session after this many steps, carrying over only the
 /// goal, the conversation on its topic and a new screenshot. A safety cap on cost, not on the
 /// conversation: each step costs the same however long it runs.
@@ -625,6 +662,8 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
     let (mut steps, mut since_start) = (0usize, 0usize);
     // Projord's server stopped answering partway: asked again from the screen, once a task.
     let mut asked_again = false;
+    // Replies in a row with no action while the task is ongoing (ONGOING_IDLE_REPLIES).
+    let mut idle_replies = 0u32;
 
     loop {
         if cancelled(ctx) {
@@ -636,6 +675,39 @@ fn run_inner(ctx: &AgentCtx, h: &Handoff, stats: &mut Stats) -> Result<(String, 
             n => format!("AI answered in {:.1}s{by}: {n} action{}", asked.elapsed().as_secs_f32(), if n == 1 { "" } else { "s" }),
         });
         let say = turn.text.trim().to_string();
+        if turn.calls.is_empty() && plan.ongoing && plan.repeat.is_none() && plan.autoplay.is_none() {
+            // An ongoing task ends only when the user says stop or asks for something else (owner,
+            // Dec 27, 2026: Pano stopped playing after 20 seconds because the AI replied without an
+            // action, then narrated what it had done). Its words aren't said: a question to the user
+            // is, and play carries on.
+            idle_replies += 1;
+            match idle_reply(&say, idle_replies) {
+                IdleReply::Ask => {
+                    ui.message(spoken(&say));
+                    let _ = ctx.speak.send(spoken(&say));
+                }
+                IdleReply::Quiet if !say.is_empty() => ui.trace(format!("AI note (not said while it keeps going): {say}")),
+                IdleReply::Quiet => {}
+                IdleReply::End => {
+                    ui.trace(format!("the AI answered {idle_replies} times in a row without acting: the ongoing task ends"));
+                    let msg = ONGOING_GAVE_UP.to_string();
+                    ui.message(msg.clone());
+                    let _ = ctx.speak.send(msg.clone());
+                    return Ok((msg, "ongoing_idle"));
+                }
+            }
+            ctx.eyes.wait_settled(Duration::from_millis(300), Duration::from_secs(2));
+            shot = screen::capture()?;
+            hands.note_focus();
+            view.saw_full(&shot);
+            ui.trace("the AI tried to finish an ongoing task: asked to keep going");
+            asked = std::time::Instant::now();
+            turn = start_turn(ctx, &mut session, &ongoing_nudge(), &shot.png_b64)?;
+            continue;
+        }
+        if !turn.calls.is_empty() {
+            idle_replies = 0;
+        }
         if turn.calls.is_empty() {
             let summary = match (&turn.stop_note, say.is_empty()) {
                 (Some(note), true) => note.clone(),
@@ -1520,6 +1592,18 @@ fn spoken(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While a task is ongoing, a reply without an action doesn't end it or narrate (owner's log,
+    /// Dec 27, 2026, 04:04:11): only a question is said, and only a run of such replies ends it.
+    #[test]
+    fn an_ongoing_task_keeps_going_quietly() {
+        let summary = "I'm now playing Minecraft automatically for you - the player is clicking and moving through your underground base.";
+        assert_eq!(idle_reply(summary, 1), IdleReply::Quiet);
+        assert_eq!(idle_reply("", 1), IdleReply::Quiet);
+        assert_eq!(idle_reply("Which world should I play in? ", 2), IdleReply::Ask);
+        assert_eq!(idle_reply(summary, ONGOING_IDLE_REPLIES), IdleReply::Quiet);
+        assert_eq!(idle_reply(summary, ONGOING_IDLE_REPLIES + 1), IdleReply::End);
+    }
 
     /// What was said to Pano stopped a ring: the main model's request says so, so "Okay." gets a
     /// few words and no action. One ringing now is said as ringing, for the timer tool.
