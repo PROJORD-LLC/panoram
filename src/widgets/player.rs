@@ -170,7 +170,7 @@ fn video_px(f: &Fitted, x: f32, y: f32, bw: f32, bh: f32, d: f32, c: &mut [f32; 
 }
 
 /// The cover when there's none: the flat grey stand-in tile, as a site with no icon has
-/// (icons.rs), and a note in a lighter grey.
+/// (icons.rs), and three audio lines in a lighter grey.
 fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f32, k: f32) {
     let edge = (rounded(x, y, size, size, CORNER * d) + 0.5).clamp(0.0, 1.0);
     if edge <= 0.0 {
@@ -178,13 +178,13 @@ fn default_cover(x: f32, y: f32, size: f32, d: f32, c: &mut [f32; 3], a: &mut f3
     }
     let tile = look().tile;
     over(c, a, tile, edge * k);
-    // A note: a round head and a stem.
-    let (hx, hy, hr) = (size * 0.42, size * 0.66, size * 0.12);
-    let head = (hr - (x - hx).hypot((y - hy) * 1.25) + 0.5).clamp(0.0, 1.0);
-    let sx = hx + hr - 1.0 * d;
-    let stem = if y > size * 0.26 && y < hy && (x - sx).abs() < 1.5 * d { 1.0 } else { 0.0 };
-    let flag = if y > size * 0.26 && y < size * 0.36 && x > sx && x < sx + size * 0.16 - (y - size * 0.26) * 0.6 { 1.0 } else { 0.0 };
-    let m = head.max(stem).max(flag);
+    // Three upright lines with round ends, the middle one tallest.
+    let r = size * 0.045;
+    let m = [(-0.17, 0.09), (0.0, 0.18), (0.17, 0.09)].iter().fold(0f32, |m, (dx, half)| {
+        let (lx, ly) = (x - size * (0.5 + dx), y - size * 0.5);
+        let reach = size * half - r;
+        m.max((r + 0.5 - lx.hypot(ly - ly.clamp(-reach, reach))).clamp(0.0, 1.0))
+    });
     if m > 0.0 {
         over(c, a, mix(tile, look().text, 0.6), m * edge * k);
     }
