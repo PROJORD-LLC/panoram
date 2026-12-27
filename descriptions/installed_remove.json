@@ -18,62 +18,13 @@
   "model": "open-model-28c38ce3",
   "score": null,
   "made": "2026-12-25",
-  "fact": "The tool deletes a specified item after confirming the action and syncing connector data, then reports success or failure status to the user.",
-  "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
-  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-installed_remove-0"
-    ],
-    "runs": 3,
-    "passed": 1,
-    "out_of": 3,
-    "failed": {
-      "check-installed_remove-0": [
-        "I'm not sure how the tool handles deleting items, so check projord.com/panoram for more details.",
-        "I ask you out loud before deleting anything to make sure you agree, and I only go ahead if you say yes."
-      ]
-    },
-    "answers": [
-      {
-        "question": "What happens when the tool deletes a specified item?",
-        "said": [
-          {
-            "right": true,
-            "answer": "Pano asks you for confirmation before deleting anything, and it only goes ahead if you say yes."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure how the tool handles deleting items, so check projord.com/panoram for more details."
-          },
-          {
-            "right": false,
-            "answer": "I ask you out loud before deleting anything to make sure you agree, and I only go ahead if you say yes."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What happens when the tool deletes a specified item?",
-        "answer_has": [
-          "confirm",
-          "sync",
-          "success"
-        ]
-      }
-    ]
-  },
-  "fact_use": false,
-  "fact_approved": false,
-  "fact_rejected": false,
   "approved": true,
   "rejected": false,
-  "approved_on": "2026-12-25"
+  "approved_on": "2026-12-25",
+  "fact": "The tool locates a specific item within the system, requests user confirmation to delete it, and then permanently removes it while reporting the result.",
+  "fact_code_sha256": "2ec6a1bf443c8d6c390ab2a36802dfad671038887d6f196892ec528a2c7b4a1e",
+  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }

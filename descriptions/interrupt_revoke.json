@@ -21,60 +21,10 @@
   "approved": true,
   "rejected": false,
   "approved_on": "2026-12-25",
-  "fact": "This tool permanently disables a specific notification source by removing its configuration files and marking its state as inactive to prevent future wake-ups.",
+  "fact": "The tool permanently disables a specific interrupt by removing its registration and immediately marking its state as turned off.",
   "fact_code_sha256": "a0d3bcaff7d458597d1fa239a80bfa8e38350f0bffba780fafa6f9b8d9b110bc",
-  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
+  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-interrupt_revoke-0"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 3,
-    "failed": {
-      "check-interrupt_revoke-0": [
-        "I'm not sure exactly what that specific tool does, but you can check the Panoram settings or visit projord.com/panoram for more details.",
-        "I'm not sure what the notification revocation tool does. You can find more information at projord.com/panoram.",
-        "I'm not sure what you mean by that tool. Check the Projord website for details."
-      ]
-    },
-    "answers": [
-      {
-        "question": "What does the notification revocation tool do?",
-        "said": [
-          {
-            "right": false,
-            "answer": "I'm not sure exactly what that specific tool does, but you can check the Panoram settings or visit projord.com/panoram for more details."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure what the notification revocation tool does. You can find more information at projord.com/panoram."
-          },
-          {
-            "right": false,
-            "answer": "I'm not sure what you mean by that tool. Check the Projord website for details."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "What does the notification revocation tool do?",
-        "answer_has": [
-          "disables",
-          "removes configuration",
-          "prevents wake-ups"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }

@@ -1,0 +1,27 @@
+{
+  "tool": "task_wait",
+  "description": "This function monitors a task's state, returning when it ends, is freed, or stopped, while checking for cancellation signals.",
+  "use": false,
+  "sources": [
+    {
+      "file": "src/lanes.rs",
+      "start": "WAIT_TOOL =>"
+    },
+    {
+      "file": "src/lanes.rs",
+      "start": "fn wait_for("
+    }
+  ],
+  "code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
+  "examples_sha256": "e76968bc67c277e452b104251b9754af9b13eaa8d6f2d62cb3943046c153175c",
+  "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
+  "model": "open-model-28c38ce3",
+  "score": null,
+  "made": "2026-12-26",
+  "fact": "This tool monitors a specific task ID to detect when it finishes, releases its resources, or is forcibly stopped, returning the corresponding status.",
+  "fact_code_sha256": "3206b86bf0bc5007f8e699906641d472044ea59b07dbb07f44b63e76880617a5",
+  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
+  "fact_approved": false,
+  "fact_rejected": false,
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
+}
