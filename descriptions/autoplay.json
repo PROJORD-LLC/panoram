@@ -1,6 +1,6 @@
 {
   "tool": "autoplay",
-  "description": "",
+  "description": "This function initiates a game-playing AI model by checking availability, triggering a background download if needed, and notifying the user to finish the current turn.",
   "use": false,
   "sources": [
     {
@@ -10,95 +10,22 @@
     {
       "file": "src/skill.rs",
       "start": "fn for_front("
+    },
+    {
+      "file": "src/model_update.rs",
+      "start": "fn want_game("
     }
   ],
-  "code_sha256": "f998dc78d366c772be92977d2244a45ad853b32cded379360a988efdbb378cb3",
-  "examples_sha256": "3c4ebc4d81deb6b141c8249a5ee954f7fb96e4bf9dffe156320dd606da099a4c",
+  "code_sha256": "ba29a0cdad66c9eda24646e8b6f877b0f3ee08867f40659f2071a04a8e87d659",
+  "examples_sha256": "e76968bc67c277e452b104251b9754af9b13eaa8d6f2d62cb3943046c153175c",
   "own_instruction_sha256": "2c5b6f66ea0280df8cc70c33cd34497d3beaac89c638fc45232a56435b7c6c1d",
   "model": "open-model-28c38ce3",
   "score": null,
-  "made": "2026-12-25",
-  "fact": "The tool activates a specialized learned model for the currently active application to handle subsequent turns automatically until manually stopped.",
-  "fact_code_sha256": "f998dc78d366c772be92977d2244a45ad853b32cded379360a988efdbb378cb3",
-  "fact_examples_sha256": "7309ba07dd3b33059f12e010b2e7f050669a98687ebe28cf1c8988d61bb1dc05",
+  "made": "2026-12-26",
+  "fact": "This tool initiates an automatic game-playing mode by checking for the availability of the specialized game model and either activating it or informing the user of its download status.",
+  "fact_code_sha256": "ba29a0cdad66c9eda24646e8b6f877b0f3ee08867f40659f2071a04a8e87d659",
+  "fact_examples_sha256": "9a08e9e44a800f5c77537cebc8182c36ac96f72ab3673785fa5052e72a92a353",
   "fact_approved": false,
   "fact_rejected": false,
-  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9",
-  "fact_score": {
-    "judge": [
-      "local",
-      "open-model-28c38ce3"
-    ],
-    "tasks": [
-      "check-autoplay-0",
-      "check-autoplay-1"
-    ],
-    "runs": 3,
-    "passed": 0,
-    "out_of": 6,
-    "failed": {
-      "check-autoplay-0": [
-        "When you finish a turn in an app with a learned model, the system checks if the action is safe and then confirms it with you before proceeding, unless you've already agreed to that kind of action.",
-        "I can't say exactly what happens in that specific case because the facts don't cover it. You might find more details on projord.com/panoram.",
-        "I can't say exactly what happens in your specific app because those details aren't in my fact sheet. You're signed in to the Training Program, so check the program's notice in Panoram or visit projord"
-      ],
-      "check-autoplay-1": [
-        "You can't stop the learned model from handling future turns, as it stays active to help you until you close Panoram.",
-        "You can't stop the learned model from handling turns while Panoram is running. If you want Pano to behave differently, you can change its settings or disconnect AI services, but the learned behaviors ",
-        "You can't stop the learned model because it isn't a separate model; those corrections just help Pano understand names better on this computer. I can't turn that feature off."
-      ]
-    },
-    "answers": [
-      {
-        "question": "Pano, what happens when I finish a turn in an app with a learned model?",
-        "said": [
-          {
-            "right": false,
-            "answer": "When you finish a turn in an app with a learned model, the system checks if the action is safe and then confirms it with you before proceeding, unless you've already agreed to that kind of action."
-          },
-          {
-            "right": false,
-            "answer": "I can't say exactly what happens in that specific case because the facts don't cover it. You might find more details on projord.com/panoram."
-          },
-          {
-            "right": false,
-            "answer": "I can't say exactly what happens in your specific app because those details aren't in my fact sheet. You're signed in to the Training Program, so check the program's notice in Panoram or visit projord"
-          }
-        ]
-      },
-      {
-        "question": "Pano, how do I stop the learned model from handling subsequent turns?",
-        "said": [
-          {
-            "right": false,
-            "answer": "You can't stop the learned model from handling future turns, as it stays active to help you until you close Panoram."
-          },
-          {
-            "right": false,
-            "answer": "You can't stop the learned model from handling turns while Panoram is running. If you want Pano to behave differently, you can change its settings or disconnect AI services, but the learned behaviors "
-          },
-          {
-            "right": false,
-            "answer": "You can't stop the learned model because it isn't a separate model; those corrections just help Pano understand names better on this computer. I can't turn that feature off."
-          }
-        ]
-      }
-    ],
-    "checks": "written by the open model",
-    "questions": [
-      {
-        "say": "Pano, what happens when I finish a turn in an app with a learned model?",
-        "answer_has": [
-          "takes over"
-        ]
-      },
-      {
-        "say": "Pano, how do I stop the learned model from handling subsequent turns?",
-        "answer_has": [
-          "manually stopped"
-        ]
-      }
-    ]
-  },
-  "fact_use": false
+  "fact_instruction_sha256": "2fa7701bc883bc5b9bfec647f1c9fe51f524a93f5cd78290348290869c6cd4f9"
 }
